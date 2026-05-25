@@ -4803,3 +4803,91 @@ This 53rd follow-up records the license verification — the deliverable the use
 **Pytest**: 197/197 passing (documentation-only workstream).
 
 **No new event types**: no new audit-log event types introduced.
+
+## ADR-0011 drafted — AVIRIS-NG California Stage 1 selection (2026-05-25 fifty-fourth follow-up)
+
+**Trigger**: 53rd follow-up completed the AVIRIS-NG license verification (CC0 confirmed via three-source pass: JPL PDF extraction + NASA Earthdata default policy + NASA CMR catalog metadata). User authorised drafting the new Stage 1 selection ADR replacing the withdrawn ADR-0009. This 54th follow-up records ADR-0011's drafting + the deliberate "hardened Phase A gate" that incorporates the Stanford-withdrawal lesson.
+
+### Decision (ADR-0011 landing 2026-05-25)
+
+The platform adopts **AVIRIS-NG California 2016-2017** (ORNL DAAC distribution; CC0 by NASA default; DOI `10.3334/ORNLDAAC/1727`; CMR collection `C2389764676-ORNL_CLOUD`) as the Stage 1 first-real-data corpus for the `hyperspectral_plume_detector` head, paired with **NASA EMIT L2B V002** as the held-out-site validation corpus per ADR-0008 §Criterion 7.
+
+Citation verbatim from NASA CMR UMM metadata: "Thorpe, A.K., B.D. Bue, D.R. Thompson, and R.M. Duren. 2019. *Methane Plumes Derived from AVIRIS-NG over Point Sources across California, 2016-2017*. ORNL DAAC, Oak Ridge, Tennessee, USA. https://doi.org/10.3334/ORNLDAAC/1727".
+
+### What survives from the withdrawn ADR-0009 (verbatim carry-over)
+
+- **EMIT V002 as held-out validation**: identical to ADR-0009's choice; EMIT was correctly selected — only the TRAINING corpus changes (Stanford → AVIRIS-NG California).
+- **Architecture decision from ADR-0010**: per-pixel CNN + learned-threshold baseline + Transformer rejected for Stage 1. Dataset-agnostic by design; no changes needed.
+- **Promotion rule from ADR-0010**: per-pixel CNN must beat learned-threshold by ≥ 0.10 F1 + non-degenerate confusion + ≥ 3 emission scales reachable.
+
+### What's NEW in ADR-0011 vs ADR-0009 (the structural lesson)
+
+**Hardened Phase A inspection gate** — first step of the integration plan, BEFORE operator IT lead onboarding. The Stanford-withdrawal lesson: license-passes-Criterion-3 is necessary but NOT sufficient — file-format inspection at adoption-time is the second gate.
+
+Phase A explicitly verifies:
+1. Dataset ships per-pixel column-density tiles (matches `MethaneExtraction.modality="hyperspectral"` contract).
+2. Dataset ships per-pixel plume masks OR rasterisable plume polygons.
+3. Sample scale meets ADR-0008 §Criterion 1 (≥ 100 scenes × ≥ 3 emission scales).
+
+If Phase A fails on ANY of (1)-(3), ADR-0011 is honest-withdrawn with finding (same pattern as ADR-0009). Cost of a future withdrawal: ~1 hour of CMR granule-listing inspection, NOT 6+ hours of bulk download + adapter debugging.
+
+### What ADR-0011 deliberately keeps OPEN for the adoption workstream
+
+- **Phase A inspection outcome** — gating step; result lands in 55th follow-up.
+- **Per-release / per-scene mask generation methodology** — same open question as ADR-0009's integration plan step 5; carries over.
+- **Per-instrument input normalisation** — flagged as adoption-workstream debugging task in ADR-0010; carries over.
+- **Trainer hyperparameters** — adoption-workstream.
+- **EMIT V002 cross-instrument eval protocol** — adoption-workstream.
+
+### ADR-0011 honest-scope summary (for the future audit-doc reviewer)
+
+Three layers of gating before any code lands:
+
+1. **License gate (PASSED — 53rd follow-up)**: CC0 via NASA Earthdata default + CMR per-dataset verification.
+2. **Phase A file-format gate (TBD — 55th follow-up)**: per-pixel column-density + plume masks + sample scale.
+3. **Promotion rule (post-training)**: ADR-0010's comparison-matrix discipline.
+
+If gates 1+2 pass, the adoption workstream proceeds. If gate 2 fails, ADR-0011 joins ADR-0009 in the WITHDRAWN status; the platform updates the framework's Candidate 3 row with a third "tried this — it didn't work" finding; methane stays at 0/3 real-data heads.
+
+### Three-distribution-channel summary (carry-over from 53rd follow-up + ADR-0011 §Why)
+
+| Distribution channel | Governance | ADR-0008 §Criterion 3 |
+|---|---|---|
+| JPL-direct (`avirisng.jpl.nasa.gov`) — Four Corners 2017 + IS-GEO 2020 | Caltech copyright + US Govt sponsorship; no explicit grant | **FAIL** |
+| **ORNL DAAC (`daac.ornl.gov`) — California 2016-2017** | NASA Earth Science Data Policy → CC0 default | **PASS** |
+
+Same instrument (AVIRIS-NG), three distinct distributions, two distinct license verdicts. ADR-0011 cites the ORNL DAAC distribution exclusively.
+
+### Files added (this follow-up)
+
+| File | Change |
+|---|---|
+| `docs/adr/ADR-0011-methane-hyperspectral-aviris-ng-first-real-data-adoption.md` | NEW (~420 lines) — Stage 1 selection ADR replacing the withdrawn ADR-0009. Status: Proposed. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 54th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **ADR-0009 status unchanged**: still WITHDRAWN per the 52nd follow-up. ADR-0011 SUPERSEDES it (per the new ADR's header) but does NOT modify ADR-0009 itself — historical record preserved.
+- **ADR-0010 status unchanged**: Proposed; architecture decision carries over verbatim.
+- **ADR-0008 framework unchanged**: Candidate 3's posture is refined by the 53rd follow-up's distribution-channel finding but the framework itself doesn't change.
+- **`ml/inference/oil_gas/methane/_version.py`** — registry stays at `hyperspectral_plume_detector-0.1.0-scaffold`. No advancement until adoption workstream completes.
+- **`compliance/frameworks/intellectual_property.md` §4.2** — no new row (no dataset actually adopted yet).
+- **`compliance/frameworks/supplier_relationships.md`** — no ORNL DAAC row created (no onboarding yet).
+- **`ml/cards/oil_gas/methane/hyperspectral_plume_detector.md`** — no Stage 1 adoption section appended.
+
+### Forward path
+
+ADR-0011's Phase A inspection is the next-actionable step:
+
+1. Fetch ORNL DAAC CMR granule-listing endpoint OR per-collection file manifest for collection `C2389764676-ORNL_CLOUD`.
+2. Inspect file formats: do the granules ship per-pixel column-density (.tif / .nc / .hdf) + plume masks/polygons?
+3. Document scale: scene count + per-emission-scale distribution.
+4. Write 55th follow-up with the Phase A result (PASS = proceed with adoption; FAIL = withdraw ADR-0011).
+
+The 54th follow-up here records ADR-0011's drafting. The 55th will record the Phase A outcome. The 56th (if Phase A passes) records the actual adoption workstream's outcome. Three-step disciplined progression, each step a separate follow-up.
+
+**Domain posture (unchanged from 52nd/53rd)**: methane 0/3 heads at real-data; ADR-0011 advances the DOCUMENTATION but no heads have moved off scaffold/candidate. **Honest scope: methane domain has FOUR ADRs documenting the path forward (-0008 framework, -0009 withdrawn, -0010 architecture, -0011 new selection) but zero real-data heads yet.**
+
+**Pytest**: 197/197 passing (documentation-only workstream).
+
+**No new event types**: no new audit-log event types introduced.
