@@ -4549,3 +4549,83 @@ ADR-0009 lands the SELECTION. Zero claims of "hyperspectral methane head advance
 **Pytest**: 197/197 passing (documentation-only workstream — no code paths affected).
 
 **No new event types**: this workstream introduces no new audit-log event types per the platform's discipline.
+
+## ADR-0010 — Methane hyperspectral first-neural-architecture decision (2026-05-25 fifty-first follow-up)
+
+**Trigger**: 50th follow-up landed ADR-0009 (Stage 1 selection of Stanford 2024-2025 corpus + EMIT V002 held-out pair). ADR-0009 §integration-plan step 4 explicitly named "first-neural-architecture decision" as the adoption workstream's pre-training open question — enumerating three candidate architectures (a) small per-pixel CNN, (b) hyperspectral-aware Transformer, (c) learned-threshold-over-retrieval. This 51st follow-up records ADR-0010 = the architecture decision unblocking the post-ADR-0009 adoption workstream.
+
+### Decision (ADR-0010 landing 2026-05-25)
+
+**Architecture (a) — small per-pixel CNN — adopted as the first neural model.** Architecture (c) — learned-threshold-over-retrieval — adopted as the fair-fight baseline that (a) must beat by ≥ 0.10 F1 margin on the val split for promotion. Architecture (b) — Transformer à la MethaneMapper — explicitly rejected for Stage 1.
+
+### Why architecture (a) per-pixel CNN
+
+- **Input-contract preservation**: consumes `(B, 1, H, W)` column-density tiles matching the existing `MethaneExtraction.modality = "hyperspectral"` payload. No platform-architecture contract break.
+- **CPU-trainable**: ~100K parameters; matches `ComponentClassifier` scale; runs on the platform's single-laptop CPU posture (per the audit-doc compliance memory). Estimated 30-60 min training wall-clock.
+- **Per-pixel-preserving**: no encoder-decoder pyramidal pooling. Methane plumes at satellite scale are often 3-10 pixels wide; a U-Net's downsampling would smear them. The OGI head correctly uses U-Net because OGI plumes occupy large frame areas; the hyperspectral satellite case is structurally different.
+- **Focal-Tversky loss carry-over**: same loss as `OgiPlumeUNet` per the existing platform precedent at `scripts/train_methane_ogi_synthetic.py`. Class-imbalance-aware; well-validated.
+
+### Why architecture (c) learned-threshold as the BASELINE (not the destination)
+
+A 200-parameter MLP that tunes the σ threshold per-scene based on context (scene_mean, scene_mad, wind_speed if available, instrument_id one-hot) is the FAIR-FIGHT baseline. The rule-based fixed σ=3.0 is too low a bar; any neural model trivially beats it. Architecture (c) is the harder comparator — it tests whether architecture (a)'s spatial-feature learning genuinely adds value over a context-aware threshold.
+
+If architecture (a) fails to beat (c) by 0.10 F1, ADR-0010's honest outcome is "the per-pixel CNN approach was wrong; methane hyperspectral is genuinely a threshold-tuning problem". Architecture (c) becomes the operational head at `0.2.0a-baseline`; the per-pixel CNN attempt is documented as a negative result.
+
+### Why architecture (b) Transformer is REJECTED for Stage 1
+
+Three rejection reasons enumerated in ADR-0010:
+1. **Contract incompatibility**: consumes raw radiance cubes; platform extraction contract emits column density only.
+2. **Compute incompatibility**: GPU-required; platform is single-laptop CPU.
+3. **Stage scope mismatch**: Stage 1 is "minimal architectural lift to a clean public corpus"; Transformer is Stage 2+.
+
+Tagged for future reconsideration if/when platform has GPU compute + raw-radiance contract.
+
+### Promotion comparison matrix (the rule the adoption workstream enforces)
+
+| Variant | Trained? | Promotion outcome |
+|---|---|---|
+| Rule-based (existing scaffold, σ=3.0) | NO | Reference baseline only |
+| Architecture (c) learned-threshold | YES (tiny MLP, ~200 params) | Promoted to `0.2.0a-baseline.pt` IF best F1 > rule-based F1 + 0.10 |
+| Architecture (a) per-pixel CNN | YES (~100K params) | Promoted to `0.2.0-candidate.pt` IF (i) best F1 > arch-(c) F1 + 0.10 AND (ii) non-degenerate confusion matrix AND (iii) reachable plume area distribution covers ≥ 3 emission scales |
+
+### Files added (this follow-up's drafting workstream)
+
+| File | Change |
+|---|---|
+| `docs/adr/ADR-0010-methane-hyperspectral-first-neural-architecture.md` | NEW (~210 lines) — the architecture decision ADR. Status: Proposed. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 51st follow-up appended. |
+
+### What ADR-0010 unblocks
+
+The post-ADR-0009 adoption workstream's pre-training step is now concrete. Specifically:
+- `scripts/adapt_stanford_hyperspectral_methane_to_npz.py` author can target the (B, 1, 64, 64) tile + (B, 1, 64, 64) mask schema known to the chosen architecture.
+- `scripts/train_methane_hyperspectral_stanford.py` author can implement BOTH the learned-threshold baseline AND the per-pixel CNN candidate in a single trainer with the comparison-matrix promotion rule.
+- The `HyperspectralPlumeDetector` class body can be replaced with the per-pixel CNN body once the candidate trains successfully.
+- The `MethaneExtraction.modality = "hyperspectral"` contract is preserved — no extraction-layer changes needed.
+
+### What ADR-0010 deliberately leaves OPEN for the adoption workstream
+
+- **Per-release mask generation methodology** (Stanford ground truth = release coords + flow rate + wind + meteorology → atmospheric dispersion model → per-pixel masks). Tagged as ADR-0009's open adapter-design question; ADR-0010 narrows the architecture but the mask-generation step is independent.
+- **Per-instrument input normalisation** (z-score by instrument? min-max by retrieval algorithm? robust scaling?). Tagged as the adoption workstream's first major debugging task.
+- **Trainer hyperparameters** (learning rate, batch size, epochs, focal-Tversky α/β). Adoption-workstream concern.
+- **EMIT V002 cross-instrument generalisation test methodology**. ADR-0009 named EMIT as the held-out validation corpus; ADR-0010 does NOT specify the evaluation protocol details. Tagged as the adoption-workstream's evaluation step.
+
+### Cross-references
+
+- ADR-0010 (this follow-up's primary artifact): `docs/adr/ADR-0010-methane-hyperspectral-first-neural-architecture.md`
+- Sibling-to (the dataset selection ADR): `docs/adr/ADR-0009-methane-hyperspectral-first-real-data-adoption.md`
+- Framework ADR: `docs/adr/ADR-0008-methane-real-data-adoption.md`
+- Architectural precedents cited in ADR-0010:
+  - `ml/inference/oil_gas/methane/models/ogi_plume_unet.py` (focal-Tversky loss precedent)
+  - `ml/inference/substation/models/component_classifier.py` (small-CNN-on-CPU precedent)
+  - `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector.py` (input contract preserved)
+
+### Honest scope reminder
+
+ADR-0010 lands the ARCHITECTURE decision. Zero claims of "hyperspectral methane head advanced" — head still at `0.1.0-scaffold` rule-based until the adoption workstream lands the first neural model. The adoption workstream's remaining open questions (mask generation, per-instrument normalisation, hyperparameter tuning, EMIT eval protocol) are still real work that the architecture choice does not pre-resolve.
+
+**Three platform domain Stage 1 selections + one architecture decision now landed** in a single session: ADR-0006 (agriculture GWHD), ADR-0007 (substation HF AndrzejDD), ADR-0009 (methane hyperspectral Stanford), ADR-0010 (methane hyperspectral architecture). The session that began with the agriculture architectural workstream's 46th follow-up closure ends with a documented forward path for the methane domain's first neural advancement.
+
+**Pytest**: 197/197 passing (documentation-only workstream — no code paths affected).
+
+**No new event types**: this workstream introduces no new audit-log event types per the platform's discipline.
