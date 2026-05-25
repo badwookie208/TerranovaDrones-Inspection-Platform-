@@ -4366,3 +4366,97 @@ These are MEANINGFUL feature-learning errors, not "predict the majority class" f
 ### Honest scope reminder
 
 The substation domain now has ONE head at real-data `0.2.0-candidate` (matching the agriculture domain's posture from the 36th follow-up). Three sibling substation heads (`thermal_anomaly`, `corona`, `vegetation`) remain at synthetic-only `0.1.0-scaffold`. The `-shadow` ceiling holds for `component_classifier` until held-out-customer-site validation lands. **Zero claims of "substation domain advanced to production"** — only one head moves, the others stay scaffold per ADR-0007's explicit deferral.
+
+## ADR-0008 — Methane real-data adoption FRAMEWORK landed (2026-05-25 forty-ninth follow-up)
+
+**Trigger**: 48th follow-up closed the substation `component_classifier` adoption workstream end-to-end. The platform's three real-data adoption frameworks (ADR-0004 substation + ADR-0005 agriculture) are now backed by two completed Stage 1 selection ADRs (ADR-0006 GWHD agriculture + ADR-0007 HuggingFace AndrzejDD substation). The remaining domain without a framework ADR was methane. This 49th follow-up records the drafting + landing of ADR-0008 = the methane real-data adoption FRAMEWORK (analogue of ADR-0004 + ADR-0005).
+
+**Multi-agent research pass** (dispatched in parallel 2026-05-25):
+
+1. **`compliance` agent** — WebSearch + WebFetch verification of methane public-corpora license posture as of 2026-05-25 across three modalities (OGI thermal IR, hyperspectral airborne / satellite, TDLAS point-sensor). Cast a wide net including FLIR Conservator, EPA OGI Performance Study, GasVid Stanford, awesome-ogi roster (Gas-DB / GOD-Video / SimGas / IGS / CGD), NASA AVIRIS-NG benchmarks, NASA EMIT L2B V001 + V002, NASA / JPL UNVERIFIED corpora, MethaneMapper UCSB MHS, Carbon Mapper, Copernicus Sentinel-5P TROPOMI, EDF MethaneAIR Google Earth Engine, GHGSat via NASA CSDA, Stanford 2024-2025 Large-Scale Controlled Releases, Stanford/EDF Mobile Monitoring Challenge, vendor TDLAS / CRDS archives (Picarro, ABB Los Gatos), open-path TDLAS academic publications.
+
+2. **`cv-ml` agent** — readiness assessment of all three methane heads against the candidates identified. Verified registry state at `ml/inference/oil_gas/methane/_version.py` (ogi_plume_unet at `0.1.0-candidate`; hyperspectral_plume_detector + tdlas_plume_detector at `0.1.0-scaffold`); inspected `OgiPlumeDataset.{image, mask}` training contract at `ml/training/oil_gas/methane/ogi_train.py`; cross-referenced the three model cards' "Pending — production data plan" sections.
+
+### Cleanest-license-today findings (compliance agent)
+
+**Hyperspectral modality**: TWO publicly-distributable candidates with EXPLICIT permissive licenses verbatim-verified on host pages —
+
+- **Stanford 2024-2025 Large-Scale Controlled Methane Releases** at `https://purl.stanford.edu/qh001qt3946` — license string "Creative Commons Attribution 4.0 International license (CC BY)" verbatim. Hundreds of controlled releases co-registered with 12 hyperspectral methane satellites + meteorological + gas-flow data. **Direct analogue of GWHD/ADR-0006 and HuggingFace AndrzejDD/ADR-0007** — the cleanest license posture in the methane roster.
+- **NASA EMIT L2B Estimated Methane Plume Complexes V002** at DOI `10.5067/EMIT/EMITL2BCH4PLM.002` — license string "openly shared, without restriction, in accordance with the EOSDIS Data Use and Citation Guidance" verbatim. ISS imaging spectrometer; global coverage 54°N to 54°S; 60 m resolution. V001 decommissioned 2026-03-26 — use V002 only.
+
+**OGI thermal IR modality**: ZERO publicly-distributed corpora with verbatim-verified explicit licenses on host pages. Best-available candidate is **GasVid (Stanford / Wang et al. 2019)** — ~669,600 FLIR GF320 frames at METEC controlled releases with per-leak-size labels — but **license not published on landing page; author-contact verification required** before adoption per cv-ml hard rule on documented license. The `awesome-ogi` roster (Gas-DB, GOD-Video, SimGas, IGS, CGD) carries zero explicit-license rows. EPA OGI Performance Study Dataset is likely U.S. Government public domain but license-page link unreachable on 2026-05-25 + label format is operator-detection-outcome (operator saw/missed leak) not per-pixel plume mask.
+
+**TDLAS point-sensor modality**: ZERO publicly-distributed permissively-licensed corpora identified. Vendor archives (Picarro, ABB Los Gatos) are MSA-only. Academic publications are per-paper supplementary, not redistributed corpora. **Structural blocker**: no Stage 1 path exists for TDLAS today; advancement gated on per-tenant Candidate 6 (operator LDAR records).
+
+### Head-readiness ranking (cv-ml agent)
+
+| Rank | Head | Stage today | Stage 1 path | Friction class |
+|---|---|---|---|---|
+| #1 | `ogi_plume_unet` | `0.1.0-candidate` | Candidate 7 GasVid (DEFER pending author-contact license verification) OR Candidate 6 per-tenant LDAR | **Architecturally readiest** — only methane head with existing trained checkpoint + working trainer + working data contract; Stage 1 shape mirrors GWHD/ADR-0006 + AndrzejDD/ADR-0007 exactly |
+| #2 | `hyperspectral_plume_detector` | `0.1.0-scaffold` | Candidate 1 Stanford CC-BY 4.0 + Candidate 2 EMIT V002 EOSDIS as held-out pair | **License-cleanest** but bigger architectural lift — head goes from rule-based to first neural model |
+| #3 | `tdlas_plume_detector` | `0.1.0-scaffold` | Candidate 6 per-tenant LDAR ONLY (no public-corpus path) | **Structurally blocked**; rule-based DBSCAN scaffold; "advancement" means hyperparameter grounding, NOT learning a neural head |
+
+The **conflict** between #1 (architecturally readiest) and #2 (license-cleanest) is honest-scoped in the ADR-0008 first-adoption analysis:
+- OGI has the working trainer + contract but the worst public-license surface
+- Hyperspectral has the cleanest license today but the biggest architectural lift
+
+Resolution: **the framework ADR enumerates both paths and defers the specific Stage 1 selection** to a future per-head selection ADR (the methane analogue of ADR-0006/ADR-0007). The framework ADR is the durable artifact; selection ADRs are the application of it.
+
+### Structural differences from substation + agriculture frameworks (carried verbatim into ADR-0008)
+
+| Dimension | Substation (ADR-0004) | Agriculture (ADR-0005) | **Methane (ADR-0008)** |
+|---|---|---|---|
+| Federal data-classification overlay | NERC CIP-011 BCSI + CIP-004-7 + 18 CFR § 388.113 CEII | CIPSEA 7 U.S.C. § 2276 (per-farm-confidentiality criminal-penalty) | **NONE** (EPA OOOOa/OOOOb is evidence-of-record, not data-classification) |
+| Per-tenant Candidate gating regulatory framework | Utility CIP-004-7 authorised-personnel access | Farmer consent + USDA NASS handling | **EPA + state regulators** (CARB, Colorado AQCC) — DPA addendum only, no federal criminal-penalty surface |
+| Heads affected | 4 (1 in scope per ADR-0004; advanced by ADR-0007) | 4 (1 in scope per ADR-0005; advanced by ADR-0006) | **3** (all in scope; per-modality datasets cannot share a single Stage 1 corpus) |
+| Public license posture (best modality) | Apache-2.0 HuggingFace AndrzejDD | CC-BY 4.0 GWHD | **CC-BY 4.0 Stanford 2024-2025 (hyperspectral)** |
+| Public license posture (worst modality) | (single-modality domain) | (single-modality domain) | **OGI: zero verified-permissive-license public corpora** |
+| Stage 1 selection lands (verdict at 2026-05-25) | LANDED 2026-05-25 (ADR-0007) | LANDED 2026-05-23 (ADR-0006) | **DEFERRED** — per-head Stage 1 ADRs follow ADR-0008 once corpora clear |
+
+### Selection criteria re-derived for methane (per-head thresholds — NOT copy-paste from substation)
+
+ADR-0008 Selection Criteria 1-8 carry the substation §140-153 shape but **threshold numbers are re-derived per modality**:
+
+- **Criterion 1 OGI**: ≥ 1,000 labelled frames covering ≥ 3 leak-rate decades (≤1, 1-10, ≥10 g/h)
+- **Criterion 1 hyperspectral**: ≥ 100 scenes with co-registered plume masks covering ≥ 3 emission scales (super-emitter / mid / sub-tier)
+- **Criterion 1 TDLAS**: ≥ 5 release events with ≥ 50 ppm·m points per event for hyperparameter calibration
+- **Criterion 6 cost cap**: USD 25,000 (lower than substation's USD 50,000) — public methane corpora are NASA / academic free-distribution-dominated
+
+### Files added (this follow-up's drafting workstream)
+
+| File | Change |
+|---|---|
+| `docs/adr/ADR-0008-methane-real-data-adoption.md` | NEW (~530 lines) — the methane real-data adoption framework ADR. Status: Proposed. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 49th follow-up appended. |
+
+### NOT in this follow-up (tagged for future per-head Stage 1 selection workstreams)
+
+- **Stage 1 selection ADR-0009 (likely)** — the cleanest near-term first-selection candidate is hyperspectral_plume_detector via Candidate 1 (Stanford CC-BY 4.0). Drafting that selection ADR + the adapter + the trainer + the registry bump + the model card update + the IP framework §4.2 row + the audit-doc follow-up #50 is a future workstream analogous to today's substation work.
+- **GasVid author-contact license verification** for `ogi_plume_unet` Stage 1 alternative path. Operator IT lead procedural step.
+- **Per-tenant Candidate 6 operator LDAR onboarding** for `ogi_plume_unet` and `tdlas_plume_detector`. Per-tenant DPA addendum workstream when a midstream / utility methane tenant onboards.
+- **Synthetic generator extensions** for multi-frame OGI + hyperspectral + TDLAS per Candidate 8 fallback. Independent of Stage 1 adoption workstreams.
+- **Cross-modality fusion architecture exploration** (hyperspectral plume column density + OGI spatial mask joint quantification). Tagged for future cv-ml workstream.
+
+### Cross-references
+
+- ADR-0008 (this follow-up's primary artifact): `docs/adr/ADR-0008-methane-real-data-adoption.md`
+- Sibling framework ADRs: ADR-0004 (substation), ADR-0005 (agriculture)
+- Sibling Stage 1 selection ADRs: ADR-0006 (agriculture GWHD), ADR-0007 (substation HuggingFace AndrzejDD)
+- Methane heads: `ml/inference/oil_gas/methane/models/{ogi_plume_unet,hyperspectral_plume_detector,tdlas_plume_detector}.py`
+- Methane model cards: `ml/cards/oil_gas/methane/{ogi_plume_unet,hyperspectral_plume_detector,tdlas_plume_detector}.md`
+- Existing OGI synthetic trainer: `scripts/train_methane_ogi_synthetic.py` (the template for the future Stage 1 trainer)
+- IP framework: `compliance/frameworks/intellectual_property.md` §4.2 (training-data IP rows to be added at per-head Stage 1 adoption)
+- Jurisdiction reference: `compliance/jurisdictions/us_federal.md` — "Oil & gas — methane regulation" section (EPA OOOOa/OOOOb + PHMSA 49 CFR 192 + CARB + Colorado AQCC)
+
+### Honest scope reminder
+
+ADR-0008 lands the framework, NOT a selection. Zero claims of "methane head advanced to real-data" — all three heads remain at their current stage. The path forward per head is:
+- **`ogi_plume_unet`**: blocked on either GasVid author-contact (procedural) OR per-tenant Candidate 6 onboarding (commercial)
+- **`hyperspectral_plume_detector`**: Stage 1 via Candidate 1 Stanford CC-BY 4.0 is the cleanest near-term path — a future per-head selection ADR would land it
+- **`tdlas_plume_detector`**: structurally blocked on per-tenant Candidate 6; no public-corpus path
+
+The three platform domain frameworks (ADR-0004 substation + ADR-0005 agriculture + ADR-0008 methane) are now complete; solar uses the older ADR-0001 IRSAD precedent (predates the framework-vs-selection ADR split). Two domains have Stage 1 selections landed (agriculture via ADR-0006 GWHD; substation via ADR-0007 HF AndrzejDD). Methane Stage 1 selection is next-actionable when a candidate clears the procedural blockers.
+
+**Pytest**: 197/197 passing (documentation-only workstream — no code paths affected).
+
+**No new event types**: this workstream introduces no new audit-log event types per the platform's discipline.
