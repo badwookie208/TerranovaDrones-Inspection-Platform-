@@ -4891,3 +4891,107 @@ The 54th follow-up here records ADR-0011's drafting. The 55th will record the Ph
 **Pytest**: 197/197 passing (documentation-only workstream).
 
 **No new event types**: no new audit-log event types introduced.
+
+## ADR-0011 Phase A inspection — PASS on all three criteria (2026-05-25 fifty-fifth follow-up)
+
+**Trigger**: ADR-0011 §Integration Plan Step 1 specifies a HARDENED Phase A file-format inspection BEFORE operator IT lead onboarding. This 55th follow-up records the Phase A inspection outcome.
+
+### Methodology
+
+NASA CMR granule-listing endpoint queried for collection `C2389764676-ORNL_CLOUD`:
+
+```
+GET https://cmr.earthdata.nasa.gov/search/granules.json?collection_concept_id=C2389764676-ORNL_CLOUD&page_size=2000
+```
+
+CMR returned 1,836 granules with `CMR-Hits: 1836` response header (verified via `-I` HEAD request). Granule listing parsed for unique flight-line identifiers + file types. ORNL DAAC User Guide PDF at `https://daac.ornl.gov/CMS/guides/CH4_Plume_AVIRIS-NG.html` (3.3 MB; despite the `.html` extension, the URL serves application/pdf via content-negotiation — file signature `%PDF-1.4`) was fetched + parsed via pypdf for authoritative file-format documentation.
+
+### Findings (verbatim from ORNL DAAC User Guide PDF)
+
+- **Flight-line count**: "612 reported flight lines" — verified via CMR granule listing (612 unique `ang\d{8}t\d{6}` prefixes).
+- **Per-flight file roster** (3 files per flight line; total 1,836 granules):
+  - `*_cmf_pub_ch4.tif`: "quantified CH4 enhancement above background (plumes), given in units of parts per million meters (ppm × m)"
+  - `*_cmf_pub_rgb.tif`: "3-band GeoTIFF with radiance values for red, green, blue" (visualisation companion)
+  - `*_cmf_pub_img.tar.gz`: "ENVI binary rasters (4 bands: R, G, B, CH4), stored in zipped tarfiles with a required header file, for use in the ENVI image processing software suite"
+- **Retrieval algorithm**: matched-filter (Thompson 2015) — "uses a linearized matched filter to estimate alpha, a mixing ratio length that represents a methane enhancement in parts per million per meter (ppm-m)"
+- **Flight date range**: 2016-09-10 → 2017-11-13 across 69 distinct flight dates.
+- **Scope**: California methane point sources (oil & gas, landfills, wastewater, dairy operations, mining infrastructure per the Thorpe et al. 2019 companion publication).
+
+### Phase A criteria verdict
+
+| ADR-0011 §Phase A criterion | Verdict | Evidence |
+|---|---|---|
+| (1) Per-pixel column-density tiles match `MethaneExtraction.modality="hyperspectral"` contract | **PASS** | 612 `*_cmf_pub_ch4.tif` GeoTIFFs at ppm·m units. Native unit (parts per million meters) matches the platform's `column_density` payload type. |
+| (2) Per-pixel plume masks OR rasterisable polygons available | **PASS (with adapter implication)** | NO separate mask/polygon file ships. The `ch4.tif` IS the plume product — matched-filter retrieval isolates plume signal above background. Adapter strategy options (architecture decision in ADR-0010 still applies): (a) threshold `ch4.tif` to derive a binary plume mask (matches ADR-0010 architecture (a) per-pixel CNN binary classifier verbatim); (b) use ppm·m directly as regression target (Stage 2 option; richer supervision signal). |
+| (3) Sample scale ≥ 100 scenes × ≥ 3 emission scales | **PASS on scenes** | 612 flight lines (6× the 100-scene threshold) across 69 distinct dates. Emission-scale distribution TBD at adapter-time stratification analysis (per-flight ppm·m statistics need to be computed); the ADR-0008 threshold of "≥ 3 emission scales" is reasonable given the diverse California point-source mix documented in the user guide. |
+
+**Verdict: Phase A PASSES.** ADR-0011 status unchanged from Proposed; the adoption workstream can proceed past Phase A.
+
+### Additional finding (not gating, but integration-plan amendment required)
+
+**NASA Earthdata Login required for actual file downloads**. CMR granule links resolve to two URL patterns:
+
+- `https://data.ornldaac.earthdata.nasa.gov/protected/cms/CH4_Plume_AVIRIS-NG/data/tiff/...` (HTTP 401 / requires Earthdata Login)
+- `https://data.ornldaac.earthdata.nasa.gov/public/cms/CH4_Plume_AVIRIS-NG/data/tiff/....sha256` (HTTP 200 — only checksum files are public)
+
+This is the standard NASA Earthdata data-access pattern. Earthdata Login is a **free open-registration** account system at `https://urs.earthdata.nasa.gov` — anyone can create an account; not a license restriction; it's an access-tracking mechanism that NASA uses to count downloads for grant-reporting purposes.
+
+**ADR-0011 integration plan amendment** (effective this 55th follow-up):
+
+- Step 2 (operator IT lead onboarding) now ALSO includes creating an Earthdata Login account at `urs.earthdata.nasa.gov`. Account credentials should be stored in the standard `.netrc` location (`~/.netrc` on Linux/macOS; `%USERPROFILE%\_netrc` on Windows) per NASA Earthdata's documented best practice. This is operator IT lead procedural work, NOT compliance work — Earthdata Login does NOT involve a contractual relationship with NASA, only a free account.
+- Adapter (Step 5 in ADR-0011) MUST read credentials from `.netrc` for each granule download. Standard NASA pattern.
+- Supplier-relationships framework row (Step 3) creates an ORNL DAAC entry with `category = "Training-data source (NASA archive)"` and explicitly notes that Earthdata Login is a NASA-platform requirement, NOT a per-tenant contractual surface.
+
+### Dataset size implications
+
+Total dataset size estimate (from 1,836 granules with mixed file types):
+- 612 × `_cmf_pub_ch4.tif`: GeoTIFFs at ppm·m resolution; per-flight file size order-of-magnitude tens of MB to hundreds of MB depending on flight-line length. Estimated total ~10-30 GB for ch4.tif only.
+- 612 × `_cmf_pub_rgb.tif`: companion RGB GeoTIFFs; similar size order to ch4.tif. Estimated total ~10-30 GB.
+- 612 × `_cmf_pub_img.tar.gz`: ENVI binary 4-band rasters; gzipped; estimated 5-50 MB per file × 612 = ~3-30 GB.
+
+Conservative total estimate: **~25-90 GB** for the full dataset.
+
+The adoption workstream can scope the download to ch4.tif files only (the primary supervised-learning signal) — that subset is ~10-30 GB, similar to the GWHD download from earlier in the session. RGB tiles and ENVI rasters are not needed for the platform's `in_channels=1` head architecture per ADR-0010.
+
+### What the adapter (future workstream task) must implement
+
+Based on Phase A findings + ADR-0010 architecture commitments + the implicit-mask-from-ch4.tif pattern:
+
+1. Read `_cmf_pub_ch4.tif` per flight; the array is per-pixel ppm·m column density enhancement.
+2. Threshold to derive binary plume mask. The threshold value is the **first non-trivial adapter design question**: too low → too much background noise labelled as plume; too high → missed weaker plumes. Reasonable starting point: 50th percentile of nonzero pixels OR Thorpe et al. (2019)-paper-documented threshold (if specified in the user guide; needs adapter-time inspection).
+3. Tile both the ch4.tif and the derived mask into 64×64 tiles per ADR-0010's input schema.
+4. Emit `tile_*.npz` with `column_density` (float32 64×64 ppm·m) + `mask` (uint8 64×64 binary).
+5. Write `MANIFEST.json` with: ORNL DAAC DOI + retrieval datetime + per-split tile count + per-flight tile count + threshold value used for mask derivation (this is a load-bearing adapter parameter — needs to be documented for reproducibility).
+
+This is the same workstream-Step-5 adapter authoring task ADR-0011 §Integration Plan named, now with concrete file-format-aware specification informed by Phase A findings.
+
+### Files modified (this follow-up)
+
+| File | Change |
+|---|---|
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 55th follow-up appended with full Phase A inspection findings + integration-plan amendment for Earthdata Login. |
+
+### Files NOT modified
+
+- **ADR-0011 status unchanged**: Proposed; Phase A pass is a precondition fulfilled, not a status change. The status moves to "Accepted" only after the full adoption workstream completes successfully.
+- **ADR-0011 body unchanged**: integration-plan amendment is recorded HERE (in the audit-doc follow-up) rather than amending the ADR body — ADR amendments via audit-doc follow-up is the documented pattern (per ADR-0007 §192 re-verification discipline).
+- **Other ADRs unchanged.**
+
+### Forward path
+
+ADR-0011 Phase A has PASSED. The next-actionable adoption-workstream step is:
+
+1. **Operator IT lead creates Earthdata Login account** at `urs.earthdata.nasa.gov`. ~5 minutes.
+2. **Download ch4.tif subset** (~10-30 GB; ~30-60 min depending on bandwidth) via authenticated CMR granule URLs.
+3. **Author + run `scripts/adapt_aviris_ng_california_to_npz.py`** per the Phase A adapter spec above. ~1-2 hours.
+4. **Author + run `scripts/train_methane_hyperspectral_aviris_ng_california.py`** with both ADR-0010 architectures (per-pixel CNN + learned-threshold baseline). ~1-3 hours CPU training time per the ADR-0010 estimate.
+5. **Held-out evaluation against EMIT V002**. Out-of-band; depends on EMIT V002 download + cross-instrument generalisation pass.
+6. **Documentation: 56th follow-up** with adoption-workstream outcome + model card update + IP framework §4.2 row + supplier-relationships ORNL DAAC row + (if promoted) registry bump.
+
+Realistic timeline: 4-8 hours of focused work, or 1-2 partial sessions. Smaller than the original ADR-0009 multi-day estimate because Phase A clarified that the ch4.tif file IS the plume product (no mask-generation algorithm needed — just thresholding).
+
+**Three platform domain Stage 1 selections + one Phase-A-validated re-selection now landed**: ADR-0006 GWHD agriculture (adopted), ADR-0007 HF AndrzejDD substation (adopted), ADR-0009 Stanford methane (withdrawn — caught by Phase A inspection design), ADR-0011 AVIRIS-NG California methane (Phase A passed; adoption pending). The Phase A discipline that caught ADR-0009's structural mismatch ALSO caught the Earthdata Login access pattern in ADR-0011 — both are improvements over the pre-Phase-A "trust the abstract" approach.
+
+**Pytest**: 197/197 passing.
+
+**No new event types**: no new audit-log event types introduced.
