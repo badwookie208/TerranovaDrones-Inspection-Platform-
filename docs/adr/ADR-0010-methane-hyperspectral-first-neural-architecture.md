@@ -1,6 +1,6 @@
 # ADR-0010: Methane `hyperspectral_plume_detector` first-neural-architecture decision
 
-- **Status**: Proposed
+- **Status**: Proposed (architecture decision retained; sibling dataset-selection ADR-0009 was WITHDRAWN 2026-05-25 after adoption-time inspection found Stanford 2024-2025 is ground-truth-only. The architecture decision in this ADR — per-pixel CNN + learned-threshold baseline + Transformer rejected for Stage 1 — is **dataset-agnostic** and survives any future Stage 1 re-selection. See the 52nd audit-doc follow-up for the Stanford withdrawal finding and the deferred re-selection plan.)
 - **Date**: 2026-05-25
 - **Domain**: Oil & gas (methane) — `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector.py`
 - **Decision-makers**: cv-ml agent (architecture); thermography agent (retrieval input contract); platform owner.

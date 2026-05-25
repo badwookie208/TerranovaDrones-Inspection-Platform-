@@ -4629,3 +4629,78 @@ ADR-0010 lands the ARCHITECTURE decision. Zero claims of "hyperspectral methane 
 **Pytest**: 197/197 passing (documentation-only workstream — no code paths affected).
 
 **No new event types**: this workstream introduces no new audit-log event types per the platform's discipline.
+
+## ADR-0009 WITHDRAWN — Stanford 2024-2025 is ground-truth-ONLY (2026-05-25 fifty-second follow-up)
+
+**Trigger**: 51st follow-up landed ADR-0010 (architecture decision). The user immediately authorised driving the post-ADR-0009 adoption workstream. **Phase A inspection (Stanford dataset structure) surfaced a finding that invalidates ADR-0009's Stage 1 selection.**
+
+### The finding
+
+Stanford Digital Repository PURL `qh001qt3946` cocina metadata (6.5 MB JSON; full structural manifest including `structural.contains[*].structural.contains[*]` per-file entries) parsed at 2026-05-25 14:0X UTC. Total: **7,125 files / 2.61 GB**. File-extension breakdown:
+
+| Extension | Count | Content |
+|---|---|---|
+| `.webp` | 3,863 | Sky-camera images (~30s interval) for visual release confirmation |
+| `.csv` | 1,937 | Gas-flow release time-series (1s) + wind/meteorological data (5s) |
+| `.txt` | 645 | Per-release metadata + schema reference files (`gas_release_variables.txt`, `wind+met_variables.txt`, `satellite_codes.txt`) |
+| `.jpg`, `.png`, `.heic`, `.jpeg` | 678 | Additional confirmation images |
+| `.xlsx` | 2 | Summary spreadsheets |
+| **Satellite scenes (`.tif`, `.nc`, `.hdf`, `.h5`, `.envi`, etc.)** | **0** | **None** |
+
+Directory structure: `2024-2025 release data - all Phases/Phase 0 (Aug - Dec 2024)/{date}_{satellite_code}/...` — per-release-event folders named with the satellite code (`_EN`, `_GH5`, `_S2C`, `_WV`, `_GH4`, `_GH8`, `_GH6`, etc.). Each per-release folder contains: `{date}_{satcode}_releasedata.csv` (gas flow), `{date}_{satcode}_summary.csv` (event summary), `{date}_wind+meteorological_data.csv` (met data), `summary_report.txt`.
+
+**The 12 satellite instruments referenced in the abstract refer to OVERPASSES, not redistributed imagery.** The dataset's `satellite_codes.txt` (906 bytes) maps the codes to satellite names but the actual hyperspectral scenes acquired during those overpasses are NOT in this dataset — operators must obtain them separately from each satellite's data provider (NASA EMIT EOSDIS, JPL AVIRIS-NG portal, Sentinel-5P TROPOMI Copernicus, vendor portals for GHGSat / S2C / private constellations, etc.).
+
+### What this means for ADR-0009
+
+ADR-0009's integration plan step 5 specified: "Per release event: extracts the satellite scene matching the release window + co-registers retrieval product + builds per-pixel plume mask from release-coordinate + wind + diffusion model". **The "extracts the satellite scene" step is impossible from this dataset alone** — Stanford ships ground truth (release rates + meteorology + visual confirmation), not satellite imagery. ADR-0009's Stage 1 selection is therefore **structurally infeasible as written**.
+
+### Why this wasn't surfaced in the research pass
+
+Both compliance + cv-ml agents reported on the dataset's existence based on (a) the abstract's description ("hundreds of controlled releases conducted at two locations... coincide with overpasses from 12 satellite instruments") and (b) verbatim license verification (CC-BY 4.0 confirmed on host page). Neither agent inspected the cocina file manifest at adoption time. **The platform's re-verification discipline (per ADR-0007 §192) catches exactly this class of finding: license + abstract suffice for the SELECTION ADR; file-structure inspection is the ADOPTION-WORKSTREAM check that revealed the structural mismatch.**
+
+This is the discipline working as designed — the cost is one wasted SELECTION ADR (ADR-0009); the benefit is no wasted adoption workstream chasing an impossible target.
+
+### Actions taken (this follow-up)
+
+1. **ADR-0009 status updated**: Proposed → **WITHDRAWN 2026-05-25**. Header explains the withdrawal reason + cross-references this follow-up.
+2. **ADR-0010 status annotated**: architecture decision (per-pixel CNN + learned-threshold baseline + Transformer rejected for Stage 1) is **dataset-agnostic** and survives any future Stage 1 re-selection. ADR-0010 stays valid.
+3. **ADR-0008 framework stays valid** — the candidate-roster enumeration including Candidates 1 + 2 + 3 still reflects what's publicly available. The withdrawal is specific to ADR-0009's _selection_ of Candidate 1, not to Candidate 1's existence in the roster.
+4. **`_external/stanford_hyperspectral_methane_2024_2025/` directory NOT created** — no bulk download attempted. Only the 6.5 MB cocina metadata + 36 KB landing-page HTML were fetched for inspection. Total adoption-workstream disk footprint: ~7 MB ephemeral in `$env:TEMP`.
+
+### Forward paths (deferred to a future session)
+
+Three options enumerated for the user; user selected option 1 (defer + document):
+
+1. **DEFER (chosen)** — document the finding cleanly; mark ADR-0009 withdrawn; defer re-selection to a future session.
+2. Pivot to EMIT V002 as primary corpus (EOSDIS open data; ships actual plume complexes) — would have lost controlled-release ground truth but is operationally feasible today without further license verification.
+3. Pivot to AVIRIS-NG IS-GEO benchmarks (Candidate 3 from ADR-0008) — license is "Caltech / JPL with US Government sponsorship" but unverified verbatim on host page; would require a fresh compliance research pass on JPL landing page.
+
+The future re-selection ADR (a hypothetical ADR-0011 or later) would need to address the structural issue: **the methane hyperspectral Stage 1 corpus must include actual satellite scenes (column-density tiles or raw radiance), NOT just ground-truth metadata**. A two-corpus join pattern (Stanford ground truth + EMIT/AVIRIS-NG scenes, joined via overpass timestamp + lat/lon proximity) is technically feasible but is a much larger workstream than the original ADR-0009 plan + requires the satellite-scene corpus to also pass selection-criterion verification.
+
+### Honest scope reminder
+
+This is the FIRST adoption-time inspection that has caught a structural mismatch between selection-ADR assumptions and adoption reality. Substation (ADR-0007 / HF AndrzejDD) and agriculture (ADR-0006 / GWHD) adoptions both passed adoption-time inspection — those corpora ARE what their abstracts said they were. Stanford 2024-2025 was the third Stage 1 selection landed today, and it's the one where the platform's discipline produced a "don't proceed" signal.
+
+**Zero claims of "wasted work"**: the discipline is to surface findings honestly and amend the plan, not to ship broken adoptions. ADR-0009 withdrawal is a SUCCESS of the platform's "re-verification at adoption is mandatory" rule, not a failure of the research process. The cost (one ADR's drafting time + 7 MB of metadata inspection) is minimal compared to the cost would have been (downloading 2.6 GB + writing an adapter that can't work + debugging for hours before realising the scenes aren't there).
+
+### Files modified (this follow-up)
+
+| File | Change |
+|---|---|
+| `docs/adr/ADR-0009-methane-hyperspectral-first-real-data-adoption.md` | Status updated Proposed → WITHDRAWN with full reason + cross-reference to this follow-up |
+| `docs/adr/ADR-0010-methane-hyperspectral-first-neural-architecture.md` | Status annotated to flag dataset-agnostic preservation; architecture decision unchanged |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 52nd follow-up appended |
+
+### Files NOT modified (deliberately)
+
+- **`ml/inference/oil_gas/methane/_version.py`** — registry stays at `hyperspectral_plume_detector-0.1.0-scaffold`. No advancement happened; no rollback needed.
+- **`compliance/frameworks/intellectual_property.md` §4.2** — no new row added (no dataset actually adopted).
+- **`compliance/frameworks/supplier_relationships.md`** — no Stanford Digital Repository supplier-register row created (no operator IT lead onboarding happened).
+- **`ml/cards/oil_gas/methane/hyperspectral_plume_detector.md`** — no Stage 1 adoption section appended (no adoption to document).
+
+These are the rows that WOULD have been added if the adoption succeeded. Their non-existence is itself the audit-evidence that no false-progress claims were made.
+
+**Pytest**: 197/197 passing (documentation-only workstream).
+
+**Domain posture at session close (revised from 50th follow-up)**: solar 1/1 head at real-data; agriculture 1/4 head at real-data; substation 1/4 head at real-data; methane **0/3** heads at real-data (no change from session start — `ogi_plume_unet` is at synthetic-v1 `0.1.0-candidate`; `hyperspectral_plume_detector` and `tdlas_plume_detector` are at `0.1.0-scaffold` rule-based). The session DID advance the methane domain's DOCUMENTATION (ADR-0008 framework + ADR-0009 withdrawn-with-finding + ADR-0010 architecture-decision-preserved) but DID NOT advance any head off the scaffold/candidate ceiling. **Honest scope: methane domain has more documented forward paths than at session start but the same number of real-data heads.**
