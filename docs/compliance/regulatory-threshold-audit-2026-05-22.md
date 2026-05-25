@@ -4460,3 +4460,92 @@ The three platform domain frameworks (ADR-0004 substation + ADR-0005 agriculture
 **Pytest**: 197/197 passing (documentation-only workstream — no code paths affected).
 
 **No new event types**: this workstream introduces no new audit-log event types per the platform's discipline.
+
+## ADR-0009 — Methane hyperspectral Stage 1 SELECTION landed (2026-05-25 fiftieth follow-up)
+
+**Trigger**: 49th follow-up landed ADR-0008 (methane real-data adoption FRAMEWORK). This 50th follow-up records the immediate Stage 1 SELECTION ADR for the `hyperspectral_plume_detector` head specifically — the analogue of ADR-0006 (GWHD agriculture Stage 1) and ADR-0007 (HF AndrzejDD substation Stage 1).
+
+**Verification pass** (same-day re-verification per ADR-0007 §192 discipline):
+
+- **Stanford Digital Repository landing page re-fetched 2026-05-25 19:58 UTC** at `https://purl.stanford.edu/qh001qt3946`. License string "Creative Commons Attribution 4.0 International license (CC BY)" still present + verbatim. Page size 36,793 bytes; cocina JSON metadata 6.5 MB (full structural metadata + file list available for the adoption workstream).
+- **MODS metadata extracted** for verbatim citation: "Reuland, F., Adams, T., Kort, E. A., and Brandt, A. R. (2025). *Large-Scale Controlled Methane Releases for Satellite-Based Detection and Emission Quantification of Methane Point-Sources*. Version 5. Stanford Digital Repository. Available at `https://purl.stanford.edu/qh001qt3946/version/5`. `https://doi.org/10.25740/qh001qt3946`."
+- **Dataset version**: 5 (latest; deposited 2026-03-15; creation period 2024-08-02 to 2025-12-31).
+- **Authors**: Frances Reuland (ORCID `0000-0001-9463-7931`), Taylor Adams, Kevin Galvin, Eric A. Kort, Adam R. Brandt.
+- **Held-out validation corpus**: NASA EMIT L2B Estimated Methane Plume Complexes V002 at DOI `10.5067/EMIT/EMITL2BCH4PLM.002` (V001 decommissioned 2026-03-26; V002 only). License string "openly shared, without restriction, in accordance with the EOSDIS Data Use and Citation Guidance" verbatim per the compliance agent's 2026-05-25 verification.
+
+### Decision (ADR-0009 landing 2026-05-25)
+
+The platform adopts the **Stanford 2024-2025 Large-Scale Controlled Methane Releases** dataset (CC-BY 4.0) as the Stage 1 first-real-data corpus for the methane `hyperspectral_plume_detector` head, paired with **NASA EMIT L2B V002** as the held-out-site validation corpus per cv-ml Criterion 7. The two sibling methane heads (`ogi_plume_unet` and `tdlas_plume_detector`) stay deferred per ADR-0008's existing first-adoption analysis (OGI gated on GasVid author-contact OR Candidate 6 per-tenant LDAR; TDLAS structurally blocked on per-tenant Candidate 6 ONLY).
+
+### Materially-larger-than-previous-Stage-1-adoptions HONEST SCOPE
+
+ADR-0009's adoption workstream is **larger than ADR-0006 (GWHD) and ADR-0007 (HF AndrzejDD)** for a load-bearing reason:
+
+| Domain | Stage 1 corpus | Existing head architecture | Workstream pattern |
+|---|---|---|---|
+| Agriculture (ADR-0006) | GWHD CC-BY 4.0 | `PlantCounter` density-map CNN already trained on synthetic v1 | Re-train existing CNN on new corpus |
+| Substation (ADR-0007) | HF AndrzejDD Apache-2.0 | `ComponentClassifier` 3-block CNN already trained on synthetic v1 | Re-train existing CNN on new corpus (38-min CPU run; same-day completion) |
+| **Methane (ADR-0009)** | **Stanford CC-BY 4.0** | `HyperspectralPlumeDetector` RULE-BASED z-score scaffold; NO learned parameters; NO neural architecture | **Architect first neural model + author trainer + adapter + train + evaluate** — multi-day workstream |
+
+ADR-0009 is the SELECTION ADR. The adoption workstream (architecture decision + adapter + trainer + actual training run + model card + IP framework row + audit-doc follow-up #51) is a separate larger workstream that does NOT land same-day from ADR-0009.
+
+### Why hyperspectral instead of OGI for Stage 1
+
+Per ADR-0008's first-adoption analysis (carried into ADR-0009's Decision section):
+
+- **OGI**: Candidate 7 GasVid Stanford = most realistic OGI Stage 1 candidate (~669,600 FLIR GF320 frames at METEC). **License NOT on landing page**; author-contact procedural step required before adoption. Historical precedent (TasselNet author-contact per ADR-0005) suggests weeks-to-months timeline.
+- **Hyperspectral**: Candidate 1 Stanford = clean CC-BY 4.0 verbatim on host page TODAY. Candidate 2 EMIT V002 = clean EOSDIS open data for held-out validation.
+- **TDLAS**: structurally blocked; no public corpus.
+
+Hyperspectral has the cleanest license path TODAY despite the bigger architectural lift. OGI has the existing-CNN architecture but the license blocker is unknown-duration. Choosing hyperspectral over OGI for Stage 1 is the disciplined call.
+
+### Why Stanford + EMIT (multi-corpus split) instead of single-corpus train/val
+
+The substation ADR-0007 adoption explicitly noted its limitation: the HF AndrzejDD val split was same-distribution with train, NOT held-out-customer-site. The cv-ml hard rule requires DIFFERENT sites; same-distribution val is a Stage 1 compromise, not the long-term posture.
+
+For hyperspectral, the ADR-0008 framework Criterion 7 explicitly anticipated multi-corpus splits: "Validation set may come from a different Candidate than training." ADR-0009 implements this pattern:
+
+- **Train on Stanford**: 2 Western US controlled-release sites, 12 satellite instruments, known release rates, full meteorological context. Supervised-learning signal grade-A.
+- **Validate on EMIT V002**: global operational scenes (ISS imaging spectrometer; 60m resolution; algorithmic-retrieval ground truth — independent of Stanford's release-rate ground truth). Cross-instrument generalisation test.
+
+This is the cv-ml hard rule's intent satisfied via multi-corpus split. **Stage advancement remains at `-candidate`, NOT `-shadow`** — EMIT is not a customer site. `-shadow` advancement still requires per-tenant Candidate 6 OR a published held-out-customer-site benchmark.
+
+### Files added (this follow-up's drafting workstream)
+
+| File | Change |
+|---|---|
+| `docs/adr/ADR-0009-methane-hyperspectral-first-real-data-adoption.md` | NEW (~370 lines) — the methane hyperspectral Stage 1 SELECTION ADR. Status: Proposed. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 50th follow-up appended. |
+
+### NOT in this follow-up's drafting workstream (tagged for the post-ADR-0009 adoption workstream)
+
+- **First-neural-architecture decision** for the hyperspectral head. Three candidate architectures enumerated in ADR-0009 integration plan step 4: (a) small per-pixel CNN; (b) hyperspectral-aware Transformer (à la MethaneMapper); (c) learned-threshold-over-retrieval. The adoption workstream's first task is the architecture decision; may merit a sibling ADR.
+- **Per-release mask-generation methodology**. Stanford's per-release gas flow rate + wind + meteorological data feeds an atmospheric-dispersion model (e.g. Gaussian plume) to produce per-pixel masks at the satellite scene resolution. The adapter MUST validate the mask-generation algorithm before training.
+- **`scripts/adapt_stanford_hyperspectral_methane_to_npz.py`** — the adapter. Tagged for the adoption workstream once the architecture + mask-generation decisions are made.
+- **`scripts/train_methane_hyperspectral_stanford.py`** — the trainer. Tagged for the same adoption workstream.
+- **`ml/training/oil_gas/methane/data/hyperspectral_stanford_v1/MANIFEST.json`** — populated at adoption.
+- **`ml/inference/oil_gas/methane/_version.py`** registry bump from `0.1.0-scaffold` → `0.2.0-candidate` for `hyperspectral`. Tagged for the post-training-run workstream.
+- **`HyperspectralPlumeDetector.from_pretrained()`** contract change from raising `NotImplementedError` to loading weights. Tagged for the post-training-run workstream.
+- **Model card update** for `ml/cards/oil_gas/methane/hyperspectral_plume_detector.md` with the Stage 1 adoption sub-section (per the ADR-0007 model-card-update precedent). Tagged for the adoption workstream.
+- **IP framework §4.2 training-data row population** for the Stanford CC-BY 4.0 adoption. Tagged for the post-training-run workstream.
+- **Supplier-relationships framework Stanford Digital Repository row creation**. Tagged for the operator IT lead onboarding step.
+- **51st audit-doc follow-up** — appended after the actual training run lands (analogue of GWHD adoption's 36th follow-up + AndrzejDD adoption's 48th follow-up).
+
+### Cross-references
+
+- ADR-0009 (this follow-up's primary artifact): `docs/adr/ADR-0009-methane-hyperspectral-first-real-data-adoption.md`
+- Framework ADR superseded for `hyperspectral_plume_detector` only: `docs/adr/ADR-0008-methane-real-data-adoption.md` — the deferral remains in force for `ogi_plume_unet` and `tdlas_plume_detector`.
+- Agriculture precedent: `docs/adr/ADR-0006-gwhd-adoption.md` + 35th/36th audit-doc follow-ups (same CC-BY 4.0 license class).
+- Substation precedent: `docs/adr/ADR-0007-substation-component-classifier-first-real-data-adoption.md` + 47th/48th audit-doc follow-ups (same Stage 1 SELECTION + adoption-workstream pattern).
+- Methane heads: `ml/inference/oil_gas/methane/models/{ogi_plume_unet,hyperspectral_plume_detector,tdlas_plume_detector}.py`
+- Methane model cards: `ml/cards/oil_gas/methane/{ogi_plume_unet,hyperspectral_plume_detector,tdlas_plume_detector}.md`
+
+### Honest scope reminder
+
+ADR-0009 lands the SELECTION. Zero claims of "hyperspectral methane head advanced to real-data" — head remains at `0.1.0-scaffold` rule-based until the adoption workstream lands the first neural model. The adoption workstream is realistically 2-5 days (architecture decision + adapter + trainer + training + held-out evaluation + debugging cycle), NOT same-day. The procedural ADR-0006 → 36th-follow-up + ADR-0007 → 48th-follow-up same-day timeline does NOT extend to ADR-0009.
+
+**Three platform domain Stage 1 selections now landed**: ADR-0006 (agriculture GWHD), ADR-0007 (substation HF AndrzejDD), ADR-0009 (methane hyperspectral Stanford). Solar uses older ADR-0001 IRSAD precedent. **Three of four domains now have Stage 1 selections committed**; methane's `ogi_plume_unet` + `tdlas_plume_detector` remain deferred per ADR-0008 + ADR-0009's explicit "Out of scope" sections.
+
+**Pytest**: 197/197 passing (documentation-only workstream — no code paths affected).
+
+**No new event types**: this workstream introduces no new audit-log event types per the platform's discipline.
