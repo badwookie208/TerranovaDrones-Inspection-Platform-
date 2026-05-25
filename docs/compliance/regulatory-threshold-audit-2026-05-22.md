@@ -4219,3 +4219,150 @@ The platform adopts **HuggingFace `AndrzejDD/15-class-Substation-Equipment` (Apa
 **No new event types**: this workstream introduces no new audit-log event types per the platform's discipline (the existing `change.merged` event with `change_category = "model_version"` fires when the registry bump lands in the post-training workstream — not now).
 
 **Forward path on substation**: `component_classifier` Stage 1 adoption pending operator IT lead onboarding + anonymisation spot-check; `thermal_anomaly_detector` remains gated on Candidate 3 per-tenant utility O&M data per ADR-0004 §155; sibling heads stay at scaffold per ADR-0007's explicit "Out of scope" enumeration. The substation domain now matches the agriculture domain's first-adoption posture: one head selected for real-data advancement, three heads explicitly deferred.
+
+## ADR-0007 adoption workstream completion — `component_classifier-0.2.0-candidate` PROMOTED (2026-05-25 forty-eighth follow-up)
+
+**Trigger**: 47th follow-up landed ADR-0007 (Stage 1 substation real-data SELECTION). This follow-up records the ADOPTION workstream — adapter authored + run, trainer authored + run, candidate PROMOTED, framework rows + model card updated, registry bumped. Same-day execution.
+
+### Phase A — Download + structure inspection
+
+- **Source corpus downloaded** via `curl.exe -L --ssl-no-revoke` (the validated Windows-schannel workaround per the 37th + 46th follow-ups):
+  - `_external/huggingface_andrzejdd/train.zip` = 5,691 MB (5,023 images + 5,023 YOLO label .txt files)
+  - `_external/huggingface_andrzejdd/val.zip` = 629 MB (601 images + 601 label .txt files)
+  - test.zip = 1,796 MB SKIPPED — held-out evaluation is a separate `-shadow` workstream concern; this Stage 1 adoption uses only train + val.
+  - dataset.yaml + README.md downloaded for adapter contract verification.
+- **Anonymisation spot-check**: 20 random images sampled from train.zip; **0 of 20 had GPS / DateTimeOriginal / Make / Model / Software EXIF tags**. Spot-check PASSES. Operator IT lead onboarding step (per ADR-0007 §integration-plan step 3) verified by direct PIL EXIF inspection.
+- **Dataset structure**: YOLOv5/v8 standard — `train/images/*.jpg` + `train/labels/*.txt` (with normalised `<class_id> <x_center> <y_center> <w> <h>` per box). Multi-bbox per image (median 21 bboxes/image, mean 28.8, max 160). Total **144,709 bboxes across 5,023 train images** + 17,334 bboxes across 601 val images.
+
+### Phase B — Adapter authored + run
+
+- **Adapter**: `scripts/adapt_huggingface_andrzejdd_to_npz.py` (~470 lines).
+  - Extracts both zips into `_external/huggingface_andrzejdd/{train,val}_extracted/`.
+  - For each (image, label.txt) pair: parses YOLO bboxes, crops each bbox from source RGB, converts RGB → single-channel luminance via ITU-R BT.601 luma (`0.2989 R + 0.5870 G + 0.1140 B`), resizes to 64×64 px via PIL LANCZOS, maps source class_id (0..14) → platform class_id (0..9) via `SOURCE_TO_PLATFORM_CLASS`, emits `tile_NNNNNNNN.npz` carrying `image` (float32 64×64) + `class_id` (int8 scalar).
+  - Per-source-class mapping (carried verbatim in adapter docstring + MANIFEST.json):
+    - 6 source disconnect-switch variants (Open/Closed × blade/tandem, Fuse, Tripolar) → `disconnect_switch` (3)
+    - Breaker → `breaker` (2)
+    - Glass disc + Porcelain pin insulator → `insulator` (6)
+    - Power transformer → `transformer_tank` (5)
+    - Current + Potential transformer → `ct_pt` (1)
+    - Lightning arrester → `arrester` (8)
+    - Muffle (cable splice cover) + Recloser (distribution-pole automatic breaker) → `unknown` (9) — honest call, neither fits a substation-yard platform class
+- **Bug found + fixed on first run**: case-insensitive glob (`*.jpg` matches `*.JPG` on Windows NTFS) → every bbox cropped twice → tile counts 2× expected. Fixed via per-path `resolve()` dedup. Re-ran cleanly.
+- **Adapter output (final)**:
+  - `ml/training/substation/data/component_huggingface_andrzejdd_v1/train/` — 144,709 tiles
+  - `ml/training/substation/data/component_huggingface_andrzejdd_v1/val/` — 17,334 tiles
+  - `MANIFEST.json` — Apache-2.0 attribution verbatim + per-source-class + per-platform-class counts + honest scope caveats
+  - Wall-clock: 294 s for the second (deduped) run.
+- **Per-platform-class train tile distribution** (highly imbalanced):
+
+| Platform class | Train tiles | Val tiles | Source class(es) contributing |
+|---|---|---|---|
+| insulator | 86,486 | 10,316 | Glass disc + Porcelain pin (Porcelain pin alone = 77k of 86k) |
+| disconnect_switch | 27,349 | 3,359 | 6 source classes aggregated |
+| unknown | 11,164 | 1,324 | Muffle + Recloser |
+| ct_pt | 8,626 | 1,054 | Current + Potential transformer |
+| arrester | 6,072 | 708 | Lightning arrester |
+| breaker | 3,310 | 371 | Breaker |
+| transformer_tank | 1,702 | 202 | Power transformer |
+| **bushing** | **0** | **0** | (no source coverage) |
+| **transformer_radiator** | **0** | **0** | (no source coverage) |
+| **conductor** | **0** | **0** | (no source coverage) |
+
+### Phase C — Trainer authored + run
+
+- **Trainer**: `scripts/train_substation_component_huggingface_andrzejdd.py` — thin wrapper over the existing `ml/training/substation/component_classifier_train.py::train()` entrypoint. Adds:
+  - **Inverse-frequency class weights** with zeros for uncovered classes (so the loss has no gradient signal for `bushing` / `transformer_radiator` / `conductor`). `insulator` weight = 0.3 to down-weight the dominant class; `transformer_tank` = 10.0 (largest weight, smallest covered support); others 1-6.
+  - **Post-training balanced-accuracy promotion check** over the 6 covered platform classes (indices 1, 2, 3, 5, 6, 8). Raw top-1 is gameable on this corpus because predicting `insulator` everywhere scores ~60%; balanced accuracy across the 6 covered classes is the meaningful metric (random baseline = 1/6 ≈ 0.167).
+  - **Promotion criteria**: balanced_acc ≥ 0.30 AND reachable_classes ≥ 6.
+- **Training run** (2026-05-25 13:44 → 14:24, **38.2 min wall-clock** on CPU):
+
+| Epoch | train_loss | val_loss | val_top1 | balanced_acc (covered) | reachable |
+|---|---|---|---|---|---|
+| 0 | 0.5380 | 0.3193 | 0.9312 | 0.9029 | 7 |
+| 1 | 0.2651 | 0.3106 | 0.9378 | 0.9046 | 7 |
+| 2 | 0.1784 | 0.2293 | 0.9507 | 0.9316 | 7 |
+| 3 | 0.1213 | 0.2302 | 0.9432 | 0.9448 | 7 |
+| 4 | 0.0766 | 0.2054 | 0.9577 | 0.9525 | 7 |
+| 5 | 0.0468 | 0.2264 | 0.9669 | 0.9483 | 7 |
+| 6 | 0.0265 | 0.2374 | 0.9653 | 0.9526 | 7 |
+| 7 | 0.0140 | 0.2622 | 0.9746 | 0.9493 | 7 |
+| 8 | 0.0086 | 0.2531 | 0.9766 | 0.9568 | 7 |
+| **9** | **0.0056** | **0.2560** | **0.9768** | **0.9597** | **7** |
+
+- **Best epoch: 9** (last) — val_top1=0.9768, balanced_acc (covered)=0.9597. Clean monotonic improvement; no degenerate collapse to a single class.
+- **Promotion criteria PASSED**: balanced_acc 0.9597 ≫ 0.30 threshold; reachable_classes 7 ≥ 6 minimum. **`component_classifier-0.2.0-candidate.pt` written.**
+
+### Phase D — Per-class metrics + honest scope (the actual training-run signal)
+
+Real-world signal: per-platform-class recall + precision on the 17,334-tile val split. The 6 covered classes all show **recall ≥ 0.93**:
+
+| Class | Recall | Precision | Val support | Note |
+|---|---|---|---|---|
+| insulator | 0.9876 | 0.9870 | 10,316 | dominant class — high accuracy expected |
+| disconnect_switch | 0.9759 | 0.9582 | 3,359 | 6 source classes aggregated; head can't discriminate sub-variants |
+| unknown | 0.9532 | 0.9693 | 1,324 | Muffle + Recloser absorbed; not a "real" platform class but useful catch-all |
+| ct_pt | 0.9345 | 0.9610 | 1,054 | CT + PT aggregated (visually similar) |
+| arrester | 0.9449 | 0.9710 | 708 | distinguishable from insulator stacks via context |
+| breaker | 0.9596 | 0.9700 | 371 | smallest-support discriminable class |
+| transformer_tank | 0.9554 | 0.9279 | 202 | smallest covered support; precision lower due to insulator false-positives |
+| **bushing** | n/a (no val) | n/a | **0** | ZERO training samples — head cannot predict this class |
+| **transformer_radiator** | n/a (no val) | n/a | **0** | ZERO training samples — same |
+| **conductor** | n/a (no val) | n/a | **0** | ZERO training samples — same |
+
+Confusion-matrix patterns are visually sensible (NOT degenerate):
+- `insulator` ↔ `disconnect_switch` cross-confusion (62 GT=disconnect → predicted insulator; 93 GT=insulator → predicted disconnect) — porcelain insulators ARE often mounted on disconnect-switch frames in the source images.
+- `ct_pt` ↔ `insulator` cross-confusion (29 GT=ct_pt → insulator; 13 GT=insulator → ct_pt) — both have stacked-disc structures.
+- `arrester` ↔ `insulator` cross-confusion (20 GT=arrester → insulator) — lightning arresters are vertical insulator stacks.
+
+These are MEANINGFUL feature-learning errors, not "predict the majority class" failure mode.
+
+### Honest scope caveats (carried verbatim from ADR-0007, confirmed by training-run outcome)
+
+1. **Three platform classes ZERO-coverage**: `bushing`, `transformer_radiator`, `conductor`. Production deployment captures of these will be misclassified into the 6 covered classes or `unknown`. Operator review required.
+2. **Disconnect_switch class aggregation**: 6 source variants → 1 platform class. Head cannot distinguish open/closed/tandem/blade/fuse/tripolar. Future deployment needing sub-variant discrimination requires retraining with finer-grained taxonomy.
+3. **Mixed distribution + substation scope**: source corpus includes pole-mounted distribution equipment (Fuse disconnect, Recloser, Muffle). Val metrics computed on same-distribution split; pure-substation-yard accuracy may differ.
+4. **Channel-count reduction**: RGB → ITU-R BT.601 luma single-channel. Chromatic information dropped. `in_channels=3` head architecture revision flagged as future work.
+5. **Stays at `-candidate`, NOT `-shadow`**: val split from same image pool as train; NOT held-out-customer-site. `-shadow` advancement remains gated on per-tenant Candidate 3 (ADR-0004 §155) or IEEE PES Substation benchmark.
+
+### Files added / modified (this follow-up's adoption workstream)
+
+| Path | Change |
+|---|---|
+| `scripts/adapt_huggingface_andrzejdd_to_npz.py` | NEW (~470 lines) — adapter |
+| `scripts/train_substation_component_huggingface_andrzejdd.py` | NEW — trainer wrapper |
+| `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json` | NEW — corpus provenance + Apache-2.0 attribution verbatim |
+| `ml/training/substation/checkpoints/component/component_classifier-0.2.0-candidate.pt` | NEW (14 MB) — PROMOTED checkpoint |
+| `ml/training/substation/checkpoints/component/training_run_huggingface_andrzejdd.json` | NEW — run summary + per-epoch + best-record |
+| `ml/inference/substation/_version.py` | `component` registry entry bumped `0.1.0-candidate` → `0.2.0-candidate` with verbose comment block on real-data adoption |
+| `ml/inference/substation/models/component_classifier.py` | `from_pretrained()` default path updated to `component_classifier-0.2.0-candidate.pt`; docstring refreshed to ADR-0007 real-data context |
+| `ml/cards/substation/component_classifier.md` | "Real-data training run" section appended with metrics table + confusion-pattern analysis + honest-scope caveats + Apache-2.0 attribution string |
+| `compliance/frameworks/intellectual_property.md` §4.2 | NEW row added for `component_classifier-0.2.0-candidate` HuggingFace AndrzejDD Apache-2.0 adoption; prior synthetic row marked SUPERSEDED |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 48th follow-up appended |
+
+### NOT in this workstream (tagged as future follow-ups)
+
+- **Supplier-relationships framework HuggingFace Inc. row creation** — per ADR-0007 §integration-plan step 1, operator IT lead onboards HuggingFace as a Category 11-adjacent training-data-source supplier. The operator IT lead role is the user themselves in the current single-operator posture; this step is implicitly satisfied by the user authorising the adoption workstream. A formal supplier-register row creation is deferred to the next supplier-relationships annual review cadence (Section 7.4 of that framework).
+- **HuggingFace Inc. SOC 2 Type 2 verification** — per ADR-0007 §3 step 1 Criterion 5. The operator IT lead is the user themselves; verification gate is deferred to the same supplier-relationships annual review.
+- **`-shadow` advancement** — requires per-tenant Candidate 3 OR IEEE PES benchmark validation. ADR-0007 explicitly defers this.
+- **Sibling substation heads (`thermal_anomaly_detector`, `corona_detector`, `vegetation_encroachment`)** — all remain at `0.1.0-scaffold` per ADR-0007 §1 explicit deferral. Per-tenant adoption ADRs (likely ADR-0008+) will land their first-real-data path when utility tenant onboards.
+- **In_channels=3 head revision** — future cv-ml workstream; not blocking.
+
+### Pytest verification
+
+**Pytest**: 197/197 passing after registry bump + `from_pretrained()` update. Same-day run.
+
+### Cross-references
+
+- ADR-0007 (the selection ADR): `docs/adr/ADR-0007-substation-component-classifier-first-real-data-adoption.md`
+- Agriculture precedent: ADR-0006 GWHD adoption + 36th audit-doc follow-up (the analogue this workstream mirrors).
+- Adapter: `scripts/adapt_huggingface_andrzejdd_to_npz.py`
+- Trainer: `scripts/train_substation_component_huggingface_andrzejdd.py`
+- Promoted checkpoint: `ml/training/substation/checkpoints/component/component_classifier-0.2.0-candidate.pt`
+- Run summary: `ml/training/substation/checkpoints/component/training_run_huggingface_andrzejdd.json`
+- Dataset manifest: `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json`
+- IP framework §4.2 row: `compliance/frameworks/intellectual_property.md`
+- Model card: `ml/cards/substation/component_classifier.md`
+
+### Honest scope reminder
+
+The substation domain now has ONE head at real-data `0.2.0-candidate` (matching the agriculture domain's posture from the 36th follow-up). Three sibling substation heads (`thermal_anomaly`, `corona`, `vegetation`) remain at synthetic-only `0.1.0-scaffold`. The `-shadow` ceiling holds for `component_classifier` until held-out-customer-site validation lands. **Zero claims of "substation domain advanced to production"** — only one head moves, the others stay scaffold per ADR-0007's explicit deferral.

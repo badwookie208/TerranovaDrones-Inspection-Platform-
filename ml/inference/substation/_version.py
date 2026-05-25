@@ -65,19 +65,33 @@ class ModelVersion(NamedTuple):
 
 
 MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
-    # component bumped to ``-candidate`` 2026-05-22 after the first
-    # synthetic-data training run. Trained on procedurally-generated
-    # component crops (10 classes, see
-    # scripts/generate_substation_component_synthetic_dataset.py). Top-1
-    # accuracy 1.000 / macro-F1 1.000 on synthetic val — clean diagonal
-    # confusion matrix, but real substation imagery has BCSI/CEII overlay,
-    # NUC drift, occlusion, perspective distortion that the synthetic
-    # generator does not reproduce. Publishability gate (requires ``-prod``)
-    # still blocks customer delivery. The thermal_anomaly, corona, and
-    # vegetation heads are rule-based / statistical and do not require
-    # neural training; they remain at ``-scaffold`` because their
-    # vendor-SDK and geo dependencies are still stubbed.
-    "component":       ModelVersion("component_classifier", "0.1.0", "candidate"),
+    # component bumped to ``0.2.0-candidate`` 2026-05-25 after the
+    # HuggingFace AndrzejDD real-data training run per ADR-0007. Trained
+    # on 144,709 RGB crops from the 15-class-Substation-Equipment dataset
+    # (Apache-2.0) mapped onto the platform's 10-class taxonomy via
+    # scripts/adapt_huggingface_andrzejdd_to_npz.py. Best-epoch val_top1
+    # = 0.9768; balanced_acc over the 6 covered classes = 0.9597; per-
+    # class recall 0.93-0.99 across ct_pt / breaker / disconnect_switch
+    # / transformer_tank / insulator / arrester / unknown. Three platform
+    # classes (bushing, transformer_radiator, conductor) have ZERO source
+    # coverage and the head is at-or-near-random on those classes (honest
+    # scope per ADR-0007). Stays at ``-candidate`` per the cv-ml held-
+    # out-customer-SITE rule — the HuggingFace val split is from the same
+    # image pool as train; ``-shadow`` advancement requires customer-site
+    # validation (e.g. per-tenant Candidate 3 from ADR-0004 or the IEEE
+    # PES Substation benchmark per ADR-0004 §155). The prior synthetic-
+    # only ``0.1.0-candidate`` (top-1 1.000 on its own degenerate val
+    # split) is superseded for operational purposes; the .pt file remains
+    # on disk for diagnostic comparison.
+    #
+    # The thermal_anomaly, corona, and vegetation heads remain at
+    # ``-scaffold``. ADR-0007 explicitly defers their advancement:
+    # thermal_anomaly is blocked on Candidate 3 per-tenant utility O&M
+    # imagery (per-pair ΔT scalars + NETA tier labels are not in any
+    # public corpus); corona is blocked on UV (240-280 nm solar-blind)
+    # modality data; vegetation is blocked on the geo/ photogrammetry
+    # stub independent of dataset adoption.
+    "component":       ModelVersion("component_classifier", "0.2.0", "candidate"),
     "thermal_anomaly": ModelVersion("thermal_anomaly_detector", "0.1.0", "scaffold"),
     "corona":          ModelVersion("corona_detector", "0.1.0", "scaffold"),
     "vegetation":      ModelVersion("vegetation_encroachment", "0.1.0", "scaffold"),

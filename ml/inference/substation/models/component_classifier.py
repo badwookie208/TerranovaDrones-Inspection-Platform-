@@ -206,8 +206,10 @@ class ComponentClassifier(nn.Module):
         ----------
         weights_path
             Path to a ``torch.save``d dict with a ``model_state_dict`` key.
-            If ``None``, defaults to the synthetic-trained candidate at
-            ``ml/training/substation/checkpoints/component/component_classifier-0.1.0-candidate.pt``.
+            If ``None``, defaults to the HuggingFace-AndrzejDD-trained
+            candidate at
+            ``ml/training/substation/checkpoints/component/component_classifier-0.2.0-candidate.pt``
+            (promoted 2026-05-25 per ADR-0007).
 
         Returns
         -------
@@ -221,14 +223,18 @@ class ComponentClassifier(nn.Module):
 
         Notes
         -----
-        The current ``-candidate`` checkpoint was trained on synthetic
-        single-channel thermal crops (see
-        ``ml/cards/substation/component_classifier.md``). It exists to
-        demonstrate the training pipeline composes end-to-end and to give
-        downstream callers a real ``from_pretrained`` to exercise; it is
-        NOT production-ready. The path to ``-shadow`` requires a real
-        labelled corpus with a documented data-sharing agreement and a
-        NERC CIP data-classification scrub.
+        The current ``0.2.0-candidate`` checkpoint was trained on
+        HuggingFace ``AndrzejDD/15-class-Substation-Equipment`` (Apache-2.0)
+        per ADR-0007 — 144,709 single-channel luminance crops mapped onto
+        the platform's 10-class taxonomy. Best-epoch val_top1 = 0.9768;
+        balanced accuracy over the 6 covered platform classes = 0.9597.
+        Three platform classes (``bushing``, ``transformer_radiator``,
+        ``conductor``) have ZERO source-class coverage in this corpus and
+        the head is at-or-near-random on those classes. See
+        ``ml/cards/substation/component_classifier.md`` for the full
+        honest-scope caveats. Stays at ``-candidate`` per the cv-ml
+        held-out-customer-SITE rule; ``-shadow`` advancement requires
+        per-tenant Candidate 3 data or the IEEE PES Substation benchmark.
         """
         from pathlib import Path
 
@@ -241,15 +247,15 @@ class ComponentClassifier(nn.Module):
                 repo_root
                 / "ml" / "training" / "substation"
                 / "checkpoints" / "component"
-                / "component_classifier-0.1.0-candidate.pt"
+                / "component_classifier-0.2.0-candidate.pt"
             )
 
         ckpt_path = Path(weights_path)
         if not ckpt_path.is_file():
             raise FileNotFoundError(
                 f"ComponentClassifier.from_pretrained: checkpoint not found at {ckpt_path}. "
-                "Run scripts/train_substation_component_synthetic.py to produce "
-                "the candidate checkpoint, or pass a custom weights_path."
+                "Run scripts/train_substation_component_huggingface_andrzejdd.py to produce "
+                "the 0.2.0-candidate checkpoint, or pass a custom weights_path."
             )
 
         state = torch.load(ckpt_path, map_location="cpu", weights_only=True)

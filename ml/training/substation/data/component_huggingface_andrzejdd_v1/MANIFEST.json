@@ -1,0 +1,157 @@
+{
+  "source_corpus": "HuggingFace AndrzejDD/15-class-Substation-Equipment",
+  "source_url": "https://huggingface.co/datasets/AndrzejDD/15-class-Substation-Equipment",
+  "license": "Apache-2.0 (SPDX)",
+  "license_verified_on_host_page_utc": "2026-05-25T00:00:00Z",
+  "attribution_verbatim_apache_2_0": "Trained / derived from the \"15-class-Substation-Equipment\" dataset by AndrzejDD on HuggingFace, available at https://huggingface.co/datasets/AndrzejDD/15-class-Substation-Equipment. Used under the Apache License 2.0; the NOTICE file from the upstream distribution is preserved in _external/huggingface_andrzejdd/NOTICE (if present in the source distribution; the upstream README.md does not currently include a NOTICE file as of 2026-05-25, so this adapter preserves only the LICENSE-as-known and the upstream URL).",
+  "adopted_per_adr": "ADR-0007",
+  "adapter_script": "scripts/adapt_huggingface_andrzejdd_to_npz.py",
+  "tile_hw": [
+    64,
+    64
+  ],
+  "channel_count": 1,
+  "channel_reduction": "ITU-R BT.601 luma (0.2989 R + 0.5870 G + 0.1140 B)",
+  "platform_class_names": [
+    "bushing",
+    "ct_pt",
+    "breaker",
+    "disconnect_switch",
+    "transformer_radiator",
+    "transformer_tank",
+    "insulator",
+    "conductor",
+    "arrester",
+    "unknown"
+  ],
+  "source_class_names": [
+    "Open blade disconnect switch",
+    "Closed blade disconnect switch",
+    "Open tandem disconnect switch",
+    "Closed tandem disconnect switch",
+    "Breaker",
+    "Fuse disconnect switch",
+    "Glass disc insulator",
+    "Porcelain pin insulator",
+    "Muffle",
+    "Lightning arrester",
+    "Recloser",
+    "Power transformer",
+    "Current transformer",
+    "Potential transformer",
+    "Tripolar disconnect switch"
+  ],
+  "source_to_platform_class_mapping": {
+    "Open blade disconnect switch": "disconnect_switch",
+    "Closed blade disconnect switch": "disconnect_switch",
+    "Open tandem disconnect switch": "disconnect_switch",
+    "Closed tandem disconnect switch": "disconnect_switch",
+    "Breaker": "breaker",
+    "Fuse disconnect switch": "disconnect_switch",
+    "Glass disc insulator": "insulator",
+    "Porcelain pin insulator": "insulator",
+    "Muffle": "unknown",
+    "Lightning arrester": "arrester",
+    "Recloser": "unknown",
+    "Power transformer": "transformer_tank",
+    "Current transformer": "ct_pt",
+    "Potential transformer": "ct_pt",
+    "Tripolar disconnect switch": "disconnect_switch"
+  },
+  "platform_class_coverage": {
+    "covered_classes": [
+      "arrester",
+      "breaker",
+      "ct_pt",
+      "disconnect_switch",
+      "insulator",
+      "transformer_tank",
+      "unknown"
+    ],
+    "uncovered_classes_zero_training_data": [
+      "bushing",
+      "transformer_radiator",
+      "conductor"
+    ]
+  },
+  "honest_scope_caveats": [
+    "Partial taxonomy: 4 of 10 platform classes (bushing, transformer_radiator, conductor) have ZERO source-class coverage. Trained head will be at-or-near-random on those classes.",
+    "Heavy class imbalance: disconnect_switch is the destination of 6 of 15 source classes (Open/Closed/Tandem\u00d72/Fuse/Tripolar).",
+    "Distribution+substation mixed scope: source corpus includes pole-mounted distribution equipment (Fuse disconnect, Recloser, Muffle) alongside substation-yard equipment. Trained head's accuracy on pure substation-yard scenarios may differ from val metrics.",
+    "Channel-count reduction: RGB \u2192 single-channel luminance; chromatic information dropped. In_channels=3 head revision flagged for future work per ADR-0007."
+  ],
+  "splits": {
+    "train": {
+      "split": "train",
+      "n_source_image_label_pairs": 5023,
+      "n_tiles_written": 144709,
+      "n_invalid_bboxes": 0,
+      "per_platform_class_count": {
+        "bushing": 0,
+        "ct_pt": 8626,
+        "breaker": 3310,
+        "disconnect_switch": 27349,
+        "transformer_radiator": 0,
+        "transformer_tank": 1702,
+        "insulator": 86486,
+        "conductor": 0,
+        "arrester": 6072,
+        "unknown": 11164
+      },
+      "per_source_class_seen": {
+        "Open blade disconnect switch": 765,
+        "Closed blade disconnect switch": 17675,
+        "Open tandem disconnect switch": 2691,
+        "Closed tandem disconnect switch": 3451,
+        "Breaker": 3310,
+        "Fuse disconnect switch": 1452,
+        "Glass disc insulator": 9413,
+        "Porcelain pin insulator": 77073,
+        "Muffle": 5649,
+        "Lightning arrester": 6072,
+        "Recloser": 5515,
+        "Power transformer": 1702,
+        "Current transformer": 6626,
+        "Potential transformer": 2000,
+        "Tripolar disconnect switch": 1315
+      }
+    },
+    "val": {
+      "split": "val",
+      "n_source_image_label_pairs": 601,
+      "n_tiles_written": 17334,
+      "n_invalid_bboxes": 0,
+      "per_platform_class_count": {
+        "bushing": 0,
+        "ct_pt": 1054,
+        "breaker": 371,
+        "disconnect_switch": 3359,
+        "transformer_radiator": 0,
+        "transformer_tank": 202,
+        "insulator": 10316,
+        "conductor": 0,
+        "arrester": 708,
+        "unknown": 1324
+      },
+      "per_source_class_seen": {
+        "Open blade disconnect switch": 113,
+        "Closed blade disconnect switch": 2095,
+        "Open tandem disconnect switch": 359,
+        "Closed tandem disconnect switch": 435,
+        "Breaker": 371,
+        "Fuse disconnect switch": 185,
+        "Glass disc insulator": 1150,
+        "Porcelain pin insulator": 9166,
+        "Muffle": 660,
+        "Lightning arrester": 708,
+        "Recloser": 664,
+        "Power transformer": 202,
+        "Current transformer": 797,
+        "Potential transformer": 257,
+        "Tripolar disconnect switch": 172
+      }
+    }
+  },
+  "wall_clock_secs": 293.77194319991395,
+  "adapter_run_at_utc": "2026-05-25T18:43:46+00:00"
+}

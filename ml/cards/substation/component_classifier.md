@@ -1,8 +1,137 @@
 # Model card: `component_classifier`
 
-Model version (current stage): **`component_classifier-0.1.0-candidate`**
+Model version (current stage): **`component_classifier-0.2.0-candidate`** (promoted 2026-05-25 per ADR-0007 from the HuggingFace AndrzejDD real-data training run)
 
-Stage 1 real-data adoption: **Proposed via ADR-0007 (2026-05-25)** — HuggingFace `AndrzejDD/15-class-Substation-Equipment` (Apache-2.0). Selection landed; adapter + training run are the follow-up workstream. After that workstream completes, this head bumps to `0.2.0-candidate` (real-data-trained, still `-candidate` per the cv-ml held-out-customer-site rule).
+> ## Real-data training run (2026-05-25, PROMOTED to `0.2.0-candidate`)
+>
+> Per ADR-0007, the platform adopted HuggingFace
+> `AndrzejDD/15-class-Substation-Equipment` (Apache-2.0) as the Stage 1
+> first-real-data corpus for `component_classifier`. The adoption
+> workstream completed 2026-05-25; this head is now at
+> `0.2.0-candidate` (real-data-trained, still `-candidate` per the
+> cv-ml held-out-customer-SITE rule).
+>
+> ### Training-run summary
+>
+> - **Corpus**: 5,023 train + 601 val images → 144,709 train + 17,334
+>   val tiles after YOLO-bbox cropping + RGB→single-channel luminance
+>   conversion (`scripts/adapt_huggingface_andrzejdd_to_npz.py`).
+> - **Trainer**: `scripts/train_substation_component_huggingface_andrzejdd.py`
+>   wrapping the existing `train()` entrypoint at
+>   `ml/training/substation/component_classifier_train.py`. AdamW
+>   lr=1e-3, weight_decay=1e-4, cosine LR, batch_size=32, 10 epochs,
+>   inverse-frequency class weights (zero for uncovered classes).
+> - **Wall-clock**: 38.2 min on CPU (much faster than the ResNet-based
+>   GWHD agriculture runs because `ComponentClassifier` is a small
+>   3-block CNN — Conv2d 5×5 stride 2 → 3 residual blocks → global
+>   pool → 10-class linear head).
+> - **Best epoch**: 9 (last epoch — clean convergence, no overfitting
+>   in the balanced-accuracy signal even though val_loss plateaued).
+> - **Promotion criterion**: balanced accuracy over 6 covered platform
+>   classes ≥ 0.30 AND reachable_classes ≥ 6. Both passed (balanced_acc
+>   = 0.9597 ≫ 0.30; reachable_classes = 7).
+>
+> ### Real-data metrics (HuggingFace AndrzejDD val split, 17,334 tiles)
+>
+> | Metric | Value |
+> |---|---|
+> | val_top1 (raw, all 10 classes) | **0.9768** |
+> | val balanced accuracy (6 covered classes, mean per-class recall) | **0.9597** |
+> | reachable classes (non-zero predictions) | 7 / 10 |
+>
+> Per-platform-class recall + precision (val split, ordered by support):
+>
+> | Class | Recall | Precision | Val support |
+> |---|---|---|---|
+> | insulator | 0.9876 | 0.9870 | 10,316 |
+> | disconnect_switch | 0.9759 | 0.9582 | 3,359 |
+> | unknown | 0.9532 | 0.9693 | 1,324 |
+> | ct_pt | 0.9345 | 0.9610 | 1,054 |
+> | arrester | 0.9449 | 0.9710 | 708 |
+> | breaker | 0.9596 | 0.9700 | 371 |
+> | transformer_tank | 0.9554 | 0.9279 | 202 |
+> | **bushing** | n/a (zero training samples) | n/a | **0** |
+> | **transformer_radiator** | n/a (zero training samples) | n/a | **0** |
+> | **conductor** | n/a (zero training samples) | n/a | **0** |
+>
+> ### Honest scope caveats (carry-over from ADR-0007 + confirmed by training-run results)
+>
+> 1. **Three platform classes have ZERO training data**: `bushing`,
+>    `transformer_radiator`, `conductor`. The head will predict these
+>    classes essentially never (the val split also has zero samples in
+>    these classes, but production deployment captures of these
+>    components will be misclassified into the 6 covered classes or
+>    `unknown`). Operator review at deployment must spot-check these
+>    classes against ground-truth photos before relying on the head's
+>    output for them.
+> 2. **Disconnect_switch class is heavily aggregated**. Six of fifteen
+>    source classes (Open/Closed blade × 2 + Open/Closed tandem × 2 +
+>    Fuse + Tripolar) map to `disconnect_switch`. The head can identify
+>    "this is a disconnect" but cannot discriminate the source sub-
+>    variants. If a future deployment needs to distinguish e.g.
+>    open-blade vs closed-blade disconnects, this requires either a
+>    re-trained head with a finer-grained taxonomy or a follow-on
+>    classifier on top.
+> 3. **Mixed distribution + substation source scope**. The HuggingFace
+>    corpus includes pole-mounted distribution equipment (Fuse
+>    disconnect, Recloser, Muffle) alongside substation-yard equipment.
+>    The val metrics above are computed on the same-distribution split,
+>    NOT on pure-substation-yard imagery. Deployed accuracy on pure
+>    substation-yard captures (transformer banks, switchgear bays,
+>    breaker frames) may be lower because the head has learned features
+>    that include the visual signature of pole-mounted equipment.
+> 4. **Channel-count reduction (RGB → luminance)**. Adapter converts
+>    source RGB to single-channel ITU-R BT.601 luma to preserve the
+>    existing `in_channels=1` head architecture. Chromatic information
+>    is dropped. A future `in_channels=3` architecture revision could
+>    improve discrimination of chromatically-distinct equipment (e.g.
+>    painted-vs-galvanized steel transformer tanks). Tagged as out-of-
+>    scope future work in ADR-0007.
+> 5. **Stays at `-candidate`, NOT `-shadow`**. The val split is from
+>    the same image pool as train; this is NOT held-out-customer-site
+>    validation per the cv-ml hard rule. `-shadow` advancement remains
+>    gated on per-tenant Candidate 3 utility O&M data (per ADR-0004 §155)
+>    OR a published held-out-site benchmark (e.g. IEEE PES Substation
+>    Subcommittee corpus per ADR-0004 §155 third-ranked path).
+> 6. **Confusion-pattern signal**. The val confusion matrix shows
+>    visually-sensible cross-class confusion: insulator ↔
+>    disconnect_switch (porcelain insulators sit on disconnect-switch
+>    frames in the source images); ct_pt ↔ insulator (both have
+>    stacked-disc structures); arrester ↔ insulator (lightning arresters
+>    are vertical insulator stacks). These confusion patterns suggest
+>    the head has learned MEANINGFUL features and is not just memorising
+>    the dominant class.
+>
+> ### Apache-2.0 attribution (per ADR-0007)
+>
+> > Trained / derived from the "15-class-Substation-Equipment" dataset
+> > by AndrzejDD on HuggingFace, available at
+> > `https://huggingface.co/datasets/AndrzejDD/15-class-Substation-Equipment`.
+> > Used under the Apache License 2.0; the NOTICE file from the upstream
+> > distribution is preserved in `_external/huggingface_andrzejdd/NOTICE`
+> > (if present in the source distribution; the upstream README.md does
+> > not currently include a NOTICE file as of 2026-05-25, so this adapter
+> > preserves only the LICENSE-as-known and the upstream URL).
+>
+> The attribution string is hard-coded as `ATTRIBUTION_VERBATIM` in
+> `scripts/adapt_huggingface_andrzejdd_to_npz.py` so any downstream
+> artefact derived from this checkpoint auto-carries the attribution
+> verbatim. The MANIFEST.json at
+> `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json`
+> and the training-run JSON at
+> `ml/training/substation/checkpoints/component/training_run_huggingface_andrzejdd.json`
+> both carry the same attribution string.
+>
+> ### Diagnostic checkpoints preserved
+>
+> The synthetic-trained `0.1.0-candidate` remains on disk at
+> `ml/training/substation/checkpoints/component/component_classifier-0.1.0-candidate.pt`
+> for diagnostic comparison; it is superseded for operational purposes
+> by `0.2.0-candidate.pt`. Per-epoch diagnostic checkpoints
+> (`epoch_*.pt`) are NOT committed to git (per the `.gitignore`
+> exclusion landed with the initial commit).
+
+---
 
 > ## Stage 1 first-real-data adoption — ADR-0007 (2026-05-25, Proposed)
 >
