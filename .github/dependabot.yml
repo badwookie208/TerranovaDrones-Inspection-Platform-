@@ -1,0 +1,41 @@
+version: 2
+
+# Dependabot configuration.
+# - `pip`        : tracks the Python pins in requirements.txt.
+# - `github-actions` : tracks the workflow actions in .github/workflows/.
+#
+# Per the supplier-relationships framework (Category 11) and the
+# vulnerability-management framework (pip-audit weekly + per-PR), Dependabot
+# is an additional notification channel for upstream releases — NOT a
+# replacement for pip-audit's CVE scanning, which runs separately via
+# `bin/tnv-sca-scan.ps1`.
+#
+# Open-PR limit kept low so the dependency-update queue stays human-reviewable.
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Chicago"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "deps(pip)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/Chicago"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "deps(actions)"
