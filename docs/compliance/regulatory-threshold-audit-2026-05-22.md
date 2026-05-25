@@ -4160,3 +4160,62 @@ The next forward step for agriculture is **NOT another architectural retry**. It
 **CC-BY 4.0 attribution discipline maintained**: training_run_resnet18.json was not written (training killed before post-loop write); the verbatim attribution at `scripts/adapt_gwhd_to_npz.py` `ATTRIBUTION_VERBATIM` still applies to the underlying `plant_counter_gwhd_v1` corpus all 6 runs consumed.
 
 **Highest-leverage remaining step on agriculture**: **NONE under architectural workstreams**. The structural blocker is per-tenant corn/soy data; that workstream lives under `compliance` (DPA addendums) and `backend` (`farmer_confidential` flow-through) not under cv-ml. Architectural quick-wins are EXHAUSTED.
+
+## ADR-0007 — Stage 1 substation real-data adoption (2026-05-25 forty-seventh follow-up)
+
+**Trigger**: 46th follow-up closed the agriculture architectural-workstream loop. Forward motion on the platform pivots back to inter-domain progress; substation domain has been at synthetic-only `-candidate`/`-scaffold` across all four heads since the 2026-05-22 scaffold review. ADR-0004 (2026-05-23) enumerated 6 candidate datasets + selection criteria + first-adoption analysis but explicitly deferred the Stage 1 selection ("TO BE MADE" — pending operator IT lead onboarding + platform owner cost approval + per-tenant counsel review + compliance sign-off). This follow-up records the Stage 1 selection landing for the `component_classifier` head specifically.
+
+**Multi-agent research pass** (dispatched in parallel 2026-05-25):
+
+1. **`compliance` agent** — re-verified the license posture of ADR-0004's incumbent Candidates 1, 2, 4, 5 against their host pages via WebSearch + WebFetch, and cast a wider net (Mendeley Data, HuggingFace Datasets, Roboflow Universe, Zenodo, MDPI / IEEE / SciDB / arXiv academic supplementary) for any substation-equipment dataset with an explicit permissive license on the host page. Outcome: **ALL FOUR incumbent ADR-0004 candidates FAIL §3 license-explicit-on-host-page criterion** on 2026-05-25 re-verification — EPRI public ("Open Access" without explicit CC-BY SPDX), SciDB (WebFetch returned only title; license string not retrievable), T-IR11 MDPI (HTTP 403; no redistribution channel), arXiv 2311.11214 (no license on abstract), FLIR ADAS (CC BY-NC-SA NonCommercial — incompatible with commercial deployment). Two NEW candidates outside ADR-0004's roster surface with verified explicit licenses: **HuggingFace `AndrzejDD/15-class-Substation-Equipment`** (Apache-2.0, ~8.42 GB, 15 substation RGB classes) and **Roboflow `university-bswxt/substation-eobt2`** (Public Domain, ~2,000 substation RGB images, 4 classes). Mendeley Data `xwycx35grk` (CC-BY 4.0, 150 thermal substation images) is also surfaced but is too small for the `thermal_anomaly_detector` 5000-pair Criterion 1 floor — flagged as a possible held-out-evaluation corpus under Criterion 7.
+
+2. **`cv-ml` agent** — readiness assessment of all four substation heads against the candidates identified. Outcome: **only `component_classifier` has a plausible Stage 1 public-data path**. `thermal_anomaly_detector` remains gated on Candidate 3 per-tenant utility O&M data (per-pair operator-confirmed ΔT scalars + NETA tier labels are not in any public corpus); `corona_detector` is blocked on UV (240-280 nm solar-blind) modality which is not in any public roster; `vegetation_encroachment` is blocked on the `geo/` photogrammetry stub independent of dataset adoption. This is the exact agriculture analogue: GWHD/ADR-0006 advanced `plant_count` while `crop_stress`, `plant_count_points`, and `weed` stayed at scaffold.
+
+**Decision (ADR-0007 landing 2026-05-25)**:
+
+The platform adopts **HuggingFace `AndrzejDD/15-class-Substation-Equipment` (Apache-2.0)** as the Stage 1 first-real-data corpus for the substation `component_classifier` head, with **Roboflow `university-bswxt/substation-eobt2` (Public Domain)** documented as the alternative if HuggingFace hits an operator-IT-lead-review blocker (e.g., anonymisation posture non-conformant). The three sibling heads (`thermal_anomaly_detector`, `corona_detector`, `vegetation_encroachment`) stay at synthetic-only `-scaffold`/`-candidate` per ADR-0004's existing deferral analysis. Pattern is fully analogous to GWHD/ADR-0006 for agriculture.
+
+### Why HuggingFace AndrzejDD primary over Roboflow alternative
+
+- **License operational hygiene**: Apache-2.0 explicit SPDX identifier + already in the platform's IP framework §3 license inventory (joining the existing `streamlit`, `opencv-python`, `pip-audit` Apache-2.0 rows; no new license class introduced). Public Domain lacks an SPDX identifier and is harder to defend in supplier-relationships §4.1 due-diligence reviews.
+- **Taxonomy coverage**: 15 source classes vs 4. The platform's `ComponentClassifier.CLASS_NAMES` is a 10-class taxonomy; HuggingFace's 15 classes give the adapter more mapping candidates; Roboflow's 4 classes leave 6 of 10 platform classes unrepresented even before adapter mapping.
+- **Dataset structure**: HuggingFace ships with structured train/val/test splits via the standard `datasets` library load pattern; Roboflow Universe distributions typically ship as flat YOLO/COCO archives that the adapter must split itself (more adapter complexity).
+
+### Honest scope caveats (carried verbatim into ADR-0007's "Consequences — Negative")
+
+- **Partial-taxonomy adoption** — HuggingFace's 15 source classes don't map 1:1 onto the platform's 10-class taxonomy. Some source classes will collapse to `class_id=9 (unknown)`; some platform classes (likely `ct_pt`, `transformer_radiator`, `conductor`) may be under-represented in the resulting training distribution. Trained head will be best-effort on under-represented classes; documented in model card.
+- **Channel-count reduction** — the adapter converts RGB → single-channel luminance (`0.2989 R + 0.5870 G + 0.1140 B`) to compose with the existing `in_channels=1` head architecture. Chromatic information is dropped. Future head architecture revision to `in_channels=3` is flagged as a follow-up; not blocking for Stage 1.
+- **Stays at `-candidate`, NOT `-shadow`** — the cv-ml hard rule on held-out-customer-site validation is unsatisfied. No customer-site corpus exists yet. Same posture as `plant_counter-0.2.0-candidate` per ADR-0006. `-shadow` advancement remains gated on per-tenant Candidate 3 OR a published held-out-site corpus (e.g., IEEE PES Substation benchmark per ADR-0004 §155 third-ranked path).
+- **Three sibling heads remain at scaffold** — ADR-0007 does NOT change their posture. Per-tenant Candidate 3 adoption for `thermal_anomaly_detector` is tagged for a future ADR (likely ADR-0008 or later) when a utility tenant onboards with DPA training-data authorisation.
+
+### Files added / modified (this follow-up's drafting workstream)
+
+| File | Change |
+|---|---|
+| `docs/adr/ADR-0007-substation-component-classifier-first-real-data-adoption.md` | NEW — the Stage 1 selection ADR (~470 lines). |
+| `ml/cards/substation/component_classifier.md` | Stage 1 adoption sub-section appended above the existing synthetic-only caveat block; cross-references ADR-0007 + Apache-2.0 attribution discipline. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 47th follow-up appended. |
+
+### NOT included in this follow-up's drafting workstream (tagged for the follow-on adoption workstream)
+
+- `scripts/adapt_huggingface_andrzejdd_to_npz.py` — the adapter script. Tagged for a future workstream once operator IT lead confirms HuggingFace SOC 2 attestation + anonymisation spot-check pass.
+- `scripts/train_substation_component_huggingface_andrzejdd.py` — the training script. Tagged for the same follow-on workstream.
+- `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json` — populated at adoption.
+- `ml/inference/substation/_version.py` registry bump from `0.1.0-candidate` → `0.2.0-candidate` for `component_classifier`. Tagged for the post-training-run workstream.
+- `compliance/frameworks/intellectual_property.md` §4.2 training-data row population for the HuggingFace AndrzejDD adoption. Tagged for the post-training-run workstream (the row populates when the corpus is actually downloaded + the adapter runs + the Apache-2.0 attribution string is in the manifest).
+- `compliance/frameworks/supplier_relationships.md` HuggingFace Inc. supplier-register row creation. Tagged for the operator-IT-lead onboarding step of the integration plan (per ADR-0007 §3 step 1).
+- 48th audit-doc follow-up — appended after the actual training run lands (analogue of the GWHD adoption's 36th follow-up that documented the actual training-run outcome).
+
+### Cross-references
+
+- ADR-0007 (this follow-up's primary artifact): `docs/adr/ADR-0007-substation-component-classifier-first-real-data-adoption.md`
+- Framework ADR superseded for `component_classifier` only: `docs/adr/ADR-0004-substation-thermal-anomaly-real-data-adoption.md` — the deferral remains in force for `thermal_anomaly_detector`, `corona_detector`, `vegetation_encroachment`.
+- Agriculture precedent: `docs/adr/ADR-0006-gwhd-adoption.md` (Stage 1 first-real-data selection for plant_count); thirty-fifth + thirty-sixth audit-doc follow-ups documented that workstream.
+- Model card: `ml/cards/substation/component_classifier.md`.
+- Honest scope reminder per platform's audit-discipline pattern: this 47th follow-up + ADR-0007 lands the SELECTION; the actual training + promotion is a separate workstream with its own audit-doc follow-up. Zero claims of "trained model exists" — `component_classifier-0.2.0-candidate.pt` does NOT exist on disk yet.
+
+**Pytest**: 197/197 passing (no code paths affected — this is a documentation-only workstream).
+
+**No new event types**: this workstream introduces no new audit-log event types per the platform's discipline (the existing `change.merged` event with `change_category = "model_version"` fires when the registry bump lands in the post-training workstream — not now).
+
+**Forward path on substation**: `component_classifier` Stage 1 adoption pending operator IT lead onboarding + anonymisation spot-check; `thermal_anomaly_detector` remains gated on Candidate 3 per-tenant utility O&M data per ADR-0004 §155; sibling heads stay at scaffold per ADR-0007's explicit "Out of scope" enumeration. The substation domain now matches the agriculture domain's first-adoption posture: one head selected for real-data advancement, three heads explicitly deferred.

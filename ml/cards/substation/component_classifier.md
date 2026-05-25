@@ -2,6 +2,75 @@
 
 Model version (current stage): **`component_classifier-0.1.0-candidate`**
 
+Stage 1 real-data adoption: **Proposed via ADR-0007 (2026-05-25)** — HuggingFace `AndrzejDD/15-class-Substation-Equipment` (Apache-2.0). Selection landed; adapter + training run are the follow-up workstream. After that workstream completes, this head bumps to `0.2.0-candidate` (real-data-trained, still `-candidate` per the cv-ml held-out-customer-site rule).
+
+> ## Stage 1 first-real-data adoption — ADR-0007 (2026-05-25, Proposed)
+>
+> Per ADR-0004's substation-domain real-data adoption framework, the
+> Stage 1 selection for `component_classifier` landed 2026-05-25 under
+> ADR-0007: `docs/adr/ADR-0007-substation-component-classifier-first-real-data-adoption.md`.
+>
+> ### Selected corpus
+>
+> **HuggingFace `AndrzejDD/15-class-Substation-Equipment`** —
+> Apache-2.0 licensed (explicit on dataset card 2026-05-25), ~8.42 GB,
+> 15 source equipment classes mapped onto the platform's 10-class
+> `ComponentClassifier.CLASS_NAMES` taxonomy via a per-source-class
+> mapping table. RGB substation-yard imagery; the adapter converts to
+> single-channel luminance to compose with the existing `in_channels=1`
+> head architecture.
+>
+> ### Why HuggingFace AndrzejDD specifically
+>
+> ADR-0004's six incumbent candidates (EPRI public Distribution Imagery;
+> SciDB / T-IR11 / arXiv 2311.11214 academic thermal IR; NIST/IEEE PES
+> benchmarks; FLIR ADAS) ALL failed the §3 license-explicit-on-host-page
+> criterion when re-verified 2026-05-25. HuggingFace AndrzejDD is the
+> cleanest publicly-licensed substation-equipment corpus identified;
+> Roboflow `university-bswxt/substation-eobt2` (Public Domain, 4-class)
+> is the documented alternative if HuggingFace hits an operator-IT-lead-
+> review blocker.
+>
+> ### Honest scope caveats (per ADR-0007)
+>
+> - **Partial taxonomy.** HuggingFace's 15 source classes don't map 1:1
+>   onto the platform's 10-class taxonomy. `class_id=9 (unknown)`
+>   absorbs the unmapped source classes; some platform classes (likely
+>   `ct_pt`, `transformer_radiator`, `conductor`) may be under-
+>   represented in the resulting training distribution. The trained
+>   head will be best-effort on under-represented classes.
+> - **Channel-count reduction.** RGB → single-channel luminance keeps
+>   the existing head architecture intact but drops chromatic
+>   information. Future architecture revision to `in_channels=3` is
+>   flagged in ADR-0007's "Out of scope" section.
+> - **Stays at `-candidate`, NOT `-shadow`.** Same posture as
+>   `plant_counter-0.2.0-candidate` per ADR-0006. `-shadow` advancement
+>   requires held-out-customer-site validation per the cv-ml hard rule.
+> - **Three sibling heads remain at scaffold.** ADR-0007 advances
+>   `component_classifier` ONLY. `thermal_anomaly_detector` is gated on
+>   Candidate 3 (per-tenant utility O&M imagery) per ADR-0004 §155;
+>   `corona_detector` is gated on UV-modality data;
+>   `vegetation_encroachment` is gated on `geo/` photogrammetry
+>   independent of dataset adoption.
+>
+> ### Apache-2.0 attribution (mandatory at follow-up workstream)
+>
+> Once the adapter + trainer run lands the `0.2.0-candidate` checkpoint,
+> the following Apache-2.0 attribution string MUST appear in:
+> `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json`,
+> the training-run summary JSON, the model card "Training data" section
+> (where it currently says "synthetic v1"), and any customer-facing
+> deliverable that incorporates output from the trained head:
+>
+> > Trained / derived from the "15-class-Substation-Equipment" dataset
+> > by AndrzejDD on HuggingFace, available at
+> > `https://huggingface.co/datasets/AndrzejDD/15-class-Substation-Equipment`.
+> > Used under the Apache License 2.0; the NOTICE file from the upstream
+> > distribution is preserved in this platform's
+> > `_external/huggingface_substation_andrzejdd/NOTICE` at adoption.
+
+---
+
 > ## ⚠ Training-data caveat — read before any deployment decision
 >
 > **The current `-candidate` checkpoint was trained on synthetic data only.**
