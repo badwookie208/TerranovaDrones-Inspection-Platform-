@@ -4704,3 +4704,102 @@ These are the rows that WOULD have been added if the adoption succeeded. Their n
 **Pytest**: 197/197 passing (documentation-only workstream).
 
 **Domain posture at session close (revised from 50th follow-up)**: solar 1/1 head at real-data; agriculture 1/4 head at real-data; substation 1/4 head at real-data; methane **0/3** heads at real-data (no change from session start — `ogi_plume_unet` is at synthetic-v1 `0.1.0-candidate`; `hyperspectral_plume_detector` and `tdlas_plume_detector` are at `0.1.0-scaffold` rule-based). The session DID advance the methane domain's DOCUMENTATION (ADR-0008 framework + ADR-0009 withdrawn-with-finding + ADR-0010 architecture-decision-preserved) but DID NOT advance any head off the scaffold/candidate ceiling. **Honest scope: methane domain has more documented forward paths than at session start but the same number of real-data heads.**
+
+## AVIRIS-NG license re-verification — ORNL DAAC distribution is CC0 (2026-05-25 fifty-third follow-up)
+
+**Trigger**: 52nd follow-up withdrew ADR-0009 (Stanford 2024-2025 was ground-truth-only). The user authorised pivoting to AVIRIS-NG (ADR-0008 Candidate 3) with license re-verification as the gating step before any new Stage 1 selection. This 53rd follow-up records the verification pass — verbatim license language extracted from three independent NASA sources.
+
+### Three-source verification pass
+
+**Source 1 — JPL-direct distribution (the FAILING path)**:
+
+- URL: `https://avirisng.jpl.nasa.gov/benchmark_methane_data.html`
+- Dataset name: AVIRIS-NG IS-GEO Benchmark Methane Data (JPL-CH4-detection-2017-V1.0; Four Corners area)
+- Associated PDF: `https://avirisng.jpl.nasa.gov/pdf/20171030_Four_Corners_Campaign_Dataset_Description.pdf` (1.5 MB; 15 pages; pypdf-extracted via the platform's thermo-venv)
+- **Verbatim license language extracted from PDF**:
+  - **"Copyright 2017, California Institute of Technology"** (page iii header)
+  - **"US Government Sponsorship Acknowledged"** (repeated through PDF)
+  - **"How to Cite This Benchmark"** section providing required citation language
+- **No explicit Creative Commons / public domain / commercial-redistribution grant on the landing page OR in the PDF.**
+- **Verdict**: **FAILS ADR-0008 §Criterion 3**. The Caltech-copyright-with-Government-sponsorship language acknowledges federal funding but does NOT grant commercial-redistribution rights. Same posture pattern as GasVid (academic dataset, no explicit license on host page).
+
+**Source 2 — NASA Earthdata data-use policy (the GOVERNING DEFAULT)**:
+
+- URL: `https://www.earthdata.nasa.gov/learn/use-data/data-use-policy`
+- **Verbatim license language extracted 2026-05-25**:
+  - **"Unless the content is marked with a use restriction or license, data provided from a NASA-led mission are licensed as Creative Commons Zero (CC0)"**
+  - NASA non-endorsement clause: "NASA material may not be used to suggest or imply endorsement by NASA or by any NASA employee of a commercial product, service, or activity, or used in any manner that might mislead" (applies to how the platform NAMES/MARKETS derived models — NOT a restriction on commercial USE of the data for training)
+- **The CC0 default**: Creative Commons Zero / Public Domain Dedication = most permissive license possible; explicitly allows commercial use; no attribution requirement; no share-alike. The default applies to ALL NASA-led mission data UNLESS marked with a per-dataset override.
+
+**Source 3 — NASA Common Metadata Repository (CMR) — per-dataset override check**:
+
+- API endpoint: `https://cmr.earthdata.nasa.gov/search/collections.umm_json?keyword=AVIRIS-NG+methane+plume+California`
+- Returned exactly 1 collection: `C2389764676-ORNL_CLOUD` / Short Name `CH4_Plume_AVIRIS-NG_1727`
+- **Verbatim metadata extracted**:
+  - **Title**: "Methane Plumes Derived from AVIRIS-NG over Point Sources across California, 2016-2017"
+  - **Citation**: "Thorpe, A.K., B.D. Bue, D.R. Thompson, and R.M. Duren. 2019. Methane Plumes Derived from AVIRIS-NG over Point Sources across California, 2016-2017. ORNL DAAC, Oak Ridge, Tennessee, USA. https://doi.org/10.3334/ORNLDAAC/1727"
+  - **UseConstraints.LicenseURL**: `{"Linkage": "https://science.nasa.gov/earth-science/earth-science-data/data-information-policy", "Name": "Data Use Policy"}`
+  - **No `UseConstraints.LicenseText` or `UseConstraints.Description` carrying a per-dataset override**.
+  - **No `AccessConstraints` field present** (i.e. no access restrictions beyond the general policy).
+- **Interpretation**: the dataset's UseConstraints points only to NASA's Earth Science Data and Information Policy. NO per-dataset override. Combined with Source 2's NASA Earthdata default ("CC0 unless marked with a restriction"), the dataset inherits CC0 governance.
+
+### Verdict
+
+**ORNL DAAC distribution of AVIRIS-NG California 2016-2017 (DOI `10.3334/ORNLDAAC/1727`; CMR collection `C2389764676-ORNL_CLOUD`; ShortName `CH4_Plume_AVIRIS-NG_1727`) is licensed CC0 by NASA's data-information policy default — PROVISIONALLY PASSES ADR-0008 §Criterion 3.**
+
+Important distinction for any future Stage 1 selection ADR:
+
+| Distribution channel | Governance | Verdict |
+|---|---|---|
+| JPL-direct (`avirisng.jpl.nasa.gov`) — Four Corners 2017 benchmark | Caltech copyright + US Govt sponsorship; no explicit CC/public-domain grant | **FAIL** |
+| **ORNL DAAC (`daac.ornl.gov` / NASA Earthdata)** — California 2016-2017 | NASA Earth Science Data and Information Policy → CC0 default | **PASS** |
+
+A future Stage 1 selection ADR for AVIRIS-NG MUST cite the ORNL DAAC DOI (`10.3334/ORNLDAAC/1727`), NOT the JPL-direct landing page — different governance, different verdicts.
+
+### "Provisionally" — what's left to verify at adoption
+
+Two operator-IT-lead verification steps that are NOT blocking for ADR purposes but are required at adoption-workstream time:
+
+1. **NASA Earth Science Data and Information Policy page** (linked from the CMR UseConstraints) should be re-fetched at adoption moment to confirm the CC0 default still holds. Per ADR-0007 §192 re-verification discipline.
+2. **Dataset technical contents inspection at adoption** — the dataset's actual file format (column-density tiles? plume polygon annotations? AVIRIS-NG scenes separately?) must be inspected to confirm it matches the platform's `MethaneExtraction.modality = "hyperspectral"` input contract. **This is the same adoption-Phase-A inspection that caught the Stanford ground-truth-only issue in the 52nd follow-up.** License-passes-Criterion-3 is necessary but NOT sufficient — technical fitness must also pass.
+
+### Dataset description summary (from CMR + ADR-0008 §Candidate 3)
+
+- **Scope**: methane plumes detected over POINT SOURCES across California, 2016-2017 (oil & gas extraction infrastructure, landfills, wastewater, dairy operations, mining)
+- **Sensor**: NASA-JPL AVIRIS-NG (Next-Generation Airborne Visible InfraRed Imaging Spectrometer) — airborne, NOT satellite
+- **Authors**: Thorpe, Bue, Thompson, Duren (JPL methane / NASA Carbon Monitoring System / ACCESS program)
+- **Archive**: ORNL DAAC (Oak Ridge National Laboratory Distributed Active Archive Center)
+- **Sample scale**: CMR metadata doesn't expose file count directly; per ADR-0008 §Candidate 3 the related 2020 IS-GEO benchmark has "10 AVIRIS-NG scenes" — the 2016-2017 California collection scale is TBD at adoption-time file-manifest inspection.
+
+### Why this verification doesn't UNCONDITIONALLY pass
+
+License is one of multiple criteria in ADR-0008 §Selection Criteria. Criterion 3 (license) is now PROVISIONALLY satisfied via the CC0 default. Other criteria still need adoption-time verification:
+
+- **Criterion 1 (≥ 100 scenes × ≥ 3 emission scales)**: depends on the actual file count + plume-event distribution in the ORNL DAAC collection. TBD at adoption.
+- **Criterion 2 (annotation completeness)**: depends on whether the dataset ships per-pixel column-density + plume masks OR plume polygons OR something else. TBD at adoption.
+- **Criterion 7 (held-out-site validation)**: California 2016-2017 alone is single-state scope; held-out validation may need a SECOND corpus (e.g. EMIT V002, which the 49th follow-up identified as EOSDIS-open). TBD at adoption.
+
+These are technical-fitness questions, NOT compliance/license questions. A future Stage 1 selection ADR (hypothetical ADR-0011) would draft the selection contingent on the technical inspection passing at adoption.
+
+### Forward path (deferred to user decision)
+
+This 53rd follow-up records the license verification — the deliverable the user asked for ("pivot to AVIRIS-NG, verify license"). **No new Stage 1 selection ADR authored in this follow-up.** Two natural next steps:
+
+1. **Stop here**: license verification recorded; future session drafts the new Stage 1 selection ADR (ADR-0011) for AVIRIS-NG California + does the adoption-time technical inspection. Disciplined stop.
+2. **Continue to draft ADR-0011**: with license verification complete, the new Stage 1 selection ADR is ready to be drafted. Adoption-time technical inspection still gates the actual adoption workstream.
+
+### Files modified (this follow-up)
+
+| File | Change |
+|---|---|
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 53rd follow-up appended with full three-source verification + verdict. |
+
+### Files NOT modified
+
+- **ADR-0008 status unchanged**: framework still Proposed. The 53rd follow-up refines Candidate 3's posture without changing the framework.
+- **ADR-0009 status unchanged**: still WITHDRAWN per the 52nd follow-up. AVIRIS-NG verification is FORWARD-LOOKING for a new ADR-0011, not a recovery of ADR-0009.
+- **No new ADR drafted**: 53rd follow-up records the verification; ADR-0011 (if/when authored) lands the new selection.
+
+**Pytest**: 197/197 passing (documentation-only workstream).
+
+**No new event types**: no new audit-log event types introduced.
