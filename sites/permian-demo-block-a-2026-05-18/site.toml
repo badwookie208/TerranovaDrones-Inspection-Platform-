@@ -1,0 +1,37 @@
+# Site-specific configuration for Permian-Demo-Block-A
+
+[site]
+name        = "Permian Demo Block A"
+short_id    = "permian-demo-block-a-2026-05-18"
+capacity_mw = 75.0
+location    = "Permian Basin, Reeves County, TX, USA"
+crs_local   = "EPSG:32613"
+
+[customer]
+name      = "Acme Energy Holdings"
+logo_path = ""
+
+[flight]
+date              = "2026-05-18"
+pilot             = "J. Martinez"
+pilot_credential  = "ITC Level II, Part 107 sUAS"
+aircraft          = "M3T"
+altitude_m_agl    = 40
+thermal_gsd_cm    = 4.7
+overlap           = "80 / 80"
+photogrammetry    = "DJI Terra 4.5 (radiometric, Scene=Field)"
+
+[loss_model]
+module_w_dc                  = 550
+specific_yield_kwh_per_kw    = 1820
+tariff_usd_per_kwh           = 0.052
+performance_ratio            = 0.83
+
+[acquisition]
+irradiance_w_per_m2     = 920
+wind_avg_m_per_s        = 2.4
+wind_gust_m_per_s       = 5.1
+ambient_c_takeoff       = 28
+ambient_c_landing       = 32
+reflected_temp_c        = -25
+notes                   = "Clear sky, no curtailment, all 18 inverters online."

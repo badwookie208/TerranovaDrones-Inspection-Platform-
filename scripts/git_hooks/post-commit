@@ -1,0 +1,35 @@
+#!/bin/sh
+# TerranovaDrones platform post-commit hook
+# Emits a change.merged audit event to compliance/audit/platform_meta_audit_log.jsonl
+# Best-effort: failure here MUST NOT interfere with git operations.
+# Install via: bin/install-git-hooks.ps1
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$REPO_ROOT" ]; then
+  # Cannot determine repo root; exit cleanly.
+  exit 0
+fi
+
+# Locate Python: prefer the repo venv (Windows path first, then POSIX),
+# fall back to PATH python, then give up quietly.
+if [ -f "$REPO_ROOT/venv/Scripts/python.exe" ]; then
+  PYTHON="$REPO_ROOT/venv/Scripts/python.exe"
+elif [ -f "$REPO_ROOT/venv/bin/python" ]; then
+  PYTHON="$REPO_ROOT/venv/bin/python"
+elif command -v python >/dev/null 2>&1; then
+  PYTHON="python"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON="python3"
+else
+  # No Python found; skip silently.
+  exit 0
+fi
+
+cd "$REPO_ROOT" || exit 0
+
+# Run the post-commit hook helper.  Redirect stderr to /dev/null so a noisy
+# failure does not pollute the terminal during normal git operations.
+# The '|| true' guarantees this script always exits 0.
+"$PYTHON" -m tnv.post_commit_hook --repo-root "$REPO_ROOT" 2>/dev/null || true
+
+exit 0

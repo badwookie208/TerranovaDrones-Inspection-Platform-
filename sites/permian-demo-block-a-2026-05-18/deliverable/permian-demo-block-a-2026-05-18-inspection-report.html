@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Permian Demo Block A — PV Thermography Report</title>
+<link rel="stylesheet" href="report.css">
+<style>
+  /* Per-report running footer strings (left + right). Bottom-center page counter is in report.css. */
+  @page {
+    @bottom-left {
+      content: "Terranova Drones  \00b7  PERMIAN-DEMO-BLOCK-A-2026-05-18";
+      font-family: "Segoe UI", Calibri, Arial, sans-serif;
+      font-size: 8pt; color: #5a6470;
+      border-top: 1px solid #c8d0d8;
+      padding-top: 4pt; vertical-align: top;
+    }
+    @bottom-right {
+      content: "CONFIDENTIAL  \00b7  Acme Energy Holdings";
+      font-family: "Segoe UI", Calibri, Arial, sans-serif;
+      font-size: 8pt; color: #5a6470;
+      letter-spacing: 0.08em;
+      border-top: 1px solid #c8d0d8;
+      padding-top: 4pt; vertical-align: top;
+    }
+  }
+  /* Suppress all running footers on the cover (it has its own bespoke footer). */
+  @page :first {
+    @bottom-left   { content: ""; border-top: none; }
+    @bottom-center { content: ""; border-top: none; }
+    @bottom-right  { content: ""; border-top: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ COVER PAGE ============ -->
+<section class="cover" data-report-id="PERMIAN-DEMO-BLOCK-A-2026-05-18" data-customer-name="Acme Energy Holdings">
+  <header class="cover-header">
+    
+      <img class="logo" src="C:\Users\badwo\TerranovaDrones-Inspection-Platform\assets\terranova_logo.png" alt="Terranova Drones">
+      <div class="cover-title-block">
+        <div class="brand-tag">Aerial Thermography &middot; Solar Asset Inspection</div>
+      </div>
+    
+  </header>
+
+  <div class="cover-body">
+    <h1>Permian Demo Block A</h1>
+    <h2>PV Thermographic Inspection Report</h2>
+    <div class="cover-meta">
+      <div><span class="k">Customer</span><span class="v">Acme Energy Holdings</span></div>
+      <div><span class="k">Site capacity</span><span class="v">75.0 MW DC</span></div>
+      <div><span class="k">Location</span><span class="v">Permian Basin, Reeves County, TX, USA</span></div>
+      <div><span class="k">Flight date</span><span class="v">2026-05-18</span></div>
+      <div><span class="k">Report date</span><span class="v">2026-05-18 15:54</span></div>
+      <div><span class="k">Report ID</span><span class="v">PERMIAN-DEMO-BLOCK-A-2026-05-18</span></div>
+      <div><span class="k">Inspector</span><span class="v">J. Martinez (ITC Level II, Part 107 sUAS)</span></div>
+      <div><span class="k">Standard</span><span class="v">IEC TS 62446-3 &middot; IEA PVPS T13-10</span></div>
+    </div>
+  </div>
+
+  <footer class="cover-footer">
+    
+      <div class="customer-logo-placeholder">Customer logo</div>
+    
+    <div class="confidential">CONFIDENTIAL — Acme Energy Holdings only</div>
+  </footer>
+</section>
+
+<!-- ============ EXECUTIVE SUMMARY ============ -->
+<section class="page">
+<h1>Executive Summary</h1>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-num">16</div><div class="kpi-lbl">Anomalies found</div></div>
+  <div class="kpi critical"><div class="kpi-num">7</div><div class="kpi-lbl">High severity</div></div>
+  <div class="kpi"><div class="kpi-num">16.9 kW</div><div class="kpi-lbl">Affected capacity</div></div>
+  <div class="kpi"><div class="kpi-num">$1,328</div><div class="kpi-lbl">Est. annual revenue loss</div></div>
+</div>
+
+<p class="lead">16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,328 at the modeled tariff of $0.052/kWh.</p>
+
+<h2>Findings by class</h2>
+<table class="data">
+<thead><tr><th>Class</th><th>Count</th><th>Severity</th><th>kW affected</th><th>Annual $ loss</th></tr></thead>
+<tbody>
+
+  <tr>
+    <td>String / combiner outage</td>
+    <td>1</td>
+    <td class="sev-high">High</td>
+    <td>15.40</td>
+    <td>$1,210</td>
+  </tr>
+
+  <tr>
+    <td>Module outage</td>
+    <td>1</td>
+    <td class="sev-high">High</td>
+    <td>0.55</td>
+    <td>$43</td>
+  </tr>
+
+  <tr>
+    <td>Bypass-diode activated (substring)</td>
+    <td>2</td>
+    <td class="sev-high">High</td>
+    <td>0.37</td>
+    <td>$29</td>
+  </tr>
+
+  <tr>
+    <td>Potential Induced Degradation (PID)</td>
+    <td>4</td>
+    <td class="sev-medium">Medium</td>
+    <td>0.33</td>
+    <td>$26</td>
+  </tr>
+
+  <tr>
+    <td>Multi-cell hotspot</td>
+    <td>2</td>
+    <td class="sev-medium">Medium</td>
+    <td>0.11</td>
+    <td>$9</td>
+  </tr>
+
+  <tr>
+    <td>Single-cell hotspot</td>
+    <td>2</td>
+    <td class="sev-medium-high">Medium-High</td>
+    <td>0.06</td>
+    <td>$4</td>
+  </tr>
+
+  <tr>
+    <td>Junction box hotspot</td>
+    <td>1</td>
+    <td class="sev-medium-high">Medium-High</td>
+    <td>0.03</td>
+    <td>$2</td>
+  </tr>
+
+  <tr>
+    <td>Glass crack / delamination</td>
+    <td>1</td>
+    <td class="sev-medium">Medium</td>
+    <td>0.03</td>
+    <td>$2</td>
+  </tr>
+
+  <tr>
+    <td>Vegetation shading</td>
+    <td>1</td>
+    <td class="sev-low">Low</td>
+    <td>0.02</td>
+    <td>$1</td>
+  </tr>
+
+  <tr>
+    <td>Soiling / bird dropping</td>
+    <td>1</td>
+    <td class="sev-low">Low</td>
+    <td>0.01</td>
+    <td>$1</td>
+  </tr>
+
+</tbody>
+<tfoot>
+  <tr class="total"><td>Total</td>
+    <td>16</td>
+    <td>&mdash;</td>
+    <td>16.90</td>
+    <td>$1,328</td>
+  </tr>
+</tfoot>
+</table>
+
+<h2>Recommended actions</h2>
+<ol class="actions">
+
+  <li><strong>P1</strong> &mdash; String / combiner outage: 1 affected, 15.4 kW, $1,210/yr (within 14 days)</li>
+
+  <li><strong>P2</strong> &mdash; Module outage: 1 affected, 0.6 kW, $43/yr (within 14 days)</li>
+
+  <li><strong>P3</strong> &mdash; Bypass-diode activated (substring): 2 affected, 0.4 kW, $29/yr (within 14 days)</li>
+
+  <li><strong>P4</strong> &mdash; Single-cell hotspot: 2 affected, 0.1 kW, $4/yr (within 30 days)</li>
+
+  <li><strong>P5</strong> &mdash; Junction box hotspot: 1 affected, 0.0 kW, $2/yr (within 30 days)</li>
+
+</ol>
+</section>
+
+<!-- ============ ACQUISITION CONDITIONS ============ -->
+<section class="page">
+<h1>Acquisition Conditions</h1>
+<p>Per IEC TS 62446-3 &sect;6.2. All bold thresholds were met or exceeded; deviations flagged.</p>
+
+<table class="data acq">
+<thead><tr><th>Parameter</th><th>Required</th><th>Measured</th><th>Status</th></tr></thead>
+<tbody>
+
+  <tr>
+    <td>Irradiance (plane of array)</td>
+    <td>>= 600 W/m^2</td>
+    <td>920 W/m^2</td>
+    <td class="pass">PASS</td>
+  </tr>
+
+  <tr>
+    <td>Wind speed (average)</td>
+    <td><= 4 m/s</td>
+    <td>2.4 m/s</td>
+    <td class="pass">PASS</td>
+  </tr>
+
+  <tr>
+    <td>Wind gust</td>
+    <td><= 8 m/s</td>
+    <td>5.1 m/s</td>
+    <td class="pass">PASS</td>
+  </tr>
+
+  <tr>
+    <td>Reflected apparent temperature</td>
+    <td>Measured from sky (NOT 25 C default)</td>
+    <td>-25 C</td>
+    <td class="pass">PASS</td>
+  </tr>
+
+  <tr>
+    <td>Module thermal stabilization</td>
+    <td>>= 15 min energized at MPP</td>
+    <td>Confirmed by operator</td>
+    <td class="pass">PASS</td>
+  </tr>
+
+  <tr>
+    <td>Emissivity (PV glass)</td>
+    <td>0.85 - 0.90</td>
+    <td>0.88</td>
+    <td class="pass">PASS</td>
+  </tr>
+
+</tbody>
+</table>
+
+<h2>Equipment</h2>
+<table class="data">
+<thead><tr><th>Item</th><th>Detail</th></tr></thead>
+<tbody>
+  <tr><td>Aircraft</td><td>M3T</td></tr>
+  <tr><td>Payload</td><td>DJI M3T integrated (Wide + Infrared 640x512)</td></tr>
+  <tr><td>Thermal sensor</td><td>Uncooled microbolometer &middot; 640 x 512</td></tr>
+  <tr><td>Emissivity</td><td>0.88 (PV glass)</td></tr>
+  <tr><td>Reflected apparent temperature</td><td>-25 &deg;C</td></tr>
+  <tr><td>Flight altitude AGL</td><td>40 m</td></tr>
+  <tr><td>Thermal GSD</td><td>4.7 cm/px</td></tr>
+  <tr><td>Side / front overlap</td><td>80 / 80</td></tr>
+  <tr><td>Photogrammetry engine</td><td>DJI Terra 4.5 (radiometric, Scene=Field)</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ============ PUNCH LIST ============ -->
+<section class="page">
+<h1>Anomaly Punch-List</h1>
+<p>17 anomalies, sorted by severity then production impact. Full georeferenced data in
+<code>permian-demo-block-a-2026-05-18_anomalies.kml</code> and <code>permian-demo-block-a-2026-05-18_anomalies.geojson</code>.</p>
+
+<table class="data punchlist">
+<thead>
+<tr>
+  <th>ID</th><th>Class</th><th>Inverter / String</th>
+  <th>&Delta;T</th><th>kW affected</th><th>Severity</th><th>Action</th>
+</tr>
+</thead>
+<tbody>
+
+<tr>
+  <td>A-001</td>
+  <td>String / combiner outage</td>
+  <td>INV-03 / STR-12</td>
+  <td>-11.2 &deg;C</td>
+  <td>15.40</td>
+  <td class="sev-high">High</td>
+  <td>Inverter / combiner electrical check; trace open circuit</td>
+</tr>
+
+<tr>
+  <td>A-002</td>
+  <td>Module outage</td>
+  <td>INV-03 / STR-12 / MOD-04</td>
+  <td>-8.5 &deg;C</td>
+  <td>0.55</td>
+  <td class="sev-high">High</td>
+  <td>Check MC4 connectors and module junction box</td>
+</tr>
+
+<tr>
+  <td>A-003</td>
+  <td>Bypass-diode activated (substring)</td>
+  <td>INV-05 / STR-07 / MOD-18</td>
+  <td>+18.7 &deg;C</td>
+  <td>0.18</td>
+  <td class="sev-high">High</td>
+  <td>Replace module; check for shorted diode and substring damage</td>
+</tr>
+
+<tr>
+  <td>A-004</td>
+  <td>Bypass-diode activated (substring)</td>
+  <td>INV-05 / STR-07 / MOD-19</td>
+  <td>+22.1 &deg;C</td>
+  <td>0.18</td>
+  <td class="sev-high">High</td>
+  <td>Replace module; check for shorted diode and substring damage</td>
+</tr>
+
+<tr>
+  <td>A-005</td>
+  <td>Single-cell hotspot</td>
+  <td>INV-04 / STR-14 / MOD-22</td>
+  <td>+28.4 &deg;C</td>
+  <td>0.03</td>
+  <td class="sev-medium-high">Medium-High</td>
+  <td>Schedule module replacement; possible cell crack or soldering defect</td>
+</tr>
+
+<tr>
+  <td>A-006</td>
+  <td>Single-cell hotspot</td>
+  <td>INV-04 / STR-14 / MOD-31</td>
+  <td>+33.6 &deg;C</td>
+  <td>0.03</td>
+  <td class="sev-medium-high">Medium-High</td>
+  <td>Schedule module replacement; possible cell crack or soldering defect</td>
+</tr>
+
+<tr>
+  <td>A-007</td>
+  <td>Multi-cell hotspot</td>
+  <td>INV-02 / STR-21 / MOD-09</td>
+  <td>+14.2 &deg;C</td>
+  <td>0.06</td>
+  <td class="sev-medium">Medium</td>
+  <td>Replace module within next O&M window</td>
+</tr>
+
+<tr>
+  <td>A-008</td>
+  <td>Multi-cell hotspot</td>
+  <td>INV-02 / STR-21 / MOD-10</td>
+  <td>+12.8 &deg;C</td>
+  <td>0.06</td>
+  <td class="sev-medium">Medium</td>
+  <td>Replace module within next O&M window</td>
+</tr>
+
+<tr>
+  <td>A-009</td>
+  <td>Potential Induced Degradation (PID)</td>
+  <td>INV-07 / STR-03 / MOD-01</td>
+  <td>+4.5 &deg;C</td>
+  <td>0.08</td>
+  <td class="sev-medium">Medium</td>
+  <td>PID-mitigation device (PV-Offset); review grounding</td>
+</tr>
+
+<tr>
+  <td>A-010</td>
+  <td>Potential Induced Degradation (PID)</td>
+  <td>INV-07 / STR-03 / MOD-02</td>
+  <td>+5.1 &deg;C</td>
+  <td>0.08</td>
+  <td class="sev-medium">Medium</td>
+  <td>PID-mitigation device (PV-Offset); review grounding</td>
+</tr>
+
+<tr>
+  <td>A-011</td>
+  <td>Potential Induced Degradation (PID)</td>
+  <td>INV-07 / STR-03 / MOD-03</td>
+  <td>+3.8 &deg;C</td>
+  <td>0.08</td>
+  <td class="sev-medium">Medium</td>
+  <td>PID-mitigation device (PV-Offset); review grounding</td>
+</tr>
+
+<tr>
+  <td>A-012</td>
+  <td>Potential Induced Degradation (PID)</td>
+  <td>INV-07 / STR-03 / MOD-04</td>
+  <td>+4.2 &deg;C</td>
+  <td>0.08</td>
+  <td class="sev-medium">Medium</td>
+  <td>PID-mitigation device (PV-Offset); review grounding</td>
+</tr>
+
+<tr>
+  <td>A-013</td>
+  <td>Junction box hotspot</td>
+  <td>INV-01 / STR-08 / MOD-15</td>
+  <td>+16.5 &deg;C</td>
+  <td>0.03</td>
+  <td class="sev-medium-high">Medium-High</td>
+  <td>Inspect j-box; replace if connector damaged</td>
+</tr>
+
+<tr>
+  <td>A-014</td>
+  <td>Soiling / bird dropping</td>
+  <td>INV-01 / STR-08 / MOD-25</td>
+  <td>+9.7 &deg;C</td>
+  <td>0.01</td>
+  <td class="sev-low">Low</td>
+  <td>Schedule cleaning</td>
+</tr>
+
+<tr>
+  <td>A-015</td>
+  <td>Vegetation shading</td>
+  <td>INV-06 / STR-19 / MOD-12</td>
+  <td>+8.3 &deg;C</td>
+  <td>0.02</td>
+  <td class="sev-low">Low</td>
+  <td>Vegetation management</td>
+</tr>
+
+<tr>
+  <td>A-016</td>
+  <td>Glass crack / delamination</td>
+  <td>INV-03 / STR-15 / MOD-07</td>
+  <td>+7.2 &deg;C</td>
+  <td>0.03</td>
+  <td class="sev-medium">Medium</td>
+  <td>Replace module; document for warranty claim</td>
+</tr>
+
+<tr>
+  <td>A-017</td>
+  <td>Reflection artifact (FALSE POSITIVE)</td>
+  <td>(unaddressed)</td>
+  <td>+24.0 &deg;C</td>
+  <td>0.00</td>
+  <td class="sev-reject">Reject</td>
+  <td>Discard from punch-list; cross-check with RGB</td>
+</tr>
+
+</tbody>
+</table>
+</section>
+
+<!-- ============ METHODOLOGY ============ -->
+<section class="page">
+<h1>Methodology &amp; Compliance</h1>
+
+<h2>Standards alignment</h2>
+<ul>
+  <li><strong>IEC TS 62446-3</strong> &mdash; Outdoor infrared thermography of photovoltaic modules and plants. All acquisition condition thresholds and anomaly class definitions follow this standard.</li>
+  <li><strong>IEA PVPS Task 13 Report 10</strong> &mdash; Best Practices for the Operation and Maintenance of Photovoltaic and Energy Storage Systems. Source for emissivity, overlap, and altitude recommendations.</li>
+  <li>Inspector credential: ITC / Infraspection Level II Thermography (or equivalent).</li>
+</ul>
+
+<h2>Analysis pipeline</h2>
+<ol>
+  <li>Mission flown with documented acquisition conditions per IEC TS 62446-3 &sect;6.2.</li>
+  <li>Radiometric photogrammetry: DJI Terra 4.5 (radiometric, Scene=Field) with per-pixel temperature preserved as float32 GeoTIFF.</li>
+  <li>Automated radiometric validation (<code>tnv.validate</code>) gates the workflow: no measurements taken from non-radiometric outputs.</li>
+  <li>Module-grid segmentation via deterministic computer vision (OpenCV / scikit-image).</li>
+  <li>Per-module &Delta;T computed against 8-neighbor and string-median baselines.</li>
+  <li>Classification per IEC TS 62446-3 Annex B taxonomy with severity assigned from &Delta;T magnitude and pattern.</li>
+  <li>Production loss estimated from rated module power, derate per class, and site-specific solar resource &amp; tariff.</li>
+  <li>Cross-reference against RGB orthomosaic to reject reflection artifacts before final list.</li>
+</ol>
+
+<h2>Production loss model — assumptions</h2>
+<table class="data">
+<thead><tr><th>Input</th><th>Value</th></tr></thead>
+<tbody>
+  <tr><td>Module rated power (nameplate)</td><td>550 W</td></tr>
+  <tr><td>Specific yield (site)</td><td>1820 kWh/kW/yr</td></tr>
+  <tr><td>Tariff / PPA rate</td><td>$0.052/kWh</td></tr>
+  <tr><td>Performance ratio</td><td>0.83</td></tr>
+</tbody>
+</table>
+<p class="footnote">Production loss is an engineering estimate. Customers with module-level monitoring should
+cross-validate against measured data. Terranova Drones offers a paid validation service that reconciles
+this estimate against site SCADA &mdash; contact us for details.</p>
+
+<h2>Deliverable bundle</h2>
+<table class="data">
+<thead><tr><th>File</th><th>Purpose</th></tr></thead>
+<tbody>
+  <tr><td><code>permian-demo-block-a-2026-05-18_inspection-report.pdf</code></td><td>This document</td></tr>
+  <tr><td><code>permian-demo-block-a-2026-05-18_anomalies.kml</code></td><td>Georeferenced anomaly points (Google Earth, any GIS)</td></tr>
+  <tr><td><code>permian-demo-block-a-2026-05-18_anomalies.geojson</code></td><td>Same data, modern GIS-native format</td></tr>
+  <tr><td><code>permian-demo-block-a-2026-05-18_anomalies.xlsx</code></td><td>Sortable punch-list for O&amp;M routing</td></tr>
+  <tr><td><code>permian-demo-block-a-2026-05-18_thermal_ortho.tif</code></td><td>Raw radiometric float32 &deg;C GeoTIFF (customer-owned)</td></tr>
+  <tr><td><code>permian-demo-block-a-2026-05-18_rgb_ortho.tif</code></td><td>Raw RGB orthomosaic</td></tr>
+</tbody>
+</table>
+</section>
+
+</body>
+</html>

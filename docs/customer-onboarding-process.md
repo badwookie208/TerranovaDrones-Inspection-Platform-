@@ -1,0 +1,236 @@
+# Customer Onboarding Process (SOP)
+
+The end-to-end workflow for bringing a new customer from first contact to first
+delivered inspection report. Designed for Terranova's solo operator / small-team
+phase — one person can run this whole process; nothing requires a dedicated
+salesperson or back-office.
+
+**Time investment per customer**: ~4 hours of work spread across 2–3 weeks of calendar time.
+
+---
+
+## Phase 1 — Qualification (60 min total)
+
+### 1.1 First-call (30 min)
+**Owner:** Onboarding lead
+**Input:** Inbound lead, referral, or outbound contact
+**Output:** Go / no-go decision
+
+Questions to answer:
+- Do they have an inspection need in the next 90 days? (If no — drop into nurture.)
+- Site portfolio in the 50–500 MW range? (Our sweet spot. Outside this, decide case-by-case.)
+- Is the buying decision driven by speed / ownership / price / service? (One of those four — if it's "we just want the cheapest possible," walk away.)
+- Are they comparing against Raptor Maps / Above / Sitemark? (Good — we can win these.)
+- Any deal-killers: data residency, contract structure, indemnification language they need?
+
+**Disqualify if:**
+- < 5 MW total portfolio (residential / small C&I — wrong customer)
+- Requires SaaS portal access for asset managers (Raptor's strength — concede the deal)
+- Insists on 14-day or longer turnaround as a contractual requirement (no margin in that — we win on speed)
+
+### 1.2 Proposal (30 min to write)
+**Owner:** Onboarding lead
+**Input:** Notes from first call
+**Output:** Proposal PDF in customer's email
+
+Standard proposal structure (template in `docs/proposal-template.md` — TODO):
+1. Site list + inspection scope
+2. Deliverables bundle (point to our sample report)
+3. Pricing — flat per-inspection
+4. SLA — same-day field, 48-hour polished
+5. Data ownership clause — they own the raw GeoTIFF / KML / CSV
+6. MSA reference or standard terms
+
+---
+
+## Phase 2 — Contracting (varies, typically 1–2 weeks)
+
+### 2.1 MSA / NDA
+Customer-driven cadence. We accept their MSA template by default; negotiate
+exceptions only on:
+- Data ownership (must remain ours-then-theirs, not theirs-then-locked-in-cloud)
+- Liability cap (must be at least 2× annual contract value)
+- IP assignment (none — our pipeline, methods, and code stay ours)
+
+### 2.2 COI (Certificate of Insurance)
+Issue from our broker with the customer listed as additional insured.
+Typical limits: $1M / $2M aggregate. Lead time: 3 business days.
+
+---
+
+## Phase 3 — Customer profile setup (45 min)
+
+This is where the operational onboarding happens. The customer is now contracted.
+
+### 3.1 Schedule the intake call (45 min)
+
+Invite both their **primary contact** and **technical contact** (often two
+different people — the buyer and the user). Send the `CUSTOMER-INTAKE.md` form
+beforehand so they can pre-fill what they know.
+
+### 3.2 Walk through the intake form on the call (30 min on call)
+
+Section by section. Don't skip section 10 — the free-form context is where you
+learn whether to focus on speed, data ownership, or service when prioritizing
+their work. Capture in their own words.
+
+### 3.3 Scaffold the customer profile (5 min after the call)
+
+```powershell
+.\bin\tnv-new-customer.ps1 -CustomerName "Acme Energy Holdings" -Slug "acme-energy"
+```
+
+This creates `customers/acme-energy/` with:
+- `customer.toml`
+- `CUSTOMER-INTAKE.md` (blank copy)
+- `logo.png` slot (drop their logo here)
+- `notes/` for ongoing relationship notes
+
+### 3.4 Transcribe + commit (10 min)
+
+1. Transcribe the structured fields from `CUSTOMER-INTAKE.md` into `customer.toml`.
+2. Drop their logo as `customers/<slug>/logo.png`.
+3. Save the filled-in `CUSTOMER-INTAKE.md` next to `customer.toml` — it becomes the
+   human-readable record of what was decided during onboarding.
+4. Commit the customer profile to the repo (`git add customers/<slug>/`).
+
+---
+
+## Phase 4 — First inspection (per-site, 1–2 weeks per site)
+
+### 4.1 Scaffold the site profile (3 min)
+
+```powershell
+.\bin\tnv-new-site.ps1 `
+    -CustomerSlug "acme-energy" `
+    -SiteName "Permian Block 3" `
+    -CapacityMW 75 `
+    -FlightDate "2026-06-15"
+```
+
+The `-CustomerSlug` parameter is the new one — it tells the scaffolder to
+inherit defaults from `customers/acme-energy/customer.toml`. Tariff, specific
+yield, performance ratio, branding, delivery preferences, and contact roles all
+flow through. The operator only has to fill in site-specific overrides.
+
+### 4.2 Pre-flight (1 day before flight)
+
+Print `PRE-FLIGHT-INTAKE.md` from the site folder and bring it to the field.
+This is the field operator's checklist — covers IEC TS 62446-3 acquisition
+conditions, M3T setup, and notification confirmation. Filled in on site.
+
+### 4.3 Fly + ingest (same day)
+
+Standard pipeline from `docs/field-reference.md`:
+
+```powershell
+.\bin\tnv-ingest.ps1 -SitePath sites\<id> -SdPath F:\DCIM\<DJI-folder>
+```
+
+The ingest tool tells the pilot on-site whether they actually captured thermal
+data. If it fails, re-fly before leaving.
+
+### 4.4 Process in Terra (1–2 hours)
+
+Per the recipe in `docs/field-reference.md` §3. Validator gate enforced:
+
+```powershell
+.\venv\Scripts\python.exe -m tnv.validate sites\<id>\terra-project\map\result.tif
+```
+
+If the validator fails, do not proceed — re-export from Terra with the
+radiometric flag actually enabled.
+
+### 4.5 Analyze + report (30 min)
+
+```powershell
+.\venv\Scripts\python.exe -m tnv.analyze sites\<id>
+.\venv\Scripts\python.exe -m tnv.report sites\<id>
+```
+
+Outputs to `sites/<id>/deliverable/`. Report inherits all customer branding,
+color accents, footer text, and section preferences from `customer.toml`.
+
+### 4.6 QA + deliver (15 min)
+
+1. Open the PDF. Read it. Are the findings defensible? Severity calls reasonable?
+2. Confirm customer logo + branding rendered correctly.
+3. Confirm acquisition conditions section shows all PASS.
+4. Deliver per the method in `customer.toml [delivery] method`:
+   - `secure-link` → upload to our delivery storage, send link with TTL
+   - `customer-s3` → push to their bucket
+   - `email` → attach to email
+   - `usb` → physical handoff on site
+
+### 4.7 Follow-up call (15 min, 3–5 days after delivery)
+
+Confirm receipt, walk through findings if requested, ask about next site / next
+inspection. Capture quotes for testimonial purposes (with permission).
+
+---
+
+## Phase 5 — Ongoing relationship
+
+### 5.1 Quarterly check-in (15 min calendar invite)
+- Anything new in the portfolio?
+- Are there pain points we should know about?
+- Renewal / next-cycle scheduling
+
+### 5.2 Storm response (variable)
+For customers with `storm_response_oncall = true`:
+- They text or call us within 48 h of a severe weather event
+- We respond with availability window within 4 h
+- First flight on site within 72 h, polished report within 48 h after
+
+### 5.3 Annual contract renewal
+Driven by the calendar in `customer.toml [portfolio] inspection_cadence`. Sales
+admin sends renewal proposal 60 days before contract end.
+
+---
+
+## Roles (in a small-team phase)
+
+For a 1-2 person operation, one person typically wears all these hats. Listed
+separately so they can split as the team grows.
+
+| Role | Responsibilities |
+|---|---|
+| Onboarding lead | Phase 1–3; first contact through customer profile setup |
+| Field operator | Phase 4.2–4.3; mission planning, flying, SD card ingest |
+| Photogrammetry analyst | Phase 4.4; Terra processing, QA of orthos |
+| Inspection engineer | Phase 4.5; running the pipeline, classifying any borderline anomalies |
+| Account manager | Phase 4.6–5; delivery, follow-up, renewal |
+
+In practice today: the founder is all of these. The SOP exists so a hire can step
+into any role without re-deriving the workflow.
+
+---
+
+## What this SOP does NOT cover (yet)
+
+- Pricing model details (proposal template — TODO)
+- Specific MSA / NDA language (use customer's template; consult legal if novel)
+- Multi-site / portfolio-wide pricing strategy
+- Subcontractor / channel partner onboarding (when we have any)
+
+---
+
+## Quick reference — file paths
+
+```
+customers/<slug>/
+├── customer.toml             ← machine-readable, drives the report engine
+├── CUSTOMER-INTAKE.md        ← human-readable onboarding record
+├── logo.png                  ← customer brand asset
+├── notes/                    ← ongoing relationship notes
+│   └── YYYY-MM-DD-call.md    ← one per touchpoint
+└── contracts/                ← MSA, NDAs, COIs (NOT committed to repo if sensitive)
+
+sites/<customer-slug>-<site-slug>-<flight-date>/
+├── site.toml                 ← site-specific config, inherits from customer.toml
+├── PRE-FLIGHT-INTAKE.md      ← field checklist, filled out on site
+├── raw/flight-photos/        ← from SD card
+├── terra-project/            ← DJI Terra outputs
+├── analysis/                 ← Python pipeline outputs
+└── deliverable/              ← customer-shipping bundle
+```

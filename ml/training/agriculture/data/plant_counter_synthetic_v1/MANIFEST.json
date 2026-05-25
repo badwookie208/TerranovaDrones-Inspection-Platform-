@@ -1,0 +1,53 @@
+{
+  "generator_version": "plant_counter_synthetic_v1",
+  "seed": 42,
+  "tile_hw": [
+    256,
+    256
+  ],
+  "n_train": 800,
+  "n_val": 200,
+  "plant_count_mean_log": 3.5,
+  "plant_count_sigma_log": 0.8,
+  "plant_count_clamp": [
+    0,
+    200
+  ],
+  "plant_radius_range_px": [
+    3,
+    5
+  ],
+  "plant_green_range": [
+    0.55,
+    0.85
+  ],
+  "plant_other_channel_range": [
+    0.15,
+    0.35
+  ],
+  "background_rgb": [
+    0.45,
+    0.35,
+    0.25
+  ],
+  "density_sigma_px": 4.0,
+  "train_stats": {
+    "n_tiles": 800,
+    "plant_count_min": 2,
+    "plant_count_max": 200,
+    "plant_count_mean": 45.40875,
+    "plant_count_median": 33.0,
+    "density_sum_mean": 45.40875028729439,
+    "density_vs_count_max_abs_error": 1.52587890625e-05
+  },
+  "val_stats": {
+    "n_tiles": 200,
+    "plant_count_min": 4,
+    "plant_count_max": 200,
+    "plant_count_mean": 48.845,
+    "plant_count_median": 34.0,
+    "density_sum_mean": 48.84500018596649,
+    "density_vs_count_max_abs_error": 7.62939453125e-06
+  },
+  "note": "Synthetic 256x256 RGB tiles with Gaussian-kernel density-map ground truth for plant-counter pipeline validation only. Per-tile invariant: round(sum(density_map)) == plant_count_gt (Gaussian kernels are per-centroid normalised to sum to 1.0 over their in-tile support). Production deployment requires retraining on a real labelled UAV corpus \u2014 see ADR-0003 and ml/cards/agriculture/plant_counter.md."
+}

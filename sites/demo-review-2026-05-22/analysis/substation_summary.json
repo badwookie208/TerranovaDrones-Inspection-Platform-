@@ -1,0 +1,55 @@
+{
+  "detection_count": 6,
+  "total_extractions": 10,
+  "any_blocking_gate_fired": false,
+  "by_modality": {
+    "thermal_radiometric": 6
+  },
+  "by_head_key": {
+    "thermal_anomaly": 4,
+    "corona": 1,
+    "component": 1
+  },
+  "by_component_class": {
+    "bushing": 1,
+    "transformer_radiator": 1,
+    "breaker": 1,
+    "insulator": 1,
+    "conductor": 1,
+    "ct_pt": 1
+  },
+  "by_severity_tier": {
+    "critical": 1,
+    "major": 1,
+    "minor": 1,
+    "monitor": 1,
+    "none": 1,
+    "unclassified": 1
+  },
+  "by_nerc_cip_classification": {
+    "public": 6
+  },
+  "extractor_versions": [
+    "substation_extractor-0.1.0-candidate"
+  ],
+  "model_versions": [
+    "component_classifier-0.1.0-candidate"
+  ],
+  "model_versions_would_have_used": {
+    "component": "component_classifier-0.1.0-candidate",
+    "thermal_anomaly": "component_classifier-0.1.0-candidate",
+    "corona": "component_classifier-0.1.0-candidate",
+    "vegetation": "component_classifier-0.1.0-candidate"
+  },
+  "tenant_id": "terranova-demo",
+  "site_id": "demo-review-2026-05-22",
+  "mission_id": "mission-demo-001",
+  "modality": "thermal_radiometric",
+  "unpublishable": true,
+  "unpublishable_reasons": [
+    "Non-production model version(s) in detections: ['component_classifier-0.1.0-candidate']. Only -prod model versions may be delivered to customers.",
+    "Non-production extractor version(s): ['substation_extractor-0.1.0-candidate']. Upgrade to a production extractor before delivering results."
+  ],
+  "quality_flags": [],
+  "completed_at_utc": "2026-05-22T12:10:00+00:00"
+}

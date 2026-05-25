@@ -1,0 +1,50 @@
+# External datasets — operator-downloaded; NOT committed (size + license boundaries)
+# IRSAD (per ADR-0001) and GWHD (per ADR-0006) both live here at clone time.
+_external/
+
+# Adapted-dataset tile outputs — re-creatable from `scripts/adapt_*_to_npz*.py`
+# against the operator-downloaded _external/ corpora. NOT committed (tens of
+# thousands of .npz tiles per domain; would balloon the repo by gigabytes
+# while contributing no information not already in the adapter source).
+# MANIFEST.json IS committed (per-corpus provenance + tile counts).
+ml/training/**/data/**/*.npz
+ml/training/**/data/**/*.npy
+
+# Per-epoch diagnostic training checkpoints (any depth under ml/training/).
+# Re-creatable by re-running the trainer. NOT committed (each is multi-MB;
+# ResNet-18 diagnostics are 51 MB each). Canonical promoted candidates
+# (e.g. plant_counter-0.2.0-candidate.pt) ARE committed — the promotion
+# rule's whole point is that those are the operationally-load-bearing
+# artifacts.
+ml/training/**/checkpoints/**/epoch_*.pt
+ml/training/**/checkpoints/**/*_epoch_*.pt
+
+# SCA scan outputs — operator-local artifacts; NOT committed
+# Exception: .sca/suppressions.yaml IS committed (compliance decision)
+.sca/
+!.sca/suppressions.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+venv/
+.venv/
+*.egg-info/
+
+# Pytest
+.pytest_cache/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*~
+
+# Operator-local Claude Code config (agent definitions ARE committed)
+.claude/settings.local.json
+
+# Stray paste-accident files at repo root (0-byte, names start with `,` plus
+# private-use Unicode chars; preserved untouched on disk pending operator
+# review per the 2026-05-25 first-commit hygiene check)
+/,*

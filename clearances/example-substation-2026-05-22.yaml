@@ -1,0 +1,161 @@
+# Substation entry clearance — TEMPLATE / EXAMPLE
+#
+# This is a template that documents the fields a real substation entry
+# clearance must contain. The values below are illustrative only; do NOT
+# use real utility data in a template file in the repository.
+#
+# Per the platform CLAUDE.md repo-layout hint, real clearance files live
+# under `clearances/<site>.yaml` and are referenced by mission planners
+# and the flight-ops agent at mission-creation time.
+#
+# Audit date: 2026-05-22
+# Owner: compliance agent
+
+clearance:
+  # ---------------------------------------------------------------------
+  # Identification
+  # ---------------------------------------------------------------------
+  clearance_id: "EXAMPLE-CLEARANCE-2026-05-22-001"
+  site_id: "EXAMPLE-SUBSTATION-001"
+  mission_id_intended: "EXAMPLE-MISSION-2026-05-22"      # planner ties this in
+  issued_utc: "2026-05-22T14:00:00Z"
+  valid_from_utc: "2026-05-22T15:00:00Z"
+  valid_until_utc: "2026-05-22T22:00:00Z"
+  status: "TEMPLATE"        # one of TEMPLATE, DRAFT, ISSUED, EXPIRED, REVOKED
+
+  # ---------------------------------------------------------------------
+  # Utility contact (REAL utility data goes here, NEVER in this template)
+  # ---------------------------------------------------------------------
+  utility:
+    name: "TODO: utility legal name"
+    operator_id: "TODO: utility's internal substation identifier"
+    contact_principal:
+      name: "TODO: utility contact"
+      role: "TODO: e.g. Substation Operations Manager"
+      email: "TODO"
+      phone: "TODO"
+    on_site_contact:
+      name: "TODO"
+      role: "TODO: e.g. switchyard supervisor"
+      phone: "TODO"
+
+  # ---------------------------------------------------------------------
+  # NERC CIP classification authority
+  # ---------------------------------------------------------------------
+  nerc_cip:
+    # The utility's authoritative classification call. The platform's
+    # `nerc_cip_classification` field on every extraction is set from
+    # this clearance.
+    classification: "BCSI"          # one of BCSI, CEII, public, unknown
+    classification_set_by:
+      name: "TODO: utility CIP officer or designee"
+      role: "TODO: e.g. CIP-Senior-Manager-approved delegate"
+      cip_authority_basis: "CIP-011-3 R1 access authorisation list"
+      authorisation_evidence: "TODO: path to utility's CIP-004-7 authorisation record"
+    cip_004_7_authorised_personnel:
+      # Every person physically present + every back-office data accessor
+      # must appear here and on the utility's CIP-004-7 authorised list.
+      - name: "TODO: pilot in command"
+        role: "PIC"
+        utility_authorisation_ref: "TODO"
+      - name: "TODO: visual observer"
+        role: "VO"
+        utility_authorisation_ref: "TODO"
+      - name: "TODO: data analyst (back office)"
+        role: "data_analyst"
+        utility_authorisation_ref: "TODO"
+    foreign_national_exclusion: true    # utility may require US-persons-only
+    data_residency_required:
+      region: "us-east-1"               # platform-side S3 region constraint
+      no_foreign_replication: true
+
+  # ---------------------------------------------------------------------
+  # Flight scope / geofence
+  # ---------------------------------------------------------------------
+  flight_scope:
+    altitude_min_ft_agl: 0
+    altitude_max_ft_agl: 200            # below Part 107 ceiling, utility-tighter
+    geofence_polygon_geojson_path: "clearances/geofences/example-substation-2026-05-22.geojson"
+    no_fly_zones:
+      # No-fly polygons WITHIN the geofence (e.g. control house roof,
+      # sensitive radio installation, bus-tie compartment).
+      - name: "Control house roof"
+        reason: "Sensitive radio + SCADA antennas"
+        geojson_path: "clearances/geofences/example-substation-2026-05-22-nofly-control-house.geojson"
+      - name: "230 kV bus disconnect"
+        reason: "Energised conductor too close to safe flight envelope"
+        geojson_path: "clearances/geofences/example-substation-2026-05-22-nofly-230kv-bus.geojson"
+    time_of_day:
+      earliest_local: "08:00"
+      latest_local: "16:00"
+      timezone: "America/Denver"
+    weather_overrides:
+      max_wind_avg_m_per_s: 5.0         # ISO 18434-1 ceiling
+      max_wind_gust_m_per_s: 8.0
+      no_precipitation: true
+      no_corona_inspection_above_rh_percent: 75   # corona signal suppression
+    bvls:
+      bvlos_authorised: false           # default: VLOS only inside the fence
+      waiver_ref: null
+
+  # ---------------------------------------------------------------------
+  # Sensitive-equipment-exclude (imagery scope)
+  # ---------------------------------------------------------------------
+  imagery_scope:
+    # Equipment that MAY be captured incidentally but whose imagery must
+    # be redacted or excluded from any export. The platform's review UI
+    # honours these polygons at export time.
+    exclude_equipment:
+      - name: "RTU cabinet face"
+        reason: "Reveals cyber asset configuration (CIP-011 BCSI)"
+        location_hint: "Control house north wall"
+      - name: "Communications antenna feed lines"
+        reason: "Could be used to plan a denial-of-communications attack (CEII)"
+        location_hint: "Control house roof"
+      - name: "Security cameras / motion sensors"
+        reason: "Reveals physical-security coverage (CEII)"
+        location_hint: "Perimeter fence"
+    sensitive_label_exclude:
+      # Free-form labels operators can stick on equipment to mark
+      # exclusion (review UI honours).
+      - "DO_NOT_IMAGE"
+      - "CIP_EXCLUDE"
+
+  # ---------------------------------------------------------------------
+  # Pre-flight checks the flight-ops agent must satisfy
+  # ---------------------------------------------------------------------
+  pre_flight_required:
+    laanc_required: false               # most substations are not in controlled airspace; confirm per site
+    laanc_ref: null
+    part_107_waiver_required: false     # default: standard Part 107 operation
+    part_107_waiver_refs: []
+    nerc_cip_handling_agreement_on_file: true     # required by compliance hard rule
+    bcsi_handling_agreement_path: "compliance/agreements/<tenant>.yaml"   # specific tenant ref
+
+  # ---------------------------------------------------------------------
+  # Incident / abort criteria specific to this site
+  # ---------------------------------------------------------------------
+  incident_criteria:
+    lost_link_action: "RTH then power off; on-site contact called within 5 min"
+    flyaway_action: "Notify utility on-site contact immediately; engage local airspace"
+    proximity_alarm:
+      conductor_distance_warning_m: 5.0
+      conductor_distance_abort_m: 3.0
+    unauthorised_personnel_in_yard: "Land immediately and contact on-site"
+
+  # ---------------------------------------------------------------------
+  # Audit metadata
+  # ---------------------------------------------------------------------
+  audit:
+    # Every clearance is itself an auditable artifact. These fields tie
+    # back into the platform audit log per
+    # `compliance/audit_log_retention.md`.
+    issued_by:
+      name: "TODO: TerranovaDrones flight-ops engineer"
+      role: "flight-ops"
+    countersigned_by:
+      name: "TODO: TerranovaDrones compliance engineer"
+      role: "compliance"
+    audit_event_id: "TODO: UUID v4 emitted at issuance"
+    retention_class: "BCSI"             # this clearance is itself BCSI
+    retention_minimum_years: 3

@@ -1,0 +1,42 @@
+# Site-specific configuration for Permian Block 7
+# Customer profile: customers/acme-energy/
+# Inspection cadence: semi-annual
+
+[site]
+name        = "Permian Block 7"
+short_id    = "acme-energy-permian-block-7-2026-06-15"
+capacity_mw = 95
+location    = "Permian Basin, Reeves County, TX"
+crs_local   = ""
+
+[customer]
+slug      = "acme-energy"
+name      = "Acme Energy Holdings"
+logo_path = "C:\\\\Users\\\\badwo\\\\TerranovaDrones-Inspection-Platform\\\\customers\\\\acme-energy\\\\logo.png"
+
+[flight]
+date              = "2026-06-15"
+pilot             = "J. Martinez"
+pilot_credential  = "ITC Level II, Part 107 sUAS"
+aircraft          = "M3T"
+altitude_m_agl    = 40
+thermal_gsd_cm    = 4.7
+overlap           = "80 / 80"
+photogrammetry    = "DJI Terra (radiometric, Scene=Field)"
+
+[loss_model]
+# Inherited from customer profile; override here if this specific site has different economics.
+module_w_dc                  = 550
+specific_yield_kwh_per_kw    = 1850
+tariff_usd_per_kwh           = 0.058
+performance_ratio            = 0.85
+
+[acquisition]
+# Filled in by field operator during/after flight per IEC TS 62446-3 ::6.2.
+irradiance_w_per_m2     = 940
+wind_avg_m_per_s        = 2.1
+wind_gust_m_per_s       = 4.8
+ambient_c_takeoff       = 0
+ambient_c_landing       = 0
+reflected_temp_c        = -28
+notes                   = ""

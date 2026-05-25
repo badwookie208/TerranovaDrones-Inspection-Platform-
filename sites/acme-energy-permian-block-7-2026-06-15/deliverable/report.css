@@ -1,0 +1,163 @@
+/* Terranova Drones — PV inspection report stylesheet
+   Print-targeted (Letter, 0.5in margins via Edge headless print-to-pdf) */
+
+@page {
+  size: Letter;
+  margin: 0.5in 0.6in 0.75in 0.6in;
+  @bottom-center {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: "Segoe UI", Calibri, Arial, sans-serif;
+    font-size: 8pt; color: #5a6470;
+    border-top: 1px solid #c8d0d8;
+    padding-top: 4pt; vertical-align: top;
+  }
+}
+@page :first {
+  @bottom-left { content: ""; border-top: none; }
+  @bottom-center { content: ""; border-top: none; }
+  @bottom-right { content: ""; border-top: none; }
+}
+/* Per-report @bottom-left / @bottom-right are injected as inline <style> in the template,
+   because Chromium headless does not yet evaluate attr() inside string-set. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  font-family: "Segoe UI", Calibri, Arial, sans-serif;
+  font-size: 10pt; color: #1a1a1a; line-height: 1.4;
+}
+
+/* --- Terranova brand palette --- */
+:root {
+  --tnv-primary: #003B5C;       /* deep navy */
+  --tnv-accent:  #00A0B0;       /* teal */
+  --tnv-danger:  #C0392B;
+  --tnv-warn:    #E67E22;
+  --tnv-ok:      #27AE60;
+  --tnv-grey:    #5a6470;
+  --tnv-bg:      #f4f7fa;
+  --tnv-border:  #c8d0d8;
+}
+
+/* --- Section / page handling --- */
+section.page { page-break-after: always; padding-top: 6pt; }
+section.page:last-of-type { page-break-after: auto; }   /* kill trailing blank page */
+section.cover {
+  page-break-after: always;
+  height: 9.7in;             /* fit within Letter 11in - 0.5in top margin - 0.75in bottom margin */
+  display: flex; flex-direction: column;
+}
+
+/* String-set targets used by @page margin boxes to print report ID + customer name in the running footer */
+.cover { string-set: report-id attr(data-report-id), customer-name attr(data-customer-name); }
+
+/* --- Cover page --- */
+.cover-header {
+  display: flex; align-items: center; gap: 18pt;
+  padding-bottom: 14pt; border-bottom: 3px solid var(--tnv-primary);
+}
+.logo { height: 84pt; width: auto; object-fit: contain; }
+.brand-mark {
+  font-size: 22pt; font-weight: 800; color: var(--tnv-primary);
+  letter-spacing: 0.06em;
+}
+.brand-tag { color: var(--tnv-grey); font-size: 10pt; letter-spacing: 0.04em; }
+.cover-body { flex: 1; padding-top: 80pt; }
+.cover-body h1 { font-size: 28pt; color: var(--tnv-primary); margin: 0 0 4pt 0; }
+.cover-body h2 { font-size: 14pt; color: var(--tnv-grey); font-weight: 500; margin: 0 0 32pt 0; }
+.cover-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6pt 24pt; max-width: 6.5in; }
+.cover-meta > div { display: flex; flex-direction: column; padding: 4pt 0; border-bottom: 1px solid var(--tnv-border); }
+.cover-meta .k { font-size: 8pt; color: var(--tnv-grey); text-transform: uppercase; letter-spacing: 0.06em; }
+.cover-meta .v { font-size: 11pt; color: #111; font-weight: 500; word-break: break-word; }
+.cover-footer { display: flex; justify-content: space-between; align-items: flex-end; padding-top: 18pt; border-top: 1px solid var(--tnv-border); }
+.customer-logo { height: 36pt; opacity: 0.85; }
+.customer-logo-placeholder {
+  height: 36pt; width: 130pt;
+  border: 1px dashed var(--tnv-border); color: var(--tnv-grey);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 7pt; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.confidential { font-size: 8pt; color: var(--tnv-grey); letter-spacing: 0.1em; text-transform: uppercase; }
+
+/* --- Headings --- */
+h1 {
+  font-size: 16pt; color: var(--tnv-primary);
+  border-bottom: 2px solid var(--tnv-primary); padding-bottom: 4pt;
+  margin: 0 0 12pt 0;
+}
+h2 {
+  font-size: 12pt; color: var(--tnv-primary); margin-top: 16pt;
+  border-bottom: 1px solid var(--tnv-border); padding-bottom: 2pt;
+}
+h3 { font-size: 10.5pt; color: var(--tnv-grey); margin-top: 10pt; }
+
+/* --- KPI cards --- */
+.kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8pt; margin: 8pt 0 14pt 0; }
+.kpi {
+  border: 1px solid var(--tnv-border); border-left: 4px solid var(--tnv-accent);
+  padding: 8pt 10pt; background: var(--tnv-bg);
+}
+.kpi.critical { border-left-color: var(--tnv-danger); }
+.kpi-num { font-size: 18pt; font-weight: 700; color: var(--tnv-primary); line-height: 1.1; }
+.kpi-lbl { font-size: 8.5pt; color: var(--tnv-grey); text-transform: uppercase; letter-spacing: 0.04em; }
+
+.lead {
+  font-size: 11pt; line-height: 1.5;
+  padding: 8pt 10pt; background: #fffaf0;
+  border-left: 3px solid var(--tnv-warn); margin: 10pt 0;
+}
+
+/* --- Data tables --- */
+table.data {
+  border-collapse: collapse; width: 100%; margin: 6pt 0;
+  font-size: 9pt; page-break-inside: auto;
+}
+table.data thead { display: table-header-group; }   /* repeat header on each page */
+table.data th {
+  background: var(--tnv-primary); color: white; text-align: left;
+  padding: 4pt 6pt; font-weight: 600; font-size: 9pt;
+}
+table.data td {
+  border: 1px solid var(--tnv-border); padding: 3pt 6pt;
+  vertical-align: top;
+}
+table.data tbody tr:nth-child(even) td { background: var(--tnv-bg); }
+table.data tfoot td.total, table.data tfoot tr.total td {
+  font-weight: 700; background: #e6ecf2; border-top: 2px solid var(--tnv-primary);
+}
+
+/* --- Severity / status badges in tables --- */
+.sev-high, .sev-critical { color: var(--tnv-danger); font-weight: 700; }
+.sev-medium             { color: var(--tnv-warn);   font-weight: 600; }
+.sev-low                { color: var(--tnv-grey); }
+.pass                   { color: var(--tnv-ok);     font-weight: 600; }
+.fail                   { color: var(--tnv-danger); font-weight: 700; }
+
+/* --- Acquisition conditions table tuning --- */
+table.data.acq td:nth-child(1) { width: 38%; }
+table.data.acq td:nth-child(2) { width: 22%; color: var(--tnv-grey); }
+table.data.acq td:nth-child(4) { width: 14%; text-align: center; }
+
+/* --- Punch list table tuning --- */
+table.data.punchlist {
+  font-size: 8pt;
+  font-variant-numeric: tabular-nums;
+  table-layout: fixed;
+  word-wrap: break-word;
+}
+table.data.punchlist th, table.data.punchlist td { padding: 3pt 4pt; }
+table.data.punchlist th:nth-child(1), table.data.punchlist td:nth-child(1) { width: 7%;  font-family: Consolas, monospace; }
+table.data.punchlist th:nth-child(2), table.data.punchlist td:nth-child(2) { width: 18%; }
+table.data.punchlist th:nth-child(3), table.data.punchlist td:nth-child(3) { width: 18%; font-family: Consolas, monospace; font-size: 7.5pt; }
+table.data.punchlist th:nth-child(4), table.data.punchlist td:nth-child(4) { width: 9%;  text-align: right; white-space: nowrap; }
+table.data.punchlist th:nth-child(5), table.data.punchlist td:nth-child(5) { width: 9%;  text-align: right; }
+table.data.punchlist th:nth-child(6), table.data.punchlist td:nth-child(6) { width: 11%; white-space: nowrap; }
+table.data.punchlist th:nth-child(7), table.data.punchlist td:nth-child(7) { width: 28%; }
+
+/* --- Recommended actions --- */
+ol.actions { padding-left: 20pt; }
+ol.actions li { margin: 4pt 0; }
+
+/* --- Misc --- */
+code { background: #eef1f5; padding: 1px 4px; border-radius: 2px; font-family: Consolas, monospace; font-size: 8.5pt; }
+.footnote { font-size: 8.5pt; color: var(--tnv-grey); font-style: italic; margin-top: 6pt; }
+/* doc-footer removed: per-page footers now rendered via @page margin boxes (top of file) */

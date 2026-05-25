@@ -1,0 +1,13 @@
+# Demo site for the detection review UI smoke-test.
+# Populated by scripts/generate_review_demo_data.py.
+# Do NOT use for a real customer mission.
+
+[site]
+name        = "Demo Review Site — Midland TX"
+short_id    = "demo-review-2026-05-22"
+location    = "Midland, TX, USA (synthetic)"
+capacity_mw = 0
+
+[customer]
+slug = "terranova-demo"
+name = "Terranova Demo"

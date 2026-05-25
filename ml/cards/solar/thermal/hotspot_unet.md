@@ -1,0 +1,311 @@
+# Model card: `hotspot_unet`
+
+Model version (current stage): **`hotspot_unet-0.2.0-candidate`**
+
+| Version | Stage | Training data | Available |
+|---|---|---|---|
+| 0.2.0 | candidate | `irsad_v1` (IRSAD adapted to per-pixel masks) | `ml/training/solar/thermal/checkpoints/hotspot_unet-0.2.0-candidate.pt` (default for `from_pretrained()`) |
+| 0.1.0 | candidate | `synthetic_v1` (procedurally-generated) | `ml/training/solar/thermal/checkpoints/hotspot_unet-0.1.0-candidate.pt` (pass `weights_path=` to load explicitly) |
+
+> ## ⚠ Still NOT production-ready — read before any deployment decision
+>
+> The 0.2.0 checkpoint has seen real PV thermal data (IRSAD chips), but:
+>
+> - **Per-pixel masks are weakly supervised** — synthesised from each chip's
+>   own thermal intensity distribution (`median + 1.5 × 1.4826 × MAD` +
+>   2×2 binary opening; flat-chip fallback = top-decile threshold). They
+>   are **not** hand-annotated. The model's fine-grained spatial accuracy
+>   is bounded by how well that threshold isolates the actual warm region.
+> - **IRSAD val is a held-out subset of the same Raptor Maps fleet**, not a
+>   held-out **site**. The `-shadow` promotion criterion below explicitly
+>   says "held-out-site evaluation" — that means a flight from a customer
+>   site or a third-party benchmark not in the training distribution. We
+>   do not have that, so the stage stays `-candidate`.
+> - **Customer-site flight evaluation is required for `-shadow`** and
+>   **shadow-mode evidence is required for `-prod`**. The downstream
+>   publishability gate in `tnv/detect.py` continues to refuse to surface
+>   any non-`-prod` records to customer deliverables.
+> - IRSAD chips are **non-radiometric** (normalised intensity, not absolute
+>   °C). Our adapter remaps uint8 [0,255] → [10°C, 50°C] so the model's
+>   internals see distribution-like inputs, but `delta_t_c` values emitted
+>   from this checkpoint are **not** physically calibrated to real degrees.
+
+## Intended use
+
+Per-pixel segmentation of thermal hotspots on solar PV modules, consuming
+the calibrated `(H, W)` float32 °C arrays emitted by
+`thermography.extract.solar` (both `rjpeg_frame` and `validated_ortho`
+sources). Emits `SolarDetection` polygons in WGS84 with per-detection
+signed `delta_t_c` (peak minus local panel baseline), `confidence`, and a
+coarse `pattern_hint` (`"single_cell"` vs `"hotspot_cluster"`) that the
+`pattern_classifier` head refines in a second stage.
+
+Primary use cases:
+
+- Routine PV O&M thermal inspections (string-level + cell-level defects).
+- Feeding the `tnv/classify.py` IEC TS 62446-3 severity classifier and
+  the `tnv/production_loss.py` + `tnv/punchlist.py` exporters.
+- Warranty-evidence packages for module replacement.
+
+## Out-of-scope use
+
+- IEC TS 62446-3 severity classification — that is single-sourced in
+  `tnv/classify.py` keyed off `config/iec_thresholds.toml`. This head only
+  emits `delta_t_c` + `pattern_hint`.
+- Production-loss estimation — that lives in `tnv/production_loss.py`.
+- Soiling detection — that is `soiling_detector.py`'s job (different
+  spatial signature: broad and low-magnitude vs sharp and local).
+- RGB-only defect detection (cell cracks, snail trails, delamination) —
+  separate model under `ml.inference.solar.rgb` (not shipped).
+- Inspections under conditions that violate IEC TS 62446-3 §6.2
+  (irradiance < 600 W/m², wind > 4 m/s, sun elevation < 30°). The
+  upstream extraction quality flags will block those at the orchestrator.
+- **Any quantitative regulatory or warranty reporting at the current
+  `-candidate` stage.** Customer-site validation is the prerequisite for
+  `-shadow`; shadow-mode evidence is the prerequisite for `-prod`.
+
+## Training data
+
+### 0.2.0 (current default) — `irsad_v1`
+
+**Source**: NREL/Raptor Maps **InfraRed Solar Module Anomaly Dataset (IRSAD)**.
+
+| Property | Value |
+|---|---|
+| Repo / license          | `github.com/RaptorMaps/InfraredSolarModules` (MIT) |
+| Citation                | Bommert et al., ICLR 2020 AI for Earth Sciences workshop |
+| Native format           | 20,000 grayscale chips at 24×40 px, 12-class metadata json |
+| Subset used             | 5,001 chips stratified by class (≈25% of dataset) |
+| Train / val             | 4,002 train / 999 val (also stratified by class) |
+| Adapter                 | `scripts/adapt_irsad_to_npz.py` |
+| ADR                     | `docs/adr/ADR-0001-solar-hotspot-irsad-dataset.md` |
+| Class → binary mapping  | **Positive** (warm region): `Hot-Spot`, `Hot-Spot-Multi`, `Cell`, `Cell-Multi`, `Diode`, `Diode-Multi`, `Cracking`. **Negative** (no warm region): `No-Anomaly`, `Shadowing`, `Soiling`, `Vegetation`, `Offline-Module`. |
+| Mask synthesis          | Weak-label: `median + 1.5 × 1.4826 × MAD` + 2×2 opening; top-decile fallback for flat chips |
+| Resize                  | PIL bilinear (image) / nearest (mask); 40×24 → 256×256 (~1.067× horizontal stretch) |
+| Intensity remap         | uint8 [0,255] → degC-like [10.0, 50.0]; **non-radiometric** |
+
+Train-split per-class counts:
+- **Positive**: Cell 375 / Cell-Multi 258 / Diode 300 / Diode-Multi 35 / Cracking 188 / Hot-Spot 50 / Hot-Spot-Multi 50
+- **Negative**: No-Anomaly 2000 / Vegetation 328 / Shadowing 211 / Offline-Module 166 / Soiling 41
+
+Val split mirrors these proportions; 31.3% of val tiles have a non-empty
+mask (real-data positive rate after class mapping).
+
+### 0.1.0 (earlier) — `synthetic_v1`
+
+Procedurally-generated tiles (`scripts/generate_solar_hotspot_synthetic_dataset.py`,
+seed=42). 1000 train + 200 val tiles at 256×256, with a synthetic 12×12
+panel grid baked in and five hand-designed defect patterns. Useful for
+pipeline validation only. Replaced as the default in favour of 0.2.0;
+checkpoint still on disk for regression comparison.
+
+### Pending — production data plan
+
+The path to `-shadow` requires a held-out **site** (not just a held-out
+subset of the same fleet). Options:
+
+- **Customer field captures with operator-drawn polygons** — large but
+  noisy; would require label-noise-aware training.
+- **Synthetic + IRSAD pretrain → customer-site fine-tune** — two-stage
+  recipe; a future ADR will document if/when this is adopted.
+
+## Eval data
+
+**Current**: IRSAD `val` split (999 chips, 31.3% positive). Same
+distribution as train; held out at adapter time. Documented in the
+adapter's `MANIFEST.json`.
+
+**Long-term benchmark target**: a customer-site flight that the model has
+not seen. The harness at `ml/eval/solar/thermal/evaluate.py` is the only
+sanctioned way to populate any future row in the metrics table; do not
+paste numbers from anywhere else.
+
+## Metrics
+
+> Both rows are from val splits that mirror their training distribution.
+> Neither row constitutes "held-out-site" evaluation; both are
+> "held-out-subset" of the same data source. Customer-site numbers are
+> the missing row.
+
+| Version | Eval split | Pixel precision | Pixel recall | Pixel F1 | Pixel IoU | val_loss |
+|---|---|---|---|---|---|---|
+| 0.2.0 (irsad_v1) | IRSAD val (999 chips) | **0.393** | **0.818** | **0.531** | **0.361** | 0.7933 |
+| 0.1.0 (synthetic_v1) | synthetic_v1 val (200 tiles) | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.2820 |
+
+**Reading the gap**: synthetic_v1's 1.0 / 1.0 is the easy upper bound
+(saturated on the easy distribution). IRSAD's 0.53 F1 is what real-data
+weak supervision actually looks like — high recall (0.82) with moderate
+precision (0.39); the model catches most of the visible warm pixels but
+also flags many cool background pixels as warm. The precision gap is the
+honest cost of (a) noisy weak labels, (b) intensity remap rather than
+true radiometric calibration, and (c) aggressive synthetic-to-IRSAD
+distribution shift on a model trained from random init.
+
+IRSAD training loss curve (per-epoch val):
+
+| Epoch | train_loss | val_loss | prec | recall | F1 | IoU | LR |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.8453 | 0.8257 | 0.173 | 0.910 | 0.290 | 0.170 | 9.62e-04 |
+| 1 | 0.8161 | 0.8154 | 0.306 | 0.789 | 0.441 | 0.283 | 8.54e-04 |
+| 2 | 0.8096 | 0.8086 | 0.272 | 0.861 | 0.413 | 0.261 | 6.91e-04 |
+| 3 | 0.8097 | 0.8097 | 0.289 | 0.849 | 0.431 | 0.275 | 5.00e-04 |
+| 4 | 0.8035 | 0.7999 | 0.333 | 0.830 | 0.476 | 0.312 | 3.09e-04 |
+| 5 | 0.8019 | 0.7934 | 0.380 | 0.829 | 0.521 | 0.352 | 1.46e-04 |
+| 6 | 0.7981 | 0.7941 | 0.392 | 0.814 | 0.529 | 0.359 | 3.81e-05 |
+| 7 | 0.7963 | **0.7933** ⭐ | 0.393 | 0.818 | **0.531** | **0.361** | 0.00e+00 |
+
+Smoke check on the loaded 0.2.0 candidate (20×60 warm rectangle on a
+30°C background with N(0,0.5) noise, mean-subtracted):
+
+| Check | 0.2.0 (IRSAD) | 0.1.0 (synthetic) |
+|---|---|---|
+| Predicted positive pixels | 2,856 | 400 |
+| Inside the 20×60 = 1200-px GT box | 1,200 / 1,200 | 400 / 400 (smaller hot patch used in synthetic smoke) |
+| False positives outside | 1,656 | 0 |
+| Peak sigmoid prob | 1.0000 | 1.0000 |
+
+The 0.2.0 model's false-positive rate on a clean synthetic input is the
+expected cost of its real-data training distribution: IRSAD chips have
+sensor-noise floors and the weak masks are noisy, so the model has
+learned to flag uncertain warm pixels rather than only the brightest.
+This is honest distribution evidence, not a regression.
+
+### Training environment (0.2.0 / IRSAD)
+
+| Property | Value |
+|---|---|
+| Architecture                 | `HotspotUNet(base_channels=32, in_channels=1)` — 4-stage U-Net |
+| Loss                         | focal-tversky (α=0.7, β=0.3, γ=0.75) |
+| Optimiser                    | AdamW (lr=1e-3, weight_decay=1e-4) |
+| LR schedule                  | CosineAnnealingLR over 8 epochs |
+| Batch size                   | 4 |
+| Epochs                       | 8 |
+| Device                       | CPU |
+| Mixed precision              | Off (CPU-only run) |
+| Wall-clock                   | ~66 minutes (8 × ~8:15 / epoch) |
+| Init                         | Random — NOT from the 0.1.0 synthetic checkpoint (clean lineage) |
+| Reproducibility seeds        | torch=42, numpy=42, dataset/adapter=42 |
+| Run summary                  | `ml/training/solar/thermal/checkpoints/training_run_irsad.json` |
+| Checkpoint                   | `ml/training/solar/thermal/checkpoints/hotspot_unet-0.2.0-candidate.pt` |
+
+## Known failure modes
+
+- **Weak-label ceiling.** The training masks for positive chips are
+  threshold-derived, not hand-annotated. Hot-Spot-class chips with subtle
+  defects get a top-decile fallback mask (which marks arbitrary pixels as
+  positive); high-contrast chips get tight masks. The model has learned
+  whatever pattern those weak masks encoded — sometimes useful, sometimes
+  not. A hand-annotated eval set is the proper way to measure the
+  ceiling.
+- **Synthetic-to-real distribution shift was confirmed substantial.** The
+  IRSAD-trained model's behaviour on synthetic test inputs differs
+  markedly from the synthetic-trained model on the same inputs (see
+  smoke-check table above). Real customer ortho captures are
+  out-of-distribution for the IRSAD-trained model too — IRSAD chips are
+  isolated module crops, not stitched orthos with multiple modules,
+  ground reflections, panel boundaries, etc.
+- **Non-radiometric intensity.** IRSAD chips are normalised intensity;
+  the adapter's remap to [10°C, 50°C] is not physically calibrated.
+  `delta_t_c` values emitted from this checkpoint are NOT true degrees
+  Celsius — they reflect the remap, not the actual ΔT a calibrated thermal
+  camera would measure on a real module.
+- **Aspect-ratio stretch.** 24:40 → 256:256 is a ~1.067× horizontal
+  stretch. Acceptable for training-from-random-init but a customer-site
+  fine-tune should use native aspect.
+- **Low irradiance hiding signal.** Below ~600 W/m² the string current is
+  too low for hotspot ΔT to develop. IEC TS 62446-3 §6.2 hard floor.
+  Upstream quality gates block these missions; if one slips through,
+  expect both false negatives (real defects too cool to see) and false
+  positives (residual sensor noise crossing thresholds with no real
+  thermal contrast).
+- **Wind cooling masking hotspots.** Sustained wind > 4 m/s convects heat
+  away from defective cells faster than they can self-heat, washing out
+  ΔT. The IEC §6.2 4-m/s ceiling is the operational limit.
+- **RTK loss breaking `module_id` lookup.** When the upstream `rtk_lost`
+  quality flag is raised, the panel-grid reverse-geocode can drift by
+  metres and assign a hotspot to its neighbour. The detection itself is
+  still valid; only the addressing is degraded. Downstream punch-lists
+  flag `address="(unaddressed)"` for these.
+- **Hot soil ground reflection at panel edges.** South-facing modules with
+  bright dry soil under them can show a warm halo at the lower edge that
+  the model latches onto. The pattern classifier's "linear" override
+  helps but does not eliminate this. Cross-check against RGB ortho.
+- **Bypass-diode signatures.** A 1/3 or 2/3 sub-string ΔT of 15-30°C
+  looks like a giant "single-cell" cluster to a per-pixel head; the
+  `pattern_classifier` refinement step is the disambiguator and must run.
+- **Reflection artifacts.** Specular reflections of the sky or other
+  modules can produce localised cool/hot spots that change with view
+  angle. Detected via `angle_dependent` cross-frame check (not yet
+  implemented at this layer); for now, surface them and let the IEC
+  classifier route them through `reflection_artifact`.
+
+## Regulatory note
+
+Solar PV thermal inspection results back **asset O&M decisions** (module
+replacement, warranty claims, production-loss accounting) under
+**IEC TS 62446-3:2017** (Outdoor infrared thermography of PV modules
+and plants) and **IEC 62446-1:2016+AMD1:2018** (Grid-connected systems —
+Documentation, commissioning tests and inspection). A missed defect has
+a financial cost to the asset owner — multi-year underproduction,
+warranty windows that close unclaimed (most module manufacturers cap
+performance-warranty claims at 25 years and require defect documentation
+within a stated window) — but is **not** a regulator-reportable event in
+most U.S. jurisdictions (unlike methane). Severity tier assignment is
+owned by `tnv/classify.py` keyed off `config/iec_thresholds.toml`; this
+head only contributes the `delta_t_c` field it depends on.
+
+Acquisition conditions (IEC TS 62446-3 §6.2): irradiance > 600 W/m²,
+current > 30% Isc, wind ≤ 28 km/h (~7.8 m/s; the platform tightens to
+4 m/s for quantitative cell-level work), cloud cover < 2 octas, sun
+elevation > 30°. The upstream extraction quality flags enforce these.
+
+**Cross-reference**: **IEA PVPS Task 13 Report T13-10** ("Review on
+infrared and electroluminescence imaging for PV field applications",
+2018) is the practitioner reference behind several of the platform's
+tighter operational thresholds; it is non-binding but is widely
+referenced in utility-side warranty contracts as the "industry good
+practice" benchmark.
+
+**Data-classification context**: PV thermal imagery is generally
+operator-confidential (not regulator-classified). Tenant isolation is
+the binding control; the platform does NOT auto-publish detections to
+any external registry. IRSAD itself is publicly licensed (MIT) so its
+inclusion in training does not affect the privacy story for customer
+captures.
+
+The version-stage suffix is enforced downstream: `tnv/detect.py`
+refuses to surface any non-`-prod` detection in customer-facing
+deliverables. When a detection carries a refinement-combined version
+string (`"<orig>+refine:<ref>"`), the gate splits on `"+"` and checks
+each component (originating head AND refiner) — confirmed by the solar
+M1 review fix.
+
+## Stage promotion criteria
+
+Stages: `scaffold` → `candidate` → `shadow` → `prod`.
+
+| To | Criteria | Status |
+|---|---|---|
+| `candidate` | Training pipeline composes end-to-end. Loadable via `from_pretrained()`. Synthetic-data validation acceptable. | ✓ 0.1.0 (synthetic) and 0.2.0 (IRSAD) both qualify. |
+| `shadow` | Real-data training on a documented dataset (e.g. IRSAD). **Held-out-SITE evaluation** passing thresholds committed to `ml/eval/solar/thermal/<date>/`. ADR under `docs/adr/` documenting dataset choice + license. | **Pending**. IRSAD val is held-out-SUBSET of the same Raptor Maps fleet; the "site" word in the criterion is literal — a different site, customer flight, or independent benchmark is required. ADR exists at `docs/adr/ADR-0001-solar-hotspot-irsad-dataset.md`. |
+| `prod` | Shadow-mode evidence over ≥1 customer-site flight where the model's output is logged but not surfaced; cross-check with `thermography` agent on the ΔT-extraction-to-detection handoff (specifically: that local-baseline computation does not regress on multi-string captures); compliance sign-off on customer questionnaire alignment. | Blocked on `-shadow`. |
+
+**Concrete path forward**:
+
+1. Acquire a small held-out customer-site capture (or use an independent
+   benchmark not in IRSAD's fleet).
+2. Run inference with the 0.2.0 checkpoint, log detections.
+3. Hand-annotate the inference outputs against the imagery (or use any
+   accompanying labels). Commit the eval to
+   `ml/eval/solar/thermal/<date>/`.
+4. If F1 on the held-out site beats some operationally-meaningful
+   threshold (the value should itself be decided in an ADR documenting
+   what "passing" means for `-shadow` — likely F1 ≥ 0.50 with
+   recall ≥ 0.70 as a defensible first cut), promote to `-shadow` and
+   begin shadow-mode logging on customer pipelines.
+5. After ≥1 quarter of shadow-mode evidence with no critical regressions,
+   promote to `-prod` per the criteria above.
+
+## Maintainer / contact
+
+TODO — assign before `-shadow` promotion.

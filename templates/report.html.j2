@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ site.name }} — PV Thermography Report</title>
+<link rel="stylesheet" href="report.css">
+<style>
+  /* Per-report running footer strings (left + right). Bottom-center page counter is in report.css. */
+  @page {
+    @bottom-left {
+      content: "Terranova Drones  \00b7  {{ report.id }}";
+      font-family: "Segoe UI", Calibri, Arial, sans-serif;
+      font-size: 8pt; color: #5a6470;
+      border-top: 1px solid #c8d0d8;
+      padding-top: 4pt; vertical-align: top;
+    }
+    @bottom-right {
+      content: "CONFIDENTIAL  \00b7  {{ customer.name }}";
+      font-family: "Segoe UI", Calibri, Arial, sans-serif;
+      font-size: 8pt; color: #5a6470;
+      letter-spacing: 0.08em;
+      border-top: 1px solid #c8d0d8;
+      padding-top: 4pt; vertical-align: top;
+    }
+  }
+  /* Suppress all running footers on the cover (it has its own bespoke footer). */
+  @page :first {
+    @bottom-left   { content: ""; border-top: none; }
+    @bottom-center { content: ""; border-top: none; }
+    @bottom-right  { content: ""; border-top: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ COVER PAGE ============ -->
+<section class="cover" data-report-id="{{ report.id }}" data-customer-name="{{ customer.name }}">
+  <header class="cover-header">
+    {% if branding.logo_path %}
+      <img class="logo" src="{{ branding.logo_path }}" alt="Terranova Drones">
+      <div class="cover-title-block">
+        <div class="brand-tag">Aerial Thermography &middot; Solar Asset Inspection</div>
+      </div>
+    {% else %}
+      <div class="cover-title-block">
+        <div class="brand-mark">TERRANOVA DRONES</div>
+        <div class="brand-tag">Aerial Thermography &middot; Solar Asset Inspection</div>
+      </div>
+    {% endif %}
+  </header>
+
+  <div class="cover-body">
+    <h1>{{ site.name }}</h1>
+    <h2>PV Thermographic Inspection Report</h2>
+    <div class="cover-meta">
+      <div><span class="k">Customer</span><span class="v">{{ customer.name }}</span></div>
+      <div><span class="k">Site capacity</span><span class="v">{{ site.capacity_mw }} MW DC</span></div>
+      <div><span class="k">Location</span><span class="v">{{ site.location }}</span></div>
+      <div><span class="k">Flight date</span><span class="v">{{ flight.date }}</span></div>
+      <div><span class="k">Report date</span><span class="v">{{ report.generated_on }}</span></div>
+      <div><span class="k">Report ID</span><span class="v">{{ report.id }}</span></div>
+      <div><span class="k">Inspector</span><span class="v">{{ flight.pilot }} ({{ flight.pilot_credential }})</span></div>
+      <div><span class="k">Standard</span><span class="v">IEC TS 62446-3 &middot; IEA PVPS T13-10</span></div>
+    </div>
+  </div>
+
+  <footer class="cover-footer">
+    {% if customer.logo_path %}
+      <img class="customer-logo" src="{{ customer.logo_path }}" alt="{{ customer.name }}">
+    {% else %}
+      <div class="customer-logo-placeholder">Customer logo</div>
+    {% endif %}
+    <div class="confidential">CONFIDENTIAL — {{ customer.name }} only</div>
+  </footer>
+</section>
+
+<!-- ============ EXECUTIVE SUMMARY ============ -->
+<section class="page">
+<h1>Executive Summary</h1>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-num">{{ summary.anomaly_count }}</div><div class="kpi-lbl">Anomalies found</div></div>
+  <div class="kpi critical"><div class="kpi-num">{{ summary.high_severity_count }}</div><div class="kpi-lbl">High severity</div></div>
+  <div class="kpi"><div class="kpi-num">{{ "%.1f"|format(summary.affected_kw) }} kW</div><div class="kpi-lbl">Affected capacity</div></div>
+  <div class="kpi"><div class="kpi-num">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</div><div class="kpi-lbl">Est. annual revenue loss</div></div>
+</div>
+
+<p class="lead">{{ summary.headline }}</p>
+
+<h2>Findings by class</h2>
+<table class="data">
+<thead><tr><th>Class</th><th>Count</th><th>Severity</th><th>kW affected</th><th>Annual $ loss</th></tr></thead>
+<tbody>
+{% for row in summary.by_class %}
+  <tr>
+    <td>{{ row.class_name }}</td>
+    <td>{{ row.count }}</td>
+    <td class="sev-{{ row.severity|lower }}">{{ row.severity }}</td>
+    <td>{{ "%.2f"|format(row.kw_affected) }}</td>
+    <td>${{ "{:,.0f}".format(row.annual_loss_usd) }}</td>
+  </tr>
+{% endfor %}
+</tbody>
+<tfoot>
+  <tr class="total"><td>Total</td>
+    <td>{{ summary.anomaly_count }}</td>
+    <td>&mdash;</td>
+    <td>{{ "%.2f"|format(summary.affected_kw) }}</td>
+    <td>${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</td>
+  </tr>
+</tfoot>
+</table>
+
+<h2>Recommended actions</h2>
+<ol class="actions">
+{% for action in summary.priority_actions %}
+  <li><strong>{{ action.priority }}</strong> &mdash; {{ action.description }} ({{ action.target_completion }})</li>
+{% endfor %}
+</ol>
+</section>
+
+<!-- ============ ACQUISITION CONDITIONS ============ -->
+<section class="page">
+<h1>Acquisition Conditions</h1>
+<p>Per IEC TS 62446-3 &sect;6.2. All bold thresholds were met or exceeded; deviations flagged.</p>
+
+<table class="data acq">
+<thead><tr><th>Parameter</th><th>Required</th><th>Measured</th><th>Status</th></tr></thead>
+<tbody>
+{% for c in conditions %}
+  <tr>
+    <td>{{ c.parameter }}</td>
+    <td>{{ c.required }}</td>
+    <td>{{ c.measured }}</td>
+    <td class="{% if c.passed %}pass{% else %}fail{% endif %}">{{ "PASS" if c.passed else "DEVIATION" }}</td>
+  </tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Equipment</h2>
+<table class="data">
+<thead><tr><th>Item</th><th>Detail</th></tr></thead>
+<tbody>
+  <tr><td>Aircraft</td><td>{{ equipment.aircraft }}</td></tr>
+  <tr><td>Payload</td><td>{{ equipment.payload }}</td></tr>
+  <tr><td>Thermal sensor</td><td>{{ equipment.thermal_sensor }} &middot; {{ equipment.thermal_resolution }}</td></tr>
+  <tr><td>Emissivity</td><td>{{ equipment.emissivity }}</td></tr>
+  <tr><td>Reflected apparent temperature</td><td>{{ equipment.reflected_temp_c }} &deg;C</td></tr>
+  <tr><td>Flight altitude AGL</td><td>{{ equipment.altitude_m }} m</td></tr>
+  <tr><td>Thermal GSD</td><td>{{ equipment.thermal_gsd_cm }} cm/px</td></tr>
+  <tr><td>Side / front overlap</td><td>{{ equipment.overlap }}</td></tr>
+  <tr><td>Photogrammetry engine</td><td>{{ equipment.photogrammetry }}</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ============ PUNCH LIST ============ -->
+<section class="page">
+<h1>Anomaly Punch-List</h1>
+<p>{{ punchlist|length }} anomalies, sorted by severity then production impact. Full georeferenced data in
+<code>{{ site.short_id }}_anomalies.kml</code> and <code>{{ site.short_id }}_anomalies.geojson</code>.</p>
+
+<table class="data punchlist">
+<thead>
+<tr>
+  <th>ID</th><th>Class</th><th>Inverter / String</th>
+  <th>&Delta;T</th><th>kW affected</th><th>Severity</th><th>Action</th>
+</tr>
+</thead>
+<tbody>
+{% for a in punchlist %}
+<tr>
+  <td>{{ a.id }}</td>
+  <td>{{ a.class_name }}</td>
+  <td>{{ a.address }}</td>
+  <td>{{ "%+.1f"|format(a.delta_t_c) }} &deg;C</td>
+  <td>{{ "%.2f"|format(a.kw_affected) }}</td>
+  <td class="sev-{{ a.severity|lower }}">{{ a.severity }}</td>
+  <td>{{ a.recommended_action }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</section>
+
+<!-- ============ METHODOLOGY ============ -->
+<section class="page">
+<h1>Methodology &amp; Compliance</h1>
+
+<h2>Standards alignment</h2>
+<ul>
+  <li><strong>IEC TS 62446-3</strong> &mdash; Outdoor infrared thermography of photovoltaic modules and plants. All acquisition condition thresholds and anomaly class definitions follow this standard.</li>
+  <li><strong>IEA PVPS Task 13 Report 10</strong> &mdash; Best Practices for the Operation and Maintenance of Photovoltaic and Energy Storage Systems. Source for emissivity, overlap, and altitude recommendations.</li>
+  <li>Inspector credential: ITC / Infraspection Level II Thermography (or equivalent).</li>
+</ul>
+
+<h2>Analysis pipeline</h2>
+<ol>
+  <li>Mission flown with documented acquisition conditions per IEC TS 62446-3 &sect;6.2.</li>
+  <li>Radiometric photogrammetry: {{ equipment.photogrammetry }} with per-pixel temperature preserved as float32 GeoTIFF.</li>
+  <li>Automated radiometric validation (<code>tnv.validate</code>) gates the workflow: no measurements taken from non-radiometric outputs.</li>
+  <li>Module-grid segmentation via deterministic computer vision (OpenCV / scikit-image).</li>
+  <li>Per-module &Delta;T computed against 8-neighbor and string-median baselines.</li>
+  <li>Classification per IEC TS 62446-3 Annex B taxonomy with severity assigned from &Delta;T magnitude and pattern.</li>
+  <li>Production loss estimated from rated module power, derate per class, and site-specific solar resource &amp; tariff.</li>
+  <li>Cross-reference against RGB orthomosaic to reject reflection artifacts before final list.</li>
+</ol>
+
+<h2>Production loss model — assumptions</h2>
+<table class="data">
+<thead><tr><th>Input</th><th>Value</th></tr></thead>
+<tbody>
+  <tr><td>Module rated power (nameplate)</td><td>{{ loss_model.module_w_dc }} W</td></tr>
+  <tr><td>Specific yield (site)</td><td>{{ loss_model.specific_yield_kwh_per_kw }} kWh/kW/yr</td></tr>
+  <tr><td>Tariff / PPA rate</td><td>${{ loss_model.tariff_usd_per_kwh }}/kWh</td></tr>
+  <tr><td>Performance ratio</td><td>{{ loss_model.performance_ratio }}</td></tr>
+</tbody>
+</table>
+<p class="footnote">Production loss is an engineering estimate. Customers with module-level monitoring should
+cross-validate against measured data. Terranova Drones offers a paid validation service that reconciles
+this estimate against site SCADA &mdash; contact us for details.</p>
+
+<h2>Deliverable bundle</h2>
+<table class="data">
+<thead><tr><th>File</th><th>Purpose</th></tr></thead>
+<tbody>
+  <tr><td><code>{{ site.short_id }}_inspection-report.pdf</code></td><td>This document</td></tr>
+  <tr><td><code>{{ site.short_id }}_anomalies.kml</code></td><td>Georeferenced anomaly points (Google Earth, any GIS)</td></tr>
+  <tr><td><code>{{ site.short_id }}_anomalies.geojson</code></td><td>Same data, modern GIS-native format</td></tr>
+  <tr><td><code>{{ site.short_id }}_anomalies.xlsx</code></td><td>Sortable punch-list for O&amp;M routing</td></tr>
+  <tr><td><code>{{ site.short_id }}_thermal_ortho.tif</code></td><td>Raw radiometric float32 &deg;C GeoTIFF (customer-owned)</td></tr>
+  <tr><td><code>{{ site.short_id }}_rgb_ortho.tif</code></td><td>Raw RGB orthomosaic</td></tr>
+</tbody>
+</table>
+</section>
+
+</body>
+</html>

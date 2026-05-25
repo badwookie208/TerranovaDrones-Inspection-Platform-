@@ -1,0 +1,115 @@
+# Terranova Drones customer profile
+# One per customer. Defaults cascade into every site under this customer.
+# Site-specific overrides go in sites/<id>/site.toml.
+
+[identity]
+legal_name         = "Acme Energy Holdings"        # "Acme Energy Holdings, LLC"
+trade_name         = "Acme Energy"        # If different from legal name
+slug               = "acme-energy"        # URL/path-safe, must match folder name
+naics              = "221114"  # Solar Electric Power Generation
+master_agreement   = ""        # MSA reference number or "none on file"
+nda_on_file        = false
+date_onboarded     = "2026-05-18"        # YYYY-MM-DD
+
+[contacts.primary]
+name   = ""
+title  = ""
+email  = ""
+phone  = ""
+
+[contacts.technical]
+# Often a site manager, asset engineer, or O&M director — the person who acts on findings
+name   = ""
+title  = ""
+email  = ""
+phone  = ""
+
+[contacts.billing]
+name           = ""
+email          = ""
+phone          = ""
+billing_address = ""
+ap_email       = ""        # Accounts payable inbox if separate from primary billing email
+po_required    = false     # Many utility-scale O&Ms require PO before work begins
+payment_terms  = "Net 30"
+
+[portfolio]
+total_sites           = 12          # Sites in this customer's portfolio they intend to inspect with us
+total_capacity_mw     = 850
+recurring_inspections = true      # True = expect annual/semi-annual; False = ad-hoc
+inspection_cadence    = "semi-annual"   # "annual" / "semi-annual" / "quarterly" / "ad-hoc"
+storm_response_oncall = false      # Are we on their storm-response call list?
+
+[technical_defaults]
+# Site-level may override. These cover the most common case in this customer's fleet.
+module_technology     = "monocrystalline"   # mono / poly / thinfilm
+module_w_dc           = 550                 # Nameplate per module
+mounting              = "fixed-tilt"        # fixed-tilt / single-axis / dual-axis
+dc_architecture       = "string-inverter"   # string / central / micro
+module_level_monitoring = false
+mlpe_vendor           = ""                  # Tigo / SolarEdge / Enphase / Generac etc.
+scada_platform        = ""                  # Locus / Powerfactors / AMPS / Also Energy / etc.
+string_addressing_convention = "INV-{inv:02d}/STR-{str:02d}/MOD-{mod:02d}"
+
+[economics_defaults]
+# Site-level may override; this is the customer's portfolio default for loss modeling.
+tariff_usd_per_kwh        = 0.058
+specific_yield_kwh_per_kw = 1850
+performance_ratio         = 0.85
+currency                  = "USD"
+
+[branding]
+logo_path           = ""                # Relative to this customer folder, e.g. "logo.png"
+co_brand_on_cover   = true              # Show customer logo on report cover?
+report_color_accent = ""                # Optional hex color to tint accents. Empty = use Terranova teal.
+custom_footer_text  = "Prepared exclusively for Acme Energy Holdings under MSA-2026-04-17."                # Optional disclaimer/footer line for this customer's reports
+
+[report_preferences]
+formats = ["pdf", "kml", "geojson", "xlsx"]   # Which deliverables to produce
+include_executive_summary = true
+include_compliance_section = true             # IEC TS 62446-3 / IEA PVPS T13-10 alignment
+include_methodology_section = true
+include_per_inverter_heatmap = true
+anonymize_for_marketing = false               # If true, redact site name in our own portfolio decks
+custom_sections = []                          # Extra section names the customer wants
+naming_convention = "{site_slug}_{flight_date}_{deliverable_type}"
+
+[severity_thresholds]
+# Customer-specific delta-T overrides. Leave empty to use IEC defaults from config/iec_thresholds.toml.
+override_iec_defaults = false
+# When override_iec_defaults = true, populate with per-class overrides:
+# [severity_thresholds.bypass_diode]
+# delta_t_c_min = 12.0  # Looser than IEC default of 15.0
+# severity = "Medium"   # Customer wants this downgraded
+
+[delivery]
+method            = "secure-link"   # secure-link / customer-s3 / email / usb
+secure_link_ttl_days = 30           # How long delivery links stay valid
+customer_s3_bucket  = ""            # If method=customer-s3
+customer_s3_path    = ""
+delivery_sla_hours  = 48            # Our turnaround commitment for this customer's reports
+weekend_delivery_ok = false
+
+[operations]
+site_access_notes        = ""       # Any badge/gate/escort requirements common across their sites
+preflight_notification_to = ""      # Who to notify before flying their sites
+notification_lead_time_h = 24
+airspace_coordination    = "self"   # self / customer / customer-flightdesk
+loto_required            = false    # Do their sites require LOTO procedures before inspection?
+insurance_certificate_required = true
+additional_insured       = ""       # Entity name to list as additional insured on COI
+
+[compliance]
+require_iec_62446_3       = true
+require_iea_pvps_t13_10   = true
+additional_standards      = []      # ["UL 1703", "NEC 690"] etc.
+jurisdiction              = "USA"   # Country/region
+data_residency_required   = ""      # "USA only" / "EU only" / etc., empty = no restriction
+retention_period_years    = 7       # How long we keep their data after delivery
+
+[notes]
+# Free-form context the salesperson learned during onboarding. Anything important
+# that doesn't fit the structured fields above. Updated as the relationship evolves.
+onboarding_summary = ""
+known_pain_points  = ""              # What did they complain about with their prior inspection vendor?
+buying_decision_driver = ""          # Why did they pick us? Speed? Price? Data ownership? Service?

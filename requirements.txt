@@ -1,0 +1,52 @@
+# Terranova Drones Inspection Platform — pinned dependencies
+# Tested on Python 3.13.7, Windows 11
+# Bumped only when explicitly validated.
+
+numpy==2.4.5
+pandas==3.0.3
+matplotlib==3.10.9
+scipy==1.17.1
+scikit-image==0.26.0
+scikit-learn==1.8.0
+opencv-python==4.13.0.92
+Pillow==12.2.0
+tifffile==2026.5.15
+rasterio==1.5.0
+shapely==2.1.2
+pyproj==3.7.2
+geopandas==1.1.3
+exifread==3.5.1
+
+# ML inference (CPU build for laptop, GPU builds installable separately)
+torch==2.12.0
+# torchvision added 2026-05-25 for pretrained ResNet-18 backbone in the
+# agriculture plant_counter ResNet-18 retry workstream. BSD-3-Clause (same
+# permissive license category as torch). Pretrained weights downloaded
+# once via curl --ssl-no-revoke to ~/.cache/torch/hub/checkpoints/ to
+# work around Windows schannel revocation-check failures (same workaround
+# as the GWHD download per the 37th audit-doc follow-up).
+torchvision==0.27.0
+
+# Report generation
+Jinja2==3.1.4
+openpyxl==3.1.5
+simplekml==1.3.6
+
+# Config
+tomli==2.0.2 ; python_version < "3.11"
+
+# Detection Review UI (frontend/app.py)
+# streamlit bumped 1.45.1 -> 1.57.0 on 2026-05-23 to clear a fresh-install
+# resolution failure: streamlit 1.45.1 pinned pandas<3 but the platform pins
+# pandas==3.0.3 (geopandas requires >=2.0.0). Surfaced by pip-audit dry-run
+# during the A.8.8 vulnerability-management workstream; verified clean
+# resolution against the full requirements.txt at 1.57.0.
+streamlit==1.57.0
+folium==0.19.6
+streamlit-folium==0.24.0
+
+# Testing
+pytest==8.3.4
+
+# Vulnerability scanning
+pip-audit==2.10.0

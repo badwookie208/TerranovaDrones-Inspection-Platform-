@@ -1,0 +1,68 @@
+# Site-specific configuration for Bighorn 2
+# Customer profile: customers/acme-energy/
+# Inspection cadence: semi-annual
+
+[site]
+name        = "Bighorn 2"
+short_id    = "acme-energy-bighorn-2-2026-05-15"
+capacity_mw = 65
+location    = ""
+crs_local   = ""
+
+[customer]
+slug      = "acme-energy"
+name      = "Acme Energy Holdings"
+logo_path = "C:\\\\Users\\\\badwo\\\\TerranovaDrones-Inspection-Platform\\\\customers\\\\acme-energy\\\\logo.png"
+
+[flight]
+date              = "2026-05-15"
+pilot             = ""
+pilot_credential  = ""
+aircraft          = ""
+altitude_m_agl    = 40
+thermal_gsd_cm    = 4.7
+overlap           = "80 / 80"
+photogrammetry    = "DJI Terra (radiometric, Scene=Field)"
+
+[loss_model]
+# Inherited from customer profile; override here if this specific site has different economics.
+module_w_dc                  = 550
+specific_yield_kwh_per_kw    = 1850
+tariff_usd_per_kwh           = 0.058
+performance_ratio            = 0.85
+
+[acquisition]
+# Filled in by field operator during/after flight per IEC TS 62446-3 ::6.2.
+irradiance_w_per_m2     = 0
+wind_avg_m_per_s        = 0
+wind_gust_m_per_s       = 0
+ambient_c_takeoff       = 0
+ambient_c_landing       = 0
+reflected_temp_c        = 0
+notes                   = ""
+
+[detect]
+# Controls tnv.detect (week-2 deliverable).
+# source_type: "validated_ortho" (production) or "rjpeg_frame" (per-frame DJI SDK path)
+source_type             = "validated_ortho"
+tenant_id               = "acme-energy"
+site_id                 = "bighorn-2"
+mission_id              = "2026-05-15-am-01"
+emissivity              = 0.85          # IEC TS 62446-3 Annex A default for AR-coated PV glass
+ambient_override        = false         # true = use [detect] ambient keys; false = read from [acquisition]
+# REPLACE the calibration values below with your actual cal certificate IDs and
+# dates before any -prod run. Defaults shown here are realistic placeholders so
+# the smoke command runs without the "using placeholder 2000-01-01" warning.
+sensor_calibration_id   = "M3T-SN00000-2026-03-cal"
+calibration_date_utc    = "2026-03-01T00:00:00+00:00"
+# camera_model          = "M3T"                       # uncomment to override [flight].aircraft
+
+[detect.validated_ortho]
+# Path to the radiometric ortho GeoTIFF (Terra result.tif / Pix4D thermal map).
+# Relative paths are resolved against the site directory.
+ortho_path              = "thermal_ortho/bighorn-2-2026-05-15-radiometric.tif"
+
+[detect.rjpeg_frame]
+# Path to the folder containing DJI R-JPEG thermal frames (*_T.JPG).
+# Used when source_type = "rjpeg_frame".  Relative paths resolved against site dir.
+frames_dir              = "raw/thermal"

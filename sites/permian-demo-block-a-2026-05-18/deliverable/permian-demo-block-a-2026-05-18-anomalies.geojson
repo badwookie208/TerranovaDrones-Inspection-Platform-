@@ -1,0 +1,368 @@
+{
+  "type": "FeatureCollection",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "EPSG:4326"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5891,
+          32.1054
+        ]
+      },
+      "properties": {
+        "id": "A-001",
+        "class": "String / combiner outage",
+        "class_slug": "string_outage",
+        "severity": "High",
+        "delta_t_c": -11.2,
+        "confidence": 0.95,
+        "address": "INV-03 / STR-12",
+        "kw_affected": 15.4,
+        "recommended_action": "Inverter / combiner electrical check; trace open circuit"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5894,
+          32.1051
+        ]
+      },
+      "properties": {
+        "id": "A-002",
+        "class": "Module outage",
+        "class_slug": "module_outage",
+        "severity": "High",
+        "delta_t_c": -8.5,
+        "confidence": 0.95,
+        "address": "INV-03 / STR-12 / MOD-04",
+        "kw_affected": 0.55,
+        "recommended_action": "Check MC4 connectors and module junction box"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5872,
+          32.1062
+        ]
+      },
+      "properties": {
+        "id": "A-003",
+        "class": "Bypass-diode activated (substring)",
+        "class_slug": "bypass_diode",
+        "severity": "High",
+        "delta_t_c": 18.7,
+        "confidence": 0.95,
+        "address": "INV-05 / STR-07 / MOD-18",
+        "kw_affected": 0.183,
+        "recommended_action": "Replace module; check for shorted diode and substring damage"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5871,
+          32.1062
+        ]
+      },
+      "properties": {
+        "id": "A-004",
+        "class": "Bypass-diode activated (substring)",
+        "class_slug": "bypass_diode",
+        "severity": "High",
+        "delta_t_c": 22.1,
+        "confidence": 0.95,
+        "address": "INV-05 / STR-07 / MOD-19",
+        "kw_affected": 0.183,
+        "recommended_action": "Replace module; check for shorted diode and substring damage"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.588,
+          32.1058
+        ]
+      },
+      "properties": {
+        "id": "A-005",
+        "class": "Single-cell hotspot",
+        "class_slug": "single_cell_hotspot",
+        "severity": "Medium-High",
+        "delta_t_c": 28.4,
+        "confidence": 0.95,
+        "address": "INV-04 / STR-14 / MOD-22",
+        "kw_affected": 0.028,
+        "recommended_action": "Schedule module replacement; possible cell crack or soldering defect"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5883,
+          32.1055
+        ]
+      },
+      "properties": {
+        "id": "A-006",
+        "class": "Single-cell hotspot",
+        "class_slug": "single_cell_hotspot",
+        "severity": "Medium-High",
+        "delta_t_c": 33.6,
+        "confidence": 0.95,
+        "address": "INV-04 / STR-14 / MOD-31",
+        "kw_affected": 0.028,
+        "recommended_action": "Schedule module replacement; possible cell crack or soldering defect"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5901,
+          32.1049
+        ]
+      },
+      "properties": {
+        "id": "A-007",
+        "class": "Multi-cell hotspot",
+        "class_slug": "multi_cell_hotspot",
+        "severity": "Medium",
+        "delta_t_c": 14.2,
+        "confidence": 0.95,
+        "address": "INV-02 / STR-21 / MOD-09",
+        "kw_affected": 0.055,
+        "recommended_action": "Replace module within next O&M window"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5903,
+          32.1046
+        ]
+      },
+      "properties": {
+        "id": "A-008",
+        "class": "Multi-cell hotspot",
+        "class_slug": "multi_cell_hotspot",
+        "severity": "Medium",
+        "delta_t_c": 12.8,
+        "confidence": 0.95,
+        "address": "INV-02 / STR-21 / MOD-10",
+        "kw_affected": 0.055,
+        "recommended_action": "Replace module within next O&M window"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5851,
+          32.1068
+        ]
+      },
+      "properties": {
+        "id": "A-009",
+        "class": "Potential Induced Degradation (PID)",
+        "class_slug": "pid",
+        "severity": "Medium",
+        "delta_t_c": 4.5,
+        "confidence": 0.95,
+        "address": "INV-07 / STR-03 / MOD-01",
+        "kw_affected": 0.083,
+        "recommended_action": "PID-mitigation device (PV-Offset); review grounding"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5852,
+          32.1067
+        ]
+      },
+      "properties": {
+        "id": "A-010",
+        "class": "Potential Induced Degradation (PID)",
+        "class_slug": "pid",
+        "severity": "Medium",
+        "delta_t_c": 5.1,
+        "confidence": 0.95,
+        "address": "INV-07 / STR-03 / MOD-02",
+        "kw_affected": 0.083,
+        "recommended_action": "PID-mitigation device (PV-Offset); review grounding"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5853,
+          32.1067
+        ]
+      },
+      "properties": {
+        "id": "A-011",
+        "class": "Potential Induced Degradation (PID)",
+        "class_slug": "pid",
+        "severity": "Medium",
+        "delta_t_c": 3.8,
+        "confidence": 0.95,
+        "address": "INV-07 / STR-03 / MOD-03",
+        "kw_affected": 0.083,
+        "recommended_action": "PID-mitigation device (PV-Offset); review grounding"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5854,
+          32.1066
+        ]
+      },
+      "properties": {
+        "id": "A-012",
+        "class": "Potential Induced Degradation (PID)",
+        "class_slug": "pid",
+        "severity": "Medium",
+        "delta_t_c": 4.2,
+        "confidence": 0.95,
+        "address": "INV-07 / STR-03 / MOD-04",
+        "kw_affected": 0.083,
+        "recommended_action": "PID-mitigation device (PV-Offset); review grounding"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5915,
+          32.1042
+        ]
+      },
+      "properties": {
+        "id": "A-013",
+        "class": "Junction box hotspot",
+        "class_slug": "junction_box",
+        "severity": "Medium-High",
+        "delta_t_c": 16.5,
+        "confidence": 0.95,
+        "address": "INV-01 / STR-08 / MOD-15",
+        "kw_affected": 0.028,
+        "recommended_action": "Inspect j-box; replace if connector damaged"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5918,
+          32.104
+        ]
+      },
+      "properties": {
+        "id": "A-014",
+        "class": "Soiling / bird dropping",
+        "class_slug": "soiling",
+        "severity": "Low",
+        "delta_t_c": 9.7,
+        "confidence": 0.95,
+        "address": "INV-01 / STR-08 / MOD-25",
+        "kw_affected": 0.011,
+        "recommended_action": "Schedule cleaning"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5867,
+          32.1064
+        ]
+      },
+      "properties": {
+        "id": "A-015",
+        "class": "Vegetation shading",
+        "class_slug": "vegetation_shading",
+        "severity": "Low",
+        "delta_t_c": 8.3,
+        "confidence": 0.95,
+        "address": "INV-06 / STR-19 / MOD-12",
+        "kw_affected": 0.017,
+        "recommended_action": "Vegetation management"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5897,
+          32.1052
+        ]
+      },
+      "properties": {
+        "id": "A-016",
+        "class": "Glass crack / delamination",
+        "class_slug": "glass_crack",
+        "severity": "Medium",
+        "delta_t_c": 7.2,
+        "confidence": 0.95,
+        "address": "INV-03 / STR-15 / MOD-07",
+        "kw_affected": 0.028,
+        "recommended_action": "Replace module; document for warranty claim"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -102.5848,
+          32.107
+        ]
+      },
+      "properties": {
+        "id": "A-017",
+        "class": "Reflection artifact (FALSE POSITIVE)",
+        "class_slug": "reflection_artifact",
+        "severity": "Reject",
+        "delta_t_c": 24.0,
+        "confidence": 0.95,
+        "address": "(unaddressed)",
+        "kw_affected": 0.0,
+        "recommended_action": "Discard from punch-list; cross-check with RGB"
+      }
+    }
+  ]
+}

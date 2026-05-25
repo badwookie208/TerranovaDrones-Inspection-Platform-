@@ -1,0 +1,36 @@
+{
+  "site_id": "demo-review-2026-05-22",
+  "tenant_id": "terranova-demo",
+  "mission_id": "mission-demo-001",
+  "schema_version": 1,
+  "states": {
+    "476a2eab-2293-438d-992d-e2a5733cf78d": {
+      "status": "approved",
+      "reviewer": "demo-operator",
+      "reviewed_at_utc": "2026-05-22T11:00:00Z",
+      "notes": "Confirmed defect \u2014 included in customer report.",
+      "history": []
+    },
+    "444ede15-56f5-4eaa-86c2-48bd92553b6d": {
+      "status": "approved",
+      "reviewer": "demo-operator",
+      "reviewed_at_utc": "2026-05-22T12:00:00Z",
+      "notes": "Confirmed defect \u2014 included in customer report.",
+      "history": []
+    },
+    "ad1cca5e-6646-401a-874e-fdbf36c4ad90": {
+      "status": "rejected",
+      "reviewer": "demo-operator",
+      "reviewed_at_utc": "2026-05-22T13:00:00Z",
+      "notes": "False positive \u2014 background thermal variation only.",
+      "history": [
+        {
+          "status": "pending",
+          "reviewer": "",
+          "reviewed_at_utc": "2026-05-22T12:00:00Z",
+          "notes": ""
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "generator_version": "synthetic_v1",
+  "seed": 42,
+  "tile_hw": [
+    256,
+    256
+  ],
+  "bg_noise_sigma": 0.015,
+  "mask_threshold": 0.02,
+  "plume_mix_probs": {
+    "none": 0.4,
+    "small_wisp": 0.3,
+    "larger_drift": 0.2,
+    "super_emitter": 0.1
+  },
+  "splits": {
+    "train": {
+      "count": 1000,
+      "kind_counts": {
+        "none": 383,
+        "small_wisp": 292,
+        "larger_drift": 220,
+        "super_emitter": 105
+      }
+    },
+    "val": {
+      "count": 200,
+      "kind_counts": {
+        "none": 86,
+        "small_wisp": 51,
+        "larger_drift": 42,
+        "super_emitter": 21
+      }
+    }
+  },
+  "note": "Synthetic-only OGI absorption-contrast tiles for pipeline validation. Production training requires real controlled-release data (Stanford METEC-grade or equivalent). See ml/cards/oil_gas/methane/ogi_plume_unet.md."
+}

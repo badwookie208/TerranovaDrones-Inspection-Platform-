@@ -1,0 +1,95 @@
+# Example site configuration for an OGI methane inspection.
+# Copy this folder, rename it, fill in real values, then run:
+#   .\bin\tnv-methane.ps1 -SitePath sites\<your-folder>
+#
+# Sensor-typed schema: each sensor_type requires its own [methane.<sensor_type>]
+# sub-table with the paths specific to that sensor.  The top-level [methane]
+# block carries fields common to all sensors.
+
+[site]
+name     = "Example Methane Site"
+short_id = "example-methane-2026-05-20"
+location = "Permian Basin, Reeves County, TX, USA"
+
+[customer]
+name      = "Acme Energy Holdings"
+logo_path = ""
+
+[flight]
+date              = "2026-05-20"
+pilot             = "J. Martinez"
+pilot_credential  = "Part 107 sUAS"
+aircraft          = "DJI Mavic 3T + FLIR OGI"
+altitude_m_agl    = 30
+
+# ---------------------------------------------------------------------------
+# [methane] — required for tnv.methane pipeline
+# ---------------------------------------------------------------------------
+[methane]
+# Sensor type: one of "ogi", "tdlas", "hyperspectral"
+sensor_type = "ogi"
+
+# Multi-tenancy — these three values MUST match what the extractor returns
+# in extraction.provenance, or the pipeline will abort with a hard error.
+tenant_id  = "acme-energy"
+site_id    = "permian-reeves-block-3"
+mission_id = "mission-2026-05-20-001"
+
+# ---------------------------------------------------------------------------
+# Ambient conditions at capture time (required for all sensor types)
+# ---------------------------------------------------------------------------
+[methane.ambient]
+air_temp_c   = 22.0
+rh_percent   = 45.0
+pressure_hpa = 1013.0
+
+# ---------------------------------------------------------------------------
+# Wind at capture time (optional — omit entire [methane.wind] block to pass
+# wind=None to the extractor; quality.py will flag "wind_missing").
+# ---------------------------------------------------------------------------
+[methane.wind]
+speed_m_s          = 3.2
+direction_deg_from = 215.0
+source             = "onboard_anemometer"
+measured_at_utc    = "2026-05-20T14:30:00Z"
+height_agl_m       = 5.0       # optional — height AGL of the anemometer
+gust_m_s           = 4.1       # optional — peak gust over preceding 60 s
+
+# ---------------------------------------------------------------------------
+# Calibration record (required for all sensor types)
+# Common keys must always be present; sensor-specific keys are pass-through
+# to the extractor (e.g., nuc_last_done_utc for OGI, reference_cell_check_*
+# for TDLAS, wavelength_cal_id + wavelength_rmse_nm for hyperspectral).
+# ---------------------------------------------------------------------------
+[methane.calibration]
+sensor_calibration_id = "GF77-2026-04"
+calibration_date_utc  = "2026-04-15T00:00:00Z"
+
+# OGI-specific calibration keys:
+nuc_last_done_utc = "2026-05-20T14:00:00Z"
+
+# ---------------------------------------------------------------------------
+# [methane.ogi] — required when sensor_type = "ogi"
+# ---------------------------------------------------------------------------
+[methane.ogi]
+video_path     = "raw/ogi/DJI_0001_T.MP4"
+telemetry_path = "raw/telemetry/flight_log.csv"
+
+# ---------------------------------------------------------------------------
+# [methane.tdlas] — required when sensor_type = "tdlas"
+# (comment out or remove when not using TDLAS)
+# ---------------------------------------------------------------------------
+# [methane.tdlas]
+# measurements_path   = "raw/tdlas/measurements.csv"
+# telemetry_path      = "raw/telemetry/flight_log.csv"
+# ambient_series_path = "raw/tdlas/ambient_series.csv"
+# wind_series_path    = "raw/tdlas/wind_series.csv"   # optional
+
+# ---------------------------------------------------------------------------
+# [methane.hyperspectral] — required when sensor_type = "hyperspectral"
+# (comment out or remove when not using hyperspectral)
+# ---------------------------------------------------------------------------
+# [methane.hyperspectral]
+# cube_path           = "raw/hyperspectral/scene.hdr"
+# wavelength_cal_path = "raw/hyperspectral/wavelength_cal.csv"
+# telemetry_path      = "raw/telemetry/flight_log.csv"

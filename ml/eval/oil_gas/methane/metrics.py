@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+"""
+Reference metrics for methane-plume detection evaluation.
+
+These are all real implementations — no TODO bodies — because they are
+load-bearing for the benchmark runs against Stanford METEC controlled-release
+data. Numerical values must be reproducible across machines.
+"""
+
+from typing import Any, Iterable, Optional
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+from shapely.geometry.base import BaseGeometry
+
+
+# ---------------------------------------------------------------------------- #
+# Pixel-level                                                                   #
+# ---------------------------------------------------------------------------- #
+
+
+def iou(pred_mask: np.ndarray, gt_mask: np.ndarray) -> float:
+    """Intersection-over-union for two binary masks.
+
+    Both inputs are coerced to bool. Returns 1.0 if both masks are empty (no
+    union is the unambiguously-correct prediction), 0.0 if exactly one is empty.
+    """
+    if pred_mask.shape != gt_mask.shape:
+        raise ValueError(
+            f"iou: shape mismatch pred={pred_mask.shape} gt={gt_mask.shape}"
+        )
+    p = pred_mask.astype(bool)
+    g = gt_mask.astype(bool)
+    inter = np.logical_and(p, g).sum()
+    union = np.logical_or(p, g).sum()
+    if union == 0:
+        return 1.0
+    return float(inter) / float(union)
+
+
+def pixel_precision_recall(
+    pred_mask: np.ndarray, gt_mask: np.ndarray
+) -> tuple[float, float]:
+    """Return ``(precision, recall)`` over the foreground pixels.
+
+    Both inputs are coerced to bool. If there are no predicted pixels precision
+    is defined as 1.0 (no false positives); if there are no GT pixels recall
+    is defined as 1.0 (nothing to miss).
+    """
+    if pred_mask.shape != gt_mask.shape:
+        raise ValueError(
+            f"pixel_precision_recall: shape mismatch pred={pred_mask.shape} "
+            f"gt={gt_mask.shape}"
+        )
+    p = pred_mask.astype(bool)
+    g = gt_mask.astype(bool)
+    tp = int(np.logical_and(p, g).sum())
+    fp = int(np.logical_and(p, ~g).sum())
+    fn = int(np.logical_and(~p, g).sum())
+
+    precision = 1.0 if (tp + fp) == 0 else tp / (tp + fp)
+    recall = 1.0 if (tp + fn) == 0 else tp / (tp + fn)
+    return float(precision), float(recall)
+
+
+# ---------------------------------------------------------------------------- #
+# Instance-level (Hungarian-matched)                                            #
+# ---------------------------------------------------------------------------- #
+
+
+def _polygon_iou(a: BaseGeometry, b: BaseGeometry) -> float:
+    if a.is_empty or b.is_empty:
+        return 0.0
+    inter = a.intersection(b).area
+    union = a.union(b).area
+    if union <= 0.0:
+        return 0.0
+    return float(inter) / float(union)
+
+
+def plume_instance_f1(
+    pred_polys: list[BaseGeometry],
+    gt_polys: list[BaseGeometry],
+    iou_threshold: float = 0.3,
+) -> dict:
+    """Hungarian-matched instance F1.
+
+    A predicted polygon is a true positive iff it is matched to a ground-truth
+    polygon with IoU >= ``iou_threshold``. Matching is one-to-one and optimal
+    over the cost matrix ``1 - iou``.
+    """
+    n_pred = len(pred_polys)
+    n_gt = len(gt_polys)
+
+    if n_pred == 0 and n_gt == 0:
+        return {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "matched": 0,
+            "unmatched_pred": 0,
+            "unmatched_gt": 0,
+        }
+    if n_pred == 0:
+        return {
+            "precision": 1.0,  # nothing predicted -> no FP
+            "recall": 0.0,
+            "f1": 0.0,
+            "matched": 0,
+            "unmatched_pred": 0,
+            "unmatched_gt": n_gt,
+        }
+    if n_gt == 0:
+        return {
+            "precision": 0.0,
+            "recall": 1.0,
+            "f1": 0.0,
+            "matched": 0,
+            "unmatched_pred": n_pred,
+            "unmatched_gt": 0,
+        }
+
+    iou_matrix = np.zeros((n_pred, n_gt), dtype=np.float64)
+    for i, pp in enumerate(pred_polys):
+        for j, gp in enumerate(gt_polys):
+            iou_matrix[i, j] = _polygon_iou(pp, gp)
+    cost = 1.0 - iou_matrix
+
+    row_idx, col_idx = linear_sum_assignment(cost)
+
+    matched = 0
+    matched_pred = set()
+    matched_gt = set()
+    for r, c in zip(row_idx, col_idx):
+        if iou_matrix[r, c] >= iou_threshold:
+            matched += 1
+            matched_pred.add(int(r))
+            matched_gt.add(int(c))
+
+    tp = matched
+    fp = n_pred - len(matched_pred)
+    fn = n_gt - len(matched_gt)
+    precision = 1.0 if (tp + fp) == 0 else tp / (tp + fp)
+    recall = 1.0 if (tp + fn) == 0 else tp / (tp + fn)
+    f1 = 0.0 if (precision + recall) == 0 else (2 * precision * recall) / (
+        precision + recall
+    )
+    return {
+        "precision": float(precision),
+        "recall": float(recall),
+        "f1": float(f1),
+        "matched": int(matched),
+        "unmatched_pred": int(fp),
+        "unmatched_gt": int(fn),
+    }
+
+
+# ---------------------------------------------------------------------------- #
+# Rate-estimation error                                                         #
+# ---------------------------------------------------------------------------- #
+
+
+def rate_mae_mape(
+    pred_rates: Iterable[Optional[float]],
+    gt_rates: Iterable[Optional[float]],
+) -> dict:
+    """Mean absolute error and MAPE for leak-rate estimates.
+
+    Pairs where the predicted OR ground-truth rate is None, or where the GT is
+    zero (MAPE undefined), are excluded from the MAPE computation. They count
+    toward ``n_skipped``. MAE skips only None/None pairs.
+    """
+    pred_list = list(pred_rates)
+    gt_list = list(gt_rates)
+    if len(pred_list) != len(gt_list):
+        raise ValueError(
+            f"rate_mae_mape: length mismatch pred={len(pred_list)} "
+            f"gt={len(gt_list)}"
+        )
+
+    abs_errors: list[float] = []
+    abs_pct_errors: list[float] = []
+    n_skipped = 0
+
+    for p, g in zip(pred_list, gt_list):
+        if p is None or g is None:
+            n_skipped += 1
+            continue
+        abs_err = abs(float(p) - float(g))
+        abs_errors.append(abs_err)
+        if float(g) == 0.0:
+            # MAPE undefined; still count toward MAE.
+            continue
+        abs_pct_errors.append(abs_err / abs(float(g)))
+
+    mae = float(np.mean(abs_errors)) if abs_errors else float("nan")
+    mape = float(np.mean(abs_pct_errors)) if abs_pct_errors else float("nan")
+    return {
+        "mae": mae,
+        "mape": mape,
+        "n_compared": int(len(abs_errors)),
+        "n_skipped": int(n_skipped),
+    }
+
+
+# ---------------------------------------------------------------------------- #
+# Detection latency                                                             #
+# ---------------------------------------------------------------------------- #
+
+
+def detection_latency_histogram(events: list[dict]) -> dict:
+    """Latency percentiles for capture-to-emit on detection events.
+
+    Each event must carry ``capture_ts`` and ``emit_ts`` as either numeric
+    seconds-since-epoch or ``datetime`` objects. Returns p50 / p90 / p99 in
+    seconds, plus ``n`` (number of events considered).
+    """
+    deltas: list[float] = []
+    for e in events:
+        cap = e.get("capture_ts")
+        emit = e.get("emit_ts")
+        if cap is None or emit is None:
+            continue
+        # Accept datetimes or floats.
+        if hasattr(cap, "timestamp"):
+            cap = cap.timestamp()
+        if hasattr(emit, "timestamp"):
+            emit = emit.timestamp()
+        deltas.append(float(emit) - float(cap))
+
+    if not deltas:
+        return {"p50": float("nan"), "p90": float("nan"), "p99": float("nan"), "n": 0}
+
+    arr = np.array(deltas, dtype=np.float64)
+    return {
+        "p50": float(np.percentile(arr, 50)),
+        "p90": float(np.percentile(arr, 90)),
+        "p99": float(np.percentile(arr, 99)),
+        "n": int(arr.size),
+    }
+
+
+__all__ = [
+    "iou",
+    "pixel_precision_recall",
+    "plume_instance_f1",
+    "rate_mae_mape",
+    "detection_latency_histogram",
+]

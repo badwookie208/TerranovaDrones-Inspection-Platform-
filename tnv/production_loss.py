@@ -1,0 +1,156 @@
+"""
+Production loss model.
+
+For each classified anomaly, compute:
+    kW_affected_dc     = module_w_dc / 1000 * production_derate * affected_module_count
+    annual_kwh_lost    = kW_affected_dc * specific_yield_kwh_per_kw * performance_ratio
+    annual_loss_usd    = annual_kwh_lost * tariff_usd_per_kwh
+
+For string_outage and module_outage classes, the model needs an "affected module
+count" to scale up from per-module to per-string. If the anomaly has a string_id
+matched to a known string size, use that. Otherwise fall back to the
+default_string_size (configurable per site).
+
+The model is explicitly an engineering estimate. The report makes that clear and
+offers a paid validation service against SCADA / monitoring data.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import Iterable
+
+from .classify import ClassifiedAnomaly
+
+
+@dataclass
+class LossModel:
+    module_w_dc: float                       # Nameplate per module
+    specific_yield_kwh_per_kw: float         # kWh/kW/yr (PVsyst or actuals)
+    tariff_usd_per_kwh: float                # PPA or merchant rate
+    performance_ratio: float = 0.83
+    default_string_size: int = 28            # Modules per string at outage scale
+
+
+def _module_count_for(a: ClassifiedAnomaly, model: LossModel) -> int:
+    """How many modules this anomaly affects."""
+    if a.class_slug == "string_outage":
+        return model.default_string_size
+    # All other classes are scoped to a single module.
+    return 1
+
+
+def compute_per_anomaly_loss(
+    anomalies: Iterable[ClassifiedAnomaly],
+    model: LossModel,
+) -> list[ClassifiedAnomaly]:
+    """
+    Mutates each anomaly's kw_affected and returns a list of dicts with the
+    full per-anomaly loss line items added.
+    """
+    out: list[ClassifiedAnomaly] = []
+    for a in anomalies:
+        n = _module_count_for(a, model)
+        kw_affected = (model.module_w_dc / 1000.0) * a.production_derate * n
+        a.kw_affected = round(kw_affected, 3)
+        out.append(a)
+    return out
+
+
+def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
+    """
+    Aggregate per-class totals for the executive summary table.
+
+    Returns the shape expected by the Jinja2 report template:
+        {
+            "anomaly_count": int,
+            "high_severity_count": int,
+            "affected_kw": float,
+            "annual_revenue_loss_usd": float,
+            "by_class": [{class_name, count, severity, kw_affected, annual_loss_usd}, ...],
+            "priority_actions": [{priority, description, target_completion}, ...],
+            "headline": str,
+        }
+    """
+    # Exclude rejected reflection artifacts from totals — they aren't real defects.
+    real = [a for a in anomalies if a.severity != "Reject"]
+
+    # Per-class aggregation
+    by_class_map: dict[str, dict] = {}
+    for a in real:
+        d = by_class_map.setdefault(
+            a.class_slug,
+            {
+                "class_slug": a.class_slug,
+                "class_name": a.class_name,
+                "severity": a.severity,
+                "count": 0,
+                "kw_affected": 0.0,
+                "annual_loss_usd": 0.0,
+            },
+        )
+        d["count"] += 1
+        d["kw_affected"] += a.kw_affected
+        d["annual_loss_usd"] += (
+            a.kw_affected * model.specific_yield_kwh_per_kw
+            * model.performance_ratio * model.tariff_usd_per_kwh
+        )
+
+    # Sort by annual_loss_usd descending so highest-impact classes lead the table
+    by_class = sorted(by_class_map.values(), key=lambda r: -r["annual_loss_usd"])
+    for r in by_class:
+        r["kw_affected"] = round(r["kw_affected"], 2)
+        r["annual_loss_usd"] = round(r["annual_loss_usd"], 0)
+
+    total_kw = round(sum(a.kw_affected for a in real), 2)
+    total_annual_usd = round(
+        total_kw * model.specific_yield_kwh_per_kw
+        * model.performance_ratio * model.tariff_usd_per_kwh,
+        0,
+    )
+    high_sev_count = sum(1 for a in real if a.severity in ("High", "Medium-High"))
+
+    # Headline sentence
+    if not real:
+        headline = (
+            "No anomalies found within IEC TS 62446-3 classification thresholds. "
+            "Array is performing within expected thermal signature."
+        )
+    else:
+        headline = (
+            f"{len(real)} anomalies identified, {high_sev_count} requiring near-term "
+            f"intervention. Estimated annual revenue loss "
+            f"${total_annual_usd:,.0f} at the modeled tariff of "
+            f"${model.tariff_usd_per_kwh:.3f}/kWh."
+        )
+
+    # Priority actions: highest-severity classes first, with target windows
+    priority_actions: list[dict] = []
+    sev_order = {"High": 0, "Medium-High": 1, "Medium": 2, "Low": 3}
+    by_severity = sorted(by_class, key=lambda r: (sev_order.get(r["severity"], 9), -r["annual_loss_usd"]))
+
+    target_by_sev = {
+        "High": "within 14 days",
+        "Medium-High": "within 30 days",
+        "Medium": "within next O&M window (60-90 days)",
+        "Low": "next scheduled maintenance",
+    }
+    for i, r in enumerate(by_severity[:5]):  # top 5
+        priority_actions.append({
+            "priority": f"P{i+1}",
+            "description": (
+                f"{r['class_name']}: {r['count']} affected, "
+                f"{r['kw_affected']:.1f} kW, ${r['annual_loss_usd']:,.0f}/yr"
+            ),
+            "target_completion": target_by_sev.get(r["severity"], "TBD"),
+        })
+
+    return {
+        "anomaly_count": len(real),
+        "high_severity_count": high_sev_count,
+        "affected_kw": total_kw,
+        "annual_revenue_loss_usd": total_annual_usd,
+        "by_class": by_class,
+        "priority_actions": priority_actions,
+        "headline": headline,
+    }

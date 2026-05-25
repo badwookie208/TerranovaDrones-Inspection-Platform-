@@ -1,0 +1,14 @@
+﻿{
+  "folder": "C:\\Users\\badwo\\TerranoveDrones-Inspection-Platform\\sites\\permian-demo-block-a-2026-05-18\\raw\\flight-photos",
+  "visible_count": 0,
+  "thermal_count": 0,
+  "parity_ok": true,
+  "camera_models": {},
+  "thermal_resolution": null,
+  "issues": [
+    "No _V or _T frames found. Wrong folder, or unsupported naming convention."
+  ],
+  "warnings": [],
+  "exif_sample": [],
+  "passed": false
+}

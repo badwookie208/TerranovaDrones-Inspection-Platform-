@@ -1,0 +1,139 @@
+{
+  "generator_version": "synthetic_v1",
+  "seed": 42,
+  "tile_hw": [
+    256,
+    256
+  ],
+  "vi_channel_order": [
+    "ndvi",
+    "ndre",
+    "gndvi",
+    "savi",
+    "nir"
+  ],
+  "vigor_class_index": {
+    "high": 0,
+    "medium": 1,
+    "low": 2,
+    "none": 3
+  },
+  "vi_ranges_per_class": {
+    "high": {
+      "ndvi": [
+        0.65,
+        0.85
+      ],
+      "ndre": [
+        0.3,
+        0.5
+      ],
+      "gndvi": [
+        0.5,
+        0.65
+      ],
+      "savi": [
+        0.4,
+        0.55
+      ],
+      "nir": [
+        0.45,
+        0.65
+      ]
+    },
+    "medium": {
+      "ndvi": [
+        0.4,
+        0.6
+      ],
+      "ndre": [
+        0.18,
+        0.3
+      ],
+      "gndvi": [
+        0.3,
+        0.5
+      ],
+      "savi": [
+        0.25,
+        0.4
+      ],
+      "nir": [
+        0.3,
+        0.45
+      ]
+    },
+    "low": {
+      "ndvi": [
+        0.2,
+        0.35
+      ],
+      "ndre": [
+        0.1,
+        0.18
+      ],
+      "gndvi": [
+        0.15,
+        0.3
+      ],
+      "savi": [
+        0.12,
+        0.25
+      ],
+      "nir": [
+        0.2,
+        0.3
+      ]
+    },
+    "none": {
+      "ndvi": [
+        -0.1,
+        0.1
+      ],
+      "ndre": [
+        0.0,
+        0.1
+      ],
+      "gndvi": [
+        0.0,
+        0.15
+      ],
+      "savi": [
+        -0.05,
+        0.1
+      ],
+      "nir": [
+        0.1,
+        0.25
+      ]
+    }
+  },
+  "vi_noise_sigma": 0.02,
+  "n_train": 1000,
+  "n_val": 200,
+  "train_pixel_counts": {
+    "high": 55173052,
+    "medium": 8878814,
+    "low": 802071,
+    "none": 682063
+  },
+  "val_pixel_counts": {
+    "high": 10964307,
+    "medium": 1861065,
+    "low": 165406,
+    "none": 116422
+  },
+  "train_pixel_fractions": {
+    "high": 0.8419,
+    "medium": 0.1355,
+    "low": 0.0122,
+    "none": 0.0104
+  },
+  "val_pixel_fractions": {
+    "high": 0.8365,
+    "medium": 0.142,
+    "low": 0.0126,
+    "none": 0.0089
+  },
+  "note": "Synthetic 5-channel VI tiles with 4-class per-pixel vigor labels for pipeline validation only. Production deployment requires retraining on a real labelled corpus (Agriculture-Vision, USDA-shared captures, or customer field captures with operator-drawn polygons). See ml/cards/agriculture/crop_stress_segmenter.md."
+}

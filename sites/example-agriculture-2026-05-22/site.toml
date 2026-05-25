@@ -1,0 +1,122 @@
+# ===========================================================================
+# REPLACE WITH ACTUAL PATHS AND IDs BEFORE RUNNING
+# This is an example configuration for a multispectral corn-field survey.
+# Swap modality / sub-block to "hyperspectral" or "rgb" as needed.
+# ===========================================================================
+
+[site]
+short_id   = "ag-north80-20260522"
+name       = "North 80 — Corn Field (Example)"
+domain     = "ag"
+created_at = "2026-05-22"
+
+# ---------------------------------------------------------------------------
+# [agriculture] — top-level mission identity
+# ---------------------------------------------------------------------------
+
+[agriculture]
+modality             = "multispectral"          # or "hyperspectral" / "rgb"
+tenant_id            = "tenant-example-farm-001"
+site_id              = "field-north80-site-001"  # field_id in ag terms
+mission_id           = "mission-north80-20260522-001"
+
+# data_classification controls export handling.
+# "farmer_confidential" is the DEFAULT, NORMAL state for ag data — it does
+# NOT mark the run as unpublishable. Scaffold model_version (-scaffold tag)
+# is what gates publishability in this pipeline.
+# Options: "farmer_confidential" | "aggregated_anonymized" | "public"
+data_classification  = "farmer_confidential"
+
+field_name           = "North 80"
+
+# ---------------------------------------------------------------------------
+# [agriculture.field_context] — agronomic context
+# ---------------------------------------------------------------------------
+
+[agriculture.field_context]
+crop_type             = "corn"
+growth_stage_bbch     = 16           # BBCH scale; corn V6 ~ stage 16
+growth_stage_label    = "V6"
+planting_date_utc     = "2026-04-15"
+field_acres           = 80.0
+irrigation_type       = "center_pivot"   # dryland / center_pivot / drip / flood / other
+
+# ---------------------------------------------------------------------------
+# [agriculture.ambient] — environmental conditions at survey time
+# ---------------------------------------------------------------------------
+
+[agriculture.ambient]
+air_temp_c                = 22.0
+rh_percent                = 58.0
+pressure_hpa              = 1013.0
+wind_avg_m_per_s          = 2.3
+wind_gust_m_per_s         = 3.8
+solar_irradiance_w_per_m2 = 860.0
+solar_elevation_deg       = 57.0       # at survey midpoint; > 30° required
+
+# ---------------------------------------------------------------------------
+# [agriculture.calibration] — sensor and panel calibration record
+# ---------------------------------------------------------------------------
+
+[agriculture.calibration]
+sensor_calibration_id     = "MICASENSE-MX-SN20240401-2026-04"
+calibration_date_utc      = "2026-04-15T08:30:00Z"
+camera_model              = "MicaSense RedEdge-MX"
+# Multispectral-specific optional calibration keys (panel timing, DLS, etc.)
+# These may also be auto-derived from EXIF / panel CSV by the extractor.
+# Uncomment and populate if not embedded in the ortho EXIF.
+# panel_capture_timestamp_utc      = "2026-05-22T13:15:00Z"
+# panel_reflectance_values         = {blue=0.53, green=0.54, red=0.53, nir=0.53, red_edge=0.53}
+# dls_irradiance_w_per_m2_per_band = {blue=98.2, green=121.4, red=143.8, nir=164.0, red_edge=155.0}
+
+# ---------------------------------------------------------------------------
+# [agriculture.multispectral] — paths for multispectral ortho extraction
+# Required when modality = "multispectral"
+# ---------------------------------------------------------------------------
+
+[agriculture.multispectral]
+ortho_path                   = "ortho/multispectral_5band.tif"
+panel_reflectance_image_path = "raw/panel_capture_pre.tif"
+# panel_reflectance_values: usually picked up from EXIF / panel cert CSV by
+# the extractor. Uncomment the calibration block above to supply manually.
+
+# ---------------------------------------------------------------------------
+# [agriculture.hyperspectral] — paths for hyperspectral cube extraction
+# Required when modality = "hyperspectral" (comment out multispectral above)
+# ---------------------------------------------------------------------------
+
+# [agriculture.hyperspectral]
+# cube_path                   = "ortho/hyperspectral_cube.hdr"
+# wavelength_cal_path         = "calibration/wavelengths.json"
+# panel_reflectance_cube_path = "raw/panel_cube.hdr"
+
+# ---------------------------------------------------------------------------
+# [agriculture.rgb] — paths for RGB ortho extraction
+# Required when modality = "rgb" (comment out multispectral above)
+# ---------------------------------------------------------------------------
+
+# [agriculture.rgb]
+# ortho_path = "ortho/rgb_high_res.tif"
+
+# ---------------------------------------------------------------------------
+# [agriculture.row_geometry] — OPTIONAL row-polygon pass-through
+#
+# When present, the resolved GeoJSON file is forwarded to detect() as
+# row_polygon_geojson=<path>.  Both RGB heads then use geo.rasterise helpers:
+#   - plant_counter  integrates density per row (more precise than whole-tile)
+#   - weed_detector  subtracts crop rows from the candidate weed mask
+#     (reduces false-positive weeds inside the crop row)
+#
+# Path is relative to this site directory.
+#
+# The GeoJSON must conform to geo.rasterise.read_row_polygons_geojson:
+#   - Feature type: Polygon or MultiPolygon
+#   - CRS: WGS84 (EPSG:4326) preferred; EPSG:32614 / local UTM also accepted
+#   - Optional feature property: "row_id" (string or int) for per-row labelling
+#
+# If the file does not exist on disk or is malformed, the pipeline degrades
+# gracefully to whole-tile fallback and logs a WARNING — it does NOT fail.
+# ---------------------------------------------------------------------------
+
+[agriculture.row_geometry]
+row_polygon_geojson = "field_boundaries/north80_rows.geojson"

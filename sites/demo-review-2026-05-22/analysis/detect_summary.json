@@ -1,0 +1,41 @@
+{
+  "detection_count": 8,
+  "raw_anomaly_count": 8,
+  "total_extractions": 12,
+  "by_head_key": {
+    "hotspot": 3,
+    "pattern": 3,
+    "soiling": 2
+  },
+  "by_pattern_hint": {
+    "single_cell": 1,
+    "hotspot_cluster": 1,
+    "full_module": 1,
+    "full_string": 1,
+    "sub_string": 1,
+    "linear": 1,
+    "random": 2
+  },
+  "extractor_versions": [
+    "solar_extractor-0.2.0-candidate"
+  ],
+  "model_versions": [
+    "hotspot_unet-0.2.0-candidate"
+  ],
+  "model_versions_would_have_used": {
+    "hotspot": "hotspot_unet-0.2.0-candidate",
+    "pattern": "pattern_cnn-0.1.0-candidate",
+    "soiling": "soiling_head-0.1.0-candidate"
+  },
+  "tenant_id": "terranova-demo",
+  "site_id": "demo-review-2026-05-22",
+  "mission_id": "mission-demo-001",
+  "unpublishable": true,
+  "unpublishable_reasons": [
+    "Non-production model version(s) in detections: ['hotspot_unet-0.2.0-candidate']. Only -prod model versions may be delivered to customers.",
+    "Non-production extractor version(s): ['solar_extractor-0.2.0-candidate']. Upgrade to a production extractor before delivering results."
+  ],
+  "quality_flags": [],
+  "any_blocking_gate_fired": false,
+  "completed_at_utc": "2026-05-22T12:05:00+00:00"
+}

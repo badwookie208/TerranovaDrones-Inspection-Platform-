@@ -1,0 +1,252 @@
+[
+  {
+    "detection_id": "a26f2c6f-af98-4c16-add7-4016d421fdbe",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "sensor_type": "ogi",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.10027,
+            31.999775
+          ],
+          [
+            -102.09973,
+            31.999775
+          ],
+          [
+            -102.09973,
+            32.000225
+          ],
+          [
+            -102.10027,
+            32.000225
+          ],
+          [
+            -102.10027,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "confidence": 0.91,
+    "estimated_leak_rate_kg_hr": 145.3,
+    "leak_rate_uncertainty": null,
+    "back_traced_source_candidates": null,
+    "regulatory_class": "super_emitter",
+    "model_version": "ogi_plume_unet-0.1.0-candidate",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "ogi_extractor-0.1.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source": "ogi"
+    },
+    "created_at_utc": "2026-05-22T10:00:00+00:00"
+  },
+  {
+    "detection_id": "2239a6ea-0bde-47ed-a10c-60427eeb8107",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "sensor_type": "ogi",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09926999999999,
+            31.999775
+          ],
+          [
+            -102.09872999999999,
+            31.999775
+          ],
+          [
+            -102.09872999999999,
+            32.000225
+          ],
+          [
+            -102.09926999999999,
+            32.000225
+          ],
+          [
+            -102.09926999999999,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "confidence": 0.82,
+    "estimated_leak_rate_kg_hr": 42.7,
+    "leak_rate_uncertainty": null,
+    "back_traced_source_candidates": null,
+    "regulatory_class": "high",
+    "model_version": "ogi_plume_unet-0.1.0-candidate",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "ogi_extractor-0.1.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source": "ogi"
+    },
+    "created_at_utc": "2026-05-22T11:00:00+00:00"
+  },
+  {
+    "detection_id": "fc63a0d8-2886-4103-93c2-2e7d69afd744",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "sensor_type": "ogi",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09827,
+            31.999775
+          ],
+          [
+            -102.09773,
+            31.999775
+          ],
+          [
+            -102.09773,
+            32.000225
+          ],
+          [
+            -102.09827,
+            32.000225
+          ],
+          [
+            -102.09827,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "confidence": 0.68,
+    "estimated_leak_rate_kg_hr": 12.4,
+    "leak_rate_uncertainty": null,
+    "back_traced_source_candidates": null,
+    "regulatory_class": "medium",
+    "model_version": "ogi_plume_unet-0.1.0-candidate",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "ogi_extractor-0.1.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source": "ogi"
+    },
+    "created_at_utc": "2026-05-22T12:00:00+00:00"
+  },
+  {
+    "detection_id": "2ca9b941-81e7-4b2a-9862-1af41be706cc",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "sensor_type": "ogi",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09727,
+            31.999775
+          ],
+          [
+            -102.09673,
+            31.999775
+          ],
+          [
+            -102.09673,
+            32.000225
+          ],
+          [
+            -102.09727,
+            32.000225
+          ],
+          [
+            -102.09727,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "confidence": 0.54,
+    "estimated_leak_rate_kg_hr": 3.1,
+    "leak_rate_uncertainty": null,
+    "back_traced_source_candidates": null,
+    "regulatory_class": "low",
+    "model_version": "ogi_plume_unet-0.1.0-candidate",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "ogi_extractor-0.1.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source": "ogi"
+    },
+    "created_at_utc": "2026-05-22T13:00:00+00:00"
+  },
+  {
+    "detection_id": "d09c08b6-0d03-454e-88b6-801050cebcf3",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "sensor_type": "ogi",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.10027,
+            32.000775
+          ],
+          [
+            -102.09973,
+            32.000775
+          ],
+          [
+            -102.09973,
+            32.001225
+          ],
+          [
+            -102.10027,
+            32.001225
+          ],
+          [
+            -102.10027,
+            32.000775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "confidence": 0.38,
+    "estimated_leak_rate_kg_hr": 0.04,
+    "leak_rate_uncertainty": null,
+    "back_traced_source_candidates": null,
+    "regulatory_class": "below_threshold",
+    "model_version": "ogi_plume_unet-0.1.0-candidate",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "ogi_extractor-0.1.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source": "ogi"
+    },
+    "created_at_utc": "2026-05-22T14:00:00+00:00"
+  }
+]

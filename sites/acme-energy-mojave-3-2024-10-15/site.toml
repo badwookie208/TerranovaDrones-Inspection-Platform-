@@ -1,0 +1,42 @@
+# Site-specific configuration for Mojave 3
+# Customer profile: customers/acme-energy/
+# Inspection cadence: semi-annual
+
+[site]
+name        = "Mojave 3"
+short_id    = "acme-energy-mojave-3-2024-10-15"
+capacity_mw = 80
+location    = ""
+crs_local   = ""
+
+[customer]
+slug      = "acme-energy"
+name      = "Acme Energy Holdings"
+logo_path = "C:\\\\Users\\\\badwo\\\\TerranovaDrones-Inspection-Platform\\\\customers\\\\acme-energy\\\\logo.png"
+
+[flight]
+date              = "2024-10-15"
+pilot             = ""
+pilot_credential  = ""
+aircraft          = ""
+altitude_m_agl    = 40
+thermal_gsd_cm    = 4.7
+overlap           = "80 / 80"
+photogrammetry    = "DJI Terra (radiometric, Scene=Field)"
+
+[loss_model]
+# Inherited from customer profile; override here if this specific site has different economics.
+module_w_dc                  = 550
+specific_yield_kwh_per_kw    = 1850
+tariff_usd_per_kwh           = 0.058
+performance_ratio            = 0.85
+
+[acquisition]
+# Filled in by field operator during/after flight per IEC TS 62446-3 ::6.2.
+irradiance_w_per_m2     = 0
+wind_avg_m_per_s        = 0
+wind_gust_m_per_s       = 0
+ambient_c_takeoff       = 0
+ambient_c_landing       = 0
+reflected_temp_c        = 0
+notes                   = ""

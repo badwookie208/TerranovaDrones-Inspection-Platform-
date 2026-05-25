@@ -1,0 +1,53 @@
+{
+  "adapter_version": "gwhd_v1",
+  "seed": 42,
+  "sigma_px": 6.0,
+  "tile_size_px": 256,
+  "source_image_size_px": [
+    1024,
+    1024
+  ],
+  "tile_grid_rows_cols": [
+    4,
+    4
+  ],
+  "split_policy": "stratified_by_domain_10pct_val",
+  "n_source_images_processed": 1382,
+  "n_source_images_skipped_missing": 0,
+  "n_train": 19888,
+  "n_val": 2224,
+  "total_plants_integrated_train": 60587,
+  "total_plants_integrated_val": 6814,
+  "per_tile_invariant_max_abs_error": 0.4999732971191406,
+  "domain_counts": {
+    "UQ_7": 17,
+    "UQ_8": 41,
+    "UQ_9": 33,
+    "UQ_10": 106,
+    "UQ_11": 84,
+    "Terraref_1": 144,
+    "Terraref_2": 106,
+    "KSU_1": 100,
+    "KSU_2": 100,
+    "KSU_3": 95,
+    "KSU_4": 60,
+    "CIMMYT_1": 69,
+    "CIMMYT_2": 77,
+    "CIMMYT_3": 60,
+    "Ukyoto_1": 60,
+    "NAU_2": 100,
+    "NAU_3": 100,
+    "ARC_1": 30
+  },
+  "source": {
+    "name": "Global Wheat Head Detection (GWHD) 2021",
+    "canonical_url": "http://www.global-wheat.com/",
+    "fetch_url": "https://zenodo.org/api/records/5092309/files/gwhd_2021.zip/content",
+    "license": "Creative Commons Attribution 4.0 International License (CC BY 4.0)",
+    "citation": "David et al. (2020). Global Wheat Head Detection (GWHD) dataset: a large and diverse dataset of high resolution RGB labelled images to develop and benchmark wheat head detection methods. Plant Phenomics, 2020, Article 3521852. DOI 10.34133/2020/3521852.",
+    "doi": "10.34133/2020/3521852",
+    "fetch_url_note": "ADR-0006 cites http://www.global-wheat.com/ as the canonical reference; the operator-fetched distribution lands from the Zenodo mirror at zenodo.org/records/5092309."
+  },
+  "attribution_verbatim_cc_by_4_0": "Trained / derived from the Global Wheat Head Detection (GWHD) dataset by David et al. (2020). Global Wheat Head Detection (GWHD) dataset: a large and diverse dataset of high resolution RGB labelled images to develop and benchmark wheat head detection methods. Plant Phenomics, 2020, Article 3521852. DOI 10.34133/2020/3521852. Used under the Creative Commons Attribution 4.0 International License (CC BY 4.0).",
+  "adr": "docs/adr/ADR-0006-gwhd-adoption.md"
+}

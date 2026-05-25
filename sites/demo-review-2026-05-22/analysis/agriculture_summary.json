@@ -1,0 +1,54 @@
+{
+  "detection_count": 5,
+  "total_extractions": 7,
+  "any_blocking_gate_fired": false,
+  "modality": "multispectral",
+  "by_head_key": {
+    "crop_stress": 5
+  },
+  "by_vigor_class": {
+    "low": 2,
+    "medium": 1,
+    "high": 1,
+    "none": 1
+  },
+  "by_weed_class": {
+    "none": 5
+  },
+  "by_severity": {
+    "high": 3,
+    "medium": 1,
+    "none": 1
+  },
+  "by_data_classification": {
+    "farmer_confidential": 5
+  },
+  "total_plant_count": 0,
+  "total_area_acres_scanned": 15.5,
+  "extractor_versions": [
+    "ag_extractor-0.1.0-candidate"
+  ],
+  "model_versions": [
+    "crop_stress_segmenter-0.1.0-candidate"
+  ],
+  "model_versions_would_have_used": {
+    "crop_stress": "crop_stress_segmenter-0.1.0-candidate",
+    "plant_count": "plant_count_counter-0.1.0-candidate",
+    "weed": "weed_classifier-0.1.0-candidate"
+  },
+  "tenant_id": "terranova-demo",
+  "site_id": "demo-review-2026-05-22",
+  "mission_id": "mission-demo-001",
+  "field_name": "Field A",
+  "crop_type": "corn",
+  "growth_stage_bbch": 65,
+  "growth_stage_label": "flowering",
+  "unpublishable": true,
+  "unpublishable_reasons": [
+    "Non-production model version(s) in detections: ['crop_stress_segmenter-0.1.0-candidate']. Only -prod model versions may be delivered to customers.",
+    "Non-production extractor version(s): ['ag_extractor-0.1.0-candidate']. Upgrade to a production extractor before delivering results."
+  ],
+  "quality_flags": [],
+  "row_geometry_supplied": false,
+  "completed_at_utc": "2026-05-22T12:15:00+00:00"
+}

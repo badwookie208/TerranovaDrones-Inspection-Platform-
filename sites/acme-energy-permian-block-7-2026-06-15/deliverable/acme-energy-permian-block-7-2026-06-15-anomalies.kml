@@ -1,0 +1,528 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+    <Document id="1">
+        <Style id="104">
+            <IconStyle id="105">
+                <color>ffffffff</color>
+                <colorMode>normal</colorMode>
+                <scale>1.1</scale>
+                <heading>0</heading>
+                <Icon id="106">
+                    <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                </Icon>
+            </IconStyle>
+            <LabelStyle id="107">
+                <color>ffffffff</color>
+                <colorMode>normal</colorMode>
+                <scale>1</scale>
+            </LabelStyle>
+        </Style>
+        <name>Permian Block 7 — Thermal Anomalies</name>
+        <Folder id="2">
+            <Style id="8">
+                <IconStyle id="9">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="10">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="11">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="14">
+                <IconStyle id="15">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="16">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="17">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="20">
+                <IconStyle id="21">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="22">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="23">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="26">
+                <IconStyle id="27">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="28">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="29">
+                    <color>ff3232c8</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <name>High</name>
+            <Placemark id="7">
+                <name>A-001 — String / combiner outage</name>
+                <description>Class: String / combiner outage
+Severity: High
+Delta T: -11.2 C
+Confidence: 0.95
+Address: INV-03 / STR-12
+kW affected: 15.40
+Action: Inverter / combiner electrical check; trace open circuit</description>
+                <styleUrl>#8</styleUrl>
+                <Point id="6">
+                    <coordinates>-102.5891,32.1054,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="13">
+                <name>A-002 — Module outage</name>
+                <description>Class: Module outage
+Severity: High
+Delta T: -8.5 C
+Confidence: 0.95
+Address: INV-03 / STR-12 / MOD-04
+kW affected: 0.55
+Action: Check MC4 connectors and module junction box</description>
+                <styleUrl>#14</styleUrl>
+                <Point id="12">
+                    <coordinates>-102.5894,32.1051,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="19">
+                <name>A-003 — Bypass-diode activated (substring)</name>
+                <description>Class: Bypass-diode activated (substring)
+Severity: High
+Delta T: +18.7 C
+Confidence: 0.95
+Address: INV-05 / STR-07 / MOD-18
+kW affected: 0.18
+Action: Replace module; check for shorted diode and substring damage</description>
+                <styleUrl>#20</styleUrl>
+                <Point id="18">
+                    <coordinates>-102.5872,32.1062,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="25">
+                <name>A-004 — Bypass-diode activated (substring)</name>
+                <description>Class: Bypass-diode activated (substring)
+Severity: High
+Delta T: +22.1 C
+Confidence: 0.95
+Address: INV-05 / STR-07 / MOD-19
+kW affected: 0.18
+Action: Replace module; check for shorted diode and substring damage</description>
+                <styleUrl>#26</styleUrl>
+                <Point id="24">
+                    <coordinates>-102.5871,32.1062,0.0</coordinates>
+                </Point>
+            </Placemark>
+        </Folder>
+        <Folder id="3">
+            <Style id="32">
+                <IconStyle id="33">
+                    <color>ff1e82e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="34">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="35">
+                    <color>ff1e82e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="38">
+                <IconStyle id="39">
+                    <color>ff1e82e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="40">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="41">
+                    <color>ff1e82e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="44">
+                <IconStyle id="45">
+                    <color>ff1e82e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="46">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="47">
+                    <color>ff1e82e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <name>Medium-High</name>
+            <Placemark id="31">
+                <name>A-013 — Junction box hotspot</name>
+                <description>Class: Junction box hotspot
+Severity: Medium-High
+Delta T: +16.5 C
+Confidence: 0.95
+Address: INV-01 / STR-08 / MOD-15
+kW affected: 0.03
+Action: Inspect j-box; replace if connector damaged</description>
+                <styleUrl>#32</styleUrl>
+                <Point id="30">
+                    <coordinates>-102.5915,32.1042,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="37">
+                <name>A-005 — Single-cell hotspot</name>
+                <description>Class: Single-cell hotspot
+Severity: Medium-High
+Delta T: +28.4 C
+Confidence: 0.95
+Address: INV-04 / STR-14 / MOD-22
+kW affected: 0.03
+Action: Schedule module replacement; possible cell crack or soldering defect</description>
+                <styleUrl>#38</styleUrl>
+                <Point id="36">
+                    <coordinates>-102.588,32.1058,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="43">
+                <name>A-006 — Single-cell hotspot</name>
+                <description>Class: Single-cell hotspot
+Severity: Medium-High
+Delta T: +33.6 C
+Confidence: 0.95
+Address: INV-04 / STR-14 / MOD-31
+kW affected: 0.03
+Action: Schedule module replacement; possible cell crack or soldering defect</description>
+                <styleUrl>#44</styleUrl>
+                <Point id="42">
+                    <coordinates>-102.5883,32.1055,0.0</coordinates>
+                </Point>
+            </Placemark>
+        </Folder>
+        <Folder id="4">
+            <Style id="50">
+                <IconStyle id="51">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="52">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="53">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="56">
+                <IconStyle id="57">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="58">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="59">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="62">
+                <IconStyle id="63">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="64">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="65">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="68">
+                <IconStyle id="69">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="70">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="71">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="74">
+                <IconStyle id="75">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="76">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="77">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="80">
+                <IconStyle id="81">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="82">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="83">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="86">
+                <IconStyle id="87">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="88">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="89">
+                    <color>ff1ec8e6</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <name>Medium</name>
+            <Placemark id="49">
+                <name>A-009 — Potential Induced Degradation (PID)</name>
+                <description>Class: Potential Induced Degradation (PID)
+Severity: Medium
+Delta T: +4.5 C
+Confidence: 0.95
+Address: INV-07 / STR-03 / MOD-01
+kW affected: 0.08
+Action: PID-mitigation device (PV-Offset); review grounding</description>
+                <styleUrl>#50</styleUrl>
+                <Point id="48">
+                    <coordinates>-102.5851,32.1068,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="55">
+                <name>A-010 — Potential Induced Degradation (PID)</name>
+                <description>Class: Potential Induced Degradation (PID)
+Severity: Medium
+Delta T: +5.1 C
+Confidence: 0.95
+Address: INV-07 / STR-03 / MOD-02
+kW affected: 0.08
+Action: PID-mitigation device (PV-Offset); review grounding</description>
+                <styleUrl>#56</styleUrl>
+                <Point id="54">
+                    <coordinates>-102.5852,32.1067,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="61">
+                <name>A-011 — Potential Induced Degradation (PID)</name>
+                <description>Class: Potential Induced Degradation (PID)
+Severity: Medium
+Delta T: +3.8 C
+Confidence: 0.95
+Address: INV-07 / STR-03 / MOD-03
+kW affected: 0.08
+Action: PID-mitigation device (PV-Offset); review grounding</description>
+                <styleUrl>#62</styleUrl>
+                <Point id="60">
+                    <coordinates>-102.5853,32.1067,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="67">
+                <name>A-012 — Potential Induced Degradation (PID)</name>
+                <description>Class: Potential Induced Degradation (PID)
+Severity: Medium
+Delta T: +4.2 C
+Confidence: 0.95
+Address: INV-07 / STR-03 / MOD-04
+kW affected: 0.08
+Action: PID-mitigation device (PV-Offset); review grounding</description>
+                <styleUrl>#68</styleUrl>
+                <Point id="66">
+                    <coordinates>-102.5854,32.1066,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="73">
+                <name>A-007 — Multi-cell hotspot</name>
+                <description>Class: Multi-cell hotspot
+Severity: Medium
+Delta T: +14.2 C
+Confidence: 0.95
+Address: INV-02 / STR-21 / MOD-09
+kW affected: 0.06
+Action: Replace module within next O&amp;M window</description>
+                <styleUrl>#74</styleUrl>
+                <Point id="72">
+                    <coordinates>-102.5901,32.1049,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="79">
+                <name>A-008 — Multi-cell hotspot</name>
+                <description>Class: Multi-cell hotspot
+Severity: Medium
+Delta T: +12.8 C
+Confidence: 0.95
+Address: INV-02 / STR-21 / MOD-10
+kW affected: 0.06
+Action: Replace module within next O&amp;M window</description>
+                <styleUrl>#80</styleUrl>
+                <Point id="78">
+                    <coordinates>-102.5903,32.1046,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="85">
+                <name>A-016 — Glass crack / delamination</name>
+                <description>Class: Glass crack / delamination
+Severity: Medium
+Delta T: +7.2 C
+Confidence: 0.95
+Address: INV-03 / STR-15 / MOD-07
+kW affected: 0.03
+Action: Replace module; document for warranty claim</description>
+                <styleUrl>#86</styleUrl>
+                <Point id="84">
+                    <coordinates>-102.5897,32.1052,0.0</coordinates>
+                </Point>
+            </Placemark>
+        </Folder>
+        <Folder id="5">
+            <Style id="92">
+                <IconStyle id="93">
+                    <color>ff787878</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="94">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="95">
+                    <color>ff787878</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <Style id="98">
+                <IconStyle id="99">
+                    <color>ff787878</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1.1</scale>
+                    <heading>0</heading>
+                    <Icon id="100">
+                        <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+                    </Icon>
+                </IconStyle>
+                <LabelStyle id="101">
+                    <color>ff787878</color>
+                    <colorMode>normal</colorMode>
+                    <scale>1</scale>
+                </LabelStyle>
+            </Style>
+            <name>Low</name>
+            <Placemark id="91">
+                <name>A-015 — Vegetation shading</name>
+                <description>Class: Vegetation shading
+Severity: Low
+Delta T: +8.3 C
+Confidence: 0.95
+Address: INV-06 / STR-19 / MOD-12
+kW affected: 0.02
+Action: Vegetation management</description>
+                <styleUrl>#92</styleUrl>
+                <Point id="90">
+                    <coordinates>-102.5867,32.1064,0.0</coordinates>
+                </Point>
+            </Placemark>
+            <Placemark id="97">
+                <name>A-014 — Soiling / bird dropping</name>
+                <description>Class: Soiling / bird dropping
+Severity: Low
+Delta T: +9.7 C
+Confidence: 0.95
+Address: INV-01 / STR-08 / MOD-25
+kW affected: 0.01
+Action: Schedule cleaning</description>
+                <styleUrl>#98</styleUrl>
+                <Point id="96">
+                    <coordinates>-102.5918,32.104,0.0</coordinates>
+                </Point>
+            </Placemark>
+        </Folder>
+        <Placemark id="103">
+            <name>A-017 — Reflection artifact (FALSE POSITIVE)</name>
+            <description>Class: Reflection artifact (FALSE POSITIVE)
+Severity: Reject
+Delta T: +24.0 C
+Confidence: 0.95
+Address: (unaddressed)
+kW affected: 0.00
+Action: Discard from punch-list; cross-check with RGB</description>
+            <styleUrl>#104</styleUrl>
+            <Point id="102">
+                <coordinates>-102.5848,32.107,0.0</coordinates>
+            </Point>
+        </Placemark>
+    </Document>
+</kml>

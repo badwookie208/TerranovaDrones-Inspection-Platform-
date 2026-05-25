@@ -1,0 +1,2338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inspection Report — demo-review-2026-05-22</title>
+  <style>
+/* Reset &amp; base */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, &#34;Segoe UI&#34;, Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #1a1a1a;
+  background: #f5f5f5;
+}
+a { color: #2980b9; }
+
+/* Layout shells */
+.page-wrapper { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+
+/* Header */
+header.site-header {
+  background: #1a2535;
+  color: #f0f4f8;
+  padding: 24px 32px;
+  border-radius: 8px 8px 0 0;
+  margin-bottom: 0;
+}
+header.site-header h1 { font-size: 1.5rem; font-weight: 700; margin-bottom: 6px; }
+header.site-header .meta { font-size: 0.82rem; color: #9ab3cc; line-height: 2; }
+header.site-header .meta span { margin-right: 24px; }
+header.site-header .meta code {
+  font-family: &#34;SFMono-Regular&#34;, Consolas, &#34;Liberation Mono&#34;, Menlo, monospace;
+  font-size: 0.80rem;
+  background: rgba(255,255,255,0.08);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+/* Publish badge */
+.badge {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 20px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.badge-publishable { background: #27ae60; color: #fff; }
+.badge-unpublishable { background: #c0392b; color: #fff; }
+
+/* Review status badge */
+.review-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.review-approved { background: #27ae60; color: #fff; }
+.review-rejected { background: #c0392b; color: #fff; }
+.review-pending  { background: #95a5a6; color: #fff; }
+
+/* Unpublishable banner */
+.unpublishable-banner {
+  background: #c0392b;
+  color: #fff;
+  padding: 16px 24px;
+  border-left: 6px solid #922b21;
+  margin-bottom: 16px;
+  border-radius: 0 4px 4px 0;
+}
+.unpublishable-banner h2 { font-size: 1rem; font-weight: 800; margin-bottom: 8px; letter-spacing: 0.05em; }
+.unpublishable-banner ul { padding-left: 20px; font-size: 0.84rem; }
+.unpublishable-banner li { margin-bottom: 4px; }
+
+/* Suppression info banner */
+.suppression-banner {
+  background: #fdf3dc;
+  border: 1px solid #f0c060;
+  border-left: 4px solid #e67e22;
+  padding: 10px 18px;
+  margin-bottom: 16px;
+  border-radius: 0 4px 4px 0;
+  font-size: 0.84rem;
+  color: #7d4e00;
+}
+
+/* Summary metrics */
+.metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.metric-card {
+  background: #fff;
+  border: 1px solid #dde3ec;
+  border-radius: 6px;
+  padding: 16px;
+  text-align: center;
+}
+.metric-card .metric-value { font-size: 2rem; font-weight: 700; color: #1a2535; }
+.metric-card .metric-label { font-size: 0.75rem; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; }
+
+/* Section */
+section.domain-section {
+  background: #fff;
+  border: 1px solid #dde3ec;
+  border-radius: 6px;
+  margin-top: 28px;
+  overflow: hidden;
+}
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #dde3ec;
+}
+.domain-badge {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+.section-header h2 { font-size: 1.05rem; font-weight: 600; }
+.section-body { padding: 16px 20px; }
+
+/* Domain summary stats */
+.domain-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.stat-pill {
+  background: #f0f4f8;
+  border: 1px solid #dde3ec;
+  border-radius: 20px;
+  padding: 3px 12px;
+  font-size: 0.78rem;
+  color: #374151;
+}
+.stat-pill strong { color: #1a2535; }
+
+/* Map iframe wrapper */
+.map-wrapper {
+  width: 100%;
+  height: 340px;
+  border: 1px solid #dde3ec;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+.map-wrapper iframe { width: 100%; height: 100%; border: none; }
+.map-note { font-size: 0.8rem; color: #6b7280; margin-bottom: 12px; font-style: italic; }
+
+/* Detection table */
+table.detection-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  margin-bottom: 16px;
+}
+table.detection-table th {
+  background: #f0f4f8;
+  font-weight: 600;
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 2px solid #dde3ec;
+  white-space: nowrap;
+}
+table.detection-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid #eef1f6;
+  vertical-align: top;
+}
+table.detection-table tr:last-child td { border-bottom: none; }
+table.detection-table tr:hover td { background: #f8fafc; }
+.id-mono {
+  font-family: &#34;SFMono-Regular&#34;, Consolas, &#34;Liberation Mono&#34;, Menlo, monospace;
+  font-size: 0.78rem;
+  color: #374151;
+}
+/* Coloured status cells in table */
+.status-cell-approved { background: #eafaf1; color: #1e8449; font-weight: 600; }
+.status-cell-rejected { background: #fdedec; color: #922b21; font-weight: 600; }
+.status-cell-pending  { background: #f4f6f7; color: #616a6b; }
+
+/* Detection card grid */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 4px;
+}
+@media (max-width: 640px) { .card-grid { grid-template-columns: 1fr; } }
+.det-card {
+  border: 1px solid #dde3ec;
+  border-radius: 6px;
+  padding: 12px 14px;
+  background: #fafbfc;
+  font-size: 0.80rem;
+}
+.det-card .card-id {
+  font-family: &#34;SFMono-Regular&#34;, Consolas, &#34;Liberation Mono&#34;, Menlo, monospace;
+  font-size: 0.75rem;
+  color: #6b7280;
+  margin-bottom: 6px;
+}
+.det-card .card-class { font-weight: 700; font-size: 0.90rem; margin-bottom: 4px; color: #1a2535; }
+.det-card .card-metric { color: #374151; margin-bottom: 2px; }
+.det-card .card-geo { color: #6b7280; font-size: 0.75rem; margin-top: 4px; }
+.card-cap-note { font-size: 0.78rem; color: #6b7280; font-style: italic; margin-top: 8px; }
+
+/* Model provenance table */
+table.provenance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  margin-top: 8px;
+}
+table.provenance-table th {
+  background: #f0f4f8;
+  font-weight: 600;
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 2px solid #dde3ec;
+}
+table.provenance-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #eef1f6;
+  font-family: &#34;SFMono-Regular&#34;, Consolas, &#34;Liberation Mono&#34;, Menlo, monospace;
+  font-size: 0.78rem;
+}
+table.provenance-table tr:last-child td { border-bottom: none; }
+
+/* Footer */
+footer.report-footer {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid #dde3ec;
+  font-size: 0.78rem;
+  color: #9ca3af;
+  text-align: center;
+  line-height: 2;
+}
+</style>
+</head>
+<body>
+<div class="page-wrapper">
+
+  <header class="site-header">
+    <h1>Inspection Report</h1>
+    <div class="meta">
+      <span>Site: <code>demo-review-2026-05-22</code></span>
+      <span>Tenant: <code>terranova-demo</code></span>
+      <span>Mission: <code>mission-demo-001</code></span>
+      <span>Completed: <code>2026-05-22T12:15</code></span>
+      <span style="margin-top:8px;display:inline-block;">
+        
+          <span class="badge badge-unpublishable">Unpublishable</span>
+        
+      </span>
+    </div>
+  </header>
+
+  
+  <div class="unpublishable-banner">
+    <h2>UNPUBLISHABLE — DO NOT DELIVER TO CUSTOMER</h2>
+    <ul>
+      
+      <li>Oil &amp; Gas — Methane: Non-production model version(s) in detections: [&#39;ogi_plume_unet-0.1.0-candidate&#39;]. Only -prod model versions may be delivered to customers.</li>
+      
+      <li>Oil &amp; Gas — Methane: Non-production extractor version(s): [&#39;ogi_extractor-0.1.0-candidate&#39;]. Upgrade to a production extractor before delivering results.</li>
+      
+      <li>Solar PV — Thermal: Non-production model version(s) in detections: [&#39;hotspot_unet-0.2.0-candidate&#39;]. Only -prod model versions may be delivered to customers.</li>
+      
+      <li>Solar PV — Thermal: Non-production extractor version(s): [&#39;solar_extractor-0.2.0-candidate&#39;]. Upgrade to a production extractor before delivering results.</li>
+      
+      <li>Substation: Non-production model version(s) in detections: [&#39;component_classifier-0.1.0-candidate&#39;]. Only -prod model versions may be delivered to customers.</li>
+      
+      <li>Substation: Non-production extractor version(s): [&#39;substation_extractor-0.1.0-candidate&#39;]. Upgrade to a production extractor before delivering results.</li>
+      
+      <li>Agriculture: Non-production model version(s) in detections: [&#39;crop_stress_segmenter-0.1.0-candidate&#39;]. Only -prod model versions may be delivered to customers.</li>
+      
+      <li>Agriculture: Non-production extractor version(s): [&#39;ag_extractor-0.1.0-candidate&#39;]. Upgrade to a production extractor before delivering results.</li>
+      
+    </ul>
+  </div>
+  
+
+  
+  <div class="suppression-banner">
+    4 detections suppressed during operator review (rejected).
+    See <code>&lt;domain&gt;_review.json</code> for the audit trail.
+  </div>
+  
+
+  <!-- Summary metrics -->
+  <div class="metrics-row">
+    <div class="metric-card">
+      <div class="metric-value">24</div>
+      <div class="metric-label">Total detections</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">37</div>
+      <div class="metric-label">Total extractions</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">4</div>
+      <div class="metric-label">Model versions</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value">4</div>
+      <div class="metric-label">Domains</div>
+    </div>
+    
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#c0392b;">5</div>
+      <div class="metric-label">Oil &amp; Gas — Methane</div>
+    </div>
+    
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#e67e22;">8</div>
+      <div class="metric-label">Solar PV — Thermal</div>
+    </div>
+    
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#2980b9;">6</div>
+      <div class="metric-label">Substation</div>
+    </div>
+    
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#27ae60;">5</div>
+      <div class="metric-label">Agriculture</div>
+    </div>
+    
+    <!-- Review-state mini-cards -->
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#27ae60;">9</div>
+      <div class="metric-label">Approved</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#c0392b;">4</div>
+      <div class="metric-label">Rejected</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-value" style="font-size:1.4rem;color:#95a5a6;">11</div>
+      <div class="metric-label">Pending</div>
+    </div>
+  </div>
+
+  <!-- Per-domain sections -->
+  
+  <section class="domain-section">
+    <div class="section-header">
+      <span class="domain-badge" style="background:#c0392b;">Oil &amp; Gas — Methane</span>
+      <h2>Oil &amp; Gas — Methane — 4 detections</h2>
+    </div>
+    <div class="section-body">
+
+      <!-- Domain stats pills -->
+      
+      <div class="domain-stats">
+        
+        <span class="stat-pill"><strong>Super Emitter:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>High:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Medium:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Low:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Below Threshold:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Sensor:</strong> ogi (5)</span>
+        
+      </div>
+      
+
+      <!-- Map or note -->
+      
+      <p class="map-note">Interactive map — OSM tiles load at view time. Zoom and click markers for details.</p>
+      <div class="map-wrapper">&lt;iframe srcdoc=&#34;&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+    
+    &lt;meta http-equiv=&amp;quot;content-type&amp;quot; content=&amp;quot;text/html; charset=UTF-8&amp;quot; /&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://code.jquery.com/jquery-3.7.1.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css&amp;quot;/&gt;
+    
+            &lt;meta name=&amp;quot;viewport&amp;quot; content=&amp;quot;width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no&amp;quot; /&gt;
+            &lt;style&gt;
+                #map_d7d728215316c94aa29d1841cb15d9be {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            &lt;/style&gt;
+
+            &lt;style&gt;html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            &lt;/style&gt;
+
+            &lt;style&gt;#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            &lt;/style&gt;
+
+            &lt;script&gt;
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            &lt;/script&gt;
+
+        
+&lt;/head&gt;
+&lt;body&gt;
+    
+    
+            &lt;div class=&amp;quot;folium-map&amp;quot; id=&amp;quot;map_d7d728215316c94aa29d1841cb15d9be&amp;quot; &gt;&lt;/div&gt;
+        
+&lt;/body&gt;
+&lt;script&gt;
+    
+    
+            var map_d7d728215316c94aa29d1841cb15d9be = L.map(
+                &amp;quot;map_d7d728215316c94aa29d1841cb15d9be&amp;quot;,
+                {
+                    center: [32.000455, -102.098554],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  &amp;quot;zoom&amp;quot;: 15,
+  &amp;quot;zoomControl&amp;quot;: true,
+  &amp;quot;preferCanvas&amp;quot;: false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_410a3d891e1ea7a7db7a7cce720fdc58 = L.tileLayer(
+                &amp;quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&amp;quot;,
+                {
+  &amp;quot;minZoom&amp;quot;: 0,
+  &amp;quot;maxZoom&amp;quot;: 19,
+  &amp;quot;maxNativeZoom&amp;quot;: 19,
+  &amp;quot;noWrap&amp;quot;: false,
+  &amp;quot;attribution&amp;quot;: &amp;quot;\u0026copy; \u003ca href=\&amp;quot;https://www.openstreetmap.org/copyright\&amp;quot;\u003eOpenStreetMap\u003c/a\u003e contributors&amp;quot;,
+  &amp;quot;subdomains&amp;quot;: &amp;quot;abc&amp;quot;,
+  &amp;quot;detectRetina&amp;quot;: false,
+  &amp;quot;tms&amp;quot;: false,
+  &amp;quot;opacity&amp;quot;: 1,
+}
+
+            );
+        
+    
+            tile_layer_410a3d891e1ea7a7db7a7cce720fdc58.addTo(map_d7d728215316c94aa29d1841cb15d9be);
+        
+    
+            var circle_marker_13c3d71e4765fc4fe2bec954285b9cca = L.circleMarker(
+                [31.999955, -102.100054],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_d7d728215316c94aa29d1841cb15d9be);
+        
+    
+        var popup_f5d2d063027766db567ecfdf8cfa9a2e = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_dc04d5b3dc7e042aca45cde34d682e8c = $(`&lt;div id=&amp;quot;html_dc04d5b3dc7e042aca45cde34d682e8c&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;a26f2c6f&lt;/b&gt;&lt;br&gt;Domain: methane&lt;br&gt;Class: super_emitter&lt;br&gt;Leak rate: 145.30 kg/hr&lt;br&gt;Confidence: 0.91&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_f5d2d063027766db567ecfdf8cfa9a2e.setContent(html_dc04d5b3dc7e042aca45cde34d682e8c);
+            
+        
+
+        circle_marker_13c3d71e4765fc4fe2bec954285b9cca.bindPopup(popup_f5d2d063027766db567ecfdf8cfa9a2e)
+        ;
+
+        
+    
+    
+            circle_marker_13c3d71e4765fc4fe2bec954285b9cca.bindTooltip(
+                `&lt;div&gt;
+                     a26f2c6f
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_28f32f6ddda6d2a5c321ed78e2d9eb4c = L.circleMarker(
+                [31.999955, -102.099054],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_d7d728215316c94aa29d1841cb15d9be);
+        
+    
+        var popup_9aee38c9dc7dd36974622751c8a20398 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_a87753d4fc1ed05be0cf5c4455989860 = $(`&lt;div id=&amp;quot;html_a87753d4fc1ed05be0cf5c4455989860&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;2239a6ea&lt;/b&gt;&lt;br&gt;Domain: methane&lt;br&gt;Class: high&lt;br&gt;Leak rate: 42.70 kg/hr&lt;br&gt;Confidence: 0.82&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_9aee38c9dc7dd36974622751c8a20398.setContent(html_a87753d4fc1ed05be0cf5c4455989860);
+            
+        
+
+        circle_marker_28f32f6ddda6d2a5c321ed78e2d9eb4c.bindPopup(popup_9aee38c9dc7dd36974622751c8a20398)
+        ;
+
+        
+    
+    
+            circle_marker_28f32f6ddda6d2a5c321ed78e2d9eb4c.bindTooltip(
+                `&lt;div&gt;
+                     2239a6ea
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_bd373996fcde9a35baec6b11ca9acf88 = L.circleMarker(
+                [31.999955, -102.09705399999999],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_d7d728215316c94aa29d1841cb15d9be);
+        
+    
+        var popup_922777ae22ca61dc18be777e59fbb626 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_1898fcd706adb9f91ce6f017e069742a = $(`&lt;div id=&amp;quot;html_1898fcd706adb9f91ce6f017e069742a&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;2ca9b941&lt;/b&gt;&lt;br&gt;Domain: methane&lt;br&gt;Class: low&lt;br&gt;Leak rate: 3.10 kg/hr&lt;br&gt;Confidence: 0.54&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_922777ae22ca61dc18be777e59fbb626.setContent(html_1898fcd706adb9f91ce6f017e069742a);
+            
+        
+
+        circle_marker_bd373996fcde9a35baec6b11ca9acf88.bindPopup(popup_922777ae22ca61dc18be777e59fbb626)
+        ;
+
+        
+    
+    
+            circle_marker_bd373996fcde9a35baec6b11ca9acf88.bindTooltip(
+                `&lt;div&gt;
+                     2ca9b941
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_f1f78179ec2727712caaca8c3c2c0b87 = L.circleMarker(
+                [32.000955, -102.100054],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#c0392b&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_d7d728215316c94aa29d1841cb15d9be);
+        
+    
+        var popup_26558aff0801653cc573a17b5576b239 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_75b6d1e2d465055408e768ed20d8998f = $(`&lt;div id=&amp;quot;html_75b6d1e2d465055408e768ed20d8998f&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;d09c08b6&lt;/b&gt;&lt;br&gt;Domain: methane&lt;br&gt;Class: below_threshold&lt;br&gt;Leak rate: 0.04 kg/hr&lt;br&gt;Confidence: 0.38&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_26558aff0801653cc573a17b5576b239.setContent(html_75b6d1e2d465055408e768ed20d8998f);
+            
+        
+
+        circle_marker_f1f78179ec2727712caaca8c3c2c0b87.bindPopup(popup_26558aff0801653cc573a17b5576b239)
+        ;
+
+        
+    
+    
+            circle_marker_f1f78179ec2727712caaca8c3c2c0b87.bindTooltip(
+                `&lt;div&gt;
+                     d09c08b6
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+&lt;/script&gt;
+&lt;/html&gt;&#34; style=&#34;width:100%;height:340px;border:none;&#34;&gt;&lt;/iframe&gt;</div>
+      
+
+      <!-- Detection table -->
+      
+      <table class="detection-table">
+        <thead>
+          <tr>
+            
+            <th>ID</th>
+            
+            <th>Confidence</th>
+            
+            <th>Regulatory class</th>
+            
+            <th>Leak rate (kg/hr)</th>
+            
+            <th>Model version</th>
+            
+            <th>Review status</th>
+            
+          </tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">a26f2c6f</span></td>
+            
+            <td class="">0.91</td>
+            
+            <td class="">super_emitter</td>
+            
+            <td class="">145.30</td>
+            
+            <td class="">ogi_plume_unet-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">2239a6ea</span></td>
+            
+            <td class="">0.82</td>
+            
+            <td class="">high</td>
+            
+            <td class="">42.70</td>
+            
+            <td class="">ogi_plume_unet-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">2ca9b941</span></td>
+            
+            <td class="">0.54</td>
+            
+            <td class="">low</td>
+            
+            <td class="">3.10</td>
+            
+            <td class="">ogi_plume_unet-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">d09c08b6</span></td>
+            
+            <td class="">0.38</td>
+            
+            <td class="">below_threshold</td>
+            
+            <td class="">0.04</td>
+            
+            <td class="">ogi_plume_unet-0.1.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+        </tbody>
+      </table>
+      
+
+      <!-- Detection card grid -->
+      
+      <div class="card-grid">
+        
+        <div class="det-card">
+          <div class="card-id">a26f2c6f
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">super_emitter</div>
+          <div class="card-metric">Leak rate (kg/hr): 145.30</div>
+          <div class="card-metric">Confidence: 0.91</div>
+          <div class="card-geo">31.99995, -102.10005</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">2239a6ea
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">high</div>
+          <div class="card-metric">Leak rate (kg/hr): 42.70</div>
+          <div class="card-metric">Confidence: 0.82</div>
+          <div class="card-geo">31.99995, -102.09905</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">2ca9b941
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">low</div>
+          <div class="card-metric">Leak rate (kg/hr): 3.10</div>
+          <div class="card-metric">Confidence: 0.54</div>
+          <div class="card-geo">31.99995, -102.09705</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">d09c08b6
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">below_threshold</div>
+          <div class="card-metric">Leak rate (kg/hr): 0.04</div>
+          <div class="card-metric">Confidence: 0.38</div>
+          <div class="card-geo">32.00095, -102.10005</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+      </div>
+      
+      
+
+    </div>
+  </section>
+  
+  <section class="domain-section">
+    <div class="section-header">
+      <span class="domain-badge" style="background:#e67e22;">Solar PV — Thermal</span>
+      <h2>Solar PV — Thermal — 7 detections</h2>
+    </div>
+    <div class="section-body">
+
+      <!-- Domain stats pills -->
+      
+      <div class="domain-stats">
+        
+        <span class="stat-pill"><strong>Hotspot:</strong> 3</span>
+        
+        <span class="stat-pill"><strong>Pattern:</strong> 3</span>
+        
+        <span class="stat-pill"><strong>Soiling:</strong> 2</span>
+        
+        <span class="stat-pill"><strong>single cell:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>hotspot cluster:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>full module:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>full string:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>sub string:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>linear:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>random:</strong> 2</span>
+        
+      </div>
+      
+
+      <!-- Map or note -->
+      
+      <p class="map-note">Interactive map — OSM tiles load at view time. Zoom and click markers for details.</p>
+      <div class="map-wrapper">&lt;iframe srcdoc=&#34;&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+    
+    &lt;meta http-equiv=&amp;quot;content-type&amp;quot; content=&amp;quot;text/html; charset=UTF-8&amp;quot; /&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://code.jquery.com/jquery-3.7.1.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css&amp;quot;/&gt;
+    
+            &lt;meta name=&amp;quot;viewport&amp;quot; content=&amp;quot;width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no&amp;quot; /&gt;
+            &lt;style&gt;
+                #map_e04c20f283210197e043ad0e63b57347 {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            &lt;/style&gt;
+
+            &lt;style&gt;html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            &lt;/style&gt;
+
+            &lt;style&gt;#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            &lt;/style&gt;
+
+            &lt;script&gt;
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            &lt;/script&gt;
+
+        
+&lt;/head&gt;
+&lt;body&gt;
+    
+    
+            &lt;div class=&amp;quot;folium-map&amp;quot; id=&amp;quot;map_e04c20f283210197e043ad0e63b57347&amp;quot; &gt;&lt;/div&gt;
+        
+&lt;/body&gt;
+&lt;script&gt;
+    
+    
+            var map_e04c20f283210197e043ad0e63b57347 = L.map(
+                &amp;quot;map_e04c20f283210197e043ad0e63b57347&amp;quot;,
+                {
+                    center: [32.0004, -102.09879999999998],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  &amp;quot;zoom&amp;quot;: 15,
+  &amp;quot;zoomControl&amp;quot;: true,
+  &amp;quot;preferCanvas&amp;quot;: false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_69425a490c772a183cd414a7012613c4 = L.tileLayer(
+                &amp;quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&amp;quot;,
+                {
+  &amp;quot;minZoom&amp;quot;: 0,
+  &amp;quot;maxZoom&amp;quot;: 19,
+  &amp;quot;maxNativeZoom&amp;quot;: 19,
+  &amp;quot;noWrap&amp;quot;: false,
+  &amp;quot;attribution&amp;quot;: &amp;quot;\u0026copy; \u003ca href=\&amp;quot;https://www.openstreetmap.org/copyright\&amp;quot;\u003eOpenStreetMap\u003c/a\u003e contributors&amp;quot;,
+  &amp;quot;subdomains&amp;quot;: &amp;quot;abc&amp;quot;,
+  &amp;quot;detectRetina&amp;quot;: false,
+  &amp;quot;tms&amp;quot;: false,
+  &amp;quot;opacity&amp;quot;: 1,
+}
+
+            );
+        
+    
+            tile_layer_69425a490c772a183cd414a7012613c4.addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+            var circle_marker_1f45d32b01a8c0e96f9ed56c2bba51bc = L.circleMarker(
+                [32.0, -102.09999999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_7a7586ebd48e8b145f41a93a6ddba729 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_4fa009287840894b64cb84ea6a01ee4c = $(`&lt;div id=&amp;quot;html_4fa009287840894b64cb84ea6a01ee4c&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;69dad203&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: hotspot&lt;br&gt;ΔT: 18.50 °C&lt;br&gt;Confidence: 0.88&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_7a7586ebd48e8b145f41a93a6ddba729.setContent(html_4fa009287840894b64cb84ea6a01ee4c);
+            
+        
+
+        circle_marker_1f45d32b01a8c0e96f9ed56c2bba51bc.bindPopup(popup_7a7586ebd48e8b145f41a93a6ddba729)
+        ;
+
+        
+    
+    
+            circle_marker_1f45d32b01a8c0e96f9ed56c2bba51bc.bindTooltip(
+                `&lt;div&gt;
+                     69dad203
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_b301434c154fc21372f0ffd4f1f9b736 = L.circleMarker(
+                [32.0, -102.0992],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_438af5a62e7f00a8e24c683dec36e46a = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_ed8760cd872b61720a473f4eea436c9d = $(`&lt;div id=&amp;quot;html_ed8760cd872b61720a473f4eea436c9d&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;143dbc5d&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: hotspot&lt;br&gt;ΔT: 22.30 °C&lt;br&gt;Confidence: 0.79&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_438af5a62e7f00a8e24c683dec36e46a.setContent(html_ed8760cd872b61720a473f4eea436c9d);
+            
+        
+
+        circle_marker_b301434c154fc21372f0ffd4f1f9b736.bindPopup(popup_438af5a62e7f00a8e24c683dec36e46a)
+        ;
+
+        
+    
+    
+            circle_marker_b301434c154fc21372f0ffd4f1f9b736.bindTooltip(
+                `&lt;div&gt;
+                     143dbc5d
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_1694521cbf709bbbd5436d8dc42f74f7 = L.circleMarker(
+                [32.0, -102.0976],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_53c4b875e7697810bafb04b281696c5f = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_2d63f5b4a53222874f6708b925fdbb26 = $(`&lt;div id=&amp;quot;html_2d63f5b4a53222874f6708b925fdbb26&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;d9ba786d&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: pattern&lt;br&gt;ΔT: 11.90 °C&lt;br&gt;Confidence: 0.72&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_53c4b875e7697810bafb04b281696c5f.setContent(html_2d63f5b4a53222874f6708b925fdbb26);
+            
+        
+
+        circle_marker_1694521cbf709bbbd5436d8dc42f74f7.bindPopup(popup_53c4b875e7697810bafb04b281696c5f)
+        ;
+
+        
+    
+    
+            circle_marker_1694521cbf709bbbd5436d8dc42f74f7.bindTooltip(
+                `&lt;div&gt;
+                     d9ba786d
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_e49756dffb73a794487fff0571f05758 = L.circleMarker(
+                [32.0008, -102.09999999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_104c178d33ce925112792b7eac288bf9 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_1885660e3ab28f35557b0b73ec07b0ce = $(`&lt;div id=&amp;quot;html_1885660e3ab28f35557b0b73ec07b0ce&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;ce4af01e&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: pattern&lt;br&gt;ΔT: 8.40 °C&lt;br&gt;Confidence: 0.61&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_104c178d33ce925112792b7eac288bf9.setContent(html_1885660e3ab28f35557b0b73ec07b0ce);
+            
+        
+
+        circle_marker_e49756dffb73a794487fff0571f05758.bindPopup(popup_104c178d33ce925112792b7eac288bf9)
+        ;
+
+        
+    
+    
+            circle_marker_e49756dffb73a794487fff0571f05758.bindTooltip(
+                `&lt;div&gt;
+                     ce4af01e
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_308208b641312b329a9be829449b1487 = L.circleMarker(
+                [32.0008, -102.0992],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_5118ff879ad21b994ceb9de7e0f9339a = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_f30b95a8de20698088adc99fd0456d6f = $(`&lt;div id=&amp;quot;html_f30b95a8de20698088adc99fd0456d6f&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;88deb415&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: pattern&lt;br&gt;ΔT: 6.20 °C&lt;br&gt;Confidence: 0.55&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_5118ff879ad21b994ceb9de7e0f9339a.setContent(html_f30b95a8de20698088adc99fd0456d6f);
+            
+        
+
+        circle_marker_308208b641312b329a9be829449b1487.bindPopup(popup_5118ff879ad21b994ceb9de7e0f9339a)
+        ;
+
+        
+    
+    
+            circle_marker_308208b641312b329a9be829449b1487.bindTooltip(
+                `&lt;div&gt;
+                     88deb415
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_efe39d6fdf08826a7e87c7b8150cc1b0 = L.circleMarker(
+                [32.0008, -102.09840000000001],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_602fa63129f8023ff27713d2ed2b6d5e = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_c1ebacd54a71bdc7fdbe8f8f43c3b89a = $(`&lt;div id=&amp;quot;html_c1ebacd54a71bdc7fdbe8f8f43c3b89a&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;eb7f663d&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: soiling&lt;br&gt;ΔT: -1.80 °C&lt;br&gt;Confidence: 0.47&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_602fa63129f8023ff27713d2ed2b6d5e.setContent(html_c1ebacd54a71bdc7fdbe8f8f43c3b89a);
+            
+        
+
+        circle_marker_efe39d6fdf08826a7e87c7b8150cc1b0.bindPopup(popup_602fa63129f8023ff27713d2ed2b6d5e)
+        ;
+
+        
+    
+    
+            circle_marker_efe39d6fdf08826a7e87c7b8150cc1b0.bindTooltip(
+                `&lt;div&gt;
+                     eb7f663d
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_991b52d43c52836f2b3e6433892c2f33 = L.circleMarker(
+                [32.0008, -102.0976],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#e67e22&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_e04c20f283210197e043ad0e63b57347);
+        
+    
+        var popup_b340ad606834de18a328b56f449c34b2 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_5e41b2bbec3627d00c0a5c7df136699b = $(`&lt;div id=&amp;quot;html_5e41b2bbec3627d00c0a5c7df136699b&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;c6e59653&lt;/b&gt;&lt;br&gt;Domain: solar&lt;br&gt;Head: soiling&lt;br&gt;ΔT: -0.90 °C&lt;br&gt;Confidence: 0.33&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_b340ad606834de18a328b56f449c34b2.setContent(html_5e41b2bbec3627d00c0a5c7df136699b);
+            
+        
+
+        circle_marker_991b52d43c52836f2b3e6433892c2f33.bindPopup(popup_b340ad606834de18a328b56f449c34b2)
+        ;
+
+        
+    
+    
+            circle_marker_991b52d43c52836f2b3e6433892c2f33.bindTooltip(
+                `&lt;div&gt;
+                     c6e59653
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+&lt;/script&gt;
+&lt;/html&gt;&#34; style=&#34;width:100%;height:340px;border:none;&#34;&gt;&lt;/iframe&gt;</div>
+      
+
+      <!-- Detection table -->
+      
+      <table class="detection-table">
+        <thead>
+          <tr>
+            
+            <th>ID</th>
+            
+            <th>Confidence</th>
+            
+            <th>Head key</th>
+            
+            <th>Pattern hint</th>
+            
+            <th>ΔT (°C)</th>
+            
+            <th>Model version</th>
+            
+            <th>Review status</th>
+            
+          </tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">69dad203</span></td>
+            
+            <td class="">0.88</td>
+            
+            <td class="">hotspot</td>
+            
+            <td class="">single_cell</td>
+            
+            <td class="">18.50</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">143dbc5d</span></td>
+            
+            <td class="">0.79</td>
+            
+            <td class="">hotspot</td>
+            
+            <td class="">hotspot_cluster</td>
+            
+            <td class="">22.30</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">d9ba786d</span></td>
+            
+            <td class="">0.72</td>
+            
+            <td class="">pattern</td>
+            
+            <td class="">full_string</td>
+            
+            <td class="">11.90</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">ce4af01e</span></td>
+            
+            <td class="">0.61</td>
+            
+            <td class="">pattern</td>
+            
+            <td class="">sub_string</td>
+            
+            <td class="">8.40</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">88deb415</span></td>
+            
+            <td class="">0.55</td>
+            
+            <td class="">pattern</td>
+            
+            <td class="">linear</td>
+            
+            <td class="">6.20</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">eb7f663d</span></td>
+            
+            <td class="">0.47</td>
+            
+            <td class="">soiling</td>
+            
+            <td class="">random</td>
+            
+            <td class="">-1.80</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">c6e59653</span></td>
+            
+            <td class="">0.33</td>
+            
+            <td class="">soiling</td>
+            
+            <td class="">random</td>
+            
+            <td class="">-0.90</td>
+            
+            <td class="">hotspot_unet-0.2.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+        </tbody>
+      </table>
+      
+
+      <!-- Detection card grid -->
+      
+      <div class="card-grid">
+        
+        <div class="det-card">
+          <div class="card-id">69dad203
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">hotspot</div>
+          <div class="card-metric">ΔT (°C): 18.50</div>
+          <div class="card-metric">Confidence: 0.88</div>
+          <div class="card-geo">32.00000, -102.10000</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">143dbc5d
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">hotspot</div>
+          <div class="card-metric">ΔT (°C): 22.30</div>
+          <div class="card-metric">Confidence: 0.79</div>
+          <div class="card-geo">32.00000, -102.09920</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">d9ba786d
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">pattern</div>
+          <div class="card-metric">ΔT (°C): 11.90</div>
+          <div class="card-metric">Confidence: 0.72</div>
+          <div class="card-geo">32.00000, -102.09760</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">ce4af01e
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">pattern</div>
+          <div class="card-metric">ΔT (°C): 8.40</div>
+          <div class="card-metric">Confidence: 0.61</div>
+          <div class="card-geo">32.00080, -102.10000</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">88deb415
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">pattern</div>
+          <div class="card-metric">ΔT (°C): 6.20</div>
+          <div class="card-metric">Confidence: 0.55</div>
+          <div class="card-geo">32.00080, -102.09920</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">eb7f663d
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">soiling</div>
+          <div class="card-metric">ΔT (°C): -1.80</div>
+          <div class="card-metric">Confidence: 0.47</div>
+          <div class="card-geo">32.00080, -102.09840</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">c6e59653
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">soiling</div>
+          <div class="card-metric">ΔT (°C): -0.90</div>
+          <div class="card-metric">Confidence: 0.33</div>
+          <div class="card-geo">32.00080, -102.09760</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+      </div>
+      
+      
+
+    </div>
+  </section>
+  
+  <section class="domain-section">
+    <div class="section-header">
+      <span class="domain-badge" style="background:#2980b9;">Substation</span>
+      <h2>Substation — 5 detections</h2>
+    </div>
+    <div class="section-body">
+
+      <!-- Domain stats pills -->
+      
+      <div class="domain-stats">
+        
+        <span class="stat-pill"><strong>Bushing:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Transformer Radiator:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Breaker:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Insulator:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Conductor:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Ct Pt:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Critical:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Major:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Minor:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Monitor:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>None:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Unclassified:</strong> 1</span>
+        
+      </div>
+      
+
+      <!-- Map or note -->
+      
+      <p class="map-note">Interactive map — OSM tiles load at view time. Zoom and click markers for details.</p>
+      <div class="map-wrapper">&lt;iframe srcdoc=&#34;&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+    
+    &lt;meta http-equiv=&amp;quot;content-type&amp;quot; content=&amp;quot;text/html; charset=UTF-8&amp;quot; /&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://code.jquery.com/jquery-3.7.1.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css&amp;quot;/&gt;
+    
+            &lt;meta name=&amp;quot;viewport&amp;quot; content=&amp;quot;width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no&amp;quot; /&gt;
+            &lt;style&gt;
+                #map_403ddecbb43507661010f2ebe01d4a61 {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            &lt;/style&gt;
+
+            &lt;style&gt;html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            &lt;/style&gt;
+
+            &lt;style&gt;#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            &lt;/style&gt;
+
+            &lt;script&gt;
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            &lt;/script&gt;
+
+        
+&lt;/head&gt;
+&lt;body&gt;
+    
+    
+            &lt;div class=&amp;quot;folium-map&amp;quot; id=&amp;quot;map_403ddecbb43507661010f2ebe01d4a61&amp;quot; &gt;&lt;/div&gt;
+        
+&lt;/body&gt;
+&lt;script&gt;
+    
+    
+            var map_403ddecbb43507661010f2ebe01d4a61 = L.map(
+                &amp;quot;map_403ddecbb43507661010f2ebe01d4a61&amp;quot;,
+                {
+                    center: [32.000299999999996, -102.09909999999996],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  &amp;quot;zoom&amp;quot;: 15,
+  &amp;quot;zoomControl&amp;quot;: true,
+  &amp;quot;preferCanvas&amp;quot;: false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_60714f23725f6ad0013877b9aae9610e = L.tileLayer(
+                &amp;quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&amp;quot;,
+                {
+  &amp;quot;minZoom&amp;quot;: 0,
+  &amp;quot;maxZoom&amp;quot;: 19,
+  &amp;quot;maxNativeZoom&amp;quot;: 19,
+  &amp;quot;noWrap&amp;quot;: false,
+  &amp;quot;attribution&amp;quot;: &amp;quot;\u0026copy; \u003ca href=\&amp;quot;https://www.openstreetmap.org/copyright\&amp;quot;\u003eOpenStreetMap\u003c/a\u003e contributors&amp;quot;,
+  &amp;quot;subdomains&amp;quot;: &amp;quot;abc&amp;quot;,
+  &amp;quot;detectRetina&amp;quot;: false,
+  &amp;quot;tms&amp;quot;: false,
+  &amp;quot;opacity&amp;quot;: 1,
+}
+
+            );
+        
+    
+            tile_layer_60714f23725f6ad0013877b9aae9610e.addTo(map_403ddecbb43507661010f2ebe01d4a61);
+        
+    
+            var circle_marker_b1ebfbd3461d94d9dbc56e4f607fb135 = L.circleMarker(
+                [32.0, -102.09999999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_403ddecbb43507661010f2ebe01d4a61);
+        
+    
+        var popup_b2bb851e228dbb76a91f499da46070ae = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_604dfbd5557e9c0de73829ca6d3f1873 = $(`&lt;div id=&amp;quot;html_604dfbd5557e9c0de73829ca6d3f1873&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;4fdf842b&lt;/b&gt;&lt;br&gt;Domain: substation&lt;br&gt;Component: bushing&lt;br&gt;Severity: critical&lt;br&gt;Confidence: 0.93&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_b2bb851e228dbb76a91f499da46070ae.setContent(html_604dfbd5557e9c0de73829ca6d3f1873);
+            
+        
+
+        circle_marker_b1ebfbd3461d94d9dbc56e4f607fb135.bindPopup(popup_b2bb851e228dbb76a91f499da46070ae)
+        ;
+
+        
+    
+    
+            circle_marker_b1ebfbd3461d94d9dbc56e4f607fb135.bindTooltip(
+                `&lt;div&gt;
+                     4fdf842b
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_5803290eec4c138cdb942770ae25c01f = L.circleMarker(
+                [32.0, -102.09939999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_403ddecbb43507661010f2ebe01d4a61);
+        
+    
+        var popup_f8a2ce76dbd44ab36be99e75c52f354b = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_fd7784945efafed6e98a725b9e970ddb = $(`&lt;div id=&amp;quot;html_fd7784945efafed6e98a725b9e970ddb&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;08c1ecab&lt;/b&gt;&lt;br&gt;Domain: substation&lt;br&gt;Component: transformer_radiator&lt;br&gt;Severity: major&lt;br&gt;Confidence: 0.81&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_f8a2ce76dbd44ab36be99e75c52f354b.setContent(html_fd7784945efafed6e98a725b9e970ddb);
+            
+        
+
+        circle_marker_5803290eec4c138cdb942770ae25c01f.bindPopup(popup_f8a2ce76dbd44ab36be99e75c52f354b)
+        ;
+
+        
+    
+    
+            circle_marker_5803290eec4c138cdb942770ae25c01f.bindTooltip(
+                `&lt;div&gt;
+                     08c1ecab
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_dc23a0beb6c7997b3cb20240ddb4631e = L.circleMarker(
+                [32.0, -102.09819999999998],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_403ddecbb43507661010f2ebe01d4a61);
+        
+    
+        var popup_f6b84ce0f2b9ee6b78ee72c95bdb0634 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_f9a2ea2ce4c4eba0ac7ce73be35333cf = $(`&lt;div id=&amp;quot;html_f9a2ea2ce4c4eba0ac7ce73be35333cf&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;fd9477d8&lt;/b&gt;&lt;br&gt;Domain: substation&lt;br&gt;Component: insulator&lt;br&gt;Severity: monitor&lt;br&gt;Confidence: 0.74&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_f6b84ce0f2b9ee6b78ee72c95bdb0634.setContent(html_f9a2ea2ce4c4eba0ac7ce73be35333cf);
+            
+        
+
+        circle_marker_dc23a0beb6c7997b3cb20240ddb4631e.bindPopup(popup_f6b84ce0f2b9ee6b78ee72c95bdb0634)
+        ;
+
+        
+    
+    
+            circle_marker_dc23a0beb6c7997b3cb20240ddb4631e.bindTooltip(
+                `&lt;div&gt;
+                     fd9477d8
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_22e00c87b2e177d27b0d6a6468311782 = L.circleMarker(
+                [32.0006, -102.09999999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_403ddecbb43507661010f2ebe01d4a61);
+        
+    
+        var popup_11ddc04233b311797cb4eb01c7092300 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_e64de206cd446b6c08f2425ce09d7425 = $(`&lt;div id=&amp;quot;html_e64de206cd446b6c08f2425ce09d7425&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;2472d9c0&lt;/b&gt;&lt;br&gt;Domain: substation&lt;br&gt;Component: conductor&lt;br&gt;Severity: none&lt;br&gt;Confidence: 0.52&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_11ddc04233b311797cb4eb01c7092300.setContent(html_e64de206cd446b6c08f2425ce09d7425);
+            
+        
+
+        circle_marker_22e00c87b2e177d27b0d6a6468311782.bindPopup(popup_11ddc04233b311797cb4eb01c7092300)
+        ;
+
+        
+    
+    
+            circle_marker_22e00c87b2e177d27b0d6a6468311782.bindTooltip(
+                `&lt;div&gt;
+                     2472d9c0
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_9aa5b6cbf838d7ed411974f03223e47b = L.circleMarker(
+                [32.0006, -102.09939999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#2980b9&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_403ddecbb43507661010f2ebe01d4a61);
+        
+    
+        var popup_9127cb4b4b059b7c229cb6905ef4afde = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_9553efb5f10e097d788db5221c6dd903 = $(`&lt;div id=&amp;quot;html_9553efb5f10e097d788db5221c6dd903&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;3a5fdb4b&lt;/b&gt;&lt;br&gt;Domain: substation&lt;br&gt;Component: ct_pt&lt;br&gt;Severity: None&lt;br&gt;Confidence: 0.61&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_9127cb4b4b059b7c229cb6905ef4afde.setContent(html_9553efb5f10e097d788db5221c6dd903);
+            
+        
+
+        circle_marker_9aa5b6cbf838d7ed411974f03223e47b.bindPopup(popup_9127cb4b4b059b7c229cb6905ef4afde)
+        ;
+
+        
+    
+    
+            circle_marker_9aa5b6cbf838d7ed411974f03223e47b.bindTooltip(
+                `&lt;div&gt;
+                     3a5fdb4b
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+&lt;/script&gt;
+&lt;/html&gt;&#34; style=&#34;width:100%;height:340px;border:none;&#34;&gt;&lt;/iframe&gt;</div>
+      
+
+      <!-- Detection table -->
+      
+      <table class="detection-table">
+        <thead>
+          <tr>
+            
+            <th>ID</th>
+            
+            <th>Confidence</th>
+            
+            <th>Component class</th>
+            
+            <th>Severity tier</th>
+            
+            <th>ΔT phase (°C)</th>
+            
+            <th>Model version</th>
+            
+            <th>Review status</th>
+            
+          </tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">4fdf842b</span></td>
+            
+            <td class="">0.93</td>
+            
+            <td class="">bushing</td>
+            
+            <td class="">critical</td>
+            
+            <td class="">45.20</td>
+            
+            <td class="">component_classifier-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">08c1ecab</span></td>
+            
+            <td class="">0.81</td>
+            
+            <td class="">transformer_radiator</td>
+            
+            <td class="">major</td>
+            
+            <td class="">22.80</td>
+            
+            <td class="">component_classifier-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">fd9477d8</span></td>
+            
+            <td class="">0.74</td>
+            
+            <td class="">insulator</td>
+            
+            <td class="">monitor</td>
+            
+            <td class="">—</td>
+            
+            <td class="">component_classifier-0.1.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">2472d9c0</span></td>
+            
+            <td class="">0.52</td>
+            
+            <td class="">conductor</td>
+            
+            <td class="">none</td>
+            
+            <td class="">3.10</td>
+            
+            <td class="">component_classifier-0.1.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">3a5fdb4b</span></td>
+            
+            <td class="">0.61</td>
+            
+            <td class="">ct_pt</td>
+            
+            <td class="">—</td>
+            
+            <td class="">—</td>
+            
+            <td class="">component_classifier-0.1.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+        </tbody>
+      </table>
+      
+
+      <!-- Detection card grid -->
+      
+      <div class="card-grid">
+        
+        <div class="det-card">
+          <div class="card-id">4fdf842b
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">bushing</div>
+          <div class="card-metric">ΔT phase (°C): 45.20</div>
+          <div class="card-metric">Confidence: 0.93</div>
+          <div class="card-geo">32.00000, -102.10000</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">08c1ecab
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">transformer_radiator</div>
+          <div class="card-metric">ΔT phase (°C): 22.80</div>
+          <div class="card-metric">Confidence: 0.81</div>
+          <div class="card-geo">32.00000, -102.09940</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">fd9477d8
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">insulator</div>
+          <div class="card-metric">ΔT phase (°C): —</div>
+          <div class="card-metric">Confidence: 0.74</div>
+          <div class="card-geo">32.00000, -102.09820</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">2472d9c0
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">conductor</div>
+          <div class="card-metric">ΔT phase (°C): 3.10</div>
+          <div class="card-metric">Confidence: 0.52</div>
+          <div class="card-geo">32.00060, -102.10000</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">3a5fdb4b
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">ct_pt</div>
+          <div class="card-metric">ΔT phase (°C): —</div>
+          <div class="card-metric">Confidence: 0.61</div>
+          <div class="card-geo">32.00060, -102.09940</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+      </div>
+      
+      
+
+    </div>
+  </section>
+  
+  <section class="domain-section">
+    <div class="section-header">
+      <span class="domain-badge" style="background:#27ae60;">Agriculture</span>
+      <h2>Agriculture — 4 detections</h2>
+    </div>
+    <div class="section-body">
+
+      <!-- Domain stats pills -->
+      
+      <div class="domain-stats">
+        
+        <span class="stat-pill"><strong>Vigor Low:</strong> 2</span>
+        
+        <span class="stat-pill"><strong>Vigor Medium:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Vigor High:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Vigor None:</strong> 1</span>
+        
+        <span class="stat-pill"><strong>Area scanned:</strong> 15.5 ac</span>
+        
+        <span class="stat-pill"><strong>Crop:</strong> corn</span>
+        
+      </div>
+      
+
+      <!-- Map or note -->
+      
+      <p class="map-note">Interactive map — OSM tiles load at view time. Zoom and click markers for details.</p>
+      <div class="map-wrapper">&lt;iframe srcdoc=&#34;&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+    
+    &lt;meta http-equiv=&amp;quot;content-type&amp;quot; content=&amp;quot;text/html; charset=UTF-8&amp;quot; /&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://code.jquery.com/jquery-3.7.1.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;script src=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js&amp;quot;&gt;&lt;/script&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css&amp;quot;/&gt;
+    &lt;link rel=&amp;quot;stylesheet&amp;quot; href=&amp;quot;https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css&amp;quot;/&gt;
+    
+            &lt;meta name=&amp;quot;viewport&amp;quot; content=&amp;quot;width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no&amp;quot; /&gt;
+            &lt;style&gt;
+                #map_a31b0bcabf80e7b1dc6d31239a7d713d {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            &lt;/style&gt;
+
+            &lt;style&gt;html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            &lt;/style&gt;
+
+            &lt;style&gt;#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            &lt;/style&gt;
+
+            &lt;script&gt;
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            &lt;/script&gt;
+
+        
+&lt;/head&gt;
+&lt;body&gt;
+    
+    
+            &lt;div class=&amp;quot;folium-map&amp;quot; id=&amp;quot;map_a31b0bcabf80e7b1dc6d31239a7d713d&amp;quot; &gt;&lt;/div&gt;
+        
+&lt;/body&gt;
+&lt;script&gt;
+    
+    
+            var map_a31b0bcabf80e7b1dc6d31239a7d713d = L.map(
+                &amp;quot;map_a31b0bcabf80e7b1dc6d31239a7d713d&amp;quot;,
+                {
+                    center: [32.0006, -102.09819999999998],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  &amp;quot;zoom&amp;quot;: 15,
+  &amp;quot;zoomControl&amp;quot;: true,
+  &amp;quot;preferCanvas&amp;quot;: false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_aaddf9b2a8f73693c4d31ed976a09f55 = L.tileLayer(
+                &amp;quot;https://tile.openstreetmap.org/{z}/{x}/{y}.png&amp;quot;,
+                {
+  &amp;quot;minZoom&amp;quot;: 0,
+  &amp;quot;maxZoom&amp;quot;: 19,
+  &amp;quot;maxNativeZoom&amp;quot;: 19,
+  &amp;quot;noWrap&amp;quot;: false,
+  &amp;quot;attribution&amp;quot;: &amp;quot;\u0026copy; \u003ca href=\&amp;quot;https://www.openstreetmap.org/copyright\&amp;quot;\u003eOpenStreetMap\u003c/a\u003e contributors&amp;quot;,
+  &amp;quot;subdomains&amp;quot;: &amp;quot;abc&amp;quot;,
+  &amp;quot;detectRetina&amp;quot;: false,
+  &amp;quot;tms&amp;quot;: false,
+  &amp;quot;opacity&amp;quot;: 1,
+}
+
+            );
+        
+    
+            tile_layer_aaddf9b2a8f73693c4d31ed976a09f55.addTo(map_a31b0bcabf80e7b1dc6d31239a7d713d);
+        
+    
+            var circle_marker_a84ef7e585b52ca9db6b4b03dc796edb = L.circleMarker(
+                [32.0, -102.09999999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_a31b0bcabf80e7b1dc6d31239a7d713d);
+        
+    
+        var popup_dfd0d2c52b794359838a324db46aeb90 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_71788fc256a1ba82f2f98b1cb9d13f52 = $(`&lt;div id=&amp;quot;html_71788fc256a1ba82f2f98b1cb9d13f52&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;476a2eab&lt;/b&gt;&lt;br&gt;Domain: agriculture&lt;br&gt;Vigor: low&lt;br&gt;NDVI: 0.280&lt;br&gt;Confidence: 0.87&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_dfd0d2c52b794359838a324db46aeb90.setContent(html_71788fc256a1ba82f2f98b1cb9d13f52);
+            
+        
+
+        circle_marker_a84ef7e585b52ca9db6b4b03dc796edb.bindPopup(popup_dfd0d2c52b794359838a324db46aeb90)
+        ;
+
+        
+    
+    
+            circle_marker_a84ef7e585b52ca9db6b4b03dc796edb.bindTooltip(
+                `&lt;div&gt;
+                     476a2eab
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_8db75a45fc31176c8d5e491d7a233a3f = L.circleMarker(
+                [32.0, -102.0988],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_a31b0bcabf80e7b1dc6d31239a7d713d);
+        
+    
+        var popup_4fbcc55952b939622261faa0d84bdfb8 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_762e5fa7280b7588b2d334f04c6dbde0 = $(`&lt;div id=&amp;quot;html_762e5fa7280b7588b2d334f04c6dbde0&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;444ede15&lt;/b&gt;&lt;br&gt;Domain: agriculture&lt;br&gt;Vigor: low&lt;br&gt;NDVI: 0.310&lt;br&gt;Confidence: 0.75&lt;br&gt;Status: approved&lt;/div&gt;`)[0];
+                popup_4fbcc55952b939622261faa0d84bdfb8.setContent(html_762e5fa7280b7588b2d334f04c6dbde0);
+            
+        
+
+        circle_marker_8db75a45fc31176c8d5e491d7a233a3f.bindPopup(popup_4fbcc55952b939622261faa0d84bdfb8)
+        ;
+
+        
+    
+    
+            circle_marker_8db75a45fc31176c8d5e491d7a233a3f.bindTooltip(
+                `&lt;div&gt;
+                     444ede15
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_292445da85d2576b3abb7c1df835326f = L.circleMarker(
+                [32.0, -102.09639999999999],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_a31b0bcabf80e7b1dc6d31239a7d713d);
+        
+    
+        var popup_c6376ffad1b1c2b2864d8ec4dafe1040 = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_ea88674202c2078f5fb839852a4a21e9 = $(`&lt;div id=&amp;quot;html_ea88674202c2078f5fb839852a4a21e9&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;9df4d2de&lt;/b&gt;&lt;br&gt;Domain: agriculture&lt;br&gt;Vigor: high&lt;br&gt;NDVI: 0.710&lt;br&gt;Confidence: 0.81&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_c6376ffad1b1c2b2864d8ec4dafe1040.setContent(html_ea88674202c2078f5fb839852a4a21e9);
+            
+        
+
+        circle_marker_292445da85d2576b3abb7c1df835326f.bindPopup(popup_c6376ffad1b1c2b2864d8ec4dafe1040)
+        ;
+
+        
+    
+    
+            circle_marker_292445da85d2576b3abb7c1df835326f.bindTooltip(
+                `&lt;div&gt;
+                     9df4d2de
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+    
+            var circle_marker_2e7b35357b2134579667415b58edf958 = L.circleMarker(
+                [32.0012, -102.09999999999997],
+                {&amp;quot;bubblingMouseEvents&amp;quot;: true, &amp;quot;color&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;dashArray&amp;quot;: null, &amp;quot;dashOffset&amp;quot;: null, &amp;quot;fill&amp;quot;: true, &amp;quot;fillColor&amp;quot;: &amp;quot;#27ae60&amp;quot;, &amp;quot;fillOpacity&amp;quot;: 0.75, &amp;quot;fillRule&amp;quot;: &amp;quot;evenodd&amp;quot;, &amp;quot;lineCap&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;lineJoin&amp;quot;: &amp;quot;round&amp;quot;, &amp;quot;opacity&amp;quot;: 1.0, &amp;quot;radius&amp;quot;: 9, &amp;quot;stroke&amp;quot;: true, &amp;quot;weight&amp;quot;: 3}
+            ).addTo(map_a31b0bcabf80e7b1dc6d31239a7d713d);
+        
+    
+        var popup_f86a1aab6fb9fd52ce6bcdacb29733eb = L.popup({
+  &amp;quot;maxWidth&amp;quot;: 240,
+});
+
+        
+            
+                var html_7edc5ec69cee86f2b7eb07d27b29df06 = $(`&lt;div id=&amp;quot;html_7edc5ec69cee86f2b7eb07d27b29df06&amp;quot; style=&amp;quot;width: 100.0%; height: 100.0%;&amp;quot;&gt;&lt;b&gt;4f5d1d6a&lt;/b&gt;&lt;br&gt;Domain: agriculture&lt;br&gt;Vigor: none&lt;br&gt;NDVI: 0.190&lt;br&gt;Confidence: 0.59&lt;br&gt;Status: pending&lt;/div&gt;`)[0];
+                popup_f86a1aab6fb9fd52ce6bcdacb29733eb.setContent(html_7edc5ec69cee86f2b7eb07d27b29df06);
+            
+        
+
+        circle_marker_2e7b35357b2134579667415b58edf958.bindPopup(popup_f86a1aab6fb9fd52ce6bcdacb29733eb)
+        ;
+
+        
+    
+    
+            circle_marker_2e7b35357b2134579667415b58edf958.bindTooltip(
+                `&lt;div&gt;
+                     4f5d1d6a
+                 &lt;/div&gt;`,
+                {
+  &amp;quot;sticky&amp;quot;: true,
+}
+            );
+        
+&lt;/script&gt;
+&lt;/html&gt;&#34; style=&#34;width:100%;height:340px;border:none;&#34;&gt;&lt;/iframe&gt;</div>
+      
+
+      <!-- Detection table -->
+      
+      <table class="detection-table">
+        <thead>
+          <tr>
+            
+            <th>ID</th>
+            
+            <th>Confidence</th>
+            
+            <th>Vigor class</th>
+            
+            <th>Mean NDVI</th>
+            
+            <th>Weed class</th>
+            
+            <th>Model version</th>
+            
+            <th>Review status</th>
+            
+          </tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">476a2eab</span></td>
+            
+            <td class="">0.87</td>
+            
+            <td class="">low</td>
+            
+            <td class="">0.280</td>
+            
+            <td class="">—</td>
+            
+            <td class="">crop_stress_segmenter-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">444ede15</span></td>
+            
+            <td class="">0.75</td>
+            
+            <td class="">low</td>
+            
+            <td class="">0.310</td>
+            
+            <td class="">—</td>
+            
+            <td class="">crop_stress_segmenter-0.1.0-candidate</td>
+            
+            <td class="status-cell-approved">approved</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">9df4d2de</span></td>
+            
+            <td class="">0.81</td>
+            
+            <td class="">high</td>
+            
+            <td class="">0.710</td>
+            
+            <td class="">—</td>
+            
+            <td class="">crop_stress_segmenter-0.1.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+          <tr>
+            
+            <td class=""><span class="id-mono">4f5d1d6a</span></td>
+            
+            <td class="">0.59</td>
+            
+            <td class="">none</td>
+            
+            <td class="">0.190</td>
+            
+            <td class="">—</td>
+            
+            <td class="">crop_stress_segmenter-0.1.0-candidate</td>
+            
+            <td class="status-cell-pending">pending</td>
+            
+          </tr>
+          
+        </tbody>
+      </table>
+      
+
+      <!-- Detection card grid -->
+      
+      <div class="card-grid">
+        
+        <div class="det-card">
+          <div class="card-id">476a2eab
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">low</div>
+          <div class="card-metric">Mean NDVI: 0.280</div>
+          <div class="card-metric">Confidence: 0.87</div>
+          <div class="card-geo">32.00000, -102.10000</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">444ede15
+            <span class="review-badge review-approved">approved</span>
+          </div>
+          <div class="card-class">low</div>
+          <div class="card-metric">Mean NDVI: 0.310</div>
+          <div class="card-metric">Confidence: 0.75</div>
+          <div class="card-geo">32.00000, -102.09880</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">9df4d2de
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">high</div>
+          <div class="card-metric">Mean NDVI: 0.710</div>
+          <div class="card-metric">Confidence: 0.81</div>
+          <div class="card-geo">32.00000, -102.09640</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+        <div class="det-card">
+          <div class="card-id">4f5d1d6a
+            <span class="review-badge review-pending">pending</span>
+          </div>
+          <div class="card-class">none</div>
+          <div class="card-metric">Mean NDVI: 0.190</div>
+          <div class="card-metric">Confidence: 0.59</div>
+          <div class="card-geo">32.00120, -102.10000</div>
+          <div class="card-geo">2026-05-22</div>
+        </div>
+        
+      </div>
+      
+      
+
+    </div>
+  </section>
+  
+
+  
+
+  <!-- Model version provenance -->
+  <section class="domain-section" style="margin-top:28px;">
+    <div class="section-header">
+      <h2>Model version provenance</h2>
+    </div>
+    <div class="section-body">
+      
+      <table class="provenance-table">
+        <thead>
+          <tr><th>Model version</th><th>Domain(s)</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr><td>component_classifier-0.1.0-candidate</td><td>Substation</td></tr>
+          
+          <tr><td>crop_stress_segmenter-0.1.0-candidate</td><td>Agriculture</td></tr>
+          
+          <tr><td>hotspot_unet-0.2.0-candidate</td><td>Solar PV — Thermal</td></tr>
+          
+          <tr><td>ogi_plume_unet-0.1.0-candidate</td><td>Oil &amp; Gas — Methane</td></tr>
+          
+        </tbody>
+      </table>
+      
+    </div>
+  </section>
+
+  <footer class="report-footer">
+    <div>Report generated at 2026-05-23 00:28:49 UTC</div>
+    
+    <div>4 detections suppressed during operator review (rejected). See <code>&lt;domain&gt;_review.json</code> for the audit trail.</div>
+    
+    <div>TerranovaDrones Inspection Platform v0.1.0</div>
+  </footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,284 @@
+"""
+Quality-flag detection for solar PV thermal extractions.
+
+Two scopes:
+  1. Environment-level — applied to the whole extraction from the ambient +
+     calibration record. The IEC validity gates (irradiance, wind, GSD,
+     emissivity) live here. ``collect_environment_flags`` is the entrypoint.
+  2. Frame-level — for the per-frame R-JPEG path: motion blur, saturation,
+     partial-module-in-frame, NUC age. These are stubbed for the methane-style
+     opencv-based checks; the SHAPE is set but the bodies remain TODO.
+
+cv-ml should treat any extraction with ``has_blocking_quality_issue() ==
+True`` as not-for-detection. It may still be displayed in the review UI so
+the operator can see why a frame / tile was excluded.
+
+Standards basis
+---------------
+- IEC 62446-1 §10.2 — irradiance >= 600 W/m^2, wind <= 4 m/s, no recent
+  weather transitions during inspection.
+- IEC TS 62446-3 §6.4 — GSD <= 5 cm/px for cell-level work.
+- IEC TS 62446-3 Annex A — emissivity 0.85 default for AR-coated PV glass.
+- IEA PVPS T13-10 §4.3 — emissivity guidance, NUC handling.
+
+Flag-set design note
+--------------------
+False positives at this gate are cheap (operator re-flies a leg, or excludes
+a known-uniform sub-area from quantitative scoring). A missed bad-data
+detection that propagates downstream is expensive — it shows up in a
+utility-engineer review as a hotspot called on data that does not support
+the call. The flag set is therefore deliberately conservative.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any, Optional, TYPE_CHECKING
+
+from .contract import (
+    IEC_MAX_WIND_M_S,
+    IEC_MIN_IRRADIANCE_W_PER_M2,
+    IEC_TS_62446_3_MAX_GSD_M_PER_PX,
+)
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .contract import SolarAmbient, SolarCalibration
+
+
+# ---------------------------------------------------------------------------
+# Possible quality flags
+# ---------------------------------------------------------------------------
+# Keep this set ASCII-sortable for log greppability and stable between
+# revisions; adding a flag here is a non-breaking change but renaming or
+# removing one breaks the review UI badges and the audit log queries.
+
+QUALITY_FLAGS: frozenset[str] = frozenset({
+    # --- Environmental / IEC validity gates ---------------------------------
+    "irradiance_too_low",          # IEC 62446-1: < 600 W/m^2
+    "irradiance_unknown",          # operator did not record irradiance
+    "wind_too_high",               # IEC 62446-1: > 4 m/s sustained
+    "ambient_too_cold",            # < 5 °C — measurement reliability drops
+    "ambient_too_hot",             # > 45 °C — string current at full, dynamic range tight
+    "cloud_shadow_transit",        # weather transition during inspection
+    # --- Geometric / acquisition ------------------------------------------
+    "gsd_too_coarse",              # IEC TS 62446-3: > 5 cm/px
+    "gsd_unknown",
+    "partial_module_in_frame",     # rjpeg only — module edge clipped
+    "panel_grid_unresolved",       # reserved for cv-ml feedback; not raised by extractor
+    # --- Calibration ------------------------------------------------------
+    "emissivity_out_of_range",     # < 0.80 or > 0.95
+    "reflected_temp_missing",      # Trefl absent or factory-default 25 °C
+    "nuc_stale",                   # microbolometer NUC > 5 min ago
+    "camera_model_mismatch",       # EXIF camera != mission calibration.camera_model
+                                   # (soft flag — cv-ml may still process; audit only)
+    # --- Sensor health / image domain --------------------------------------
+    "motion_blur",
+    "saturated",
+    # --- Pose / nav -------------------------------------------------------
+    "rtk_lost",
+    "gps_dropout",
+    "imu_glitch",
+    # --- Ortho path-specific ----------------------------------------------
+    "radiometric_validation_failed",  # mirrors tnv.validate ValidationResult.passed=False
+})
+
+
+# Flags that hard-block the extraction from being fed to cv-ml.
+# Soft flags (e.g., partial_module_in_frame) propagate as metadata but do not
+# stop detection — the operator may still want to see the detector output for
+# context, even if it cannot be billed against the IEC report.
+BLOCKING_FLAGS: frozenset[str] = frozenset({
+    "irradiance_too_low",
+    "wind_too_high",
+    "gsd_too_coarse",
+    "radiometric_validation_failed",
+    "saturated",
+    "nuc_stale",
+    "rtk_lost",
+})
+
+
+# ---------------------------------------------------------------------------
+# Thresholds (re-exported from contract for convenience)
+# ---------------------------------------------------------------------------
+# These mirror the canonical constants in contract.py. The duplication is
+# intentional — quality.py is the one module the review UI and audit logger
+# pull from for "why was this flagged", and having the threshold next to the
+# flag definition is what an auditor expects to see when they grep.
+
+AMBIENT_T_MIN_C: float = 5.0
+AMBIENT_T_MAX_C: float = 45.0
+
+EMISSIVITY_MIN: float = 0.80
+EMISSIVITY_MAX: float = 0.95
+
+NUC_STALE_SECONDS: float = 300.0  # 5 minutes — DJI uncooled microbolometer
+
+# IEC default Trefl ("operator forgot to set it") sentinel.
+REFLECTED_TEMP_FACTORY_DEFAULT_C: float = 25.0
+REFLECTED_TEMP_DEFAULT_TOLERANCE_C: float = 0.5
+
+
+# ---------------------------------------------------------------------------
+# Environment-level checks
+# ---------------------------------------------------------------------------
+
+
+def collect_environment_flags(
+    ambient: "SolarAmbient",
+    calibration: "SolarCalibration",
+    gsd_m_per_px: Optional[float],
+) -> list[str]:
+    """
+    Apply every IEC environment-level check and return the matching flag
+    strings, deduplicated and sorted.
+
+    Parameters
+    ----------
+    ambient : SolarAmbient
+        Environmental record at capture time. ``None`` for a sub-field
+        (e.g. ``irradiance_w_per_m2 is None``) is the trigger for the
+        corresponding ``*_unknown`` flag.
+    calibration : SolarCalibration
+        Camera + radiometric calibration record at capture time. Used for
+        emissivity range, Trefl sentinel-default detection, and NUC age.
+    gsd_m_per_px : float | None
+        Ground sample distance at capture. ``None`` -> ``gsd_unknown``.
+        Greater than ``IEC_TS_62446_3_MAX_GSD_M_PER_PX`` -> ``gsd_too_coarse``.
+
+    Returns
+    -------
+    list[str]
+        Subset of ``QUALITY_FLAGS``. Sorted for log stability.
+    """
+    flags: list[str] = []
+
+    # --- Irradiance (IEC 62446-1 §10.2)
+    if ambient.irradiance_w_per_m2 is None:
+        flags.append("irradiance_unknown")
+    elif ambient.irradiance_w_per_m2 < IEC_MIN_IRRADIANCE_W_PER_M2:
+        flags.append("irradiance_too_low")
+
+    # --- Wind (IEC 62446-1 §10.2). Sustained mean is the gate; gusts are
+    # advisory but not blocking on their own.
+    if (
+        ambient.wind_avg_m_per_s is not None
+        and ambient.wind_avg_m_per_s > IEC_MAX_WIND_M_S
+    ):
+        flags.append("wind_too_high")
+
+    # --- Ambient temperature reliability band
+    if ambient.air_temp_c < AMBIENT_T_MIN_C:
+        flags.append("ambient_too_cold")
+    elif ambient.air_temp_c > AMBIENT_T_MAX_C:
+        flags.append("ambient_too_hot")
+
+    # --- GSD (IEC TS 62446-3 §6.4)
+    if gsd_m_per_px is None:
+        flags.append("gsd_unknown")
+    elif gsd_m_per_px > IEC_TS_62446_3_MAX_GSD_M_PER_PX:
+        flags.append("gsd_too_coarse")
+
+    # --- Emissivity range
+    if (
+        calibration.emissivity < EMISSIVITY_MIN
+        or calibration.emissivity > EMISSIVITY_MAX
+    ):
+        flags.append("emissivity_out_of_range")
+
+    # --- Reflected apparent temperature: factory default sentinel
+    if abs(
+        calibration.reflected_apparent_temp_c
+        - REFLECTED_TEMP_FACTORY_DEFAULT_C
+    ) < REFLECTED_TEMP_DEFAULT_TOLERANCE_C:
+        # 25.0 °C exactly is almost certainly the operator forgetting to
+        # change the factory default — see tnv.ingest audit messaging.
+        flags.append("reflected_temp_missing")
+
+    return sorted(set(flags))
+
+
+# ---------------------------------------------------------------------------
+# Frame-level checks (R-JPEG path)
+# ---------------------------------------------------------------------------
+
+
+def check_nuc_age(
+    nuc_last_done_utc: Optional[datetime],
+    capture_utc: datetime,
+) -> Optional[str]:
+    """Return ``'nuc_stale'`` if NUC older than ``NUC_STALE_SECONDS``.
+
+    ``None`` ``nuc_last_done_utc`` returns None — absence of NUC log is not
+    the same as a stale NUC, and the operator may legitimately have NUC
+    information only at the mission level rather than per-frame.
+    """
+    if nuc_last_done_utc is None:
+        return None
+    age = (capture_utc - nuc_last_done_utc).total_seconds()
+    if age > NUC_STALE_SECONDS:
+        return "nuc_stale"
+    return None
+
+
+def check_rtk(pose: Any) -> Optional[str]:
+    """Return ``'rtk_lost'`` if ``pose.rtk_fix`` is False."""
+    return None if getattr(pose, "rtk_fix", False) else "rtk_lost"
+
+
+def check_saturation(frame: Any) -> Optional[str]:
+    """
+    Flag a thermal frame as saturated if a meaningful fraction of pixels sits
+    at the sensor's upper temperature ceiling. For DJI microbolometers in
+    "high gain" mode the ceiling is ~150 °C; pixels at the ceiling indicate
+    the gain mode is wrong (operator should switch to "low gain"
+    /150-550 °C range) and the array values are clipped.
+    """
+    # TODO: implement
+    #   import numpy as np
+    #   sat = float((frame >= SATURATION_C).mean())
+    #   if sat > SATURATION_FRAC_THRESHOLD: return "saturated"
+    raise NotImplementedError
+
+
+def check_motion_blur(frame: Any) -> Optional[str]:
+    """
+    Variance-of-Laplacian motion-blur estimator on the normalised thermal
+    frame. Below the threshold, flag as ``'motion_blur'``. Note: the
+    thresholds calibrated for the OGI path do not transfer — PV thermal
+    scenes have lower spatial-frequency content than oil-pad scenes.
+    """
+    # TODO: implement using cv2.Laplacian on a min-max normalised view.
+    raise NotImplementedError
+
+
+def check_partial_module(frame: Any, panel_mask: Any) -> Optional[str]:
+    """
+    Flag ``'partial_module_in_frame'`` when a module touches the frame edge.
+
+    Per-frame anomaly localisation on a module that is clipped by the image
+    border tends to alias the edge as a hotspot. The downstream ortho path
+    does not have this problem (modules are stitched across frames), so this
+    check is R-JPEG-only.
+    """
+    # TODO: implement once cv-ml ships the panel-mask generator. Until then
+    # this remains a reserved flag, raised by cv-ml feedback if needed.
+    raise NotImplementedError
+
+
+__all__ = [
+    "QUALITY_FLAGS",
+    "BLOCKING_FLAGS",
+    "AMBIENT_T_MIN_C",
+    "AMBIENT_T_MAX_C",
+    "EMISSIVITY_MIN",
+    "EMISSIVITY_MAX",
+    "NUC_STALE_SECONDS",
+    "REFLECTED_TEMP_FACTORY_DEFAULT_C",
+    "REFLECTED_TEMP_DEFAULT_TOLERANCE_C",
+    "collect_environment_flags",
+    "check_nuc_age",
+    "check_rtk",
+    "check_saturation",
+    "check_motion_blur",
+    "check_partial_module",
+]

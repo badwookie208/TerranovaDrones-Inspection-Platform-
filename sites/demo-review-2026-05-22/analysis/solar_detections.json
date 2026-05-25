@@ -1,0 +1,466 @@
+[
+  {
+    "detection_id": "69dad203-7219-4625-a89f-a011e65f0b91",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.10027,
+            31.999775
+          ],
+          [
+            -102.09973,
+            31.999775
+          ],
+          [
+            -102.09973,
+            32.000225
+          ],
+          [
+            -102.10027,
+            32.000225
+          ],
+          [
+            -102.10027,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0,
+    "centroid_lon": -102.09999999999997,
+    "delta_t_c": 18.5,
+    "peak_temp_c": 50.5,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.88,
+    "pattern_hint": "single_cell",
+    "module_id": "M-0001",
+    "inverter_id": "INV-1",
+    "string_id": "STR-1",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "hotspot",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T10:00:00+00:00"
+  },
+  {
+    "detection_id": "143dbc5d-1e01-4853-9bb5-02d0980ab51d",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09947,
+            31.999775
+          ],
+          [
+            -102.09893,
+            31.999775
+          ],
+          [
+            -102.09893,
+            32.000225
+          ],
+          [
+            -102.09947,
+            32.000225
+          ],
+          [
+            -102.09947,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0,
+    "centroid_lon": -102.0992,
+    "delta_t_c": 22.3,
+    "peak_temp_c": 54.3,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.79,
+    "pattern_hint": "hotspot_cluster",
+    "module_id": "M-0002",
+    "inverter_id": "INV-1",
+    "string_id": "STR-1",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "hotspot",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T11:00:00+00:00"
+  },
+  {
+    "detection_id": "83a1b766-7768-4f82-b801-1affdbbeae24",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09867,
+            31.999775
+          ],
+          [
+            -102.09813,
+            31.999775
+          ],
+          [
+            -102.09813,
+            32.000225
+          ],
+          [
+            -102.09867,
+            32.000225
+          ],
+          [
+            -102.09867,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0,
+    "centroid_lon": -102.09840000000001,
+    "delta_t_c": 14.1,
+    "peak_temp_c": 46.1,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.65,
+    "pattern_hint": "full_module",
+    "module_id": "M-0003",
+    "inverter_id": "INV-1",
+    "string_id": "STR-2",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "hotspot",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T12:00:00+00:00"
+  },
+  {
+    "detection_id": "d9ba786d-9445-42aa-ba1f-5fd6e842df60",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09787,
+            31.999775
+          ],
+          [
+            -102.09733,
+            31.999775
+          ],
+          [
+            -102.09733,
+            32.000225
+          ],
+          [
+            -102.09787,
+            32.000225
+          ],
+          [
+            -102.09787,
+            31.999775
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0,
+    "centroid_lon": -102.0976,
+    "delta_t_c": 11.9,
+    "peak_temp_c": 43.9,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.72,
+    "pattern_hint": "full_string",
+    "module_id": "M-0004",
+    "inverter_id": "INV-1",
+    "string_id": "STR-2",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "pattern",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T13:00:00+00:00"
+  },
+  {
+    "detection_id": "ce4af01e-1ada-4476-9ecc-d1ce40df5403",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.10027,
+            32.000575
+          ],
+          [
+            -102.09973,
+            32.000575
+          ],
+          [
+            -102.09973,
+            32.001025
+          ],
+          [
+            -102.10027,
+            32.001025
+          ],
+          [
+            -102.10027,
+            32.000575
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0008,
+    "centroid_lon": -102.09999999999997,
+    "delta_t_c": 8.4,
+    "peak_temp_c": 40.4,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.61,
+    "pattern_hint": "sub_string",
+    "module_id": "M-0005",
+    "inverter_id": "INV-2",
+    "string_id": "STR-3",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "pattern",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T14:00:00+00:00"
+  },
+  {
+    "detection_id": "88deb415-c767-4c18-8683-9e8bd376f69c",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09947,
+            32.000575
+          ],
+          [
+            -102.09893,
+            32.000575
+          ],
+          [
+            -102.09893,
+            32.001025
+          ],
+          [
+            -102.09947,
+            32.001025
+          ],
+          [
+            -102.09947,
+            32.000575
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0008,
+    "centroid_lon": -102.0992,
+    "delta_t_c": 6.2,
+    "peak_temp_c": 38.2,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.55,
+    "pattern_hint": "linear",
+    "module_id": "M-0006",
+    "inverter_id": "INV-2",
+    "string_id": "STR-3",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "pattern",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T15:00:00+00:00"
+  },
+  {
+    "detection_id": "eb7f663d-4d43-4c01-bb4f-a892dfc5ae3a",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09867,
+            32.000575
+          ],
+          [
+            -102.09813,
+            32.000575
+          ],
+          [
+            -102.09813,
+            32.001025
+          ],
+          [
+            -102.09867,
+            32.001025
+          ],
+          [
+            -102.09867,
+            32.000575
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0008,
+    "centroid_lon": -102.09840000000001,
+    "delta_t_c": -1.8,
+    "peak_temp_c": 30.2,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.47,
+    "pattern_hint": "random",
+    "module_id": "M-0007",
+    "inverter_id": "INV-2",
+    "string_id": "STR-4",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "soiling",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T16:00:00+00:00"
+  },
+  {
+    "detection_id": "c6e59653-cd29-4f4e-bb93-1023fbbb0cca",
+    "tenant_id": "terranova-demo",
+    "mission_id": "mission-demo-001",
+    "site_id": "demo-review-2026-05-22",
+    "source_type": "rjpeg_frame",
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -102.09787,
+            32.000575
+          ],
+          [
+            -102.09733,
+            32.000575
+          ],
+          [
+            -102.09733,
+            32.001025
+          ],
+          [
+            -102.09787,
+            32.001025
+          ],
+          [
+            -102.09787,
+            32.000575
+          ]
+        ]
+      ]
+    },
+    "crs": "EPSG:4326",
+    "centroid_lat": 32.0008,
+    "centroid_lon": -102.0976,
+    "delta_t_c": -0.9,
+    "peak_temp_c": 31.1,
+    "baseline_temp_c": 32.0,
+    "confidence": 0.33,
+    "pattern_hint": "random",
+    "module_id": "M-0008",
+    "inverter_id": "INV-2",
+    "string_id": "STR-4",
+    "rgb_thumbnail": null,
+    "thermal_thumbnail": null,
+    "model_version": "hotspot_unet-0.2.0-candidate",
+    "head_key": "soiling",
+    "extraction_provenance": {
+      "tenant_id": "terranova-demo",
+      "site_id": "demo-review-2026-05-22",
+      "mission_id": "mission-demo-001",
+      "extractor_version": "solar_extractor-0.2.0-candidate",
+      "data_classification": "farmer_confidential",
+      "source_type": "rjpeg_frame"
+    },
+    "created_at_utc": "2026-05-22T17:00:00+00:00"
+  }
+]

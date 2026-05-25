@@ -1,0 +1,80 @@
+{
+  "adapter_version": "irsad_v1",
+  "seed": 42,
+  "tile_hw": [
+    256,
+    256
+  ],
+  "n_train": 4002,
+  "n_val": 999,
+  "positive_classes": [
+    "Cell",
+    "Cell-Multi",
+    "Cracking",
+    "Diode",
+    "Diode-Multi",
+    "Hot-Spot",
+    "Hot-Spot-Multi"
+  ],
+  "negative_classes": [
+    "No-Anomaly",
+    "Offline-Module",
+    "Shadowing",
+    "Soiling",
+    "Vegetation"
+  ],
+  "mask_synthesis": {
+    "method": "robust z-score threshold (median + 1.5*MAD) + 2x2 binary opening",
+    "fallback_for_flat_chips": "top-decile threshold",
+    "is_weak_label": true,
+    "note": "Per-pixel masks are weakly supervised \u2014 synthesised from the chip's own thermal intensity distribution, not hand-annotated. Model's fine-grained spatial accuracy is bounded by how well the threshold isolates the visible warm region."
+  },
+  "resize": {
+    "method": "PIL.Image.BILINEAR for image, NEAREST for mask",
+    "src_hw": [
+      40,
+      24
+    ],
+    "dst_hw": [
+      256,
+      256
+    ],
+    "aspect_distortion": "24:40 -> 256:256; ~1.067x horizontal stretch, accepted"
+  },
+  "intensity_remap": "uint8 [0,255] -> degC-like [10.0, 50.0]; non-radiometric (IRSAD chips are normalised intensity, not absolute temperature), but in-range for the model trained on synthetic_v1.",
+  "source": {
+    "name": "InfraRed Solar Module Anomaly Dataset (IRSAD)",
+    "repo": "https://github.com/RaptorMaps/InfraredSolarModules",
+    "license": "MIT",
+    "citation": "Bommert et al., ICLR 2020 AI for Earth Sciences workshop. DOI: https://ai4earthscience.github.io/iclr-2020-workshop/papers/ai4earth22.pdf",
+    "downloaded_zip_filename": "2020-02-14_InfraredSolarModules.zip"
+  },
+  "train_counts_per_class": {
+    "negative:No-Anomaly": 2000,
+    "positive:Diode": 300,
+    "negative:Offline-Module": 166,
+    "negative:Shadowing": 211,
+    "positive:Cell-Multi": 258,
+    "positive:Cell": 375,
+    "positive:Hot-Spot": 50,
+    "positive:Cracking": 188,
+    "positive:Hot-Spot-Multi": 50,
+    "negative:Soiling": 41,
+    "positive:Diode-Multi": 35,
+    "negative:Vegetation": 328
+  },
+  "val_counts_per_class": {
+    "negative:No-Anomaly": 500,
+    "positive:Diode": 75,
+    "negative:Offline-Module": 41,
+    "negative:Shadowing": 53,
+    "positive:Cell-Multi": 64,
+    "positive:Cell": 94,
+    "positive:Hot-Spot": 12,
+    "positive:Cracking": 47,
+    "positive:Hot-Spot-Multi": 12,
+    "negative:Soiling": 10,
+    "negative:Vegetation": 82,
+    "positive:Diode-Multi": 9
+  }
+}

@@ -1,0 +1,773 @@
+"""
+Pipeline driver: reads a site directory, runs thermography solar extraction ->
+ML solar inference, and writes:
+
+    analysis/raw_anomalies.json         - list of RawAnomaly dicts; read by
+                                          tnv.analyze._load_raw_anomalies()
+    analysis/solar_detections.json      - rich SolarDetection dicts (audit)
+    analysis/detect_summary.json        - run-level summary + publishability
+
+Run as module:
+    python -m tnv.detect <site_dir>
+
+Publishability vs methane
+-------------------------
+Unlike tnv/methane.py, when unpublishable=True we do NOT reroute
+raw_anomalies.json to a separate directory.  The reason is that
+raw_anomalies.json is an internal/diagnostic file that tnv/analyze.py reads
+unconditionally from analysis/.  Hiding it would break the existing pipeline.
+The publishability decision IS recorded (unpublishable=True) in
+detect_summary.json so that tnv/punchlist.py, which is responsible for
+customer deliverable gating, can refuse export at that layer.  This
+intentionally differs from methane's handling, where the deliverable exports
+are the "last mile" and can be safely rerouted to deliverable_unpublishable/.
+For solar, the IEC punchlist gate in tnv/punchlist.py is the customer-facing
+barrier — not the raw-anomaly file.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import tomllib
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from thermography.extract.solar import (
+    SolarAmbient,
+    SolarCalibration,
+    BLOCKING_FLAGS,
+    extract_ortho,
+    extract_rjpeg,
+)
+from ml.inference.solar.thermal import (
+    detect,
+    SolarDetection,
+    MODEL_VERSION_REGISTRY,
+)
+
+logger = logging.getLogger(__name__)
+
+from .audit_log import emit as _audit_emit  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Publishability allow-lists — deny by default; be explicit when promoting.
+# ---------------------------------------------------------------------------
+
+# Only model-version strings whose originating head stage ends in one of these
+# suffixes are considered production.  The combined "+refine:" form is handled
+# by _is_publishable_model_version below — split on "+" first, check [0].
+PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)
+
+# Only extractor versions ending in one of these suffixes are considered
+# production.
+PUBLISHABLE_EXTRACTOR_SUFFIXES = ("-prod",)
+
+
+# ---------------------------------------------------------------------------
+# Configuration loading and validation
+# ---------------------------------------------------------------------------
+
+
+def _load_site_cfg(site_dir: Path) -> dict:
+    with open(site_dir / "site.toml", "rb") as f:
+        return tomllib.load(f)
+
+
+def _require_detect_cfg(cfg: dict) -> dict:
+    """
+    Validate the [detect] block from site.toml.  Raises KeyError with a
+    descriptive path on any missing required key.  Returns the [detect]
+    sub-dict.
+    """
+    if "detect" not in cfg:
+        raise KeyError(
+            "[detect] section is missing from site.toml. "
+            "Required keys: source_type, tenant_id, site_id, mission_id. "
+            "Also required: [detect.validated_ortho] or [detect.rjpeg_frame] "
+            "sub-table matching source_type."
+        )
+
+    dcfg = cfg["detect"]
+
+    for key in ("source_type", "tenant_id", "site_id", "mission_id"):
+        if key not in dcfg:
+            raise KeyError(
+                f"[detect].{key} is missing from site.toml."
+            )
+
+    source_type = dcfg["source_type"]
+    _VALID_SOURCE_TYPES = ("validated_ortho", "rjpeg_frame")
+    if source_type not in _VALID_SOURCE_TYPES:
+        raise KeyError(
+            f"[detect].source_type={source_type!r} is not valid. "
+            f"Valid values: {list(_VALID_SOURCE_TYPES)}"
+        )
+
+    if source_type == "validated_ortho":
+        if "validated_ortho" not in dcfg:
+            raise KeyError(
+                "[detect.validated_ortho] table is missing from site.toml. "
+                "Required key: ortho_path"
+            )
+        if "ortho_path" not in dcfg["validated_ortho"]:
+            raise KeyError(
+                "[detect.validated_ortho].ortho_path is missing from site.toml."
+            )
+    elif source_type == "rjpeg_frame":
+        if "rjpeg_frame" not in dcfg:
+            raise KeyError(
+                "[detect.rjpeg_frame] table is missing from site.toml. "
+                "Required key: frames_dir"
+            )
+        if "frames_dir" not in dcfg["rjpeg_frame"]:
+            raise KeyError(
+                "[detect.rjpeg_frame].frames_dir is missing from site.toml."
+            )
+
+    return dcfg
+
+
+def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
+    """
+    Build a SolarAmbient from [acquisition] (or a manual override if
+    [detect].ambient_override = true, in which case the values must also
+    appear in [detect]).
+
+    Existing PV sites initialise [acquisition] values to 0.  We pass them
+    through as-is and let thermography's collect_environment_flags raise the
+    appropriate quality flags (irradiance_too_low, etc.).  That is the correct
+    IEC-gate behaviour.
+    """
+    ambient_override = dcfg.get("ambient_override", False)
+
+    if ambient_override:
+        # Operator has explicitly set ambient values in [detect].
+        air_temp_c = float(dcfg.get("air_temp_c", 0.0))
+        irradiance = dcfg.get("irradiance_w_per_m2")
+        wind_avg = dcfg.get("wind_avg_m_per_s")
+        wind_gust = dcfg.get("wind_gust_m_per_s")
+        rh = dcfg.get("rh_percent")
+        pressure = dcfg.get("pressure_hpa")
+    else:
+        acq = cfg.get("acquisition", {})
+        # air_temp_c: use ambient_c_takeoff from [acquisition].
+        air_temp_c = float(acq.get("ambient_c_takeoff", 0.0))
+        irradiance = acq.get("irradiance_w_per_m2")
+        if irradiance is not None:
+            irradiance = float(irradiance)
+        wind_avg = acq.get("wind_avg_m_per_s")
+        if wind_avg is not None:
+            wind_avg = float(wind_avg)
+        wind_gust = acq.get("wind_gust_m_per_s")
+        if wind_gust is not None:
+            wind_gust = float(wind_gust)
+        rh = acq.get("rh_percent")
+        pressure = acq.get("pressure_hpa")
+
+    return SolarAmbient(
+        air_temp_c=air_temp_c,
+        irradiance_w_per_m2=irradiance,
+        wind_avg_m_per_s=wind_avg,
+        wind_gust_m_per_s=wind_gust,
+        rh_percent=float(rh) if rh is not None else None,
+        pressure_hpa=float(pressure) if pressure is not None else None,
+    )
+
+
+def _build_calibration(cfg: dict, dcfg: dict, site_dir: Path) -> SolarCalibration:
+    """
+    Build a SolarCalibration from [detect] overrides and [acquisition] fallbacks.
+    """
+    # emissivity: [detect].emissivity > IEC default 0.85
+    emissivity = float(dcfg.get("emissivity", 0.85))
+
+    # reflected_apparent_temp_c: from [acquisition].reflected_temp_c
+    acq = cfg.get("acquisition", {})
+    reflected_apparent_temp_c = float(acq.get("reflected_temp_c", 0.0))
+
+    # sensor_calibration_id
+    sensor_calibration_id = dcfg.get("sensor_calibration_id", "unknown")
+
+    # calibration_date_utc: ISO string from [detect] or placeholder with warning
+    cal_date_raw = dcfg.get("calibration_date_utc")
+    if cal_date_raw is None:
+        logger.warning(
+            "[detect].calibration_date_utc is not set in site.toml; "
+            "using placeholder 2000-01-01T00:00:00+00:00. "
+            "Set this to the actual sensor calibration date for IEC traceability."
+        )
+        calibration_date_utc = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    else:
+        if isinstance(cal_date_raw, datetime):
+            calibration_date_utc = cal_date_raw
+            if calibration_date_utc.tzinfo is None:
+                calibration_date_utc = calibration_date_utc.replace(
+                    tzinfo=timezone.utc
+                )
+        else:
+            calibration_date_utc = datetime.fromisoformat(str(cal_date_raw))
+            if calibration_date_utc.tzinfo is None:
+                calibration_date_utc = calibration_date_utc.replace(
+                    tzinfo=timezone.utc
+                )
+
+    # camera_model: [detect].camera_model > [flight].aircraft > "unknown"
+    camera_model = dcfg.get("camera_model")
+    if not camera_model:
+        camera_model = cfg.get("flight", {}).get("aircraft", "unknown") or "unknown"
+
+    return SolarCalibration(
+        emissivity=emissivity,
+        reflected_apparent_temp_c=reflected_apparent_temp_c,
+        sensor_calibration_id=str(sensor_calibration_id),
+        calibration_date_utc=calibration_date_utc,
+        camera_model=str(camera_model),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Path resolution against site_dir
+# ---------------------------------------------------------------------------
+
+
+def _resolve_path(value: str | Path, site_dir: Path) -> Path:
+    """Resolve a site.toml path value against site_dir if it's not already absolute.
+
+    site.toml stores paths relative to the site directory; the extractors expect
+    absolute (or at least cwd-resolvable) paths. Matches the helper that lives
+    in tnv/methane.py, tnv/substation.py, tnv/agriculture.py — kept consistent
+    across the four domain orchestrators.
+    """
+    p = Path(value)
+    if not p.is_absolute():
+        p = site_dir / p
+    return p
+
+
+# ---------------------------------------------------------------------------
+# Tenant cross-check
+# ---------------------------------------------------------------------------
+
+
+def _cross_check(label: str, toml_val: str, provenance_val: str) -> None:
+    """Raise hard on any mismatch between site.toml [detect] and extraction
+    provenance.  This is a non-negotiable tenant-isolation guard."""
+    if str(toml_val) != str(provenance_val):
+        raise ValueError(
+            f"Tenant isolation violation: site.toml [detect].{label}={toml_val!r} "
+            f"does not match extraction.provenance['{label}']={provenance_val!r}. "
+            "Aborting — do not mix tenant/site/mission data."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Publishability
+# ---------------------------------------------------------------------------
+
+
+def _is_publishable_model_version(mv: str) -> bool:
+    """Return True iff every component of ``mv`` carries a publishable stage suffix.
+
+    The model_version string emitted by the solar orchestrator can be in two forms:
+
+    - Plain originating-head: ``"hotspot_unet-0.1.0-scaffold"``
+    - Refined: ``"hotspot_unet-0.1.0-scaffold+refine:pattern_classifier-0.1.0-scaffold"``
+
+    For a record to be publishable, BOTH the originating head AND any refiner
+    must end in a suffix from ``PUBLISHABLE_STAGE_SUFFIXES``. A prod-stage
+    head refined by a scaffold-stage classifier is NOT publishable.
+
+    Examples (with ``PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)``):
+        ``"hotspot_unet-0.1.0-prod"`` -> True
+        ``"hotspot_unet-0.1.0-scaffold"`` -> False
+        ``"hotspot_unet-0.1.0-prod+refine:pattern_classifier-0.1.0-prod"`` -> True
+        ``"hotspot_unet-0.1.0-prod+refine:pattern_classifier-0.1.0-scaffold"`` -> False
+        ``"hotspot_unet-0.1.0-scaffold+refine:pattern_classifier-0.1.0-prod"`` -> False
+    """
+    # Split on "+" — each component is "name-semver-stage" optionally prefixed by "refine:".
+    components = mv.split("+")
+    for component in components:
+        # Strip the "refine:" prefix if present (refiner components carry it).
+        stage_carrier = component[len("refine:"):] if component.startswith("refine:") else component
+        if not any(stage_carrier.endswith(s) for s in PUBLISHABLE_STAGE_SUFFIXES):
+            return False
+    return True
+
+
+def _is_publishable_extractor_version(ev: str) -> bool:
+    return any(ev.endswith(s) for s in PUBLISHABLE_EXTRACTOR_SUFFIXES)
+
+
+def _build_unpublishable_reasons(
+    rich_records: list[SolarDetection],
+    seen_extractor_versions: set[str],
+    union_quality_flags: set[str],
+    total_extractions: int,
+) -> list[str]:
+    reasons: list[str] = []
+
+    # Non-prod model versions in actual detections — check originating head
+    non_prod_model_versions = sorted(
+        {
+            d.model_version
+            for d in rich_records
+            if not _is_publishable_model_version(d.model_version)
+        }
+    )
+    if non_prod_model_versions:
+        reasons.append(
+            f"Non-production model version(s) in detections: "
+            f"{non_prod_model_versions}. "
+            "Only -prod model versions may be delivered to customers."
+        )
+
+    # Non-prod extractor versions seen across all yields
+    non_prod_extractor_versions = sorted(
+        {
+            ev
+            for ev in seen_extractor_versions
+            if not _is_publishable_extractor_version(ev)
+        }
+    )
+    if non_prod_extractor_versions:
+        reasons.append(
+            f"Non-production extractor version(s): {non_prod_extractor_versions}. "
+            "Upgrade to a production extractor before delivering results."
+        )
+
+    # Blocking quality flags — fires regardless of detection count
+    blocking_present = any(f in BLOCKING_FLAGS for f in union_quality_flags)
+    if blocking_present:
+        blocking_fired = sorted(f for f in union_quality_flags if f in BLOCKING_FLAGS)
+        reasons.append(
+            "Blocking quality flag(s) present in extraction: "
+            + ", ".join(blocking_fired)
+        )
+
+    # Zero extractions is itself a taint signal
+    if total_extractions == 0:
+        reasons.append(
+            "Extractor yielded zero extractions — no data to publish."
+        )
+
+    return reasons
+
+
+# ---------------------------------------------------------------------------
+# Main pipeline
+# ---------------------------------------------------------------------------
+
+
+def run(site_dir: Path, *, force: bool = False) -> dict:
+    """
+    Orchestrate thermography solar extraction -> ML solar inference.
+
+    1. Load and validate site.toml [detect] block.
+    2. Build SolarAmbient and SolarCalibration from config.
+    3. Dispatch to extract_ortho or extract_rjpeg based on source_type.
+    4. Iterate the generator; cross-check provenance per yield; run detect().
+    5. Determine publishability.
+    6. Write analysis/raw_anomalies.json, solar_detections.json,
+       detect_summary.json.
+    7. Return result dict.
+
+    Parameters
+    ----------
+    site_dir
+        Site directory containing ``site.toml``.
+    force
+        If True, overwrite a prior run's ``analysis/detect_summary.json``.
+        Default False (refuses to overwrite — working agreement #6).
+
+    Returns
+    -------
+    dict with keys:
+        raw_anomalies_json, solar_detections_json, summary_json,
+        detection_count, raw_anomaly_count, unpublishable
+    """
+    site_dir = site_dir.resolve()
+    # Idempotency guard (working agreement #6 — audit log everything): refuse
+    # to overwrite a prior run's summary unless force=True. The summary file
+    # is the committed-run sentinel. NOTE: raw_anomalies.json is also
+    # overwritten by run() and is downstream of tnv.analyze; the gate here is
+    # the summary, which is the canonical audit anchor.
+    _summary_idempotency_path = site_dir / "analysis" / "detect_summary.json"
+    if _summary_idempotency_path.exists() and not force:
+        raise FileExistsError(
+            f"{_summary_idempotency_path} already exists from a prior run. "
+            "Re-running would overwrite that audit evidence. Pass force=True "
+            "(or --force on the CLI) to confirm, or rename/archive the "
+            "analysis/ directory first."
+        )
+    cfg = _load_site_cfg(site_dir)
+    dcfg = _require_detect_cfg(cfg)
+
+    source_type: str = dcfg["source_type"]
+    tenant_id: str = dcfg["tenant_id"]
+    site_id: str = dcfg["site_id"]
+    mission_id: str = dcfg["mission_id"]
+
+    _audit_common = dict(
+        site_dir=site_dir,
+        tenant_id=tenant_id,
+        site_id=site_id,
+        mission_id=mission_id,
+        domain="solar",
+        actor="tnv.detect.run",
+    )
+
+    _audit_emit(
+        **_audit_common,
+        event_type="pipeline.run_started",
+        severity="info",
+        details={"source_type": source_type, "force": force},
+    )
+
+    try:
+        result = _run_detect_body(
+            site_dir=site_dir,
+            cfg=cfg,
+            dcfg=dcfg,
+            source_type=source_type,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            mission_id=mission_id,
+            _audit_common=_audit_common,
+        )
+    except Exception as exc:
+        _audit_emit(
+            **_audit_common,
+            event_type="pipeline.run_failed",
+            severity="error",
+            details={
+                "exception_type": type(exc).__name__,
+                "exception_message": str(exc),
+            },
+        )
+        raise
+
+    _audit_emit(
+        **_audit_common,
+        event_type="pipeline.run_completed",
+        severity="info",
+        details={
+            "detection_count": result["detection_count"],
+            "unpublishable": result["unpublishable"],
+        },
+    )
+    return result
+
+
+def _run_detect_body(
+    *,
+    site_dir: Path,
+    cfg: dict,
+    dcfg: dict,
+    source_type: str,
+    tenant_id: str,
+    site_id: str,
+    mission_id: str,
+    _audit_common: dict,
+) -> dict:
+
+    ambient = _build_ambient(cfg, dcfg)
+    calibration = _build_calibration(cfg, dcfg, site_dir)
+
+    # ------------------------------------------------------------------
+    # Step 3: Build the extraction generator  (body of _run_detect_body)
+    # ------------------------------------------------------------------
+    _input_path_summary: dict = {}
+
+    if source_type == "validated_ortho":
+        ortho_path = _resolve_path(dcfg["validated_ortho"]["ortho_path"], site_dir)
+        _input_path_summary["ortho_path"] = str(ortho_path)
+
+        # OrthoValidationError is NOT caught — it is the thermography agent's
+        # intentional hard-fail on a bad ortho.  Let it propagate.
+        extraction_iter = extract_ortho(
+            ortho_path=ortho_path,
+            ambient=ambient,
+            calibration=calibration,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            mission_id=mission_id,
+        )
+
+    else:  # rjpeg_frame
+        frames_dir = _resolve_path(dcfg["rjpeg_frame"]["frames_dir"], site_dir)
+        _input_path_summary["frames_dir"] = str(frames_dir)
+
+        # Collect R-JPEG paths.  DJI thermal frames are *_T.JPG by convention;
+        # fall back to all .JPG/.jpg if none match (operator may use a flat
+        # naming scheme).
+        rjpeg_paths = sorted(frames_dir.glob("*_T.JPG"))
+        if not rjpeg_paths:
+            rjpeg_paths = sorted(frames_dir.glob("*.[Jj][Pp][Gg]"))
+
+        extraction_iter = extract_rjpeg(
+            image_paths=rjpeg_paths,
+            ambient=ambient,
+            calibration=calibration,
+            tenant_id=tenant_id,
+            site_id=site_id,
+            mission_id=mission_id,
+        )
+
+    # ------------------------------------------------------------------
+    # Step 4: Iterate generator; cross-check; run inference
+    # ------------------------------------------------------------------
+    rich_records: list[SolarDetection] = []
+    raw_anomalies = []
+    seen_extractor_versions: set[str] = set()
+    seen_quality_flags: set[str] = set()
+    total_extractions: int = 0
+    any_blocking_gate_fired: bool = False
+
+    try:
+        for extraction in extraction_iter:
+            # Tenant/site/mission cross-check per yield — hard raise
+            _cross_check(
+                "tenant_id", tenant_id, extraction.provenance["tenant_id"]
+            )
+            _cross_check("site_id", site_id, extraction.provenance["site_id"])
+            _cross_check(
+                "mission_id", mission_id, extraction.provenance["mission_id"]
+            )
+
+            # Track extractor metadata
+            ev = extraction.provenance.get("extractor_version", "")
+            if ev:
+                seen_extractor_versions.add(ev)
+            seen_quality_flags.update(extraction.quality_flags)
+
+            if extraction.has_blocking_quality_issue():
+                any_blocking_gate_fired = True
+                logger.info(
+                    "Quality gate fired on extraction (blocking flags present); "
+                    "detect() will return [] for this tile/frame",
+                    extra={
+                        "source_type": source_type,
+                        "flags": list(extraction.quality_flags),
+                        "tenant_id": tenant_id,
+                        "site_id": site_id,
+                        "mission_id": mission_id,
+                    },
+                )
+                _audit_emit(
+                    **_audit_common,
+                    event_type="extraction.quality_gate_fired",
+                    severity="warning",
+                    details={
+                        "blocking_flags": sorted(
+                            f for f in extraction.quality_flags if f in BLOCKING_FLAGS
+                        ),
+                        "all_flags": sorted(extraction.quality_flags),
+                        "source_type": source_type,
+                    },
+                )
+
+            total_extractions += 1
+
+            # Run inference — do NOT wrap in try/except.
+            # ValueError from missing provenance is a programming error and
+            # MUST surface to the operator.
+            chunk: list[SolarDetection] = detect(extraction)
+            rich_records.extend(chunk)
+            for d in chunk:
+                raw_anomalies.append(d.to_raw_anomaly())
+
+    except NotImplementedError as exc:
+        # The extractor hit the SDK stub.  Re-raise with context so the
+        # operator sees a clean message instead of a deep traceback.
+        raise NotImplementedError(
+            f"Extractor for source_type={source_type!r} raised NotImplementedError "
+            f"while iterating (after {total_extractions} extraction(s)). "
+            f"Input paths: {_input_path_summary}. "
+            "The vendor SDK integration is not yet implemented in this scaffold. "
+            f"Original error: {exc}"
+        ) from exc
+
+    # ------------------------------------------------------------------
+    # Step 5: Publishability
+    # ------------------------------------------------------------------
+    unpublishable_reasons = _build_unpublishable_reasons(
+        rich_records=rich_records,
+        seen_extractor_versions=seen_extractor_versions,
+        union_quality_flags=seen_quality_flags,
+        total_extractions=total_extractions,
+    )
+    unpublishable = bool(unpublishable_reasons)
+
+    if unpublishable:
+        logger.warning(
+            "detect run is UNPUBLISHABLE",
+            extra={
+                "reasons": unpublishable_reasons,
+                "tenant_id": tenant_id,
+                "site_id": site_id,
+                "mission_id": mission_id,
+            },
+        )
+
+    # Emit detection summary audit event (before writing outputs).
+    by_head_key_audit: dict[str, int] = {}
+    for d in rich_records:
+        by_head_key_audit[d.head_key] = by_head_key_audit.get(d.head_key, 0) + 1
+
+    _audit_emit(
+        **_audit_common,
+        event_type="detection.emitted",
+        severity="info",
+        details={
+            "count": len(rich_records),
+            "model_versions": sorted({d.model_version for d in rich_records}),
+            "by_head_key": by_head_key_audit,
+        },
+    )
+
+    if unpublishable:
+        _audit_emit(
+            **_audit_common,
+            event_type="publishability.gate_fired",
+            severity="warning",
+            details={"unpublishable_reasons": unpublishable_reasons},
+        )
+
+    # ------------------------------------------------------------------
+    # Step 6: Write outputs
+    # ------------------------------------------------------------------
+    analysis_dir = site_dir / "analysis"
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_anomalies_json = analysis_dir / "raw_anomalies.json"
+    solar_detections_json = analysis_dir / "solar_detections.json"
+    detect_summary_json = analysis_dir / "detect_summary.json"
+
+    # --- raw_anomalies.json
+    # Field set MUST match tnv/analyze.py:_load_raw_anomalies() exactly.
+    # Required (non-.get()): id, lat, lon, delta_t_c
+    # Optional (.get() with defaults): module_id, inverter_id, string_id,
+    #     pattern_hints (default []), rgb_thumbnail, thermal_thumbnail
+    raw_rows = []
+    for a in raw_anomalies:
+        raw_rows.append({
+            "id": a.id,
+            "lat": a.lat,
+            "lon": a.lon,
+            "delta_t_c": a.delta_t_c,
+            "module_id": a.module_id,
+            "inverter_id": a.inverter_id,
+            "string_id": a.string_id,
+            "pattern_hints": a.pattern_hints,
+            "rgb_thumbnail": a.rgb_thumbnail,
+            "thermal_thumbnail": a.thermal_thumbnail,
+        })
+    raw_anomalies_json.write_text(
+        json.dumps(raw_rows, indent=2),
+        encoding="utf-8",
+    )
+
+    # --- solar_detections.json (rich audit record)
+    solar_detections_json.write_text(
+        json.dumps([d.to_dict() for d in rich_records], indent=2),
+        encoding="utf-8",
+    )
+
+    # --- detect_summary.json
+    by_head_key: dict[str, int] = defaultdict(int)
+    by_pattern_hint: dict[str, int] = defaultdict(int)
+    for d in rich_records:
+        by_head_key[d.head_key] += 1
+        by_pattern_hint[d.pattern_hint] = (
+            by_pattern_hint.get(d.pattern_hint, 0) + 1
+        )
+
+    model_versions_used = sorted({d.model_version for d in rich_records})
+
+    detect_summary = {
+        "detection_count": len(rich_records),
+        "raw_anomaly_count": len(raw_anomalies),
+        "total_extractions": total_extractions,
+        "by_head_key": {
+            "hotspot": by_head_key.get("hotspot", 0),
+            "pattern": by_head_key.get("pattern", 0),
+            "soiling": by_head_key.get("soiling", 0),
+        },
+        "by_pattern_hint": dict(by_pattern_hint),
+        "extractor_versions": sorted(seen_extractor_versions),
+        "model_versions": model_versions_used,
+        "model_versions_would_have_used": {
+            "hotspot": str(MODEL_VERSION_REGISTRY["hotspot"]),
+            "pattern": str(MODEL_VERSION_REGISTRY["pattern"]),
+            "soiling": str(MODEL_VERSION_REGISTRY["soiling"]),
+        },
+        "tenant_id": tenant_id,
+        "site_id": site_id,
+        "mission_id": mission_id,
+        "unpublishable": unpublishable,
+        "unpublishable_reasons": unpublishable_reasons,
+        "quality_flags": sorted(seen_quality_flags),
+        "any_blocking_gate_fired": any_blocking_gate_fired,
+        "completed_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    detect_summary_json.write_text(
+        json.dumps(detect_summary, indent=2),
+        encoding="utf-8",
+    )
+
+    # Emit deliverable.written for the summary file (the canonical audit anchor).
+    _audit_emit(
+        **_audit_common,
+        event_type="deliverable.written",
+        severity="info",
+        details={
+            "path": str(detect_summary_json),
+            "publishable_or_unpublishable": "unpublishable" if unpublishable else "publishable",
+            "export_key": "detect_summary",
+        },
+    )
+
+    # ------------------------------------------------------------------
+    # Step 7: Return
+    # ------------------------------------------------------------------
+    return {
+        "raw_anomalies_json": str(raw_anomalies_json),
+        "solar_detections_json": str(solar_detections_json),
+        "summary_json": str(detect_summary_json),
+        "detection_count": len(rich_records),
+        "raw_anomaly_count": len(raw_anomalies),
+        "unpublishable": unpublishable,
+    }
+
+
+# ---------------------------------------------------------------------------
+# CLI entry point
+# ---------------------------------------------------------------------------
+
+
+def cli() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    args = list(sys.argv[1:])
+    force = False
+    if "--force" in args:
+        force = True
+        args.remove("--force")
+    if len(args) != 1:
+        print("usage: python -m tnv.detect <site_dir> [--force]", file=sys.stderr)
+        return 2
+    site_dir = Path(args[0])
+    if not site_dir.is_dir():
+        print(f"Not a directory: {site_dir}", file=sys.stderr)
+        return 2
+    result = run(site_dir, force=force)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())

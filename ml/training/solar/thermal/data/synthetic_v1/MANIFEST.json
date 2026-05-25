@@ -1,0 +1,39 @@
+{
+  "generator_version": "synthetic_v1",
+  "seed": 42,
+  "tile_hw": [
+    256,
+    256
+  ],
+  "panel_cells_per_axis": 12,
+  "defect_mix_probs": {
+    "none": 0.3,
+    "single_cell": 0.3,
+    "multi_cell_cluster": 0.2,
+    "sub_string_warm": 0.1,
+    "linear_stripe": 0.1
+  },
+  "splits": {
+    "train": {
+      "count": 1000,
+      "kind_counts": {
+        "none": 316,
+        "single_cell": 291,
+        "multi_cell_cluster": 180,
+        "sub_string_warm": 96,
+        "linear_stripe": 117
+      }
+    },
+    "val": {
+      "count": 200,
+      "kind_counts": {
+        "none": 56,
+        "single_cell": 59,
+        "multi_cell_cluster": 44,
+        "sub_string_warm": 12,
+        "linear_stripe": 29
+      }
+    }
+  },
+  "note": "Synthetic data for pipeline validation only. Production training requires a real labeled dataset (e.g. NREL InfraRed Solar Module Anomaly Dataset). See ml/cards/solar/thermal/hotspot_unet.md."
+}

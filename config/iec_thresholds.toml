@@ -1,0 +1,135 @@
+# IEC TS 62446-3 + IEA PVPS T13-10 anomaly classification thresholds.
+# Bump only with engineering justification logged in commit message.
+#
+# Compliance audit 2026-05-22:
+#   - irradiance_min_w_per_m2 = 600: CONFIRMED against IEC TS 62446-3:2017
+#     §6.2 (acquisition environmental conditions: irradiance > 600 W/m^2
+#     with each panel generating > 30% Isc). PV-stage threshold; do NOT
+#     lower without documented engineering justification.
+#   - wind_avg_max_m_per_s = 4.0: CONFIRMED against IEC TS 62446-3:2017
+#     §6.2 (wind ceiling commonly cited as 28 km/h ~ 7.8 m/s for non-
+#     quantitative thermography; the 4 m/s value here is the platform's
+#     tighter QUANTITATIVE-thermography ceiling for cell-level severity,
+#     consistent with practitioner guidance from IEA PVPS T13-10
+#     "Review on IR and EL imaging for PV field applications").
+#   - sun_elevation_min_deg = 30.0: CONFIRMED against IEC TS 62446-3:2017
+#     §6.2 quoted in independent commentary (sub-30° BRDF and reflected-
+#     sky-pattern issues degrade reflectance-corrected thermography).
+#   - emissivity_pv_glass = 0.88: CONFIRMED against typical anti-reflective-
+#     coated soda-lime glass emissivity tables (ASTM E1933 emissivity ranges
+#     for glass surfaces 0.85-0.94; mid-band PV glass with AR coating
+#     conventionally taken as ~0.88). Operator MAY override per-module
+#     when the module datasheet specifies a different ε.
+#   - irradiance_preferred_w_per_m2 = 700: PLATFORM-INTERNAL preference for
+#     diode/PID detection sensitivity; NOT codified in IEC TS 62446-3.
+#     TODO: confirm against IEA PVPS T13-10 "preferred conditions" table
+#     before any customer-facing severity scale is anchored to this value.
+#   - wind_gust_max_m_per_s = 8.0: PLATFORM-INTERNAL gust ceiling; IEC
+#     does not specify a separate gust limit. TODO: confirm against IEA
+#     PVPS T13-10 practitioner guidance on gust-vs-sustained thresholds.
+
+[acquisition]
+irradiance_min_w_per_m2          = 600   # IEC TS 62446-3:2017 §6.2 hard floor (confirmed)
+irradiance_preferred_w_per_m2    = 700   # PLATFORM-INTERNAL preference; TODO confirm vs IEA PVPS T13-10
+wind_avg_max_m_per_s             = 4.0   # IEC TS 62446-3:2017 §6.2 quantitative ceiling (confirmed)
+wind_gust_max_m_per_s            = 8.0   # PLATFORM-INTERNAL; TODO confirm vs IEA PVPS T13-10
+sun_elevation_min_deg            = 30.0  # IEC TS 62446-3:2017 §6.2 (confirmed via independent commentary)
+module_stabilization_min_minutes = 15
+emissivity_pv_glass              = 0.88  # AR-coated soda-lime glass; ASTM E1933 typical (confirmed)
+solar_noon_window_hours          = 3      # +/- this many hours of solar noon
+
+[gsd]
+max_m_per_px                = 0.05   # IEC TS 62446-3 §6.4 hard ceiling
+preferred_m_per_px          = 0.03   # for single-cell crack detection
+
+[anomaly_classes]
+# delta_t_c is signed Δ-temperature vs string/neighborhood baseline.
+# Positive = hotter than neighbors. Negative = cooler.
+
+[anomaly_classes.string_outage]
+label             = "String / combiner outage"
+delta_t_c_min     = -25.0
+delta_t_c_max     = -5.0
+severity          = "High"
+default_action    = "Inverter / combiner electrical check; trace open circuit"
+production_derate = 1.0     # 100% string loss
+
+[anomaly_classes.module_outage]
+label             = "Module outage"
+delta_t_c_min     = -25.0
+delta_t_c_max     = -5.0
+severity          = "High"
+default_action    = "Check MC4 connectors and module junction box"
+production_derate = 1.0     # 100% module loss
+
+[anomaly_classes.bypass_diode]
+label             = "Bypass-diode activated (substring)"
+delta_t_c_min     = 15.0
+delta_t_c_max     = 30.0
+severity          = "High"
+default_action    = "Replace module; check for shorted diode and substring damage"
+production_derate = 0.333   # one substring out of three
+
+[anomaly_classes.single_cell_hotspot]
+label             = "Single-cell hotspot"
+delta_t_c_min     = 20.0
+delta_t_c_max     = 50.0
+severity          = "Medium-High"
+default_action    = "Schedule module replacement; possible cell crack or soldering defect"
+production_derate = 0.05    # estimated single-cell production impact
+
+[anomaly_classes.multi_cell_hotspot]
+label             = "Multi-cell hotspot"
+delta_t_c_min     = 10.0
+delta_t_c_max     = 25.0
+severity          = "Medium"
+default_action    = "Replace module within next O&M window"
+production_derate = 0.1
+
+[anomaly_classes.pid]
+label             = "Potential Induced Degradation (PID)"
+delta_t_c_min     = 2.0
+delta_t_c_max     = 8.0
+severity          = "Medium"
+default_action    = "PID-mitigation device (PV-Offset); review grounding"
+production_derate = 0.15    # typical PID-affected module derate
+
+[anomaly_classes.junction_box]
+label             = "Junction box hotspot"
+delta_t_c_min     = 10.0
+delta_t_c_max     = 25.0
+severity          = "Medium-High"
+default_action    = "Inspect j-box; replace if connector damaged"
+production_derate = 0.05
+
+[anomaly_classes.soiling]
+label             = "Soiling / bird dropping"
+delta_t_c_min     = 5.0
+delta_t_c_max     = 15.0
+severity          = "Low"
+default_action    = "Schedule cleaning"
+production_derate = 0.02
+
+[anomaly_classes.vegetation_shading]
+label             = "Vegetation shading"
+delta_t_c_min     = 5.0
+delta_t_c_max     = 15.0
+severity          = "Low"
+default_action    = "Vegetation management"
+production_derate = 0.03
+
+[anomaly_classes.glass_crack]
+label             = "Glass crack / delamination"
+delta_t_c_min     = 3.0
+delta_t_c_max     = 12.0
+severity          = "Medium"
+default_action    = "Replace module; document for warranty claim"
+production_derate = 0.05
+
+[anomaly_classes.reflection_artifact]
+label             = "Reflection artifact (FALSE POSITIVE)"
+delta_t_c_min     = -100.0
+delta_t_c_max     = 100.0
+severity          = "Reject"
+default_action    = "Discard from punch-list; cross-check with RGB"
+production_derate = 0.0

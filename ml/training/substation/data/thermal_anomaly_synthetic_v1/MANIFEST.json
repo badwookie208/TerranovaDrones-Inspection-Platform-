@@ -1,0 +1,135 @@
+{
+  "generator_version": "thermal_anomaly_synthetic_v1",
+  "seed": 42,
+  "feature_dim": 19,
+  "feature_layout": {
+    "0": "raw_delta_t_phase_c",
+    "1": "peak_temp_c",
+    "2": "phase_reference_temp_c",
+    "3": "ambient_air_c",
+    "4": "load_percent (None -> 0.0)",
+    "5-8": "inspection_load_class one-hot",
+    "9-18": "component_class one-hot"
+  },
+  "inspection_load_classes": [
+    "unknown",
+    "off_peak",
+    "shoulder",
+    "peak"
+  ],
+  "component_classes": [
+    "bushing",
+    "ct_pt",
+    "breaker",
+    "disconnect_switch",
+    "transformer_radiator",
+    "transformer_tank",
+    "insulator",
+    "conductor",
+    "arrester",
+    "unknown"
+  ],
+  "severity_classes": [
+    "none",
+    "monitor",
+    "minor",
+    "major",
+    "critical"
+  ],
+  "severity_class_index": {
+    "none": 0,
+    "monitor": 1,
+    "minor": 2,
+    "major": 3,
+    "critical": 4
+  },
+  "delta_t_ranges_c_per_severity": {
+    "none": [
+      0.0,
+      1.0
+    ],
+    "monitor": [
+      1.0,
+      3.0001
+    ],
+    "minor": [
+      4.0,
+      14.0001
+    ],
+    "major": [
+      15.0,
+      39.0001
+    ],
+    "critical": [
+      40.0,
+      80.0
+    ]
+  },
+  "peak_vs_ambient_range_c_per_severity": {
+    "none": [
+      0.0,
+      2.0
+    ],
+    "monitor": [
+      5.0,
+      10.0
+    ],
+    "minor": [
+      10.0,
+      25.0
+    ],
+    "major": [
+      25.0,
+      60.0
+    ],
+    "critical": [
+      60.0,
+      80.0
+    ]
+  },
+  "load_floor_per_severity": {
+    "none": 30.0,
+    "monitor": 30.0,
+    "minor": 50.0,
+    "major": 70.0,
+    "critical": 80.0
+  },
+  "class_probabilities": {
+    "none": 0.45,
+    "monitor": 0.3,
+    "minor": 0.15,
+    "major": 0.07,
+    "critical": 0.03
+  },
+  "n_train": 800,
+  "n_val": 200,
+  "train_severity_counts": {
+    "none": 380,
+    "monitor": 232,
+    "minor": 112,
+    "major": 53,
+    "critical": 23
+  },
+  "val_severity_counts": {
+    "none": 103,
+    "monitor": 62,
+    "minor": 23,
+    "major": 8,
+    "critical": 4
+  },
+  "train_severity_fractions": {
+    "none": 0.475,
+    "monitor": 0.29,
+    "minor": 0.14,
+    "major": 0.0663,
+    "critical": 0.0288
+  },
+  "val_severity_fractions": {
+    "none": 0.515,
+    "monitor": 0.31,
+    "minor": 0.115,
+    "major": 0.04,
+    "critical": 0.02
+  },
+  "note": "Synthetic feature vectors for the ThermalAnomalyBiasCorrectionHead (FEATURE_DIM = 19). Target is the corrected delta_t_phase_c; the synthetic GT is the raw value + small Gaussian jitter (no real \u03b5 / phase-ref bias to learn). severity_class_id is written per sample as QC metadata + future class-imbalance reweighting input; the train loop today is MSE on the scalar target. Production deployment requires real utility O&M records keyed by bay + date + SCADA load context \u2014 see ADR-0002 and ml/cards/substation/thermal_anomaly_detector.md."
+}

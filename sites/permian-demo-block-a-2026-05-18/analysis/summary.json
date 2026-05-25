@@ -1,0 +1,116 @@
+{
+  "anomaly_count": 16,
+  "high_severity_count": 7,
+  "affected_kw": 16.9,
+  "annual_revenue_loss_usd": 1328.0,
+  "by_class": [
+    {
+      "class_slug": "string_outage",
+      "class_name": "String / combiner outage",
+      "severity": "High",
+      "count": 1,
+      "kw_affected": 15.4,
+      "annual_loss_usd": 1210.0
+    },
+    {
+      "class_slug": "module_outage",
+      "class_name": "Module outage",
+      "severity": "High",
+      "count": 1,
+      "kw_affected": 0.55,
+      "annual_loss_usd": 43.0
+    },
+    {
+      "class_slug": "bypass_diode",
+      "class_name": "Bypass-diode activated (substring)",
+      "severity": "High",
+      "count": 2,
+      "kw_affected": 0.37,
+      "annual_loss_usd": 29.0
+    },
+    {
+      "class_slug": "pid",
+      "class_name": "Potential Induced Degradation (PID)",
+      "severity": "Medium",
+      "count": 4,
+      "kw_affected": 0.33,
+      "annual_loss_usd": 26.0
+    },
+    {
+      "class_slug": "multi_cell_hotspot",
+      "class_name": "Multi-cell hotspot",
+      "severity": "Medium",
+      "count": 2,
+      "kw_affected": 0.11,
+      "annual_loss_usd": 9.0
+    },
+    {
+      "class_slug": "single_cell_hotspot",
+      "class_name": "Single-cell hotspot",
+      "severity": "Medium-High",
+      "count": 2,
+      "kw_affected": 0.06,
+      "annual_loss_usd": 4.0
+    },
+    {
+      "class_slug": "junction_box",
+      "class_name": "Junction box hotspot",
+      "severity": "Medium-High",
+      "count": 1,
+      "kw_affected": 0.03,
+      "annual_loss_usd": 2.0
+    },
+    {
+      "class_slug": "glass_crack",
+      "class_name": "Glass crack / delamination",
+      "severity": "Medium",
+      "count": 1,
+      "kw_affected": 0.03,
+      "annual_loss_usd": 2.0
+    },
+    {
+      "class_slug": "vegetation_shading",
+      "class_name": "Vegetation shading",
+      "severity": "Low",
+      "count": 1,
+      "kw_affected": 0.02,
+      "annual_loss_usd": 1.0
+    },
+    {
+      "class_slug": "soiling",
+      "class_name": "Soiling / bird dropping",
+      "severity": "Low",
+      "count": 1,
+      "kw_affected": 0.01,
+      "annual_loss_usd": 1.0
+    }
+  ],
+  "priority_actions": [
+    {
+      "priority": "P1",
+      "description": "String / combiner outage: 1 affected, 15.4 kW, $1,210/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P2",
+      "description": "Module outage: 1 affected, 0.6 kW, $43/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P3",
+      "description": "Bypass-diode activated (substring): 2 affected, 0.4 kW, $29/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P4",
+      "description": "Single-cell hotspot: 2 affected, 0.1 kW, $4/yr",
+      "target_completion": "within 30 days"
+    },
+    {
+      "priority": "P5",
+      "description": "Junction box hotspot: 1 affected, 0.0 kW, $2/yr",
+      "target_completion": "within 30 days"
+    }
+  ],
+  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,328 at the modeled tariff of $0.052/kWh."
+}

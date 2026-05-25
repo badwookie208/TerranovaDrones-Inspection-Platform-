@@ -1,0 +1,168 @@
+[
+  {
+    "id": "A-001",
+    "lat": 32.1054,
+    "lon": -102.5891,
+    "delta_t_c": -11.2,
+    "inverter_id": "INV-03",
+    "string_id": "STR-12",
+    "pattern_hints": ["string_uniform"]
+  },
+  {
+    "id": "A-002",
+    "lat": 32.1051,
+    "lon": -102.5894,
+    "delta_t_c": -8.5,
+    "inverter_id": "INV-03",
+    "string_id": "STR-12",
+    "module_id": "MOD-04",
+    "pattern_hints": ["module_uniform"]
+  },
+  {
+    "id": "A-003",
+    "lat": 32.1062,
+    "lon": -102.5872,
+    "delta_t_c": 18.7,
+    "inverter_id": "INV-05",
+    "string_id": "STR-07",
+    "module_id": "MOD-18",
+    "pattern_hints": ["substring"]
+  },
+  {
+    "id": "A-004",
+    "lat": 32.1062,
+    "lon": -102.5871,
+    "delta_t_c": 22.1,
+    "inverter_id": "INV-05",
+    "string_id": "STR-07",
+    "module_id": "MOD-19",
+    "pattern_hints": ["substring"]
+  },
+  {
+    "id": "A-005",
+    "lat": 32.1058,
+    "lon": -102.5880,
+    "delta_t_c": 28.4,
+    "inverter_id": "INV-04",
+    "string_id": "STR-14",
+    "module_id": "MOD-22",
+    "pattern_hints": ["single_cell"]
+  },
+  {
+    "id": "A-006",
+    "lat": 32.1055,
+    "lon": -102.5883,
+    "delta_t_c": 33.6,
+    "inverter_id": "INV-04",
+    "string_id": "STR-14",
+    "module_id": "MOD-31",
+    "pattern_hints": ["single_cell"]
+  },
+  {
+    "id": "A-007",
+    "lat": 32.1049,
+    "lon": -102.5901,
+    "delta_t_c": 14.2,
+    "inverter_id": "INV-02",
+    "string_id": "STR-21",
+    "module_id": "MOD-09",
+    "pattern_hints": ["multi_cell"]
+  },
+  {
+    "id": "A-008",
+    "lat": 32.1046,
+    "lon": -102.5903,
+    "delta_t_c": 12.8,
+    "inverter_id": "INV-02",
+    "string_id": "STR-21",
+    "module_id": "MOD-10",
+    "pattern_hints": ["multi_cell"]
+  },
+  {
+    "id": "A-009",
+    "lat": 32.1068,
+    "lon": -102.5851,
+    "delta_t_c": 4.5,
+    "inverter_id": "INV-07",
+    "string_id": "STR-03",
+    "module_id": "MOD-01",
+    "pattern_hints": ["edge_gradient"]
+  },
+  {
+    "id": "A-010",
+    "lat": 32.1067,
+    "lon": -102.5852,
+    "delta_t_c": 5.1,
+    "inverter_id": "INV-07",
+    "string_id": "STR-03",
+    "module_id": "MOD-02",
+    "pattern_hints": ["edge_gradient"]
+  },
+  {
+    "id": "A-011",
+    "lat": 32.1067,
+    "lon": -102.5853,
+    "delta_t_c": 3.8,
+    "inverter_id": "INV-07",
+    "string_id": "STR-03",
+    "module_id": "MOD-03",
+    "pattern_hints": ["edge_gradient"]
+  },
+  {
+    "id": "A-012",
+    "lat": 32.1066,
+    "lon": -102.5854,
+    "delta_t_c": 4.2,
+    "inverter_id": "INV-07",
+    "string_id": "STR-03",
+    "module_id": "MOD-04",
+    "pattern_hints": ["edge_gradient"]
+  },
+  {
+    "id": "A-013",
+    "lat": 32.1042,
+    "lon": -102.5915,
+    "delta_t_c": 16.5,
+    "inverter_id": "INV-01",
+    "string_id": "STR-08",
+    "module_id": "MOD-15",
+    "pattern_hints": ["junction_box"]
+  },
+  {
+    "id": "A-014",
+    "lat": 32.1040,
+    "lon": -102.5918,
+    "delta_t_c": 9.7,
+    "inverter_id": "INV-01",
+    "string_id": "STR-08",
+    "module_id": "MOD-25",
+    "pattern_hints": ["soiling"]
+  },
+  {
+    "id": "A-015",
+    "lat": 32.1064,
+    "lon": -102.5867,
+    "delta_t_c": 8.3,
+    "inverter_id": "INV-06",
+    "string_id": "STR-19",
+    "module_id": "MOD-12",
+    "pattern_hints": ["shadow_match"]
+  },
+  {
+    "id": "A-016",
+    "lat": 32.1052,
+    "lon": -102.5897,
+    "delta_t_c": 7.2,
+    "inverter_id": "INV-03",
+    "string_id": "STR-15",
+    "module_id": "MOD-07",
+    "pattern_hints": ["irregular_diffuse"]
+  },
+  {
+    "id": "A-017",
+    "lat": 32.1070,
+    "lon": -102.5848,
+    "delta_t_c": 24.0,
+    "pattern_hints": ["angle_dependent"]
+  }
+]

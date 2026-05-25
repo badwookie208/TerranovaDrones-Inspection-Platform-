@@ -1,0 +1,93 @@
+# Example substation site configuration.
+# IMPORTANT: All placeholder values below MUST be replaced with real mission
+# data before running. Do not run against a customer site with these defaults.
+
+[site]
+name        = "Example Substation"
+short_id    = "example-substation-2026-05-22"
+capacity_mw = 0                           # not applicable for substations
+crs_local   = ""
+
+[customer]
+slug = "example-utility"
+name = "Example Utility"
+
+[flight]
+date     = "2026-05-22"
+pilot    = ""                             # REPLACE: Operator name / Part 107 cert #
+aircraft = "DJI M30T"
+
+[substation]
+modality                 = "thermal_radiometric"
+tenant_id                = "example-utility"
+site_id                  = "example-substation"
+mission_id               = "mission-2026-05-22-001"
+voltage_level_kv         = 138.0
+bay_id                   = "Bay 4 / 138kV / Breaker 4-3"
+# NERC CIP classification — operator MUST set this explicitly per mission.
+# Valid values: "public", "BCSI", "CEII", "unknown".
+# Only "public" will produce a customer-deliverable run.
+# "BCSI" and "CEII" block delivery by design; utility imagery must be cleared.
+# !!! DEFAULT IS "unknown" SO THE PUBLISHABILITY GATE FORCES AN EXPLICIT DECISION !!!
+# !!! DO NOT FLIP TO "public" WITHOUT CONFIRMING THE BAY IS NOT A BES CYBER ASSET !!!
+nerc_cip_classification  = "unknown"
+
+[substation.ambient]
+# REPLACE with actual on-site measurements at inspection time.
+air_temp_c                = 25.0          # degrees Celsius
+rh_percent                = 50.0          # relative humidity, %
+pressure_hpa              = 1013.0        # atmospheric pressure, hPa
+wind_avg_m_per_s          = 2.0           # mean wind speed over inspection leg
+wind_gust_m_per_s         = 3.5           # peak gust; ISO 18434-1 ceiling is 5 m/s
+solar_irradiance_w_per_m2 = 700.0         # GHI at site; used for ASTM E1934 solar check
+
+[substation.load_context]
+# REPLACE with SCADA readings at inspection time.
+load_percent          = 65.0             # % of nameplate; NETA requires >= 30% for severity
+phase_a_current_a     = 450.0            # amps
+phase_b_current_a     = 442.0            # amps
+phase_c_current_a     = 455.0            # amps
+inspection_load_class = "full_load"      # "full_load" | "reduced_load" | "light_load" | "unknown"
+
+[substation.calibration]
+# REPLACE with actual camera calibration record.
+sensor_calibration_id    = "FLIR-T865-CAL-2026-04"
+calibration_date_utc     = "2026-04-15T00:00:00Z"     # ISO 8601
+camera_model             = "FLIR T-865"
+# assumed_emissivity_value is the mission-wide uniform ε applied at
+# radiometric inversion. cv-ml re-derives per-component after segmentation.
+assumed_emissivity_value = 0.85          # REPLACE: confirm with thermographer
+
+# Thermal-modality-specific keys (required when modality = "thermal_radiometric"):
+nuc_last_done_utc           = "2026-05-22T08:00:00Z"  # REPLACE: actual NUC log time
+assumed_emissivity_table_id = "mixed_conservative"     # key in DEFAULT_UNIFORM_EMISSIVITY
+
+[substation.thermal_radiometric]
+# REPLACE with actual file paths before running.
+# image_paths[0] may be a single file or a directory containing multiple
+# thermal frames; the extractor handles both cases.
+image_paths    = ["raw/thermal/IR_0001.JPG"]           # REPLACE: real path(s) or directory
+telemetry_path = "raw/telemetry/flight_log.csv"        # REPLACE: real telemetry file
+# ortho_path = "raw/ortho/substation_thermal.tif"       # optional: uncomment to use ortho mode
+
+# ---------------------------------------------------------------------------
+# [masking] — ISO/IEC 27001:2022 A.8.11 Data Masking (opt-in; all keys optional)
+# ---------------------------------------------------------------------------
+# Uncomment and configure this block when producing deliverables for
+# recipients who are NOT listed on the CIP-004-7 authorised-personnel
+# list for this site. Substation coordinates are BCSI / CEII-sensitive
+# under NERC CIP-011-3 and 18 CFR § 388.113; redacting bay_id and bay_name
+# prevents inadvertent disclosure of BES topology to unauthorised parties.
+#
+# Masking is applied at EXPORT TIME ONLY. The raw analysis/*_detections.json
+# and audit_log.jsonl files are never modified.
+#
+# Rotate the salt per delivery for unlinkability across exports.
+# The salt is never logged in clear text in the audit event.
+#
+# [masking]
+# coordinate_precision_m = 100        # round lat/lon to ~100 m grid
+# pseudonymise_tenant_id = false       # replace tenant_id with px-hash
+# pseudonymise_reviewer  = true        # pseudonymise reviewer in sidecar copies
+# redact_metadata_keys   = ["bay_id", "bay_name"]  # BCSI topology fields
+# salt = "delivery-YYYY-MM-DD-<recipient-slug>"     # REPLACE per delivery

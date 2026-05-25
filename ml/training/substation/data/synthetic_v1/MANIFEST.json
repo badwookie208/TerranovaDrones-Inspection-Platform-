@@ -1,0 +1,62 @@
+{
+  "generator_version": "synthetic_v1",
+  "seed": 42,
+  "crop_hw": [
+    64,
+    64
+  ],
+  "class_names": [
+    "bushing",
+    "ct_pt",
+    "breaker",
+    "disconnect_switch",
+    "transformer_radiator",
+    "transformer_tank",
+    "insulator",
+    "conductor",
+    "arrester",
+    "unknown"
+  ],
+  "n_train_per_class": 100,
+  "n_val_per_class": 20,
+  "n_train_total": 1000,
+  "n_val_total": 200,
+  "ambient_c": 18.0,
+  "body_c_range": [
+    24.0,
+    32.0
+  ],
+  "splits": {
+    "train": {
+      "count": 1000,
+      "kind_counts": {
+        "bushing": 100,
+        "ct_pt": 100,
+        "breaker": 100,
+        "disconnect_switch": 100,
+        "transformer_radiator": 100,
+        "transformer_tank": 100,
+        "insulator": 100,
+        "conductor": 100,
+        "arrester": 100,
+        "unknown": 100
+      }
+    },
+    "val": {
+      "count": 200,
+      "kind_counts": {
+        "bushing": 20,
+        "ct_pt": 20,
+        "breaker": 20,
+        "disconnect_switch": 20,
+        "transformer_radiator": 20,
+        "transformer_tank": 20,
+        "insulator": 20,
+        "conductor": 20,
+        "arrester": 20,
+        "unknown": 20
+      }
+    }
+  },
+  "note": "Synthetic single-channel thermal crops for pipeline validation. Production training requires a real labelled corpus (EPRI ESCI-like or utility-shared captures) gated by a data-sharing agreement and a NERC CIP scrub. See ml/cards/substation/component_classifier.md."
+}
