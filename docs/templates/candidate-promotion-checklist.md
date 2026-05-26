@@ -7,7 +7,7 @@ The checklist's purpose is to prevent recurrence of the systemic gaps surfaced b
 ## The checklist
 
 ### Code
-- [ ] **`reviewer` agent run on the diff** before merge. Findings either zero-Critical OR all Critical fixed. Reviewer output archived at `docs/reviews/<domain>-promotion-review-<YYYY-MM-DD>.md` for traceability.
+- [ ] **`reviewer` agent run on the diff** before merge. Findings either zero-Critical OR all Critical fixed. Reviewer output archived EITHER at `docs/reviews/<domain>-promotion-review-<YYYY-MM-DD>.md` (preferred for forward-looking work) OR inline in the audit-doc follow-up series (the established pattern for retroactive reviews — see 65th + 67th + 68th + 69th follow-ups). Either convention is acceptable; the 2026-06-15 scorecard gap-#2 closure formalized this dual-path discipline after surfacing that the standalone-file convention had been aspirational while the inline-in-audit-doc convention was the actual practice for the four retroactive reviews. The downstream ADRs (ADR-0013/0014/0015/0016) reference the standalone-file path verbatim; they document the design intent at their authoring moment and are NOT rewritten — this checklist (the canonical operational artifact) supersedes for future decisions.
 - [ ] **`detect.py` wiring** — the head's `_construct_head()` calls `Head.from_pretrained()` (with FileNotFoundError fallback for scaffold-mode safety), NOT `Head()` with random init. Verified by weight-diff smoke test vs fresh random init.
 - [ ] **`_version.py` row updated** to point at the new stage+version. Stale block comments above the row don't contradict it.
 - [ ] **Promotion gate** in trainer: ex-ante threshold(s) AND logic; selection metric MATCHES the promotion criterion (no "linear best then filter" mismatches).

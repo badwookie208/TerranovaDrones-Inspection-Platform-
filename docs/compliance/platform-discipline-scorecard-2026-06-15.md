@@ -107,7 +107,7 @@ From the 2026-06-15 audit-trail review (committed at this scorecard's authoring)
 | # | Gap | State |
 |---|---|---|
 | 1 | INDEX stale by 8 commits | ✓ **CLOSED** by the 2026-06-15 INDEX refresh — §"Phase 9 — Post-78 standalone artifacts" bridges the audit doc → post-78 artifact gap |
-| 2 | `docs/reviews/<domain>-promotion-review-*.md` files don't exist; checklist's path is aspirational | Open — retroactive review output lives inline in audit doc 65th/67th/68th/69th, not as standalone files |
+| 2 | `docs/reviews/<domain>-promotion-review-*.md` files don't exist; checklist's path is aspirational | ✓ **CLOSED 2026-06-15** by candidate-promotion-checklist amendment (Code §item 1 now permits EITHER `docs/reviews/...` standalone OR inline-in-audit-doc-follow-up). Downstream ADR references to the standalone path are preserved as design-intent records; the checklist supersedes for future decisions. |
 | 3 | Scorecard stale | ✓ **CLOSED by THIS scorecard refresh** |
 | 4 | Methane OGI synthetic-only-Stage-1 `-candidate` tag honesty | Open — OGI was synthetic-trained per ADR-0010 (c) with no real-data ADR; the `-candidate` tag is the same as the synthetic candidates that the 70th-follow-up framework documented honestly elsewhere |
 
