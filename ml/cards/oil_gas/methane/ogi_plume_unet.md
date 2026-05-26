@@ -1,5 +1,9 @@
 # Model card: `ogi_plume_unet`
 
+> ## Stewardship status (2026-06-21)
+>
+> Methane is in platform stewardship mode per [ADR-0025](../../../../docs/adr/ADR-0025-platform-focus-solar-substation.md). This head's promotion paths (per ADR-0008 / ADR-0010(b) / ADR-0019 / ADR-0020 / ADR-0022) remain valid + cite-able but are NOT actively advancing. Reactivation requires ADR-0025 supersession.
+
 Model version (current stage): **`ogi_plume_unet-0.1.0-candidate`**
 
 > ## ⚠ Training-data caveat — read before any deployment decision

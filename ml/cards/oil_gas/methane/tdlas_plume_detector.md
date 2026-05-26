@@ -1,5 +1,9 @@
 # Model card: `tdlas_plume_detector`
 
+> ## Stewardship status (2026-06-21)
+>
+> Methane is in platform stewardship mode per [ADR-0025](../../../../docs/adr/ADR-0025-platform-focus-solar-substation.md). This head's promotion paths (per ADR-0008 / ADR-0019 / ADR-0023 / ADR-0024) remain valid + cite-able but are NOT actively advancing. The 77th-follow-up defensive typed guard + ADR-0024's Option α pre-design remain in place; the head stays at `0.1.0-scaffold`. Reactivation requires ADR-0025 supersession.
+
 Model version (current stage): `tdlas_plume_detector-0.1.0-scaffold`
 
 ## Intended use

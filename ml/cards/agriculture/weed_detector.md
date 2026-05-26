@@ -1,5 +1,9 @@
 # Model card: `weed_detector`
 
+> ## Stewardship status (2026-06-21)
+>
+> Agriculture is in platform stewardship mode per [ADR-0025](../../../docs/adr/ADR-0025-platform-focus-solar-substation.md). This head's `0.1.0-scaffold` stage is preserved; promotion paths remain valid but are NOT actively advancing. Reactivation requires ADR-0025 supersession.
+
 Registry key: `weed`
 Canonical version string: `weed_detector-0.1.0-scaffold`
 

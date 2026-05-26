@@ -1,5 +1,9 @@
 # Model card: `crop_stress_segmenter`
 
+> ## Stewardship status (2026-06-21)
+>
+> Agriculture is in platform stewardship mode per [ADR-0025](../../../docs/adr/ADR-0025-platform-focus-solar-substation.md). This head's synthetic-only `0.1.0-candidate` framing (per the 2026-06-15 convention recognition) remains valid + cite-able but is NOT actively advancing. Reactivation requires ADR-0025 supersession.
+
 Registry key: `crop_stress`
 Canonical version string: **`crop_stress_segmenter-0.1.0-candidate`**
 

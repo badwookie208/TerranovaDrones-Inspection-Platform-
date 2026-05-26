@@ -1,5 +1,9 @@
 # Model card: `plant_counter`
 
+> ## Stewardship status (2026-06-21)
+>
+> Agriculture is in platform stewardship mode per [ADR-0025](../../../docs/adr/ADR-0025-platform-focus-solar-substation.md). This head's promotion paths (per ADR-0005 / ADR-0006 / ADR-0014 / ADR-0018) remain valid + cite-able but are NOT actively advancing. The `0.2.0-candidate` (GWHD Stage 1) stays operational. Reactivation requires ADR-0025 supersession.
+
 Registry key: `plant_count`
 Canonical version string: `plant_counter-0.2.0-candidate`
 

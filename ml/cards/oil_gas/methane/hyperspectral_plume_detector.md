@@ -1,5 +1,9 @@
 # Model card: `hyperspectral_plume_detector`
 
+> ## Stewardship status (2026-06-21)
+>
+> Methane is in platform stewardship mode per [ADR-0025](../../../../docs/adr/ADR-0025-platform-focus-solar-substation.md). This head's Stage 2 path (ADR-0015 / ADR-0016 EMIT V002 positive selection, Proposed pending real authorization) remains valid + cite-able but is NOT actively advancing. The `0.2.0-candidate` (AVIRIS-NG Stage 1) stays operational. Reactivation requires ADR-0025 supersession.
+
 Model version (current stage): **`hyperspectral_plume_detector-0.2.0-candidate`** (promoted 2026-05-25 per ADR-0011 from the AVIRIS-NG California real-data training run; ADR-0010 architecture (a) per-pixel CNN)
 
 > ## Real-data training run (2026-05-25, PROMOTED to `0.2.0-candidate`)
