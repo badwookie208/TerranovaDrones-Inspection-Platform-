@@ -23,7 +23,7 @@ generator):
 Source classes are mapped onto the 10-class platform taxonomy via
 ``SOURCE_TO_PLATFORM_CLASS`` below. Source classes that don't fit any
 platform class collapse to ``unknown`` (platform class 9). Honest scope:
-4 of 10 platform classes (``bushing``, ``transformer_radiator``,
+3 of 10 platform classes (``bushing``, ``transformer_radiator``,
 ``conductor``) have ZERO source-class coverage and the trained head will
 be at-or-near-random on those classes. ``disconnect_switch`` is heavily
 over-represented (6 of 15 source classes map to it).
@@ -97,6 +97,11 @@ PLATFORM_CLASS_NAMES: tuple[str, ...] = (
 # `unknown` (9) is used for source classes that don't fit any platform class.
 # This mapping is the adapter's load-bearing contract artefact; ADR-0007 §3
 # step 4 names the table as the adapter's "primary contract artefact".
+# CATCH_ALL_CLASS_IDX = 9 (see below) is excluded from "covered classes"
+# downstream because it's a destination for source classes that don't fit
+# any platform class, not a clean per-class signal.
+CATCH_ALL_CLASS_IDX: int = 9  # PLATFORM_CLASS_NAMES[9] == 'unknown'
+
 SOURCE_TO_PLATFORM_CLASS: dict[int, int] = {
     0:  3,   # Open blade disconnect switch  -> disconnect_switch
     1:  3,   # Closed blade disconnect switch -> disconnect_switch
@@ -432,7 +437,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             ],
         },
         "honest_scope_caveats": [
-            "Partial taxonomy: 4 of 10 platform classes (bushing, transformer_radiator, conductor) have ZERO source-class coverage. Trained head will be at-or-near-random on those classes.",
+            "Partial taxonomy: 3 of 10 platform classes (bushing, transformer_radiator, conductor) have ZERO source-class coverage. Trained head will be at-or-near-random on those classes.",
             "Heavy class imbalance: disconnect_switch is the destination of 6 of 15 source classes (Open/Closed/Tandem×2/Fuse/Tripolar).",
             "Distribution+substation mixed scope: source corpus includes pole-mounted distribution equipment (Fuse disconnect, Recloser, Muffle) alongside substation-yard equipment. Trained head's accuracy on pure substation-yard scenarios may differ from val metrics.",
             "Channel-count reduction: RGB → single-channel luminance; chromatic information dropped. In_channels=3 head revision flagged for future work per ADR-0007.",

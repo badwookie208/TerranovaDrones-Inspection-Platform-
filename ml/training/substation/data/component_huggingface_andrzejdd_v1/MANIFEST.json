@@ -75,7 +75,7 @@
     ]
   },
   "honest_scope_caveats": [
-    "Partial taxonomy: 4 of 10 platform classes (bushing, transformer_radiator, conductor) have ZERO source-class coverage. Trained head will be at-or-near-random on those classes.",
+    "Partial taxonomy: 3 of 10 platform classes (bushing, transformer_radiator, conductor) have ZERO source-class coverage. Trained head will be at-or-near-random on those classes.",
     "Heavy class imbalance: disconnect_switch is the destination of 6 of 15 source classes (Open/Closed/Tandem\u00d72/Fuse/Tripolar).",
     "Distribution+substation mixed scope: source corpus includes pole-mounted distribution equipment (Fuse disconnect, Recloser, Muffle) alongside substation-yard equipment. Trained head's accuracy on pure substation-yard scenarios may differ from val metrics.",
     "Channel-count reduction: RGB \u2192 single-channel luminance; chromatic information dropped. In_channels=3 head revision flagged for future work per ADR-0007."

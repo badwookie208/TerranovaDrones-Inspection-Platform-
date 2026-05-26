@@ -48,9 +48,11 @@ from ml.training.substation.component_classifier_train import (  # noqa: E402
 )
 from scripts.adapt_huggingface_andrzejdd_to_npz import (  # noqa: E402
     ATTRIBUTION_VERBATIM,
+    CATCH_ALL_CLASS_IDX,
     LICENSE,
     OUTPUT_ROOT as DATA_ROOT,
     PLATFORM_CLASS_NAMES,
+    SOURCE_TO_PLATFORM_CLASS,
     SOURCE_URL,
 )
 
@@ -75,13 +77,18 @@ RUN_JSON = "training_run_huggingface_andrzejdd.json"
 PROMOTION_BALANCED_ACC_THRESHOLD = 0.30
 PROMOTION_MIN_REACHABLE_CLASSES = 6  # 6 of 10 are covered by source classes
 
-# Covered class indices (the 6 platform classes with non-zero source
-# training data — verified via the adapter's MANIFEST.json after run).
-COVERED_PLATFORM_CLASS_INDICES: tuple[int, ...] = (1, 2, 3, 5, 6, 8)
-# Maps to: ct_pt, breaker, disconnect_switch, transformer_tank, insulator,
-# arrester. bushing(0), transformer_radiator(4), conductor(7), unknown(9)
-# are excluded — first three have zero source coverage; `unknown` is a
-# catch-all so its recall is not a clean signal.
+# Covered class indices: derived from the adapter's SOURCE_TO_PLATFORM_CLASS
+# (the single source of truth) at module import time, with the catch-all
+# `unknown` class excluded. Per 67th-follow-up MS2 fix — previously a
+# hardcoded magic-int tuple that would silently drift if the source mapping
+# changed.
+COVERED_PLATFORM_CLASS_INDICES: tuple[int, ...] = tuple(
+    sorted(set(SOURCE_TO_PLATFORM_CLASS.values()) - {CATCH_ALL_CLASS_IDX})
+)
+# At 2026-05-25 adapter state this resolves to (1, 2, 3, 5, 6, 8) =
+# ct_pt, breaker, disconnect_switch, transformer_tank, insulator, arrester.
+# Uncovered: bushing(0), transformer_radiator(4), conductor(7).
+# Excluded as catch-all: unknown(9).
 
 # Inverse-frequency class weights derived from the 2026-05-25 train-split
 # bbox count audit (see ATTRIBUTION_VERBATIM dataset). Zero for uncovered
@@ -219,32 +226,56 @@ def main() -> int:
         logger.error("no epoch checkpoints produced at %s", CHECKPOINT_DIR)
         return 1
 
-    best_balanced_acc = -1.0
-    best_record: dict | None = None
-    best_ckpt_path: Path | None = None
+    # Gate-aware selection per 67th-follow-up MS3 fix. Previously the
+    # selection was by balanced_acc only; promotion gate is AND of two
+    # thresholds. Could pick an epoch with best balanced_acc but
+    # reachable_classes < PROMOTION_MIN_REACHABLE_CLASSES (degenerate
+    # confusion), then refuse to promote it while a different epoch
+    # passed both gates. Track BOTH:
+    #   - best_gate_*: best balanced_acc AMONG epochs passing both gates
+    #   - best_score_*: best balanced_acc overall (diagnostic fallback)
+    best_gate_balanced_acc = -1.0
+    best_gate_record: dict | None = None
+    best_gate_ckpt_path: Path | None = None
+    best_score_balanced_acc = -1.0
+    best_score_record: dict | None = None
+    best_score_ckpt_path: Path | None = None
     all_records = []
     for ckpt_path in epoch_ckpts:
         rec = _evaluate_full(ckpt_path, DATA_ROOT, batch_size=cfg["batch_size"])
         rec["checkpoint"] = str(ckpt_path.relative_to(REPO_ROOT))
         all_records.append(rec)
-        if rec["balanced_acc_covered_classes"] > best_balanced_acc:
-            best_balanced_acc = rec["balanced_acc_covered_classes"]
-            best_record = rec
-            best_ckpt_path = ckpt_path
+        passes_gate = (
+            rec["balanced_acc_covered_classes"] >= PROMOTION_BALANCED_ACC_THRESHOLD
+            and rec["reachable_classes"] >= PROMOTION_MIN_REACHABLE_CLASSES
+        )
+        if passes_gate and rec["balanced_acc_covered_classes"] > best_gate_balanced_acc:
+            best_gate_balanced_acc = rec["balanced_acc_covered_classes"]
+            best_gate_record = rec
+            best_gate_ckpt_path = ckpt_path
+        if rec["balanced_acc_covered_classes"] > best_score_balanced_acc:
+            best_score_balanced_acc = rec["balanced_acc_covered_classes"]
+            best_score_record = rec
+            best_score_ckpt_path = ckpt_path
         logger.info(
-            "ckpt=%s val_top1=%.4f balanced_acc_covered=%.4f reachable=%d",
+            "ckpt=%s val_top1=%.4f balanced_acc_covered=%.4f reachable=%d gate=%s",
             ckpt_path.name, rec["val_top1"],
             rec["balanced_acc_covered_classes"], rec["reachable_classes"],
+            "PASS" if passes_gate else "FAIL",
         )
 
-    if best_ckpt_path is None or best_record is None:
-        logger.error("no best checkpoint identified")
+    promote = best_gate_record is not None
+    if promote:
+        best_ckpt_path = best_gate_ckpt_path
+        best_record = best_gate_record
+        best_balanced_acc = best_gate_balanced_acc
+    elif best_score_record is not None:
+        best_ckpt_path = best_score_ckpt_path
+        best_record = best_score_record
+        best_balanced_acc = best_score_balanced_acc
+    else:
+        logger.error("no checkpoints evaluated")
         return 1
-
-    promote = (
-        best_balanced_acc >= PROMOTION_BALANCED_ACC_THRESHOLD
-        and best_record["reachable_classes"] >= PROMOTION_MIN_REACHABLE_CLASSES
-    )
 
     if promote:
         candidate_path = CHECKPOINT_DIR / CANDIDATE_NAME

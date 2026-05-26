@@ -6044,3 +6044,81 @@ This is NOT a 6th honesty pattern — the 5 honesty patterns are about HOW work 
 **The scorecard is a snapshot, not a roadmap.** It documents what is and what is not, as of 2026-05-28. It does NOT commit the platform to executing any of workstreams A-D — the user / operator decides priority. Future scorecards (next one suggested at the 100th-follow-up milestone or when the next systemic question surfaces) will update the snapshot.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 67th follow-up — 2026-05-28 — Substation retroactive review fixes (workstream A part 1 of 3)
+
+### What happened
+
+Reviewer agent run retroactively on commit `e8bce4b9` (substation `component_classifier-0.2.0-candidate` promotion). Verdict: REQUEST CHANGES. No critical findings; 5 Major findings + 10 minor. The substation commit is in better shape than solar was (M3 analog clean; inverse-frequency weight=0 verified harmless).
+
+### Major findings + fixes landed
+
+**MS1 — Model card had internally-contradictory state**.
+
+Top of card said current = 0.2.0-candidate real-data (line 3); lower sections still described 0.1.0 synthetic-only ("Training-data caveat — read before any deployment decision", "Metrics" table on synthetic v1 val, "Stage promotion criteria" status row claiming synthetic candidate is "Current state"). A regulator reading top-to-bottom would have concluded the head is synthetic-only.
+
+**Fix**: marked the "Training-data caveat" section as `⚠ SUPERSEDED 2026-05-25 by ADR-0007 AndrzejDD real-data adoption` and prepended a clear historical note; rewrote the Metrics section to point at the top-of-card real-data run for current canonical values, with the synthetic v1 table preserved as historical reference; updated the Stage promotion criteria table to reflect that `-candidate` is now real-data-validated under 0.2.0; rewrote the "Note on synthetic-data candidate" to be a synthetic→real progression note.
+
+**MS2 — COVERED_PLATFORM_CLASS_INDICES hardcoded as magic-int tuple**.
+
+`scripts/train_substation_component_huggingface_andrzejdd.py:80` had `COVERED_PLATFORM_CLASS_INDICES = (1, 2, 3, 5, 6, 8)` as a hardcoded literal. Single source of truth is the adapter's `SOURCE_TO_PLATFORM_CLASS` mapping; the covered set should be derived from it.
+
+**Fix**: added `CATCH_ALL_CLASS_IDX = 9` to the adapter as a named constant. Trainer now imports both and derives `COVERED_PLATFORM_CLASS_INDICES = tuple(sorted(set(SOURCE_TO_PLATFORM_CLASS.values()) - {CATCH_ALL_CLASS_IDX}))`. Verified at module-import that the derived tuple equals the original hardcoded `(1, 2, 3, 5, 6, 8)`. If a future commit adds or renames a source-class mapping, the trainer + eval auto-update without manual edit.
+
+**MS3 — Selection ≠ promotion gate (same shape as solar M4)**.
+
+Trainer selected best checkpoint by `balanced_acc_covered_classes` only; promotion gate is AND of `balanced_acc >= 0.30 AND reachable_classes >= 6`. Could pick highest-balanced-acc ckpt with `reachable_classes=5` while a lower-balanced-acc ckpt passes both gates.
+
+**Fix**: replaced the single-best tracking with gate-aware tracking — `best_gate_*` (best balanced_acc among gate-passers) + `best_score_*` (linear best for diagnostic fallback). Promote if any epoch passed both gates; else save the linear best as diagnostic. Per-epoch log now emits `gate=PASS|FAIL` alongside the metric. Empirically in the 2026-05-25 run all 10 epochs passed both gates so the selected ckpt is unchanged; the fix protects future tighter runs.
+
+**MS4 — "3 vs 4 of 10" zero-coverage numerical inconsistency**.
+
+Three places said "4 of 10 platform classes (bushing, transformer_radiator, conductor) have ZERO source-class coverage" — but the parenthetical lists 3 classes, not 4. Correct number is 3 (the platform indices NOT in `SOURCE_TO_PLATFORM_CLASS.values()` are {0, 4, 7} = {bushing, transformer_radiator, conductor}). Same file (MANIFEST.json) disagreed with itself between the structured `uncovered_classes_zero_training_data` field (correctly 3 entries) and the human-readable `honest_scope_caveats` string (incorrectly "4").
+
+**Fix**: corrected to "3 of 10" in:
+- `scripts/adapt_huggingface_andrzejdd_to_npz.py:26` (adapter docstring)
+- `scripts/adapt_huggingface_andrzejdd_to_npz.py:435` (MANIFEST string literal)
+- `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json:78`
+- `compliance/frameworks/intellectual_property.md:399` (IP framework §4.2 substation row)
+
+This is a per-class-coverage claim in a compliance artifact; the kind of thing a utility client would catch.
+
+**MS5 — Process gap (reviewer-gate skipped)**.
+
+Same M5 analogue as yesterday's solar 65th-follow-up. Documented in the 66th-follow-up scorecard; this 67th-follow-up IS the corrective action.
+
+### Minor fixes (deferred)
+
+Minor items ms1-ms10 from the reviewer report: unused `io` import, `return 0 if promote else 0` ambiguity, eval script ADR-0011 vs ADR-0007 docstring drift, etc. Not landed in this commit — deferred to a future cleanup pass. Documented in the reviewer report for traceability.
+
+### Files modified (69th follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/adapt_huggingface_andrzejdd_to_npz.py` | MS2: added `CATCH_ALL_CLASS_IDX = 9`. MS4: corrected "4" → "3" in docstring + MANIFEST string literal. |
+| `scripts/train_substation_component_huggingface_andrzejdd.py` | MS2: derive `COVERED_PLATFORM_CLASS_INDICES` from adapter source-of-truth. MS3: gate-aware best-checkpoint selection. |
+| `ml/training/substation/data/component_huggingface_andrzejdd_v1/MANIFEST.json` | MS4: "4" → "3" in `honest_scope_caveats[0]`. |
+| `compliance/frameworks/intellectual_property.md` | MS4: "4" → "3" in §4.2 substation 0.2.0-candidate row. |
+| `ml/cards/substation/component_classifier.md` | MS1: marked stale sections as historical; rewrote Metrics section + Stage promotion criteria. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 67th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No retraining**: empirically all 10 epochs passed both gates; MS3 fix doesn't change the selected ckpt for the existing run. `component_classifier-0.2.0-candidate.pt` unchanged.
+- **`_version.py` unchanged**: substation registry stays at `component_classifier-0.2.0-candidate`.
+- **Minor items ms1-ms10 not landed**: scope discipline (focus this commit on Major + Critical).
+
+### Cross-references
+
+- 65th + 66th follow-ups (precedent + scorecard motivating this workstream).
+- Reviewer agent report for `e8bce4b9` (in this session's transcript).
+- 68th follow-up (next: methane retroactive fixes — workstream A part 2 of 3).
+- 69th follow-up (next: agriculture retroactive fixes — workstream A part 3 of 3).
+
+### Honest scope reminder
+
+**No metrics changed.** The 0.2.0-candidate's val_top1=0.9768 and balanced_acc=0.9597 are unchanged. The fixes are documentation honesty (MS1, MS4), config-drift hardening (MS2), and gate-vs-selection consistency (MS3). The substation head retains all prior honest scope caveats (3 zero-coverage classes, distribution+substation mixed scope, held-out-customer-site gate for shadow advancement).
+
+**No new event types**: no new audit-log event types introduced.
