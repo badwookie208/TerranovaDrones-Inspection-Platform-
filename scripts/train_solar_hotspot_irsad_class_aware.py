@@ -49,6 +49,7 @@ from ml.inference.solar.thermal.models.hotspot_unet import HotspotUNet  # noqa: 
 from ml.training.solar.thermal.hotspot_train import (  # noqa: E402
     focal_tversky_loss,
 )
+from scripts.adapt_irsad_to_npz import POSITIVE_CLASSES  # noqa: E402  source-of-truth for chip-class routing
 
 DATA_ROOT = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "data" / "irsad_class_aware_v1"
 CKPT_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "checkpoints"
@@ -117,7 +118,6 @@ def _evaluate(
     pos_tp = pos_fp = pos_fn = pos_tn = 0
     neg_pos_pred_pixels = 0
     neg_total_pixels = 0
-    POS_CLASSES = ("Cell", "Cell-Multi", "Cracking", "Diode", "Diode-Multi", "Hot-Spot", "Hot-Spot-Multi")
     for image, mask_pos, mask_het, cls in loader:
         out = model(image)
         prob_main = torch.sigmoid(out["mask_logits"])
@@ -127,7 +127,7 @@ def _evaluate(
             cls_b = cls_list[b]
             target_main = mask_pos[b, 0].numpy()
             pred_b = pred_main[b, 0].numpy()
-            if cls_b in POS_CLASSES:
+            if cls_b in POSITIVE_CLASSES:
                 # Positive-class chip — accumulate F1 over mask_pos target
                 pos_tp += int(((pred_b == 1) & (target_main == 1)).sum())
                 pos_fp += int(((pred_b == 1) & (target_main == 0)).sum())
@@ -178,9 +178,15 @@ def main() -> int:
 
     CKPT_DIR.mkdir(parents=True, exist_ok=True)
     history = []
-    best_score = -1.0  # composite: f1 - 2*neg_fp_rate (rewards F1, penalises FP heavily)
-    best_state = None
-    best_epoch = 0
+    # Gate-aware selection per 65th-follow-up M4 fix: prefer the highest-F1
+    # epoch that PASSES BOTH promotion thresholds. Only if no epoch passes
+    # both do we fall back to the linear-score best for diagnostic value.
+    best_gate_f1 = -1.0
+    best_gate_state = None
+    best_gate_epoch = -1
+    best_score = -1.0
+    best_score_state = None
+    best_score_epoch = 0
     t0 = time.perf_counter()
 
     for epoch in range(DEFAULT_EPOCHS):
@@ -217,20 +223,33 @@ def main() -> int:
             epoch, train_loss, record["train_main_loss"], record["train_aux_loss"],
             val_metrics["pos_class_f1"], val_metrics["neg_class_fp_rate"], score,
         )
+        # Track BOTH gate-passers and linear-score best so the promotion
+        # rule and diagnostic-fallback are consistent (M4 fix).
+        passes_gate = (
+            val_metrics["pos_class_f1"] >= PROMOTION_F1_FLOOR
+            and val_metrics["neg_class_fp_rate"] <= PROMOTION_NEG_FP_CEILING
+        )
+        if passes_gate and val_metrics["pos_class_f1"] > best_gate_f1:
+            best_gate_f1 = val_metrics["pos_class_f1"]
+            best_gate_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            best_gate_epoch = epoch
         if score > best_score:
             best_score = score
-            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
-            best_epoch = epoch
+            best_score_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            best_score_epoch = epoch
 
     wall_secs = time.perf_counter() - t0
-    if best_state is not None:
-        model.load_state_dict(best_state)
 
+    # Promote if any epoch passed both gates; otherwise diagnostic from
+    # the linear-score best (gate-aware selection per 65th-follow-up M4).
+    promote = best_gate_state is not None
+    if promote:
+        model.load_state_dict(best_gate_state)
+        best_epoch = best_gate_epoch
+    elif best_score_state is not None:
+        model.load_state_dict(best_score_state)
+        best_epoch = best_score_epoch
     best_metrics = history[best_epoch]
-    promote = (
-        best_metrics["pos_class_f1"] >= PROMOTION_F1_FLOOR
-        and best_metrics["neg_class_fp_rate"] <= PROMOTION_NEG_FP_CEILING
-    )
 
     if promote:
         out_path = CKPT_DIR / CANDIDATE_NAME
@@ -241,7 +260,6 @@ def main() -> int:
             best_metrics["neg_class_fp_rate"], PROMOTION_NEG_FP_CEILING,
         )
     else:
-        # Save diagnostic checkpoint regardless (for honest negative inspection).
         out_path = CKPT_DIR / "hotspot_unet-0.3.0a-diagnostic.pt"
         torch.save({"model_state_dict": model.state_dict()}, out_path)
         logger.warning(
@@ -251,7 +269,14 @@ def main() -> int:
         )
 
     run_record = {
-        "training_corpus": "IRSAD class-aware v1 (4002 train + 999 val; same stratified subset as irsad_v1; seed=42)",
+        "training_corpus": (
+            "IRSAD class-aware v1 (4003 train + 998 val; "
+            "same seed=42 + same complement-of-training-subset as irsad_v1 "
+            "for held-out eval; train/val split differs by ~1 chip per class "
+            "from irsad_v1 because the class-aware adapter's "
+            "N_TRAIN_TARGET=4002, N_VAL_TARGET=999 vs irsad_v1's 4000+1000. "
+            "See 65th audit-doc follow-up M1."
+        ),
         "architecture": "HotspotUNet(enable_aux_head=True) per ADR-0012 cv-ml Option 1c",
         "loss": f"focal_tversky(mask_logits, mask_pos) + {AUX_LOSS_WEIGHT} * focal_tversky(aux_logits, mask_het)",
         "decision_threshold": DECISION_THRESHOLD,
@@ -260,7 +285,10 @@ def main() -> int:
         "promotion_f1_floor": PROMOTION_F1_FLOOR,
         "promotion_neg_fp_ceiling": PROMOTION_NEG_FP_CEILING,
         "promoted": promote,
+        "selection_method": "gate-aware (M4 fix): prefer best-F1 epoch passing both thresholds; else linear-score best for diagnostic",
         "best_epoch": best_epoch,
+        "best_gate_epoch": best_gate_epoch,  # -1 if no epoch passed both gates
+        "best_score_epoch": best_score_epoch,
         "best_metrics": best_metrics,
         "history": history,
         "wall_clock_secs": wall_secs,

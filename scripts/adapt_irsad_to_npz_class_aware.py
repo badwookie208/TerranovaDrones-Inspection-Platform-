@@ -49,9 +49,19 @@ Per-tile npz at `ml/training/solar/thermal/data/irsad_class_aware_v1/{train,val}
 
 Adapter re-uses existing helpers from `scripts/adapt_irsad_to_npz` to
 preserve the per-chip image conversion + stratified-subset selection
-discipline. Uses the SAME seed=42 + N_TRAIN_TARGET + N_VAL_TARGET so
-the chip selection is identical to irsad_v1 — only the mask synthesis
-differs.
+discipline. Uses the SAME seed=42 but DIFFERENT N_TRAIN_TARGET=4002
+N_VAL_TARGET=999 (vs irsad_v1's 4000+1000); the resulting chip
+selection is therefore NOT bit-identical to irsad_v1 — the per-class
+``n_picked = max(1, round(class_count * 5001 / total))`` and the
+val-split ratio ``999/5001`` differ from irsad_v1's ``5000`` and
+``1000/5000``. Empirically the train/val partition diverges by 1-2
+chips per class. The held-out EVAL complement is reconstructed from
+``_stratified_subset(meta, 5001, 42)`` and is identical to the
+class-aware adapter's selection, so the cross-sample eval is
+internally consistent for v0.3.x; the v0.2.0 eval reconstructs a
+DIFFERENT complement (n_target=5001 there too, but irsad_v1 was
+trained on n_target=5000). See 65th audit-doc follow-up M1 + m4 for
+the discipline trail.
 """
 
 import json
@@ -73,7 +83,6 @@ from scripts.adapt_irsad_to_npz import (  # noqa: E402
     POSITIVE_CLASSES,
     SEED,
     TILE_HW,
-    _binary_opening,
     _load_metadata,
     _stratified_subset,
     _synthesise_mask,

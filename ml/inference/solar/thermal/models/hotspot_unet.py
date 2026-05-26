@@ -178,11 +178,11 @@ class HotspotUNet(nn.Module):
 
         self.mask_head = nn.Conv2d(c1, 1, kernel_size=1)
         self.conf_head = nn.Conv2d(c1, 1, kernel_size=1)
+        # Heads are stored by key name in state_dict; aux_head is only
+        # present when enable_aux_head=True. Eval/inference loaders that
+        # need to support both architectures should sniff
+        # `"aux_head.weight" in state_dict` before constructing.
         if enable_aux_head:
-            # Auxiliary head for class-aware mask synthesis. Same shape
-            # as mask_head; trained against the "thermal heterogeneity,
-            # NOT defect" channel synthesized by the class-aware adapter
-            # on negative-class IRSAD chips.
             self.aux_head = nn.Conv2d(c1, 1, kernel_size=1)
 
     # ----- forward ----------------------------------------------------------

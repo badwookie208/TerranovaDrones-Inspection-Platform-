@@ -122,10 +122,14 @@ def main() -> int:
     logger.info("loaded %s; held-out: %d images", ckpt_label, len(held_out))
 
     device = torch.device("cpu")
-    model = HotspotUNet(in_channels=1, base_channels=32, enable_aux_head=True).to(device)
     state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     if isinstance(state, dict) and "model_state_dict" in state:
         state = state["model_state_dict"]
+    # Auto-detect whether the checkpoint carries an aux_head; this lets the
+    # eval point at a future non-aux v0.3.x candidate or even the v0.2.0
+    # baseline without a code change (65th-follow-up M3 fix).
+    has_aux_head = "aux_head.weight" in state
+    model = HotspotUNet(in_channels=1, base_channels=32, enable_aux_head=has_aux_head).to(device)
     model.load_state_dict(state)
     model.eval()
 

@@ -92,11 +92,7 @@ def _eval_one_frame(img_path: Path, model: HotspotUNet, device: torch.device) ->
         out = model(x)
     prob_main = torch.sigmoid(out["mask_logits"]).squeeze(0).squeeze(0).cpu().numpy()
     pred_mask = (prob_main > DECISION_THRESHOLD).astype(np.uint8)
-    # Diagnostic: the aux head should fire MORE on frames the model considers
-    # "heterogeneous but not defects" — surface its activation for inspection.
-    prob_aux = torch.sigmoid(out["aux_logits"]).squeeze(0).squeeze(0).cpu().numpy()
-    pred_aux_mask = (prob_aux > DECISION_THRESHOLD).astype(np.uint8)
-    return {
+    record = {
         "image_path_rel": str(img_path.relative_to(MENDELEY_ROOT)),
         "date": _date_from_path(img_path),
         "input_mean_pseudo_degC": float(image_arr.mean()),
@@ -105,10 +101,18 @@ def _eval_one_frame(img_path: Path, model: HotspotUNet, device: torch.device) ->
         "pred_positive_fraction": float(pred_mask.mean()),
         "pred_max_prob": float(prob_main.max()),
         "pred_mean_prob": float(prob_main.mean()),
-        "aux_positive_pixels": int(pred_aux_mask.sum()),
-        "aux_positive_fraction": float(pred_aux_mask.mean()),
-        "aux_max_prob": float(prob_aux.max()),
     }
+    # Aux-head diagnostics ONLY when the model carries an aux head (65th-
+    # follow-up M3 fix — eval supports both aux and non-aux checkpoints).
+    if "aux_logits" in out:
+        prob_aux = torch.sigmoid(out["aux_logits"]).squeeze(0).squeeze(0).cpu().numpy()
+        pred_aux_mask = (prob_aux > DECISION_THRESHOLD).astype(np.uint8)
+        record.update({
+            "aux_positive_pixels": int(pred_aux_mask.sum()),
+            "aux_positive_fraction": float(pred_aux_mask.mean()),
+            "aux_max_prob": float(prob_aux.max()),
+        })
+    return record
 
 
 def main() -> int:
@@ -130,10 +134,14 @@ def main() -> int:
         return 2
 
     device = torch.device("cpu")
-    model = HotspotUNet(in_channels=1, base_channels=32, enable_aux_head=True).to(device)
     state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     if isinstance(state, dict) and "model_state_dict" in state:
         state = state["model_state_dict"]
+    # Auto-detect whether the checkpoint carries an aux_head; this lets the
+    # eval point at a future non-aux v0.3.x candidate or even the v0.2.0
+    # baseline without a code change (65th-follow-up M3 fix).
+    has_aux_head = "aux_head.weight" in state
+    model = HotspotUNet(in_channels=1, base_channels=32, enable_aux_head=has_aux_head).to(device)
     model.load_state_dict(state)
     model.eval()
     logger.info("loaded %s", ckpt_label)
@@ -158,8 +166,8 @@ def main() -> int:
 
     pred_areas = [r["pred_positive_pixels"] for r in per_frame]
     pred_fracs = [r["pred_positive_fraction"] for r in per_frame]
-    aux_areas = [r["aux_positive_pixels"] for r in per_frame]
-    aux_fracs = [r["aux_positive_fraction"] for r in per_frame]
+    aux_areas = [r["aux_positive_pixels"] for r in per_frame if "aux_positive_pixels" in r]
+    aux_fracs = [r["aux_positive_fraction"] for r in per_frame if "aux_positive_fraction" in r]
 
     by_date: dict[str, list[dict]] = defaultdict(list)
     for r in per_frame:
@@ -175,7 +183,10 @@ def main() -> int:
             "mean_pred_positive_pixels": float(np.mean(areas)),
             "max_pred_positive_pixels": int(max(areas)),
             "median_pred_fraction": float(np.median([f["pred_positive_fraction"] for f in frames])),
-            "median_aux_fraction": float(np.median([f["aux_positive_fraction"] for f in frames])),
+            "median_aux_fraction": (
+                float(np.median([f["aux_positive_fraction"] for f in frames if "aux_positive_fraction" in f]))
+                if any("aux_positive_fraction" in f for f in frames) else None
+            ),
             "median_input_mean": float(np.median([f["input_mean_pseudo_degC"] for f in frames])),
         }
 
@@ -213,10 +224,11 @@ def main() -> int:
             "fraction_frames_with_predictions": float(np.mean(np.array(pred_areas) > 0)),
         },
         "global_stats_aux_head_diagnostic": {
-            "aux_positive_pixels_median": float(np.median(aux_areas)),
-            "aux_positive_pixels_mean": float(np.mean(aux_areas)),
-            "aux_positive_fraction_median": float(np.median(aux_fracs)),
-            "aux_positive_fraction_mean": float(np.mean(aux_fracs)),
+            "aux_head_present": bool(aux_areas),
+            "aux_positive_pixels_median": float(np.median(aux_areas)) if aux_areas else None,
+            "aux_positive_pixels_mean": float(np.mean(aux_areas)) if aux_areas else None,
+            "aux_positive_fraction_median": float(np.median(aux_fracs)) if aux_fracs else None,
+            "aux_positive_fraction_mean": float(np.mean(aux_fracs)) if aux_fracs else None,
             "interpretation": (
                 "The aux_head is supervised on negative-class chip masks. "
                 "If the architecture revision is working, the aux_head should "
@@ -253,9 +265,12 @@ def main() -> int:
         )
         logger.info("  delta median pred fraction: %+.4f", delta_frac)
     logger.info("")
-    logger.info("AUX-HEAD (heterogeneity) DIAGNOSTIC:")
-    logger.info("  median aux fraction: %.4f",
-                summary["global_stats_aux_head_diagnostic"]["aux_positive_fraction_median"])
+    aux_median = summary["global_stats_aux_head_diagnostic"]["aux_positive_fraction_median"]
+    if aux_median is not None:
+        logger.info("AUX-HEAD (heterogeneity) DIAGNOSTIC:")
+        logger.info("  median aux fraction: %.4f", aux_median)
+    else:
+        logger.info("AUX-HEAD: not present in this checkpoint")
     logger.info("")
     logger.info("written: %s", OUT_JSON)
     return 0

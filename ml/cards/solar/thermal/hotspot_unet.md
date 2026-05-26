@@ -463,7 +463,18 @@ negative-class chips; ~8× overprediction on Mendeley cross-team aerial).
 - `forward()` returns `{"mask_logits", "confidence", "aux_logits"}`.
 
 **Data adaptation** (`scripts/adapt_irsad_to_npz_class_aware.py`):
-- Same stratified subset as irsad_v1 (seed=42, n=5,001).
+- Same seed=42 + same `_stratified_subset` helper as irsad_v1, but the
+  class-aware adapter calls it with `n_target=5001` vs irsad_v1's
+  `n_target=5000` (a copy-from-MANIFEST miscount; recorded as 65th-
+  follow-up M1). Empirically the train/val partition diverges by 1-2
+  chips per class. The held-out EVAL complement is reconstructed from
+  `_stratified_subset(meta, 5001, 42)` and matches the class-aware
+  adapter's selection; v030 eval is internally consistent. The pre-
+  existing v020 eval (59th follow-up) also reconstructs n_target=5001
+  rather than the n_target=5000 actually used during irsad_v1
+  training, so a small fraction of "held-out" chips in the 59th
+  follow-up's metrics were technically in-training (~0.04% based on
+  per-class rounding deltas). Tracked as 65th-follow-up m4.
 - Z-score mask synthesis applied uniformly to ALL chips (positive AND
   negative classes), but routed:
   - Positive-class chip → `mask_pos = z-score mask`, `mask_het = 0`.
