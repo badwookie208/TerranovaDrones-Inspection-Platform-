@@ -5544,3 +5544,105 @@ The platform's discipline is to surface findings honestly + amend the plan + NOT
 **No new event types**: no new audit-log event types introduced.
 
 **Honest scope reminder**: this 61st follow-up records a workstream STOP, not a deliverable. The Roboflow REJECTION is itself the platform-discipline-working-as-designed audit-evidence. Zero claims of "substation domain advanced" or "stronger held-out adopted" today. The substation domain is in the same posture at session-close as it was at session-start.
+
+## ADR-0012 — Solar real-data adoption framework drafted (2026-05-26 sixty-second follow-up)
+
+**Trigger**: 61st follow-up closed the Roboflow substation rejection without advancing the substation domain. User pivoted to the next-ranked workstream from the 2026-05-26 menu: the solar framework ADR. The 49th + 60th audit-doc follow-ups had flagged solar's structural inconsistency — solar's ADR-0001 predates the framework-vs-selection ADR split, leaving solar as the only domain without a candidate-roster framework analogous to ADR-0004 (substation) / ADR-0005 (agriculture) / ADR-0008 (methane).
+
+### Multi-agent research pass (parallel 2026-05-26)
+
+1. **`compliance` agent** — WebSearch + WebFetch for publicly-distributable solar PV thermal hotspot / anomaly datasets with explicit permissive licenses on host page. Cast a wide net: academic supplementary (Mendeley / Zenodo / HuggingFace / SciDB / Kaggle / Roboflow); industry-consortium (EPRI / FLIR Conservator / Raptor Maps competition); NIST / IEEE standards-body; per-tenant operator-collected analogue; synthetic fallback.
+
+2. **`cv-ml` agent** — read the solar head + adapter + the 59th-follow-up class-semantic finding; answered six structured questions covering: (a) head architectural-limitation analysis + revision options ranked; (b) what ground-truth labels a stronger held-out needs; (c) whether cross-corpus combined training would fix the class-semantic gap (HONEST ANSWER: averaging, not curing, per GWHD precedent in the 58th follow-up); (d) head readiness ranking for Stage 2 cv-ml work; (e) Stage 1 alternatives if IRSAD MIT becomes blocked; (f) honest-scope caveats ADR-0012 must NOT promise.
+
+### Convergent findings (both agents)
+
+**Three Stage 2 cross-team held-out candidates with verbatim explicit permissive licenses verified on host page 2026-05-26**:
+
+- **Mendeley Data 82vzccxb6y** — Pruthviraj et al. (Tshwane / Indian solar field) — **CC BY 4.0** verbatim. 277 LWIR (7-13 µm; 336×256) aerial frames; utility-scale field; Zenmuse XT on DJI Matrice 100; accompanying environmental data.
+- **Mendeley Data 5ssmfpgrpc / PVMD** — Tshwane DISPLAY laboratory 2024 — **CC BY 4.0** verbatim. 1,000 images (350 hotspot / 350 crack / 300 shading); DJI Mavic 3 Thermal 640×512 + paired RGB; module-level controlled laboratory.
+- **HuggingFace `Manishsahu53/Solar-Panel-Thermal-Drone-UAV-Images`** — **apache-2.0** verbatim. ~100 sample images in preview; DJI drone; utility-scale solar plant; India.
+
+**Rejected / deferred** per the post-Roboflow hardened discipline (the 61st audit-doc follow-up):
+
+- **PV-S3 / UCF-EL** (arXiv 2404.13693) — REJECT, wrong modality (EL not thermal).
+- **PVEL-AD** (Hebei UT / BUAA, Su et al.) — REJECT, wrong modality + form-gated access (institutional-email-only).
+- **Kaggle `pkdarabi/solarpanel`** — DEFER, license unverifiable (Kaggle SPA-rendered).
+- **Multiple Roboflow Universe solar-thermal pages** — DEFER all (SPA-rendered).
+- **Raptor Maps competition data** — DEFER, no second open corpus identified beyond IRSAD.
+- **EPRI photovoltaic/solar thermal subset** — DEFER, no public dataset surfaced.
+- **FLIR / Teledyne FLIR PV subsets** — DEFER, vendor MSA + license verification required.
+- **IEA PVPS Task 13 datasets** — REJECT, wrong modality (module-electrical, not thermal-image).
+- **NIST PV reliability test corpora** — REJECT, no public thermal-image corpus.
+- **IEC 61215 / 61730 reference imagery** — REJECT, IEC-copyrighted.
+
+### Key cv-ml finding: class-semantic limitation lives in the MASK-SYNTHESIS PROTOCOL, not corpus diversity
+
+The 59th audit-doc follow-up's class-semantic limitation (4.07% false-positive rate on negative-class chips) is the result of IRSAD's adapter synthesizing mask labels via robust z-score thresholding for positive classes + zero-mask for negative classes. **At inference the CNN can't distinguish positive defects (Cell, Cracking, Diode) from negative thermal heterogeneity (Offline-Module, Shadowing, Soiling)** because both look like "thermal heterogeneity" in the input.
+
+**Multi-corpus training would NOT fix this** (per the GWHD precedent in the 58th follow-up — 18-source-trained agriculture model still had per-domain MAE range 0.73-4.03). The fix is architecture revision: **class-aware mask synthesis** (cv-ml agent's Option 1c) — emit a two-channel target where channel 0 = current "defect" mask (positive classes) + channel 1 = "thermal heterogeneity, not defect" mask synthesized via the SAME z-score logic on negative-class chips; add an auxiliary `aux_head: nn.Conv2d(c1, 1, 1)` to `HotspotUNet`; train with an auxiliary BCE loss term. Days of work; no new labels needed.
+
+ADR-0012 flags this as the **paired cv-ml workstream** alongside any Stage 2 corpus adoption. Multi-corpus training + architecture revision together close the 59th-follow-up gap; either alone is insufficient.
+
+### Decision (ADR-0012 landing 2026-05-26)
+
+**ADR-0012 lands as a FRAMEWORK ADR** documenting:
+- The retroactive candidate roster (5 enumerated candidates: IRSAD Stage 1 + 3 Stage 2 cross-team held-out candidates + per-tenant Candidate 5 OPERATIONAL path + synthetic Candidate 6 fallback).
+- The selection criteria (8 criteria; re-derived per-head for solar's specific contract; thresholds different from substation's NETA-tier requirements).
+- The first-Stage-2-adoption analysis: Mendeley Candidate 2 + Mendeley Candidate 3 paired (analogous to methane ADR-0011's Stanford-AVIRIS + EMIT pairing).
+- The cv-ml architecture-revision flag (class-aware mask synthesis — Stage 2 paired workstream).
+- Honest-scope caveats — what the ADR explicitly does NOT promise (no -shadow advancement; no radiometric calibration; no chip-vs-ortho distribution-shift mitigation; no NETA-style severity-tier ground truth).
+
+**Same posture as ADR-0004 / ADR-0005 / ADR-0008**: framework only; no Stage 2 selection made; per-Stage-2-corpus follow-up ADR lands actual selection.
+
+### Cross-domain structural consistency milestone
+
+With ADR-0012 landed (Proposed status), **all four platform domains now have framework ADRs**:
+
+| Domain | Framework ADR | Stage 1 selection ADR | Stage 1 head |
+|---|---|---|---|
+| Solar | **ADR-0012 (NEW)** | ADR-0001 (predates split; folds framework+selection together) | `hotspot_unet-0.2.0-candidate` |
+| Substation | ADR-0004 | ADR-0007 | `component_classifier-0.2.0-candidate` |
+| Agriculture | ADR-0005 | ADR-0006 | `plant_counter-0.2.0-candidate` |
+| Methane | ADR-0008 | ADR-0011 (supersedes withdrawn ADR-0009) | `hyperspectral_plume_detector-0.2.0-candidate` |
+
+Twelve ADRs total now; 4 framework ADRs; 4 Stage 1 selection ADRs; 1 architecture decision ADR (ADR-0010); 2 format ADRs (ADR-0002, ADR-0003); 1 superseded Stage 1 selection (ADR-0009 WITHDRAWN). All four domains' real-data adoption discipline is now structurally consistent.
+
+### Files added (62nd follow-up)
+
+| Path | Change |
+|---|---|
+| `docs/adr/ADR-0012-solar-real-data-adoption.md` | NEW (~370 lines) — the solar real-data adoption framework ADR. Status: Proposed. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 62nd follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **ADR-0001 status unchanged**: still the existing solar Stage 1 ADR. ADR-0012 retroactively complements ADR-0001 without superseding it (ADR-0001 made a SELECTION; ADR-0012 documents the FRAMEWORK that ADR-0001 implicitly used).
+- **`ml/inference/solar/thermal/_version.py` registry unchanged**: `hotspot_unet-0.2.0-candidate` stays the canonical.
+- **`ml/cards/solar/thermal/hotspot_unet.md` unchanged**: the 59th-follow-up class-semantic finding is already documented there; ADR-0012 cross-references it but doesn't restate.
+- **`compliance/frameworks/intellectual_property.md` §4.2 unchanged**: no new training-data row (no Stage 2 adoption today).
+- **`compliance/frameworks/supplier_relationships.md` unchanged**: no new supplier register row (no Mendeley / HuggingFace onboarding today).
+
+### Pytest
+
+**197/197 passing** (documentation-only workstream; no code paths affected).
+
+### NOT in this 62nd follow-up (tagged for future)
+
+- **Stage 2 cross-team held-out selection ADR** (per-corpus Mendeley + HuggingFace adoption — would be ADR-0013 or later if pursued). Analogous to the substation / agriculture / methane Stage 1 selection ADRs.
+- **Stage 2 architecture revision** (class-aware mask synthesis in `adapt_irsad_to_npz.py` + `HotspotUNet`). Could land as a sibling ADR OR be folded into the Stage 2 adoption workstream.
+- **Stage 3 cross-corpus training** (combined IRSAD + Mendeley + HuggingFace with hand-annotated mask correction). Larger workstream; future ADR.
+- **Per-tenant Candidate 5 onboarding** (per-tenant DPA addendum work). External coordination.
+
+### Cross-references
+
+- ADR-0012 (this follow-up's primary artifact): `docs/adr/ADR-0012-solar-real-data-adoption.md`.
+- Predecessor ADR (the existing solar Stage 1, predates the framework split): `docs/adr/ADR-0001-solar-hotspot-irsad-dataset.md`.
+- Sibling framework ADRs: ADR-0004, ADR-0005, ADR-0008.
+- 49th audit-doc follow-up (the original structural-inconsistency call-out for solar).
+- 59th audit-doc follow-up (the class-semantic finding that motivates the Stage 2 architecture-revision flag).
+- 61st audit-doc follow-up (the post-Roboflow hardened discipline that filtered the candidate roster).
+
+**No new event types**: no new audit-log event types introduced.
+
+**Honest scope reminder**: ADR-0012 is documentation only. Zero claims of "solar domain advanced" — `hotspot_unet-0.2.0-candidate` stays at `-candidate` with the 59th-follow-up class-semantic limitation unchanged. The advancement is purely STRUCTURAL: solar now has a framework ADR consistent with the other three domains. **The cross-domain framework-ADR milestone is the deliverable, not any head-stage advancement.**
