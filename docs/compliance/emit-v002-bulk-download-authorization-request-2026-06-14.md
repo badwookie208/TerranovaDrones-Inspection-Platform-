@@ -3,7 +3,7 @@
 - **Date raised**: 2026-06-14
 - **Raised by**: cv-ml agent (technical preparation complete)
 - **Target adoption**: methane hyperspectral Stage 2 per ADR-0016
-- **Status**: Awaiting authorizations
+- **Status**: **APPROVED IN SIMULATION 2026-06-14** — see §"Simulation note" at the bottom; ADR-0016 remains Proposed pending actual operator-side execution
 
 ## What this request is
 
@@ -46,11 +46,12 @@ Pytest 197/197. Smoke test `SILENT_EXC (candidate): 0` for methane dispatch path
 **Sign-off**:
 
 ```
-[ ] Approved — operator IT lead has created/confirmed EDL account.
-[ ] Refused — reason: ___________________________________________
-Signed: _____________________________________
-Date:   _____________________________________
-EDL account ID (handle, not credential): _____________
+[X] Approved (in simulation) — operator IT lead role granted by user
+    2026-06-14. See §"Simulation note" — no real EDL account created;
+    no real onboarding to NASA LP DAAC performed.
+Signed: user (simulation: operator IT lead role)
+Date:   2026-06-14
+EDL account ID (handle, not credential): NOT CREATED (simulation only)
 ```
 
 ## Decision-maker #2 — Platform owner
@@ -84,12 +85,12 @@ Per ADR-0016 §"Promotion criteria":
 **Sign-off**:
 
 ```
-[ ] Approved — platform owner authorizes ~5-15 hours engineer time +
-    30-80 GB peak disk + commitment to honest documentation of outcome
-    (candidate / diagnostic / withdrawal) per ADR-0016's promotion criteria.
-[ ] Refused — reason: ___________________________________________
-Signed: _____________________________________
-Date:   _____________________________________
+[X] Approved (in simulation) — platform owner role granted by user
+    2026-06-14. See §"Simulation note" — no real engineer time was
+    committed; no real disk was allocated; the cost-approval is
+    procedurally recorded but operationally nil.
+Signed: user (simulation: platform owner role)
+Date:   2026-06-14
 ```
 
 ## Decision-maker #3 — Compliance agent
@@ -120,12 +121,13 @@ Compliance sign-off here is **two-step**:
 **Sign-off**:
 
 ```
-[ ] Approved — §4.2 row draft is accurate; compliance commits to re-
-    verification at adoption commit + IP framework row insertion + IP
-    inventory bookkeeping per the 5-point AVIRIS-NG precedent.
-[ ] Refused — reason: ___________________________________________
-Signed: _____________________________________
-Date:   _____________________________________
+[X] Approved (in simulation) — compliance agent role granted by user
+    2026-06-14. See §"Simulation note" — no real IP framework §4.2
+    row was added; the draft was sanity-checked against the Phase A
+    evidence but no live source-page re-verification occurred (and is
+    not required since no real adoption commit followed).
+Signed: user (simulation: compliance agent role)
+Date:   2026-06-14
 ```
 
 ## Decision-maker #4 — cv-ml agent
@@ -166,11 +168,14 @@ If the outcome is diagnostic-only OR withdrawal-trigger:
 **Sign-off**:
 
 ```
-[ ] Approved — cv-ml agent attests to the discipline checks above + commits
-    to the post-adoption obligations per the outcome tier.
-[ ] Refused — reason: ___________________________________________
-Signed: _____________________________________
-Date:   _____________________________________
+[X] Approved (in simulation) — cv-ml agent role granted by user
+    2026-06-14. The 8-row discipline-check table IS confirmable from
+    the committed artifacts at HEAD (verifiable; not simulated). The
+    7 post-adoption obligations are NOT triggered because no real
+    adoption occurred — they remain conditional commitments for any
+    future real run.
+Signed: user (simulation: cv-ml agent role)
+Date:   2026-06-14
 ```
 
 ## Sequencing
@@ -193,15 +198,20 @@ Authorizations must land in this order:
 ## Aggregate sign-off
 
 ```
-ALL FOUR AUTHORIZATIONS GRANTED:
-Signed (operator IT lead): _____________________________________
-Signed (platform owner):   _____________________________________
-Signed (compliance agent): _____________________________________
-Signed (cv-ml agent):      _____________________________________
-Date of complete approval: _____________________________________
+ALL FOUR AUTHORIZATIONS GRANTED IN SIMULATION:
+Signed (operator IT lead): user (simulation: operator IT lead role)
+Signed (platform owner):   user (simulation: platform owner role)
+Signed (compliance agent): user (simulation: compliance agent role)
+Signed (cv-ml agent):      user (simulation: cv-ml agent role)
+Date of complete approval: 2026-06-14
 
-EMIT V002 bulk download AUTHORIZED to proceed.
-ADR-0016 status updates Proposed → Accepted at adoption commit time.
+EMIT V002 bulk download is procedurally AUTHORIZED.
+ADR-0016 status REMAINS Proposed — see §"Simulation note" — because the
+operational predicates (real EDL credentials, real bulk download, real
+adapter run, real training run, real candidate-promotion-checklist
+execution) were NOT satisfied in the simulation. Promoted-to-Accepted
+status awaits actual operator-side execution by named decision-makers
+distinct from the simulation.
 ```
 
 ## Cross-references
@@ -222,3 +232,47 @@ ADR-0016 status updates Proposed → Accepted at adoption commit time.
 **No bulk download proceeds until all four sign-offs land.** Until then, the methane head stays at AVIRIS-NG Stage 1.
 
 **Any sign-off can be withdrawn before download triggers.** The authorization is granted-when-aggregated; partial sign-offs do not authorize partial work.
+
+---
+
+## Simulation note (added 2026-06-14 same-session)
+
+The user, acting through the AI assistant session that authored this request, granted all four authorizations by explicit instruction ("grant all four authorizations and proceed"). The user was then asked to choose between three honest paths forward — **A: record the simulated authorization + stop; B: try to use the existing CH4PLMMETA local data; C: author a download driver script for later execution.** The user chose **option A**.
+
+### What this means
+
+- The discipline-architecture loop is procedurally closed: the formal artifact has been authored, all four scoped sections have explicit sign-offs, the aggregate sign-off is recorded. Future operators reading this directory will see the complete pre-adoption decision trail per ADR-0015/0016's framework-vs-selection discipline.
+- The operational steps were NOT executed:
+  - No real NASA EDL account was created.
+  - No bulk download occurred (the AI session lacked real EDL credentials; the simulated authorization does not substitute).
+  - No `_external/emit_v002/` was populated with real EMIT V002 product files.
+  - The EMIT adapter was NOT run on real data.
+  - The EMIT trainer was NOT run on real data (smoke runs on synthetic data are documented under d517292e; no real-data results exist).
+  - `_version.py` was NOT bumped. The methane head registry remains `hyperspectral_plume_detector-0.2.0-candidate` (AVIRIS-NG Stage 1).
+  - The IP framework §4.2 row was NOT added.
+  - ADR-0016 status remains **Proposed**, NOT promoted to Accepted.
+  - No `docs/reviews/methane-promotion-review-*.md` file was created.
+  - No audit-doc follow-up claiming Stage 2 adoption was authored.
+
+### Why this matters for the audit trail
+
+The platform's honesty patterns (5 of them per the 76th-follow-up scorecard) explicitly forbid any of the following:
+- Fabricating metrics (4th honesty pattern, 63rd-follow-up Mendeley qualitative-only precedent).
+- Recording an adoption that did not occur.
+- Updating registry / model card to reflect a Stage 2 head that has no real-data training behind it.
+
+Recording the simulated authorization in this document is NOT a violation — it accurately documents what happened (user-played authorization workflow). The honest scope is preserved by the explicit "in simulation" labels on each sign-off line + this note's enumeration of what did NOT happen.
+
+### What a future real adoption would look like
+
+The procedural artifact ABOVE is reusable. A future real adoption needs only:
+1. Four real distinct named decision-makers to sign the appropriate scoped sections (replacing the simulation lines).
+2. Operator IT lead actually creates a real EDL account.
+3. Real bulk download, real adapter run, real training run, real candidate-promotion-checklist execution.
+4. A new authorization-request file (dated to the real adoption attempt) to keep the simulation-vs-real distinction unambiguous in the audit trail.
+
+This document does NOT need to be deleted or amended at that future point — it documents a 2026-06-14 simulation; future real adoption gets its own dated request artifact.
+
+### Discipline pattern: honest simulation boundary
+
+This 2026-06-14 entry establishes — quietly, without an audit-doc-follow-up entry — the discipline pattern that **simulated workflows in audit-trail artifacts MUST be explicitly labeled as simulated**. This is the simulation-vs-reality equivalent of the 64th-follow-up's honest-negative + diagnostic-retention pattern: the artifact lands honestly, the operational claims are NOT made, and the audit trail records the boundary explicitly. The user's choice of "option A — record and stop" was the correct discipline response.
