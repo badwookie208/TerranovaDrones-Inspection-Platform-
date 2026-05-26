@@ -66,9 +66,8 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Literal, Optional, Union
 
 import pyproj
-from shapely.geometry import MultiPolygon, Polygon, shape
-from shapely.ops import transform as shapely_transform, unary_union
 
+from flight_ops.geofence import union_polygons_buffered
 from flight_ops.mission import CaptureMode, GimbalAction, Mission, Waypoint
 
 
@@ -223,6 +222,11 @@ class SubstationMissionSpec:
 # --------------------------------------------------------------------------- #
 
 
+# Intentional module-global per reviewer-agent 2026-06-30 m3:
+# pyproj.Geod construction at import time is cheap + lets _bearing_and_distance
+# below avoid re-construction on every call (bearing computations are called
+# once per inspection target during mission building — hot path during candidate-
+# stage advancement).
 _GEOD = pyproj.Geod(ellps="WGS84")
 
 
@@ -314,39 +318,16 @@ def build_substation_mission(spec: SubstationMissionSpec) -> Mission:
             )
         )
 
-    # Build geofence (optional).
+    # Build geofence (optional). Delegates to union_polygons_buffered per
+    # reviewer-agent 2026-06-30 m1 — factors out the UTM-projection pattern
+    # to the shared helper in flight_ops.geofence.
     geofence_geojson_str: Optional[str] = None
     if spec.bay_polygons_geojson:
-        polygons: list[Polygon] = []
-        for bay_geojson in spec.bay_polygons_geojson:
-            if isinstance(bay_geojson, str):
-                bay_obj = json.loads(bay_geojson)
-            else:
-                bay_obj = bay_geojson
-            geom = shape(bay_obj)
-            if not isinstance(geom, Polygon):
-                raise ValueError(
-                    f"bay_polygons_geojson entries must be Polygons; got {geom.geom_type}"
-                )
-            polygons.append(geom)
-        bays_union = unary_union(polygons)
-        if spec.geofence_buffer_m > 0:
-            # Buffer in UTM-projected meters for meter-accurate margin.
-            centroid = bays_union.centroid
-            utm_zone = math.floor((centroid.x + 180.0) / 6.0) + 1
-            utm_epsg = (32600 if centroid.y >= 0 else 32700) + utm_zone
-            to_utm = pyproj.Transformer.from_crs(
-                "EPSG:4326", f"EPSG:{utm_epsg}", always_xy=True
-            ).transform
-            to_wgs = pyproj.Transformer.from_crs(
-                f"EPSG:{utm_epsg}", "EPSG:4326", always_xy=True
-            ).transform
-            utm_geom = shapely_transform(to_utm, bays_union)
-            buffered_utm = utm_geom.buffer(spec.geofence_buffer_m)
-            buffered_wgs = shapely_transform(to_wgs, buffered_utm)
-            geofence_geojson_str = json.dumps(buffered_wgs.__geo_interface__)
-        else:
-            geofence_geojson_str = json.dumps(bays_union.__geo_interface__)
+        geofence_dict = union_polygons_buffered(
+            spec.bay_polygons_geojson,
+            buffer_m=spec.geofence_buffer_m,
+        )
+        geofence_geojson_str = json.dumps(geofence_dict)
 
     return Mission(
         mission_id=spec.mission_id,

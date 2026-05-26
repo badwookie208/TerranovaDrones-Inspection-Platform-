@@ -139,6 +139,24 @@ def test_refiner_combined_version_both_candidate_passes() -> None:
     assert is_detection_publishable_for_customer(d, tenant_id="tenant_a") is True
 
 
+def test_tenant_id_trailing_whitespace_isolation_holds() -> None:
+    """Per reviewer-agent 2026-06-30 m4: whitespace-corrupted tenant_id strips both sides."""
+    d = _det(tenant_id="tenant_a ")  # trailing space — malformed JSON record
+    assert is_detection_publishable_for_customer(d, tenant_id="tenant_a") is True
+    # And the inverse — requesting tenant with whitespace also strips.
+    d2 = _det(tenant_id="tenant_a")
+    assert is_detection_publishable_for_customer(d2, tenant_id="  tenant_a  ") is True
+
+
+def test_tenant_id_non_string_in_detection_rejected() -> None:
+    """Per reviewer-agent 2026-06-30 m4: malformed detection with non-string tenant_id rejected."""
+    d = _det()
+    d["tenant_id"] = None  # type: ignore[assignment]
+    assert is_detection_publishable_for_customer(d, tenant_id="tenant_a") is False
+    d["tenant_id"] = 42  # type: ignore[assignment]
+    assert is_detection_publishable_for_customer(d, tenant_id="tenant_a") is False
+
+
 # --------------------------------------------------------------------------- #
 # filter_detections_for_customer
 # --------------------------------------------------------------------------- #

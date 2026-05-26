@@ -8,8 +8,12 @@ Per ADR-0026 §"Forward work" Priority 1, this module provides:
 2. Mission-level validation: returns the list of waypoints that violate
    a supplied geofence (horizontal-position constraint).
 3. Polygon union + meter-buffered helper (factors out the UTM-projection
-   pattern that ``targets/solar_array.py`` and ``targets/substation.py``
-   currently inline).
+   pattern). Used by ``targets/substation.py`` for bay-polygon geofence
+   buffering as of reviewer-agent 2026-06-30 m1 closure. ``targets/
+   solar_array.py`` continues to inline UTM projection because its grid-
+   generation math reuses the same projection across both row-spacing
+   computation AND boundary buffering — calling ``union_polygons_buffered``
+   would re-project unnecessarily.
 4. LAANC airspace interface with a stub implementation + scaffold for
    future FAA UAS Facility Maps integration.
 

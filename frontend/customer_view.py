@@ -107,8 +107,17 @@ def is_detection_publishable_for_customer(
         policy = CustomerViewPolicy()
 
     # Tenant isolation — FIRST gate (working agreement #2 precedence).
+    # Per reviewer-agent 2026-06-30 m4: strip both sides to defend against
+    # malformed detection records (e.g. JSON with trailing whitespace).
+    # The upstream construction-time gate on dataclasses (Mission /
+    # SubstationDetection / etc.) catches whitespace at instantiation,
+    # but customer_view operates on JSON dicts AFTER serialization where
+    # that gate doesn't re-fire.
     if policy.tenant_isolation_required:
-        if detection.get("tenant_id") != tenant_id:
+        det_tenant = detection.get("tenant_id")
+        if not isinstance(det_tenant, str):
+            return False
+        if det_tenant.strip() != tenant_id.strip():
             return False
 
     # Scaffold model version gate.

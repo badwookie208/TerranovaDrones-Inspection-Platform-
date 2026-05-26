@@ -38,12 +38,11 @@ Candidate advancement requires:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
 from geo._version import MODEL_VERSION_REGISTRY, PipelineVersion
-from geo.pipelines.contracts import BoundingBox, Capture, Orthomosaic
+from geo.pipelines.contracts import Capture, Orthomosaic
 
 
 class SubstationOrthomosaicStitchingPipeline:
