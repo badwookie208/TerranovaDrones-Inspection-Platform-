@@ -19,7 +19,11 @@ CRS convention
 - Source CRS is always recorded in output file metadata — never silently reprojected.
 """
 
+from geo._version import MODEL_VERSION_REGISTRY, PipelineVersion
+
 __all__ = [
+    "MODEL_VERSION_REGISTRY",
+    "PipelineVersion",
     "transform",
     "metrics",
     "utm",
