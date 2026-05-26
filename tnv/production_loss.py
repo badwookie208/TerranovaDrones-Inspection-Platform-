@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Iterable
 
-from .classify import ClassifiedAnomaly
+from .classify import ClassifiedAnomaly, severity_to_priority
 
 
 @dataclass
@@ -53,6 +53,14 @@ def compute_per_anomaly_loss(
         n = _module_count_for(a, model)
         kw_affected = (model.module_w_dc / 1000.0) * a.production_derate * n
         a.kw_affected = round(kw_affected, 3)
+        # Per-anomaly $ loss (salvaged from HelioSight 2026-05-26). The
+        # template's punchlist column reads this directly; the by_class
+        # aggregation in summarize() also uses it (no double-counting).
+        a.annual_loss_usd = round(
+            a.kw_affected * model.specific_yield_kwh_per_kw
+            * model.performance_ratio * model.tariff_usd_per_kwh,
+            0,
+        )
         out.append(a)
     return out
 
@@ -84,6 +92,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
                 "class_slug": a.class_slug,
                 "class_name": a.class_name,
                 "severity": a.severity,
+                "priority": severity_to_priority(a.severity),
                 "count": 0,
                 "kw_affected": 0.0,
                 "annual_loss_usd": 0.0,
@@ -109,6 +118,20 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         0,
     )
     high_sev_count = sum(1 for a in real if a.severity in ("High", "Medium-High"))
+
+    # P0 + P1 recoverable headline (salvaged from HelioSight CEO Brief §7).
+    # CFO-friendly figure for the report cover hero card: estimated annual
+    # revenue recoverable if all P0 (safety/fire) + P1 (urgent production
+    # loss) anomalies are repaired. P0/P1 in TerranovaDrones map to severity
+    # in {"High", "Medium-High"} via SEVERITY_TO_PRIORITY in tnv/classify.py.
+    p1_recoverable_kw = sum(
+        a.kw_affected for a in real if a.severity in ("High", "Medium-High")
+    )
+    p1_recoverable_annual_usd = round(
+        p1_recoverable_kw * model.specific_yield_kwh_per_kw
+        * model.performance_ratio * model.tariff_usd_per_kwh,
+        0,
+    )
 
     # Headline sentence
     if not real:
@@ -150,6 +173,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         "high_severity_count": high_sev_count,
         "affected_kw": total_kw,
         "annual_revenue_loss_usd": total_annual_usd,
+        "p1_recoverable_annual_usd": p1_recoverable_annual_usd,
         "by_class": by_class,
         "priority_actions": priority_actions,
         "headline": headline,

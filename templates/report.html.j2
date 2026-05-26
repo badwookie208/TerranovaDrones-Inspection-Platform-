@@ -29,6 +29,37 @@
     @bottom-center { content: ""; border-top: none; }
     @bottom-right  { content: ""; border-top: none; }
   }
+
+  /* CFO-facing hero card on the cover page. Salvaged from HelioSight
+     (2026-05-26): "Estimated Annual Loss Recoverable" headline framing
+     per the CEO Brief §7. Severity-to-priority mapping per tnv/classify.py
+     SEVERITY_TO_PRIORITY. */
+  .headline {
+    background: #f9fafb; border-left: 4pt solid #f59e0b;
+    padding: 18pt 22pt; margin-top: 24pt; border-radius: 4pt;
+  }
+  .headline .label {
+    font-size: 9pt; text-transform: uppercase; letter-spacing: 1pt;
+    color: #6b7280;
+  }
+  .headline .value {
+    font-size: 28pt; font-weight: 700; color: #111827; margin-top: 4pt;
+  }
+  .headline .note {
+    margin-top: 4pt; font-size: 9pt; color: #6b7280;
+  }
+
+  /* Priority pills (P0-P3) — colored badges salvaged from HelioSight.
+     Used in by_class table + punchlist alongside the canonical IEC TS
+     62446-3 severity string. */
+  .priority-pill {
+    display: inline-block; padding: 1pt 6pt; border-radius: 8pt;
+    font-size: 8pt; font-weight: 700; color: white;
+  }
+  .priority-P0 { background: #dc2626; }  /* red — safety / fire risk */
+  .priority-P1 { background: #ea580c; }  /* orange — urgent production loss */
+  .priority-P2 { background: #ca8a04; }  /* amber — monitor + schedule */
+  .priority-P3 { background: #6b7280; }  /* gray — defer to scheduled maintenance */
 </style>
 </head>
 <body>
@@ -64,6 +95,19 @@
     </div>
   </div>
 
+  {# CFO headline card — only shown when there's a recoverable amount to recover.
+     Salvaged from HelioSight (2026-05-26): the page that sells the report. #}
+  {% if summary and summary.p1_recoverable_annual_usd > 0 %}
+  <div class="headline">
+    <div class="label">Estimated Annual Loss Recoverable (P0 + P1)</div>
+    <div class="value">${{ "{:,.0f}".format(summary.p1_recoverable_annual_usd) }}</div>
+    <div class="note">
+      If all P0 (safety) and P1 (urgent) anomalies are repaired at the
+      modeled tariff of ${{ loss_model.tariff_usd_per_kwh }}/kWh.
+    </div>
+  </div>
+  {% endif %}
+
   <footer class="cover-footer">
     {% if customer.logo_path %}
       <img class="customer-logo" src="{{ customer.logo_path }}" alt="{{ customer.name }}">
@@ -89,12 +133,13 @@
 
 <h2>Findings by class</h2>
 <table class="data">
-<thead><tr><th>Class</th><th>Count</th><th>Severity</th><th>kW affected</th><th>Annual $ loss</th></tr></thead>
+<thead><tr><th>Class</th><th>Count</th><th>Priority</th><th>Severity</th><th>kW affected</th><th>Annual $ loss</th></tr></thead>
 <tbody>
 {% for row in summary.by_class %}
   <tr>
     <td>{{ row.class_name }}</td>
     <td>{{ row.count }}</td>
+    <td><span class="priority-pill priority-{{ row.priority }}">{{ row.priority }}</span></td>
     <td class="sev-{{ row.severity|lower }}">{{ row.severity }}</td>
     <td>{{ "%.2f"|format(row.kw_affected) }}</td>
     <td>${{ "{:,.0f}".format(row.annual_loss_usd) }}</td>
@@ -104,6 +149,7 @@
 <tfoot>
   <tr class="total"><td>Total</td>
     <td>{{ summary.anomaly_count }}</td>
+    <td>&mdash;</td>
     <td>&mdash;</td>
     <td>{{ "%.2f"|format(summary.affected_kw) }}</td>
     <td>${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</td>
@@ -165,7 +211,7 @@
 <thead>
 <tr>
   <th>ID</th><th>Class</th><th>Inverter / String</th>
-  <th>&Delta;T</th><th>kW affected</th><th>Severity</th><th>Action</th>
+  <th>&Delta;T</th><th>kW affected</th><th>Annual $ loss</th><th>Priority</th><th>Action</th>
 </tr>
 </thead>
 <tbody>
@@ -176,7 +222,8 @@
   <td>{{ a.address }}</td>
   <td>{{ "%+.1f"|format(a.delta_t_c) }} &deg;C</td>
   <td>{{ "%.2f"|format(a.kw_affected) }}</td>
-  <td class="sev-{{ a.severity|lower }}">{{ a.severity }}</td>
+  <td>${{ "{:,.0f}".format(a.annual_loss_usd) }}</td>
+  <td><span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span> <span class="sev-{{ a.severity|lower }}">{{ a.severity }}</span></td>
   <td>{{ a.recommended_action }}</td>
 </tr>
 {% endfor %}

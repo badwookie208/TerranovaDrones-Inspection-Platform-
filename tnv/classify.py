@@ -30,6 +30,32 @@ from pathlib import Path
 from typing import Optional
 
 
+# Severity → priority label mapping. Salvaged from HelioSight (May 2026)
+# per the 2026-05-26 salvage decision. The IEC TS 62446-3 severity strings
+# (High / Medium-High / Medium / Low) remain the canonical vocabulary in
+# config/iec_thresholds.toml; the P0-P3 labels are a CFO-friendly display
+# overlay used in customer-deliverable reports. P0 mirrors HelioSight's
+# "safety / fire risk" tier; P1 = significant production loss; P2 = monitor
+# + schedule; P3 = defer to scheduled maintenance.
+SEVERITY_TO_PRIORITY: dict[str, str] = {
+    "High":        "P0",
+    "Medium-High": "P1",
+    "Medium":      "P2",
+    "Low":         "P3",
+}
+
+
+def severity_to_priority(severity: str) -> str:
+    """Map IEC TS 62446-3 severity (config/iec_thresholds.toml) to a P0-P3 label.
+
+    Used by the report template + the production-loss summary's by_class
+    table for the CFO-facing priority-pill UI. Unknown severities fall
+    through to P3 (defer) rather than raising — defensive against future
+    config changes that add new severity tiers.
+    """
+    return SEVERITY_TO_PRIORITY.get(severity, "P3")
+
+
 # Pattern -> class slug. Most-specific hints first.
 PATTERN_TO_CLASS = {
     "angle_dependent":   "reflection_artifact",
@@ -78,6 +104,8 @@ class ClassifiedAnomaly:
     rgb_thumbnail: Optional[str] = None
     thermal_thumbnail: Optional[str] = None
     kw_affected: float = 0.0           # Filled in by production_loss module
+    annual_loss_usd: float = 0.0       # Filled in by production_loss module (per-anomaly $ loss)
+    priority: str = "P3"               # Derived from severity via SEVERITY_TO_PRIORITY
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -140,6 +168,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 address=_build_address(raw),
                 rgb_thumbnail=raw.rgb_thumbnail,
                 thermal_thumbnail=raw.thermal_thumbnail,
+                priority=severity_to_priority(cfg["severity"]),
             )
 
     # 2. No hints? Fall back to delta_t-based assignment, most-specific first.
@@ -172,6 +201,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 address=_build_address(raw),
                 rgb_thumbnail=raw.rgb_thumbnail,
                 thermal_thumbnail=raw.thermal_thumbnail,
+                priority=severity_to_priority(cfg["severity"]),
             )
 
     # 3. Unclassified — low delta_t, no hints. Tag for human review.
@@ -189,6 +219,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
         address=_build_address(raw),
         rgb_thumbnail=raw.rgb_thumbnail,
         thermal_thumbnail=raw.thermal_thumbnail,
+        priority=severity_to_priority("Low"),
     )
 
 
