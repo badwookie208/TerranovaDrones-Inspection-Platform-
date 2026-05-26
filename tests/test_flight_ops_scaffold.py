@@ -31,6 +31,7 @@ from flight_ops import (
     Waypoint,
 )
 from flight_ops.adapters.dji_msdk import DjiMsdkExporter
+from flight_ops.adapters.mavlink import MavlinkExporter
 from flight_ops.adapters.skydio import SkydioExporter
 
 
@@ -57,9 +58,18 @@ def test_registry_has_skydio_at_scaffold() -> None:
     assert str(v) == "skydio_exporter-0.1.0-scaffold"
 
 
-def test_registry_contains_both_vendor_adapters() -> None:
-    """Registry has DJI + Skydio at scaffold; both are first-class entries."""
-    assert set(MODEL_VERSION_REGISTRY.keys()) == {"dji_msdk", "skydio"}
+def test_registry_has_mavlink_at_scaffold() -> None:
+    assert "mavlink" in MODEL_VERSION_REGISTRY
+    v = MODEL_VERSION_REGISTRY["mavlink"]
+    assert isinstance(v, AdapterVersion)
+    assert v.name == "mavlink_exporter"
+    assert v.stage == "scaffold"
+    assert str(v) == "mavlink_exporter-0.1.0-scaffold"
+
+
+def test_registry_contains_three_vendor_adapters() -> None:
+    """Registry has DJI + Skydio + MAVLink at scaffold; all first-class entries."""
+    assert set(MODEL_VERSION_REGISTRY.keys()) == {"dji_msdk", "skydio", "mavlink"}
     for v in MODEL_VERSION_REGISTRY.values():
         assert v.stage == "scaffold"
 
@@ -316,6 +326,59 @@ def test_skydio_exporter_serialize_error_mentions_dpa_requirement() -> None:
     assert "Enterprise" in msg or "DPA" in msg, (
         f"Skydio scaffold error should mention Enterprise subscription or DPA gate; got: {msg}"
     )
+
+
+# ---------------------------------------------------------------------------
+# MAVLink adapter scaffold gates (parallel to DJI MSDK + Skydio)
+# ---------------------------------------------------------------------------
+
+
+def test_mavlink_exporter_empty_sdk_version_rejected() -> None:
+    with pytest.raises(ValueError, match="vendor_sdk_version"):
+        MavlinkExporter(vendor_sdk_version="")
+
+
+def test_mavlink_exporter_whitespace_sdk_version_rejected() -> None:
+    with pytest.raises(ValueError, match="vendor_sdk_version"):
+        MavlinkExporter(vendor_sdk_version="   ")
+
+
+def test_mavlink_exporter_adapter_version_round_trip() -> None:
+    e = MavlinkExporter(vendor_sdk_version="PX4 v1.14 / pymavlink")
+    assert e.adapter_version_str == "mavlink_exporter-0.1.0-scaffold"
+    assert e.adapter_version.stage == "scaffold"
+    assert e.vendor_sdk_version == "PX4 v1.14 / pymavlink"
+
+
+def test_mavlink_exporter_serialize_raises_at_scaffold() -> None:
+    e = MavlinkExporter(vendor_sdk_version="PX4 v1.14 / pymavlink")
+    m = _valid_mission()
+    with pytest.raises(NotImplementedError, match="ADR-0026"):
+        e.serialize(m)
+
+
+def test_mavlink_exporter_parse_telemetry_raises_at_scaffold() -> None:
+    e = MavlinkExporter(vendor_sdk_version="PX4 v1.14 / pymavlink")
+    with pytest.raises(NotImplementedError, match="ADR-0026"):
+        e.parse_telemetry({"some": "blob"})
+
+
+def test_mavlink_exporter_serialize_error_mentions_dialect_selection() -> None:
+    """MAVLink scaffold's error should reference PX4 vs ArduPilot dialect choice."""
+    e = MavlinkExporter(vendor_sdk_version="PX4 v1.14")
+    with pytest.raises(NotImplementedError) as exc_info:
+        e.serialize(_valid_mission())
+    msg = str(exc_info.value)
+    assert "PX4" in msg and "ArduPilot" in msg, (
+        f"MAVLink scaffold error should mention PX4 + ArduPilot dialects; got: {msg}"
+    )
+
+
+def test_mavlink_accepts_ardupilot_vendor_sdk_version_string() -> None:
+    """Operator can declare ArduPilot as their dialect at construction time."""
+    e = MavlinkExporter(vendor_sdk_version="ArduPilot v4.5 / dronekit")
+    assert e.vendor_sdk_version == "ArduPilot v4.5 / dronekit"
+    assert e.adapter_version.stage == "scaffold"
 
 
 # ---------------------------------------------------------------------------

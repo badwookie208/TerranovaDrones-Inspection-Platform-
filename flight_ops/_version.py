@@ -79,6 +79,17 @@ MODEL_VERSION_REGISTRY: dict[str, AdapterVersion] = {
     # (b) per-tenant DPA covering data residency for telemetry / flight
     # logs / captured media. Cost-gated by Skydio Enterprise subscription.
     "skydio": AdapterVersion("skydio_exporter", "0.1.0", "scaffold"),
+    # MAVLink adapter — scaffold. Per ADR-0026, third vendor adapter
+    # covering an OPEN PROTOCOL rather than a single vendor. MAVLink
+    # spans PX4 + ArduPilot flight stacks (the two dominant open-source
+    # autopilots) plus many commercial autopilots that implement the
+    # MAVLink protocol. Python integration via pymavlink (BSD/LGPL) or
+    # dronekit-python (Apache 2.0) at candidate stage. Candidate
+    # advancement requires explicit PX4-vs-ArduPilot dialect selection
+    # (mission item semantics differ; e.g. MAV_CMD_DO_DIGICAM_CONTROL
+    # vs MAV_CMD_IMAGE_START_CAPTURE) and a telemetry-link choice (UDP /
+    # serial / TCP).
+    "mavlink": AdapterVersion("mavlink_exporter", "0.1.0", "scaffold"),
 }
 
 
