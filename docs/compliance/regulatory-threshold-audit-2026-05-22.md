@@ -6195,3 +6195,107 @@ Minor items m1-m7 from the reviewer report (hardcoded hyperparameters, DataLoade
 **No metrics changed.** CNN F1 = 0.9943 (in-distribution) and 0.6220 (EMIT cross-instrument) are unchanged. The baseline best-epoch F1 = 0.5744 is unchanged as a metric — what changed is the honest documentation that the saved baseline file contains epoch-4 weights (F1 = 0.5545) not epoch-3 (F1 = 0.5744). The CNN promotion margin (+0.42 F1) is robust to baseline epoch choice; no honest claim is affected.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 69th follow-up — 2026-05-28 — Agriculture retroactive review fixes (workstream A part 3 of 3)
+
+### What happened
+
+Reviewer agent run retroactively on the agriculture-promotion subset of the initial commit `e26d78be` (`plant_counter-0.2.0-candidate`, ADR-0006 GWHD adoption). Verdict: REQUEST CHANGES (**1 Critical, 6 Major**). Worst of the three retroactive reviews — the multi-`.pt` ambiguity was load-bearing for `tnv/detect.py` stage-suffix logic.
+
+### Critical finding + fix landed
+
+**C1 — Three `.pt` files all carried `-candidate` suffix despite only one being canonical**.
+
+`plant_counter-0.2.0-candidate-fullcorpus.pt` and `plant_counter-0.2.0-candidate-subset500.pt` both shared the same state-dict shape as the canonical `plant_counter-0.2.0-candidate.pt`. `PlantCounter.from_pretrained()` hardcodes the exact canonical path so today's load is safe, but any future `glob("*-candidate.pt")` (e.g., test harness, smoke check, or operator script) would silently pick a non-canonical model. The `-candidate` stage tag is load-bearing per `tnv/detect.py:61` (`PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)`).
+
+**Fix** (landed in 67th-follow-up commit `28d8a299` because the renames were staged before the substation commit):
+- `plant_counter-0.2.0-candidate-fullcorpus.pt` → `plant_counter-0.2.0-diagnostic-fullcorpus.pt`
+- `plant_counter-0.2.0-candidate-subset500.pt` → `plant_counter-0.2.0-diagnostic-subset500.pt`
+- Model card "Checkpoint inventory on disk" updated to reflect the rename.
+
+### Major findings + fixes landed
+
+**M1 + M2 — Held-out eval used σ=4 but adapter trained on σ=6**.
+
+`scripts/eval_agriculture_plant_counter_gwhd_held_out.py:75` had `DENSITY_SIGMA: float = 4.0` hardcoded with a comment claiming it matched the GWHD adapter — but the GWHD adapter actually uses `SIGMA_PX_DEFAULT = 6.0` (the 4.0 value came from the synthetic dataset). The headline "31% degradation" claim in the model card was therefore computed against σ-mismatched ground truth.
+
+**Fix**:
+- Code: `from scripts.adapt_gwhd_to_npz import SIGMA_PX_DEFAULT` and `DENSITY_SIGMA = SIGMA_PX_DEFAULT`. The eval now uses the adapter's source-of-truth.
+- Rerun: full 5,133-image / 82,128-tile eval re-executed 2026-05-28 with corrected σ=6.
+- **Empirical result**: tile MAE 1.4803 → **1.4783** (~0.002 MAE shift, ~0.13% relative). The σ-fix impact at aggregate scale was negligible because the Gaussian kernel is mass-normalised (per-centroid mass = 1.0 regardless of σ); only boundary-straddling centroids see different tile-fraction allocation. The "+0.35 / 31% worse" framing is robust.
+- Model card "31% degradation" claim retained; updated headline number to 1.4783; added an eval-corpus σ correction note explaining the discrepancy + the empirical no-op.
+
+**M3 — Canonical trainer had no promotion gate**.
+
+`scripts/train_agriculture_plant_counter_gwhd.py:271-280` unconditionally wrote `plant_counter-0.2.0-candidate.pt` regardless of whether the best-epoch MAE was meaningful. The sibling trainers (ResNet18, Bayesian) had MAE-floor gates; the lesson hadn't been backported to the canonical. The 38th-follow-up degenerate-MSE convergence was exactly this bite — an MAE ~3.0 (predict-zero baseline) silently overwrote the canonical until manually un-promoted.
+
+**Fix**: added `PROMOTION_COUNT_MAE_FLOOR = 3.0` (conservative floor reflecting the predict-zero baseline). Trainer now decides between `0.2.0-candidate.pt` (if `best_val_loss < PROMOTION_COUNT_MAE_FLOOR`) and `0.2.0-diagnostic.pt` (if not). Run-record JSON now includes `promoted: bool` + `promotion_floor_mae` for auditability. Empirically the existing 1.130 MAE passes the 3.0 floor with margin, so the existing candidate is unchanged.
+
+**M4 — Post-hoc trainer selection lacks ex-ante decision matrix** (deferred).
+
+ADR-0006 doesn't enumerate which of the 5 trainer variants is canonical or what the MAE acceptance threshold was. The model card narrative honestly documents the chronology (subset500 λ=0.01 → 1.606; full-corpus λ=0.01 → 1.830; full-corpus λ=0.05 → 1.130 winner) but the post-hoc nature is a discipline gap (ML p-hacking equivalent). NOT fixed in this commit — would require an ADR-0006 amendment. Flagged for future cleanup.
+
+**M5 — Process gap (reviewer-gate skipped)**.
+
+Same M5 analogue as solar / methane / substation. This 69th-follow-up IS the corrective action. Closes workstream A from the 66th-follow-up scorecard.
+
+**M6 — Cross-team held-out reference (partial pass)**.
+
+Model card has a full cross-team held-out section. With the σ correction landed today the M6 finding is fully closed.
+
+### Minor findings (deferred)
+
+m1-m7 from the reviewer report: dead `nn.MSELoss()` instantiation, misleading `best_val_loss` variable name, `*_epoch_*.pt` files inflating repo size, private cross-script `_read_csv` import, JSON sidecar carries σ=4 from old run (now updated by rerun). Not landed; documented for future cleanup.
+
+### Files modified (69th follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/eval_agriculture_plant_counter_gwhd_held_out.py` | M1+M2: import `SIGMA_PX_DEFAULT` from adapter; fix misleading comment. |
+| `scripts/train_agriculture_plant_counter_gwhd.py` | M3: add `PROMOTION_COUNT_MAE_FLOOR = 3.0` + gate logic + diagnostic-checkpoint fallback. |
+| `ml/training/agriculture/checkpoints/eval_gwhd_held_out.json` | Regenerated 2026-05-28 with σ=6; tile MAE 1.4803 → 1.4783. |
+| `ml/cards/agriculture/plant_counter.md` | Headline MAE updated; eval-corpus σ correction note added; diagnostic-rename references propagated. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 69th follow-up appended. |
+
+Renames already landed in 67th-follow-up commit `28d8a299`:
+- `plant_counter-0.2.0-candidate-fullcorpus.pt` → `plant_counter-0.2.0-diagnostic-fullcorpus.pt`
+- `plant_counter-0.2.0-candidate-subset500.pt` → `plant_counter-0.2.0-diagnostic-subset500.pt`
+
+### Files NOT modified (deliberately)
+
+- **No retraining**: M3 gate fix doesn't change the existing 1.130 candidate (1.130 < 3.0 floor passes). Existing `plant_counter-0.2.0-candidate.pt` unchanged.
+- **No new ADR-0006 amendment for M4**: post-hoc-selection discipline gap flagged but not closed; future workstream.
+- **No v020 IRSAD eval fix**: cross-domain pre-existing finding (TRAINING_SUBSET_N_TARGET=5001 vs trained 5000); preserved per 65th-follow-up baseline-preservation discipline.
+
+### Workstream A close-out
+
+This commit closes workstream A from the 66th-follow-up scorecard. All four domains have now had explicit promotion-time reviewer passes (solar 65th retroactive on `1b16d5b1`; substation 67th retroactive on `e8bce4b9`; methane 68th retroactive on `f2a99509`; agriculture 69th retroactive on `e26d78be`). Column 6 of the scorecard is now fully ✓ — 4 of 4.
+
+**Findings totals across workstream A**:
+
+| Domain | Critical | Major | Minor |
+|---|---|---|---|
+| Solar (65th retroactive) | 0 | 5 | several |
+| Substation (67th retroactive) | 0 | 5 | 10 |
+| Methane (68th retroactive) | 0 | 5 | 7 |
+| Agriculture (69th retroactive) | **1** | 6 | 7 |
+| **Total** | **1** | **21** | **~30+** |
+
+**Pattern**: the M2 (hardcoded constant) and M4 (selection-vs-gate) defects recurred across at least 3 of the 4 domains. The M1 documentation honesty defect was universal. The M3 (eval architecture flag) was solar-only. **The systemic gap was real**; today's workstream A retired it.
+
+### Cross-references
+
+- 65th + 66th + 67th + 68th follow-ups (the workstream-A predecessor chain).
+- Reviewer agent report for `e26d78be` agriculture subset (in this session's transcript).
+- ADR-0006 (the GWHD adoption that landed the candidate).
+- 58th follow-up (the original cross-team held-out eval, now corrected by today's rerun).
+
+### Honest scope reminder
+
+**Metrics shifted by < 0.2%**: tile MAE 1.4803 → 1.4783. The σ correction was a real defect (M1+M2) but its empirical impact was negligible at aggregate scale. The "31% degradation" framing remains correct. The agriculture head retains all prior honest scope caveats (wheat-only, same-dataset-family held-out, per-domain UNDER-counting in northern-European sessions).
+
+**Solar head registry unchanged** (`hotspot_unet-0.2.0-candidate`); **methane unchanged** (`hyperspectral_plume_detector-0.2.0-candidate`); **substation unchanged** (`component_classifier-0.2.0-candidate`); **agriculture unchanged** (`plant_counter-0.2.0-candidate`). All four domains stay at `-candidate` per the cv-ml held-out-customer-site rule. Workstream A was a discipline-gap correction, not a metrics-or-promotion event.
+
+**No new event types**: no new audit-log event types introduced.

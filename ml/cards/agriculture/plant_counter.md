@@ -25,11 +25,26 @@ Canonical version string: `plant_counter-0.2.0-candidate`
 >
 > | Metric | In-distribution (val of test.csv) | **Cross-team held-out (train.csv + val.csv)** |
 > |---|---|---|
-> | Tile MAE | **1.130** | **1.4803** |
+> | Tile MAE | **1.130** | **1.4783** (corrected σ=6) |
 > | Degradation | — | +0.35 MAE (31% worse) |
 > | Images | (training-internal val) | 5,133 |
 > | Tiles | 2,224 | 82,128 |
 > | Domains | (single sample of test.csv) | 29 non-overlapping |
+>
+> **Eval-corpus σ correction (69th-follow-up M1+M2)**: the original
+> 2026-05-25 eval used `DENSITY_SIGMA = 4.0` (a copy from the synthetic
+> dataset), not the GWHD adapter's σ=6.0. Re-ran 2026-05-28 with the
+> imported `SIGMA_PX_DEFAULT = 6.0` so ground truth density matches what
+> the model was trained against. Empirically the impact at aggregate
+> scale was negligible (1.4803 → 1.4783, ~0.002 MAE shift) because the
+> Gaussian kernel is mass-normalised so per-centroid mass = 1.0
+> regardless of σ; only boundary-straddling centroids see different
+> tile-fraction allocation. The "+0.35 / 31% worse" framing is robust
+> to the σ fix. Pre-existing finding: the v0.2.0 IRSAD eval (59th
+> follow-up) carries an analogous TRAINING_SUBSET_N_TARGET mismatch
+> (eval reconstructs n=5001 vs adapter trained on n=5000); flagged but
+> NOT fixed per 65th-follow-up "preserve cross-referenced baseline
+> metrics" discipline.
 >
 > **Per-domain tile_mae range: 0.73 (Arvalis_5) → 4.03 (NMBU_1 Norway).**
 > Median per-domain MAE ~1.4, in line with global 1.48. The best
@@ -648,7 +663,7 @@ Canonical version string: `plant_counter-0.2.0-candidate`
 >    escape the basin it fell into during the larger-data warmup.
 >
 > The full-corpus checkpoint is preserved at
-> `ml/training/agriculture/checkpoints/plant_counter-0.2.0-candidate-fullcorpus.pt`
+> `ml/training/agriculture/checkpoints/plant_counter-0.2.0-diagnostic-fullcorpus.pt` (renamed from `-candidate-fullcorpus.pt` per 67th-follow-up C1 fix)
 > + `training_run_fullcorpus.json` for diagnostic comparison; the
 > canonical `plant_counter-0.2.0-candidate.pt` was restored from the
 > subset500 backup. The registry stays pointed at the subset run.

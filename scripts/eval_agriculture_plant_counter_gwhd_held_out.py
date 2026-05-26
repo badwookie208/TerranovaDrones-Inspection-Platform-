@@ -52,6 +52,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from ml.inference.agriculture.models.plant_counter import PlantCounter  # noqa: E402
 from scripts.adapt_gwhd_to_npz import (  # noqa: E402
+    SIGMA_PX_DEFAULT,
     gaussian_density_map,
     tile_image,
     _read_csv,
@@ -69,10 +70,12 @@ OUT_JSON = (
 
 # Tile size matches PlantCounter's training contract.
 TILE_HW: tuple[int, int] = (256, 256)
-# Gaussian sigma matches the adapter's training-time choice
-# (4 px for synthetic; the GWHD adapter uses 4 px also per
-# ml/cards/agriculture/plant_counter.md "Per-tile contract" section).
-DENSITY_SIGMA: float = 4.0
+# Gaussian sigma is the adapter's training-time choice — imported by
+# symbol so the held-out evaluator computes ground-truth density maps
+# at the SAME sigma the model was trained on. Hardcoded value
+# (DENSITY_SIGMA=4.0 from the synthetic dataset) was the 67th-follow-up
+# M1+M2 finding (eval-against-σ-mismatched ground truth).
+DENSITY_SIGMA: float = SIGMA_PX_DEFAULT  # 6.0 for GWHD per adapter source-of-truth
 
 
 def _setup_logging() -> None:

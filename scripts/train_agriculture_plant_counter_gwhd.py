@@ -58,11 +58,22 @@ DATA_ROOT = (
 )
 CKPT_DIR = REPO_ROOT / "ml" / "training" / "agriculture" / "checkpoints"
 CANDIDATE_NAME = "plant_counter-0.2.0-candidate.pt"
+DIAGNOSTIC_NAME = "plant_counter-0.2.0-diagnostic.pt"
 
 DEFAULT_EPOCHS = 10
 DEFAULT_BATCH_SIZE = 8
 DEFAULT_LR = 1e-3
 DEFAULT_WEIGHT_DECAY = 1e-4
+
+# Promotion floor (added per 67th-follow-up M3 fix). Was missing from the
+# canonical trainer; sibling trainers (ResNet18, Bayesian) had analogous gates
+# but the lesson wasn't backported. The "predict-zero" baseline is the
+# mean ground-truth count per tile (since predict-zero achieves MAE = E[gt]
+# trivially). Any candidate must materially beat this floor.
+# A reasonable predict-zero baseline for GWHD wheat tiles is around 4-5
+# per the 38th-follow-up degenerate convergence data; we use 3.0 as a
+# conservative floor that still requires the model to learn something.
+PROMOTION_COUNT_MAE_FLOOR = 3.0
 
 # Count-aware loss weight (added 2026-05-24 after thirty-seventh follow-up).
 # Plain nn.MSELoss on sparse density maps converges to predict-zero-everywhere
@@ -276,10 +287,28 @@ def main() -> int:
     if best_ckpt_path is None:
         logger.error("no checkpoint produced")
         return 1
-    candidate_path = CKPT_DIR / CANDIDATE_NAME
-    candidate_path.write_bytes(best_ckpt_path.read_bytes())
+    # Promotion gate (67th-follow-up M3 fix): the canonical trainer had no
+    # MAE floor; degenerate runs would silently overwrite 0.2.0-candidate.pt.
+    # Sibling trainers (ResNet18, Bayesian) had this gate; backported here.
+    promoted = best_val_loss < PROMOTION_COUNT_MAE_FLOOR
+    if promoted:
+        out_path = CKPT_DIR / CANDIDATE_NAME
+        logger.info(
+            "PROMOTED → %s (best MAE %.4f < floor %.4f)",
+            out_path, best_val_loss, PROMOTION_COUNT_MAE_FLOOR,
+        )
+    else:
+        out_path = CKPT_DIR / DIAGNOSTIC_NAME
+        logger.warning(
+            "NOT PROMOTED → %s (best MAE %.4f >= floor %.4f); diagnostic retained",
+            out_path, best_val_loss, PROMOTION_COUNT_MAE_FLOOR,
+        )
+    out_path.write_bytes(best_ckpt_path.read_bytes())
+    candidate_path = out_path
 
     run_record = {
+        "promoted": promoted,
+        "promotion_floor_mae": PROMOTION_COUNT_MAE_FLOOR,
         "candidate_checkpoint": str(candidate_path),
         "best_epoch": int(np.argmin([r["integrated_count_mae"] for r in epoch_records])),
         "best_integrated_count_mae": best_val_loss,
