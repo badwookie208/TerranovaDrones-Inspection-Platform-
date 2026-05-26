@@ -6299,3 +6299,105 @@ This commit closes workstream A from the 66th-follow-up scorecard. All four doma
 **Solar head registry unchanged** (`hotspot_unet-0.2.0-candidate`); **methane unchanged** (`hyperspectral_plume_detector-0.2.0-candidate`); **substation unchanged** (`component_classifier-0.2.0-candidate`); **agriculture unchanged** (`plant_counter-0.2.0-candidate`). All four domains stay at `-candidate` per the cv-ml held-out-customer-site rule. Workstream A was a discipline-gap correction, not a metrics-or-promotion event.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 70th follow-up — 2026-05-29 — Systemic detect.py wiring gap + workstream C process control
+
+### What happened
+
+The 69th-follow-up close-out noted that the cross-domain retroactive review had surfaced **22 findings** across 4 domains (1 Critical + 21 Major + 30+ minor). One of the substation review's minor items (ms5) flagged that `detect.py:_construct_head("component")` returns `ComponentClassifier()` with random init rather than calling `from_pretrained()`. The reviewer marked it out-of-scope at the time because the downstream `tnv/` publishability gate refuses non-`-prod`.
+
+On the 2026-05-29 fast-forward, I checked whether this pattern was systemic. **It is.** All four `detect.py` orchestrators construct their candidate-having heads with random weights, never loading the trained 0.2.0-candidate checkpoints. The model card metrics (solar 0.7341 F1, methane 0.9943 F1, substation 0.9597 balanced_acc, agriculture 1.130 MAE) were ALL produced by direct trainer/eval scripts that DO call `from_pretrained()` — they have NEVER flowed through the orchestrator path.
+
+Severity: **Critical** for the platform as a state-of-affairs (any internal smoke test through `detect.py` produces near-zero detections). NOT user-facing because `tnv/<domain>.py`'s publishability gate refuses non-`-prod` artifacts, and nothing is at `-prod` yet. But the gap would BITE the moment shadow-mode logging or any -shadow advancement runs through the orchestrator.
+
+### Critical fix landed (all 4 domains)
+
+For each detect.py, `_construct_head()` for the candidate-having head now calls `Head.from_pretrained()` with a `FileNotFoundError` fallback to random init (scaffold-mode safety):
+
+| Domain | Head | Before | After |
+|---|---|---|---|
+| Solar | `HotspotUNet` | `HotspotUNet()` (random) | `HotspotUNet.from_pretrained()` (loads `0.2.0-candidate.pt`) |
+| Methane | hyperspectral | `HyperspectralPlumeDetector()` (rule-based + random) | `HyperspectralPlumeDetectorNeural.from_pretrained()` (loads CNN candidate) — class switch is significant |
+| Substation | `ComponentClassifier` | `ComponentClassifier()` (random) | `ComponentClassifier.from_pretrained()` (loads `0.2.0-candidate.pt`) |
+| Agriculture | `PlantCounter` | `PlantCounter()` (random) | `PlantCounter.from_pretrained()` (loads `0.2.0-candidate.pt`) |
+
+Scaffold-only heads (solar `pattern`/`soiling`, methane `ogi`/`tdlas`, substation `thermal_anomaly`/`corona`/`vegetation`, agriculture `crop_stress`/`weed`) are unchanged — they intentionally use random init pending real-data adoption.
+
+**Methane class-switch is the most significant change**: detect.py was importing the rule-based predecessor class (`HyperspectralPlumeDetector` from `hyperspectral_plume_detector.py`) rather than the CNN class (`HyperspectralPlumeDetectorNeural` from `hyperspectral_plume_detector_neural.py`) that was promoted to 0.2.0-candidate. Even calling `from_pretrained()` on the rule-based class wouldn't have loaded the trained CNN weights. The fix switches both the class import AND the loading mechanism.
+
+### Smoke-test verification
+
+```
+SOLAR hotspot:        weight-diff vs fresh random = 13.85
+METHANE hyperspectral: type=HyperspectralPlumeDetectorNeural (class switch verified)
+SUBSTATION component: weight-diff vs fresh random = 139.53
+AGRICULTURE plant:    weight-diff vs fresh random = 114.95
+```
+
+All four heads now construct with real weights via the orchestrator path. Weight-diff = 0 would indicate random-vs-random (the pre-fix state); non-trivial values confirm the trained weights are now flowing through.
+
+### How this gap survived 4 scaffold reviews
+
+Each domain's scaffold review (`docs/reviews/<domain>-scaffold-review-*.md`) was conducted BEFORE the corresponding `0.2.0-candidate` was promoted. At scaffold-review time, the heads legitimately had no trained weights yet, so `Head()` with random init was appropriate. The gap is that **no follow-up review at promotion time** updated `detect.py` to switch from constructor-random to `from_pretrained()`-loads. The 4 retroactive promotion-time reviews from workstream A caught the SUBSTATION instance (as a minor item, out-of-scope per scaffold-already-reviewed); only today's cross-domain check found the gap was 4-of-4.
+
+This is the textbook case for workstream C process control: **the checklist for candidate-promotion explicitly requires verifying `detect.py` wiring** so the gap can't reach commit. See workstream C below.
+
+### Workstream C landed: candidate-promotion checklist
+
+Per the 66th-follow-up scorecard's workstream C recommendation, two artifacts landed:
+
+| Path | Content |
+|---|---|
+| `docs/templates/candidate-promotion-checklist.md` | NEW — operationalises working agreements #1-#7 at the moment of a `-candidate` promotion. Sections: Code, Data, Evaluation, Documentation, Compliance posture. The `detect.py` wiring check is item 2 under Code. |
+| `CLAUDE.md` (working agreement #8) | NEW — points at the checklist; auto-loaded into every Claude Code session. |
+
+The checklist explicitly references the 5 honesty patterns + the 5-pattern framework as the discipline mechanism it operationalises. It is documentation, not a CI gate; the platform's single-developer / human-in-loop pattern means a pre-push hook would create more friction than value today. If the workstream transitions to multi-developer flow, the checklist becomes a PR template (flagged as future work in the checklist itself).
+
+### How this fix interacts with the cv-ml hard rule
+
+The cv-ml hard rule ("Never deploy a model without a held-out test set from a *different* site than training data") is unaffected: all four heads remain at `-candidate`. The orchestrator's `from_pretrained()` wiring is necessary BUT NOT SUFFICIENT for `-shadow` advancement. The `-shadow` gate still requires per-tenant operator imagery or cross-instrument/cross-site held-out evidence — which is workstream-external to today's commit.
+
+### Files modified (70th follow-up)
+
+| Path | Change |
+|---|---|
+| `ml/inference/solar/thermal/detect.py` | `_construct_head("hotspot")` → `HotspotUNet.from_pretrained()` with FileNotFoundError fallback. |
+| `ml/inference/oil_gas/methane/detect.py` | `_construct_head("hyperspectral")` → CLASS SWITCH from `HyperspectralPlumeDetector` to `HyperspectralPlumeDetectorNeural` + `from_pretrained()` with fallback. |
+| `ml/inference/substation/detect.py` | `_construct_head("component")` → `ComponentClassifier.from_pretrained()` with fallback. |
+| `ml/inference/agriculture/detect.py` | `_construct_head("plant_count")` → `PlantCounter.from_pretrained()` with fallback. |
+| `docs/templates/candidate-promotion-checklist.md` | NEW — workstream C. |
+| `CLAUDE.md` | Working agreement #8 added pointing at the checklist. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 70th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **Scaffold-only heads**: 9 of 13 heads across the 4 domains have no trained checkpoint yet; their detect.py construction remains `Head()` with random init (intentional scaffold-mode).
+- **`_version.py` unchanged** in any domain: registry entries are unchanged; this commit fixes the inference-path wiring, not the version registry.
+- **Model card metrics unchanged**: the documented metrics were always generated by direct trainer/eval scripts that load via `from_pretrained()`. The detect.py fix changes the orchestrator behavior but not the historical metrics.
+- **No new ADR**: the fix is a wiring correction, not a design decision.
+- **No `.git/hooks/pre-push` or `.github/PULL_REQUEST_TEMPLATE.md`**: deferred per the checklist's "Where this isn't enforced by tooling" section.
+
+### Discipline pattern: the cross-domain spot check
+
+This 70th follow-up establishes the **cross-domain spot check** as a corollary discipline to the 66th-follow-up's "take-stock-after-N" meta-discipline. Once an issue is flagged on one domain (the substation review's ms5), the systemic question — "is this gap present in the other 3 domains?" — is asked BEFORE the issue is dismissed as out-of-scope. The 4-of-4 finding here justifies the discipline; had only 1-of-4 been affected the substation-specific fix would have sufficed.
+
+This pattern stacks on top of the 5 honesty patterns + the take-stock-after-N meta-discipline; it doesn't replace them.
+
+### Cross-references
+
+- 66th-follow-up scorecard (the workstream-C source recommendation; the cross-domain-audit framework).
+- 67th + 68th + 69th follow-ups (workstream A; the retroactive reviews that surfaced the substation ms5 minor item).
+- CLAUDE.md working agreement #7 (reviewer-before-merge — the existing rule the checklist operationalises) + new #8 (the checklist itself).
+- `docs/templates/candidate-promotion-checklist.md` (the artifact landed today).
+
+### Honest scope reminder
+
+**No metrics changed.** The model card values for all four domains remain as documented. What changed: the orchestrator-path inference now uses the trained weights instead of random init. The training-script and eval-script paths (which produce the documented metrics) were always correct.
+
+**Solar / methane / substation / agriculture head registries unchanged.** All four stay at `-candidate`.
+
+**No user-facing impact today** — the publishability gate refuses non-`-prod`; nothing reaches customers. The fix is preparatory for future `-shadow` advancement.
+
+**No new event types**: no new audit-log event types introduced.

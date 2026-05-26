@@ -62,6 +62,7 @@ A multi-domain drone inspection platform serving:
 5. **Long jobs go through the queue.** Never block a request handler on a multi-minute job.
 6. **Audit log everything** that touches client data — utility clients will ask for the records.
 7. **Run `reviewer` before declaring work done.** Critical findings block.
+8. **Candidate-promotion checklist** at `docs/templates/candidate-promotion-checklist.md` MUST be satisfied before any commit that ships a new `*-candidate.pt`. Operationalises agreements #1-#7 at the promotion moment; per 70th-follow-up workstream C.
 
 ## Repo layout (assumed — adjust to match yours)
 

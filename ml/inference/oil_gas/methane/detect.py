@@ -60,10 +60,26 @@ def _construct_head(sensor_type: str) -> Any:
         )
         return TdlasPlumeDetector()
     if sensor_type == "hyperspectral":
-        from ml.inference.oil_gas.methane.models.hyperspectral_plume_detector import (  # noqa: E501
-            HyperspectralPlumeDetector,
+        # 70th-follow-up fix: switch from the rule-based predecessor class
+        # to the per-pixel CNN that was promoted to 0.2.0-candidate per
+        # ADR-0011, and load via from_pretrained(). The rule-based class
+        # is preserved on disk for diagnostic comparison but is no longer
+        # the operational head. Before this fix, detect.py was importing
+        # the wrong class entirely — the trained CNN weights at
+        # `hyperspectral_plume_detector-0.2.0-candidate.pt` were never
+        # loaded by the orchestrator.
+        from ml.inference.oil_gas.methane.models.hyperspectral_plume_detector_neural import (  # noqa: E501
+            HyperspectralPlumeDetectorNeural,
         )
-        return HyperspectralPlumeDetector()
+        try:
+            return HyperspectralPlumeDetectorNeural.from_pretrained()
+        except FileNotFoundError as e:
+            logger.warning(
+                "HyperspectralPlumeDetectorNeural.from_pretrained() "
+                "failed: %s — falling back to random init (scaffold mode). "
+                "Detection quality will be near-zero until weights ship.", e,
+            )
+            return HyperspectralPlumeDetectorNeural()
     raise ValueError(
         f"unsupported sensor_type for methane detection: {sensor_type!r}"
     )
