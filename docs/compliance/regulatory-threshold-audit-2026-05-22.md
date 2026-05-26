@@ -6879,3 +6879,79 @@ The fact that today's smoke test extension **immediately surfaced a real gap** (
 **The discipline architecture's value is now demonstrated** beyond the 8 days of building it: today's work used the framework (smoke test discipline + candidate-promotion checklist) on new work (deferred coverage extension) and immediately surfaced + classified a real platform gap. The framework is doing what it was designed for.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 76th follow-up — 2026-06-04 — Platform discipline scorecard refresh (close-out of the 9-day arc)
+
+### What happened
+
+Took a second snapshot of platform discipline state. The 66th-follow-up scorecard (2026-05-28) surfaced the systemic candidate-promotion reviewer gap; 9 days of corrective work followed. Today's refresh documents what changed.
+
+Authored `docs/compliance/platform-discipline-scorecard-2026-06-04.md`.
+
+### Scorecard delta (66th → 76th)
+
+| Workstream | 66th status | 76th status |
+|---|---|---|
+| A — Retroactive candidate-promotion reviewer passes | Open | ✓ CLOSED (67th + 68th + 69th) |
+| B — Stage 2 framework ADRs for 3 domains | Open | Open (no progress) |
+| C — Process control for reviewer-gate compliance | Open | ✓ CLOSED (70th + 73rd + 75th) |
+| D — Proactive honesty trigger in agriculture or substation | Open | Open |
+
+**Discipline architecture matured from "5 honesty patterns" to "5 honesty patterns + 4 meta-discipline patterns + 2 operational artifacts."**
+
+### New items surfaced + closed during the 9-day arc
+
+| Item | Severity | Outcome |
+|---|---|---|
+| `detect.py` `from_pretrained()` wiring (4 domains) | Critical | ✓ Closed 70th |
+| Substation RGB→luminance dispatch | Critical | ✓ Closed 72nd |
+| Stage-aware smoke-test discipline | Medium | ✓ Closed 75th |
+| TDLAS contract gap | Medium | **Open** (forward-looking work; surfaced 75th as `PASS_WITH_SCAFFOLD_GAP`) |
+| Methane/tdlas + substation/uv_corona smoke coverage | Low | ✓ Closed 74th + 75th |
+
+### Recommended next workstreams (priority order, 76th)
+
+Per the scorecard:
+1. **Workstream B kickoff** (HIGH; previously medium): start with substation Stage 2 (operationally motivated — 3-of-10 zero-coverage classes + thermal gap from 67th findings).
+2. **Close TDLAS contract gap** (MEDIUM; new): either author a minimal TDLAS adoption ADR or a contract-bridge fix.
+3. **Workstream D** (LOW): proactive honesty trigger in agriculture.
+4. **Routine refreshes** (LOW): next scorecard at 100th follow-up milestone OR when the next systemic question surfaces.
+
+### Discipline pattern reinforcement: snapshot-as-close-out
+
+This 76th follow-up establishes **snapshot-as-close-out** as a use case for the take-stock-after-N meta-discipline: when a multi-day discipline workstream converges (yesterday's 75th: "the framework is doing what it was designed for"), produce a refreshed snapshot to document the mature state + frame what remains. This closes the arc cleanly rather than letting it drift.
+
+The 66th-follow-up's "take-stock-after-N" was reactive (driven by yesterday's M5 finding). The 76th-follow-up's "snapshot-as-close-out" is proactive (driven by recognizing the arc has converged). Same pattern, different trigger.
+
+### Files added (76th follow-up)
+
+| Path | Change |
+|---|---|
+| `docs/compliance/platform-discipline-scorecard-2026-06-04.md` | NEW — second snapshot. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 76th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No code changes**: scorecard is a meta-document; the platform's code state is unchanged.
+- **No registry changes**: all four heads stay at `*-0.2.0-candidate`.
+- **No new ADRs**: workstream B remains open per the scorecard's recommendation.
+- **TDLAS gap not addressed**: explicitly flagged as open per the 75th-follow-up's forward-looking framing.
+- **No pre-push hook / CI gate**: discipline remains documentation-enforced per the candidate-promotion checklist's "where this isn't enforced by tooling" deferral.
+
+### Cross-references
+
+- 66th-follow-up scorecard (the first snapshot; the framework this refresh updates).
+- 67th-75th follow-ups (the 9-day arc this scorecard documents).
+- `docs/compliance/platform-discipline-scorecard-2026-06-04.md` (the artifact landed today).
+
+### Honest scope reminder
+
+**This is a snapshot, not a roadmap.** The scorecard documents what is — not what should be — as of 2026-06-04. The open workstreams (B + D + TDLAS gap) are flagged for future operator iteration; today's commit doesn't commit the platform to executing any of them.
+
+**No metric numbers shifted. No registry changes.** All four heads stay at `-candidate`. Pytest 197/197.
+
+**The 9-day discipline arc that started with the 64th-follow-up's Stage 2 architecture revision is now formally closed.** Future commits operate within the framework that arc built. Future systemic questions will produce a 3rd scorecard (per the 100th-follow-up routine refresh or upon discovery, whichever comes first).
+
+**No new event types**: no new audit-log event types introduced.
