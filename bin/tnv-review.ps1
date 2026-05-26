@@ -37,11 +37,15 @@ if (-not $platform) {
   exit 1
 }
 
+# Resolve Python interpreter — prefer repo-local venv if it exists, otherwise
+# fall back to whatever `python` resolves to in the operator's PATH.
 $venvPy = Join-Path $platform "venv\Scripts\python.exe"
-if (-not (Test-Path $venvPy)) {
-  Write-Bad "Python venv not found at $venvPy."
-  Write-Bad "Run install.ps1 first, then: pip install streamlit folium streamlit-folium"
-  exit 1
+if (Test-Path $venvPy) {
+  $py = $venvPy
+  $pySource = "venv"
+} else {
+  $py = "python"
+  $pySource = "system PATH"
 }
 
 $appPath = Join-Path $platform "frontend\app.py"
@@ -50,17 +54,17 @@ if (-not (Test-Path $appPath)) {
   exit 1
 }
 
-Write-Sec "TerranovaDrones — Detection Review UI"
+Write-Sec "TerranovaDrones - Detection Review UI"
 Write-Host "  Platform: $platform"
-Write-Host "  Python  : $venvPy"
+Write-Host "  Python  : $py  ($pySource)"
 Write-Host "  App     : $appPath"
 Write-Host ""
-Write-Ok "Starting Streamlit — open http://localhost:8501 in your browser."
+Write-Ok "Starting Streamlit - open http://localhost:8501 in your browser."
 Write-Host "  Press Ctrl+C to stop."
 Write-Host ""
 
 $env:PYTHONPATH = $platform
 $env:PYTHONIOENCODING = "utf-8"
 
-& $venvPy -m streamlit run $appPath
+& $py -m streamlit run $appPath
 exit $LASTEXITCODE

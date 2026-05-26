@@ -43,4 +43,7 @@ Write-Host "Synthetic data only. Vendor SDK + auth are scaffold-tier per ADR-002
 Write-Host ""
 
 Set-Location $repoRoot
-streamlit run frontend/customer_demo_app.py
+# Use `python -m streamlit` (not bare `streamlit`) so the launcher works
+# even when <python>\Scripts\ isn't on the operator's PATH (common when
+# Python was installed without the optional "Add Scripts to PATH" toggle).
+python -m streamlit run frontend/customer_demo_app.py
