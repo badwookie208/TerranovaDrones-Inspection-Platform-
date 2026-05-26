@@ -5982,3 +5982,65 @@ The trainer's epoch selector was `score = pos_f1 - 2 * neg_fp_rate`. The promoti
 **The retroactive review is itself a discipline-gap corrective record, not a discovery of failed work.** The Stage 2 architecture revision still stands as an honest negative; the v0.3.0a checkpoint remains diagnostic-only. What this follow-up changes: documentation honesty (M1), code-hygiene-for-future-maintenance (M2/M3/M4), and the audit record of HOW the reviewer-gate was missed and re-applied.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 66th follow-up — 2026-05-28 — Platform discipline scorecard
+
+### What happened
+
+Yesterday's M5 finding (reviewer-gate skipped on solar's 64th-follow-up commit) raised the systemic question: is the gap a one-off, or has the reviewer-gate been systematically skipped across other `-candidate` promotions? Git-log + `docs/reviews/` inventory revealed:
+
+- All four domains had **scaffold-time** reviewer passes (`docs/reviews/<domain>-scaffold-review-*.md`).
+- Only one domain (solar) had a **candidate-promotion-time** reviewer pass — and that one was retroactive (yesterday's 65th follow-up).
+- Three other domains (methane, agriculture, substation) shipped their `0.2.0-candidate` checkpoints without an explicit promotion-time review.
+
+The scorecard at `docs/compliance/platform-discipline-scorecard-2026-05-28.md` documents this + three other systemic asymmetries (Stage 2 framework, Stage 2 architecture revision attempt, honesty-pattern triggers) across all four domains.
+
+### Scorecard headline findings
+
+1. **Candidate-promotion reviewer gap is SYSTEMIC, not one-off** — 3 of 4 domains; same code-shape that triggered M1-M4 on solar yesterday.
+2. **Stage 2 framework asymmetry** — only solar has an ADR-0012-style multi-candidate Stage 2 enumeration.
+3. **Stage 2 architecture revision asymmetry** — only solar has attempted; other three haven't triggered the 5th honesty pattern.
+4. **Honesty-pattern asymmetry** — agriculture has triggered NO primary-actor honesty patterns; its workstream has been the cleanest.
+
+### Recommended workstreams (per scorecard §Recommendations)
+
+In priority order:
+- A. Three retroactive candidate-promotion reviewer passes (methane `f2a99509`, substation `e8bce4b9`, agriculture `e26d78be`). HIGH.
+- B. Stage 2 framework ADRs for the three other domains. MEDIUM.
+- C. Process control for future reviewer-gate compliance (audit-doc template + CONTRIBUTING.md checklist suggested; pre-push hook deferred). LOW but durable.
+- D. Proactively trigger one honesty pattern in agriculture or substation. LOW, ad hoc.
+
+### Discipline pattern: take-stock-after-N
+
+This 66th follow-up establishes the **take-stock-after-N** discipline pattern. After 65 follow-ups of tactical work, the systemic view was lost; one cross-domain question (yesterday's M5) revealed a structural asymmetry invisible at the per-commit level. The scorecard recovers the systemic view in a single document.
+
+This is NOT a 6th honesty pattern — the 5 honesty patterns are about HOW work is conducted (withdrawal, Phase A, license-verbatim, qualitative-only, honest-negative). This is about HOW periodic platform discipline is measured. Different category. Call it a "meta-discipline" pattern.
+
+### Files added (66th follow-up)
+
+| Path | Change |
+|---|---|
+| `docs/compliance/platform-discipline-scorecard-2026-05-28.md` | NEW — domain × discipline matrix + systemic findings + recommended workstreams |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 66th follow-up appended |
+
+### Files NOT modified (deliberately)
+
+- **No retroactive reviewer pass on methane / substation / agriculture today** — the scorecard recommends it as workstream A; running it is a separate decision. The scorecard creates the visibility; closing the gap is downstream.
+- **No new Stage 2 ADRs**: workstream B. Same logic.
+- **No CONTRIBUTING.md or pre-push hook**: workstream C. Same logic.
+- **No code changes**: this follow-up is meta-discipline; no head behaviour changes.
+- **`_version.py` unchanged**: registry stays where it was.
+
+### Cross-references
+
+- 65th follow-up M5 (the finding that motivated this scorecard).
+- CLAUDE.md working agreement #7 (the rule that the scorecard's column 6 measures).
+- `docs/reviews/<domain>-scaffold-review-*.md` × 4 (the scaffold-time review evidence basis).
+
+### Honest scope reminder
+
+**The scorecard is a snapshot, not a roadmap.** It documents what is and what is not, as of 2026-05-28. It does NOT commit the platform to executing any of workstreams A-D — the user / operator decides priority. Future scorecards (next one suggested at the 100th-follow-up milestone or when the next systemic question surfaces) will update the snapshot.
+
+**No new event types**: no new audit-log event types introduced.
