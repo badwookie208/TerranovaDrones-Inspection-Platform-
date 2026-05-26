@@ -4,7 +4,7 @@ Navigation aid for `docs/compliance/regulatory-threshold-audit-2026-05-22.md` (7
 
 The audit-doc follow-ups span 2026-05-22 → 2026-06-09 in eight phases. Subsequent platform-evolution work (2026-06-10 onward) shipped as standalone artifacts in `docs/adr/` + `docs/compliance/` + `docs/templates/` rather than as new follow-ups; those are listed in §"Post-78 standalone artifacts" below.
 
-This index refresh: 2026-06-15.
+This index refresh: 2026-06-18.
 
 ## Phase 1 — Initial compliance framework build-out (1st-29th)
 
@@ -162,6 +162,8 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | 2026-06-15 | `docs/templates/candidate-promotion-checklist.md` (§Documentation synthetic-only-candidate recognition) | `95ac144f` | Recognizes the synthetic-only-`-candidate` convention used by ogi_plume_unet + crop_stress_segmenter | Audit-trail review gap #4 closure |
 | 2026-06-16 | `docs/adr/ADR-0017-substation-component-classifier-stage-2-selection.md` | `a87b4ee3` | Stage 2 deferred-selection ADR — Cand 2 HF search empty; Cand 3 SPA-blocked. NOT a positive selection. | Cites 47th · 61st · ADR-0012 §Decision + 67th gap context |
 | 2026-06-17 | `docs/adr/ADR-0018-agriculture-plant-counter-stage-2-selection.md` | `493a576a` | Stage 2 deferred-selection ADR — Cand 1 license autonomously unverifiable (PDF image-based; S3-LICENSE in-bucket); Cand 6 DPA-gated. NOT a positive selection. | Cites 47th · 58th · 61st · 78th |
+| 2026-06-17 | `docs/compliance/regulatory-threshold-audit-INDEX.md` (Phase 9 second refresh) | `4b1504f8` | INDEX refresh — Phase 9 extended with 7 new rows (4 audit-trail-review gap closures + ADR-0017 + ADR-0018) + key-cross-reference shortcuts updated | — |
+| 2026-06-18 | `docs/adr/ADR-0019-methane-tdlas-stage-1-framework.md` | `213a18df` | Stage 1 framework ADR for the TDLAS sensor type (parallel to ADR-0015 at Stage 1; addresses 75th + 77th contract-gap flags). 7 candidates + 3-option contract reconciliation (α/β/γ). 47th-follow-up Stanford withdrawal precedent reversal: METEC ground-truth-only MAY be the data for TDLAS. Framework, not selection. | Cites 47th · 75th · 77th · 78th · ADR-0008 · ADR-0009 · ADR-0010 · ADR-0011 · ADR-0015 · ADR-0016 |
 
 **Critical context the audit doc does NOT capture (read this if you're auditing the Stage 2 workstream)**:
 
@@ -181,6 +183,7 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | **3 scorecard snapshots** | 66th (first; 2026-05-28) · 76th (refresh; 2026-06-04; stale) · `platform-discipline-scorecard-2026-06-15.md` (third; current) |
 | **4 Stage 2 framework ADRs** (one per domain) | ADR-0012 solar (62nd) · ADR-0013 substation (2026-06-05; no follow-up) · ADR-0014 agriculture (2026-06-06; no follow-up) · ADR-0015 methane hyperspectral (2026-06-07; no follow-up) |
 | **3 Stage 2 SELECTION ADRs** (1 positive · 2 deferred) | ADR-0016 methane/EMIT V002 positive (Status: Proposed; awaits real auth) · ADR-0017 substation deferred (Cand 2 empty; Cand 3 SPA-blocked) · ADR-0018 agriculture deferred (Cand 1 license unverifiable; Cand 6 DPA-gated) |
+| **Stage 1 framework ADRs (sensor-type-specific)** | ADR-0008 methane multi-head framework (49th; broad framework covering OGI + TDLAS + hyperspectral) · ADR-0019 methane TDLAS Stage 1 framework (2026-06-18; addresses 75th + 77th contract-gap flags; first scaffold-mode head to get a Stage 1 framework ADR) |
 | **4 audit-trail review gaps from 2026-06-15** | All 4 closed same-day: #1 INDEX (`6b4fc7f7`) · #2 promotion-review-file (`6ab69313`) · #3 scorecard (`2751769f`) · #4 synthetic-only-`-candidate` convention (`95ac144f`) |
 | **All four heads at `-candidate`** | unchanged across the entire post-78 work — `_version.py` registry has zero updates since 2026-05-25 |
 
@@ -198,4 +201,5 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 |---|---|---|
 | 2026-06-10 | `4a3ffd28` | Initial INDEX covering follow-ups 1-78 across Phases 1-8 |
 | 2026-06-15 | `6b4fc7f7` | Added §"Phase 9 — Post-78 standalone artifacts" + §"INDEX refresh history" + updated key-cross-reference shortcuts (4 Stage 2 framework ADRs + 1 Stage 2 selection ADR + scorecard-staleness annotation) |
-| 2026-06-17 | (this commit) | Phase 9 extended with 7 new rows (4 audit-trail-review gap closures from 2026-06-15 + ADR-0017 substation deferred-selection + ADR-0018 agriculture deferred-selection). Key-cross-reference shortcuts updated: scorecard count 2 → 3; Stage 2 selection ADR count 1 → 3 (1 positive + 2 deferred); new "4 audit-trail review gaps from 2026-06-15" row. §Notes refreshed: third scorecard is now current; second scorecard is superseded (no longer "the most recent stale"). |
+| 2026-06-17 | `4b1504f8` | Phase 9 extended with 7 new rows (4 audit-trail-review gap closures from 2026-06-15 + ADR-0017 substation deferred-selection + ADR-0018 agriculture deferred-selection). Key-cross-reference shortcuts updated: scorecard count 2 → 3; Stage 2 selection ADR count 1 → 3 (1 positive + 2 deferred); new "4 audit-trail review gaps from 2026-06-15" row. §Notes refreshed: third scorecard is now current; second scorecard is superseded (no longer "the most recent stale"). |
+| 2026-06-18 | (this commit) | Phase 9 extended with 2 new rows (the 2026-06-17 self-reference + ADR-0019 methane TDLAS Stage 1 framework). New key-cross-reference row added: "Stage 1 framework ADRs (sensor-type-specific)" — covers ADR-0008 + ADR-0019. The Stage 2 framework count stays at 4; ADR-0019 is Stage 1, not Stage 2. Header date 2026-06-15 → 2026-06-18. |
