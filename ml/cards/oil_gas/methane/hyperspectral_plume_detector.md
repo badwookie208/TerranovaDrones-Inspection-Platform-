@@ -51,8 +51,22 @@ Model version (current stage): **`hyperspectral_plume_detector-0.2.0-candidate`*
 > | Variant | Best F1 | Precision | Recall | Verdict |
 > |---|---|---|---|---|
 > | Rule-based fixed-σ=3.0 (no train) | 0.0638 | 0.9302 | 0.0330 | baseline reference |
-> | Learned-threshold MLP (architecture (c); 241 params) | **0.5744** | 0.9978 | 0.4033 | **PROMOTED to `0.2.0a-baseline.pt`** (lift over rule-based: +0.5106 ≫ 0.10) |
+> | Learned-threshold MLP (architecture (c); 241 params) | **0.5744** (epoch 3, best) | 0.9978 | 0.4033 | **PROMOTED to `0.2.0a-baseline.pt`** (lift over rule-based: +0.5106 ≫ 0.10) — see baseline checkpoint provenance note below |
 > | **Per-pixel CNN (architecture (a); 130K params)** | **0.9943** | **0.9920** | **0.9966** | **PROMOTED to `0.2.0-candidate.pt`** (lift over learned-threshold: +0.4199 ≫ 0.10; reachable_buckets=3/3 all emission scales; non-degenerate confusion) |
+>
+> **Baseline checkpoint provenance note (67th-follow-up M1)**: the
+> `0.2.0a-baseline.pt` file as currently committed contains epoch-4
+> (last-epoch) weights with val F1 = 0.5545, NOT the best-epoch
+> (epoch 3) weights with F1 = 0.5744. The original baseline trainer
+> returned the last-epoch model rather than tracking best-epoch state.
+> The promotion-rule eval correctly used `best_f1 = 0.5744` so the
+> decision-to-promote was sound; only the artifact-on-disk is the
+> wrong epoch. Code fix landed in 67th-follow-up to track best state
+> going forward; the historical baseline file is NOT retrained because
+> (a) the 0.2.0a-baseline is a fair-fight reference, not a deployed
+> head, (b) the CNN promotion margin (+0.42 F1) is robust to baseline
+> epoch choice, (c) consistent with the 65th-follow-up "fix the claim,
+> not the data" discipline.
 >
 > ### Honest scope caveats
 >
@@ -159,16 +173,24 @@ Model version (current stage): **`hyperspectral_plume_detector-0.2.0-candidate`*
 
 ## Intended use
 
-Robust-background z-score thresholding of methane column-density maps
-retrieved from airborne hyperspectral imagery (typically a SWIR push-broom
-sensor with downstream retrieval producing ppm-m or mol-per-m^2 per pixel).
-Emits one `MethaneDetection` per connected component above the area floor.
+Per-pixel methane plume mask prediction on hyperspectral column-density
+maps. The 0.2.0-candidate head is a 130K-param CNN (per ADR-0010 (a))
+trained on AVIRIS-NG California (per ADR-0011) — see the real-data
+training run section above for current canonical metrics. Emits one
+`MethaneDetection` per connected component above the area floor.
 
 Primary use cases:
 
 - Large-area aerial surveys (wide swath, single-pass coverage).
 - Background mapping for area sources (landfills, abandoned wells).
 - Cross-validation against OGI / TDLAS detections at the same site.
+
+> **Predecessor era (pre-0.2.0)**: the original `0.1.0-scaffold` body
+> was rule-based `median + MAD` z-score thresholding with parameters
+> `config.HYPERSPECTRAL_Z_THRESHOLD` / `config.HYPERSPECTRAL_MIN_PIXELS`.
+> The rule-based class is preserved on disk for diagnostic comparison
+> at `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector.py`
+> but is no longer the operational head.
 
 ## Out-of-scope use
 
@@ -181,27 +203,37 @@ Primary use cases:
 
 ## Training data
 
-Not a learned model — robust statistical thresholding with parameters
-(`config.HYPERSPECTRAL_Z_THRESHOLD`, `config.HYPERSPECTRAL_MIN_PIXELS`)
-chosen to match documented retrieval noise statistics. As with the TDLAS
-head, hyperparameter selection itself wants documented controlled-release
-overflights for grounding.
+**AVIRIS-NG California 2016-2017** (per ADR-0011, supersedes withdrawn
+ADR-0009 Stanford). DOI `10.3334/ORNLDAAC/1727`; Thorpe et al. 2019;
+distributed via ORNL DAAC; CC0 via NASA Earth Science Data Policy default.
+
+Corpus: 100 flight lines (90 train / 10 val per-flight split) → 87,068
+train + 10,000 val tiles at 64×64 px single-channel column density
+(ppm·m). See top-of-card "Training-run summary" for full provenance.
 
 ## Eval data
 
-Documented benchmark target: **Stanford METEC controlled-release dataset**
-(METEC has hosted hyperspectral overflights; the eval harness assumes those
-captures are co-registered to controlled-release events).
+- **In-distribution**: 10 held-out AVIRIS-NG flights from the same 100-
+  flight corpus (per-flight partition prevents tile leakage). F1=0.9943.
+- **Cross-instrument**: NASA EMIT V002 (DOI `10.5067/EMIT/EMITL2BCH4PLM.002`)
+  — 30 globally-distributed plume complexes, satellite ISS sensor, 2022
+  retrieval. F1=0.6220 (see top-of-card cross-instrument table for full).
 
 ## Metrics
 
+See top-of-card "Real-data training run" section + "Cross-instrument
+held-out evaluation" section for the canonical real-data metrics.
+Summary table:
+
 | Sensor       | Metric | Value | Notes |
 |--------------|--------|-------|-------|
-| Hyperspectral | pixel IoU | TODO post-training | per METEC release rate |
-| Hyperspectral | instance F1 @ IoU 0.3 | TODO post-training | Hungarian-matched |
-| Hyperspectral | instance precision | TODO post-training | |
-| Hyperspectral | instance recall | TODO post-training | |
-| Hyperspectral | calibration ECE | TODO post-training | peak-z confidence proxy |
+| Hyperspectral | val F1 (in-distribution) | 0.9943 | AVIRIS-NG per-flight held-out; epoch 8 best |
+| Hyperspectral | val precision | 0.9920 | AVIRIS-NG per-flight |
+| Hyperspectral | val recall | 0.9966 | AVIRIS-NG per-flight |
+| Hyperspectral | reachable buckets | 3/3 | all emission scales detected |
+| Hyperspectral | EMIT V002 F1 | 0.6220 | cross-instrument; 30/30 plumes detected ≥1 px |
+| Hyperspectral | EMIT V002 precision | 1.0000 | zero false positives across pooled plumes |
+| Hyperspectral | EMIT V002 recall | 0.4514 | extent underestimation per sensitivity-profile mismatch |
 
 ## Known failure modes
 

@@ -6122,3 +6122,76 @@ Minor items ms1-ms10 from the reviewer report: unused `io` import, `return 0 if 
 **No metrics changed.** The 0.2.0-candidate's val_top1=0.9768 and balanced_acc=0.9597 are unchanged. The fixes are documentation honesty (MS1, MS4), config-drift hardening (MS2), and gate-vs-selection consistency (MS3). The substation head retains all prior honest scope caveats (3 zero-coverage classes, distribution+substation mixed scope, held-out-customer-site gate for shadow advancement).
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 68th follow-up — 2026-05-28 — Methane retroactive review fixes (workstream A part 2 of 3)
+
+### What happened
+
+Reviewer agent run retroactively on commit `f2a99509` (methane `hyperspectral_plume_detector-0.2.0-candidate` promotion). Verdict: REQUEST CHANGES (no critical; 5 Major). Methane shape was in better shape than solar — only M1, M4, M5 analogues present; M2 (config drift) and M3 (eval-side architecture flag) clean.
+
+### Major findings + fixes landed
+
+**M1 — Metrics-vs-artifact provenance defect for the baseline checkpoint**.
+
+The `0.2.0a-baseline.pt` file as committed contains epoch-4 (LAST-epoch) weights with val F1 = 0.5545, NOT the best-epoch (epoch 3) weights with F1 = 0.5744. The original `_train_learned_threshold` function returned the last-epoch model rather than tracking best-epoch state — but the saved filename was `_baseline_learned_threshold_epoch_best.pt`, which was misleading. The promotion-rule eval correctly used `best_f1 = 0.5744` so the decision-to-promote was sound; only the saved artifact is the wrong epoch.
+
+**Fix**:
+- Code: added best-epoch tracking (`best_f1`, `best_state` ← copy of state_dict at best F1) to `_train_learned_threshold` matching the CNN trainer's discipline. Loads best state before return. Future runs will save the correct best-epoch weights.
+- Documentation: added a "Baseline checkpoint provenance note" to the model card three-way-comparison table; added an explicit note to `_version.py` comment explaining the historical discrepancy.
+- **No retraining**: per 65th-follow-up "fix the claim, not the data" discipline. The historical file is a fair-fight reference, not a deployed head. The CNN promotion margin (+0.42 F1) is robust to baseline epoch choice. Consistent with platform honesty patterns.
+
+**M2 — Model card body still described rule-based predecessor**.
+
+The card's top quote-block correctly documented the new CNN body, three-way comparison, and EMIT cross-instrument eval. But the canonical sections below (Intended use, Training data, Eval data, Metrics) still said "Robust-background z-score thresholding", "Not a learned model", "TODO post-training". A reader who skipped the quote-block would conclude the head is rule-based.
+
+**Fix**: rewrote Intended use to describe the 130K-param CNN per ADR-0010 (a) + ADR-0011 corpus; rewrote Training data to describe AVIRIS-NG California 87,068 train / 10,000 val tiles; rewrote Eval data to describe in-distribution (10 held-out flights) + cross-instrument (EMIT V002); replaced the "TODO post-training" metrics table with the real numbers. Predecessor-era content preserved as a clearly-marked historical block.
+
+**M3 — `_version.py` comment contradicted the row directly below it**.
+
+The block comment claimed "tdlas + hyperspectral heads are classical (statistical) and do not require neural training; they remain at `-scaffold`" but the very next lines defined hyperspectral as a `0.2.0-candidate` per-pixel CNN.
+
+**Fix**: dropped the "hyperspectral" clause from the OGI-row comment (surviving claim is correctly TDLAS-only).
+
+**M4 — Param-count claim inconsistency**.
+
+Module docstring said "~70-100K params"; model card + commit message + actual architecture all said ~130K. The docstring was stale from before channel widths were finalised.
+
+**Fix**: corrected the docstring to "~130K" with an explanatory note pointing at the 67th-follow-up (parallel review batch).
+
+**M5 — Process gap (reviewer-gate skipped)**.
+
+Same M5 analogue as solar 65th + substation 67th. Documented in the 66th-follow-up scorecard; this 68th-follow-up IS the corrective action.
+
+### Minor findings (deferred)
+
+Minor items m1-m7 from the reviewer report (hardcoded hyperparameters, DataLoader generator seeding, 200 ppm·m citation, intermediate-file location, etc.). Not landed in this commit — deferred to a future cleanup pass.
+
+### Files modified (68th follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/train_methane_hyperspectral_aviris_ng_california.py` | M1: `_train_learned_threshold` now tracks + restores best-epoch state. |
+| `ml/inference/oil_gas/methane/_version.py` | M3: removed hyperspectral clause from stale OGI-row comment; M1: added historical-discrepancy note to hyperspectral-row comment. |
+| `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector_neural.py` | M4: docstring param count "~70-100K" → "~130K" with explanatory note. |
+| `ml/cards/oil_gas/methane/hyperspectral_plume_detector.md` | M1: baseline-checkpoint provenance note added to three-way-comparison table. M2: rewrote Intended use / Training data / Eval data / Metrics to reflect the CNN body. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 68th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No retraining of `0.2.0a-baseline.pt`**: the historical baseline file is preserved as-committed. Code fix ensures future runs save the correct best-epoch state.
+- **`0.2.0-candidate.pt` unchanged**: the CNN promotion was correct; this commit doesn't touch the deployed head.
+- **`_version.py` registry row unchanged**: registry stays at `hyperspectral_plume_detector-0.2.0-candidate`.
+
+### Cross-references
+
+- 65th + 66th + 67th follow-ups.
+- Reviewer agent report for `f2a99509` (in this session's transcript).
+- 69th follow-up (next: agriculture retroactive fixes — workstream A part 3 of 3).
+
+### Honest scope reminder
+
+**No metrics changed.** CNN F1 = 0.9943 (in-distribution) and 0.6220 (EMIT cross-instrument) are unchanged. The baseline best-epoch F1 = 0.5744 is unchanged as a metric — what changed is the honest documentation that the saved baseline file contains epoch-4 weights (F1 = 0.5545) not epoch-3 (F1 = 0.5744). The CNN promotion margin (+0.42 F1) is robust to baseline epoch choice; no honest claim is affected.
+
+**No new event types**: no new audit-log event types introduced.

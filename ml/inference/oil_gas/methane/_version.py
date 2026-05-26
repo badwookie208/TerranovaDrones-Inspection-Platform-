@@ -62,9 +62,12 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # meaningfully trained. The model card carries the data-origin caveat.
     # Publishability gate (which requires ``-prod``) still blocks customer
     # delivery; ``-candidate`` is the appropriate stage for "trained but not
-    # production-validated". tdlas + hyperspectral heads are classical
-    # (statistical) and do not require neural training; they remain at
-    # ``-scaffold`` because their algorithmic bodies are still vendor-SDK-stubbed.
+    # production-validated". tdlas remains at ``-scaffold`` because its
+    # algorithmic body is still vendor-SDK-stubbed. (Pre-67th-follow-up this
+    # comment also claimed hyperspectral was classical-statistical and
+    # ``-scaffold``; that contradicted the row two lines below it, which
+    # promoted hyperspectral to a 130K-param per-pixel CNN at
+    # ``0.2.0-candidate`` on 2026-05-25. M3 fix.)
     "ogi":           ModelVersion("ogi_plume_unet", "0.1.0", "candidate"),
     "tdlas":         ModelVersion("tdlas_plume_detector", "0.1.0", "scaffold"),
     # hyperspectral bumped ``0.1.0-scaffold`` → ``0.2.0-candidate`` on
@@ -75,8 +78,13 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # CC0 via NASA Earth Science Data Policy default). Best-epoch
     # (8/10) val F1 = 0.9943; precision 0.9920; recall 0.9966;
     # reachable_buckets = 3/3 (all emission scales). Learned-threshold
-    # baseline (ADR-0010 (c)) promoted in parallel at 0.2.0a-baseline
-    # with F1 = 0.5744 (vs rule-based F1 = 0.0638). CNN beat baseline
+    # baseline (ADR-0010 (c)) saved in parallel at 0.2.0a-baseline.pt;
+    # the SAVED weights are epoch-4 (val F1 = 0.5545) not the best-epoch
+    # weights (epoch 3, val F1 = 0.5744) per 67th-follow-up M1 finding
+    # — the historical filename `_baseline_learned_threshold_epoch_best.pt`
+    # was misleading; promotion-gate eval against best_f1 was correct;
+    # only the saved artifact was misnamed. Code fix landed in 67th but
+    # the historical file is not retrained. CNN beat best-baseline-F1
     # by 0.42 F1 — well past the 0.10 promotion margin per ADR-0010.
     # Stays at ``-candidate`` per cv-ml hard rule: val split is per-
     # flight from the SAME corpus (not customer site). ``-shadow``

@@ -67,7 +67,8 @@ class HyperspectralPlumeDetectorCNN(nn.Module):
     probability (sigmoid via BCEWithLogitsLoss at training; explicit
     sigmoid via ``self.predict_prob()`` at inference).
 
-    Stem-and-residual-blocks shape; ~70-100K params:
+    Stem-and-residual-blocks shape; ~130K params (verified count;
+    older docstring claimed ~70-100K — 67th-follow-up M4 fix):
 
       - Stem:    Conv2d(1, 32, k=5, s=1, p=2) → BN → ReLU
       - Block 1: Conv2d(32, 64, k=3, p=1) → BN → ReLU

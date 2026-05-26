@@ -309,6 +309,14 @@ def _train_learned_threshold(
     optimiser = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     bce = nn.BCEWithLogitsLoss()
     history = []
+    # Best-epoch tracking (67th-follow-up M1 fix): the original implementation
+    # returned the LAST-epoch model, but the saved `0.2.0a-baseline.pt`'s
+    # filename claimed `_epoch_best`. That was a metrics-vs-artifact provenance
+    # defect (model card claimed F1=0.5744 best-epoch but the saved weights
+    # were epoch-4 with F1=0.5545). Now correctly tracks + restores the best
+    # epoch by val F1, matching the CNN trainer's discipline.
+    best_f1 = -1.0
+    best_state: dict | None = None
     logger = logging.getLogger("train_learned_threshold")
     for epoch in range(epochs):
         model.train()
@@ -350,6 +358,11 @@ def _train_learned_threshold(
             epoch, record["train_loss"], record["f1"],
             record["precision"], record["recall"],
         )
+        if record["f1"] > best_f1:
+            best_f1 = record["f1"]
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    if best_state is not None:
+        model.load_state_dict(best_state)
     return model, history
 
 
