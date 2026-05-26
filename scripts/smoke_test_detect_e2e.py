@@ -291,6 +291,147 @@ def smoke_substation() -> None:
         import traceback; traceback.print_exc()
 
 
+def smoke_substation_thermal() -> None:
+    """Substation thermal_radiometric modality end-to-end. Exercises a
+    DIFFERENT orchestrator dispatch branch than the visual_rgb smoke
+    test — the thermal_radiometric branch calls component_classifier
+    on the thermal °C array (not luminance) and conditionally invokes
+    thermal_anomaly_detector. Per 74th-follow-up cross-domain spot
+    check at the next layer: yesterday's discipline closure surfaced
+    nothing in visual_rgb; what about the other 2 modalities?
+    """
+    print("\n=== SUBSTATION (thermal_radiometric) ===")
+    capture = _attach_capture("ml.inference.substation.detect")
+    try:
+        from thermography.extract.substation.contract import (
+            SubstationExtraction, SubstationCapturePose,
+            SubstationAmbient, SubstationLoadContext,
+        )
+        from ml.inference.substation.detect import detect
+
+        # Single-channel uniform-25°C thermal tile.
+        extraction = SubstationExtraction(
+            modality="thermal_radiometric",
+            data=np.zeros((64, 64), dtype=np.float32) + 25.0,
+            units="celsius",
+            capture_timestamp_utc=datetime(2026, 6, 2, 14, 0, 0, tzinfo=timezone.utc),
+            capture_pose=SubstationCapturePose(
+                lat_deg=37.4, lon_deg=-122.1, alt_m_wgs84=20.0,
+                yaw_deg=0.0, pitch_deg=-30.0, roll_deg=0.0,
+                rtk_fix=True, horizontal_accuracy_m=0.02, vertical_accuracy_m=0.04,
+                bay_name="smoke-test-bay",
+            ),
+            ambient=SubstationAmbient(
+                air_temp_c=20.0, rh_percent=45.0, pressure_hpa=1013.0,
+                wind_avg_m_per_s=1.5, wind_gust_m_per_s=2.5,
+                solar_irradiance_w_per_m2=900.0,
+            ),
+            load_context=SubstationLoadContext(
+                voltage_level_kv=138.0,
+                bay_id="smoke-test-bay-1",
+                inspection_load_class="full_load",
+                load_percent=65.0,
+                phase_a_current_a=200.0, phase_b_current_a=200.0,
+                phase_c_current_a=200.0,
+            ),
+            calibration={
+                "sensor_calibration_id": "smoke-test-cal-1.0",
+                "calibration_date_utc": "2026-06-02",
+                "camera_model": "smoke-test-thermal-camera",
+                # thermal_radiometric-specific calibration keys
+                "nuc_last_done_utc": "2026-06-02T10:00:00Z",
+                "assumed_emissivity_table_id": "smoke-test-eps-1.0",
+            },
+            quality_flags=[],
+            provenance={
+                "tenant_id": "smoke-test-tenant",
+                "site_id": "smoke-test-site",
+                "mission_id": "smoke-test-mission",
+                "extractor_version": "smoke-test-1.0",
+                "extractor_params": {"tile_size_px": 64},
+                "raw_paths": [],
+                "raw_sha256": [],
+                "model_version": None,
+                "nerc_cip_classification": "public",
+            },
+        )
+        detections = detect(extraction)
+        if not isinstance(detections, list):
+            _record("SUBSTATION_THERMAL", "FAIL", f"detect() returned {type(detections).__name__}, not list")
+            return
+        _finalize_status(
+            "SUBSTATION_THERMAL",
+            f"detect() returned {len(detections)} detection(s) on uniform-25°C thermal tile",
+            capture,
+        )
+        for i, d in enumerate(detections[:2]):
+            mv = getattr(d, "model_version", None)
+            tid = getattr(d, "tenant_id", None)
+            print(f"    [{i}]: model_version={mv} tenant_id={tid}")
+    except Exception as e:
+        _record("SUBSTATION_THERMAL", "ERROR", f"{type(e).__name__}: {e}")
+        import traceback; traceback.print_exc()
+
+
+def smoke_methane_ogi() -> None:
+    """Methane OGI sensor_type end-to-end. Exercises the OgiPlumeUNet
+    scaffold-mode dispatch branch (vs hyperspectral which is candidate).
+    Per 74th-follow-up cross-domain spot check.
+    """
+    print("\n=== METHANE (ogi) ===")
+    capture = _attach_capture("ml.inference.oil_gas.methane.detect")
+    try:
+        from thermography.extract.methane.contract import (
+            MethaneExtraction, CapturePose,
+        )
+        from ml.inference.oil_gas.methane.detect import detect
+
+        extraction = MethaneExtraction(
+            sensor_type="ogi",
+            data=np.zeros((64, 64), dtype=np.float32),
+            units="contrast_ratio",
+            capture_timestamp_utc=datetime(2026, 6, 2, 14, 0, 0, tzinfo=timezone.utc),
+            capture_pose=CapturePose(
+                lat_deg=37.4, lon_deg=-122.1, alt_m_wgs84=20.0,
+                yaw_deg=0.0, pitch_deg=-30.0, roll_deg=0.0,
+                rtk_fix=True, horizontal_accuracy_m=0.02, vertical_accuracy_m=0.04,
+            ),
+            wind=None,
+            ambient={
+                "air_temp_c": 20.0, "rh_percent": 45.0, "pressure_hpa": 1013.0,
+            },
+            calibration={
+                "sensor_calibration_id": "smoke-test-cal-1.0",
+                "calibration_date_utc": "2026-06-02",
+                "nuc_last_done_utc": "2026-06-02T10:00:00Z",
+                "nuc_age_seconds_at_capture": 14400,
+            },
+            quality_flags=[],
+            provenance={
+                "tenant_id": "smoke-test-tenant",
+                "site_id": "smoke-test-site",
+                "mission_id": "smoke-test-mission",
+                "extractor_version": "smoke-test-1.0",
+                "extractor_params": {"tile_size_px": 64},
+                "raw_paths": [],
+                "raw_sha256": [],
+                "model_version": None,
+            },
+        )
+        detections = detect(extraction)
+        if not isinstance(detections, list):
+            _record("METHANE_OGI", "FAIL", f"detect() returned {type(detections).__name__}, not list")
+            return
+        _finalize_status(
+            "METHANE_OGI",
+            f"detect() returned {len(detections)} detection(s) on zero-contrast OGI tile (scaffold-mode head)",
+            capture,
+        )
+    except Exception as e:
+        _record("METHANE_OGI", "ERROR", f"{type(e).__name__}: {e}")
+        import traceback; traceback.print_exc()
+
+
 def smoke_agriculture() -> None:
     """Agriculture plant_counter detect() end-to-end."""
     print("\n=== AGRICULTURE (plant_count) ===")
@@ -373,7 +514,9 @@ def smoke_agriculture() -> None:
 def main() -> int:
     smoke_solar()
     smoke_methane()
+    smoke_methane_ogi()
     smoke_substation()
+    smoke_substation_thermal()
     smoke_agriculture()
 
     print("\n" + "=" * 60)

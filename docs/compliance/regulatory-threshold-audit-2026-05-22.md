@@ -6662,3 +6662,114 @@ Four meta-discipline patterns now operating above the 5 honesty patterns at the 
 **The discipline gap that bit twice in 3 days is now closed at the discipline level**, not just for the two specific instances. Future operators running the candidate-promotion checklist will catch this class of issue before merge — the 73rd-follow-up converts the bite-cost from "two Critical retroactive audit follow-ups" to "smoke-test exit code 1 on a 30-second diagnostic run."
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 74th follow-up — 2026-06-02 — Extended smoke-test coverage (multi-modality / multi-sensor); discipline holds 6-of-6
+
+### What happened
+
+Yesterday's discipline closure (73rd) added the `_OrchestratorExceptionCapture` handler + `SILENT_EXC: 0` requirement. The smoke test covered ONE modality per domain — the one that dispatches to the candidate-having head:
+
+- Solar: hotspot (HotspotUNet)
+- Methane: hyperspectral (HyperspectralPlumeDetectorNeural)
+- Substation: visual_rgb (ComponentClassifier)
+- Agriculture: rgb (PlantCounter)
+
+The substation orchestrator has 2 OTHER modality branches (`thermal_radiometric`, `uv_corona`) and methane has 2 OTHER sensor_type branches (`ogi`, `tdlas`). Those dispatch to different (mostly scaffold-mode) heads through different `try/except Exception` paths. Today's cross-domain spot check: extend smoke-test coverage to additional dispatch branches; verify yesterday's discipline holds.
+
+### Extended smoke test — 6 paths
+
+Added two new smoke tests:
+
+| Test | Dispatch branch | Head |
+|---|---|---|
+| `smoke_methane_ogi()` | methane sensor_type=`ogi` | OgiPlumeUNet (scaffold) |
+| `smoke_substation_thermal()` | substation modality=`thermal_radiometric` | ComponentClassifier (called with thermal °C input, not luminance) + ThermalAnomalyDetector (scaffold; only invoked if components found) |
+
+Did NOT extend to:
+- Methane `tdlas` (different data shape: 1-D time-series rather than 2-D image; would need a different sub-contract construction).
+- Substation `uv_corona` (different units: `photon_count_per_minute` or `discharge_intensity`; would need calibration variation).
+
+These two are deferred — same out-of-scope rationale as yesterday's deferred work: the EXACT failure modes would be different from what the existing smoke pattern catches, and the scaffold-mode heads they dispatch to have no trained weights to validate. Future operators can extend.
+
+### Result — 6 of 6 PASS, 0 silent exceptions
+
+```
+PASS: 6 | SILENT_EXC: 0 | FAIL/ERROR: 0 | DEFERRED/WARN: 0
+Exit code 0.
+```
+
+Yesterday's discipline closure holds across:
+- 4 candidate-having heads (solar/hotspot, methane/hyperspectral, substation/component-via-visual_rgb, agriculture/plant_counter)
+- 1 scaffold-mode head with single-channel thermal input (substation/component-via-thermal_radiometric — same checkpoint, different physical units)
+- 1 scaffold-mode head (methane/ogi_plume_unet)
+
+The orchestrators' graceful-degradation `try/except` branches did NOT fire silently on any of the 6 canonical-input smoke tests — confirming the branches exist for genuine edge cases (corrupt extractions, unusual data shapes), NOT for hiding wiring bugs.
+
+### Notable observation: ComponentClassifier on thermal °C input
+
+The `thermal_radiometric` smoke test runs the SAME `component_classifier-0.2.0-candidate.pt` checkpoint but with a single-channel thermal °C tile (range ~10-50°C as float32) instead of single-channel ITU-R BT.601 luminance (range 0-255 from uint8). The model accepted the input, ran without crashing, and returned 0 detections. This is technically working — but the model was trained on luminance, not thermal °C; the LEARNED FEATURES do not apply to thermal input. Per the model card the head is at `-candidate` not `-prod` precisely because the AndrzejDD adoption is RGB-only; thermal dispatch is a future-corpus workstream.
+
+The smoke test PASSING here is NOT a claim that ComponentClassifier produces accurate predictions on thermal °C input. It's a claim that the ORCHESTRATOR PATH executes without silent failure. The "no metrics fabricated" honesty discipline still applies — the thermal_radiometric dispatch is documented in the model card as scaffold-mode pending real-thermal-data adoption.
+
+### Files modified (74th follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/smoke_test_detect_e2e.py` | NEW: `smoke_substation_thermal()` + `smoke_methane_ogi()`. Extended `main()` to call all 6 tests. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 74th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No production code changes**: 6-of-6 PASS means no new wiring gaps surfaced. Yesterday's discipline closure remains the only operational change needed.
+- **No checklist amendment**: the existing zero-orchestrator-caught-exceptions rule covers all dispatch branches; no new check needed.
+- **No methane/tdlas + substation/uv_corona smoke tests**: deferred per scope discipline (different sub-contract shapes; scaffold-mode heads with no trained weights). Future operators can extend.
+- **Pytest unchanged**: 197/197 still passing.
+
+### Discipline architecture status (8-day arc)
+
+The platform's discipline architecture is now structurally complete for the candidate-promotion + orchestrator-wiring class of work:
+
+**5 honesty patterns** (per-commit):
+1. Honest withdrawal (ADR-0009 → ADR-0011)
+2. Phase A inspection before bulk download
+3. License verbatim verification on host page
+4. No-fabricated-metrics qualitative-only eval
+5. Honest-negative + diagnostic-retention
+
+**4 meta-discipline patterns** (per-workstream):
+1. Take-stock-after-N (66th)
+2. Cross-domain spot check (70th)
+3. Validate-after-fixing (71st)
+4. Visible-by-default (73rd)
+
+**1 operational artifact** that operationalises the patterns at the candidate-promotion moment:
+- `docs/templates/candidate-promotion-checklist.md` with checks across Code, Data, Evaluation, Documentation, Compliance posture sections. CLAUDE.md working agreement #8 points at it.
+
+**1 diagnostic tool** that exercises the orchestrator-wiring claim:
+- `scripts/smoke_test_detect_e2e.py` — 6 test cases; exit code 1 on `SILENT_EXC > 0`.
+
+### What remains open
+
+Looking at the 66th-follow-up scorecard, only two original workstreams remain:
+- **Workstream B** — Stage 2 framework ADRs for methane/agriculture/substation analogous to ADR-0012 for solar.
+- **Workstream D** — Proactive honesty trigger in agriculture or substation (the two domains that haven't triggered an honesty pattern as primary actor).
+
+Both are substantive but neither is operationally load-bearing today; the platform's discipline architecture functions correctly without them. They are platform-evolution work, not gap-closure work.
+
+### Cross-references
+
+- 66th-follow-up scorecard (the workstream A/B/C/D framework).
+- 67th + 68th + 69th follow-ups (workstream A close-out).
+- 70th + 72nd follow-ups (the two Critical wiring fixes the discipline now prevents).
+- 71st + 73rd follow-ups (the meta-discipline patterns).
+- 70th-follow-up's `docs/templates/candidate-promotion-checklist.md` (the operational artifact).
+
+### Honest scope reminder
+
+**6-of-6 smoke test PASS with SILENT_EXC=0 across multi-modality coverage.** No new wiring gaps. No metric numbers shifted. No registry changes. All four heads stay at `-candidate`.
+
+**The 8-day discipline arc that started with the 64th-follow-up's Stage 2 architecture revision is structurally complete.** Per-commit honesty (5 patterns) + per-workstream meta-discipline (4 patterns) + candidate-promotion checklist + smoke test diagnostic. Future commits that introduce new candidates or modify the orchestrator can operate within this framework without needing to extend it. Future platform-evolution work (workstreams B + D) can be undertaken without rebuilding the discipline foundation.
+
+**No new event types**: no new audit-log event types introduced.
