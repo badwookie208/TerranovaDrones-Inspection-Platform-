@@ -156,6 +156,12 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | 2026-06-13 | `scripts/train_methane_hyperspectral_emit_v002.py` | `4972cda3` | EMIT V002 trainer (code) | Inherits 65th · 67th · 68th · 70th · 73rd · 75th discipline lessons |
 | 2026-06-13 | (trainer fix in same file) | `d517292e` | Tier-gate + log-message fix; surfaced by synthetic stub run | — (no follow-up entry; the fix is documented inline + in commit message) |
 | 2026-06-14 | `docs/compliance/emit-v002-bulk-download-authorization-request-2026-06-14.md` | `7ae7dd77` → `102fb7c6` (simulation-recorded) | Authorization request to ADR-0016's 4 decision-makers + record of simulated grant | — |
+| 2026-06-15 | `docs/compliance/regulatory-threshold-audit-INDEX.md` (Phase 9 refresh) | `6b4fc7f7` | INDEX refresh — added §"Phase 9 — Post-78 standalone artifacts" + scorecard-staleness annotation | Audit-trail review gap #1 closure |
+| 2026-06-15 | `docs/compliance/platform-discipline-scorecard-2026-06-15.md` | `2751769f` | THIRD scorecard snapshot — supersedes 76th; documents post-76 cadence + simulation-vs-real boundary + workstream-B framework parity (4-of-4) + methane Stage 2 procedurally-complete-operationally-not | Audit-trail review gap #3 closure |
+| 2026-06-15 | `docs/templates/candidate-promotion-checklist.md` (§Code item 1 dual-path) | `6ab69313` | Permits EITHER `docs/reviews/<domain>-promotion-review-<DATE>.md` OR inline-in-audit-doc convention | Audit-trail review gap #2 closure |
+| 2026-06-15 | `docs/templates/candidate-promotion-checklist.md` (§Documentation synthetic-only-candidate recognition) | `95ac144f` | Recognizes the synthetic-only-`-candidate` convention used by ogi_plume_unet + crop_stress_segmenter | Audit-trail review gap #4 closure |
+| 2026-06-16 | `docs/adr/ADR-0017-substation-component-classifier-stage-2-selection.md` | `a87b4ee3` | Stage 2 deferred-selection ADR — Cand 2 HF search empty; Cand 3 SPA-blocked. NOT a positive selection. | Cites 47th · 61st · ADR-0012 §Decision + 67th gap context |
+| 2026-06-17 | `docs/adr/ADR-0018-agriculture-plant-counter-stage-2-selection.md` | `493a576a` | Stage 2 deferred-selection ADR — Cand 1 license autonomously unverifiable (PDF image-based; S3-LICENSE in-bucket); Cand 6 DPA-gated. NOT a positive selection. | Cites 47th · 58th · 61st · 78th |
 
 **Critical context the audit doc does NOT capture (read this if you're auditing the Stage 2 workstream)**:
 
@@ -172,9 +178,10 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | **4 meta-discipline patterns** | 66th (take-stock-after-N) · 70th (cross-domain spot check) · 71st (validate-after-fixing) · 73rd (visible-by-default) |
 | **3 operational artifacts (templates + tools)** | `candidate-promotion-checklist.md` (70th + 73rd + 75th) · `phase-a-inspection-checklist.md` (78th) · `scripts/smoke_test_detect_e2e.py` (71st-75th) |
 | **2 Critical inference-layer fixes** | 70th (from_pretrained wiring) · 72nd (RGB→luminance) |
-| **2 scorecard snapshots** | 66th (first; 2026-05-28) · 76th (refresh; 2026-06-04) — **the 76th is now stale**, see §Notes |
+| **3 scorecard snapshots** | 66th (first; 2026-05-28) · 76th (refresh; 2026-06-04; stale) · `platform-discipline-scorecard-2026-06-15.md` (third; current) |
 | **4 Stage 2 framework ADRs** (one per domain) | ADR-0012 solar (62nd) · ADR-0013 substation (2026-06-05; no follow-up) · ADR-0014 agriculture (2026-06-06; no follow-up) · ADR-0015 methane hyperspectral (2026-06-07; no follow-up) |
-| **1 Stage 2 SELECTION ADR** | ADR-0016 methane/EMIT V002 (2026-06-13; Status: Proposed) — Phase A pass at `phase-a-emit-v002-2026-06-12.md` |
+| **3 Stage 2 SELECTION ADRs** (1 positive · 2 deferred) | ADR-0016 methane/EMIT V002 positive (Status: Proposed; awaits real auth) · ADR-0017 substation deferred (Cand 2 empty; Cand 3 SPA-blocked) · ADR-0018 agriculture deferred (Cand 1 license unverifiable; Cand 6 DPA-gated) |
+| **4 audit-trail review gaps from 2026-06-15** | All 4 closed same-day: #1 INDEX (`6b4fc7f7`) · #2 promotion-review-file (`6ab69313`) · #3 scorecard (`2751769f`) · #4 synthetic-only-`-candidate` convention (`95ac144f`) |
 | **All four heads at `-candidate`** | unchanged across the entire post-78 work — `_version.py` registry has zero updates since 2026-05-25 |
 
 ## Notes
@@ -182,12 +189,13 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 - This index is a navigation aid, not a substitute for reading the follow-ups. Cross-references in the framework + selection ADRs, the two checklists, the Phase A report, and the smoke test docstring all point at follow-up numbers; this index makes those references navigable.
 - **Post-78 cadence shift**: from 2026-06-10 onward, platform-evolution work landed as standalone artifacts (ADRs, reports, scripts) instead of new audit-doc follow-ups. Future follow-ups (79th onward) MAY extend the table above; until then, §"Phase 9 — Post-78 standalone artifacts" is the bridge.
 - **Line numbers** in Phases 1-8 reflect the audit doc state at 2026-06-10. Subsequent commits may shift line numbers; the heading text remains stable.
-- **The 76th-follow-up scorecard (`platform-discipline-scorecard-2026-06-04.md`) is stale**. Specifically: it claims "only solar has a Stage 2 framework ADR" — that was true on 2026-06-04 but is no longer (ADR-0013/0014/0015 landed 2026-06-05/06/07; ADR-0016 selected EMIT V002 on 2026-06-13). Next scorecard refresh is recommended whenever a future operator does substantive platform-state assessment; the 100th-follow-up routine trigger from the 76th remains the formal default.
-- For a graphical view of the discipline architecture, see `docs/compliance/platform-discipline-scorecard-2026-06-04.md` (stale; read with §"Phase 9" of this INDEX as the delta).
+- **The 76th-follow-up scorecard (`platform-discipline-scorecard-2026-06-04.md`) is stale** — superseded 2026-06-15 by `platform-discipline-scorecard-2026-06-15.md` (third scorecard; commit `2751769f`). The third scorecard is current as of 2026-06-15; it documents post-76 cadence, simulation-vs-real boundary, workstream-B framework parity (4-of-4), methane Stage 2 procedurally-complete-operationally-not. Subsequent ADR-0017 + ADR-0018 deferred selections (2026-06-16/17) are NOT in the third scorecard's matrix — that's a known minor staleness; the fourth scorecard at the 100th-follow-up trigger (or upon next systemic question) will catch up.
+- For a graphical view of the discipline architecture, see `docs/compliance/platform-discipline-scorecard-2026-06-15.md` (third; current). The 2026-06-04 second is preserved as a historical snapshot.
 
 ## INDEX refresh history
 
 | Date | Commit | Change |
 |---|---|---|
 | 2026-06-10 | `4a3ffd28` | Initial INDEX covering follow-ups 1-78 across Phases 1-8 |
-| 2026-06-15 | (this commit) | Added §"Phase 9 — Post-78 standalone artifacts" + §"INDEX refresh history" + updated key-cross-reference shortcuts (4 Stage 2 framework ADRs + 1 Stage 2 selection ADR + scorecard-staleness annotation) |
+| 2026-06-15 | `6b4fc7f7` | Added §"Phase 9 — Post-78 standalone artifacts" + §"INDEX refresh history" + updated key-cross-reference shortcuts (4 Stage 2 framework ADRs + 1 Stage 2 selection ADR + scorecard-staleness annotation) |
+| 2026-06-17 | (this commit) | Phase 9 extended with 7 new rows (4 audit-trail-review gap closures from 2026-06-15 + ADR-0017 substation deferred-selection + ADR-0018 agriculture deferred-selection). Key-cross-reference shortcuts updated: scorecard count 2 → 3; Stage 2 selection ADR count 1 → 3 (1 positive + 2 deferred); new "4 audit-trail review gaps from 2026-06-15" row. §Notes refreshed: third scorecard is now current; second scorecard is superseded (no longer "the most recent stale"). |
