@@ -3,11 +3,13 @@
   "high_severity_count": 7,
   "affected_kw": 16.9,
   "annual_revenue_loss_usd": 1328.0,
+  "p1_recoverable_annual_usd": 1288.0,
   "by_class": [
     {
       "class_slug": "string_outage",
       "class_name": "String / combiner outage",
       "severity": "High",
+      "priority": "P0",
       "count": 1,
       "kw_affected": 15.4,
       "annual_loss_usd": 1210.0
@@ -16,6 +18,7 @@
       "class_slug": "module_outage",
       "class_name": "Module outage",
       "severity": "High",
+      "priority": "P0",
       "count": 1,
       "kw_affected": 0.55,
       "annual_loss_usd": 43.0
@@ -24,6 +27,7 @@
       "class_slug": "bypass_diode",
       "class_name": "Bypass-diode activated (substring)",
       "severity": "High",
+      "priority": "P0",
       "count": 2,
       "kw_affected": 0.37,
       "annual_loss_usd": 29.0
@@ -32,6 +36,7 @@
       "class_slug": "pid",
       "class_name": "Potential Induced Degradation (PID)",
       "severity": "Medium",
+      "priority": "P2",
       "count": 4,
       "kw_affected": 0.33,
       "annual_loss_usd": 26.0
@@ -40,6 +45,7 @@
       "class_slug": "multi_cell_hotspot",
       "class_name": "Multi-cell hotspot",
       "severity": "Medium",
+      "priority": "P2",
       "count": 2,
       "kw_affected": 0.11,
       "annual_loss_usd": 9.0
@@ -48,6 +54,7 @@
       "class_slug": "single_cell_hotspot",
       "class_name": "Single-cell hotspot",
       "severity": "Medium-High",
+      "priority": "P1",
       "count": 2,
       "kw_affected": 0.06,
       "annual_loss_usd": 4.0
@@ -56,6 +63,7 @@
       "class_slug": "junction_box",
       "class_name": "Junction box hotspot",
       "severity": "Medium-High",
+      "priority": "P1",
       "count": 1,
       "kw_affected": 0.03,
       "annual_loss_usd": 2.0
@@ -64,6 +72,7 @@
       "class_slug": "glass_crack",
       "class_name": "Glass crack / delamination",
       "severity": "Medium",
+      "priority": "P2",
       "count": 1,
       "kw_affected": 0.03,
       "annual_loss_usd": 2.0
@@ -72,6 +81,7 @@
       "class_slug": "vegetation_shading",
       "class_name": "Vegetation shading",
       "severity": "Low",
+      "priority": "P3",
       "count": 1,
       "kw_affected": 0.02,
       "annual_loss_usd": 1.0
@@ -80,6 +90,7 @@
       "class_slug": "soiling",
       "class_name": "Soiling / bird dropping",
       "severity": "Low",
+      "priority": "P3",
       "count": 1,
       "kw_affected": 0.01,
       "annual_loss_usd": 1.0
