@@ -5,6 +5,8 @@ Audit scope: all four shipped domain scaffolds (methane, solar, substation,
 agriculture)
 Standard sources cited inline; web-research sources at the bottom
 
+> **Navigation aid**: this document holds 78 follow-up entries across 7100+ lines. For a table-of-contents by phase + date + line number + headline, see [`regulatory-threshold-audit-INDEX.md`](regulatory-threshold-audit-INDEX.md). For the platform's mature discipline architecture (5 honesty patterns + 4 meta-discipline patterns + 3 operational artifacts), see [`platform-discipline-scorecard-2026-06-04.md`](platform-discipline-scorecard-2026-06-04.md).
+
 ## Executive summary
 
 Out of the four domain scaffolds, ONE numeric threshold was found that
