@@ -1,0 +1,2861 @@
+{
+  "checkpoint": "ml\\training\\solar\\thermal\\checkpoints\\hotspot_unet-0.2.0-candidate.pt",
+  "training_corpus": "IRSAD 2020-02-14 stratified subset (Raptor Maps / Bommert et al. 2020 ICLR; MIT; per scripts/adapt_irsad_to_npz.py + ADR-0001)",
+  "held_out_corpus": "Mendeley Data 82vzccxb6y (Pruthviraj et al., Tshwane / Indian solar field; CC-BY 4.0; verified verbatim on host page 2026-05-26 per ADR-0012 \u00a7Verification + 62nd audit-doc follow-up)",
+  "held_out_evaluation_type": "cross-team distributional consistency check. WEAKER than the four supervised held-outs in 57th-60th follow-ups (those had ground-truth labels; this dataset does NOT ship per-frame defect annotations \u2014 only chronological thermal frames + per-date irradiance CSVs). The defect descriptions exist in the Pruthviraj et al. paper but not in the public data archive. This eval is therefore qualitative-distributional: does the model degenerate on cross-team data? does its prediction-area distribution look reasonable? does the per-date trend match a 'failures developing over time' expectation?",
+  "honest_scope_caveat": "NO supervised F1 / precision / recall computable. Per the platform's no-fabricated-metrics discipline, this eval is documented as qualitative-only. Future work could derive ground-truth annotations by hand from the Pruthviraj et al. paper, or pair this corpus with PVMD Cand 3 (Mendeley 5ssmfpgrpc) which ships labeled folder structure but was blocked at Phase A (Mendeley API folder traversal requires React-app interaction; out of scope for automated workstream).",
+  "n_frames_evaluated": 277,
+  "n_frames_errored": 0,
+  "decision_threshold": 0.5,
+  "input_intensity_remap": "uint8 \u2192 [10\u00b0C, 50\u00b0C] pseudo-radiometric (matches IRSAD adapter)",
+  "global_stats": {
+    "pred_positive_pixels_median": 21413.0,
+    "pred_positive_pixels_mean": 20531.902527075814,
+    "pred_positive_pixels_max": 29109,
+    "pred_positive_pixels_p90": 24093.6,
+    "pred_positive_pixels_p99": 27840.800000000007,
+    "pred_positive_fraction_median": 0.3267364501953125,
+    "pred_positive_fraction_mean": 0.31329196971246054,
+    "n_frames_with_zero_predictions": 0,
+    "n_frames_with_predictions": 277,
+    "fraction_frames_with_predictions": 1.0,
+    "input_mean_pseudo_degC_median": 34.236000061035156,
+    "input_mean_pseudo_degC_p10": 31.37897186279297,
+    "input_mean_pseudo_degC_p90": 37.489968872070314
+  },
+  "irsad_baseline_context": {
+    "in_distribution_irsad_negative_class_fp_rate": 0.040723783983312487,
+    "interpretation": "59th-follow-up reference: on IRSAD negative-class chips (No-Anomaly, Offline-Module, Shadowing, Soiling, Vegetation), the model predicts ~4.07% false-positive pixels on average. If the Mendeley cross-team pred_positive_fraction is dramatically different from that, it indicates either (a) cross-team distribution shift causes more spurious activations, (b) Mendeley imagery captures MORE actual defects than the IRSAD negative-class chip mix, or (c) some mix."
+  },
+  "per_date_summary": {
+    "2018-April-27": {
+      "n_frames": 13,
+      "median_pred_positive_pixels": 8814.0,
+      "mean_pred_positive_pixels": 8582.461538461539,
+      "max_pred_positive_pixels": 11475,
+      "median_pred_fraction": 0.134490966796875,
+      "median_input_mean": 33.199241638183594
+    },
+    "2018-April-28": {
+      "n_frames": 13,
+      "median_pred_positive_pixels": 23226.0,
+      "mean_pred_positive_pixels": 23216.53846153846,
+      "max_pred_positive_pixels": 24464,
+      "median_pred_fraction": 0.354400634765625,
+      "median_input_mean": 32.28461456298828
+    },
+    "2018-December-20": {
+      "n_frames": 60,
+      "median_pred_positive_pixels": 20911.0,
+      "mean_pred_positive_pixels": 20937.833333333332,
+      "max_pred_positive_pixels": 23429,
+      "median_pred_fraction": 0.3190765380859375,
+      "median_input_mean": 31.903377532958984
+    },
+    "2018-December-21": {
+      "n_frames": 48,
+      "median_pred_positive_pixels": 22678.5,
+      "mean_pred_positive_pixels": 22581.5625,
+      "max_pred_positive_pixels": 25318,
+      "median_pred_fraction": 0.34604644775390625,
+      "median_input_mean": 34.70994567871094
+    },
+    "2018-May-04": {
+      "n_frames": 29,
+      "median_pred_positive_pixels": 22959.0,
+      "mean_pred_positive_pixels": 22886.896551724138,
+      "max_pred_positive_pixels": 24084,
+      "median_pred_fraction": 0.3503265380859375,
+      "median_input_mean": 33.974952697753906
+    },
+    "2019-January-16": {
+      "n_frames": 48,
+      "median_pred_positive_pixels": 17660.5,
+      "mean_pred_positive_pixels": 18052.416666666668,
+      "max_pred_positive_pixels": 22469,
+      "median_pred_fraction": 0.26947784423828125,
+      "median_input_mean": 36.66616249084473
+    },
+    "2019-January-19": {
+      "n_frames": 66,
+      "median_pred_positive_pixels": 22522.5,
+      "mean_pred_positive_pixels": 21265.590909090908,
+      "max_pred_positive_pixels": 29109,
+      "median_pred_fraction": 0.34366607666015625,
+      "median_input_mean": 35.40459632873535
+    }
+  },
+  "per_frame_predictions": [
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0804.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.46086120605469,
+      "input_std_pseudo_degC": 5.0365986824035645,
+      "pred_positive_pixels": 8727,
+      "pred_positive_fraction": 0.1331634521484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.13342899084091187
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0805.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.072479248046875,
+      "input_std_pseudo_degC": 4.990811824798584,
+      "pred_positive_pixels": 9097,
+      "pred_positive_fraction": 0.1388092041015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.13907617330551147
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0806.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.57386779785156,
+      "input_std_pseudo_degC": 4.851930141448975,
+      "pred_positive_pixels": 7159,
+      "pred_positive_fraction": 0.1092376708984375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.10957364737987518
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0807.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.4798469543457,
+      "input_std_pseudo_degC": 4.893563747406006,
+      "pred_positive_pixels": 7119,
+      "pred_positive_fraction": 0.1086273193359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.1089213490486145
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0808.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.56721496582031,
+      "input_std_pseudo_degC": 4.886444091796875,
+      "pred_positive_pixels": 7178,
+      "pred_positive_fraction": 0.109527587890625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.1098615825176239
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0809.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.15006637573242,
+      "input_std_pseudo_degC": 4.9755682945251465,
+      "pred_positive_pixels": 9164,
+      "pred_positive_fraction": 0.13983154296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.14022356271743774
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0810.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.353057861328125,
+      "input_std_pseudo_degC": 4.812045574188232,
+      "pred_positive_pixels": 6973,
+      "pred_positive_fraction": 0.1063995361328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.10670621693134308
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0811.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.275367736816406,
+      "input_std_pseudo_degC": 4.865997314453125,
+      "pred_positive_pixels": 7336,
+      "pred_positive_fraction": 0.1119384765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.11245632916688919
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0812.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.199241638183594,
+      "input_std_pseudo_degC": 5.126705646514893,
+      "pred_positive_pixels": 9732,
+      "pred_positive_fraction": 0.14849853515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.14957250654697418
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0813.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.180931091308594,
+      "input_std_pseudo_degC": 5.002871036529541,
+      "pred_positive_pixels": 8873,
+      "pred_positive_fraction": 0.1353912353515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.13580234348773956
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0814.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.100982666015625,
+      "input_std_pseudo_degC": 5.078546047210693,
+      "pred_positive_pixels": 8814,
+      "pred_positive_fraction": 0.134490966796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.13481704890727997
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0815.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 33.16143035888672,
+      "input_std_pseudo_degC": 5.192416667938232,
+      "pred_positive_pixels": 9925,
+      "pred_positive_fraction": 0.1514434814453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.15208174288272858
+    },
+    {
+      "image_path_rel": "2018_April_27\\Images\\Panels_left\\DJI_0816.jpg",
+      "date": "2018-April-27",
+      "input_mean_pseudo_degC": 32.79114532470703,
+      "input_std_pseudo_degC": 5.384944915771484,
+      "pred_positive_pixels": 11475,
+      "pred_positive_fraction": 0.1750946044921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.17588871717453003
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0898.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.424644470214844,
+      "input_std_pseudo_degC": 6.759618759155273,
+      "pred_positive_pixels": 22738,
+      "pred_positive_fraction": 0.346954345703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.347293883562088
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0900.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 34.27428436279297,
+      "input_std_pseudo_degC": 5.853144645690918,
+      "pred_positive_pixels": 20343,
+      "pred_positive_fraction": 0.3104095458984375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3107031285762787
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0908.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 33.28056335449219,
+      "input_std_pseudo_degC": 6.113497734069824,
+      "pred_positive_pixels": 22572,
+      "pred_positive_fraction": 0.34442138671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34493955969810486
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0909.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.7996826171875,
+      "input_std_pseudo_degC": 6.326916694641113,
+      "pred_positive_pixels": 22706,
+      "pred_positive_fraction": 0.346466064453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3471727967262268
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0910.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.28461456298828,
+      "input_std_pseudo_degC": 6.567783355712891,
+      "pred_positive_pixels": 23348,
+      "pred_positive_fraction": 0.35626220703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3569889962673187
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0911.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.23589324951172,
+      "input_std_pseudo_degC": 6.608813762664795,
+      "pred_positive_pixels": 23668,
+      "pred_positive_fraction": 0.36114501953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3615711033344269
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0912.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 31.90479278564453,
+      "input_std_pseudo_degC": 6.662013530731201,
+      "pred_positive_pixels": 23965,
+      "pred_positive_fraction": 0.3656768798828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3657667636871338
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0913.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.17100143432617,
+      "input_std_pseudo_degC": 6.464259147644043,
+      "pred_positive_pixels": 23226,
+      "pred_positive_fraction": 0.354400634765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3547089695930481
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0914.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 31.381145477294922,
+      "input_std_pseudo_degC": 6.709388732910156,
+      "pred_positive_pixels": 24396,
+      "pred_positive_fraction": 0.37225341796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3724943995475769
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0915.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.3238410949707,
+      "input_std_pseudo_degC": 6.441452980041504,
+      "pred_positive_pixels": 23177,
+      "pred_positive_fraction": 0.3536529541015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3546754717826843
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0916.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.42881774902344,
+      "input_std_pseudo_degC": 6.4457597732543945,
+      "pred_positive_pixels": 23200,
+      "pred_positive_fraction": 0.35400390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35434186458587646
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0917.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.14784240722656,
+      "input_std_pseudo_degC": 6.665384769439697,
+      "pred_positive_pixels": 24012,
+      "pred_positive_fraction": 0.36639404296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.36636805534362793
+    },
+    {
+      "image_path_rel": "2018_April_28\\Images\\Panels_left\\DJI_0918.jpg",
+      "date": "2018-April-28",
+      "input_mean_pseudo_degC": 32.039031982421875,
+      "input_std_pseudo_degC": 6.712222576141357,
+      "pred_positive_pixels": 24464,
+      "pred_positive_fraction": 0.373291015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.37322181463241577
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0634.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.62522888183594,
+      "input_std_pseudo_degC": 6.1905951499938965,
+      "pred_positive_pixels": 20566,
+      "pred_positive_fraction": 0.313812255859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31404030323028564
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0635.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.19872283935547,
+      "input_std_pseudo_degC": 6.705850601196289,
+      "pred_positive_pixels": 19532,
+      "pred_positive_fraction": 0.29803466796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.29854118824005127
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0636.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.397884368896484,
+      "input_std_pseudo_degC": 6.724184036254883,
+      "pred_positive_pixels": 20286,
+      "pred_positive_fraction": 0.309539794921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.30963659286499023
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0637.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.11041259765625,
+      "input_std_pseudo_degC": 6.815210819244385,
+      "pred_positive_pixels": 19419,
+      "pred_positive_fraction": 0.2963104248046875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2967004179954529
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0638.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.57184600830078,
+      "input_std_pseudo_degC": 6.6105122566223145,
+      "pred_positive_pixels": 18959,
+      "pred_positive_fraction": 0.2892913818359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.28978031873703003
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0639.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.57268142700195,
+      "input_std_pseudo_degC": 6.6390299797058105,
+      "pred_positive_pixels": 19649,
+      "pred_positive_fraction": 0.2998199462890625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3002042770385742
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0640.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.236000061035156,
+      "input_std_pseudo_degC": 6.592294216156006,
+      "pred_positive_pixels": 19826,
+      "pred_positive_fraction": 0.302520751953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3028452694416046
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0641.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 33.31610107421875,
+      "input_std_pseudo_degC": 7.126705169677734,
+      "pred_positive_pixels": 20224,
+      "pred_positive_fraction": 0.30859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.30874139070510864
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0642.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.831268310546875,
+      "input_std_pseudo_degC": 7.37429666519165,
+      "pred_positive_pixels": 20802,
+      "pred_positive_fraction": 0.317413330078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31769680976867676
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0643.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.49468994140625,
+      "input_std_pseudo_degC": 7.4271559715271,
+      "pred_positive_pixels": 20879,
+      "pred_positive_fraction": 0.3185882568359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3189479112625122
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0644.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.892478942871094,
+      "input_std_pseudo_degC": 7.521764755249023,
+      "pred_positive_pixels": 20902,
+      "pred_positive_fraction": 0.318939208984375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3192516565322876
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0645.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.914276123046875,
+      "input_std_pseudo_degC": 7.488834857940674,
+      "pred_positive_pixels": 21080,
+      "pred_positive_fraction": 0.3216552734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3219492435455322
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0646.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.066734313964844,
+      "input_std_pseudo_degC": 7.474804878234863,
+      "pred_positive_pixels": 21355,
+      "pred_positive_fraction": 0.3258514404296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3260473608970642
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0647.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.788448333740234,
+      "input_std_pseudo_degC": 7.330902099609375,
+      "pred_positive_pixels": 20715,
+      "pred_positive_fraction": 0.3160858154296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31632643938064575
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0648.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.61013412475586,
+      "input_std_pseudo_degC": 7.274932861328125,
+      "pred_positive_pixels": 21750,
+      "pred_positive_fraction": 0.331878662109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3321871757507324
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0649.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.834571838378906,
+      "input_std_pseudo_degC": 7.208162307739258,
+      "pred_positive_pixels": 20920,
+      "pred_positive_fraction": 0.3192138671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3197444677352905
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0650.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.720733642578125,
+      "input_std_pseudo_degC": 7.1061506271362305,
+      "pred_positive_pixels": 21136,
+      "pred_positive_fraction": 0.322509765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3230319023132324
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0651.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.75959396362305,
+      "input_std_pseudo_degC": 7.313516616821289,
+      "pred_positive_pixels": 21377,
+      "pred_positive_fraction": 0.3261871337890625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3265751898288727
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0652.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.57738494873047,
+      "input_std_pseudo_degC": 7.147974491119385,
+      "pred_positive_pixels": 21430,
+      "pred_positive_fraction": 0.326995849609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32733988761901855
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0653.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.45394515991211,
+      "input_std_pseudo_degC": 7.326309680938721,
+      "pred_positive_pixels": 21418,
+      "pred_positive_fraction": 0.326812744140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3273027837276459
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0654.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.982513427734375,
+      "input_std_pseudo_degC": 6.861926078796387,
+      "pred_positive_pixels": 20923,
+      "pred_positive_fraction": 0.3192596435546875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31933510303497314
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0655.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.52192687988281,
+      "input_std_pseudo_degC": 6.997731685638428,
+      "pred_positive_pixels": 21060,
+      "pred_positive_fraction": 0.32135009765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3219597041606903
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0656.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.91453170776367,
+      "input_std_pseudo_degC": 6.537944316864014,
+      "pred_positive_pixels": 20359,
+      "pred_positive_fraction": 0.3106536865234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3110063672065735
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_left\\DJI_0657.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.965721130371094,
+      "input_std_pseudo_degC": 6.784289836883545,
+      "pred_positive_pixels": 20561,
+      "pred_positive_fraction": 0.3137359619140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3140385150909424
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0773.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.637191772460938,
+      "input_std_pseudo_degC": 5.408748149871826,
+      "pred_positive_pixels": 20255,
+      "pred_positive_fraction": 0.3090667724609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.309244841337204
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0774.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.15211486816406,
+      "input_std_pseudo_degC": 5.030257225036621,
+      "pred_positive_pixels": 18540,
+      "pred_positive_fraction": 0.28289794921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.283282607793808
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0775.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.29311752319336,
+      "input_std_pseudo_degC": 5.201632022857666,
+      "pred_positive_pixels": 19461,
+      "pred_positive_fraction": 0.2969512939453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.29733073711395264
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0776.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 34.43195343017578,
+      "input_std_pseudo_degC": 5.3996357917785645,
+      "pred_positive_pixels": 21519,
+      "pred_positive_fraction": 0.3283538818359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3283562660217285
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0777.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.78290557861328,
+      "input_std_pseudo_degC": 5.188968181610107,
+      "pred_positive_pixels": 20323,
+      "pred_positive_fraction": 0.3101043701171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31040844321250916
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0778.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.229768753051758,
+      "input_std_pseudo_degC": 6.344841957092285,
+      "pred_positive_pixels": 23032,
+      "pred_positive_fraction": 0.3514404296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35140758752822876
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0783.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.75983428955078,
+      "input_std_pseudo_degC": 5.807363033294678,
+      "pred_positive_pixels": 20611,
+      "pred_positive_fraction": 0.3144989013671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31473472714424133
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0784.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 33.49250030517578,
+      "input_std_pseudo_degC": 5.045720100402832,
+      "pred_positive_pixels": 19473,
+      "pred_positive_fraction": 0.2971343994140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.29712215065956116
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0785.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.097566604614258,
+      "input_std_pseudo_degC": 5.572518348693848,
+      "pred_positive_pixels": 20132,
+      "pred_positive_fraction": 0.30718994140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.307431161403656
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0786.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.833587646484375,
+      "input_std_pseudo_degC": 5.461697578430176,
+      "pred_positive_pixels": 21043,
+      "pred_positive_fraction": 0.3210906982421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3213328421115875
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0787.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.286245346069336,
+      "input_std_pseudo_degC": 5.460874080657959,
+      "pred_positive_pixels": 20400,
+      "pred_positive_fraction": 0.311279296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3115910291671753
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0788.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 32.73798370361328,
+      "input_std_pseudo_degC": 5.266173362731934,
+      "pred_positive_pixels": 19804,
+      "pred_positive_fraction": 0.30218505859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.30222558975219727
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0789.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 33.2259407043457,
+      "input_std_pseudo_degC": 5.1468095779418945,
+      "pred_positive_pixels": 19180,
+      "pred_positive_fraction": 0.29266357421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2927851676940918
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0790.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.89654541015625,
+      "input_std_pseudo_degC": 5.3847270011901855,
+      "pred_positive_pixels": 19783,
+      "pred_positive_fraction": 0.3018646240234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.30204230546951294
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0791.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.950037002563477,
+      "input_std_pseudo_degC": 5.72391414642334,
+      "pred_positive_pixels": 21115,
+      "pred_positive_fraction": 0.3221893310546875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32234615087509155
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0792.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.88520622253418,
+      "input_std_pseudo_degC": 5.6576008796691895,
+      "pred_positive_pixels": 19897,
+      "pred_positive_fraction": 0.3036041259765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3036345839500427
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0793.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.111454010009766,
+      "input_std_pseudo_degC": 5.832011699676514,
+      "pred_positive_pixels": 20440,
+      "pred_positive_fraction": 0.3118896484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.312152624130249
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0794.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.37571144104004,
+      "input_std_pseudo_degC": 5.5797810554504395,
+      "pred_positive_pixels": 20366,
+      "pred_positive_fraction": 0.310760498046875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3108077645301819
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0795.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.21723175048828,
+      "input_std_pseudo_degC": 5.754879951477051,
+      "pred_positive_pixels": 20976,
+      "pred_positive_fraction": 0.320068359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32039791345596313
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0796.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.792287826538086,
+      "input_std_pseudo_degC": 5.578750133514404,
+      "pred_positive_pixels": 20160,
+      "pred_positive_fraction": 0.3076171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3078312873840332
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0797.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.794387817382812,
+      "input_std_pseudo_degC": 5.2510600090026855,
+      "pred_positive_pixels": 19475,
+      "pred_positive_fraction": 0.2971649169921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.29735779762268066
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0798.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 27.61713981628418,
+      "input_std_pseudo_degC": 6.336936950683594,
+      "pred_positive_pixels": 21687,
+      "pred_positive_fraction": 0.3309173583984375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33116650581359863
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0799.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 28.64896583557129,
+      "input_std_pseudo_degC": 5.834048271179199,
+      "pred_positive_pixels": 20999,
+      "pred_positive_fraction": 0.3204193115234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3204916715621948
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0800.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.41815185546875,
+      "input_std_pseudo_degC": 6.241312503814697,
+      "pred_positive_pixels": 22725,
+      "pred_positive_fraction": 0.3467559814453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3470648527145386
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0801.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 28.926937103271484,
+      "input_std_pseudo_degC": 5.986075401306152,
+      "pred_positive_pixels": 21619,
+      "pred_positive_fraction": 0.3298797607421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3300766050815582
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0802.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.03781509399414,
+      "input_std_pseudo_degC": 6.158029079437256,
+      "pred_positive_pixels": 22725,
+      "pred_positive_fraction": 0.3467559814453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34670841693878174
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0803.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.20145606994629,
+      "input_std_pseudo_degC": 6.404215335845947,
+      "pred_positive_pixels": 23267,
+      "pred_positive_fraction": 0.3550262451171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3551747798919678
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0804.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.54043960571289,
+      "input_std_pseudo_degC": 6.245389938354492,
+      "pred_positive_pixels": 22181,
+      "pred_positive_fraction": 0.3384552001953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3389894962310791
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0805.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.494552612304688,
+      "input_std_pseudo_degC": 6.324447154998779,
+      "pred_positive_pixels": 22851,
+      "pred_positive_fraction": 0.3486785888671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3489931523799896
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0806.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.074262619018555,
+      "input_std_pseudo_degC": 6.250654697418213,
+      "pred_positive_pixels": 22291,
+      "pred_positive_fraction": 0.3401336669921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34043052792549133
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0807.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.071441650390625,
+      "input_std_pseudo_degC": 6.201219081878662,
+      "pred_positive_pixels": 23001,
+      "pred_positive_fraction": 0.3509674072265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3514195680618286
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0808.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.342960357666016,
+      "input_std_pseudo_degC": 5.833635330200195,
+      "pred_positive_pixels": 21416,
+      "pred_positive_fraction": 0.3267822265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3269723951816559
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0809.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 31.494935989379883,
+      "input_std_pseudo_degC": 5.9424848556518555,
+      "pred_positive_pixels": 21444,
+      "pred_positive_fraction": 0.32720947265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32745617628097534
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0810.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.412635803222656,
+      "input_std_pseudo_degC": 6.390416145324707,
+      "pred_positive_pixels": 22186,
+      "pred_positive_fraction": 0.338531494140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3386675715446472
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0811.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 29.818252563476562,
+      "input_std_pseudo_degC": 6.777743816375732,
+      "pred_positive_pixels": 23336,
+      "pred_positive_fraction": 0.3560791015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.356383740901947
+    },
+    {
+      "image_path_rel": "2018_December_20\\Images\\Panels_right\\DJI_0812.jpg",
+      "date": "2018-December-20",
+      "input_mean_pseudo_degC": 30.446653366088867,
+      "input_std_pseudo_degC": 6.790805339813232,
+      "pred_positive_pixels": 23429,
+      "pred_positive_fraction": 0.3574981689453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35758596658706665
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0968.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.58622741699219,
+      "input_std_pseudo_degC": 6.4197306632995605,
+      "pred_positive_pixels": 21602,
+      "pred_positive_fraction": 0.329620361328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33005374670028687
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0969.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.875038146972656,
+      "input_std_pseudo_degC": 6.387984275817871,
+      "pred_positive_pixels": 21927,
+      "pred_positive_fraction": 0.3345794677734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33480024337768555
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0970.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.57548522949219,
+      "input_std_pseudo_degC": 6.2855753898620605,
+      "pred_positive_pixels": 20994,
+      "pred_positive_fraction": 0.320343017578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32060253620147705
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0971.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.47461700439453,
+      "input_std_pseudo_degC": 6.466852188110352,
+      "pred_positive_pixels": 21793,
+      "pred_positive_fraction": 0.3325347900390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3328096270561218
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0972.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.93716812133789,
+      "input_std_pseudo_degC": 6.404843807220459,
+      "pred_positive_pixels": 22135,
+      "pred_positive_fraction": 0.3377532958984375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3380695879459381
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0973.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.06731414794922,
+      "input_std_pseudo_degC": 6.370316505432129,
+      "pred_positive_pixels": 22425,
+      "pred_positive_fraction": 0.3421783447265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3424537479877472
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0974.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.0919189453125,
+      "input_std_pseudo_degC": 6.392858982086182,
+      "pred_positive_pixels": 22423,
+      "pred_positive_fraction": 0.3421478271484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34235793352127075
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0975.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.544151306152344,
+      "input_std_pseudo_degC": 6.277761459350586,
+      "pred_positive_pixels": 22936,
+      "pred_positive_fraction": 0.3499755859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35022804141044617
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0976.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.4052619934082,
+      "input_std_pseudo_degC": 6.348782062530518,
+      "pred_positive_pixels": 22821,
+      "pred_positive_fraction": 0.3482208251953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3483518660068512
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0977.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.217079162597656,
+      "input_std_pseudo_degC": 6.313175201416016,
+      "pred_positive_pixels": 22796,
+      "pred_positive_fraction": 0.34783935546875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34783321619033813
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0978.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 35.797515869140625,
+      "input_std_pseudo_degC": 6.762446880340576,
+      "pred_positive_pixels": 23317,
+      "pred_positive_fraction": 0.3557891845703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35612034797668457
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0979.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.43696594238281,
+      "input_std_pseudo_degC": 6.176329135894775,
+      "pred_positive_pixels": 22598,
+      "pred_positive_fraction": 0.344818115234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34521323442459106
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0980.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.55018615722656,
+      "input_std_pseudo_degC": 7.248507022857666,
+      "pred_positive_pixels": 23576,
+      "pred_positive_fraction": 0.3597412109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3597431778907776
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0981.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.665504455566406,
+      "input_std_pseudo_degC": 7.2792134284973145,
+      "pred_positive_pixels": 23542,
+      "pred_positive_fraction": 0.359222412109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3598298132419586
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0982.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.44062805175781,
+      "input_std_pseudo_degC": 7.313722133636475,
+      "pred_positive_pixels": 23006,
+      "pred_positive_fraction": 0.351043701171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35131314396858215
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0983.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.14447784423828,
+      "input_std_pseudo_degC": 6.467325687408447,
+      "pred_positive_pixels": 23397,
+      "pred_positive_fraction": 0.3570098876953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35704490542411804
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0984.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.84950256347656,
+      "input_std_pseudo_degC": 6.519894123077393,
+      "pred_positive_pixels": 23046,
+      "pred_positive_fraction": 0.351654052734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35191062092781067
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0985.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.10590744018555,
+      "input_std_pseudo_degC": 6.651437282562256,
+      "pred_positive_pixels": 24108,
+      "pred_positive_fraction": 0.36785888671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3678630590438843
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0986.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.38764190673828,
+      "input_std_pseudo_degC": 6.631295204162598,
+      "pred_positive_pixels": 24694,
+      "pred_positive_fraction": 0.376800537109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3770504295825958
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0987.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.579811096191406,
+      "input_std_pseudo_degC": 6.4165496826171875,
+      "pred_positive_pixels": 23655,
+      "pred_positive_fraction": 0.3609466552734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.36109039187431335
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0988.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.6600341796875,
+      "input_std_pseudo_degC": 6.44184684753418,
+      "pred_positive_pixels": 24151,
+      "pred_positive_fraction": 0.3685150146484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.36865440011024475
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0989.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.666412353515625,
+      "input_std_pseudo_degC": 6.629263401031494,
+      "pred_positive_pixels": 25004,
+      "pred_positive_fraction": 0.38153076171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3817996084690094
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0990.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.605445861816406,
+      "input_std_pseudo_degC": 6.496448040008545,
+      "pred_positive_pixels": 23949,
+      "pred_positive_fraction": 0.3654327392578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.36560937762260437
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0991.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 37.883506774902344,
+      "input_std_pseudo_degC": 6.500812530517578,
+      "pred_positive_pixels": 25318,
+      "pred_positive_fraction": 0.386322021484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3865852355957031
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0992.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 38.33690643310547,
+      "input_std_pseudo_degC": 6.248248100280762,
+      "pred_positive_pixels": 24056,
+      "pred_positive_fraction": 0.3670654296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3672410249710083
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_left\\DJI_0993.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 36.130165100097656,
+      "input_std_pseudo_degC": 6.744652271270752,
+      "pred_positive_pixels": 23736,
+      "pred_positive_fraction": 0.3621826171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3624843657016754
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0035.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.094276428222656,
+      "input_std_pseudo_degC": 5.560324668884277,
+      "pred_positive_pixels": 19418,
+      "pred_positive_fraction": 0.296295166015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2968708872795105
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0146.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.60285186767578,
+      "input_std_pseudo_degC": 5.899343490600586,
+      "pred_positive_pixels": 22926,
+      "pred_positive_fraction": 0.349822998046875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35004091262817383
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0147.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.10822677612305,
+      "input_std_pseudo_degC": 6.04968786239624,
+      "pred_positive_pixels": 22974,
+      "pred_positive_fraction": 0.350555419921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.350510835647583
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0148.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.57719421386719,
+      "input_std_pseudo_degC": 5.724540710449219,
+      "pred_positive_pixels": 21836,
+      "pred_positive_fraction": 0.33319091796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3330390751361847
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0149.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 33.508583068847656,
+      "input_std_pseudo_degC": 5.425578594207764,
+      "pred_positive_pixels": 19571,
+      "pred_positive_fraction": 0.2986297607421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2991277575492859
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0150.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.328826904296875,
+      "input_std_pseudo_degC": 5.874499797821045,
+      "pred_positive_pixels": 21266,
+      "pred_positive_fraction": 0.324493408203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32479238510131836
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0151.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.39265441894531,
+      "input_std_pseudo_degC": 5.860198497772217,
+      "pred_positive_pixels": 21843,
+      "pred_positive_fraction": 0.3332977294921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33326202630996704
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0152.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 33.245460510253906,
+      "input_std_pseudo_degC": 6.484183311462402,
+      "pred_positive_pixels": 22239,
+      "pred_positive_fraction": 0.3393402099609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3394722640514374
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0153.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.11797332763672,
+      "input_std_pseudo_degC": 5.8646111488342285,
+      "pred_positive_pixels": 21050,
+      "pred_positive_fraction": 0.321197509765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32139652967453003
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0154.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.143348693847656,
+      "input_std_pseudo_degC": 5.995535373687744,
+      "pred_positive_pixels": 21821,
+      "pred_positive_fraction": 0.3329620361328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33318236470222473
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0155.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.4266357421875,
+      "input_std_pseudo_degC": 6.109411716461182,
+      "pred_positive_pixels": 22792,
+      "pred_positive_fraction": 0.3477783203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34807008504867554
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0156.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.44435119628906,
+      "input_std_pseudo_degC": 6.002408027648926,
+      "pred_positive_pixels": 21663,
+      "pred_positive_fraction": 0.3305511474609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3310302495956421
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0157.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 33.03581237792969,
+      "input_std_pseudo_degC": 5.619703769683838,
+      "pred_positive_pixels": 20552,
+      "pred_positive_fraction": 0.3135986328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31373095512390137
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0158.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.75438690185547,
+      "input_std_pseudo_degC": 6.148433208465576,
+      "pred_positive_pixels": 22520,
+      "pred_positive_fraction": 0.3436279296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.343733549118042
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0159.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.66413116455078,
+      "input_std_pseudo_degC": 6.039706707000732,
+      "pred_positive_pixels": 22099,
+      "pred_positive_fraction": 0.3372039794921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3374120593070984
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0160.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 33.978782653808594,
+      "input_std_pseudo_degC": 6.386590957641602,
+      "pred_positive_pixels": 23133,
+      "pred_positive_fraction": 0.3529815673828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3531012237071991
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0161.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 33.81998825073242,
+      "input_std_pseudo_degC": 6.350703239440918,
+      "pred_positive_pixels": 22759,
+      "pred_positive_fraction": 0.3472747802734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3477269411087036
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0162.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 33.869014739990234,
+      "input_std_pseudo_degC": 6.0869646072387695,
+      "pred_positive_pixels": 22203,
+      "pred_positive_fraction": 0.3387908935546875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33862680196762085
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0163.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 34.079463958740234,
+      "input_std_pseudo_degC": 5.856443405151367,
+      "pred_positive_pixels": 21719,
+      "pred_positive_fraction": 0.3314056396484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33133599162101746
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0164.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.293888092041016,
+      "input_std_pseudo_degC": 6.8470659255981445,
+      "pred_positive_pixels": 21228,
+      "pred_positive_fraction": 0.32391357421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32396751642227173
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0165.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 30.918163299560547,
+      "input_std_pseudo_degC": 6.220148086547852,
+      "pred_positive_pixels": 22346,
+      "pred_positive_fraction": 0.340972900390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3410888612270355
+    },
+    {
+      "image_path_rel": "2018_December_21\\Images\\Panels_right\\DJI_0170.jpg",
+      "date": "2018-December-21",
+      "input_mean_pseudo_degC": 32.522987365722656,
+      "input_std_pseudo_degC": 6.500518798828125,
+      "pred_positive_pixels": 22952,
+      "pred_positive_fraction": 0.3502197265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35031336545944214
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0008.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 32.8615837097168,
+      "input_std_pseudo_degC": 6.309114456176758,
+      "pred_positive_pixels": 23731,
+      "pred_positive_fraction": 0.3621063232421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3627258539199829
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0009.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 32.900386810302734,
+      "input_std_pseudo_degC": 6.4259538650512695,
+      "pred_positive_pixels": 23146,
+      "pred_positive_fraction": 0.353179931640625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35340777039527893
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0010.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.059757232666016,
+      "input_std_pseudo_degC": 6.51938009262085,
+      "pred_positive_pixels": 23098,
+      "pred_positive_fraction": 0.352447509765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3525249660015106
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0011.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.868141174316406,
+      "input_std_pseudo_degC": 6.286813735961914,
+      "pred_positive_pixels": 21351,
+      "pred_positive_fraction": 0.3257904052734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32630759477615356
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0012.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.974952697753906,
+      "input_std_pseudo_degC": 6.32874059677124,
+      "pred_positive_pixels": 20788,
+      "pred_positive_fraction": 0.31719970703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3177584409713745
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0013.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.75265884399414,
+      "input_std_pseudo_degC": 6.339852333068848,
+      "pred_positive_pixels": 21088,
+      "pred_positive_fraction": 0.32177734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3223991394042969
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0014.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.58573532104492,
+      "input_std_pseudo_degC": 6.398792743682861,
+      "pred_positive_pixels": 21826,
+      "pred_positive_fraction": 0.333038330078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33313822746276855
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0093.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.13433074951172,
+      "input_std_pseudo_degC": 6.318260669708252,
+      "pred_positive_pixels": 23553,
+      "pred_positive_fraction": 0.3593902587890625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3597586750984192
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0094.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.467628479003906,
+      "input_std_pseudo_degC": 6.414541721343994,
+      "pred_positive_pixels": 24084,
+      "pred_positive_fraction": 0.36749267578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3674352169036865
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0095.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.63505935668945,
+      "input_std_pseudo_degC": 6.324300765991211,
+      "pred_positive_pixels": 23595,
+      "pred_positive_fraction": 0.3600311279296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3601759672164917
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0096.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.98265838623047,
+      "input_std_pseudo_degC": 6.463330268859863,
+      "pred_positive_pixels": 23148,
+      "pred_positive_fraction": 0.35321044921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3533579111099243
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0097.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.10438537597656,
+      "input_std_pseudo_degC": 6.418116092681885,
+      "pred_positive_pixels": 22959,
+      "pred_positive_fraction": 0.3503265380859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35045236349105835
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0098.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.055213928222656,
+      "input_std_pseudo_degC": 6.3522491455078125,
+      "pred_positive_pixels": 22772,
+      "pred_positive_fraction": 0.34747314453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3476760983467102
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0099.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.357666015625,
+      "input_std_pseudo_degC": 6.360687732696533,
+      "pred_positive_pixels": 22752,
+      "pred_positive_fraction": 0.34716796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3472743630409241
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0100.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.2021484375,
+      "input_std_pseudo_degC": 6.380919933319092,
+      "pred_positive_pixels": 22801,
+      "pred_positive_fraction": 0.3479156494140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3481350839138031
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0101.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.1187629699707,
+      "input_std_pseudo_degC": 6.446662902832031,
+      "pred_positive_pixels": 23037,
+      "pred_positive_fraction": 0.3515167236328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3518936038017273
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0102.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.377647399902344,
+      "input_std_pseudo_degC": 6.341495990753174,
+      "pred_positive_pixels": 22799,
+      "pred_positive_fraction": 0.3478851318359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34811118245124817
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0103.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.200958251953125,
+      "input_std_pseudo_degC": 6.310333251953125,
+      "pred_positive_pixels": 22722,
+      "pred_positive_fraction": 0.346710205078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3467779755592346
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0104.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.176116943359375,
+      "input_std_pseudo_degC": 6.3101115226745605,
+      "pred_positive_pixels": 22703,
+      "pred_positive_fraction": 0.3464202880859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34645119309425354
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0105.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.381507873535156,
+      "input_std_pseudo_degC": 6.393130302429199,
+      "pred_positive_pixels": 22780,
+      "pred_positive_fraction": 0.34759521484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34800976514816284
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0106.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.32166290283203,
+      "input_std_pseudo_degC": 6.3904128074646,
+      "pred_positive_pixels": 22911,
+      "pred_positive_fraction": 0.3495941162109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34939560294151306
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0107.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.204322814941406,
+      "input_std_pseudo_degC": 6.349503993988037,
+      "pred_positive_pixels": 22926,
+      "pred_positive_fraction": 0.349822998046875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3498530983924866
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0108.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.765193939208984,
+      "input_std_pseudo_degC": 6.553776741027832,
+      "pred_positive_pixels": 23517,
+      "pred_positive_fraction": 0.3588409423828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3589428663253784
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0109.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 34.0146369934082,
+      "input_std_pseudo_degC": 6.327718734741211,
+      "pred_positive_pixels": 22630,
+      "pred_positive_fraction": 0.345306396484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34568917751312256
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0110.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.62907028198242,
+      "input_std_pseudo_degC": 6.434164047241211,
+      "pred_positive_pixels": 23245,
+      "pred_positive_fraction": 0.3546905517578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.35486796498298645
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0111.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.652259826660156,
+      "input_std_pseudo_degC": 6.399028778076172,
+      "pred_positive_pixels": 23408,
+      "pred_positive_fraction": 0.357177734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3572201728820801
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0112.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.843780517578125,
+      "input_std_pseudo_degC": 6.323931694030762,
+      "pred_positive_pixels": 23278,
+      "pred_positive_fraction": 0.355194091796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3550705313682556
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0113.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.263580322265625,
+      "input_std_pseudo_degC": 6.482027530670166,
+      "pred_positive_pixels": 23686,
+      "pred_positive_fraction": 0.361419677734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3612883985042572
+    },
+    {
+      "image_path_rel": "2018_May_4\\Images\\Panels_left\\DJI_0114.jpg",
+      "date": "2018-May-04",
+      "input_mean_pseudo_degC": 33.48015594482422,
+      "input_std_pseudo_degC": 6.467113971710205,
+      "pred_positive_pixels": 23386,
+      "pred_positive_fraction": 0.356842041015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3567057251930237
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0647.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.536251068115234,
+      "input_std_pseudo_degC": 6.70964241027832,
+      "pred_positive_pixels": 20825,
+      "pred_positive_fraction": 0.3177642822265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3188741207122803
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0648.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.93389129638672,
+      "input_std_pseudo_degC": 6.45488166809082,
+      "pred_positive_pixels": 19139,
+      "pred_positive_fraction": 0.2920379638671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.29243049025535583
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0649.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.395957946777344,
+      "input_std_pseudo_degC": 6.379621505737305,
+      "pred_positive_pixels": 22469,
+      "pred_positive_fraction": 0.3428497314453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34323543310165405
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0651.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.061561584472656,
+      "input_std_pseudo_degC": 5.355010032653809,
+      "pred_positive_pixels": 17070,
+      "pred_positive_fraction": 0.260467529296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2606717348098755
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0652.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.89369201660156,
+      "input_std_pseudo_degC": 5.611517906188965,
+      "pred_positive_pixels": 17631,
+      "pred_positive_fraction": 0.2690277099609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2693828344345093
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0653.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.715965270996094,
+      "input_std_pseudo_degC": 5.4834394454956055,
+      "pred_positive_pixels": 16942,
+      "pred_positive_fraction": 0.258514404296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2587582767009735
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0654.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.49506378173828,
+      "input_std_pseudo_degC": 5.63546895980835,
+      "pred_positive_pixels": 17516,
+      "pred_positive_fraction": 0.26727294921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2674829661846161
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0655.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.14368438720703,
+      "input_std_pseudo_degC": 5.330514907836914,
+      "pred_positive_pixels": 16151,
+      "pred_positive_fraction": 0.2464447021484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2468090057373047
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0656.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.192630767822266,
+      "input_std_pseudo_degC": 5.4091291427612305,
+      "pred_positive_pixels": 16741,
+      "pred_positive_fraction": 0.2554473876953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2559591829776764
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0657.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.27362060546875,
+      "input_std_pseudo_degC": 5.3587260246276855,
+      "pred_positive_pixels": 16356,
+      "pred_positive_fraction": 0.24957275390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2497001737356186
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0658.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.70524597167969,
+      "input_std_pseudo_degC": 5.498518943786621,
+      "pred_positive_pixels": 16828,
+      "pred_positive_fraction": 0.25677490234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.25708574056625366
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0659.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.584259033203125,
+      "input_std_pseudo_degC": 5.378964424133301,
+      "pred_positive_pixels": 16456,
+      "pred_positive_fraction": 0.2510986328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2517179846763611
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0660.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.486572265625,
+      "input_std_pseudo_degC": 5.427333831787109,
+      "pred_positive_pixels": 16364,
+      "pred_positive_fraction": 0.24969482421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2498687207698822
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0661.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.478607177734375,
+      "input_std_pseudo_degC": 5.385227203369141,
+      "pred_positive_pixels": 15885,
+      "pred_positive_fraction": 0.2423858642578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.24295321106910706
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0662.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.11195373535156,
+      "input_std_pseudo_degC": 5.494505882263184,
+      "pred_positive_pixels": 17195,
+      "pred_positive_fraction": 0.2623748779296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2629641592502594
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0663.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.30693817138672,
+      "input_std_pseudo_degC": 5.4458184242248535,
+      "pred_positive_pixels": 16454,
+      "pred_positive_fraction": 0.251068115234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.25152134895324707
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0664.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.53813171386719,
+      "input_std_pseudo_degC": 5.432681560516357,
+      "pred_positive_pixels": 16191,
+      "pred_positive_fraction": 0.2470550537109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.24747063219547272
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0665.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.466392517089844,
+      "input_std_pseudo_degC": 5.807169437408447,
+      "pred_positive_pixels": 18781,
+      "pred_positive_fraction": 0.2865753173828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.28720372915267944
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0666.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.550010681152344,
+      "input_std_pseudo_degC": 5.742877006530762,
+      "pred_positive_pixels": 19513,
+      "pred_positive_fraction": 0.2977447509765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.297607421875
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0667.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.489402770996094,
+      "input_std_pseudo_degC": 5.755739688873291,
+      "pred_positive_pixels": 17114,
+      "pred_positive_fraction": 0.261138916015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2616701126098633
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0668.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.72470474243164,
+      "input_std_pseudo_degC": 5.8600687980651855,
+      "pred_positive_pixels": 18603,
+      "pred_positive_fraction": 0.2838592529296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.28455018997192383
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0669.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 35.84117126464844,
+      "input_std_pseudo_degC": 5.931092262268066,
+      "pred_positive_pixels": 21115,
+      "pred_positive_fraction": 0.3221893310546875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32249683141708374
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0670.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.15293884277344,
+      "input_std_pseudo_degC": 5.813692569732666,
+      "pred_positive_pixels": 17167,
+      "pred_positive_fraction": 0.2619476318359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.26260432600975037
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0671.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.22240447998047,
+      "input_std_pseudo_degC": 6.046319961547852,
+      "pred_positive_pixels": 21413,
+      "pred_positive_fraction": 0.3267364501953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3267572820186615
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0672.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.390716552734375,
+      "input_std_pseudo_degC": 5.881016254425049,
+      "pred_positive_pixels": 19872,
+      "pred_positive_fraction": 0.30322265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3031938672065735
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0673.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.84406280517578,
+      "input_std_pseudo_degC": 5.9315876960754395,
+      "pred_positive_pixels": 18278,
+      "pred_positive_fraction": 0.278900146484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.27947306632995605
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0674.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 35.343833923339844,
+      "input_std_pseudo_degC": 6.030279159545898,
+      "pred_positive_pixels": 21433,
+      "pred_positive_fraction": 0.3270416259765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32730209827423096
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0675.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.214515686035156,
+      "input_std_pseudo_degC": 5.790470600128174,
+      "pred_positive_pixels": 20617,
+      "pred_positive_fraction": 0.3145904541015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3145007789134979
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0676.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.274723052978516,
+      "input_std_pseudo_degC": 5.773159503936768,
+      "pred_positive_pixels": 19711,
+      "pred_positive_fraction": 0.3007659912109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.30118972063064575
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_left\\DJI_0677.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.283931732177734,
+      "input_std_pseudo_degC": 6.045835494995117,
+      "pred_positive_pixels": 20408,
+      "pred_positive_fraction": 0.3114013671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31172940135002136
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0697.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.27488708496094,
+      "input_std_pseudo_degC": 4.941093444824219,
+      "pred_positive_pixels": 18485,
+      "pred_positive_fraction": 0.2820587158203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.28230440616607666
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0698.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.07194519042969,
+      "input_std_pseudo_degC": 4.639863014221191,
+      "pred_positive_pixels": 15488,
+      "pred_positive_fraction": 0.236328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.23621279001235962
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0699.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.48697280883789,
+      "input_std_pseudo_degC": 4.9209113121032715,
+      "pred_positive_pixels": 20011,
+      "pred_positive_fraction": 0.3053436279296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3054920434951782
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0700.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 38.9747200012207,
+      "input_std_pseudo_degC": 5.388354301452637,
+      "pred_positive_pixels": 21522,
+      "pred_positive_fraction": 0.328399658203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3288334608078003
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0702.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 34.727169036865234,
+      "input_std_pseudo_degC": 4.002624988555908,
+      "pred_positive_pixels": 13848,
+      "pred_positive_fraction": 0.2113037109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.21165916323661804
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0703.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 35.68187713623047,
+      "input_std_pseudo_degC": 4.655223369598389,
+      "pred_positive_pixels": 18701,
+      "pred_positive_fraction": 0.2853546142578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.28585493564605713
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0704.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.56962585449219,
+      "input_std_pseudo_degC": 5.029737949371338,
+      "pred_positive_pixels": 19173,
+      "pred_positive_fraction": 0.2925567626953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2931312620639801
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0705.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 34.69963073730469,
+      "input_std_pseudo_degC": 4.296117305755615,
+      "pred_positive_pixels": 15418,
+      "pred_positive_fraction": 0.235260009765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.23560160398483276
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0706.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.60762023925781,
+      "input_std_pseudo_degC": 5.206751346588135,
+      "pred_positive_pixels": 19244,
+      "pred_positive_fraction": 0.29364013671875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2940084636211395
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0707.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 34.330039978027344,
+      "input_std_pseudo_degC": 4.342816352844238,
+      "pred_positive_pixels": 15936,
+      "pred_positive_fraction": 0.2431640625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.24346719682216644
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0708.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 35.151859283447266,
+      "input_std_pseudo_degC": 4.723209857940674,
+      "pred_positive_pixels": 16295,
+      "pred_positive_fraction": 0.2486419677734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.24874353408813477
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0709.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 33.98986053466797,
+      "input_std_pseudo_degC": 4.597365856170654,
+      "pred_positive_pixels": 16261,
+      "pred_positive_fraction": 0.2481231689453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2485029399394989
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0710.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 34.40174865722656,
+      "input_std_pseudo_degC": 5.040905952453613,
+      "pred_positive_pixels": 17690,
+      "pred_positive_fraction": 0.269927978515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.27021878957748413
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0711.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 37.43601989746094,
+      "input_std_pseudo_degC": 5.093772888183594,
+      "pred_positive_pixels": 17690,
+      "pred_positive_fraction": 0.269927978515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.27051064372062683
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0712.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 35.665035247802734,
+      "input_std_pseudo_degC": 4.8511528968811035,
+      "pred_positive_pixels": 16613,
+      "pred_positive_fraction": 0.2534942626953125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.25391191244125366
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0713.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.58245849609375,
+      "input_std_pseudo_degC": 4.844018936157227,
+      "pred_positive_pixels": 16915,
+      "pred_positive_fraction": 0.2581024169921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2584415674209595
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0714.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 35.68937683105469,
+      "input_std_pseudo_degC": 5.17571496963501,
+      "pred_positive_pixels": 18667,
+      "pred_positive_fraction": 0.2848358154296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.28575706481933594
+    },
+    {
+      "image_path_rel": "2019_January_16\\Images\\Panels_right\\DJI_0715.jpg",
+      "date": "2019-January-16",
+      "input_mean_pseudo_degC": 36.46469497680664,
+      "input_std_pseudo_degC": 5.025824069976807,
+      "pred_positive_pixels": 18321,
+      "pred_positive_fraction": 0.2795562744140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.27987557649612427
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0373.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.22911071777344,
+      "input_std_pseudo_degC": 5.226227283477783,
+      "pred_positive_pixels": 19683,
+      "pred_positive_fraction": 0.3003387451171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.30012479424476624
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0374.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 37.26540756225586,
+      "input_std_pseudo_degC": 4.92807674407959,
+      "pred_positive_pixels": 12571,
+      "pred_positive_fraction": 0.1918182373046875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.19202813506126404
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0375.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 37.43030548095703,
+      "input_std_pseudo_degC": 5.024455547332764,
+      "pred_positive_pixels": 12086,
+      "pred_positive_fraction": 0.184417724609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.18486501276493073
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0377.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.928199768066406,
+      "input_std_pseudo_degC": 4.705516815185547,
+      "pred_positive_pixels": 9206,
+      "pred_positive_fraction": 0.140472412109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.14110226929187775
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0378.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.263519287109375,
+      "input_std_pseudo_degC": 5.66113805770874,
+      "pred_positive_pixels": 21212,
+      "pred_positive_fraction": 0.32366943359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3239632844924927
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0381.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.33256530761719,
+      "input_std_pseudo_degC": 5.729671001434326,
+      "pred_positive_pixels": 19313,
+      "pred_positive_fraction": 0.2946929931640625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2954254746437073
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0382.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.863372802734375,
+      "input_std_pseudo_degC": 5.58131217956543,
+      "pred_positive_pixels": 18037,
+      "pred_positive_fraction": 0.2752227783203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.27569639682769775
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0383.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.02019500732422,
+      "input_std_pseudo_degC": 5.787950038909912,
+      "pred_positive_pixels": 20269,
+      "pred_positive_fraction": 0.3092803955078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3093949556350708
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0384.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.508277893066406,
+      "input_std_pseudo_degC": 5.9756999015808105,
+      "pred_positive_pixels": 22354,
+      "pred_positive_fraction": 0.341094970703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34112364053726196
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0385.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.9528923034668,
+      "input_std_pseudo_degC": 5.7777605056762695,
+      "pred_positive_pixels": 19741,
+      "pred_positive_fraction": 0.3012237548828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3013046383857727
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0386.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.98931121826172,
+      "input_std_pseudo_degC": 5.900574684143066,
+      "pred_positive_pixels": 21289,
+      "pred_positive_fraction": 0.3248443603515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3253958225250244
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0388.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.033538818359375,
+      "input_std_pseudo_degC": 5.631450653076172,
+      "pred_positive_pixels": 20445,
+      "pred_positive_fraction": 0.3119659423828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31197917461395264
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0389.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.680789947509766,
+      "input_std_pseudo_degC": 5.6509175300598145,
+      "pred_positive_pixels": 18839,
+      "pred_positive_fraction": 0.2874603271484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2880062758922577
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0390.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.48423385620117,
+      "input_std_pseudo_degC": 5.695088863372803,
+      "pred_positive_pixels": 19383,
+      "pred_positive_fraction": 0.2957611083984375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2962072491645813
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0392.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.77458190917969,
+      "input_std_pseudo_degC": 6.024519920349121,
+      "pred_positive_pixels": 20568,
+      "pred_positive_fraction": 0.3138427734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3142580986022949
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0393.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.32380294799805,
+      "input_std_pseudo_degC": 6.236212253570557,
+      "pred_positive_pixels": 22178,
+      "pred_positive_fraction": 0.338409423828125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.338792622089386
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0394.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.52143096923828,
+      "input_std_pseudo_degC": 5.881099224090576,
+      "pred_positive_pixels": 16830,
+      "pred_positive_fraction": 0.256805419921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.25736722350120544
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0395.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.952667236328125,
+      "input_std_pseudo_degC": 6.189671039581299,
+      "pred_positive_pixels": 21924,
+      "pred_positive_fraction": 0.33453369140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.33449554443359375
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0396.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.460968017578125,
+      "input_std_pseudo_degC": 6.209804058074951,
+      "pred_positive_pixels": 22266,
+      "pred_positive_fraction": 0.339752197265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3400273323059082
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0397.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.897430419921875,
+      "input_std_pseudo_degC": 6.031169414520264,
+      "pred_positive_pixels": 21058,
+      "pred_positive_fraction": 0.321319580078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.32121631503105164
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0398.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.090396881103516,
+      "input_std_pseudo_degC": 5.865607261657715,
+      "pred_positive_pixels": 17952,
+      "pred_positive_fraction": 0.27392578125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.27407729625701904
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0399.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.64936828613281,
+      "input_std_pseudo_degC": 6.008304119110107,
+      "pred_positive_pixels": 17402,
+      "pred_positive_fraction": 0.265533447265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2656494379043579
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0400.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.43924331665039,
+      "input_std_pseudo_degC": 5.624469757080078,
+      "pred_positive_pixels": 15647,
+      "pred_positive_fraction": 0.2387542724609375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.23895321786403656
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0401.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.11967468261719,
+      "input_std_pseudo_degC": 5.8625383377075195,
+      "pred_positive_pixels": 17545,
+      "pred_positive_fraction": 0.2677154541015625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2677190601825714
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0402.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.37389373779297,
+      "input_std_pseudo_degC": 5.695859432220459,
+      "pred_positive_pixels": 18670,
+      "pred_positive_fraction": 0.284881591796875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2850259840488434
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0403.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.2123908996582,
+      "input_std_pseudo_degC": 5.885053634643555,
+      "pred_positive_pixels": 18119,
+      "pred_positive_fraction": 0.2764739990234375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2771548926830292
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0404.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.774654388427734,
+      "input_std_pseudo_degC": 5.920917510986328,
+      "pred_positive_pixels": 20353,
+      "pred_positive_fraction": 0.3105621337890625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.31107383966445923
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0405.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.67576217651367,
+      "input_std_pseudo_degC": 6.325429439544678,
+      "pred_positive_pixels": 22691,
+      "pred_positive_fraction": 0.3462371826171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.34646421670913696
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0755.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.14665222167969,
+      "input_std_pseudo_degC": 5.8864898681640625,
+      "pred_positive_pixels": 23457,
+      "pred_positive_fraction": 0.3579254150390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3582115173339844
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0803.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 32.36134338378906,
+      "input_std_pseudo_degC": 6.51460599899292,
+      "pred_positive_pixels": 23004,
+      "pred_positive_fraction": 0.35101318359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3512531816959381
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0804.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 32.13304138183594,
+      "input_std_pseudo_degC": 6.526798248291016,
+      "pred_positive_pixels": 22816,
+      "pred_positive_fraction": 0.34814453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.348538875579834
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0805.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 31.797687530517578,
+      "input_std_pseudo_degC": 6.6232523918151855,
+      "pred_positive_pixels": 22935,
+      "pred_positive_fraction": 0.3499603271484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3501634895801544
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0806.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 32.256263732910156,
+      "input_std_pseudo_degC": 6.740262508392334,
+      "pred_positive_pixels": 23329,
+      "pred_positive_fraction": 0.3559722900390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3560420870780945
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0807.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 31.77024269104004,
+      "input_std_pseudo_degC": 6.823090553283691,
+      "pred_positive_pixels": 23737,
+      "pred_positive_fraction": 0.3621978759765625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.36241671442985535
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0808.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 31.879287719726562,
+      "input_std_pseudo_degC": 6.859743595123291,
+      "pred_positive_pixels": 24376,
+      "pred_positive_fraction": 0.3719482421875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3723161816596985
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0809.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 31.538257598876953,
+      "input_std_pseudo_degC": 6.925528049468994,
+      "pred_positive_pixels": 24268,
+      "pred_positive_fraction": 0.37030029296875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3704240322113037
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0810.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 31.8780517578125,
+      "input_std_pseudo_degC": 6.825533390045166,
+      "pred_positive_pixels": 24828,
+      "pred_positive_fraction": 0.37884521484375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.37897276878356934
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0811.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 32.00968551635742,
+      "input_std_pseudo_degC": 6.968353271484375,
+      "pred_positive_pixels": 24772,
+      "pred_positive_fraction": 0.37799072265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.37819093465805054
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_left\\DJI_0812.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 31.9381160736084,
+      "input_std_pseudo_degC": 6.971468448638916,
+      "pred_positive_pixels": 25538,
+      "pred_positive_fraction": 0.389678955078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.39010393619537354
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0343.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 39.863685607910156,
+      "input_std_pseudo_degC": 4.232573509216309,
+      "pred_positive_pixels": 8582,
+      "pred_positive_fraction": 0.130950927734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.13148976862430573
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0344.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 39.7412109375,
+      "input_std_pseudo_degC": 4.233275890350342,
+      "pred_positive_pixels": 9063,
+      "pred_positive_fraction": 0.1382904052734375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.13881951570510864
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0345.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 37.60762405395508,
+      "input_std_pseudo_degC": 4.86509895324707,
+      "pred_positive_pixels": 13774,
+      "pred_positive_fraction": 0.210174560546875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.2105271816253662
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0346.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 38.36305236816406,
+      "input_std_pseudo_degC": 4.520918369293213,
+      "pred_positive_pixels": 10834,
+      "pred_positive_fraction": 0.165313720703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.1658840924501419
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0347.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 37.99241256713867,
+      "input_std_pseudo_degC": 4.814359664916992,
+      "pred_positive_pixels": 12961,
+      "pred_positive_fraction": 0.1977691650390625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.19842463731765747
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0350.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 39.12616729736328,
+      "input_std_pseudo_degC": 4.4835734367370605,
+      "pred_positive_pixels": 10424,
+      "pred_positive_fraction": 0.1590576171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.1594880223274231
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0763.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.220542907714844,
+      "input_std_pseudo_degC": 8.24820613861084,
+      "pred_positive_pixels": 28369,
+      "pred_positive_fraction": 0.4328765869140625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.43295547366142273
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0764.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.649147033691406,
+      "input_std_pseudo_degC": 8.422845840454102,
+      "pred_positive_pixels": 27548,
+      "pred_positive_fraction": 0.42034912109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.420739084482193
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0765.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.55970001220703,
+      "input_std_pseudo_degC": 8.45626163482666,
+      "pred_positive_pixels": 29109,
+      "pred_positive_fraction": 0.4441680908203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.44423651695251465
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0766.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.444374084472656,
+      "input_std_pseudo_degC": 8.80984878540039,
+      "pred_positive_pixels": 26450,
+      "pred_positive_fraction": 0.403594970703125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.40377968549728394
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0767.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 36.38736343383789,
+      "input_std_pseudo_degC": 8.416202545166016,
+      "pred_positive_pixels": 27674,
+      "pred_positive_fraction": 0.422271728515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.4224643111228943
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0768.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.73308563232422,
+      "input_std_pseudo_degC": 8.315022468566895,
+      "pred_positive_pixels": 26117,
+      "pred_positive_fraction": 0.3985137939453125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.39870530366897583
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0769.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.83428192138672,
+      "input_std_pseudo_degC": 8.144389152526855,
+      "pred_positive_pixels": 26797,
+      "pred_positive_fraction": 0.4088897705078125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.4091501832008362
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0770.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.744651794433594,
+      "input_std_pseudo_degC": 8.007376670837402,
+      "pred_positive_pixels": 27189,
+      "pred_positive_fraction": 0.4148712158203125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.4148440361022949
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0771.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.001922607421875,
+      "input_std_pseudo_degC": 7.842928886413574,
+      "pred_positive_pixels": 25978,
+      "pred_positive_fraction": 0.396392822265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.39622244238853455
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0772.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.476627349853516,
+      "input_std_pseudo_degC": 8.012871742248535,
+      "pred_positive_pixels": 25976,
+      "pred_positive_fraction": 0.3963623046875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3964071273803711
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0773.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.905372619628906,
+      "input_std_pseudo_degC": 8.183104515075684,
+      "pred_positive_pixels": 25860,
+      "pred_positive_fraction": 0.39459228515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3948535919189453
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0774.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.576656341552734,
+      "input_std_pseudo_degC": 7.783483505249023,
+      "pred_positive_pixels": 28426,
+      "pred_positive_fraction": 0.433746337890625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.4336126446723938
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0775.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.28642272949219,
+      "input_std_pseudo_degC": 8.20022964477539,
+      "pred_positive_pixels": 27305,
+      "pred_positive_fraction": 0.4166412353515625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.4169389009475708
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0793.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.27299118041992,
+      "input_std_pseudo_degC": 6.601398468017578,
+      "pred_positive_pixels": 26326,
+      "pred_positive_fraction": 0.401702880859375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.4019051492214203
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0794.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 35.799686431884766,
+      "input_std_pseudo_degC": 6.561315059661865,
+      "pred_positive_pixels": 23823,
+      "pred_positive_fraction": 0.3635101318359375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3639705181121826
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0795.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.37846374511719,
+      "input_std_pseudo_degC": 6.920185089111328,
+      "pred_positive_pixels": 23443,
+      "pred_positive_fraction": 0.3577117919921875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3577793836593628
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0796.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 32.16902160644531,
+      "input_std_pseudo_degC": 8.01804256439209,
+      "pred_positive_pixels": 24286,
+      "pred_positive_fraction": 0.370574951171875,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.37097227573394775
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0797.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 33.954612731933594,
+      "input_std_pseudo_degC": 7.0228190422058105,
+      "pred_positive_pixels": 23231,
+      "pred_positive_fraction": 0.3544769287109375,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3548107147216797
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0798.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.668060302734375,
+      "input_std_pseudo_degC": 7.652544975280762,
+      "pred_positive_pixels": 26234,
+      "pred_positive_fraction": 0.400299072265625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.40055280923843384
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0799.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 32.46785354614258,
+      "input_std_pseudo_degC": 7.703863143920898,
+      "pred_positive_pixels": 23266,
+      "pred_positive_fraction": 0.355010986328125,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3553340435028076
+    },
+    {
+      "image_path_rel": "2019_January_19\\Images\\Panels_right\\DJI_0800.jpg",
+      "date": "2019-January-19",
+      "input_mean_pseudo_degC": 34.46965026855469,
+      "input_std_pseudo_degC": 7.188949108123779,
+      "pred_positive_pixels": 23793,
+      "pred_positive_fraction": 0.3630523681640625,
+      "pred_max_prob": 1.0,
+      "pred_mean_prob": 0.3634439706802368
+    }
+  ],
+  "wall_clock_secs": 10.164914000080898
+}

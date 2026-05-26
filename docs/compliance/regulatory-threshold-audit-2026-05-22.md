@@ -5646,3 +5646,130 @@ Twelve ADRs total now; 4 framework ADRs; 4 Stage 1 selection ADRs; 1 architectur
 **No new event types**: no new audit-log event types introduced.
 
 **Honest scope reminder**: ADR-0012 is documentation only. Zero claims of "solar domain advanced" — `hotspot_unet-0.2.0-candidate` stays at `-candidate` with the 59th-follow-up class-semantic limitation unchanged. The advancement is purely STRUCTURAL: solar now has a framework ADR consistent with the other three domains. **The cross-domain framework-ADR milestone is the deliverable, not any head-stage advancement.**
+
+## Solar Stage 2 cross-team distributional eval — Mendeley 82vzccxb6y (2026-05-26 sixty-third follow-up)
+
+**Trigger**: 62nd follow-up landed ADR-0012 (solar framework). ADR-0012's first-Stage-2-adoption analysis recommended the Mendeley Cand 2 + Mendeley Cand 3 (PVMD) paired held-out. User authorised the workstream. This 63rd follow-up records the eval outcome — an HONEST NEGATIVE cross-team transfer finding + PVMD deferred at Phase A.
+
+### Phase A findings (2026-05-26)
+
+**Mendeley Cand 2 (Pruthviraj 82vzccxb6y)**:
+- Single-file download: `PV_images_failures.zip` (39 MB) via direct Mendeley public-files URL
+- Archive structure: 277 thermal aerial JPGs + 12 per-date hourly irradiance CSVs + directory tree organized by date (`2018-April-27`, `2018-April-28`, `2018-May-04`, `2018-December-20/21`, `2019-January-16/19`)
+- Image format: 256×336 RGB-saved-as-greyscale (R==G==B everywhere); single intensity channel; uint8
+- **NO per-frame defect-location annotations** in the archive — defect descriptions exist in the Pruthviraj et al. paper but not in the public data
+- Phase A verdict: ADOPTABLE for qualitative-distributional eval ONLY (not supervised-F1)
+
+**Mendeley Cand 3 (PVMD 5ssmfpgrpc)**:
+- 3-folder structure (Hotspots / Cracks / Shadings, 350/350/300 = 1,000 images per dataset description)
+- Mendeley public REST API does NOT expose folder traversal for multi-folder datasets — `/public-api/datasets/<id>/folders` returns 404; the `/datasets/<id>/<v>/archive` URL returns HTML (the React-app page), not a zip
+- **Phase A verdict: DEFER** — access mechanism blocker (operator browser interaction required; same SPA-block pattern as Roboflow 61st follow-up but the cause is mechanism, not license). PVMD's CC-BY 4.0 license is clean; access is the blocker.
+
+### Eval methodology
+
+- **Script**: `scripts/eval_solar_hotspot_mendeley_pruthviraj.py` (~280 lines).
+- **Input adaptation**: Mendeley 256×336 → center-crop 256×256 → single-channel (R==G==B collapse) → uint8 → `[10°C, 50°C]` pseudo-radiometric remap matching the IRSAD adapter's `adapt_irsad_to_npz.py:209` convention.
+- **Inference**: `hotspot_unet-0.2.0-candidate` run on each frame; per-pixel sigmoid > 0.5 = positive prediction.
+- **Aggregation**: per-frame predicted-plume-area (pixel count + fraction); per-date trend; global distribution.
+- **Wall-clock**: ~10 seconds for 277 frames on CPU.
+
+### Cross-team distributional result
+
+| Metric | Mendeley 82vzccxb6y (cross-team) | IRSAD val (in-distribution reference, 59th follow-up) |
+|---|---|---|
+| n frames | 277 | 14,999 chips |
+| Frames with ≥1 predicted plume pixel | **100% (277/277)** | varies by class |
+| Median predicted plume area per frame | **21,413 pixels** (~33% of 256×256) | ~2,670 pixels on negative-class chips |
+| Mean predicted plume fraction | **31% of frame** | 4.07% on negative-class chips |
+| Per-date median fraction range | 0.13 (April-27) — 0.35 (May-04) | n/a |
+
+**The IRSAD-trained head OVERPREDICTS plume by ~8× on Mendeley imagery.**
+
+### Honest interpretation
+
+Three convergent findings:
+
+1. **Not degenerate**: 100% positive-prediction rate at 31% per-frame fraction is overprediction, not predict-everywhere-collapse. The model still produces spatially-organized output (per-date variation; not a uniform fraction across all frames).
+2. **Chip-vs-ortho distribution shift quantified**: IRSAD chips are single-module crops (24×40 native → resized to 256×256); Mendeley frames are wide-aerial multi-module field views (256×336 native → center-cropped to 256×256). Wide-aerial frames contain many more thermally-distinct regions per frame (multiple panels + edge effects + shadows + ground), each of which can trigger the model's "thermal heterogeneity = plume" pattern surfaced in the 59th follow-up. The model card's "Known failure modes" section already documented this caveat; this eval converts it from theoretical to measured.
+3. **The 59th-follow-up class-semantic finding manifests MORE STRONGLY on multi-module imagery**. On IRSAD chips, the model had a 4.07% false-positive rate on negative-class chips. On Mendeley aerial frames, the effective overprediction is ~8× higher. The class-semantic limitation scales with the spatial extent of the input — single-module-crop training does NOT cleanly transfer to multi-module-aerial deployment.
+
+### What this eval CANNOT claim
+
+- **No F1 / precision / recall computable**. Mendeley imagery DOES contain real plumes (per the paper title "PV images failures"), so the model's 100% positive-prediction rate isn't necessarily 100% false. Some predictions are likely correct; we can't quantify which without ground-truth annotations.
+- **No per-defect-class breakdown** (no labels).
+- **The 8× overprediction figure compares against IRSAD's negative-class FP rate** as the closest available reference; that's a documented context, not a fair direct comparator.
+
+### Per-date trend analysis
+
+| Date | n frames | Median predicted area | Median fraction | Input pseudo-°C mean |
+|---|---|---|---|---|
+| 2018-April-27 | 13 | 8,814 | 0.135 | 33.2 |
+| 2018-April-28 | 13 | 23,226 | 0.354 | 32.3 |
+| 2018-May-04 | 29 | 22,959 | 0.350 | 34.0 |
+| 2018-December-20 | 60 | 20,911 | 0.319 | 31.9 |
+| 2018-December-21 | 48 | 22,678 | 0.346 | 34.7 |
+| 2019-January-16 | 48 | 17,660 | 0.270 | 36.7 |
+| 2019-January-19 | 66 | 22,522 | 0.344 | 35.4 |
+
+**No strong "failures developing over time" trend** — predicted-plume-area is reasonably stable across the 7 dates spanning 9 months. Input intensity (pseudo-°C) is also stable (32-37°C range) — atmospheric conditions don't dominate. The April-27 date is an outlier with lower predicted area (8.8K vs ~22K median for other dates); could reflect a specific flight condition or different panel sub-field captured that day.
+
+### Implications for ADR-0012's first-Stage-2-adoption analysis
+
+ADR-0012 §First-adoption analysis recommended Mendeley Cand 2 + Cand 3 paired held-out. The 63rd-follow-up finding:
+
+- **Cand 2 (82vzccxb6y) PARTIALLY ADOPTABLE** for qualitative-distributional held-out only. NOT a supervised-F1 held-out because the archive doesn't ship per-frame labels.
+- **Cand 3 (PVMD) DEFERRED at Phase A** — Mendeley API folder traversal blocker. PVMD's CC-BY 4.0 license is fine; access mechanism requires operator browser interaction. Same SPA-block pattern as Roboflow (61st follow-up) but cause is mechanism, not license.
+
+The paired-held-out plan from ADR-0012 is therefore partially-realised. Both candidates are documented in their current accessibility state. Future workstream could unblock PVMD via operator browser download.
+
+### Stage-advancement implications
+
+**Head stays at `-candidate`.** The cross-team distributional finding is qualitative-only (no supervised metrics) and confirms the 59th-follow-up class-semantic limitation persists on cross-team data. `-shadow` advancement remains gated on supervised cross-team held-out (which would require ground-truth annotated cross-team data — not currently available in any public corpus identified across ADR-0012 + ADR-0001 + ADR-0004 + ADR-0005 + ADR-0008's combined enumeration).
+
+### Stage 2 architecture revision becomes more urgent
+
+ADR-0012 §Decision flagged class-aware mask synthesis (cv-ml Option 1c) as the paired Stage 2 cv-ml workstream. The 63rd-follow-up's cross-team distributional finding adds **operational evidence** that the class-semantic limitation matters at deployment scale (multi-module aerial frames overpredict 8× vs single-module-crop val). The architecture-revision workstream is now operationally motivated, not just academically.
+
+### Files added (63rd follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/eval_solar_hotspot_mendeley_pruthviraj.py` | NEW (~280 lines) |
+| `ml/training/solar/thermal/checkpoints/eval_mendeley_pruthviraj.json` | NEW — per-frame + per-date stats + global distribution |
+| `_external/mendeley_pruthviraj_82vzccxb6y/` | NEW download (gitignored per `_external/` rule); 39 MB |
+| `ml/cards/solar/thermal/hotspot_unet.md` | Cross-team distributional held-out section appended above the 59th-follow-up cross-sample section |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 63rd follow-up appended |
+
+### Files NOT modified (deliberately)
+
+- **ADR-0012 status unchanged**: still Proposed; this eval is a workstream WITHIN ADR-0012's framework, not a status change.
+- **`ml/inference/solar/thermal/_version.py` unchanged**: registry stays at `hotspot_unet-0.2.0-candidate`.
+- **No new training**: workstream is eval-only (consistent with the methane EMIT 57th + substation test.zip 60th cross-distribution eval patterns).
+- **No IP framework §4.2 row added**: this is an eval-only adoption, not a training-data adoption. The §4.2 row pattern is for training corpora.
+- **No supplier-relationships row added**: same reason.
+
+### Pytest
+
+**197/197 passing** (eval script is non-test-path; doesn't affect pytest invariants).
+
+### Cross-references
+
+- ADR-0012 §First-Stage-2-adoption analysis (the source recommendation this 63rd follow-up implements).
+- 57th follow-up (methane EMIT V002 cross-instrument eval — the precedent pattern this eval mirrors but with qualitative-distributional metrics instead of supervised F1).
+- 58th follow-up (agriculture GWHD cross-team eval).
+- 59th follow-up (solar IRSAD cross-sample eval — the class-semantic finding this 63rd eval quantifies on cross-team data).
+- 60th follow-up (substation test.zip cross-split eval).
+- 61st follow-up (Roboflow rejection — the post-Roboflow license-verification hardening that ADR-0012's candidate roster reflects).
+- 62nd follow-up (ADR-0012 framework drafting).
+
+### Honest scope reminder
+
+The 63rd follow-up records a qualitative-distributional eval, not a supervised held-out F1. The finding ("IRSAD-trained head overpredicts plume by ~8× on Mendeley aerial imagery") is a meaningful CONCERN about cross-team transferability, but:
+
+- **No predict-zero-everywhere or predict-everywhere-uniformly collapse** — the model is not degenerate.
+- **Some predictions are likely correct** (the Mendeley archive does contain real plumes per the paper).
+- **The Stage 2 architecture revision flagged in ADR-0012** (class-aware mask synthesis) is the next-actionable cv-ml workstream to address the limitation.
+
+**No head-stage advancement claimed.** The solar domain remains at `hotspot_unet-0.2.0-candidate` with the 59th + 63rd follow-up limitations now both documented in the model card.
+
+**No new event types**: no new audit-log event types introduced.

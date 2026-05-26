@@ -2,6 +2,87 @@
 
 Model version (current stage): **`hotspot_unet-0.2.0-candidate`**
 
+> ## Cross-team distributional held-out — Mendeley 82vzccxb6y (2026-05-26)
+>
+> Per ADR-0012's first-Stage-2-adoption analysis, evaluated `hotspot_unet-0.2.0-candidate`
+> against **Mendeley Data 82vzccxb6y** (Pruthviraj et al., Tshwane / Indian solar field;
+> CC-BY 4.0 verbatim verified on host page 2026-05-26). Script:
+> `scripts/eval_solar_hotspot_mendeley_pruthviraj.py`.
+>
+> **Phase A finding** (carries forward as the 63rd audit-doc follow-up's load-bearing
+> caveat): the archive ships 277 chronological thermal aerial frames + per-date hourly
+> irradiance CSVs but **NO per-frame defect-location annotations**. The defect
+> descriptions exist in the Pruthviraj et al. paper, not in the public data archive.
+> Per the platform's no-fabricated-metrics discipline, **this eval is qualitative-
+> distributional**, NOT supervised-F1 — UNLIKE the methane EMIT V002 (57th follow-up),
+> agriculture GWHD train.csv (58th), solar IRSAD cross-sample (59th), or substation
+> test.zip (60th) cross-distribution held-outs which all had ground-truth labels.
+>
+> ### Cross-team distributional result
+>
+> | Metric | Mendeley 82vzccxb6y (cross-team) | IRSAD val (in-distribution reference) |
+> |---|---|---|
+> | n frames | 277 | 14,999 chips |
+> | Frames with ≥1 predicted plume pixel | **100% (277/277)** | varies by class |
+> | Median predicted plume area per frame | **21,413 pixels** (~33% of 256×256) | ~2,670 pixels on negative-class chips |
+> | Mean predicted plume fraction | **31% of frame** | 4.07% on negative-class chips |
+>
+> **The IRSAD-trained head OVERPREDICTS plume by ~8× on Mendeley imagery.** Likely cause:
+> the **chip-vs-ortho distribution-shift** documented in "Known failure modes" below —
+> IRSAD chips are single-module crops; Mendeley frames are wide-aerial multi-module
+> field views. The 59th-follow-up class-semantic finding ("model treats thermal
+> heterogeneity as plume") manifests **even more strongly on multi-module imagery**
+> because there are many more thermally-distinct regions per frame to trigger
+> predictions.
+>
+> **Per-date trend** (sorted chronologically): median predicted-plume-area is
+> reasonably stable across the 7 dates (8.8K-23K pixels; June 2018 → January 2019);
+> no strong "failures developing over time" signal. Input pseudo-°C means are also
+> stable (32-37°C across dates) — atmospheric conditions don't dominate the
+> prediction-area trend.
+>
+> ### Honest interpretation
+>
+> 1. **Not degenerate**: model still produces spatially-organized predictions (no
+>    predict-zero-everywhere or predict-everywhere-uniformly collapse).
+> 2. **But cross-team transfer is OVERPREDICTION-biased**: 8× the IRSAD val negative-
+>    class FP rate is materially worse than expected. The trained head is overfit to
+>    IRSAD's single-module-crop input distribution.
+> 3. **Quantifies a previously-documented limitation**: the model card's "Known failure
+>    modes" section already noted the chip-vs-ortho distribution-shift caveat; this
+>    eval converts that caveat from theoretical to measured.
+> 4. **NOT a basis for `-shadow` advancement**: confirms the head stays at `-candidate`.
+> 5. **Stage 2 architecture revision becomes more urgent**: ADR-0012 flagged class-
+>    aware mask synthesis as the paired cv-ml workstream. This Mendeley eval surfaces
+>    additional evidence that the limitation is operational, not academic.
+>
+> ### What this eval CANNOT say
+>
+> - **No F1 / precision / recall numbers**, because there are no ground-truth defect
+>   masks to compare against. The 8× overprediction figure compares against IRSAD's
+>   negative-class FP rate as the closest available reference, but Mendeley imagery
+>   contains some real plumes (per the paper title "PV images failures"), so the
+>   model's 100% positive-prediction rate isn't necessarily 100% false. Some
+>   predictions are likely correct; we just can't quantify which.
+> - **No per-defect-class breakdown** (no labels).
+>
+> ### PVMD Cand 3 deferred (Mendeley API folder-traversal blocker)
+>
+> ADR-0012 also enumerated Mendeley `5ssmfpgrpc` / PVMD (CC-BY 4.0 verified; 1,000
+> module-level lab images across 3 subfolders) as the paired Stage 2 cross-team
+> candidate. **Phase A on 2026-05-26 surfaced that Mendeley's REST API does NOT
+> expose folder traversal for multi-folder datasets** (the `/folders` endpoint
+> returns 404; archive download URL returns HTML for the React-app page, not a zip).
+> PVMD is therefore **deferred** as a Phase A access blocker — same pattern as the
+> Roboflow rejection (61st follow-up) but the cause is access mechanism (operator
+> browser interaction required), not license. PVMD would unblock with either:
+> (a) operator manually downloading via the Mendeley React app and pasting the
+> zip path, OR (b) a separate Mendeley-API authentication path.
+>
+> Full per-frame predictions + per-date stats: `ml/training/solar/thermal/checkpoints/eval_mendeley_pruthviraj.json`.
+
+---
+
 > ## Cross-sample IRSAD held-out evaluation (2026-05-25)
 >
 > The platform's IRSAD adapter (`scripts/adapt_irsad_to_npz.py`) used a
