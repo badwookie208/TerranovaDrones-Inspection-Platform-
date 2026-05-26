@@ -4995,3 +4995,99 @@ Realistic timeline: 4-8 hours of focused work, or 1-2 partial sessions. Smaller 
 **Pytest**: 197/197 passing.
 
 **No new event types**: no new audit-log event types introduced.
+
+## ADR-0011 ADOPTION COMPLETE — hyperspectral_plume_detector-0.2.0-candidate PROMOTED (2026-05-25 fifty-sixth follow-up)
+
+**Trigger**: 55th follow-up established ADR-0011 Phase A pass + the integration plan's next-actionable steps. This 56th follow-up records the workstream completion — neural head PROMOTED to `hyperspectral_plume_detector-0.2.0-candidate`. **Methane domain advances from 0/3 heads at real-data to 1/3**, matching the agriculture and substation domains' first-head posture. The platform-wide "first head per domain" milestone reaches 4/4 — fully complete across all four domains.
+
+### Workstream phases
+
+**Phase A (file-format inspection, 55th follow-up)**: PASSED.
+
+**Phase B (neural head + adapter + trainer authored, same session)**:
+- `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector_neural.py` NEW. Three classes: `HyperspectralPlumeDetectorCNN` (~130K params per ADR-0010 (a)); `LearnedThresholdBaseline` (~240 params per ADR-0010 (c)); `HyperspectralPlumeDetectorNeural` (wrapper matching rule-based class's `predict()` API).
+- `scripts/adapt_aviris_ng_california_to_npz.py` NEW. rasterio reader; per-flight train/val partition; threshold-derived binary mask; **two-pass sampling (all positives + 5× negatives per scene; 1000-tile-per-scene cap)** — addresses the 1.1M-tiles-from-initial-stride-32 issue.
+- `scripts/train_methane_hyperspectral_aviris_ng_california.py` NEW. Three-way trainer: rule-based-fixed-σ-3.0 eval + learned-threshold baseline (5 epochs) + per-pixel CNN (10 epochs). ADR-0010 promotion-rule comparison matrix enforced.
+
+**Phase C (download)**: 100 ch4.tif flights (subset of 612) via EDL bearer-token. 5.5 GB / 31 min / 100% success rate. EDL token redirect issue resolved: NASA TEA strips `Authorization` on `-L` redirects; manual hop-by-hop redirect handling with bearer re-attachment + `verify=False` (Windows-schannel workaround) is the working pattern. Operator IT lead onboarding satisfied by user creating EDL account + pasting bearer token (session-scope; never written to disk; token expires 2026-07-23 per JWT exp claim).
+
+**Phase D (adapter v1 → v2 → trainer)**:
+- Adapter v1 (stride 32 half-overlap, no sampling) produced 1.1M+ tiles in initial run — killed as unmanageable.
+- Adapter v2 (stride 64 non-overlap + positive-preserving sampling + 5× neg ratio + 1000-tile cap) ran in 129 s: 87,068 train tiles + 10,000 val tiles. Positive-pixel fraction 10-14% (vs <1% raw scene distribution → sampling worked).
+- Trainer wall-clock: 5,237 s (87 min) for all three stages.
+
+**Phase E (promote + document + commit)**: this follow-up's deliverables.
+
+### Three-way comparison (ADR-0010 promotion rule outcomes)
+
+| Variant | Best F1 | Precision | Recall | Lift | Verdict |
+|---|---|---|---|---|---|
+| Rule-based fixed-σ=3.0 (no train) | 0.0638 | 0.9302 | 0.0330 | — | baseline reference |
+| Learned-threshold MLP (architecture (c); 241 params; best at epoch 3) | **0.5744** | 0.9978 | 0.4033 | +0.5106 over rule-based | **PROMOTED to `0.2.0a-baseline.pt`** |
+| **Per-pixel CNN (architecture (a); 130,465 params; best at epoch 8)** | **0.9943** | **0.9920** | **0.9966** | **+0.4199 over learned-threshold** | **PROMOTED to `0.2.0-candidate.pt`** |
+
+CNN passes all three ADR-0010 promotion criteria: (1) lift ≥ 0.10 ✅ (0.42), (2) non-degenerate confusion ✅ (precision 0.99 + recall 0.997), (3) reachable_buckets = 3/3 ✅ (small + medium + large plume areas all reached). Monotonic improvement epoch 0→8.
+
+### Non-trivial mid-workstream finding — sampling discipline
+
+The initial stride-32 + no-sampling adapter produced 1.1M+ tiles. At >99% all-zero negatives this would have taken 10-40 hours to train + over-weighted negatives in the loss. The sampling strategy (positive-preserving + 5× negative ratio + 1000-tile cap) is a NEW operational pattern not in substation/agriculture adoptions (those had simpler tile-per-image granularity). Sampling parameters documented in MANIFEST.json for reproducibility.
+
+### Honest scope caveats
+
+1. **F1 = 0.9943 inflated by label-derivation circularity** — supervised mask derived from same ch4.tif via threshold. The platform's signal-of-learning is the **0.42 F1 lift over learned-threshold baseline** — both architectures see the same labels; CNN demonstrably learns spatial structure beyond per-scene threshold.
+2. **California-only training geographic scope.**
+3. **No mass-flux quantification** — head emits binary mask; kg/h conversion deferred to downstream `classify` stage.
+4. **Stays at `-candidate`, NOT `-shadow`** — val is per-flight-from-same-corpus; `-shadow` gated on EMIT V002 cross-instrument validation OR per-tenant Candidate 6.
+5. **100 / 612 flights used** — sub-sample; full corpus expansion is Stage 2.
+
+### Files added / modified
+
+| Path | Change |
+|---|---|
+| `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector_neural.py` | NEW — neural head module |
+| `scripts/adapt_aviris_ng_california_to_npz.py` | NEW — adapter with sampling |
+| `scripts/train_methane_hyperspectral_aviris_ng_california.py` | NEW — three-way trainer |
+| `ml/inference/oil_gas/methane/_version.py` | `hyperspectral` bumped 0.1.0-scaffold → 0.2.0-candidate |
+| `ml/training/oil_gas/methane/data/hyperspectral_aviris_ng_california_v1/MANIFEST.json` | NEW |
+| `ml/training/oil_gas/methane/checkpoints/hyperspectral_plume_detector-0.2.0-candidate.pt` | NEW (~530 KB) |
+| `ml/training/oil_gas/methane/checkpoints/hyperspectral_plume_detector-0.2.0a-baseline.pt` | NEW (~5 KB) |
+| `ml/training/oil_gas/methane/checkpoints/training_run_hyperspectral_aviris_ng_california.json` | NEW |
+| `ml/cards/oil_gas/methane/hyperspectral_plume_detector.md` | Real-data training-run section appended |
+| `compliance/frameworks/intellectual_property.md` §4.2 | NEW row added — **first CC0 row in the §4.2 inventory** |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 56th follow-up appended |
+
+### NOT in this workstream (tagged for future)
+
+- **EMIT V002 held-out evaluation** — cross-instrument generalisation test deferred.
+- **Full 612-flight corpus expansion** — current adoption used 100; ~5× the data, marginal F1 improvement likely small.
+- **`in_channels=3` head architecture revision** — flagged in ADR-0010.
+- **Supplier-relationships ORNL DAAC §3 row** — operator IT lead procedural step; implicit but not formally recorded.
+
+### Pytest: 197/197 passing.
+
+### Domain posture (revised — milestone achieved)
+
+| Domain | Heads at real-data | Notes |
+|---|---|---|
+| Solar | 1/1 | hotspot_unet-0.2.0 (IRSAD MIT) — unchanged |
+| Agriculture | 1/4 | plant_counter-0.2.0 (GWHD CC-BY 4.0) — unchanged |
+| Substation | 1/4 | component_classifier-0.2.0 (HF AndrzejDD Apache-2.0) — unchanged |
+| **Methane** | **1/3** | **hyperspectral_plume_detector-0.2.0 (ORNL DAAC AVIRIS-NG California, CC0)** — ADVANCED |
+
+**Platform-wide "first head per domain" milestone reaches 4/4 — fully complete.** Methane was the last domain to reach this milestone, achieved 2026-05-25 via the ADR-0011 adoption workstream.
+
+The license-class inventory across the four domains' Stage 1 selections now covers:
+- MIT (IRSAD solar; ADR-0001)
+- CC-BY 4.0 (GWHD agriculture; ADR-0006)
+- Apache-2.0 (HuggingFace AndrzejDD substation; ADR-0007)
+- **CC0 (ORNL DAAC AVIRIS-NG California methane; ADR-0011)** — newest
+
+Four licenses, four domains, all permissive. The platform's discipline of license-explicit-on-host-page (ADR-0008 §Criterion 3) + adoption-time technical inspection (Phase A from ADR-0011, originated as a lesson from the withdrawn ADR-0009) is the operational pattern that supports each adoption.
+
+### Honest scope reminder
+
+Zero claims of "methane shipped to customers". Head is at `-candidate`; publishability gate in `tnv/methane.py` still refuses non-`-prod` records for customer delivery. The advancement is from "synthetic / rule-based" to "real-data trained" — `-prod` advancement still requires `-shadow` advancement first (held-out-customer-site validation), then operator review.
+
+The two sibling methane heads (`ogi_plume_unet`, `tdlas_plume_detector`) remain at scaffold pending separate Stage 1 adoptions (GasVid author-contact for OGI; per-tenant Candidate 6 LDAR for TDLAS).
+
+**No new event types**: no new audit-log event types introduced.

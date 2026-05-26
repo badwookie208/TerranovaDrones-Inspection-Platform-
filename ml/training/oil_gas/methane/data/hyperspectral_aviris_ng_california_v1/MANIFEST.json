@@ -1,0 +1,54 @@
+{
+  "source_corpus": "ORNL DAAC AVIRIS-NG California 2016-2017 (Thorpe et al. 2019)",
+  "source_url": "https://daac.ornl.gov/CMS/guides/CH4_Plume_AVIRIS-NG.html",
+  "doi": "10.3334/ORNLDAAC/1727",
+  "cmr_collection_id": "C2389764676-ORNL_CLOUD",
+  "license": "CC0 (NASA Earth Science Data and Information Policy default)",
+  "license_verified_on_host_page_utc": "2026-05-25T00:00:00Z",
+  "citation_verbatim_voluntary_under_cc0": "Thorpe, A.K., B.D. Bue, D.R. Thompson, and R.M. Duren. 2019. Methane Plumes Derived from AVIRIS-NG over Point Sources across California, 2016-2017. ORNL DAAC, Oak Ridge, Tennessee, USA. https://doi.org/10.3334/ORNLDAAC/1727",
+  "adopted_per_adr": "ADR-0011",
+  "phase_a_inspection_pass_per_audit_follow_up": 55,
+  "adapter_script": "scripts/adapt_aviris_ng_california_to_npz.py",
+  "tile_hw": [
+    64,
+    64
+  ],
+  "tile_stride": 64,
+  "channel_count": 1,
+  "plume_threshold_ppm_m": 200.0,
+  "plume_threshold_note": "First load-bearing adapter parameter. Derived binary mask = (ch4_tif_ppm_m > threshold). The Thorpe et al. (2019) matched-filter retrieval already isolates plume signal; threshold filters residual background retrieval noise. Operator may override via --threshold-ppm-m. Re-running with a different threshold regenerates a different supervised label distribution.",
+  "per_flight_split_seed": 42,
+  "per_flight_split_val_fraction": 0.1,
+  "honest_scope_caveats": [
+    "Per-flight train/val partition (NOT per-tile) to avoid spatial leakage.",
+    "Binary supervised mask is derived from the ch4.tif itself; ground-truth fidelity inherits any biases in the Thorpe et al. (2019) retrieval algorithm.",
+    "California-only training geographic scope (matches Thorpe dataset boundary). Generalisation to non-California emission sources is the EMIT V002 held-out validation's responsibility.",
+    "Class imbalance: plume pixels are <<1% of scene pixels \u2014 trainer MUST use class-imbalance-aware loss (focal-Tversky per ADR-0010, carrying over from OgiPlumeUNet precedent)."
+  ],
+  "splits": {
+    "train": {
+      "n_flights": 90,
+      "n_tiles_written": 87068,
+      "n_flights_skipped_unreadable": 0,
+      "positive_pixel_fraction_global": 0.10264753604442482,
+      "positive_pixels_total": 235501910,
+      "scene_pixels_total": 2294277282,
+      "per_flight_positive_pixels_min": 287576,
+      "per_flight_positive_pixels_median": 2583928,
+      "per_flight_positive_pixels_max": 7568125
+    },
+    "val": {
+      "n_flights": 10,
+      "n_tiles_written": 10000,
+      "n_flights_skipped_unreadable": 0,
+      "positive_pixel_fraction_global": 0.13985574480598373,
+      "positive_pixels_total": 26869970,
+      "scene_pixels_total": 192126323,
+      "per_flight_positive_pixels_min": 870318,
+      "per_flight_positive_pixels_median": 2910775,
+      "per_flight_positive_pixels_max": 3720296
+    }
+  },
+  "wall_clock_secs": 129.0925341999391,
+  "adapter_run_at_utc": "2026-05-25T23:42:24+00:00"
+}

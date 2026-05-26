@@ -67,7 +67,22 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # ``-scaffold`` because their algorithmic bodies are still vendor-SDK-stubbed.
     "ogi":           ModelVersion("ogi_plume_unet", "0.1.0", "candidate"),
     "tdlas":         ModelVersion("tdlas_plume_detector", "0.1.0", "scaffold"),
-    "hyperspectral": ModelVersion("hyperspectral_plume_detector", "0.1.0", "scaffold"),
+    # hyperspectral bumped ``0.1.0-scaffold`` → ``0.2.0-candidate`` on
+    # 2026-05-25 after the AVIRIS-NG California adoption workstream per
+    # ADR-0011 + the 56th audit-doc follow-up. Per-pixel CNN architecture
+    # per ADR-0010 (a) — ~130K params; trained on 87,068 tiles from 90
+    # AVIRIS-NG California 2016-2017 flight lines (Thorpe et al. 2019;
+    # CC0 via NASA Earth Science Data Policy default). Best-epoch
+    # (8/10) val F1 = 0.9943; precision 0.9920; recall 0.9966;
+    # reachable_buckets = 3/3 (all emission scales). Learned-threshold
+    # baseline (ADR-0010 (c)) promoted in parallel at 0.2.0a-baseline
+    # with F1 = 0.5744 (vs rule-based F1 = 0.0638). CNN beat baseline
+    # by 0.42 F1 — well past the 0.10 promotion margin per ADR-0010.
+    # Stays at ``-candidate`` per cv-ml hard rule: val split is per-
+    # flight from the SAME corpus (not customer site). ``-shadow``
+    # advancement gated on per-tenant Candidate 6 OR a published
+    # held-out-customer-site benchmark.
+    "hyperspectral": ModelVersion("hyperspectral_plume_detector", "0.2.0", "candidate"),
 }
 
 __all__ = ["MODEL_VERSION_REGISTRY", "ModelVersion"]

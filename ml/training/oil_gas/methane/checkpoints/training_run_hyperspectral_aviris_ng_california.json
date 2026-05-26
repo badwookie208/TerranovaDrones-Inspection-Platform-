@@ -1,0 +1,308 @@
+{
+  "rule_based_metrics": {
+    "tp": 215173,
+    "fp": 16156,
+    "fn": 6296457,
+    "tn": 34432214,
+    "precision": 0.9301600750446334,
+    "recall": 0.03304441437858109,
+    "f1": 0.06382153591620533,
+    "sigma_threshold": 3.0
+  },
+  "baseline_history": [
+    {
+      "epoch": 0,
+      "train_loss": 273876.0523923087,
+      "tp": 2199021,
+      "fp": 6235,
+      "fn": 4312609,
+      "tn": 34442135,
+      "precision": 0.9971726638539925,
+      "recall": 0.3377066878799932,
+      "f1": 0.5045427920016392
+    },
+    {
+      "epoch": 1,
+      "train_loss": 273882.69843702397,
+      "tp": 2469564,
+      "fp": 6530,
+      "fn": 4042066,
+      "tn": 34441840,
+      "precision": 0.9973627818653088,
+      "recall": 0.37925434952538767,
+      "f1": 0.5495415747079015
+    },
+    {
+      "epoch": 2,
+      "train_loss": 273888.36604677973,
+      "tp": 2623255,
+      "fp": 4180,
+      "fn": 3888375,
+      "tn": 34444190,
+      "precision": 0.998409094801584,
+      "recall": 0.4028568883674287,
+      "f1": 0.5740751378833611
+    },
+    {
+      "epoch": 3,
+      "train_loss": 273864.9033459904,
+      "tp": 2626237,
+      "fp": 5863,
+      "fn": 3885393,
+      "tn": 34442507,
+      "precision": 0.9977725010447931,
+      "recall": 0.40331483822023056,
+      "f1": 0.5744345032060221
+    },
+    {
+      "epoch": 4,
+      "train_loss": 273890.0669896818,
+      "tp": 2500401,
+      "fp": 6821,
+      "fn": 4011229,
+      "tn": 34441549,
+      "precision": 0.9972794590985561,
+      "recall": 0.38399003014606176,
+      "f1": 0.5544832091711894
+    }
+  ],
+  "baseline_best_f1": 0.5744345032060221,
+  "baseline_lift_over_rule_based": 0.5106129672898168,
+  "baseline_promoted": true,
+  "cnn_history": [
+    {
+      "epoch": 0,
+      "train_loss": 0.008652550092244056,
+      "lr": 0.0009755282581475768,
+      "tp": 6363231,
+      "fp": 22900,
+      "fn": 148399,
+      "tn": 34425470,
+      "precision": 0.9964141042518545,
+      "recall": 0.977210160896734,
+      "f1": 0.9867187025717099,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 1,
+      "train_loss": 0.004084050507909861,
+      "lr": 0.0009045084971874736,
+      "tp": 6505581,
+      "fp": 428374,
+      "fn": 6049,
+      "tn": 34019996,
+      "precision": 0.9382208277959693,
+      "recall": 0.9990710467271635,
+      "f1": 0.9676902864397496,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.0038659880490751457,
+      "lr": 0.0007938926261462366,
+      "tp": 6390962,
+      "fp": 33787,
+      "fn": 120668,
+      "tn": 34414583,
+      "precision": 0.9947411175129176,
+      "recall": 0.9814688488135843,
+      "f1": 0.9880604147420233,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.003554800301360044,
+      "lr": 0.0006545084971874737,
+      "tp": 6391097,
+      "fp": 15848,
+      "fn": 120533,
+      "tn": 34432522,
+      "precision": 0.9975264342053818,
+      "recall": 0.9814895809497776,
+      "f1": 0.9894430306748229,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.0033189402285973392,
+      "lr": 0.0005,
+      "tp": 6416313,
+      "fp": 39548,
+      "fn": 95317,
+      "tn": 34408822,
+      "precision": 0.9938740936336764,
+      "recall": 0.9853620368479167,
+      "f1": 0.9895997614341895,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.003233895878263154,
+      "lr": 0.00034549150281252633,
+      "tp": 6405706,
+      "fp": 15438,
+      "fn": 105924,
+      "tn": 34432932,
+      "precision": 0.9975957555226919,
+      "recall": 0.9837331052286448,
+      "f1": 0.9906159343695328,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.00310791828374184,
+      "lr": 0.0002061073738537635,
+      "tp": 6450789,
+      "fp": 51409,
+      "fn": 60841,
+      "tn": 34396961,
+      "precision": 0.9920935966576225,
+      "recall": 0.9906565637175331,
+      "f1": 0.9913745594301693,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.0030355379762202353,
+      "lr": 9.549150281252634e-05,
+      "tp": 6487420,
+      "fp": 56362,
+      "fn": 24210,
+      "tn": 34392008,
+      "precision": 0.9913869380122993,
+      "recall": 0.9962820369093452,
+      "f1": 0.9938284597988941,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.002863063872009949,
+      "lr": 2.4471741852423235e-05,
+      "tp": 6489761,
+      "fp": 52578,
+      "fn": 21869,
+      "tn": 34395792,
+      "precision": 0.9919634247017771,
+      "recall": 0.996641547508074,
+      "f1": 0.9942969835457707,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.002798366353542293,
+      "lr": 0.0,
+      "tp": 6450087,
+      "fp": 24220,
+      "fn": 61543,
+      "tn": 34424150,
+      "precision": 0.9962590590776743,
+      "recall": 0.9905487566093283,
+      "f1": 0.9933957018272921,
+      "reachable_emission_scale_buckets": [
+        "large",
+        "medium",
+        "small"
+      ],
+      "n_reachable_buckets": 3,
+      "n_predicted_plume_tiles": 6149
+    }
+  ],
+  "cnn_best_epoch": 8,
+  "cnn_best_metrics": {
+    "epoch": 8,
+    "train_loss": 0.002863063872009949,
+    "lr": 2.4471741852423235e-05,
+    "tp": 6489761,
+    "fp": 52578,
+    "fn": 21869,
+    "tn": 34395792,
+    "precision": 0.9919634247017771,
+    "recall": 0.996641547508074,
+    "f1": 0.9942969835457707,
+    "reachable_emission_scale_buckets": [
+      "large",
+      "medium",
+      "small"
+    ],
+    "n_reachable_buckets": 3,
+    "n_predicted_plume_tiles": 6149
+  },
+  "cnn_lift_over_baseline": 0.4198624803397486,
+  "cnn_promoted_to_candidate": true,
+  "promotion_f1_lift_margin": 0.1,
+  "promotion_min_reachable_buckets": 3,
+  "wall_clock_secs": 5237.216269699973,
+  "data_root": "C:\\Users\\badwo\\TerranovaDrones-Inspection-Platform\\ml\\training\\oil_gas\\methane\\data\\hyperspectral_aviris_ng_california_v1",
+  "tile_hw": [
+    64,
+    64
+  ],
+  "n_train_tiles": 87068,
+  "n_val_tiles": 10000,
+  "epochs": 10,
+  "batch_size": 16,
+  "lr": 0.001,
+  "weight_decay": 0.0001,
+  "loss": "focal-Tversky (\u03b1=0.7, \u03b2=0.3, \u03b3=1.5) for CNN; BCE-soft-threshold for learned-threshold baseline",
+  "source_corpus": "ORNL DAAC AVIRIS-NG California 2016-2017 (Thorpe et al. 2019)",
+  "source_url": "https://daac.ornl.gov/CMS/guides/CH4_Plume_AVIRIS-NG.html",
+  "doi": "10.3334/ORNLDAAC/1727",
+  "license": "CC0 (NASA Earth Science Data and Information Policy default)",
+  "citation_verbatim_voluntary_under_cc0": "Thorpe, A.K., B.D. Bue, D.R. Thompson, and R.M. Duren. 2019. Methane Plumes Derived from AVIRIS-NG over Point Sources across California, 2016-2017. ORNL DAAC, Oak Ridge, Tennessee, USA. https://doi.org/10.3334/ORNLDAAC/1727",
+  "adopted_per_adr": "ADR-0011",
+  "architecture_per_adr": "ADR-0010 (a) per-pixel CNN + (c) learned-threshold baseline"
+}

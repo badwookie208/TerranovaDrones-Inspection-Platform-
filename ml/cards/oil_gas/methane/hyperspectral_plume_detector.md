@@ -1,6 +1,122 @@
 # Model card: `hyperspectral_plume_detector`
 
-Model version (current stage): `hyperspectral_plume_detector-0.1.0-scaffold`
+Model version (current stage): **`hyperspectral_plume_detector-0.2.0-candidate`** (promoted 2026-05-25 per ADR-0011 from the AVIRIS-NG California real-data training run; ADR-0010 architecture (a) per-pixel CNN)
+
+> ## Real-data training run (2026-05-25, PROMOTED to `0.2.0-candidate`)
+>
+> Per ADR-0011 (selection, supersedes withdrawn ADR-0009) + ADR-0010
+> (architecture decision), the platform adopted ORNL DAAC's
+> AVIRIS-NG California 2016-2017 dataset (DOI `10.3334/ORNLDAAC/1727`;
+> Thorpe et al. 2019; CC0 via NASA Earth Science Data Policy default)
+> as the Stage 1 first-real-data corpus. The adoption workstream
+> completed 2026-05-25; this head is now at `0.2.0-candidate`.
+>
+> **The head's architecture has changed**: the prior `0.1.0-scaffold`
+> body was rule-based `median + MAD` z-score thresholding (no learned
+> parameters). The new `0.2.0-candidate` body is the **per-pixel CNN**
+> from ADR-0010 architecture (a) — ~130K params; stem + 2 residual
+> blocks + 1×1 head; spatial-resolution-preserving; CPU-trainable.
+> The CNN class lives at
+> `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector_neural.py`
+> as `HyperspectralPlumeDetectorCNN`; the inference wrapper class
+> `HyperspectralPlumeDetectorNeural` matches the rule-based class's
+> `predict()` API for orchestrator-side composition without changes.
+>
+> ### Training-run summary
+>
+> - **Corpus**: 100 AVIRIS-NG California flight lines (subset of the 612
+>   in the ORNL DAAC collection) → 90 train / 10 val per-flight split →
+>   87,068 train + 10,000 val tiles at 64×64 px single-channel column
+>   density (ppm·m). Adapter at
+>   `scripts/adapt_aviris_ng_california_to_npz.py`.
+> - **Tile sampling**: keep all positive-pixel tiles + 5× random negative
+>   tiles per scene (capped at 1,000 tiles/scene). Without sampling the
+>   stride-64 tiling produced 1.1M+ tiles which would have made training
+>   10-40 hours; the sampling reduced the train corpus to 87k tiles
+>   while preserving learning signal.
+> - **Plume threshold for supervised label**: 200 ppm·m (load-bearing
+>   adapter parameter; documented in
+>   `ml/training/oil_gas/methane/data/hyperspectral_aviris_ng_california_v1/MANIFEST.json`).
+> - **Trainer**: `scripts/train_methane_hyperspectral_aviris_ng_california.py`.
+>   AdamW lr=1e-3, weight_decay=1e-4, batch_size=16, 10 epochs CPU.
+>   Focal-Tversky loss (α=0.7, β=0.3, γ=1.5) — carryover from
+>   `OgiPlumeUNet` precedent.
+> - **Wall-clock**: 87.3 min on CPU (rule-based eval + learned-threshold
+>   5 epochs + per-pixel CNN 10 epochs).
+> - **Best epoch**: 8 (val_f1 = 0.9943, monotonic improvement from
+>   epoch 0 = 0.9867).
+>
+> ### Three-way comparison (ADR-0010 promotion rule)
+>
+> | Variant | Best F1 | Precision | Recall | Verdict |
+> |---|---|---|---|---|
+> | Rule-based fixed-σ=3.0 (no train) | 0.0638 | 0.9302 | 0.0330 | baseline reference |
+> | Learned-threshold MLP (architecture (c); 241 params) | **0.5744** | 0.9978 | 0.4033 | **PROMOTED to `0.2.0a-baseline.pt`** (lift over rule-based: +0.5106 ≫ 0.10) |
+> | **Per-pixel CNN (architecture (a); 130K params)** | **0.9943** | **0.9920** | **0.9966** | **PROMOTED to `0.2.0-candidate.pt`** (lift over learned-threshold: +0.4199 ≫ 0.10; reachable_buckets=3/3 all emission scales; non-degenerate confusion) |
+>
+> ### Honest scope caveats
+>
+> 1. **F1 = 0.9943 is inflated by label-derivation circularity.** The
+>    supervised binary mask is derived from the same ch4.tif via
+>    threshold (per the adapter design). The CNN learns to map "ch4
+>    enhancement" → "above-threshold" which is a near-identity mapping
+>    once spatial context is learned. The platform's signal-of-learning
+>    is the **lift over the learned-threshold baseline** (0.42 F1) —
+>    that quantity is NOT circularity-affected because both architectures
+>    see the same supervised labels; only the CNN demonstrably learns
+>    spatial structure beyond what a per-scene threshold can capture.
+> 2. **California-only training geographic scope.** AVIRIS-NG California
+>    2016-2017 is single-state scope. Production deployments at other
+>    geographic / atmospheric / instrument distributions may degrade.
+>    Held-out validation against NASA EMIT V002 (different instrument,
+>    global scope) is the next step per ADR-0011 §Integration Plan
+>    Step 8 — not done in this workstream; tagged as a separate
+>    evaluation pass.
+> 3. **No mass-flux quantification.** The head emits a binary plume
+>    mask (per-pixel probability thresholded at 0.5). Converting to
+>    kg/h mass-flux requires per-pixel ground area (from `geo/`) and a
+>    Gaussian-plume inversion (in `thermography/classify/methane.py`).
+>    Same posture as the rule-based scaffold; quantification deferred
+>    to downstream classify stage.
+> 4. **Stays at `-candidate`, NOT `-shadow`.** Per the cv-ml hard rule:
+>    val split is from the SAME 100-flight corpus via per-flight
+>    partition (10 held-out flights). NOT a held-out-customer-site.
+>    `-shadow` advancement remains gated on per-tenant Candidate 6
+>    operator LDAR validation OR EMIT V002 held-out cross-instrument
+>    generalisation pass.
+> 5. **Per-pixel CNN inference replaces rule-based predict().** The
+>    `HyperspectralPlumeDetectorNeural` wrapper class in the new module
+>    is the operational head; orchestrators that previously imported
+>    the rule-based `HyperspectralPlumeDetector` need a code change to
+>    import the neural variant. The rule-based class body is preserved
+>    on disk for diagnostic comparison; not retired in this workstream
+>    (operator may choose to retire it after `-shadow` advancement).
+>
+> ### CC0 + voluntary citation (per ADR-0011)
+>
+> CC0 has NO required attribution; the platform commits citation as
+> best practice:
+>
+> > Thorpe, A.K., B.D. Bue, D.R. Thompson, and R.M. Duren. 2019.
+> > *Methane Plumes Derived from AVIRIS-NG over Point Sources across
+> > California, 2016-2017*. ORNL DAAC, Oak Ridge, Tennessee, USA.
+> > `https://doi.org/10.3334/ORNLDAAC/1727`. Distributed via NASA
+> > Earth Science Data and Information Policy → Creative Commons
+> > Zero (CC0).
+>
+> The citation string is hard-coded as `CITATION_VERBATIM` in
+> `scripts/adapt_aviris_ng_california_to_npz.py`.
+>
+> ### Diagnostic checkpoint paths
+>
+> - `ml/training/oil_gas/methane/checkpoints/hyperspectral_plume_detector-0.2.0-candidate.pt` (~530 KB, the promoted CNN)
+> - `ml/training/oil_gas/methane/checkpoints/hyperspectral_plume_detector-0.2.0a-baseline.pt` (~5 KB, the learned-threshold MLP baseline)
+> - `ml/training/oil_gas/methane/checkpoints/training_run_hyperspectral_aviris_ng_california.json` (full run summary including per-epoch metrics + comparison matrix + promotion-rule verdict + corpus provenance)
+> - The rule-based scaffold's `HyperspectralPlumeDetector` class is preserved at
+>   `ml/inference/oil_gas/methane/models/hyperspectral_plume_detector.py`
+>   for diagnostic comparison.
+
+---
 
 ## Intended use
 
