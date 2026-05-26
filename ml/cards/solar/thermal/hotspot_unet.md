@@ -2,6 +2,66 @@
 
 Model version (current stage): **`hotspot_unet-0.2.0-candidate`**
 
+> ## Cross-sample IRSAD held-out evaluation (2026-05-25)
+>
+> The platform's IRSAD adapter (`scripts/adapt_irsad_to_npz.py`) used a
+> stratified subset of **5,001 of IRSAD's 20,000 images** (~25%; seed=42),
+> per `ml/training/solar/thermal/data/irsad_v1/MANIFEST.json`. The
+> remaining **14,999 IRSAD images are UNUSED by training** — a clean
+> cross-sample held-out within the same single-team corpus.
+>
+> Script: `scripts/eval_solar_hotspot_irsad_held_out.py`.
+>
+> | Metric | Value |
+> |---|---|
+> | Held-out images | 14,999 |
+> | **Pixel F1 (positive-class chips only)** | **0.7341** |
+> | Pixel precision (positive-class) | 0.6694 |
+> | Pixel recall (positive-class) | 0.8127 |
+> | **Negative-class FP rate** | **4.07%** of pixels on Negative-class chips predicted as plume |
+> | Per-class F1 range | 0.5343 (Hot-Spot) → 0.8141 (Cracking) |
+>
+> **Class-semantic finding (honest scope)**: the supervised mask was
+> synthesized via robust z-score thresholding on positive-class chips
+> (per the IRSAD adapter's `_synthesise_mask`) and zero-mask for
+> negative-class chips. **At inference the CNN can't distinguish
+> *positive* defects (Cell/Cracking/Diode/Hot-Spot) from *negative*
+> thermal heterogeneity (Offline-Module = whole module heated;
+> Shadowing; Soiling; Vegetation)** — both look like thermal-distinct
+> regions in the input. The 4% false-positive rate on Negative-class
+> chips reflects this: the CNN sees "thermally distinct" and labels
+> it as anomaly, regardless of whether IRSAD's class taxonomy considers
+> it a defect.
+>
+> Per-positive-class F1 trend matches difficulty:
+> - **Cracking** (F1 0.81): most spatially distinct (long lines)
+> - **Cell-Multi** (F1 0.77), **Cell** (F1 0.72), **Diode** (F1 0.71)
+> - **Hot-Spot-Multi** (F1 0.62), **Diode-Multi** (F1 0.57)
+> - **Hot-Spot** (F1 0.53): hardest — looks like Offline-Module
+>   visually
+>
+> **Honest scope on held-out type**: this is a cross-sample held-out
+> within the SAME corpus, NOT a cross-team test. IRSAD is from a
+> single source (Raptor Maps / Bommert et al. 2020). A stronger
+> held-out would require a non-IRSAD solar hotspot dataset (different
+> team / drone fleet / site). Such datasets exist but are not
+> currently enumerated under a Stage-1-selection ADR analogous to
+> ADR-0005/0008 — solar's ADR-0001 predates the framework-vs-selection
+> ADR split. **Same-strength** as substation's `test.zip` held-out
+> (60th audit-doc follow-up); **WEAKER** than methane's cross-instrument
+> EMIT V002 (57th follow-up) or agriculture's cross-team train.csv +
+> val.csv (58th follow-up).
+>
+> **Stage stays at `-candidate`.** The cv-ml hard rule's "different
+> SITE than training" is satisfied at the per-sample level but not at
+> the team / source level. `-shadow` advancement remains gated on a
+> customer-site benchmark.
+>
+> Full per-class metrics: `ml/training/solar/thermal/checkpoints/eval_irsad_held_out.json`.
+
+---
+
+
 | Version | Stage | Training data | Available |
 |---|---|---|---|
 | 0.2.0 | candidate | `irsad_v1` (IRSAD adapted to per-pixel masks) | `ml/training/solar/thermal/checkpoints/hotspot_unet-0.2.0-candidate.pt` (default for `from_pretrained()`) |

@@ -5295,3 +5295,174 @@ Cross-team within-GWHD MAE=1.48 + 0/29 domains catastrophic failure is STRONGER 
 Real customer deployments will fall between these depending on overlap with training cultivars / growth stages / lighting / field protocols.
 
 **No new event types**: no new audit-log event types introduced.
+
+## Solar IRSAD cross-sample held-out evaluation (2026-05-25 fifty-ninth follow-up)
+
+**Trigger**: 57th + 58th follow-ups recorded cross-distribution evals for methane and agriculture. Extending the pattern to solar.
+
+### Methodology
+
+The platform's IRSAD adapter (`scripts/adapt_irsad_to_npz.py`) used a **stratified subset of 5,001 of 20,000 IRSAD images (~25%; seed=42)** per `ml/training/solar/thermal/data/irsad_v1/MANIFEST.json`. The remaining **14,999 IRSAD images are UNUSED in training** — a clean cross-sample held-out within the same single-team corpus.
+
+Script: `scripts/eval_solar_hotspot_irsad_held_out.py` (~260 lines). Reproduces the adapter's `_stratified_subset(seed=42, n_target=5001)`, computes the complement, runs the trained `hotspot_unet-0.2.0-candidate` on each held-out chip, compares predicted mask to the adapter's synthesized supervised mask (z-score threshold for positive classes; zero mask for negative classes).
+
+### Outcome
+
+| Metric | Value |
+|---|---|
+| Held-out images | 14,999 |
+| Wall-clock | 600s (~10 min) on CPU |
+| **Pixel F1 (positive-class chips only)** | **0.7341** |
+| Pixel precision (pos-class) | 0.6694 |
+| Pixel recall (pos-class) | 0.8127 |
+| **Negative-class FP rate** | **4.07%** of pixels on negative-class chips predicted as plume |
+| Per-positive-class F1 range | 0.5343 (Hot-Spot) → 0.8141 (Cracking) |
+
+Per-positive-class F1 trend:
+
+| Class | F1 | Rationale |
+|---|---|---|
+| Cracking | 0.8141 | Most spatially distinct (long lines on module surface) |
+| Cell-Multi | 0.7678 | Multi-cell hot spots — distinctly localized |
+| Cell | 0.7170 | Single-cell hot spots — clear thermal signature |
+| Diode | 0.7104 | Activated bypass diode — predictable 1/3-module pattern |
+| Hot-Spot-Multi | 0.6208 | Multiple thin-film hot spots — small + variable |
+| Diode-Multi | 0.5692 | Multiple bypass diodes — pattern ambiguous |
+| Hot-Spot | 0.5343 | Single thin-film hot spot — looks like Offline-Module |
+
+### Honest interpretation — class-semantic limitation surfaced
+
+The IRSAD adapter's supervised mask synthesis is the load-bearing limitation:
+
+- For **positive-class chips** (Cell, Cell-Multi, Cracking, Diode, Diode-Multi, Hot-Spot, Hot-Spot-Multi): the adapter applies `(intensity > median + 1.5 * MAD * 1.4826)` z-score thresholding to mark "anomaly pixels". This synthesizes a binary mask of thermally distinct pixels.
+- For **negative-class chips** (No-Anomaly, Offline-Module, Shadowing, Soiling, Vegetation): the adapter applies a zero mask uniformly — even though Offline-Module (whole module heated) and Shadowing (sun-blocked cool regions) ARE thermally distinct.
+
+**The CNN learned "thermal heterogeneity ≈ plume"** because the only supervised signal that varied between positive- and negative-class chips was the per-class binary decision the adapter applied at preprocessing time. At inference, the CNN can't distinguish:
+- Positive (Cell anomaly) — small hot region inside otherwise-cool module
+- Negative (Offline-Module) — whole module uniformly hot
+- Negative (Shadowing) — partial module obscured/cool
+- Negative (Soiling) — slightly muted thermal distribution
+
+All look like "thermal heterogeneity" to the per-pixel CNN. The 4.07% false-positive rate on negative-class chips quantifies this — the CNN predicts plume pixels on negative-class chips 4% of the pixel area on average (highest on Soiling at 6,688 pixels/chip avg; lowest on No-Anomaly at 1,955 pixels/chip avg).
+
+### Honest scope on held-out type
+
+This is a **cross-sample within-single-corpus held-out**: same dataset (IRSAD 2020-02-14), same single team (Raptor Maps / Bommert et al. 2020 ICLR), same annotation conventions — but a deterministic-seeded sample the model never saw at training time.
+
+Compared to other domains:
+- **WEAKER** than methane's cross-instrument held-out (57th follow-up; satellite vs airborne with different retrieval algorithm).
+- **WEAKER** than agriculture's cross-team held-out (58th follow-up; 29 non-overlapping institutions across 4 continents).
+- **SAME STRENGTH** as substation's cross-split test.zip held-out (60th follow-up; random split of same upload).
+
+A stronger solar held-out would require a non-IRSAD solar hotspot dataset (different team / drone fleet / site). Such datasets exist (PV-S3, some Raptor Maps competition data) but are not enumerated under a Stage-1-selection ADR. **Solar's ADR-0001 predates the framework-vs-selection ADR split**, so the platform doesn't have an "agriculture ADR-0005" / "methane ADR-0008" / "substation ADR-0004" equivalent for solar. A future ADR-00xx could enumerate the cross-team-test-corpus candidates.
+
+### Stage-advancement implications
+
+**Head stays at `-candidate`.** Cross-sample within-corpus is the minimum cv-ml hard rule satisfaction (per the literal "different SITE than training" reading) but NOT the spirit (different operator / different deployment). `-shadow` remains gated on a stronger held-out.
+
+### Files added / modified
+
+| Path | Change |
+|---|---|
+| `scripts/eval_solar_hotspot_irsad_held_out.py` | NEW (~260 lines) |
+| `ml/training/solar/thermal/checkpoints/eval_irsad_held_out.json` | NEW — per-class metrics |
+| `ml/cards/solar/thermal/hotspot_unet.md` | Cross-sample held-out section appended |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 59th follow-up + the 60th follow-up below |
+
+**Pytest**: 197/197 passing.
+
+**No new event types.**
+
+## Substation cross-split test.zip held-out evaluation (2026-05-25 sixtieth follow-up)
+
+**Trigger**: 57th-59th follow-ups recorded cross-distribution evals for methane / agriculture / solar. Extending the pattern to substation.
+
+### Methodology
+
+The substation adoption workstream (per the 48th audit-doc follow-up) deliberately skipped HF AndrzejDD's `test.zip` (1,452 images / 1.8 GB / 40,016 bboxes after YOLO bbox extraction). This held-out was downloaded + evaluated 2026-05-25 via the same cross-distribution-eval pattern the other three domains used.
+
+Script: `scripts/eval_substation_component_huggingface_andrzejdd_test.py` (~230 lines). Reuses the existing adapter helpers (`_rgb_to_luminance`, `_resize_to_tile`, `_yolo_bbox_to_pixel`, `SOURCE_TO_PLATFORM_CLASS`) to crop each YOLO bbox, classify via the trained CNN, and compute val_top1 + balanced_acc (covered classes) + confusion matrix.
+
+### Outcome
+
+| Metric | In-distribution (val.zip; 48th follow-up) | **Held-out (test.zip)** | Delta |
+|---|---|---|---|
+| n_bboxes | 17,334 | **40,016** | 2.3× more |
+| val_top1 | 0.9768 | **0.9796** | **+0.003** |
+| balanced_acc (6 covered classes) | 0.9597 | **0.9623** | **+0.003** |
+| reachable_classes | 7 | 7 | — |
+
+Per-platform-class recall on test.zip mirrors in-distribution within **~1 percentage point** on EVERY covered class:
+
+| Platform class | In-dist recall | Test recall | Test precision | Test support |
+|---|---|---|---|---|
+| insulator | 0.9876 | 0.9895 | 0.9891 | 23,843 |
+| disconnect_switch | 0.9759 | 0.9775 | 0.9654 | 7,639 |
+| unknown | 0.9532 | 0.9611 | 0.9703 | 3,060 |
+| ct_pt | 0.9345 | 0.9438 | 0.9571 | 2,385 |
+| arrester | 0.9449 | 0.9519 | 0.9684 | 1,706 |
+| breaker | 0.9596 | 0.9568 | 0.9686 | 903 |
+| transformer_tank | 0.9554 | 0.9542 | 0.9622 | 480 |
+
+### Honest interpretation — WEAKEST held-out of the four domains
+
+HF AndrzejDD's `test.zip` is a **random split of the same upload** as `train.zip` + `val.zip`:
+- Same uploader (AndrzejDD on HuggingFace)
+- Same data-collection session
+- Same annotation conventions (YOLO bboxes, same 15 source classes)
+- Just randomly partitioned across train/val/test
+
+The test split is therefore **essentially in-distribution with train+val** — NOT a meaningful cross-team test. The +0.003 delta on both val_top1 + balanced_acc is within statistical noise; per-class recall variance is ±1pp on every class.
+
+**What this result confirms**:
+1. The model is NOT overfit to the train+val random split — test metrics ≈ val metrics within rounding.
+2. The substation `0.2.0-candidate` works consistently across the full HF AndrzejDD upload.
+
+**What this result does NOT test**:
+- Cross-team generalization (different uploader / institution)
+- Cross-source generalization (different drone fleet / substation site / sensor)
+- Cross-distribution geographic generalization
+
+### Honest scope on held-out type
+
+This is a **cross-split within-single-upload held-out**: random partition of the same data-collection session. Compared to other domains:
+
+- **WEAKEST** held-out of the four platform domains.
+- **SAME STRENGTH** as solar's cross-sample IRSAD held-out (59th follow-up).
+- **WEAKER** than agriculture's cross-team held-out (58th follow-up; 29 non-overlapping institutions across 4 continents).
+- **WEAKER** than methane's cross-instrument held-out (57th follow-up; satellite vs airborne; different retrieval algorithm).
+
+A stronger substation held-out would require the **Roboflow `university-bswxt/substation-eobt2` corpus** enumerated as ADR-0007 §Alternative A (Public Domain, 4 RGB classes, 2,000 images, different institution). That's a separate operator-IT-lead procedural step (Roboflow Universe account onboarding + API key for download) — out of scope for this 60th audit-doc follow-up. Tagged for a future workstream.
+
+### Stage-advancement implications
+
+**Head stays at `-candidate`.** Cross-split same-upload held-out does NOT satisfy the cv-ml hard rule's "different SITE than training" in any meaningful sense. The cross-split result is reassurance that the trained checkpoint generalizes to the full HF AndrzejDD upload, but it doesn't tell us anything about cross-team / cross-source deployment performance. `-shadow` remains gated on Roboflow `university-bswxt` adoption OR per-tenant Candidate 6 utility imagery per ADR-0004 §155.
+
+### Cross-domain held-out summary (after 57th-60th follow-ups)
+
+The platform now has held-out validation for ALL four domains' first real-data heads, with significant variation in held-out strength:
+
+| Domain | Head | Held-out type | Strength | In-distribution → held-out |
+|---|---|---|---|---|
+| Methane (hyperspectral_plume_detector) | `0.2.0-candidate` | Cross-instrument (satellite vs airborne; different retrieval algorithm) | **STRONGEST** | F1 0.9943 → 0.6220 (-0.37) |
+| Agriculture (plant_counter) | `0.2.0-candidate` | Cross-team (29 non-overlapping institutions; 4 continents) | STRONG | MAE 1.13 → 1.48 (+0.35) |
+| Solar (hotspot_unet) | `0.2.0-candidate` | Cross-sample (same single-team corpus, different stratified sample) | MEDIUM | F1 0.73 + 4% neg-class FP rate (class-semantic limitation surfaced) |
+| **Substation (component_classifier)** | `0.2.0-candidate` | Cross-split (random partition of same upload) | **WEAKEST** | val_top1 0.977 → 0.980 (+0.003 — essentially identical) |
+
+**Common pattern**: all four heads stay at `-candidate`. The cv-ml hard rule's strict reading ("different SITE than training") is satisfied to varying degrees but NONE qualifies for `-shadow` advancement (which requires customer-site benchmark per the platform's discipline). All four head's `-shadow` paths are gated on either per-tenant onboarding (Candidate 6 across all domains) OR stronger public-corpus held-out adoption (e.g., a non-IRSAD solar corpus, the Roboflow substation corpus, a non-GWHD wheat corpus, EMIT V002 with operator review for methane).
+
+**Honest cross-domain finding**: the strength gradient (methane STRONGEST → substation WEAKEST) is driven by data availability per domain, NOT by deliberate platform-design choices. Methane has multiple satellite retrievals to compare across; agriculture has GWHD with 47 domains across 11 countries; solar has IRSAD only (single corpus); substation has HF AndrzejDD only (single upload). Closing the strength gap for solar + substation requires sourcing additional public corpora — operator IT lead procedural work outside the cv-ml workstream.
+
+### Files added / modified (60th follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/eval_substation_component_huggingface_andrzejdd_test.py` | NEW (~230 lines) |
+| `ml/training/substation/checkpoints/component/eval_huggingface_andrzejdd_test.json` | NEW — per-class metrics + confusion matrix |
+| `_external/huggingface_andrzejdd/test.zip` + `test_extracted/` | NEW download (gitignored per `_external/` rule); 1.7 GB |
+| `ml/cards/substation/component_classifier.md` | Cross-split held-out section appended |
+| (docs/compliance/regulatory-threshold-audit-2026-05-22.md already updated with both 59th + 60th follow-ups) |
+
+**Pytest**: 197/197 passing.
+
+**No new event types.**

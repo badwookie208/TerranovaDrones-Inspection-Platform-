@@ -2,6 +2,78 @@
 
 Model version (current stage): **`component_classifier-0.2.0-candidate`** (promoted 2026-05-25 per ADR-0007 from the HuggingFace AndrzejDD real-data training run)
 
+> ## Cross-split test.zip held-out evaluation (2026-05-25)
+>
+> The substation adoption workstream (per the 48th audit-doc follow-up)
+> deliberately skipped HF AndrzejDD's `test.zip` (1,452 images / 1.8 GB
+> / 40,016 bboxes). This held-out was downloaded + evaluated 2026-05-25.
+> Script: `scripts/eval_substation_component_huggingface_andrzejdd_test.py`.
+>
+> | Metric | In-distribution (val.zip; 48th follow-up) | **Held-out (test.zip)** | Delta |
+> |---|---|---|---|
+> | val_top1 | 0.9768 | **0.9796** | +0.003 |
+> | balanced_acc (6 covered classes) | 0.9597 | **0.9623** | +0.003 |
+> | reachable_classes | 7 | 7 | — |
+>
+> Per-platform-class recall on test.zip mirrors in-distribution within ~1 percentage point on EVERY covered class:
+>
+> | Platform class | In-dist recall | Test recall | Test precision | Test support |
+> |---|---|---|---|---|
+> | insulator | 0.9876 | 0.9895 | 0.9891 | 23,843 |
+> | disconnect_switch | 0.9759 | 0.9775 | 0.9654 | 7,639 |
+> | unknown | 0.9532 | 0.9611 | 0.9703 | 3,060 |
+> | ct_pt | 0.9345 | 0.9438 | 0.9571 | 2,385 |
+> | arrester | 0.9449 | 0.9519 | 0.9684 | 1,706 |
+> | breaker | 0.9596 | 0.9568 | 0.9686 | 903 |
+> | transformer_tank | 0.9554 | 0.9542 | 0.9622 | 480 |
+> | bushing | — | n/a (0 support) | — | 0 |
+> | transformer_radiator | — | n/a | — | 0 |
+> | conductor | — | n/a | — | 0 |
+>
+> **Honest finding — WEAKEST held-out of the four platform domains**.
+> HF AndrzejDD's `test.zip` is a **random split of the same upload** as
+> `train.zip` + `val.zip` (same uploader, same data-collection
+> session, same annotation conventions, just randomly partitioned).
+> The test split is essentially **in-distribution with the train+val
+> splits** — NOT a meaningful cross-team test.
+>
+> This result CONFIRMS:
+> 1. The model isn't overfit to the train+val random split (test
+>    metrics ≈ val metrics within rounding).
+> 2. The substation `0.2.0-candidate` works consistently across the
+>    full HF AndrzejDD upload.
+>
+> But this result does NOT TEST:
+> - Cross-team generalization (different uploader, different
+>   institution).
+> - Cross-source generalization (different drone fleet, different
+>   substation site, different sensor).
+> - Cross-distribution geographic generalization.
+>
+> **A stronger substation held-out** would require the Roboflow
+> `university-bswxt/substation-eobt2` corpus enumerated as ADR-0007
+> §Alternative A (Public Domain, 4 RGB classes, 2,000 images). That's
+> a separate operator-IT-lead procedural step (Roboflow Universe
+> account onboarding + API key) — out of scope for this 60th
+> audit-doc follow-up.
+>
+> **Same-strength** as solar's cross-sample IRSAD held-out (59th
+> follow-up); **WEAKER** than agriculture's cross-team GWHD held-out
+> (58th follow-up; 29 non-overlapping institutions across 4 continents)
+> or methane's cross-instrument EMIT V002 held-out (57th follow-up;
+> satellite vs airborne; different retrieval algorithm).
+>
+> **Stage stays at `-candidate`.** Cross-split same-upload held-out
+> does NOT satisfy the cv-ml hard rule's "different SITE than training"
+> in any meaningful sense. `-shadow` advancement remains gated on
+> Roboflow university-bswxt adoption OR per-tenant Candidate 6 utility
+> imagery per ADR-0004 §155.
+>
+> Full per-class metrics + confusion matrix: `ml/training/substation/checkpoints/component/eval_huggingface_andrzejdd_test.json`.
+
+---
+
+
 > ## Real-data training run (2026-05-25, PROMOTED to `0.2.0-candidate`)
 >
 > Per ADR-0007, the platform adopted HuggingFace
