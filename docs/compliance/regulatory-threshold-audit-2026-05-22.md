@@ -5773,3 +5773,124 @@ The 63rd follow-up records a qualitative-distributional eval, not a supervised h
 **No head-stage advancement claimed.** The solar domain remains at `hotspot_unet-0.2.0-candidate` with the 59th + 63rd follow-up limitations now both documented in the model card.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 64th follow-up — 2026-05-26 — Solar Stage 2 architecture revision (class-aware aux-head); honest negative; ADR-0012 §cv-ml Option 1c
+
+### What happened
+
+Per ADR-0012 §Decision cv-ml Option 1c and the 63rd follow-up's operational evidence (Mendeley ~8× cross-team overprediction on aerial frames), the platform implemented the **class-aware mask synthesis + auxiliary head** architecture revision flagged in ADR-0012.
+
+**Architecture change** (`ml/inference/solar/thermal/models/hotspot_unet.py`):
+- `HotspotUNet.__init__` gained `enable_aux_head: bool = False` (default preserves v0.2.0 behavior; 33 added params for the aux head).
+- Aux head: parallel `nn.Conv2d(c1, 1, 1)` producing `aux_logits` at full resolution.
+- Forward returns `{"mask_logits", "confidence", "aux_logits"}` when enabled; v0.2.0 state dicts still load cleanly (backward-compat verified before training).
+
+**Class-aware adapter** (`scripts/adapt_irsad_to_npz_class_aware.py`):
+- Same stratified subset as `irsad_v1` (seed=42, n=5,001) — identical chip selection so v0.3.0 ↔ v0.2.0 is directly comparable.
+- Z-score mask synthesis applied uniformly to ALL chips, but routed by chip class:
+  - Positive-class chip → `mask_pos = z-score mask`, `mask_het = 0`.
+  - Negative-class chip → `mask_pos = 0`, `mask_het = z-score mask`.
+- Output: `ml/training/solar/thermal/data/irsad_class_aware_v1/` (4,003 train + 998 val npz tiles).
+
+**Trainer** (`scripts/train_solar_hotspot_irsad_class_aware.py`):
+- Loss: `focal_tversky(mask_logits, mask_pos) + 0.5 * focal_tversky(aux_logits, mask_het)`.
+- 10 epochs, batch_size=16, AdamW lr=1e-3 + cosine annealing.
+- Promotion rule (ex ante): pos_class_f1 ≥ 0.7341 floor AND neg_class_fp_rate ≤ 0.02 ceiling (≥50% reduction from 0.0407 baseline).
+
+### Training run
+
+| Field | Value |
+|---|---|
+| Wall clock | ~84 min (CPU) |
+| Best epoch | 7 |
+| Best val pos_class_f1 | 0.7690 |
+| Best val neg_class_fp_rate | 0.0428 |
+| Promotion | **DECLINED** — neg FP ceiling missed |
+| Output | `hotspot_unet-0.3.0a-diagnostic.pt` (NOT a candidate) |
+
+### Held-out evaluations
+
+**IRSAD cross-sample held-out (14,999 images, complement of training subset)** — `eval_irsad_held_out_v030.json`:
+
+| Metric | v0.2.0 baseline | v0.3.0a-diagnostic | Delta |
+|---|---|---|---|
+| pos_class_f1 | 0.7341 | **0.7682** | **+0.0341 (+4.6% relative)** |
+| neg_class_fp_rate | 0.04070 | 0.04534 | **+0.464 pp (−11.4% relative WORSE)** |
+
+**Mendeley 82vzccxb6y cross-team distributional (277 frames)** — `eval_mendeley_pruthviraj_v030.json`:
+
+| Metric | v0.2.0 baseline (63rd) | v0.3.0a-diagnostic | Delta |
+|---|---|---|---|
+| Median pred fraction | 0.3267 | **0.2332** | **−0.0936 (−28.6% relative)** |
+| Fraction of frames with predictions | 1.0000 | 1.0000 | unchanged |
+| Aux-head median fraction (diagnostic) | n/a | 0.2587 | new — actively firing |
+
+### Honest interpretation
+
+The architecture revision is a **partial improvement on out-of-distribution data** but **does NOT break the in-distribution FP floor**:
+
+- ✅ Positive-class F1 improved on both held-outs (in-dist +4.6%; cross-team aerial median pred fraction reduced ~29%).
+- ❌ In-distribution negative-class FP rate slightly REGRESSED (+0.46 pp absolute, −11.4% relative worse).
+- ✅ The structural mechanism works: the aux head fires with substantial intensity (median 0.2587 on Mendeley) — it IS absorbing heterogeneity signal.
+- ❌ The supervision SIGNAL itself doesn't separate the two classes — both `mask_pos` and `mask_het` come from the SAME z-score threshold. The model can only route by recognizing visual class cues, which at IRSAD's 24×40 native resolution are subtle.
+
+**Promotion correctly declined.** The 0.3.0a checkpoint is retained at `hotspot_unet-0.3.0a-diagnostic.pt` for future researchers to inspect; `_version.py` registry stays at `hotspot_unet-0.2.0-candidate`.
+
+### Stage 3 path forward (NOT shipped this follow-up)
+
+Future workstreams that could actually break the in-distribution FP floor:
+1. **Hand-annotated masks** — manual operator effort; fundamental discipline shift; the only path to honest per-pixel ground truth.
+2. **Deeper backbone with multi-scale spatial features** — architecture extension beyond a single aux head.
+3. **Contrastive supervision** — positive vs negative chip pairs rather than pixel-wise BCE/Tversky.
+4. **Class-label conditioning at inference** — would require an upstream classifier; substantial pipeline change.
+
+None of these are scheduled in this audit cycle. The honest-discipline pattern records the negative outcome and the path forward for future ADRs.
+
+### Discipline pattern: honest negative + diagnostic retention
+
+This 64th follow-up establishes the **honest-negative + diagnostic-retention** pattern alongside the four prior discipline patterns:
+1. Honest withdrawal (ADR-0009 → ADR-0011, 47th follow-up): the dataset itself is structurally unfit.
+2. Phase A inspection before bulk download (Stanford withdrawal lesson).
+3. License verbatim verification (Roboflow rejection, 61st follow-up).
+4. No-fabricated-metrics qualitative-only eval (Mendeley 63rd follow-up).
+5. **Honest-negative + diagnostic-retention (this follow-up)**: the architecture change DID land in code, the training DID complete, the evals DID run — but the promotion rule (set ex ante) correctly refused. The checkpoint is retained for diagnostic value, not deployed.
+
+The platform now has FIVE complementary honesty patterns operating across the workstream.
+
+### Files added / modified (64th follow-up)
+
+| Path | Change |
+|---|---|
+| `ml/inference/solar/thermal/models/hotspot_unet.py` | MODIFIED — `enable_aux_head` parameter + aux Conv2d + aux_logits return key |
+| `scripts/adapt_irsad_to_npz_class_aware.py` | NEW (~245 lines) |
+| `scripts/train_solar_hotspot_irsad_class_aware.py` | NEW (~260 lines) |
+| `scripts/eval_solar_hotspot_irsad_held_out_v030.py` | NEW (~230 lines) |
+| `scripts/eval_solar_hotspot_mendeley_pruthviraj_v030.py` | NEW (~250 lines) |
+| `ml/training/solar/thermal/data/irsad_class_aware_v1/` | NEW (5,001 npz tiles) |
+| `ml/training/solar/thermal/checkpoints/hotspot_unet-0.3.0a-diagnostic.pt` | NEW |
+| `ml/training/solar/thermal/checkpoints/training_run_irsad_class_aware.json` | NEW |
+| `ml/training/solar/thermal/checkpoints/eval_irsad_held_out_v030.json` | NEW |
+| `ml/training/solar/thermal/checkpoints/eval_mendeley_pruthviraj_v030.json` | NEW |
+| `ml/cards/solar/thermal/hotspot_unet.md` | MODIFIED — Stage 2 architecture revision section appended |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 64th follow-up appended |
+
+### Files NOT modified (deliberately)
+
+- **`ml/inference/solar/thermal/_version.py` unchanged**: registry stays at `hotspot_unet-0.2.0-candidate`. v0.3.0 is NOT a candidate.
+- **ADR-0012 status unchanged**: still Proposed; this follow-up is a workstream WITHIN its framework, and the Option 1c result is a documented partial success.
+- **`tnv/detect.py` unchanged**: pipeline does not consume v0.3.0a — the diagnostic checkpoint is not wired into any production path.
+- **Pytest invariants**: 197/197 still passing (no test code touched).
+
+### Cross-references
+
+- ADR-0012 §Decision cv-ml Option 1c (the architecture revision this follow-up implements).
+- 59th follow-up (solar IRSAD cross-sample — the in-distribution 4.07% neg-class FP rate that v0.3.0a was trying to break).
+- 63rd follow-up (Mendeley cross-team — the ~8× overprediction that operationally motivated this revision).
+
+### Honest scope reminder
+
+**v0.3.0a is NOT a candidate, NOT a shadow, NOT a prod checkpoint.** It is a diagnostic-only artifact retained for future-researcher inspection. The platform's default solar head remains `hotspot_unet-0.2.0-candidate` with its documented 59th + 63rd + 64th-follow-up limitations.
+
+**No new event types**: no new audit-log event types introduced.

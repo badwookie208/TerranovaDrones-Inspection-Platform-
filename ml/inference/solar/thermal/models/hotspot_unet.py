@@ -131,10 +131,33 @@ class _Up(nn.Module):
 class HotspotUNet(nn.Module):
     """4-stage U-Net for solar PV hotspot segmentation on °C arrays."""
 
-    def __init__(self, in_channels: int = 1, base_channels: int = 32) -> None:
+    def __init__(
+        self,
+        in_channels: int = 1,
+        base_channels: int = 32,
+        *,
+        enable_aux_head: bool = False,
+    ) -> None:
+        """Initialise the HotspotUNet.
+
+        Parameters
+        ----------
+        in_channels, base_channels
+            As before — encoder input channels + base channel count.
+        enable_aux_head
+            If True, add an auxiliary 1×1 conv head producing
+            ``aux_logits`` for the per-pixel "thermal heterogeneity, NOT
+            defect" channel. Used by the class-aware mask synthesis
+            workstream per ADR-0012 §Decision cv-ml Option 1c + the
+            63rd/64th audit-doc follow-ups. Default False preserves the
+            ``0.2.0-candidate`` loading contract (the existing checkpoint
+            has no ``aux_head`` weights). When True, forward returns an
+            extra ``aux_logits`` key in the output dict.
+        """
         super().__init__()
         self.in_channels = in_channels
         self.base_channels = base_channels
+        self.enable_aux_head = enable_aux_head
 
         c1 = base_channels
         c2 = base_channels * 2
@@ -155,6 +178,12 @@ class HotspotUNet(nn.Module):
 
         self.mask_head = nn.Conv2d(c1, 1, kernel_size=1)
         self.conf_head = nn.Conv2d(c1, 1, kernel_size=1)
+        if enable_aux_head:
+            # Auxiliary head for class-aware mask synthesis. Same shape
+            # as mask_head; trained against the "thermal heterogeneity,
+            # NOT defect" channel synthesized by the class-aware adapter
+            # on negative-class IRSAD chips.
+            self.aux_head = nn.Conv2d(c1, 1, kernel_size=1)
 
     # ----- forward ----------------------------------------------------------
 
@@ -178,7 +207,10 @@ class HotspotUNet(nn.Module):
 
         mask_logits = self.mask_head(d)
         confidence = torch.sigmoid(self.conf_head(d))
-        return {"mask_logits": mask_logits, "confidence": confidence}
+        out = {"mask_logits": mask_logits, "confidence": confidence}
+        if self.enable_aux_head:
+            out["aux_logits"] = self.aux_head(d)
+        return out
 
     # ----- weights ----------------------------------------------------------
 

@@ -1,0 +1,79 @@
+{
+  "adapter_version": "irsad_class_aware_v1",
+  "schema": "tile_*.npz per chip; arrays {image: float32 256x256 pseudo-\u00b0C, mask_pos: uint8 256x256 binary defect mask, mask_het: uint8 256x256 binary heterogeneity mask, cls: str IRSAD class label}",
+  "seed": 42,
+  "tile_hw": [
+    256,
+    256
+  ],
+  "n_train": 4003,
+  "n_val": 998,
+  "positive_classes": [
+    "Cell",
+    "Cell-Multi",
+    "Cracking",
+    "Diode",
+    "Diode-Multi",
+    "Hot-Spot",
+    "Hot-Spot-Multi"
+  ],
+  "negative_classes": [
+    "No-Anomaly",
+    "Offline-Module",
+    "Shadowing",
+    "Soiling",
+    "Vegetation"
+  ],
+  "mask_synthesis": {
+    "method": "robust z-score threshold (median + 1.5*MAD*1.4826) + 2x2 binary opening \u2014 applied uniformly to ALL chips. Routed to mask_pos for positive-class chips OR mask_het for negative-class chips. Same is_weak_label=True caveat as the existing irsad_v1 adapter \u2014 masks are synthesized from the chip's own intensity distribution, not hand-annotated.",
+    "is_weak_label": true,
+    "mad_threshold_k": 1.5,
+    "opening_kernel": 2
+  },
+  "resize": {
+    "method": "PIL.Image.BILINEAR for image, NEAREST for masks",
+    "src_hw": [
+      40,
+      24
+    ],
+    "dst_hw": [
+      256,
+      256
+    ]
+  },
+  "train_counts": {
+    "negative:No-Anomaly": 2001,
+    "positive:Diode": 300,
+    "negative:Offline-Module": 166,
+    "negative:Shadowing": 211,
+    "positive:Cell-Multi": 258,
+    "positive:Cell": 375,
+    "positive:Hot-Spot": 50,
+    "positive:Cracking": 188,
+    "positive:Hot-Spot-Multi": 50,
+    "negative:Soiling": 41,
+    "positive:Diode-Multi": 35,
+    "negative:Vegetation": 328
+  },
+  "val_counts": {
+    "negative:No-Anomaly": 499,
+    "positive:Diode": 75,
+    "negative:Offline-Module": 41,
+    "negative:Shadowing": 53,
+    "positive:Cell-Multi": 64,
+    "positive:Cell": 94,
+    "positive:Hot-Spot": 12,
+    "positive:Cracking": 47,
+    "positive:Hot-Spot-Multi": 12,
+    "negative:Soiling": 10,
+    "negative:Vegetation": 82,
+    "positive:Diode-Multi": 9
+  },
+  "honest_scope_caveats": [
+    "Mask synthesis remains z-score-threshold-based; not hand-annotated.",
+    "The class label drives the channel routing \u2014 model learns to route its own predictions by recognizing visual class cues; weak supervision.",
+    "Stratified subset identical to irsad_v1 (same seed=42, same n_target). Only the mask format changes.",
+    "Per ADR-0012 \u00a7Stage 2 architecture revision rationale: this is the cv-ml Option 1c implementation; the operational evidence for needing it is the 63rd audit-doc follow-up's ~8x cross-team overprediction on Mendeley."
+  ],
+  "wall_clock_secs": 16.039869300089777
+}

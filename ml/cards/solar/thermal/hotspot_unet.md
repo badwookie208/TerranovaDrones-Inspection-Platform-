@@ -447,6 +447,100 @@ Stages: `scaffold` → `candidate` → `shadow` → `prod`.
 5. After ≥1 quarter of shadow-mode evidence with no critical regressions,
    promote to `-prod` per the criteria above.
 
+## Stage 2 architecture revision (v0.3.0a — NOT promoted)
+
+Per ADR-0012 §Decision cv-ml Option 1c and the 64th audit-doc follow-up
+(2026-05-26), the platform attempted a **class-aware mask synthesis +
+auxiliary head** architecture revision to address the 59th + 63rd
+follow-ups' class-semantic FP-rate finding (4.07% IRSAD val FP on
+negative-class chips; ~8× overprediction on Mendeley cross-team aerial).
+
+**Architecture change** (`ml/inference/solar/thermal/models/hotspot_unet.py`):
+- `HotspotUNet.__init__` gained `enable_aux_head: bool = False` (default
+  preserves v0.2.0 behavior).
+- When enabled, a parallel `nn.Conv2d(c1, 1, 1)` aux head produces
+  `aux_logits` at full resolution.
+- `forward()` returns `{"mask_logits", "confidence", "aux_logits"}`.
+
+**Data adaptation** (`scripts/adapt_irsad_to_npz_class_aware.py`):
+- Same stratified subset as irsad_v1 (seed=42, n=5,001).
+- Z-score mask synthesis applied uniformly to ALL chips (positive AND
+  negative classes), but routed:
+  - Positive-class chip → `mask_pos = z-score mask`, `mask_het = 0`.
+  - Negative-class chip → `mask_pos = 0`, `mask_het = z-score mask`.
+- Output to `ml/training/solar/thermal/data/irsad_class_aware_v1/`.
+
+**Loss**: `focal_tversky(mask_logits, mask_pos) + 0.5 * focal_tversky(aux_logits, mask_het)`.
+
+**Promotion rule (ex ante)**:
+- pos_class_f1 (IRSAD-cross-sample) ≥ 0.7341 (v0.2.0 floor) — **PASSED**
+- neg_class_fp_rate ≤ 0.02 (≥ 50% reduction from 0.0407) — **FAILED**
+
+### Training run
+
+| Field | Value |
+|---|---|
+| Wall clock | ~84 min (10 epochs, CPU, batch_size=16) |
+| Best epoch | 7 |
+| Best val pos_class_f1 | 0.7690 |
+| Best val neg_class_fp_rate | 0.0428 |
+| Output | `hotspot_unet-0.3.0a-diagnostic.pt` (NOT a candidate) |
+| Run JSON | `training_run_irsad_class_aware.json` |
+
+### IRSAD cross-sample held-out (full 14,999 complement)
+
+| Metric | v0.2.0 baseline | v0.3.0a-diagnostic | Delta |
+|---|---|---|---|
+| Positive-class pixel F1 | 0.7341 | **0.7682** | **+0.0341 (+4.6%)** |
+| Negative-class FP rate | 4.070% | 4.534% | **+0.464 pp (−11.4% relative WORSE)** |
+
+Per-class winners: Cracking (F1 0.7891 → 0.8461), Cell-Multi (0.7918), Diode (0.7450). Per-class regressions on negative classes (No-Anomaly mean pred-positive pixels: ~2,300 — predictions are smaller than v0.2.0 in some classes but more numerous overall).
+
+### Mendeley cross-team distributional (277 frames)
+
+| Metric | v0.2.0 baseline (63rd) | v0.3.0a-diagnostic | Delta |
+|---|---|---|---|
+| Median pred fraction | 0.3267 | **0.2332** | **−0.0936 (−28.6% relative)** |
+| Fraction frames with predictions | 1.0000 | 1.0000 | unchanged |
+| Aux-head median fraction | n/a | 0.2587 | new — actively absorbing heterogeneity |
+
+The aux head DOES activate on cross-team data with substantial intensity, and the main head's overprediction is reduced ~29% on out-of-distribution imagery. But the 100% frame-fire rate is unchanged, and the absolute predicted-fraction (23%) is still ~5× the IRSAD val neg-class rate.
+
+### Honest interpretation
+
+**The class-aware aux-head architecture is a partial improvement on out-of-distribution data but does not break the in-distribution FP floor.** Why this likely happened:
+
+1. **The supervision signal itself doesn't separate the classes** — both `mask_pos` and `mask_het` come from the SAME z-score threshold. The model can only learn to route by recognizing the chip's visual class (which it doesn't have explicit access to during inference — only during training, via the loss routing).
+2. **The aux head consumed the heterogeneity loss faithfully** (median 0.2587 fraction on Mendeley) — the structural mechanism works — but the main head still fires on the same warm pixels because the visual cues distinguishing positive from negative chips are subtle at IRSAD's 24×40 native resolution.
+3. **Cross-team transfer benefit is real** (−29% median fraction) because at Mendeley's aerial frame scale, the spatial CONTEXT around heterogeneity matters more, and the aux head can pull some of that signal away from the main head.
+
+**Path to actual class-semantic separation requires one of**:
+- (a) Hand-annotated masks (manual operator effort, fundamental discipline shift).
+- (b) Deeper backbone with multi-scale spatial features (architecture extension beyond aux head).
+- (c) Contrastive supervision (positive vs negative chip pairs, not pixel-wise BCE/Tversky).
+- (d) Class-label conditioning at inference time (would require classifier upstream — substantial pipeline change).
+
+These are Stage 3 future-workstream options, NOT shipped in v0.3.0a.
+
+### Stage advancement
+
+**Head stays at `hotspot_unet-0.2.0-candidate`.** The 0.3.0a checkpoint is retained as diagnostic-only at `ml/training/solar/thermal/checkpoints/hotspot_unet-0.3.0a-diagnostic.pt` for future researchers to inspect. The `_version.py` registry is unchanged. No `-shadow` advancement claimed.
+
+### Files added (v0.3.0a workstream)
+
+| Path | Change |
+|---|---|
+| `ml/inference/solar/thermal/models/hotspot_unet.py` | `enable_aux_head` parameter + aux-head Conv2d + aux_logits return key |
+| `scripts/adapt_irsad_to_npz_class_aware.py` | NEW (~245 lines) |
+| `scripts/train_solar_hotspot_irsad_class_aware.py` | NEW (~260 lines) |
+| `scripts/eval_solar_hotspot_irsad_held_out_v030.py` | NEW (~230 lines) |
+| `scripts/eval_solar_hotspot_mendeley_pruthviraj_v030.py` | NEW (~250 lines) |
+| `ml/training/solar/thermal/data/irsad_class_aware_v1/` | NEW (5,001 npz tiles; gitignored data) |
+| `ml/training/solar/thermal/checkpoints/hotspot_unet-0.3.0a-diagnostic.pt` | NEW diagnostic checkpoint |
+| `ml/training/solar/thermal/checkpoints/training_run_irsad_class_aware.json` | NEW |
+| `ml/training/solar/thermal/checkpoints/eval_irsad_held_out_v030.json` | NEW |
+| `ml/training/solar/thermal/checkpoints/eval_mendeley_pruthviraj_v030.json` | NEW |
+
 ## Maintainer / contact
 
 TODO — assign before `-shadow` promotion.
