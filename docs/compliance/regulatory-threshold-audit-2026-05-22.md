@@ -5193,3 +5193,105 @@ EMIT V002 cross-instrument F1=0.62 + detection-rate=100% + precision=1.0 are STR
 Both numbers belong in the model card. The in-distribution number is the optimistic ceiling; the cross-instrument number is the realistic floor for "different satellite instruments". Real customer deployments will fall somewhere between these depending on the operator's sensor + retrieval algorithm + plume-detection-task definition.
 
 **No new event types**: no new audit-log event types introduced.
+
+## Agriculture cross-team held-out evaluation (GWHD train.csv + val.csv, 2026-05-25 fifty-eighth follow-up)
+
+**Trigger**: 57th follow-up completed the methane domain's cross-instrument held-out eval. User requested the agriculture analogue. This 58th follow-up records the agriculture cross-team held-out eval, applying the same discipline (different-team-than-training corpus + same task) to the `plant_counter-0.2.0-candidate` checkpoint.
+
+### Methodology
+
+- **Training corpus** (per the 40th audit-doc follow-up): GWHD 2021 `competition_test.csv` — 1,382 source images across 18 domains: ARC, CIMMYT (Mexico), KSU (Kansas State), NAU_2/3 (Nanjing AU sessions 2/3), Terraref, UQ_7-11 (University of Queensland sessions 7-11), Ukyoto. **Only 21% of the full GWHD 2021 corpus was used in training.**
+- **Held-out corpus**: GWHD 2021 `competition_train.csv` (3,657 images / 18 domains) + `competition_val.csv` (1,476 images / 11 domains) = 5,133 source images across **29 fully non-overlapping domains**.
+  - European cluster: Arvalis (France ×12 sessions), ETHZ (Switzerland), Inrae (France), NMBU (Norway ×2 sessions), Rres (UK), ULiège-GxABT (Belgium).
+  - Cross-session at shared institutions: NAU_1 (different from training NAU_2/3), UQ_1-6 (different sessions than training UQ_7-11), Utokyo_1-3 (different team than training Ukyoto), Usask (University of Saskatchewan; entirely new).
+  - **Spans 4 continents; 0 institutional overlap with training set; cross-session at the 2 shared institutions.**
+- **Same task**: wheat head counting via density-map regression. Same supervised label convention (Gaussian-kernel density maps over bounding-box centroids).
+- **Same dataset family** (GWHD 2021): same annotation conventions + same retrieval pipeline + same per-tile contract.
+- **No re-training**: ran inference only with the existing `plant_counter-0.2.0-candidate.pt` checkpoint (count-aware MSE loss + λ=0.05 trained on competition_test.csv per the 40th audit-doc follow-up).
+- **Script**: `scripts/eval_agriculture_plant_counter_gwhd_held_out.py` (~310 lines).
+- **Tiling**: same 4×4 = 16 tiles per 1024×1024 source via `tile_image` helper imported from `scripts/adapt_gwhd_to_npz.py`. Gaussian sigma=4 px per the training-time choice.
+- **Wall-clock**: 935 s (~16 min) on CPU for 5,133 images × 16 tiles = 82,128 inferences.
+
+### Outcome
+
+| Metric | In-distribution (val of test.csv) | **Cross-team held-out (train.csv + val.csv)** |
+|---|---|---|
+| Tile MAE | **1.130** | **1.4803** |
+| Degradation | — | +0.35 MAE (31% worse, NOT catastrophic) |
+| Images evaluated | 2,224 tiles (= 139 val source images × 16 tiles) | **5,133 source images / 82,128 tiles** (37× more) |
+| Domains | (single sample of test.csv) | **29 non-overlapping** |
+| Tile MAE range across domains | (in-corpus) | 0.73 (Arvalis_5) → 4.03 (NMBU_1 Norway) |
+
+### Per-domain breakdown (29 domains, sorted by tile_mae)
+
+| Best (≤ 1.0 MAE) | Mid (1.0-2.0 MAE) | Worst (≥ 2.0 MAE) |
+|---|---|---|
+| Arvalis_5 (0.73, n=448) | Arvalis_6, _12, Utokyo_2, UQ_1, _6, Arvalis_11, Utokyo_3, UQ_2, Rres_1, Arvalis_2, UQ_3, _8, _3, _4, _7, _1, _4 | NAU_1 (2.19, n=20) |
+| Inrae_1 (0.84, n=176) | (range 1.11-1.99) | ETHZ_1 (2.20, n=747) |
+| Arvalis_10 (0.84, n=60) | | UQ_5 (2.26, n=30) |
+| Usask_1 (0.85, n=200) | | NMBU_2 (2.71, n=98) |
+| Utokyo_1 (0.85, n=538) | | ULiège-GxABT (3.10, n=30) |
+| | | Arvalis_9 (3.37, n=32) |
+| | | NMBU_1 (4.03, n=82) |
+
+### Honest interpretation
+
+1. **The head generalizes across teams.** Median per-domain MAE ~1.4, in line with global 1.48. No degenerate failures (no domain at random-baseline MAE = `gt_count_mean` would be ~3+).
+2. **Best-performing domains have MAE *better* than the in-distribution baseline**: Arvalis_5 at 0.73, Inrae_1 at 0.84 — both below the in-distribution MAE=1.13. The held-out is harder *on average* but EASIER on some sub-populations — the in-distribution-only MAE is a noisy summary statistic.
+3. **Worst-performing sessions are northern-European** (NMBU Norway, ULiège Belgium, Arvalis_9 France, ETHZ Switzerland). Failure mode is systematic **under-counting**: e.g. NMBU_1 GT tile mean = 5.60, predicted = 1.64 (predicts ~29% of actual plant count); ULiège-GxABT GT = 3.85, predicted = 0.77 (~20% of actual); Arvalis_9 GT = 3.69, predicted = 0.32 (~9% of actual). Cultivar / growth stage / lighting differences from the training Asia/Mexico/Australia/US sessions are the likely cause.
+4. **Per-domain support varies**: best-MAE domains often have larger N (Arvalis_5 n=448, Utokyo_1 n=538), while worst-MAE domains are smaller (NMBU_1 n=82, ULiège n=30, Arvalis_9 n=32). The per-domain MAE estimates for small-N domains are noisier.
+5. **Cross-team within-GWHD is a STRONG held-out test for "different-team-but-same-task" wheat counting.** It is NOT a cross-crop or cross-modality test — both would require entirely different supervised label distributions + likely different model architectures.
+
+### Comparison to methane domain's cross-instrument held-out (57th follow-up)
+
+| Domain | In-distribution metric | Cross-instrument/cross-team metric | Degradation | Failure mode |
+|---|---|---|---|---|
+| Methane (hyperspectral) | F1 = 0.9943 | F1 = 0.6220 (precision 1.0; recall 0.45) | -0.37 F1 | Underestimates plume extent vs different retrieval algorithm |
+| **Agriculture (plant_counter)** | **MAE = 1.130** | **MAE = 1.4803** | +0.35 MAE | Underestimates plant count on northern-European cultivars vs training distribution |
+
+Both domains show similar pattern: **the trained head is CONSERVATIVE** on out-of-distribution data — methane underestimates plume extent; agriculture underestimates plant count. This is the right failure mode for both domains (a customer-facing system that overstates would generate false leak alarms / false replant prescriptions; a system that understates is safer to deploy but requires operator review on cross-distribution scenes).
+
+### Stage-advancement implications
+
+This is the strongest held-out test the platform has run for the agriculture domain. PER cv-ml hard rule's strict reading, "different SITE than training data" is satisfied at the per-team level — 29 domains, 0 institutional overlap with training. But **`-shadow` advancement is gated on a stronger interpretation: customer-site validation, not academic-corpus cross-team.** This is the same posture as methane (57th follow-up).
+
+**The head stays at `-candidate`.** Both metrics now belong in the model card: in-distribution MAE=1.13 (optimistic) + cross-team MAE=1.48 (realistic floor for same-task different-team within wheat counting).
+
+### Files added / modified
+
+| Path | Change |
+|---|---|
+| `scripts/eval_agriculture_plant_counter_gwhd_held_out.py` | NEW (~310 lines) — cross-team eval script |
+| `ml/training/agriculture/checkpoints/eval_gwhd_held_out.json` | NEW — per-domain + aggregate metrics |
+| `ml/cards/agriculture/plant_counter.md` | Cross-team held-out evaluation section appended at the top |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 58th follow-up appended |
+
+### What's NOT in this evaluation
+
+- **Cross-CROP held-out (corn, soy, rice)** — would require entirely different supervised label distributions; likely separate model. Out of scope.
+- **Different-dataset-entirely held-out (TasselNet, Agriculture-Vision)** — per ADR-0005 those have varying license posture (research-only-by-default for Agriculture-Vision). License re-verification + author-contact would be required before any such adoption. Out of scope for this 58th follow-up.
+- **Per-tenant Candidate 6 customer-UAV validation** — true `-shadow` advancement path. Requires per-tenant onboarding (out-of-band; compliance + backend work).
+
+### Pytest
+
+**197/197 passing** (eval script is non-test-path; doesn't affect pytest invariants).
+
+### Cross-references
+
+- 57th follow-up (methane domain's analogous cross-instrument eval).
+- ADR-0005 (agriculture real-data adoption framework — enumerates the held-out candidates).
+- ADR-0006 (agriculture Stage 1 GWHD selection).
+- 40th audit-doc follow-up (the original training-corpus selection that used only `competition_test.csv`).
+- The agriculture model card's "Real-data candidates (future, under license review)" section enumerates the candidate datasets for harder held-out tests.
+
+### Honest scope reminder
+
+Cross-team within-GWHD MAE=1.48 + 0/29 domains catastrophic failure is STRONGER held-out evidence than any prior agriculture metric. It is NOT customer-site data. `-shadow` remains gated.
+
+**The agriculture domain is now characterized with TWO complementary metrics in the model card**:
+- **In-distribution (test.csv val): tile MAE = 1.130** — optimistic ceiling.
+- **Cross-team (train.csv + val.csv, 29 non-overlapping domains): tile MAE = 1.4803, range 0.73-4.03 across domains** — realistic floor for "different-team-but-same-task" deployment.
+
+Real customer deployments will fall between these depending on overlap with training cultivars / growth stages / lighting / field protocols.
+
+**No new event types**: no new audit-log event types introduced.

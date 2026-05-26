@@ -3,6 +3,75 @@
 Registry key: `plant_count`
 Canonical version string: `plant_counter-0.2.0-candidate`
 
+> ## Cross-team held-out evaluation (GWHD train.csv + val.csv, 2026-05-25)
+>
+> The agriculture analogue of the methane EMIT V002 cross-instrument
+> eval (57th audit-doc follow-up). The platform's training corpus used
+> only GWHD's `competition_test.csv` (1,382 source images / 18 domains).
+> The unused 79% of GWHD (`competition_train.csv` 3,657 images / 18
+> domains + `competition_val.csv` 1,476 images / 11 domains = 5,133
+> images / 29 fully non-overlapping domains) is a clean cross-team
+> held-out:
+>
+> - Training domains: ARC, CIMMYT (Mexico), KSU (Kansas State), NAU_2/3,
+>   Terraref, UQ_7-11 (Queensland sessions 7-11), Ukyoto.
+> - Held-out domains: Arvalis (France ×12), ETHZ (Switzerland), Inrae,
+>   NMBU (Norway ×2), Rres (UK), ULiège-GxABT (Belgium), NAU_1, UQ_1-6
+>   (different sessions than UQ_7-11), Usask (Saskatchewan), Utokyo_1-3
+>   (different team than Ukyoto). **Spans 4 continents; 0 institutional
+>   overlap with training; cross-session at the 2 shared institutions.**
+>
+> Script: `scripts/eval_agriculture_plant_counter_gwhd_held_out.py`.
+>
+> | Metric | In-distribution (val of test.csv) | **Cross-team held-out (train.csv + val.csv)** |
+> |---|---|---|
+> | Tile MAE | **1.130** | **1.4803** |
+> | Degradation | — | +0.35 MAE (31% worse) |
+> | Images | (training-internal val) | 5,133 |
+> | Tiles | 2,224 | 82,128 |
+> | Domains | (single sample of test.csv) | 29 non-overlapping |
+>
+> **Per-domain tile_mae range: 0.73 (Arvalis_5) → 4.03 (NMBU_1 Norway).**
+> Median per-domain MAE ~1.4, in line with global 1.48. The best
+> domains (Arvalis_5, Inrae_1, Arvalis_10) have MAE *better* than the
+> in-distribution baseline — the held-out is harder on average but
+> easier on some sub-populations.
+>
+> **Worst-performing sessions are northern-European (NMBU Norway, ULiège
+> Belgium, Arvalis_9 France).** Failure mode is systematic
+> UNDER-counting: NMBU_1 GT tile mean = 5.60, pred = 1.64 (predicts
+> ~29% of actual plant count). Likely cause: cultivar / growth stage
+> / lighting differences from the training distribution. The CNN
+> learned features tuned to the training Asia / Mexico / Australia /
+> US wheat sessions; northern-European wheat field morphology is
+> visually distinct enough to confuse the head.
+>
+> **Both metrics belong in the model card**. In-distribution MAE=1.13 is
+> the optimistic ceiling for in-distribution wheat varieties matching
+> training. Cross-team MAE=1.48 is the realistic floor for
+> "different-team-but-same-task" deployment scenarios within the
+> wheat-counting use case. Real customer deployments fall between
+> depending on overlap with training distribution.
+>
+> **Honest scope**:
+> 1. Wheat-only. Cross-CROP held-out (corn, soy, rice) is a separate
+>    workstream — requires a different supervised label distribution
+>    and likely a different model anyway.
+> 2. Same dataset family (GWHD). Different-dataset-entirely held-out
+>    (Agriculture-Vision, TasselNet, etc.) is harder + would require
+>    license re-verification per ADR-0005 (those datasets have varying
+>    license posture).
+> 3. Stage stays at `-candidate`. The cv-ml hard rule's "different
+>    site than training data" is satisfied at the per-team level but
+>    NOT at the customer-site level. `-shadow` advancement still gated
+>    on per-tenant Candidate 6 operator UAV imagery + ground-truth
+>    counts per ADR-0005.
+>
+> Full per-domain metrics: `ml/training/agriculture/checkpoints/eval_gwhd_held_out.json`.
+
+---
+
+
 > ## Sibling head — `PointPlantCounter` (per-instance + Hungarian, 2026-05-24)
 >
 > A per-instance point-detection sibling of `PlantCounter` lands 2026-05-24

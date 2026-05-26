@@ -1,0 +1,287 @@
+{
+  "checkpoint": "ml\\training\\agriculture\\checkpoints\\plant_counter-0.2.0-candidate.pt",
+  "training_corpus": "GWHD 2021 competition_test.csv (18 domains; 1,382 source images)",
+  "held_out_corpus": "GWHD 2021 competition_train.csv (18 domains; 3,657 images) + competition_val.csv (11 domains; 1,476 images). Fully non-overlapping institutions vs training corpus.",
+  "held_out_evaluation_type": "cross-team within-dataset-family: same task (wheat head counting), same dataset family (GWHD), different teams/institutions, different geographic regions, different field protocols. The agriculture analogue of the methane EMIT V002 cross-instrument held-out (57th audit-doc follow-up).",
+  "tile_hw": [
+    256,
+    256
+  ],
+  "density_sigma_px": 4.0,
+  "overall": {
+    "n_images_evaluated": 5133,
+    "n_images_skipped_unreadable_or_missing": 0,
+    "n_tiles": 82128,
+    "tile_mae": 1.4802868692772257,
+    "tile_rmse": 2.0967113813763922,
+    "image_mae": 20.262809273329438,
+    "gt_tile_mean": 2.532205825053575,
+    "pred_tile_mean": 2.259034677576466,
+    "in_distribution_baseline_tile_mae": 1.13,
+    "domain_count": 29,
+    "wall_clock_secs": 935.2639504000545
+  },
+  "per_domain": {
+    "Arvalis_1": {
+      "n_images": 66,
+      "n_tiles": 1056,
+      "tile_mae": 1.762310606060606,
+      "tile_rmse": 2.267399057256681,
+      "image_mae": 27.106060606060606,
+      "gt_tile_mean": 2.7803030303030303,
+      "pred_tile_mean": 1.0861742424242424
+    },
+    "Arvalis_2": {
+      "n_images": 401,
+      "n_tiles": 6416,
+      "tile_mae": 1.475218204488778,
+      "tile_rmse": 1.941515527530207,
+      "image_mae": 18.795511221945137,
+      "gt_tile_mean": 3.2735349127182043,
+      "pred_tile_mean": 3.7219451371571073
+    },
+    "Arvalis_3": {
+      "n_images": 588,
+      "n_tiles": 9408,
+      "tile_mae": 1.6202168367346939,
+      "tile_rmse": 2.2647616669670265,
+      "image_mae": 21.991496598639454,
+      "gt_tile_mean": 2.3249362244897958,
+      "pred_tile_mean": 3.1139455782312924
+    },
+    "Arvalis_4": {
+      "n_images": 204,
+      "n_tiles": 3264,
+      "tile_mae": 1.9886642156862746,
+      "tile_rmse": 2.4394003401671984,
+      "image_mae": 30.397058823529413,
+      "gt_tile_mean": 1.3075980392156863,
+      "pred_tile_mean": 3.1510416666666665
+    },
+    "Arvalis_5": {
+      "n_images": 448,
+      "n_tiles": 7168,
+      "tile_mae": 0.7307477678571429,
+      "tile_rmse": 1.2182347812071601,
+      "image_mae": 8.580357142857142,
+      "gt_tile_mean": 1.140625,
+      "pred_tile_mean": 0.9743303571428571
+    },
+    "Arvalis_6": {
+      "n_images": 160,
+      "n_tiles": 2560,
+      "tile_mae": 1.1109375,
+      "tile_rmse": 1.4932138159017951,
+      "image_mae": 11.9625,
+      "gt_tile_mean": 3.398046875,
+      "pred_tile_mean": 2.788671875
+    },
+    "Arvalis_7": {
+      "n_images": 24,
+      "n_tiles": 384,
+      "tile_mae": 1.7395833333333333,
+      "tile_rmse": 2.181837910264341,
+      "image_mae": 25.166666666666668,
+      "gt_tile_mean": 3.2447916666666665,
+      "pred_tile_mean": 1.6979166666666667
+    },
+    "Arvalis_8": {
+      "n_images": 20,
+      "n_tiles": 320,
+      "tile_mae": 1.578125,
+      "tile_rmse": 2.033316256758894,
+      "image_mae": 22.25,
+      "gt_tile_mean": 3.325,
+      "pred_tile_mean": 2.496875
+    },
+    "Arvalis_9": {
+      "n_images": 32,
+      "n_tiles": 512,
+      "tile_mae": 3.3671875,
+      "tile_rmse": 3.848701079585163,
+      "image_mae": 53.8125,
+      "gt_tile_mean": 3.6875,
+      "pred_tile_mean": 0.32421875
+    },
+    "Arvalis_10": {
+      "n_images": 60,
+      "n_tiles": 960,
+      "tile_mae": 0.8416666666666667,
+      "tile_rmse": 1.2221906561580316,
+      "image_mae": 9.5,
+      "gt_tile_mean": 1.6291666666666667,
+      "pred_tile_mean": 2.19375
+    },
+    "Arvalis_11": {
+      "n_images": 60,
+      "n_tiles": 960,
+      "tile_mae": 1.309375,
+      "tile_rmse": 1.7680615562436357,
+      "image_mae": 13.75,
+      "gt_tile_mean": 2.935416666666667,
+      "pred_tile_mean": 3.540625
+    },
+    "Arvalis_12": {
+      "n_images": 29,
+      "n_tiles": 464,
+      "tile_mae": 1.1142241379310345,
+      "tile_rmse": 1.6021268192086375,
+      "image_mae": 11.827586206896552,
+      "gt_tile_mean": 2.752155172413793,
+      "pred_tile_mean": 2.0301724137931036
+    },
+    "ETHZ_1": {
+      "n_images": 747,
+      "n_tiles": 11952,
+      "tile_mae": 2.2026439089692103,
+      "tile_rmse": 2.694539324017131,
+      "image_mae": 33.90896921017403,
+      "gt_tile_mean": 4.147339357429719,
+      "pred_tile_mean": 2.031710174029451
+    },
+    "Inrae_1": {
+      "n_images": 176,
+      "n_tiles": 2816,
+      "tile_mae": 0.8387784090909091,
+      "tile_rmse": 1.2866778045522014,
+      "image_mae": 9.431818181818182,
+      "gt_tile_mean": 1.2908380681818181,
+      "pred_tile_mean": 1.4889914772727273
+    },
+    "NMBU_1": {
+      "n_images": 82,
+      "n_tiles": 1312,
+      "tile_mae": 4.030487804878049,
+      "tile_rmse": 4.7274819265496575,
+      "image_mae": 63.34146341463415,
+      "gt_tile_mean": 5.599085365853658,
+      "pred_tile_mean": 1.6402439024390243
+    },
+    "NMBU_2": {
+      "n_images": 98,
+      "n_tiles": 1568,
+      "tile_mae": 2.707908163265306,
+      "tile_rmse": 3.966376540010146,
+      "image_mae": 39.673469387755105,
+      "gt_tile_mean": 3.3214285714285716,
+      "pred_tile_mean": 2.3125
+    },
+    "Rres_1": {
+      "n_images": 432,
+      "n_tiles": 6912,
+      "tile_mae": 1.4469039351851851,
+      "tile_rmse": 1.9616918600289148,
+      "image_mae": 20.54861111111111,
+      "gt_tile_mean": 2.7799479166666665,
+      "pred_tile_mean": 1.5387731481481481
+    },
+    "ULi\u00e8ge-GxABT_1": {
+      "n_images": 30,
+      "n_tiles": 480,
+      "tile_mae": 3.1020833333333333,
+      "tile_rmse": 3.5187000440503593,
+      "image_mae": 49.3,
+      "gt_tile_mean": 3.85,
+      "pred_tile_mean": 0.76875
+    },
+    "Usask_1": {
+      "n_images": 200,
+      "n_tiles": 3200,
+      "tile_mae": 0.849375,
+      "tile_rmse": 1.2634278768493277,
+      "image_mae": 10.6,
+      "gt_tile_mean": 1.8703125,
+      "pred_tile_mean": 1.2534375
+    },
+    "Utokyo_1": {
+      "n_images": 538,
+      "n_tiles": 8608,
+      "tile_mae": 0.8546700743494424,
+      "tile_rmse": 1.1596031079769231,
+      "image_mae": 8.890334572490707,
+      "gt_tile_mean": 1.6464916356877324,
+      "pred_tile_mean": 2.0738847583643123
+    },
+    "Utokyo_2": {
+      "n_images": 456,
+      "n_tiles": 7296,
+      "tile_mae": 1.1288377192982457,
+      "tile_rmse": 1.5111065423907544,
+      "image_mae": 14.881578947368421,
+      "gt_tile_mean": 1.7833059210526316,
+      "pred_tile_mean": 2.4494243421052633
+    },
+    "Utokyo_3": {
+      "n_images": 120,
+      "n_tiles": 1920,
+      "tile_mae": 1.346875,
+      "tile_rmse": 1.8010413654327875,
+      "image_mae": 18.15,
+      "gt_tile_mean": 1.6046875,
+      "pred_tile_mean": 2.378645833333333
+    },
+    "NAU_1": {
+      "n_images": 20,
+      "n_tiles": 320,
+      "tile_mae": 2.1875,
+      "tile_rmse": 2.9122585736846927,
+      "image_mae": 18.2,
+      "gt_tile_mean": 3.884375,
+      "pred_tile_mean": 4.240625
+    },
+    "UQ_1": {
+      "n_images": 22,
+      "n_tiles": 352,
+      "tile_mae": 1.2017045454545454,
+      "tile_rmse": 1.681280626622024,
+      "image_mae": 12.5,
+      "gt_tile_mean": 1.8210227272727273,
+      "pred_tile_mean": 1.6647727272727273
+    },
+    "UQ_2": {
+      "n_images": 16,
+      "n_tiles": 256,
+      "tile_mae": 1.4453125,
+      "tile_rmse": 1.6007810593582121,
+      "image_mae": 22.875,
+      "gt_tile_mean": 0.15234375,
+      "pred_tile_mean": 1.58203125
+    },
+    "UQ_3": {
+      "n_images": 14,
+      "n_tiles": 224,
+      "tile_mae": 1.5089285714285714,
+      "tile_rmse": 1.863656160807107,
+      "image_mae": 17.571428571428573,
+      "gt_tile_mean": 1.3258928571428572,
+      "pred_tile_mean": 2.4151785714285716
+    },
+    "UQ_4": {
+      "n_images": 30,
+      "n_tiles": 480,
+      "tile_mae": 1.66875,
+      "tile_rmse": 2.1129560651687327,
+      "image_mae": 17.433333333333334,
+      "gt_tile_mean": 2.1645833333333333,
+      "pred_tile_mean": 3.2041666666666666
+    },
+    "UQ_5": {
+      "n_images": 30,
+      "n_tiles": 480,
+      "tile_mae": 2.2625,
+      "tile_rmse": 3.0659419433511785,
+      "image_mae": 26.933333333333334,
+      "gt_tile_mean": 7.660416666666666,
+      "pred_tile_mean": 6.660416666666666
+    },
+    "UQ_6": {
+      "n_images": 30,
+      "n_tiles": 480,
+      "tile_mae": 1.3020833333333333,
+      "tile_rmse": 1.8880104166379308,
+      "image_mae": 13.566666666666666,
+      "gt_tile_mean": 2.3875,
+      "pred_tile_mean": 3.23125
+    }
+  }
+}
