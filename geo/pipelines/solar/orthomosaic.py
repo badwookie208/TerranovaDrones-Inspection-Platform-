@@ -89,10 +89,31 @@ class SolarOrthomosaicStitchingPipeline:
 
         Raises
         ------
+        ValueError
+            If tenant_id / mission_id / site_id are empty or whitespace.
+        TypeError
+            If output_dir is not a ``pathlib.Path``.
         NotImplementedError
-            Always. Operator-readable message points at ADR-0030 +
-            candidate-stage advancement requirements.
+            After input validation. Operator-readable message points at
+            ADR-0030 + candidate-stage advancement requirements.
         """
+        # Pre-validation per the scaffold-pre-validation discipline
+        # (candidate-promotion-checklist §Code; reviewer-agent 2026-06-30 M1).
+        for attr_name, attr_value in (
+            ("tenant_id", tenant_id),
+            ("mission_id", mission_id),
+            ("site_id", site_id),
+        ):
+            if not attr_value or not str(attr_value).strip():
+                raise ValueError(
+                    f"SolarOrthomosaicStitchingPipeline.stitch.{attr_name} must "
+                    f"be a non-empty string; got {attr_value!r}"
+                )
+        if not isinstance(output_dir, Path):
+            raise TypeError(
+                f"SolarOrthomosaicStitchingPipeline.stitch.output_dir must be a "
+                f"pathlib.Path; got {type(output_dir).__name__}"
+            )
         raise NotImplementedError(
             "SolarOrthomosaicStitchingPipeline.stitch() is not implemented "
             "at the scaffold stage. Per ADR-0030, candidate-stage "

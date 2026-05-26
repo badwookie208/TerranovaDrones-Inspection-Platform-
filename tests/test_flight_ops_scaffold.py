@@ -382,6 +382,50 @@ def test_mavlink_accepts_ardupilot_vendor_sdk_version_string() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Vendor adapter pre-validation (per 2026-06-30 reviewer-agent M3)
+# All three adapters must reject non-Mission / non-dict inputs BEFORE
+# raising NotImplementedError. Without this, a candidate-stage promotion
+# would silently pass bad inputs into the real implementation.
+# ---------------------------------------------------------------------------
+
+
+def test_dji_serialize_rejects_non_mission_before_notimplemented() -> None:
+    e = DjiMsdkExporter(vendor_sdk_version="V5")
+    with pytest.raises(TypeError, match="Mission"):
+        e.serialize("not a mission")  # type: ignore[arg-type]
+
+
+def test_dji_parse_telemetry_rejects_non_dict_before_notimplemented() -> None:
+    e = DjiMsdkExporter(vendor_sdk_version="V5")
+    with pytest.raises(TypeError, match="dict"):
+        e.parse_telemetry("not a dict")  # type: ignore[arg-type]
+
+
+def test_skydio_serialize_rejects_non_mission_before_notimplemented() -> None:
+    e = SkydioExporter(vendor_sdk_version="CloudAPI v0")
+    with pytest.raises(TypeError, match="Mission"):
+        e.serialize(None)  # type: ignore[arg-type]
+
+
+def test_skydio_parse_telemetry_rejects_non_dict_before_notimplemented() -> None:
+    e = SkydioExporter(vendor_sdk_version="CloudAPI v0")
+    with pytest.raises(TypeError, match="dict"):
+        e.parse_telemetry(42)  # type: ignore[arg-type]
+
+
+def test_mavlink_serialize_rejects_non_mission_before_notimplemented() -> None:
+    e = MavlinkExporter(vendor_sdk_version="PX4 v1.14 / pymavlink")
+    with pytest.raises(TypeError, match="Mission"):
+        e.serialize({"fake": "mission"})  # type: ignore[arg-type]
+
+
+def test_mavlink_parse_telemetry_rejects_non_dict_before_notimplemented() -> None:
+    e = MavlinkExporter(vendor_sdk_version="PX4 v1.14 / pymavlink")
+    with pytest.raises(TypeError, match="dict"):
+        e.parse_telemetry([1, 2, 3])  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
 # Flight speed enum
 # ---------------------------------------------------------------------------
 

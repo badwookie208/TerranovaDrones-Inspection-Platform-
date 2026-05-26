@@ -103,10 +103,19 @@ class MavlinkExporter:
 
         Raises
         ------
+        TypeError
+            If mission is not a Mission instance.
         NotImplementedError
-            Always. Operator-readable message points at ADR-0026 +
-            candidate-stage dialect-selection requirements.
+            After input validation. Operator-readable message points at
+            ADR-0026 + candidate-stage dialect-selection requirements.
         """
+        # Pre-validation per the scaffold-pre-validation discipline
+        # (candidate-promotion-checklist §Code; reviewer-agent 2026-06-30 M3).
+        if not isinstance(mission, Mission):
+            raise TypeError(
+                f"MavlinkExporter.serialize.mission must be a Mission instance; "
+                f"got {type(mission).__name__}"
+            )
         raise NotImplementedError(
             "MavlinkExporter.serialize() is not implemented at the scaffold "
             "stage. Per ADR-0026, candidate-stage advancement requires "
@@ -128,9 +137,18 @@ class MavlinkExporter:
 
         Raises
         ------
+        TypeError
+            If blob is not a dict.
         NotImplementedError
-            Always. Operator-readable message points at ADR-0026.
+            After input validation. Operator-readable message points at
+            ADR-0026.
         """
+        # Pre-validation per the scaffold-pre-validation discipline.
+        if not isinstance(blob, dict):
+            raise TypeError(
+                f"MavlinkExporter.parse_telemetry.blob must be a dict; "
+                f"got {type(blob).__name__}"
+            )
         raise NotImplementedError(
             "MavlinkExporter.parse_telemetry() is not implemented at the "
             "scaffold stage. Per ADR-0026, real MAVLink telemetry samples "

@@ -312,6 +312,20 @@ def test_faa_uas_facility_map_lookup_raises_not_implemented() -> None:
         lookup.max_altitude_ft_agl(40.0, -105.0)
 
 
+def test_faa_uas_facility_map_lookup_invalid_lat_rejected_before_notimplemented() -> None:
+    """Per 2026-06-30 reviewer-agent M2: lat-range pre-validation fires BEFORE NotImplementedError."""
+    lookup = FaaUasFacilityMapLookup()
+    with pytest.raises(ValueError, match="lat"):
+        lookup.max_altitude_ft_agl(91.0, -105.0)
+
+
+def test_faa_uas_facility_map_lookup_invalid_lon_rejected_before_notimplemented() -> None:
+    """Per 2026-06-30 reviewer-agent M2: lon-range pre-validation fires BEFORE NotImplementedError."""
+    lookup = FaaUasFacilityMapLookup()
+    with pytest.raises(ValueError, match="lon"):
+        lookup.max_altitude_ft_agl(40.0, 181.0)
+
+
 # --------------------------------------------------------------------------- #
 # validate_mission_against_laanc
 # --------------------------------------------------------------------------- #

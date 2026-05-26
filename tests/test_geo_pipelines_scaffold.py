@@ -290,6 +290,22 @@ def test_solar_stitcher_stitch_raises_at_scaffold() -> None:
                  output_dir=Path("/tmp"))
 
 
+def test_solar_stitcher_empty_tenant_pre_validation_before_notimplemented() -> None:
+    """Per 2026-06-30 reviewer-agent M1: scaffold pre-validation fires BEFORE NotImplementedError."""
+    p = SolarOrthomosaicStitchingPipeline(vendor_tool="NodeODM v3.5")
+    with pytest.raises(ValueError, match="tenant_id"):
+        p.stitch([], tenant_id="", mission_id="m1", site_id="s1",
+                 output_dir=Path("/tmp"))
+
+
+def test_solar_stitcher_non_path_output_dir_rejected() -> None:
+    """Per 2026-06-30 reviewer-agent M1: output_dir type check fires BEFORE NotImplementedError."""
+    p = SolarOrthomosaicStitchingPipeline(vendor_tool="NodeODM v3.5")
+    with pytest.raises(TypeError, match="output_dir"):
+        p.stitch([], tenant_id="t1", mission_id="m1", site_id="s1",
+                 output_dir="/tmp")  # str instead of Path
+
+
 # ---------------------------------------------------------------------------
 # Substation orthomosaic stitcher scaffold gates
 # ---------------------------------------------------------------------------
@@ -310,6 +326,22 @@ def test_substation_stitcher_stitch_raises_at_scaffold() -> None:
     with pytest.raises(NotImplementedError, match="ADR-0030"):
         p.stitch([], tenant_id="t1", mission_id="m1", site_id="s1",
                  output_dir=Path("/tmp"))
+
+
+def test_substation_stitcher_empty_mission_pre_validation_before_notimplemented() -> None:
+    """Per 2026-06-30 reviewer-agent M1: scaffold pre-validation fires BEFORE NotImplementedError."""
+    p = SubstationOrthomosaicStitchingPipeline(vendor_tool="NodeODM v3.5")
+    with pytest.raises(ValueError, match="mission_id"):
+        p.stitch([], tenant_id="t1", mission_id="", site_id="s1",
+                 output_dir=Path("/tmp"))
+
+
+def test_substation_stitcher_non_path_output_dir_rejected() -> None:
+    """Per 2026-06-30 reviewer-agent M1: output_dir type check fires BEFORE NotImplementedError."""
+    p = SubstationOrthomosaicStitchingPipeline(vendor_tool="NodeODM v3.5")
+    with pytest.raises(TypeError, match="output_dir"):
+        p.stitch([], tenant_id="t1", mission_id="m1", site_id="s1",
+                 output_dir="/tmp")  # str instead of Path
 
 
 def test_substation_stitcher_error_mentions_nerc_cip_concern() -> None:

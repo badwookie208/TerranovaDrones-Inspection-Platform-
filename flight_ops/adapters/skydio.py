@@ -90,10 +90,19 @@ class SkydioExporter:
 
         Raises
         ------
+        TypeError
+            If mission is not a Mission instance.
         NotImplementedError
-            Always. Operator-readable message points at ADR-0026 +
-            candidate-stage advancement requirements.
+            After input validation. Operator-readable message points at
+            ADR-0026 + candidate-stage advancement requirements.
         """
+        # Pre-validation per the scaffold-pre-validation discipline
+        # (candidate-promotion-checklist §Code; reviewer-agent 2026-06-30 M3).
+        if not isinstance(mission, Mission):
+            raise TypeError(
+                f"SkydioExporter.serialize.mission must be a Mission instance; "
+                f"got {type(mission).__name__}"
+            )
         raise NotImplementedError(
             "SkydioExporter.serialize() is not implemented at the scaffold "
             "stage. Per ADR-0026, candidate-stage advancement requires an "
@@ -113,9 +122,18 @@ class SkydioExporter:
 
         Raises
         ------
+        TypeError
+            If blob is not a dict.
         NotImplementedError
-            Always. Operator-readable message points at ADR-0026.
+            After input validation. Operator-readable message points at
+            ADR-0026.
         """
+        # Pre-validation per the scaffold-pre-validation discipline.
+        if not isinstance(blob, dict):
+            raise TypeError(
+                f"SkydioExporter.parse_telemetry.blob must be a dict; "
+                f"got {type(blob).__name__}"
+            )
         raise NotImplementedError(
             "SkydioExporter.parse_telemetry() is not implemented at the "
             "scaffold stage. Per ADR-0026, real Skydio Cloud API telemetry "

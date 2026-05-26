@@ -328,6 +328,13 @@ class FaaUasFacilityMapLookup(LaancAirspaceLookup):
     """
 
     def max_altitude_ft_agl(self, lat: float, lon: float) -> float:
+        # Pre-validation per the scaffold-pre-validation discipline
+        # (candidate-promotion-checklist §Code; reviewer-agent 2026-06-30 M2).
+        # Mirrors StubLaancLookup validation.
+        if not (-90.0 <= lat <= 90.0):
+            raise ValueError(f"lat={lat} outside [-90, 90]")
+        if not (-180.0 <= lon <= 180.0):
+            raise ValueError(f"lon={lon} outside [-180, 180]")
         raise NotImplementedError(
             "FaaUasFacilityMapLookup is a SCAFFOLD per ADR-0026 §'Forward work'. "
             "Use StubLaancLookup for tests + non-US deployments. Real FAA LAANC "

@@ -95,11 +95,32 @@ class SubstationOrthomosaicStitchingPipeline:
 
         Raises
         ------
+        ValueError
+            If tenant_id / mission_id / site_id are empty or whitespace.
+        TypeError
+            If output_dir is not a ``pathlib.Path``.
         NotImplementedError
-            Always. Operator-readable message points at ADR-0030 +
-            candidate-stage advancement requirements + the NERC CIP
-            classification-flow concern.
+            After input validation. Operator-readable message points at
+            ADR-0030 + candidate-stage advancement requirements + the
+            NERC CIP classification-flow concern.
         """
+        # Pre-validation per the scaffold-pre-validation discipline
+        # (candidate-promotion-checklist §Code; reviewer-agent 2026-06-30 M1).
+        for attr_name, attr_value in (
+            ("tenant_id", tenant_id),
+            ("mission_id", mission_id),
+            ("site_id", site_id),
+        ):
+            if not attr_value or not str(attr_value).strip():
+                raise ValueError(
+                    f"SubstationOrthomosaicStitchingPipeline.stitch.{attr_name} "
+                    f"must be a non-empty string; got {attr_value!r}"
+                )
+        if not isinstance(output_dir, Path):
+            raise TypeError(
+                f"SubstationOrthomosaicStitchingPipeline.stitch.output_dir must "
+                f"be a pathlib.Path; got {type(output_dir).__name__}"
+            )
         raise NotImplementedError(
             "SubstationOrthomosaicStitchingPipeline.stitch() is not "
             "implemented at the scaffold stage. Per ADR-0030, candidate-"
