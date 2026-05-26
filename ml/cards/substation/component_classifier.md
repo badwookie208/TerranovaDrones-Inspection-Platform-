@@ -50,12 +50,17 @@ Model version (current stage): **`component_classifier-0.2.0-candidate`** (promo
 >   substation site, different sensor).
 > - Cross-distribution geographic generalization.
 >
-> **A stronger substation held-out** would require the Roboflow
-> `university-bswxt/substation-eobt2` corpus enumerated as ADR-0007
-> §Alternative A (Public Domain, 4 RGB classes, 2,000 images). That's
-> a separate operator-IT-lead procedural step (Roboflow Universe
-> account onboarding + API key) — out of scope for this 60th
-> audit-doc follow-up.
+> **A stronger substation held-out** was attempted 2026-05-26 via
+> Roboflow `university-bswxt/substation-eobt2` (per ADR-0007
+> §Alternative A) but **REJECTED** because the host page has no
+> license field visible — fails ADR-0008 §Criterion 3 (license
+> explicit on publication-host page). The ADR-0007 §Alternative A
+> "Public Domain" claim was an unverified ADR-drafting-time
+> assertion; verification on 2026-05-26 corrected the record. See
+> the 61st audit-doc follow-up. **No remaining public-corpus
+> stronger-held-out option for substation is currently identified.**
+> `-shadow` advancement now gated EXCLUSIVELY on per-tenant
+> Candidate 6 utility O&M imagery per ADR-0004 §155.
 >
 > **Same-strength** as solar's cross-sample IRSAD held-out (59th
 > follow-up); **WEAKER** than agriculture's cross-team GWHD held-out

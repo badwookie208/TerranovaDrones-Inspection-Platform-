@@ -5466,3 +5466,81 @@ The platform now has held-out validation for ALL four domains' first real-data h
 **Pytest**: 197/197 passing.
 
 **No new event types.**
+
+## Roboflow university-bswxt/substation-eobt2 REJECTED — no license on host page (2026-05-26 sixty-first follow-up)
+
+**Trigger**: 60th follow-up flagged the Roboflow `university-bswxt/substation-eobt2` corpus (per ADR-0007 §Alternative A) as the next-actionable stronger-held-out path for substation. User authorised attempting the workstream on 2026-05-26 ("fast forward 24 hours, start a new workstream" per the session interaction). This 61st follow-up records the workstream's REJECTION at the compliance-verification gate.
+
+### Methodology
+
+1. Dispatched `compliance` agent on 2026-05-26 for verbatim license verification of `https://universe.roboflow.com/university-bswxt/substation-eobt2` — same three-source pattern as 53rd follow-up's NASA Earthdata verification.
+2. Compliance agent's WebFetch returned **HTTP 403 from Roboflow Universe** — the project page is a dynamically-rendered React SPA that serves no useful content to non-JS fetchers. Same failure pattern previously hit on Stanford SDR (52nd follow-up) and AVIRIS-NG JPL (53rd follow-up).
+3. WebSearch confirmed the project exists (2,000 images / published November 2023 / "open source" page-template marketing language) but did NOT surface a verbatim license tag.
+4. **Operator-side browser verification** on 2026-05-26: user opened the page in their browser, looked for the License field; **reported "no license field visible on the page"**.
+
+### Verdict
+
+**REJECT per ADR-0008 §Criterion 3** ("license explicit on publication-host landing page"). The Roboflow Universe page has no license tag. Per the same discipline that rejected Stanford SciDB / T-IR11 / arXiv 2311.11214 / GasVid / MethaneMapper UCSB / EPRI public throughout the platform's history, **unspecified license = not adoptable**.
+
+### Discipline-pattern finding
+
+ADR-0007 §Alternative A originally claimed "Public Domain" verbatim on 2026-05-25 — but THAT CLAIM WAS UNVERIFIED at ADR-drafting time. The 2026-05-26 re-verification reveals the claim was wrong. This is the **same pattern as ADR-0009 Stanford (52nd follow-up) — an ADR-drafting-time claim caught and corrected by adoption-time verification discipline**. The cost of catching this 1 day later was 1 compliance agent dispatch + 1 operator browser check (~10 minutes) vs the alternative cost of attempting the download / adapter / eval pipeline before discovering the license problem.
+
+### Third distinct adoption-time finding type in the audit trail
+
+The platform's three failure modes from adoption-time verification are now all documented:
+
+| # | Failure mode | Example | Outcome |
+|---|---|---|---|
+| 52 | License explicit ✅ but DATA STRUCTURALLY UNFIT | Stanford 2024-2025 (ground-truth only; no satellite scenes) | ADR-0009 WITHDRAWN |
+| 60 | License explicit ✅ but held-out TYPE WEAK | HF AndrzejDD test.zip (same random split as train) | DOCUMENTED, kept (60th follow-up records the weakness) |
+| **61** | **License UNSPECIFIED ❌** | **Roboflow university-bswxt** | **REJECTED 2026-05-26** |
+
+All three were caught BEFORE substantial code was written. The discipline pays off in each case.
+
+### Implications for substation `-shadow` advancement
+
+The substation domain currently has:
+- In-distribution metrics (val.zip; 48th follow-up): val_top1 = 0.9768
+- Cross-split held-out (test.zip; 60th follow-up): val_top1 = 0.9796 (essentially identical; WEAKEST held-out across the four domains)
+
+**No remaining public-corpus stronger-held-out option for substation is currently identified.** ADR-0007 §Alternative A is REJECTED 2026-05-26. ADR-0004's six original candidates were all license-incomplete per their own framework. The substation domain's `-shadow` advancement is now gated EXCLUSIVELY on per-tenant Candidate 6 utility O&M imagery per ADR-0004 §155 — the platform has no public-corpus path to close the substation held-out strength gap today.
+
+### Files modified (61st follow-up)
+
+| Path | Change |
+|---|---|
+| `docs/adr/ADR-0007-substation-component-classifier-first-real-data-adoption.md` §Verification | "Public Domain" claim CORRECTED to "rejected 2026-05-26 — no license on host page" |
+| `ml/cards/substation/component_classifier.md` | Cross-split held-out section updated with the 2026-05-26 Roboflow rejection |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 61st follow-up appended |
+
+### Files NOT modified (deliberately)
+
+- **No new scripts authored** — workstream stopped at the license-verification gate before any code was written. The cost-of-defer is minimal precisely because Phase A was implemented as the first gate.
+- **No download attempted** — Roboflow API key was not requested from the user once the license question surfaced.
+- **No registry bump** — substation `component_classifier-0.2.0-candidate` stays unchanged.
+- **No IP framework §4.2 row added** — no adoption to document.
+
+### Cross-references
+
+- 52nd follow-up (ADR-0009 Stanford withdrawal — same failure-mode pattern of ADR-drafting-time-unverified claim caught at adoption).
+- 53rd follow-up (the three-source license verification pattern this 61st follow-up's compliance pass mirrors).
+- 60th follow-up (the substation cross-split held-out + the original Roboflow tag-as-future-stronger-held-out reference).
+- ADR-0007 §Alternative A (now annotated REJECTED).
+- ADR-0008 §Criterion 3 (the license-explicit-on-host-page rule that fires the rejection).
+
+### Forward path (deferred to a future session OR external coordination)
+
+Three options for the substation domain's `-shadow` advancement:
+
+1. **Per-tenant Candidate 6** (ADR-0004 §155 most-realistic path): utility / midstream operator onboards with O&M imagery + per-tenant DPA training-data authorization. External coordination; not single-session.
+2. **Alternative public substation corpus** — would require a fresh framework-style research pass. The 60th follow-up's compliance agent already cast a wide net (HuggingFace + Roboflow + Kaggle + Zenodo + Mendeley + academic supplementary) and found ZERO substation-equipment-classification corpora with explicit licenses other than HF AndrzejDD. The combinatorial space is exhausted as of 2026-05-25.
+3. **Wait for Roboflow `university-bswxt` to publish a license** — passive monitoring; revisit at next supplier-relationships annual review.
+
+The platform's discipline is to surface findings honestly + amend the plan + NOT pursue blocked paths in service of "completing the milestone". **The substation held-out gap is documented + the strongest available public-corpus held-out is cross-split (60th follow-up).** That's the operational floor pending external coordination.
+
+**Pytest**: 197/197 passing (no code path affected — workstream stopped before any code change).
+
+**No new event types**: no new audit-log event types introduced.
+
+**Honest scope reminder**: this 61st follow-up records a workstream STOP, not a deliverable. The Roboflow REJECTION is itself the platform-discipline-working-as-designed audit-evidence. Zero claims of "substation domain advanced" or "stronger held-out adopted" today. The substation domain is in the same posture at session-close as it was at session-start.
