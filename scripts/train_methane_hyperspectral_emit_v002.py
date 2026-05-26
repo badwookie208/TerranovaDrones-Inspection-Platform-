@@ -338,8 +338,14 @@ def _train_cnn(
     Gate-aware best-epoch tracking per 75th-follow-up refinement:
       - ``best_gate_state``: best F1 among epochs satisfying BOTH the
         candidate-tier F1 floor (≥0.80) AND reachable buckets ≥ 3.
-      - ``best_diagnostic_state``: best F1 among epochs satisfying the
-        diagnostic-tier F1 floor (≥0.65) AND reachable buckets ≥ 3.
+        BOTH gates required per ADR-0016 §"Promotion criteria" #1+#2.
+      - ``best_diagnostic_state``: best F1 among epochs satisfying ONLY
+        the diagnostic-tier F1 floor (F1 in [0.65, 0.80)). Buckets is
+        NOT required for diagnostic per ADR-0016 — buckets is the
+        candidate-tier-only gate. (Smoke-run finding 2026-06-12: the
+        previous code required buckets ≥ 3 here, which incorrectly
+        sent F1≥0.65/buckets<3 cases to withdrawal instead of
+        diagnostic.)
       - ``best_overall_state``: linear best F1 across all epochs
         (withdrawal-tier fallback for forensic inspection).
 
@@ -402,10 +408,11 @@ def _train_cnn(
             f1 >= PROMOTION_F1_CANDIDATE_FLOOR
             and buckets >= PROMOTION_MIN_REACHABLE_BUCKETS
         )
-        passes_diagnostic = (
-            f1 >= PROMOTION_F1_DIAGNOSTIC_FLOOR
-            and buckets >= PROMOTION_MIN_REACHABLE_BUCKETS
-        )
+        # Diagnostic tier per ADR-0016 §"Promotion criteria" requires
+        # F1 only (≥0.65); buckets is the candidate-tier-only gate. The
+        # 79th-follow-up smoke-run-bug-fix corrected this from the prior
+        # over-strict reading that required buckets ≥ 3 here too.
+        passes_diagnostic = f1 >= PROMOTION_F1_DIAGNOSTIC_FLOOR
 
         if passes_candidate and f1 > best_gate_f1:
             best_gate_f1 = f1
@@ -556,25 +563,64 @@ def main() -> int:
     elif selected_tier == "diagnostic_a":
         promoted_path = CHECKPOINT_DIR / DIAGNOSTIC_A_NAME
         promotion_outcome = "diagnostic_a_below_candidate_floor"
+        # Determine which candidate-tier gate(s) failed at the
+        # diagnostic-best epoch — F1 < 0.80, buckets < 3, or both.
+        diag_buckets = int(
+            cnn_history[best_metrics["best_diagnostic_epoch"]]["n_reachable_buckets"]
+        )
+        diag_f1 = best_metrics["best_diagnostic_f1"]
+        candidate_gate_misses = []
+        if diag_f1 < PROMOTION_F1_CANDIDATE_FLOOR:
+            candidate_gate_misses.append(
+                f"F1={diag_f1:.4f} < {PROMOTION_F1_CANDIDATE_FLOOR} candidate floor"
+            )
+        if diag_buckets < PROMOTION_MIN_REACHABLE_BUCKETS:
+            candidate_gate_misses.append(
+                f"reachable_buckets={diag_buckets} < {PROMOTION_MIN_REACHABLE_BUCKETS}"
+            )
         logger.warning(
             "NOT PROMOTED — diagnostic ONLY at %s "
-            "(best-diagnostic F1=%.4f in [%.2f, %.2f); honest-negative + "
-            "diagnostic-retention pattern per 64th-follow-up). "
-            "Registry stays at 0.2.0-candidate (AVIRIS-NG Stage 1).",
-            promoted_path, best_metrics["best_diagnostic_f1"],
+            "(best-diagnostic F1=%.4f in [%.2f, %.2f); candidate-gate "
+            "miss: %s; honest-negative + diagnostic-retention pattern "
+            "per 64th-follow-up). Registry stays at 0.2.0-candidate "
+            "(AVIRIS-NG Stage 1).",
+            promoted_path, diag_f1,
             PROMOTION_F1_DIAGNOSTIC_FLOOR, PROMOTION_F1_CANDIDATE_FLOOR,
+            "; ".join(candidate_gate_misses) or "unknown",
         )
     else:
         promoted_path = CHECKPOINT_DIR / DIAGNOSTIC_B_NAME
         promotion_outcome = "diagnostic_b_withdrawal_trigger"
+        # Determine which gate(s) failed at the overall-best epoch.
+        # Withdrawal here means BOTH candidate AND diagnostic gates
+        # failed; surface the actual reason rather than hardcoding
+        # "F1 < 0.65" (79th-follow-up smoke-run bug fix).
+        overall_buckets = int(
+            cnn_history[best_metrics["best_overall_epoch"]]["n_reachable_buckets"]
+        )
+        overall_f1 = best_metrics["best_overall_f1"]
+        gate_misses = []
+        if overall_f1 < PROMOTION_F1_DIAGNOSTIC_FLOOR:
+            gate_misses.append(
+                f"F1={overall_f1:.4f} < {PROMOTION_F1_DIAGNOSTIC_FLOOR} "
+                "diagnostic floor"
+            )
+        else:
+            # F1 ≥ 0.65 but diagnostic state was never set — this
+            # path shouldn't trigger after the buckets-gate fix, but
+            # kept defensively in case future gates land.
+            gate_misses.append(
+                f"F1={overall_f1:.4f} ≥ {PROMOTION_F1_DIAGNOSTIC_FLOOR} "
+                "BUT no epoch satisfied the diagnostic tier — see "
+                "tier-gate logic for the additional disqualifying "
+                f"condition (reachable_buckets={overall_buckets})"
+            )
         logger.warning(
-            "WITHDRAWAL TRIGGER — diagnostic ONLY at %s "
-            "(best-overall F1=%.4f < %.2f diagnostic floor). The framework-"
-            "vs-selection discipline requires re-evaluation against "
-            "ADR-0015's other candidates (Candidate 3 AVIRIS-Classic OR "
-            "Candidate 7 Stanford METEC re-evaluation).",
-            promoted_path, best_metrics["best_overall_f1"],
-            PROMOTION_F1_DIAGNOSTIC_FLOOR,
+            "WITHDRAWAL TRIGGER — diagnostic ONLY at %s (%s). The "
+            "framework-vs-selection discipline requires re-evaluation "
+            "against ADR-0015's other candidates (Candidate 3 AVIRIS-"
+            "Classic OR Candidate 7 Stanford METEC re-evaluation).",
+            promoted_path, "; ".join(gate_misses),
         )
 
     torch.save({"model_state_dict": cnn_model.state_dict()}, promoted_path)
