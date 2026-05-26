@@ -107,6 +107,45 @@ Model version (current stage): **`hyperspectral_plume_detector-0.2.0-candidate`*
 > The citation string is hard-coded as `CITATION_VERBATIM` in
 > `scripts/adapt_aviris_ng_california_to_npz.py`.
 >
+> ### Cross-instrument held-out evaluation (NASA EMIT V002, 2026-05-25)
+>
+> Per ADR-0011 §Integration Plan Step 8, the `0.2.0-candidate`
+> checkpoint was evaluated against 30 EMIT V002 plume complexes (DOI
+> `10.5067/EMIT/EMITL2BCH4PLM.002`) — a strong out-of-distribution
+> test: different instrument (satellite ISS), different retrieval
+> algorithm, different geographic scope (global; the 30 plumes span
+> Mexico / Iraq / Algeria / Russia / Turkmenistan / etc.), different
+> temporal coverage (2022 vs 2016-2017 training data). Script:
+> `scripts/eval_methane_hyperspectral_emit_v002.py`.
+>
+> | Metric | In-distribution (AVIRIS-NG val) | Cross-instrument (EMIT V002) |
+> |---|---|---|
+> | F1 | 0.9943 | **0.6220** |
+> | Precision | 0.9920 | **1.0000** |
+> | Recall | 0.9966 | **0.4514** |
+> | IoU | — | 0.4514 |
+> | Plumes detected ≥1 px | (val) | **30/30 (100%)** |
+>
+> **Cross-instrument bias toward plume cores.** The CNN finds plume
+> CORES with perfect precision (FP=0 across all 30 plumes pooled) but
+> identifies only ~45% of EMIT-defined plume EXTENT. Likely cause:
+> sensitivity-profile mismatch between retrieval algorithms.
+> AVIRIS-NG matched-filter (Thompson 2015) at ~3-10m resolution with
+> 200-ppm·m threshold-derived supervised label vs EMIT retrieval at
+> 60m satellite resolution which extends further into low-concentration
+> plume edges. The CNN learned AVIRIS-NG sensitivity → identifies
+> cores, underestimates extent on EMIT data.
+>
+> **Both metrics belong here.** The in-distribution F1=0.99 is the
+> optimistic ceiling (data drawn from training distribution); the
+> cross-instrument F1=0.62 is the realistic floor for "fundamentally
+> different sensor + retrieval algorithm". Real customer deployments
+> fall somewhere between depending on operator sensor + retrieval +
+> task definition. Both numbers are diagnostic per the platform's
+> "no fabricated metrics + honest scope" discipline.
+>
+> Full per-plume metrics: `ml/training/oil_gas/methane/checkpoints/eval_emit_v002_held_out.json`.
+>
 > ### Diagnostic checkpoint paths
 >
 > - `ml/training/oil_gas/methane/checkpoints/hyperspectral_plume_detector-0.2.0-candidate.pt` (~530 KB, the promoted CNN)

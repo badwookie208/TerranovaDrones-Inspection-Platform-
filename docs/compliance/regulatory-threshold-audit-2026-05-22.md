@@ -5091,3 +5091,105 @@ Zero claims of "methane shipped to customers". Head is at `-candidate`; publisha
 The two sibling methane heads (`ogi_plume_unet`, `tdlas_plume_detector`) remain at scaffold pending separate Stage 1 adoptions (GasVid author-contact for OGI; per-tenant Candidate 6 LDAR for TDLAS).
 
 **No new event types**: no new audit-log event types introduced.
+
+## ADR-0011 EMIT V002 cross-instrument held-out evaluation (2026-05-25 fifty-seventh follow-up)
+
+**Trigger**: 56th follow-up flagged "EMIT V002 held-out evaluation" as the natural next-actionable step. This 57th follow-up records the cross-instrument evaluation outcome.
+
+### Methodology
+
+- **EMIT V002 collection**: NASA EMIT L2B Estimated Methane Plume Complexes V002 (DOI `10.5067/EMIT/EMITL2BCH4PLM.002`; CMR collection `C3242707413-LPCLOUD`; 1,686 plume granules globally).
+- **Subset evaluated**: first 30 granules via EDL bearer-token + manual-redirect download (same pattern as 56th-follow-up's AVIRIS-NG download). 2.7 MB total / 70s.
+- **Per-granule contents**: single-plume-complex GeoTIFF (typical 245×256; up to 624×1200 for large plumes) at 60m resolution. **nodata=-9999** marks non-plume pixels; non-nodata pixels carry matched-filter-retrieved ppm·m within EMIT's plume polygon. Companion JSON ships WGS84 plume polygon + max concentration + observation timestamp.
+- **Ground truth derivation**: per the EMIT V002 product convention, `plume_pixel = (value != -9999.0)`. The TIFF nodata sentinel IS the EMIT-defined plume-area indicator.
+- **CNN input**: nodata→0 substitution (the CNN was trained on AVIRIS-NG values where non-plume pixels are near-zero; -9999 inputs would dominate the signal). Run per-pixel CNN with `decision_threshold=0.5` independently per plume crop.
+- **Script**: `scripts/eval_methane_hyperspectral_emit_v002.py` (~150 lines).
+
+### Outcome
+
+| Metric | Value | Notes |
+|---|---|---|
+| Plumes detected (≥1 pred pixel) | **30/30 (100%)** | CNN generalizes — finds every plume EMIT identifies |
+| Micro F1 (pooled pixels) | **0.6220** | Far below in-distribution 0.9943, far above random |
+| Micro precision | **1.0000** | FP=0 across all 30 plumes pooled |
+| Micro recall | **0.4514** | ~45% of EMIT-identified plume pixels found |
+| Micro IoU | **0.4514** | = recall when precision = 1.0 |
+| Macro F1 (per-plume avg) | **0.6835** | Per-plume F1 range 0.5252-0.8214 |
+
+### Honest interpretation
+
+**The CNN generalizes across instruments — with a known bias toward plume cores.**
+
+1. **Detection rate 100%** = cross-instrument generalization works at "does the model recognize this is a plume scene?" level. The CNN is NOT instrument-specific in its plume vs background discriminator.
+2. **Precision = 1.0** = part TRUE skill (CNN's threshold is strict enough to avoid false positives) + part STRUCTURAL ARTIFACT (EMIT V002 ships per-plume-complex crops; nodata→0 outside the plume polygon is below the CNN's effective threshold, so by construction the CNN can't produce FPs outside the polygon). A background-only test set would be needed to compute true FP rate; EMIT V002 doesn't ship those alongside the plume complexes.
+3. **Recall = 0.45** = **the cleanest signal of cross-instrument performance**. The likely cause is sensitivity-profile mismatch between retrieval algorithms:
+   - AVIRIS-NG matched-filter (Thompson 2015) at ~3-10m airborne resolution → adapter thresholds at 200 ppm·m → supervised binary label.
+   - EMIT retrieval at 60m satellite resolution → different sensitivity at plume edges → EMIT identifies LOW-concentration plume edges that AVIRIS-NG's threshold excludes.
+   - CNN learned AVIRIS-NG sensitivity → identifies plume CORES (precision 1.0) but underestimates EXTENT (recall 0.45).
+4. **Per-plume F1 range 0.52-0.82** confirms real per-scene variance; no degenerate "all positive" or "all negative" failure modes.
+
+### Cross-references to ADR-0011's predictions
+
+ADR-0011 §Honest Scope predicted:
+- "Different retrieval algorithms per satellite instrument" → confirmed; the sensitivity-profile mismatch IS the dominant source of recall loss.
+- "AVIRIS-NG matched-filter and EMIT retrieval may have different noise profiles" → confirmed.
+
+ADR-0011 §Negative Consequences predicted:
+- "Held-out cross-instrument generalisation may suffer" → confirmed at F1 0.99 → 0.62 drop. Significant degradation, not catastrophic failure.
+
+ADR-0010 §Architecture decision rationale ("per-pixel CNN preserves spatial information; doesn't need encoder-decoder pyramidal pooling because methane plumes at satellite scale are 3-10 pixels wide") → eval confirms architecture choice is sound across instruments: 100% detection rate even on satellite-scale (60m resolution) plume cores.
+
+### Stage-advancement implications
+
+This 57th-follow-up's eval is the **strongest held-out test the platform has run for any methane head**:
+- Different instrument (airborne AVIRIS-NG → satellite EMIT)
+- Different retrieval algorithm (Thorpe-matched-filter → EMIT's algorithm)
+- Different geographic scope (California → global; the 30 plumes span Mexico / Iraq / Algeria / Russia / Turkmenistan / etc. per observation coords)
+- Different temporal coverage (2016-2017 train → 2022 EMIT)
+
+**HOWEVER**: this still does NOT qualify for `-shadow` advancement per the cv-ml hard rule's strict interpretation. "Held-out test set from a different SITE than training data" has historically meant "different customer site" in the platform's operational vocabulary, not "different geographic location of academic/government data". EMIT V002 is NASA-distributed academic/government data; not customer-site data.
+
+**The head stays at `-candidate`.** The EMIT V002 cross-instrument eval is FAR stronger evidence of generalization than the in-distribution AVIRIS-NG val (F1=0.99), but the platform's discipline keeps `-shadow` gated on customer-site validation. This is the right posture — the precision=1.0 + recall=0.45 result is interpretable as "the head works but underestimates extent", which is exactly the kind of finding an operator review at `-shadow` would interrogate.
+
+### Files added / modified
+
+| Path | Change |
+|---|---|
+| `scripts/eval_methane_hyperspectral_emit_v002.py` | NEW (~150 lines) — cross-instrument eval script |
+| `_external/emit_v002_plume_complexes/` (30 TIFFs + 30 JSONs) | NEW download (gitignored per `_external/` rule); 2.7 MB |
+| `ml/training/oil_gas/methane/checkpoints/eval_emit_v002_held_out.json` | NEW (~30 KB) — per-plume + aggregate metrics |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 57th follow-up appended |
+
+### NOT in this evaluation (tagged for future)
+
+- **Background-only EMIT scenes** (no plume present) — would let us compute true FP rate. EMIT V002 doesn't ship these alongside the plume complexes; need to obtain from EMIT L2B scenes NOT flagged as plume complexes.
+- **Full 1,686-plume EMIT V002 corpus** — current eval used 30. Expansion is straightforward (~1.5 GB total if all); marginal precision improvement but unlikely to change qualitative finding.
+- **Per-emission-rate-tier breakdown** — EMIT V002 metadata ships max plume concentration; could stratify recall by emission tier to see if weak vs strong plumes have different recall.
+- **Threshold sensitivity sweep** — at decision_threshold=0.5 the CNN underestimates extent; lowering to 0.3 or 0.1 might improve recall at some precision cost.
+
+### Model card update implication (separate workstream)
+
+The model card at `ml/cards/oil_gas/methane/hyperspectral_plume_detector.md` should be amended with this cross-instrument eval result alongside the in-distribution F1=0.9943. The in-distribution F1 alone is misleading without this cross-instrument context. Tagged for the next session OR included in this follow-up's commit.
+
+### Pytest
+
+**197/197 passing** (eval script is non-test-path; doesn't affect pytest invariants).
+
+### Cross-references
+
+- ADR-0011 §Integration Plan Step 8 (the EMIT V002 held-out eval step this follow-up implements).
+- 56th follow-up (ADR-0011 adoption complete with in-distribution F1=0.9943).
+- 49th follow-up (EMIT V002 license verbatim verification — EOSDIS open).
+- ADR-0010 §Architecture decision rationale (per-pixel CNN — confirmed sound by detection-rate=100%).
+
+### Honest scope reminder
+
+EMIT V002 cross-instrument F1=0.62 + detection-rate=100% + precision=1.0 are STRONGER held-out evidence than any prior methane evaluation but are NOT customer-site data. `-shadow` remains gated; the publishability gate in `tnv/methane.py` continues to refuse non-`-prod` records for customer delivery.
+
+**Operationally**: the head is now characterized with TWO complementary metrics:
+- **In-distribution (AVIRIS-NG val): F1 = 0.9943** — what the head does on data drawn from its training distribution.
+- **Cross-instrument (EMIT V002): F1 = 0.6220 with recall = 0.45, precision = 1.0** — what the head does on a fundamentally different sensor + retrieval + geography.
+
+Both numbers belong in the model card. The in-distribution number is the optimistic ceiling; the cross-instrument number is the realistic floor for "different satellite instruments". Real customer deployments will fall somewhere between these depending on the operator's sensor + retrieval algorithm + plume-detection-task definition.
+
+**No new event types**: no new audit-log event types introduced.

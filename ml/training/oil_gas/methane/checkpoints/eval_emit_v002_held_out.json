@@ -1,0 +1,621 @@
+{
+  "n_emit_plumes_evaluated": 30,
+  "checkpoint": "ml\\training\\oil_gas\\methane\\checkpoints\\hyperspectral_plume_detector-0.2.0-candidate.pt",
+  "training_corpus": "AVIRIS-NG California 2016-2017 (DOI 10.3334/ORNLDAAC/1727)",
+  "held_out_corpus": "NASA EMIT L2B V002 (DOI 10.5067/EMIT/EMITL2BCH4PLM.002)",
+  "cross_instrument_evaluation": "airborne AVIRIS-NG (train) \u2192 satellite EMIT ISS (eval). Different sensor + different retrieval algorithm + different geographic scope (California \u2192 global).",
+  "decision_threshold": 0.5,
+  "micro_f1_pooled_pixels": 0.6220449589986055,
+  "micro_precision_pooled_pixels": 1.0,
+  "micro_recall_pooled_pixels": 0.4514261644897716,
+  "micro_iou_pooled_pixels": 0.4514261644897716,
+  "macro_f1_per_plume_avg": 0.683509809824086,
+  "macro_precision_per_plume_avg": 1.0,
+  "macro_recall_per_plume_avg": 0.5259204170224296,
+  "macro_iou_per_plume_avg": 0.5259204170224296,
+  "plume_detection_rate": 1.0,
+  "n_plumes_detected_at_all": 30,
+  "wall_clock_secs": 1.3701189999701455,
+  "per_plume_results": [
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220810T064957_000485.tif",
+      "shape": [
+        245,
+        256
+      ],
+      "gt_plume_pixels": 1967,
+      "gt_plume_fraction": 0.03136160714285714,
+      "pred_plume_pixels": 1269,
+      "pred_plume_fraction": 0.0202327806122449,
+      "tp": 1269,
+      "fp": 0,
+      "fn": 698,
+      "tn": 60753,
+      "precision": 1.0,
+      "recall": 0.6451448906964922,
+      "f1": 0.784301606922126,
+      "iou": 0.6451448906964922,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220810T065021_000486.tif",
+      "shape": [
+        229,
+        231
+      ],
+      "gt_plume_pixels": 739,
+      "gt_plume_fraction": 0.013970018336830564,
+      "pred_plume_pixels": 488,
+      "pred_plume_fraction": 0.00922512712905726,
+      "tp": 488,
+      "fp": 0,
+      "fn": 251,
+      "tn": 52160,
+      "precision": 1.0,
+      "recall": 0.6603518267929634,
+      "f1": 0.7954360228198859,
+      "iou": 0.6603518267929634,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220810T065132_000487.tif",
+      "shape": [
+        230,
+        278
+      ],
+      "gt_plume_pixels": 1131,
+      "gt_plume_fraction": 0.01768845792930873,
+      "pred_plume_pixels": 677,
+      "pred_plume_fraction": 0.010588051298091962,
+      "tp": 677,
+      "fp": 0,
+      "fn": 454,
+      "tn": 62809,
+      "precision": 1.0,
+      "recall": 0.5985853227232537,
+      "f1": 0.7488938053097344,
+      "iou": 0.5985853227232537,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220810T065132_000496.tif",
+      "shape": [
+        250,
+        282
+      ],
+      "gt_plume_pixels": 2816,
+      "gt_plume_fraction": 0.03994326241134752,
+      "pred_plume_pixels": 1560,
+      "pred_plume_fraction": 0.022127659574468085,
+      "tp": 1560,
+      "fp": 0,
+      "fn": 1256,
+      "tn": 67684,
+      "precision": 1.0,
+      "recall": 0.5539772727272727,
+      "f1": 0.7129798903107861,
+      "iou": 0.5539772727272727,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220811T042630_000490.tif",
+      "shape": [
+        286,
+        245
+      ],
+      "gt_plume_pixels": 2451,
+      "gt_plume_fraction": 0.03497930640787784,
+      "pred_plume_pixels": 1174,
+      "pred_plume_fraction": 0.01675467389753104,
+      "tp": 1174,
+      "fp": 0,
+      "fn": 1277,
+      "tn": 67619,
+      "precision": 1.0,
+      "recall": 0.4789881680946552,
+      "f1": 0.6477241379310344,
+      "iou": 0.4789881680946552,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220814T051412_000491.tif",
+      "shape": [
+        210,
+        242
+      ],
+      "gt_plume_pixels": 290,
+      "gt_plume_fraction": 0.005706414797323888,
+      "pred_plume_pixels": 158,
+      "pred_plume_fraction": 0.003109012199921291,
+      "tp": 158,
+      "fp": 0,
+      "fn": 132,
+      "tn": 50530,
+      "precision": 1.0,
+      "recall": 0.5448275862068965,
+      "f1": 0.7053571428571428,
+      "iou": 0.5448275862068965,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220815T042826_000492.tif",
+      "shape": [
+        422,
+        1200
+      ],
+      "gt_plume_pixels": 90117,
+      "gt_plume_fraction": 0.17795616113744075,
+      "pred_plume_pixels": 44892,
+      "pred_plume_fraction": 0.08864928909952606,
+      "tp": 44892,
+      "fp": 0,
+      "fn": 45225,
+      "tn": 416283,
+      "precision": 1.0,
+      "recall": 0.49815240187755916,
+      "f1": 0.6650223318445437,
+      "iou": 0.49815240187755916,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220815T042826_000493.tif",
+      "shape": [
+        341,
+        991
+      ],
+      "gt_plume_pixels": 60784,
+      "gt_plume_fraction": 0.1798710387623509,
+      "pred_plume_pixels": 28184,
+      "pred_plume_fraction": 0.08340164116343277,
+      "tp": 28184,
+      "fp": 0,
+      "fn": 32600,
+      "tn": 277147,
+      "precision": 1.0,
+      "recall": 0.4636746512240063,
+      "f1": 0.6335761172556424,
+      "iou": 0.4636746512240063,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220815T042838_000494.tif",
+      "shape": [
+        237,
+        289
+      ],
+      "gt_plume_pixels": 1877,
+      "gt_plume_fraction": 0.027404260289372637,
+      "pred_plume_pixels": 790,
+      "pred_plume_fraction": 0.011534025374855825,
+      "tp": 790,
+      "fp": 0,
+      "fn": 1087,
+      "tn": 66616,
+      "precision": 1.0,
+      "recall": 0.42088438998401706,
+      "f1": 0.5924259467566554,
+      "iou": 0.42088438998401706,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220815T074645_000495.tif",
+      "shape": [
+        243,
+        231
+      ],
+      "gt_plume_pixels": 916,
+      "gt_plume_fraction": 0.01631838668875706,
+      "pred_plume_pixels": 555,
+      "pred_plume_fraction": 0.009887232109454332,
+      "tp": 555,
+      "fp": 0,
+      "fn": 361,
+      "tn": 55217,
+      "precision": 1.0,
+      "recall": 0.6058951965065502,
+      "f1": 0.7545887151597552,
+      "iou": 0.6058951965065502,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220815T074645_000742.tif",
+      "shape": [
+        245,
+        243
+      ],
+      "gt_plume_pixels": 1277,
+      "gt_plume_fraction": 0.021449567481313513,
+      "pred_plume_pixels": 725,
+      "pred_plume_fraction": 0.012177710590409003,
+      "tp": 725,
+      "fp": 0,
+      "fn": 552,
+      "tn": 58258,
+      "precision": 1.0,
+      "recall": 0.5677368833202819,
+      "f1": 0.7242757242757244,
+      "iou": 0.5677368833202819,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220815T140823_000497.tif",
+      "shape": [
+        340,
+        292
+      ],
+      "gt_plume_pixels": 5130,
+      "gt_plume_fraction": 0.05167203867848509,
+      "pred_plume_pixels": 1924,
+      "pred_plume_fraction": 0.019379532634971795,
+      "tp": 1924,
+      "fp": 0,
+      "fn": 3206,
+      "tn": 94150,
+      "precision": 1.0,
+      "recall": 0.3750487329434698,
+      "f1": 0.545506095832152,
+      "iou": 0.3750487329434698,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220816T034409_000741.tif",
+      "shape": [
+        225,
+        254
+      ],
+      "gt_plume_pixels": 649,
+      "gt_plume_fraction": 0.011356080489938757,
+      "pred_plume_pixels": 383,
+      "pred_plume_fraction": 0.006701662292213474,
+      "tp": 383,
+      "fp": 0,
+      "fn": 266,
+      "tn": 56501,
+      "precision": 1.0,
+      "recall": 0.5901386748844376,
+      "f1": 0.7422480620155039,
+      "iou": 0.5901386748844376,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220816T101035_000502.tif",
+      "shape": [
+        233,
+        225
+      ],
+      "gt_plume_pixels": 597,
+      "gt_plume_fraction": 0.01138769670958512,
+      "pred_plume_pixels": 238,
+      "pred_plume_fraction": 0.0045398187887458275,
+      "tp": 238,
+      "fp": 0,
+      "fn": 359,
+      "tn": 51828,
+      "precision": 1.0,
+      "recall": 0.39865996649916247,
+      "f1": 0.570059880239521,
+      "iou": 0.39865996649916247,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220816T101058_000500.tif",
+      "shape": [
+        276,
+        260
+      ],
+      "gt_plume_pixels": 1943,
+      "gt_plume_fraction": 0.027076365663322183,
+      "pred_plume_pixels": 692,
+      "pred_plume_fraction": 0.009643255295429209,
+      "tp": 692,
+      "fp": 0,
+      "fn": 1251,
+      "tn": 69817,
+      "precision": 1.0,
+      "recall": 0.3561502830674215,
+      "f1": 0.5252371916508539,
+      "iou": 0.3561502830674215,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220816T114505_000498.tif",
+      "shape": [
+        213,
+        218
+      ],
+      "gt_plume_pixels": 177,
+      "gt_plume_fraction": 0.003811861997674118,
+      "pred_plume_pixels": 100,
+      "pred_plume_fraction": 0.0021535943489684284,
+      "tp": 100,
+      "fp": 0,
+      "fn": 77,
+      "tn": 46257,
+      "precision": 1.0,
+      "recall": 0.5649717514124294,
+      "f1": 0.7220216606498194,
+      "iou": 0.5649717514124294,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220817T043235_000743.tif",
+      "shape": [
+        241,
+        243
+      ],
+      "gt_plume_pixels": 1151,
+      "gt_plume_fraction": 0.01965404777760702,
+      "pred_plume_pixels": 763,
+      "pred_plume_fraction": 0.013028704130594402,
+      "tp": 763,
+      "fp": 0,
+      "fn": 388,
+      "tn": 57412,
+      "precision": 1.0,
+      "recall": 0.6629018245004344,
+      "f1": 0.7972831765935215,
+      "iou": 0.6629018245004344,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220817T043235_000744.tif",
+      "shape": [
+        256,
+        232
+      ],
+      "gt_plume_pixels": 1066,
+      "gt_plume_fraction": 0.01794854525862069,
+      "pred_plume_pixels": 701,
+      "pred_plume_fraction": 0.011802936422413793,
+      "tp": 701,
+      "fp": 0,
+      "fn": 365,
+      "tn": 58326,
+      "precision": 1.0,
+      "recall": 0.6575984990619137,
+      "f1": 0.7934352009054896,
+      "iou": 0.6575984990619137,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220817T092038_000503.tif",
+      "shape": [
+        237,
+        254
+      ],
+      "gt_plume_pixels": 785,
+      "gt_plume_fraction": 0.01304030034220406,
+      "pred_plume_pixels": 293,
+      "pred_plume_fraction": 0.004867271337918203,
+      "tp": 293,
+      "fp": 0,
+      "fn": 492,
+      "tn": 59413,
+      "precision": 1.0,
+      "recall": 0.3732484076433121,
+      "f1": 0.5435992578849722,
+      "iou": 0.3732484076433121,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220818T034231_000507.tif",
+      "shape": [
+        224,
+        294
+      ],
+      "gt_plume_pixels": 1654,
+      "gt_plume_fraction": 0.025115403304178816,
+      "pred_plume_pixels": 971,
+      "pred_plume_fraction": 0.014744290573372206,
+      "tp": 971,
+      "fp": 0,
+      "fn": 683,
+      "tn": 64202,
+      "precision": 1.0,
+      "recall": 0.5870616686819831,
+      "f1": 0.7398095238095238,
+      "iou": 0.5870616686819831,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220818T070105_000508.tif",
+      "shape": [
+        228,
+        242
+      ],
+      "gt_plume_pixels": 792,
+      "gt_plume_fraction": 0.014354066985645933,
+      "pred_plume_pixels": 552,
+      "pred_plume_fraction": 0.010004349717268378,
+      "tp": 552,
+      "fp": 0,
+      "fn": 240,
+      "tn": 54384,
+      "precision": 1.0,
+      "recall": 0.696969696969697,
+      "f1": 0.8214285714285715,
+      "iou": 0.696969696969697,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220818T083506_000506.tif",
+      "shape": [
+        221,
+        248
+      ],
+      "gt_plume_pixels": 727,
+      "gt_plume_fraction": 0.01326448693621369,
+      "pred_plume_pixels": 332,
+      "pred_plume_fraction": 0.0060575098525762665,
+      "tp": 332,
+      "fp": 0,
+      "fn": 395,
+      "tn": 54081,
+      "precision": 1.0,
+      "recall": 0.45667125171939477,
+      "f1": 0.6270066100094429,
+      "iou": 0.45667125171939477,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220818T114440_000505.tif",
+      "shape": [
+        213,
+        237
+      ],
+      "gt_plume_pixels": 337,
+      "gt_plume_fraction": 0.006675779005962639,
+      "pred_plume_pixels": 173,
+      "pred_plume_fraction": 0.0034270319526158357,
+      "tp": 173,
+      "fp": 0,
+      "fn": 164,
+      "tn": 50144,
+      "precision": 1.0,
+      "recall": 0.5133531157270029,
+      "f1": 0.6784313725490195,
+      "iou": 0.5133531157270029,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220819T092231_000510.tif",
+      "shape": [
+        248,
+        270
+      ],
+      "gt_plume_pixels": 1220,
+      "gt_plume_fraction": 0.01821983273596177,
+      "pred_plume_pixels": 519,
+      "pred_plume_fraction": 0.00775089605734767,
+      "tp": 519,
+      "fp": 0,
+      "fn": 701,
+      "tn": 65740,
+      "precision": 1.0,
+      "recall": 0.42540983606557375,
+      "f1": 0.596894767107533,
+      "iou": 0.42540983606557375,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220819T123047_000511.tif",
+      "shape": [
+        217,
+        216
+      ],
+      "gt_plume_pixels": 233,
+      "gt_plume_fraction": 0.004970984809694487,
+      "pred_plume_pixels": 129,
+      "pred_plume_fraction": 0.0027521761392729134,
+      "tp": 129,
+      "fp": 0,
+      "fn": 104,
+      "tn": 46639,
+      "precision": 1.0,
+      "recall": 0.5536480686695279,
+      "f1": 0.7127071823204421,
+      "iou": 0.5536480686695279,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220820T052804_000514.tif",
+      "shape": [
+        233,
+        219
+      ],
+      "gt_plume_pixels": 485,
+      "gt_plume_fraction": 0.009504771983459738,
+      "pred_plume_pixels": 246,
+      "pred_plume_fraction": 0.004820977129754836,
+      "tp": 246,
+      "fp": 0,
+      "fn": 239,
+      "tn": 50542,
+      "precision": 1.0,
+      "recall": 0.5072164948453608,
+      "f1": 0.6730506155950752,
+      "iou": 0.5072164948453608,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220820T083324_000512.tif",
+      "shape": [
+        247,
+        226
+      ],
+      "gt_plume_pixels": 533,
+      "gt_plume_fraction": 0.009548206800186306,
+      "pred_plume_pixels": 292,
+      "pred_plume_fraction": 0.0052309125434416535,
+      "tp": 292,
+      "fp": 0,
+      "fn": 241,
+      "tn": 55289,
+      "precision": 1.0,
+      "recall": 0.5478424015009381,
+      "f1": 0.707878787878788,
+      "iou": 0.5478424015009381,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220820T083324_000513.tif",
+      "shape": [
+        624,
+        609
+      ],
+      "gt_plume_pixels": 84788,
+      "gt_plume_fraction": 0.22311692139278347,
+      "pred_plume_pixels": 31608,
+      "pred_plume_fraction": 0.08317544524441076,
+      "tp": 31608,
+      "fp": 0,
+      "fn": 53180,
+      "tn": 295228,
+      "precision": 1.0,
+      "recall": 0.3727886021606831,
+      "f1": 0.5431114471287674,
+      "iou": 0.3727886021606831,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220820T100727_002712.tif",
+      "shape": [
+        270,
+        242
+      ],
+      "gt_plume_pixels": 1534,
+      "gt_plume_fraction": 0.02347719620446893,
+      "pred_plume_pixels": 645,
+      "pred_plume_fraction": 0.009871441689623508,
+      "tp": 645,
+      "fp": 0,
+      "fn": 889,
+      "tn": 63806,
+      "precision": 1.0,
+      "recall": 0.42046936114732725,
+      "f1": 0.5920146856356127,
+      "iou": 0.42046936114732725,
+      "plume_detected_at_all": 1
+    },
+    {
+      "tif_name": "EMIT_L2B_CH4PLM_002_20220820T100937_002713.tif",
+      "shape": [
+        215,
+        212
+      ],
+      "gt_plume_pixels": 106,
+      "gt_plume_fraction": 0.002325581395348837,
+      "pred_plume_pixels": 72,
+      "pred_plume_fraction": 0.0015796401930671348,
+      "tp": 72,
+      "fp": 0,
+      "fn": 34,
+      "tn": 45474,
+      "precision": 1.0,
+      "recall": 0.6792452830188679,
+      "f1": 0.8089887640449438,
+      "iou": 0.6792452830188679,
+      "plume_detected_at_all": 1
+    }
+  ]
+}
