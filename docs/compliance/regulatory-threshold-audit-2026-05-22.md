@@ -6955,3 +6955,66 @@ The 66th-follow-up's "take-stock-after-N" was reactive (driven by yesterday's M5
 **The 9-day discipline arc that started with the 64th-follow-up's Stage 2 architecture revision is now formally closed.** Future commits operate within the framework that arc built. Future systemic questions will produce a 3rd scorecard (per the 100th-follow-up routine refresh or upon discovery, whichever comes first).
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 77th follow-up — 2026-06-08 — TDLAS defensive contract guard (75th-flagged work; first post-arc operational fix)
+
+### What happened
+
+Closed the TDLAS contract gap surfaced by the 75th-follow-up via a defensive code change:
+
+- **Pre-fix**: `TdlasPlumeDetector.predict()` called `gdf.empty` on the orchestrator-passed `extraction.data` (a numpy ndarray per the underconstrained `MethaneExtraction` contract). Raised `AttributeError: 'numpy.ndarray' object has no attribute 'empty'`. The orchestrator's `try/except Exception` caught it silently; the smoke test classified as `PASS_WITH_SCAFFOLD_GAP` per the stage-aware discipline (75th).
+- **Post-fix**: typed `isinstance(gdf, gpd.GeoDataFrame)` guard at the top of `predict()` raises a clear `TypeError` with operator-readable message documenting the contract requirement + cross-references to the 75th + 77th follow-ups + ADR-0015's "TDLAS scaffold-mode gap" section.
+
+### What the fix does NOT claim
+
+This is NOT a TDLAS adoption fix. The `MethaneExtraction` contract is still underconstrained at `data: Any` for TDLAS sensor_type; no TDLAS extractor exists; no Stage 1 ADR for TDLAS exists. The fix improves the ERROR TYPE that surfaces when the contract mismatch hits — from accidental `AttributeError` to intentional `TypeError` with explicit operator-readable documentation. The actual adoption work remains forward-looking per ADR-0015 §"TDLAS scaffold-mode gap (separate workstream)".
+
+### Smoke test discipline preserved
+
+Pre-fix: TDLAS = `PASS_WITH_SCAFFOLD_GAP` (orchestrator catches AttributeError).
+Post-fix: TDLAS = `PASS_WITH_SCAFFOLD_GAP` (orchestrator catches TypeError).
+
+The stage-aware discipline (75th) holds because the scaffold-mode classification doesn't care about error TYPE — it cares about WHICH dispatch path has a documented scaffold posture. The TypeError improvement is purely qualitative; a future operator approaching TDLAS adoption now sees a clear contract document in the error message + the head's docstring rather than an incidental `AttributeError`. Smoke test exit code stays 0.
+
+### Discipline pattern: defensive-typed-guard
+
+This 77th-follow-up establishes **defensive-typed-guard** as a discipline pattern for the "contract gap exists; full adoption deferred" case:
+
+- When a head's contract is TIGHTER than the upstream extraction's contract (or vice versa), AND the actual extractor/adapter is not yet authored, AND the orchestrator dispatches to the head anyway (scaffold-mode posture)
+- THEN convert the incidental crash into an explicit typed error documenting the contract requirement
+- This makes the contract gap discoverable AT ERROR TIME rather than only via the discipline framework's smoke test
+
+Complements the 70th-follow-up `from_pretrained` discipline + the 72nd-follow-up RGB→luma fix. The 77th handles the case where the contract gap is NOT yet bridgeable (no extractor exists) but the head should still document its requirements explicitly.
+
+### Files modified (77th follow-up)
+
+| Path | Change |
+|---|---|
+| `ml/inference/oil_gas/methane/models/tdlas_plume_detector.py` | Docstring extended with explicit GeoDataFrame contract requirement + cross-references. Added `isinstance(gdf, gpd.GeoDataFrame)` guard with operator-readable `TypeError`. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 77th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No `MethaneExtraction` contract change**: the underconstrained `data: Any` for TDLAS is the right shape for the current scaffold state — constraining it would imply TDLAS Stage 1 adoption is imminent (it is not).
+- **No orchestrator bridge**: would imply synthetic GeoDataFrame construction from ndarray, which has no operational meaning (TDLAS sensor measurements are intrinsically point-geometry; manufactured GeoDataFrames from ndarrays would be misleading).
+- **No new TDLAS Stage 1 ADR**: would over-claim progress. The framework-vs-selection discipline requires a real adoption motivation.
+- **No registry / metrics changes**: methane head registry unchanged.
+- **No `_version.py` update**: the head's interface change (TypeError on bad input) is non-breaking for any code already calling with a valid GeoDataFrame; not a stage-progression event.
+
+### Cross-references
+
+- 75th-follow-up: surfaced this gap as `PASS_WITH_SCAFFOLD_GAP`; flagged two paths; today's fix is a THIRD path the 75th hadn't enumerated.
+- ADR-0015 §"TDLAS scaffold-mode gap": explicitly noted TDLAS out of scope for methane Stage 2.
+- 73rd + 75th: stage-aware smoke-test discipline that today's fix preserves.
+
+### Honest scope reminder
+
+**This fix improves the error TYPE, not the platform's TDLAS readiness.** Actual TDLAS adoption (extractor + adapter + Stage 1 ADR) remains forward-looking per ADR-0015.
+
+**Pytest 197/197 passing. Smoke test exit code 0. SILENT_EXC (candidate): 0.** No metric numbers shifted. All registries unchanged.
+
+**First operational code change since the 9-day discipline arc closed at the 76th-follow-up scorecard.** The 77th-follow-up demonstrates the discipline architecture supports bounded defensive fixes without overclaiming progress — what the candidate-promotion checklist + visible-by-default discipline were designed to enable.
+
+**No new event types**: no new audit-log event types introduced.

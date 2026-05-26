@@ -77,10 +77,44 @@ class TdlasPlumeDetector:
         passes the authoritative values. No ``"PLACEHOLDER"`` fallback exists
         — calling this method without them raises ``TypeError`` at the
         boundary (working agreement #2).
+
+        Contract expectation — ``gdf`` MUST be a ``geopandas.GeoDataFrame``
+        with at least the ``ppm_m`` column + a point-geometry column. The
+        ``MethaneExtraction`` contract (``thermography.extract.methane.contract``)
+        does NOT currently constrain TDLAS data shape — its ``data`` field
+        is typed ``Any`` and the orchestrator forwards it unchanged. This
+        head's contract is therefore TIGHTER than the extraction contract:
+        TDLAS adoption WILL need an extractor that produces a GeoDataFrame
+        (analogous to how the hyperspectral path produces an ndarray of
+        column densities). The 75th-follow-up flagged this as forward-
+        looking work for the future TDLAS Stage 1 adoption ADR; the
+        77th-follow-up landed a typed guard below so the contract mismatch
+        surfaces as a clear ``TypeError`` rather than a downstream
+        ``AttributeError`` on ``gdf.empty``.
         """
         if gpd is None:
             raise RuntimeError(
                 "geopandas is required for TdlasPlumeDetector.predict"
+            )
+
+        # 77th-follow-up typed contract guard. Pre-fix the orchestrator
+        # would catch an AttributeError ('numpy.ndarray' has no 'empty')
+        # silently; the smoke test surfaced this as PASS_WITH_SCAFFOLD_GAP
+        # at the 75th-follow-up. The typed error now makes the contract
+        # requirement explicit: a future TDLAS extractor MUST produce a
+        # GeoDataFrame. Scaffold-mode posture preserved: orchestrator's
+        # try/except still catches; smoke test's stage-aware discipline
+        # still classifies as PASS_WITH_SCAFFOLD_GAP.
+        if not isinstance(gdf, gpd.GeoDataFrame):
+            raise TypeError(
+                f"TdlasPlumeDetector.predict expects a geopandas.GeoDataFrame "
+                f"with 'ppm_m' column + point geometry; got {type(gdf).__name__}. "
+                "The MethaneExtraction contract's TDLAS data shape is "
+                "currently underconstrained ('data: Any'); future TDLAS Stage 1 "
+                "adoption (no ADR exists yet) must define an extractor that "
+                "produces a GeoDataFrame. Forward-looking work — see "
+                "75th-follow-up + 77th-follow-up + ADR-0015 §'TDLAS scaffold-mode "
+                "gap' for the discipline trail."
             )
 
         if gdf.empty:
