@@ -60,6 +60,49 @@
   .priority-P1 { background: #ea580c; }  /* orange — urgent production loss */
   .priority-P2 { background: #ca8a04; }  /* amber — monitor + schedule */
   .priority-P3 { background: #6b7280; }  /* gray — defer to scheduled maintenance */
+
+  /* Per-anomaly detail blocks (thermal + RGB image pair, salvaged from
+     HelioSight 2026-05-26). page-break-inside: avoid keeps a block on
+     one page when possible; Edge's print engine honors this. */
+  .anomaly-detail {
+    page-break-inside: avoid;
+    margin-top: 14pt;
+    border: 0.5pt solid #e5e7eb;
+    border-radius: 4pt;
+    padding: 10pt 12pt;
+  }
+  .anomaly-detail h3 {
+    margin: 0 0 4pt 0;
+    font-size: 11pt;
+    font-weight: 600;
+  }
+  .anomaly-detail .meta {
+    font-size: 8.5pt;
+    color: #6b7280;
+    margin-bottom: 6pt;
+  }
+  .anomaly-detail .images {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8pt;
+    margin: 6pt 0;
+  }
+  .anomaly-detail .images img {
+    width: 100%;
+    border-radius: 2pt;
+    border: 0.25pt solid #d1d5db;
+  }
+  .anomaly-detail .images .caption {
+    font-size: 7.5pt;
+    color: #6b7280;
+    text-align: center;
+    margin-top: 2pt;
+  }
+  .anomaly-detail .action {
+    font-size: 9pt;
+    margin: 4pt 0 0 0;
+    color: #374151;
+  }
 </style>
 </head>
 <body>
@@ -230,6 +273,51 @@
 </tbody>
 </table>
 </section>
+
+<!-- ============ ANOMALY DETAIL ============ -->
+{# Per-anomaly detail block with thermal + RGB image pair. Salvaged from
+   HelioSight 2026-05-26. Field techs use this section to navigate to the
+   anomaly on-site and verify the finding by visual match. Only renders
+   when at least one anomaly has a thumbnail. #}
+{% set anyone_has_thumbs = punchlist | selectattr('thermal_thumbnail') | list or punchlist | selectattr('rgb_thumbnail') | list %}
+{% if anyone_has_thumbs %}
+<section class="page">
+<h1>Anomaly Detail</h1>
+<p>Thermal + RGB image pair for each anomaly. Field techs walk to the GPS coordinate and verify the finding by visual match against these thumbnails.</p>
+
+{% for a in punchlist %}
+  {% if a.thermal_thumbnail or a.rgb_thumbnail %}
+  <div class="anomaly-detail">
+    <h3>
+      {{ a.id }} &mdash; {{ a.class_name }}
+      <span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span>
+    </h3>
+    <div class="meta">
+      {{ a.address }}
+      &middot; &Delta;T {{ "%+.1f"|format(a.delta_t_c) }}&deg;C
+      &middot; ${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr
+      &middot; ({{ "%.6f"|format(a.lat) }}, {{ "%.6f"|format(a.lon) }})
+    </div>
+    <div class="images">
+      {% if a.thermal_thumbnail %}
+      <div>
+        <img src="{{ a.thermal_thumbnail }}" alt="Thermal of {{ a.id }}">
+        <div class="caption">Thermal radiometric &middot; ΔT shown</div>
+      </div>
+      {% endif %}
+      {% if a.rgb_thumbnail %}
+      <div>
+        <img src="{{ a.rgb_thumbnail }}" alt="RGB of {{ a.id }}">
+        <div class="caption">RGB orthomosaic crop</div>
+      </div>
+      {% endif %}
+    </div>
+    <p class="action"><strong>Action:</strong> {{ a.recommended_action }}</p>
+  </div>
+  {% endif %}
+{% endfor %}
+</section>
+{% endif %}
 
 <!-- ============ METHODOLOGY ============ -->
 <section class="page">
