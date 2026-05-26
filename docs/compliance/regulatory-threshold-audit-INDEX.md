@@ -1,8 +1,10 @@
 # Audit-doc follow-up index
 
-Navigation aid for `docs/compliance/regulatory-threshold-audit-2026-05-22.md` (7100+ lines, 78 follow-ups). Established per 79th-follow-up.
+Navigation aid for `docs/compliance/regulatory-threshold-audit-2026-05-22.md` (7100+ lines, 78 follow-ups) **plus** the post-78 standalone artifacts that deliberately did NOT add audit-doc follow-up entries (per the 76th-follow-up scorecard's framing of avoiding the audit-doc-as-work-product anti-pattern).
 
-The follow-ups span 2026-05-22 → 2026-06-09 in roughly seven phases. Each row points to a line in the audit doc for direct navigation.
+The audit-doc follow-ups span 2026-05-22 → 2026-06-09 in eight phases. Subsequent platform-evolution work (2026-06-10 onward) shipped as standalone artifacts in `docs/adr/` + `docs/compliance/` + `docs/templates/` rather than as new follow-ups; those are listed in §"Post-78 standalone artifacts" below.
+
+This index refresh: 2026-06-15.
 
 ## Phase 1 — Initial compliance framework build-out (1st-29th)
 
@@ -138,20 +140,54 @@ The follow-ups span 2026-05-22 → 2026-06-09 in roughly seven phases. Each row 
 | 77 | 2026-06-08 | 6961 | TDLAS defensive contract guard (75th-flagged work; defensive-typed-guard pattern) |
 | 78 | 2026-06-09 | 7024 | Phase A inspection checklist (Layer 3 operational artifact) |
 
+## Phase 9 — Post-78 standalone artifacts (2026-06-10 onward; NOT in audit doc)
+
+After the 78th-follow-up (Phase A inspection checklist), the platform deliberately shifted to standalone-artifact cadence — framework ADRs, selection ADRs, and operational reports landed as their own files in `docs/adr/` + `docs/compliance/` rather than as new audit-doc follow-up entries. Rationale: the 76th-follow-up scorecard had identified "audit-doc-as-work-product" as an anti-pattern. The post-78 deliverables document themselves through their own cross-references.
+
+**This refresh is the navigation bridge** — future operators searching for these by phrase ("Stage 2 selection", "EMIT V002", "ADR-0016") need this section because the audit doc itself contains nothing post-78.
+
+| Date | Artifact path | Commit | Type | Cross-refs into the audit doc |
+|---|---|---|---|---|
+| 2026-06-10 | `docs/compliance/regulatory-threshold-audit-INDEX.md` (this file) | `4a3ffd28` | Operational navigation aid | Indexes the 78 prior follow-ups |
+| 2026-06-10 | `docs/compliance/regulatory-threshold-audit-2026-05-22.md` (header edit) | `3b1aeb04` | Discovery polish (entry-point link to INDEX + scorecard) | — |
+| 2026-06-12 | `docs/compliance/phase-a-emit-v002-2026-06-12.md` | `3fd1aa98` | Phase A inspection — PASS all 4 gates | Cites 53rd · 57th · 78th |
+| 2026-06-13 | `docs/adr/ADR-0016-methane-hyperspectral-emit-v002-stage-2.md` | `301944c9` | Stage 2 SELECTION ADR (Status: Proposed) | Cites 47th · 53rd · 55th · 57th · 65th · 68th · 70th · 73rd · 75th · 78th |
+| 2026-06-13 | `scripts/adapt_emit_l2bch4plm_to_npz.py` | `8883add4` | EMIT V002 adapter (code) | Inherits 46th · 56th · 65th · 67th · 78th discipline lessons |
+| 2026-06-13 | `scripts/train_methane_hyperspectral_emit_v002.py` | `4972cda3` | EMIT V002 trainer (code) | Inherits 65th · 67th · 68th · 70th · 73rd · 75th discipline lessons |
+| 2026-06-13 | (trainer fix in same file) | `d517292e` | Tier-gate + log-message fix; surfaced by synthetic stub run | — (no follow-up entry; the fix is documented inline + in commit message) |
+| 2026-06-14 | `docs/compliance/emit-v002-bulk-download-authorization-request-2026-06-14.md` | `7ae7dd77` → `102fb7c6` (simulation-recorded) | Authorization request to ADR-0016's 4 decision-makers + record of simulated grant | — |
+
+**Critical context the audit doc does NOT capture (read this if you're auditing the Stage 2 workstream)**:
+
+- ADR-0016 status remains **Proposed** — the simulated authorization (`102fb7c6`) was explicitly labeled as simulation; no real bulk download, adapter run, or training run occurred.
+- The smoke runs documented under `d517292e` used synthetic gaussian stubs, NOT real EMIT V002 data.
+- The methane head registry remains `hyperspectral_plume_detector-0.2.0-candidate` (AVIRIS-NG Stage 1) — Stage 2 was framework-then-selection-then-simulated-authorization, never adoption.
+- The discipline-pattern outcome of this workstream IS valuable (full lifecycle exercised on real artifacts); the operational outcome is NOT (zero real-data Stage 2 training).
+
 ## Key cross-reference shortcuts
 
 | What | Where |
 |---|---|
 | **5 honesty patterns** | 52nd (withdrawal) · Stanford precedent (also 52nd) · 61st (Roboflow) · 63rd (qualitative-only) · 64th (honest-negative) |
 | **4 meta-discipline patterns** | 66th (take-stock-after-N) · 70th (cross-domain spot check) · 71st (validate-after-fixing) · 73rd (visible-by-default) |
-| **3 operational artifacts** | candidate-promotion-checklist.md (70th + 73rd + 75th) · phase-a-inspection-checklist.md (78th) · smoke_test_detect_e2e.py (71st-75th) |
+| **3 operational artifacts (templates + tools)** | `candidate-promotion-checklist.md` (70th + 73rd + 75th) · `phase-a-inspection-checklist.md` (78th) · `scripts/smoke_test_detect_e2e.py` (71st-75th) |
 | **2 Critical inference-layer fixes** | 70th (from_pretrained wiring) · 72nd (RGB→luminance) |
-| **2 scorecard snapshots** | 66th (first; 2026-05-28) · 76th (refresh; 2026-06-04) |
-| **3 Stage 2 framework ADRs** | ADR-0013 substation (2026-06-05) · ADR-0014 agriculture (2026-06-06) · ADR-0015 methane hyperspectral (2026-06-07) |
+| **2 scorecard snapshots** | 66th (first; 2026-05-28) · 76th (refresh; 2026-06-04) — **the 76th is now stale**, see §Notes |
+| **4 Stage 2 framework ADRs** (one per domain) | ADR-0012 solar (62nd) · ADR-0013 substation (2026-06-05; no follow-up) · ADR-0014 agriculture (2026-06-06; no follow-up) · ADR-0015 methane hyperspectral (2026-06-07; no follow-up) |
+| **1 Stage 2 SELECTION ADR** | ADR-0016 methane/EMIT V002 (2026-06-13; Status: Proposed) — Phase A pass at `phase-a-emit-v002-2026-06-12.md` |
+| **All four heads at `-candidate`** | unchanged across the entire post-78 work — `_version.py` registry has zero updates since 2026-05-25 |
 
 ## Notes
 
-- This index is a navigation aid, not a substitute for reading the follow-ups. Cross-references in the framework ADRs + the candidate-promotion checklist + smoke test docstring all point at follow-up numbers; this index makes those references navigable.
-- Future follow-ups (79th onward) extend the table; the audit doc is the canonical source.
-- Line numbers reflect the state at 2026-06-10. Subsequent commits may shift line numbers; the heading text remains stable.
-- For a graphical view of the discipline architecture, see `docs/compliance/platform-discipline-scorecard-2026-06-04.md`.
+- This index is a navigation aid, not a substitute for reading the follow-ups. Cross-references in the framework + selection ADRs, the two checklists, the Phase A report, and the smoke test docstring all point at follow-up numbers; this index makes those references navigable.
+- **Post-78 cadence shift**: from 2026-06-10 onward, platform-evolution work landed as standalone artifacts (ADRs, reports, scripts) instead of new audit-doc follow-ups. Future follow-ups (79th onward) MAY extend the table above; until then, §"Phase 9 — Post-78 standalone artifacts" is the bridge.
+- **Line numbers** in Phases 1-8 reflect the audit doc state at 2026-06-10. Subsequent commits may shift line numbers; the heading text remains stable.
+- **The 76th-follow-up scorecard (`platform-discipline-scorecard-2026-06-04.md`) is stale**. Specifically: it claims "only solar has a Stage 2 framework ADR" — that was true on 2026-06-04 but is no longer (ADR-0013/0014/0015 landed 2026-06-05/06/07; ADR-0016 selected EMIT V002 on 2026-06-13). Next scorecard refresh is recommended whenever a future operator does substantive platform-state assessment; the 100th-follow-up routine trigger from the 76th remains the formal default.
+- For a graphical view of the discipline architecture, see `docs/compliance/platform-discipline-scorecard-2026-06-04.md` (stale; read with §"Phase 9" of this INDEX as the delta).
+
+## INDEX refresh history
+
+| Date | Commit | Change |
+|---|---|---|
+| 2026-06-10 | `4a3ffd28` | Initial INDEX covering follow-ups 1-78 across Phases 1-8 |
+| 2026-06-15 | (this commit) | Added §"Phase 9 — Post-78 standalone artifacts" + §"INDEX refresh history" + updated key-cross-reference shortcuts (4 Stage 2 framework ADRs + 1 Stage 2 selection ADR + scorecard-staleness annotation) |
