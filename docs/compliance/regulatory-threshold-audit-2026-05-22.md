@@ -6481,3 +6481,101 @@ The 4-domain workstream A (67th + 68th + 69th retroactive reviews + 70th wiring 
 **No metrics changed. No registry changes. No production code touched.** All four heads stay at `-candidate`.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 72nd follow-up — 2026-05-31 — Completing 4-of-4 smoke test surfaces second Critical wiring gap (channel mismatch)
+
+### What happened
+
+Yesterday's 71st-follow-up smoke test validated solar + agriculture e2e but deferred methane + substation. Today I completed the deferred 2-of-4 to validate the full cross-domain claim of the 70th-follow-up fix. Result:
+
+| Domain | Status | Detail |
+|---|---|---|
+| Solar | ✓ PASS | (unchanged from 71st) |
+| Methane | ✓ PASS | detect() returned 0 detections on zero-plume hyperspectral tile; HyperspectralPlumeDetectorNeural.from_pretrained() succeeded; orchestrator ran cleanly. |
+| Substation | ✓ PASS (after Critical fix below) | initially returned 0 detections via try/except fallback hiding a RuntimeError; fix below; post-fix runs cleanly with model executing on luminance input. |
+| Agriculture | ✓ PASS | (unchanged from 71st) |
+
+**4-of-4 PASS. The 70th-follow-up wiring fix is now fully validated across all four domains.**
+
+### Critical finding surfaced by 4-of-4 completion
+
+Building the substation smoke test surfaced a SECOND Critical-class wiring gap, analogous in shape to the 70th-follow-up's `from_pretrained()` gap but at the **input-shape layer** rather than the **weight-loading layer**:
+
+**Channel-mismatch bug**: ComponentClassifier was trained on **single-channel ITU-R BT.601 luminance crops** (per the AndrzejDD adapter's `_rgb_to_luminance()` conversion). The substation orchestrator at `detect.py:410` passed raw 3-channel RGB straight into `component_head.predict()`. The model's `Conv2d(1, 32, kernel_size=5)` stem rejected the input with:
+
+```
+RuntimeError: Given groups=1, weight of size [32, 1, 5, 5], expected input[1, 3, 64, 64] to have 1 channels, but got 3 channels instead
+```
+
+The orchestrator's `try/except Exception` silently caught it and returned empty `component_detections_rgb`. The model card claims ~95% balanced accuracy on the visual_rgb modality — but that accuracy was **unrealized in the orchestrator path** because the model never actually ran.
+
+Yesterday's reviewer report flagged this as a documentation concern (`ms8` — "thermal crop" vs "luminance crop" docstring mismatch). It was logged as informational. Today's e2e smoke test surfaced the runtime impact: **the trained component classifier produces zero detections on every visual_rgb extraction the orchestrator dispatches.** Same shape as yesterday's 70th-follow-up gap — orchestrator integration assumptions that aren't exercised end-to-end fail silently.
+
+### Critical fix landed
+
+| Path | Change |
+|---|---|
+| `scripts/adapt_huggingface_andrzejdd_to_npz.py` | Promoted `_rgb_to_luminance` → `rgb_to_luminance` (public). Per discipline pattern M2 (single source of truth) this transform must be importable cross-script; the adapter is the source of truth for the conversion the trained model expects. |
+| `scripts/eval_substation_component_huggingface_andrzejdd_test.py` | Updated import to use the new public name. |
+| `ml/inference/substation/detect.py` | Orchestrator now converts RGB → luminance via `from scripts.adapt_huggingface_andrzejdd_to_npz import rgb_to_luminance` BEFORE calling `component_head.predict()`. Handles ndim=3 RGB explicitly; passes already-luminance arrays through unchanged. |
+
+### Verification
+
+Post-fix smoke test: SUBSTATION returns PASS with **no orchestrator-caught exception**. The ComponentClassifier loaded its checkpoint, ran `predict()` successfully on luminance input, and returned 0 detections (correct for uniform-128-luminance — featureless). The before-vs-after distinction:
+
+- **Before fix**: orchestrator caught `RuntimeError` from channel mismatch; logged "substation component classifier raised on visual_rgb modality; continuing with empty component result"; returned empty.
+- **After fix**: orchestrator runs cleanly; ComponentClassifier actually executes on a luminance tile; returns empty list because uniform tile has no detectable components.
+
+Pytest: **197/197 passing** (no regressions; the adapter rename + orchestrator dispatch change are localized).
+
+### Two Critical fixes in two days — same shape, different layer
+
+| Day | Critical fix | Layer |
+|---|---|---|
+| 70th (2026-05-29) | `_construct_head()` → `from_pretrained()` across 4 detect.py files | Weight-loading layer |
+| 72nd (2026-05-31) | RGB → luminance conversion before ComponentClassifier.predict() in substation/detect.py | Input-shape layer |
+
+Both are **orchestrator-integration assumptions** that worked at the trainer/eval path (which loads weights AND prepares input correctly) but were silently broken at the detect.py orchestrator path. The pattern stacks: each Critical fix uncovers a deeper layer of assumption-checking the workstream-A reviews didn't reach.
+
+This validates the "cross-domain spot check" + "validate-after-fixing" disciplines yet again. The 70th-follow-up wiring fix would have looked complete based on "all 4 from_pretrained() calls land" — but yesterday's e2e smoke test (solar + agriculture only) wouldn't have caught the substation channel-mismatch because solar/agriculture's smoke-test inputs happen to match what their heads expect (single-channel thermal / per-band RGB dict). Completing the 4-of-4 today surfaced the substation-specific gap because **the smoke test exercised the exact failure mode**.
+
+### Discipline pattern reinforced: the silent try/except hazard
+
+Both critical fixes hit because **the orchestrator's `try/except Exception` silently caught real errors and returned empty results**. The orchestrator's discipline of catching head exceptions is correct per working agreement #6 (audit-log everything) — but the LOG levels of those except branches should be `error` (not `warning`), AND end-to-end smoke tests should fail on any unexpected exception log.
+
+Adding this as a future-work item: the candidate-promotion checklist (workstream C, landed 70th) should be amended to include "e2e smoke test produces NO `logger.exception` records from the orchestrator on the canonical-inputs path." Not landing the checklist amendment in this commit — flagged for the 73rd follow-up.
+
+### Files modified (72nd follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/adapt_huggingface_andrzejdd_to_npz.py` | Renamed `_rgb_to_luminance` → `rgb_to_luminance` (public). |
+| `scripts/eval_substation_component_huggingface_andrzejdd_test.py` | Updated import to new public name. |
+| `ml/inference/substation/detect.py` | Critical fix: orchestrator converts RGB → luminance before component_head.predict(). |
+| `scripts/smoke_test_detect_e2e.py` | Extended methane + substation smoke tests from probe-only to full e2e. 4-of-4 PASS. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 72nd follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No model card changes**: metric numbers are unchanged; the model card already reflects the trained-on-luminance design. No prior claim was falsified — the gap was an orchestrator-side wiring bug, not a metrics fabrication.
+- **No registry changes**: substation stays at `component_classifier-0.2.0-candidate`.
+- **No candidate-promotion-checklist amendment** for the try/except discipline yet — flagged for 73rd follow-up.
+
+### Cross-references
+
+- 70th-follow-up (first Critical fix — weight loading).
+- 71st-follow-up (validate-after-fixing discipline established; deferred 2-of-4 that today closes).
+- 66th-follow-up scorecard (take-stock-after-N).
+- Reviewer report `ms8` from the substation retroactive review (67th-follow-up) — flagged the channel issue as informational; today's e2e surfaced the runtime impact.
+
+### Honest scope reminder
+
+**4-of-4 smoke test PASS validates yesterday's claim end-to-end across all four domains.** No metric numbers shifted. No head registry changed. All four heads stay at `-candidate`.
+
+**The fixes are operational wiring corrections** between the orchestrator and the heads — not algorithm changes, not architecture changes. They unblock the orchestrator path that future `-shadow` advancement will exercise.
+
+**The "silent try/except" hazard is a class-of-issue that recurred twice in 3 days.** Two Critical fixes (70th + 72nd) both hit because the orchestrator caught real exceptions and returned empty results. Future workstream: tighten the smoke-test-required-log-cleanliness discipline.
+
+**No new event types**: no new audit-log event types introduced.

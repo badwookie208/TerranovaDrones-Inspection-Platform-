@@ -68,7 +68,7 @@ from scripts.adapt_huggingface_andrzejdd_to_npz import (  # noqa: E402
     SOURCE_CLASS_NAMES,
     SOURCE_TO_PLATFORM_CLASS,
     TILE_HW,
-    _rgb_to_luminance,
+    rgb_to_luminance,
     _resize_to_tile,
     _yolo_bbox_to_pixel,
 )
@@ -159,7 +159,7 @@ def _process_one(
         if x1 - x0 < 4 or y1 - y0 < 4:
             continue
         crop_rgb = img_arr[y0:y1, x0:x1]
-        crop_lum = _rgb_to_luminance(crop_rgb)
+        crop_lum = rgb_to_luminance(crop_rgb)
         crop_tile = _resize_to_tile(crop_lum)
         platform_cid = SOURCE_TO_PLATFORM_CLASS[src_cid]
         # Match the dataset loader's mean-subtraction convention.

@@ -166,11 +166,11 @@ def _setup_logging() -> None:
     )
 
 
-def _rgb_to_luminance(rgb_arr: np.ndarray) -> np.ndarray:
+def rgb_to_luminance(rgb_arr: np.ndarray) -> np.ndarray:
     """ITU-R BT.601 luma transform: 0.299 R + 0.587 G + 0.114 B."""
     if rgb_arr.ndim != 3 or rgb_arr.shape[2] != 3:
         raise ValueError(
-            f"_rgb_to_luminance expected (H,W,3); got shape {rgb_arr.shape}"
+            f"rgb_to_luminance expected (H,W,3); got shape {rgb_arr.shape}"
         )
     r = rgb_arr[..., 0].astype(np.float32)
     g = rgb_arr[..., 1].astype(np.float32)
@@ -305,7 +305,7 @@ def _process_split(
                 invalid_bbox_count += 1
                 continue
             crop_rgb = img_arr[y0:y1, x0:x1]
-            crop_lum = _rgb_to_luminance(crop_rgb)
+            crop_lum = rgb_to_luminance(crop_rgb)
             crop_tile = _resize_to_tile(crop_lum)
 
             platform_class_id = SOURCE_TO_PLATFORM_CLASS[src_class_id]

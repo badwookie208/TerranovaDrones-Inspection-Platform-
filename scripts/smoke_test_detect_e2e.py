@@ -100,35 +100,134 @@ def smoke_solar() -> None:
 
 
 def smoke_methane() -> None:
-    """Methane hyperspectral detect() end-to-end."""
+    """Methane hyperspectral detect() end-to-end. Completes deferred half
+    of the 71st-follow-up by constructing a MethaneExtraction and running
+    detect() on it. Per 72nd-follow-up workstream."""
     print("\n=== METHANE (hyperspectral) ===")
     try:
         from thermography.extract.methane.contract import (
             MethaneExtraction, CapturePose,
         )
-        import dataclasses
-        pose_fields = {f.name for f in dataclasses.fields(CapturePose)}
-        ext_fields = {f.name for f in dataclasses.fields(MethaneExtraction)}
-        print(f"  contract probe — pose fields: {sorted(pose_fields)[:6]}...")
-        print(f"  contract probe — extraction fields: {sorted(ext_fields)[:8]}...")
-        _record("METHANE", "DEFERRED", "contract probed but extraction-construction not attempted (different contract surface than solar)")
+        from ml.inference.oil_gas.methane.detect import detect
+
+        # Uniform zero column-density tile (no plume) exercises the full
+        # orchestrator path including HyperspectralPlumeDetectorNeural.from_pretrained().
+        extraction = MethaneExtraction(
+            sensor_type="hyperspectral",
+            data=np.zeros((64, 64), dtype=np.float32),  # ppm·m; no plume
+            units="ppm_m",
+            capture_timestamp_utc=datetime(2026, 5, 31, 14, 0, 0, tzinfo=timezone.utc),
+            capture_pose=CapturePose(
+                lat_deg=37.4, lon_deg=-122.1, alt_m_wgs84=120.0,
+                yaw_deg=0.0, pitch_deg=-90.0, roll_deg=0.0,
+                rtk_fix=True, horizontal_accuracy_m=0.02, vertical_accuracy_m=0.04,
+            ),
+            wind=None,  # optional
+            ambient={
+                "air_temp_c": 20.0, "rh_percent": 45.0, "pressure_hpa": 1013.0,
+            },
+            calibration={
+                "sensor_calibration_id": "smoke-test-cal-1.0",
+                "calibration_date_utc": "2026-05-31",
+                "wavelength_cal_id": "smoke-test-wcal-1.0",
+                "wavelength_rmse_nm": 0.5,
+            },
+            quality_flags=[],
+            provenance={
+                "tenant_id": "smoke-test-tenant",
+                "site_id": "smoke-test-site",
+                "mission_id": "smoke-test-mission",
+                "extractor_version": "smoke-test-1.0",
+                "extractor_params": {"tile_size_px": 64},
+                "raw_paths": [],
+                "raw_sha256": [],
+                "model_version": None,
+            },
+        )
+        detections = detect(extraction)
+        if not isinstance(detections, list):
+            _record("METHANE", "FAIL", f"detect() returned {type(detections).__name__}, not list")
+            return
+        _record("METHANE", "PASS", f"detect() returned {len(detections)} detection(s) on zero-plume tile")
+        for i, d in enumerate(detections[:2]):
+            mv = getattr(d, "model_version", None)
+            tid = getattr(d, "tenant_id", None)
+            crs = getattr(d, "crs", None)
+            print(f"    [{i}]: model_version={mv} tenant_id={tid} crs={crs}")
     except Exception as e:
         _record("METHANE", "ERROR", f"{type(e).__name__}: {e}")
+        import traceback; traceback.print_exc()
 
 
 def smoke_substation() -> None:
-    """Substation component_classifier detect() end-to-end."""
+    """Substation component_classifier detect() end-to-end. Completes
+    deferred half of the 71st-follow-up by constructing a
+    SubstationExtraction and running detect() on it."""
     print("\n=== SUBSTATION (component) ===")
     try:
         from thermography.extract.substation.contract import (
-            SubstationExtraction,
+            SubstationExtraction, SubstationCapturePose,
+            SubstationAmbient, SubstationLoadContext,
         )
-        import dataclasses
-        ext_fields = {f.name for f in dataclasses.fields(SubstationExtraction)}
-        print(f"  contract probe — extraction fields: {sorted(ext_fields)[:8]}...")
-        _record("SUBSTATION", "DEFERRED", "contract probed but extraction-construction not attempted in smoke test")
+        from ml.inference.substation.detect import detect
+
+        extraction = SubstationExtraction(
+            modality="visual_rgb",
+            data=np.full((64, 64, 3), 128, dtype=np.uint8),
+            units="uint8",
+            capture_timestamp_utc=datetime(2026, 5, 31, 14, 0, 0, tzinfo=timezone.utc),
+            capture_pose=SubstationCapturePose(
+                lat_deg=37.4, lon_deg=-122.1, alt_m_wgs84=20.0,
+                yaw_deg=0.0, pitch_deg=-30.0, roll_deg=0.0,
+                rtk_fix=True, horizontal_accuracy_m=0.02, vertical_accuracy_m=0.04,
+                bay_name="smoke-test-bay",
+            ),
+            ambient=SubstationAmbient(
+                air_temp_c=20.0, rh_percent=45.0, pressure_hpa=1013.0,
+                wind_avg_m_per_s=1.5, wind_gust_m_per_s=2.5,
+                solar_irradiance_w_per_m2=900.0,
+            ),
+            load_context=SubstationLoadContext(
+                voltage_level_kv=138.0,
+                bay_id="smoke-test-bay-1",
+                inspection_load_class="full_load",
+                load_percent=65.0,
+                phase_a_current_a=200.0, phase_b_current_a=200.0,
+                phase_c_current_a=200.0,
+            ),
+            calibration={
+                "sensor_calibration_id": "smoke-test-cal-1.0",
+                "calibration_date_utc": "2026-05-31",
+                "camera_model": "smoke-test-substation-camera",
+                "focal_length_mm": 10.5,  # visual_rgb-specific
+                "zoom_level": 1.0,  # visual_rgb-specific
+            },
+            quality_flags=[],
+            provenance={
+                "tenant_id": "smoke-test-tenant",
+                "site_id": "smoke-test-site",
+                "mission_id": "smoke-test-mission",
+                "extractor_version": "smoke-test-1.0",
+                "extractor_params": {"tile_size_px": 64},
+                "raw_paths": [],
+                "raw_sha256": [],
+                "model_version": None,
+                "nerc_cip_classification": "public",
+            },
+        )
+        detections = detect(extraction)
+        if not isinstance(detections, list):
+            _record("SUBSTATION", "FAIL", f"detect() returned {type(detections).__name__}, not list")
+            return
+        _record("SUBSTATION", "PASS", f"detect() returned {len(detections)} detection(s) on uniform-gray RGB tile")
+        for i, d in enumerate(detections[:2]):
+            mv = getattr(d, "model_version", None)
+            tid = getattr(d, "tenant_id", None)
+            crs = getattr(d, "crs", None)
+            print(f"    [{i}]: model_version={mv} tenant_id={tid} crs={crs}")
     except Exception as e:
         _record("SUBSTATION", "ERROR", f"{type(e).__name__}: {e}")
+        import traceback; traceback.print_exc()
 
 
 def smoke_agriculture() -> None:

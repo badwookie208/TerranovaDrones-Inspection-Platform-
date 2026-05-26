@@ -407,8 +407,21 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
         component_detections_rgb: list[SubstationDetection] = []
         try:
             component_head = _get_head("component")
+            # 72nd-follow-up Critical fix: ComponentClassifier was trained
+            # on single-channel ITU-R BT.601 luminance crops (per the
+            # AndrzejDD adapter's RGB→luma conversion). The orchestrator
+            # was passing raw 3-channel RGB; the model's Conv2d(1, 32, ...)
+            # stem rejected it with "expected 1 channels, got 3" and the
+            # try/except silently returned empty results. Convert here so
+            # the model sees what it was trained on.
+            from scripts.adapt_huggingface_andrzejdd_to_npz import rgb_to_luminance
+            rgb_data = extraction.data
+            if rgb_data.ndim == 3 and rgb_data.shape[2] == 3:
+                lum_data = rgb_to_luminance(rgb_data)
+            else:
+                lum_data = rgb_data  # already luminance / other shape — let predict() validate
             component_detections_rgb = component_head.predict(
-                extraction.data,
+                lum_data,
                 capture_pose,
                 _provenance_for(extraction, component_mv),
                 tenant_id=tenant_id,
