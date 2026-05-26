@@ -8,9 +8,21 @@ returns a list (empty or populated) without crashing, and that any
 detections carry the load-bearing fields (tenant_id, model_version,
 crs, geometry).
 
+Per the 73rd-follow-up "silent-try/except" discipline, this script
+ALSO captures every ``logger.exception()`` / ``logger.error()`` emitted
+from the orchestrator's logger during the detect() call. If the
+orchestrator's ``try/except Exception`` branches silently caught a
+real wiring error (precedent: the 72nd-follow-up channel-mismatch
+gap), the smoke test downgrades that domain's status to
+``PASS_WITH_SILENT_EXCEPTIONS`` and the process exits 1. PASS now
+requires ZERO orchestrator-caught exceptions on the canonical
+inputs.
+
 Authored per the 71st audit-doc follow-up's cross-domain spot-check
-discipline: validate yesterday's Critical fix actually works in the
-orchestrator path before declaring victory.
+discipline; tightened per the 73rd-follow-up. The
+candidate-promotion checklist at
+``docs/templates/candidate-promotion-checklist.md`` references this
+script under §Evaluation.
 
 NOT a production test; not pytest. A diagnostic script the operator
 can re-run after detect.py edits.
@@ -30,6 +42,33 @@ logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(mes
 logger = logging.getLogger("smoke_test_detect_e2e")
 
 RESULTS: list[tuple[str, str, str]] = []  # (domain, status, message)
+ORCHESTRATOR_EXCEPTIONS: list[tuple[str, str]] = []  # (domain, logger_message)
+
+
+class _OrchestratorExceptionCapture(logging.Handler):
+    """Capture every logger.exception() / logger.error() emitted from
+    ml.inference.*.detect during smoke-test runs. Per 73rd-follow-up
+    discipline: silent try/except branches must surface as visible
+    smoke-test failures, not just empty-result fallbacks.
+    """
+
+    def __init__(self, domain_logger_prefix: str) -> None:
+        super().__init__(level=logging.ERROR)
+        self.domain_logger_prefix = domain_logger_prefix
+        self.captured: list[tuple[str, str]] = []  # (level, message)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name.startswith(self.domain_logger_prefix):
+            msg = self.format(record)
+            self.captured.append((record.levelname, msg))
+
+
+def _attach_capture(orchestrator_module_name: str) -> _OrchestratorExceptionCapture:
+    """Attach an exception-capture handler to the orchestrator's logger."""
+    handler = _OrchestratorExceptionCapture(orchestrator_module_name)
+    handler.setFormatter(logging.Formatter("%(name)s: %(message)s"))
+    logging.getLogger(orchestrator_module_name).addHandler(handler)
+    return handler
 
 
 def _record(domain: str, status: str, message: str = "") -> None:
@@ -37,9 +76,29 @@ def _record(domain: str, status: str, message: str = "") -> None:
     print(f"  {domain}: {status}{(' — ' + message) if message else ''}")
 
 
+def _finalize_status(domain: str, base_message: str, capture: _OrchestratorExceptionCapture) -> None:
+    """Downgrade PASS to PASS_WITH_SILENT_EXCEPTIONS if the orchestrator
+    caught anything during the smoke test. Per 73rd-follow-up: silent
+    try/except branches are the failure mode we are explicitly hunting.
+    """
+    if not capture.captured:
+        _record(domain, "PASS", base_message)
+        return
+    # Orchestrator caught at least one exception; downgrade + surface.
+    summaries = "; ".join(
+        msg.split("\n", 1)[0] for _, msg in capture.captured[:3]
+    )
+    suffix = f" but ORCHESTRATOR CAUGHT {len(capture.captured)} exception(s): {summaries}"
+    _record(domain, "PASS_WITH_SILENT_EXCEPTIONS", base_message + suffix)
+    for level, msg in capture.captured:
+        first_line = msg.split("\n", 1)[0]
+        ORCHESTRATOR_EXCEPTIONS.append((domain, f"[{level}] {first_line}"))
+
+
 def smoke_solar() -> None:
     """Solar detect() end-to-end."""
     print("=== SOLAR ===")
+    capture = _attach_capture("ml.inference.solar.thermal.detect")
     try:
         from thermography.extract.solar.contract import (
             SolarThermalExtraction, SolarCapturePose, SolarAmbient,
@@ -90,7 +149,7 @@ def smoke_solar() -> None:
         if not isinstance(detections, list):
             _record("SOLAR", "FAIL", f"detect() returned {type(detections).__name__}, not list")
             return
-        _record("SOLAR", "PASS", f"detect() returned {len(detections)} detection(s) on uniform-25°C tile")
+        _finalize_status("SOLAR", f"detect() returned {len(detections)} detection(s) on uniform-25°C tile", capture)
         for i, d in enumerate(detections[:2]):
             print(f"    [{i}]: head_key={d.head_key} model_version={d.model_version} "
                   f"tenant_id={d.tenant_id} crs={d.crs} confidence={d.confidence:.4f}")
@@ -104,6 +163,7 @@ def smoke_methane() -> None:
     of the 71st-follow-up by constructing a MethaneExtraction and running
     detect() on it. Per 72nd-follow-up workstream."""
     print("\n=== METHANE (hyperspectral) ===")
+    capture = _attach_capture("ml.inference.oil_gas.methane.detect")
     try:
         from thermography.extract.methane.contract import (
             MethaneExtraction, CapturePose,
@@ -148,7 +208,7 @@ def smoke_methane() -> None:
         if not isinstance(detections, list):
             _record("METHANE", "FAIL", f"detect() returned {type(detections).__name__}, not list")
             return
-        _record("METHANE", "PASS", f"detect() returned {len(detections)} detection(s) on zero-plume tile")
+        _finalize_status("METHANE", f"detect() returned {len(detections)} detection(s) on zero-plume tile", capture)
         for i, d in enumerate(detections[:2]):
             mv = getattr(d, "model_version", None)
             tid = getattr(d, "tenant_id", None)
@@ -164,6 +224,7 @@ def smoke_substation() -> None:
     deferred half of the 71st-follow-up by constructing a
     SubstationExtraction and running detect() on it."""
     print("\n=== SUBSTATION (component) ===")
+    capture = _attach_capture("ml.inference.substation.detect")
     try:
         from thermography.extract.substation.contract import (
             SubstationExtraction, SubstationCapturePose,
@@ -219,7 +280,7 @@ def smoke_substation() -> None:
         if not isinstance(detections, list):
             _record("SUBSTATION", "FAIL", f"detect() returned {type(detections).__name__}, not list")
             return
-        _record("SUBSTATION", "PASS", f"detect() returned {len(detections)} detection(s) on uniform-gray RGB tile")
+        _finalize_status("SUBSTATION", f"detect() returned {len(detections)} detection(s) on uniform-gray RGB tile", capture)
         for i, d in enumerate(detections[:2]):
             mv = getattr(d, "model_version", None)
             tid = getattr(d, "tenant_id", None)
@@ -233,6 +294,7 @@ def smoke_substation() -> None:
 def smoke_agriculture() -> None:
     """Agriculture plant_counter detect() end-to-end."""
     print("\n=== AGRICULTURE (plant_count) ===")
+    capture = _attach_capture("ml.inference.agriculture.detect")
     try:
         from thermography.extract.agriculture.contract import (
             AgricultureExtraction, AgCapturePose, AgAmbient, AgFieldContext,
@@ -299,7 +361,7 @@ def smoke_agriculture() -> None:
         if not isinstance(detections, list):
             _record("AGRICULTURE", "FAIL", f"detect() returned {type(detections).__name__}, not list")
             return
-        _record("AGRICULTURE", "PASS", f"detect() returned {len(detections)} detection(s) on uniform-gray RGB tile")
+        _finalize_status("AGRICULTURE", f"detect() returned {len(detections)} detection(s) on uniform-gray RGB tile", capture)
         for i, d in enumerate(detections[:2]):
             print(f"    [{i}]: head_key={d.head_key} model_version={d.model_version} "
                   f"tenant_id={d.tenant_id} crs={d.crs} confidence={d.confidence:.4f}")
@@ -318,13 +380,26 @@ def main() -> int:
     print("SMOKE TEST SUMMARY")
     print("=" * 60)
     pass_count = sum(1 for _, s, _ in RESULTS if s == "PASS")
+    silent_count = sum(1 for _, s, _ in RESULTS if s == "PASS_WITH_SILENT_EXCEPTIONS")
     fail_count = sum(1 for _, s, _ in RESULTS if s in ("FAIL", "ERROR"))
     warn_count = sum(1 for _, s, _ in RESULTS if s in ("DEFERRED", "WARN"))
     for domain, status, message in RESULTS:
-        symbol = {"PASS": "✓", "FAIL": "✗", "ERROR": "✗", "DEFERRED": "○", "WARN": "△"}.get(status, "?")
+        symbol = {
+            "PASS": "✓", "FAIL": "✗", "ERROR": "✗",
+            "DEFERRED": "○", "WARN": "△",
+            "PASS_WITH_SILENT_EXCEPTIONS": "⚠",
+        }.get(status, "?")
         print(f"  {symbol} {domain:15s} {status}")
-    print(f"\nPASS: {pass_count} | FAIL/ERROR: {fail_count} | DEFERRED/WARN: {warn_count}")
-    return 0 if fail_count == 0 else 1
+    print(
+        f"\nPASS: {pass_count} | SILENT_EXC: {silent_count} | "
+        f"FAIL/ERROR: {fail_count} | DEFERRED/WARN: {warn_count}"
+    )
+    if ORCHESTRATOR_EXCEPTIONS:
+        print("\nORCHESTRATOR-CAUGHT EXCEPTIONS (per 73rd-follow-up: these are silent wiring failures):")
+        for domain, msg in ORCHESTRATOR_EXCEPTIONS:
+            print(f"  {domain}: {msg}")
+    # Treat silent exceptions as failures per 73rd-follow-up discipline.
+    return 0 if (fail_count == 0 and silent_count == 0) else 1
 
 
 if __name__ == "__main__":

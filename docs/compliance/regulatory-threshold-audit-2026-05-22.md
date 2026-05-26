@@ -6579,3 +6579,86 @@ Adding this as a future-work item: the candidate-promotion checklist (workstream
 **The "silent try/except" hazard is a class-of-issue that recurred twice in 3 days.** Two Critical fixes (70th + 72nd) both hit because the orchestrator caught real exceptions and returned empty results. Future workstream: tighten the smoke-test-required-log-cleanliness discipline.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 73rd follow-up — 2026-06-01 — Silent-try/except discipline closure (workstream from 72nd flag)
+
+### What happened
+
+Yesterday's 72nd-follow-up flagged for today: tighten the candidate-promotion checklist to require "e2e smoke test produces NO `logger.exception` records from the orchestrator on canonical-inputs path." The pattern that bit twice (70th `from_pretrained` gap + 72nd channel-mismatch gap) was the orchestrator's `try/except Exception` silently catching real errors and returning empty results. Two Critical fixes in three days; the class-of-issue is established as a recurring hazard.
+
+Today's workstream: convert silent-failure into visible-smoke-test-failure, then survey what else might be hiding behind the 14 `try/except Exception` blocks across the 4 orchestrators (4 solar + 1 methane + 6 substation + 3 agriculture).
+
+### Smoke test discipline enhancement
+
+`scripts/smoke_test_detect_e2e.py` gained an `_OrchestratorExceptionCapture` log handler. For each domain's smoke test, a handler attached to the orchestrator's logger (`ml.inference.<domain>.detect`) captures every `logger.exception()` / `logger.error()` emitted during the `detect(extraction)` call. If any are captured, the domain's status is downgraded from `PASS` to `PASS_WITH_SILENT_EXCEPTIONS`, the script exit code becomes 1, and the captured first-lines are printed at the end of the summary.
+
+This converts the "silent try/except" hazard from invisible-in-smoke-test to visible-in-smoke-test. The orchestrators' `try/except Exception` branches still exist (they SHOULD — graceful degradation under unusual/corrupt extractions is correct per working agreement #6); what changes is that those branches firing on a CANONICAL-INPUT smoke test means something is wrong with the orchestrator's wiring to the trained head.
+
+### Cross-domain spot check — 4-of-4 clean
+
+After enhancing the smoke test, re-ran 4-of-4:
+
+```
+PASS: 4 | SILENT_EXC: 0 | FAIL/ERROR: 0 | DEFERRED/WARN: 0
+```
+
+**Zero orchestrator-caught exceptions across all 4 domains on canonical inputs.** This validates:
+
+1. Yesterday's substation RGB→luma fix actually closed the silent failure (was the predicate for today's discipline closure).
+2. No OTHER silent try/except branches are firing on the smoke-test canonical-input path across solar's 4, methane's 1, substation's 6, or agriculture's 3 except-blocks.
+3. The remaining 14 except-Exception branches exist for graceful degradation under edge-case inputs (not silent-wiring-failure-hiding), per working agreement #6 + #7.
+
+### Candidate-promotion checklist amendment (workstream C extension)
+
+`docs/templates/candidate-promotion-checklist.md` §Evaluation gained a new item:
+
+> **E2E smoke test produces ZERO orchestrator-caught exceptions** on canonical inputs (added 73rd-follow-up). Run `scripts/smoke_test_detect_e2e.py` for the domain; verify the summary shows `SILENT_EXC: 0`. The silent `try/except Exception` branches in `detect.py` exist for graceful degradation but MUST NOT fire on canonical-input smoke tests — if they do, the orchestrator is wired incorrectly to its trained head (precedent: 70th-follow-up `from_pretrained` gap; 72nd-follow-up channel-mismatch gap).
+
+This carries forward yesterday's flag. The checklist now operationalises three checks at the candidate-promotion moment that together would have prevented the 70th + 72nd gaps:
+- Code item 2: `from_pretrained()` wiring (closes 70th)
+- Evaluation item 4: zero orchestrator-caught exceptions (closes 72nd-class)
+- The combination ensures both weight-loading AND input-shape assumptions are exercised end-to-end before merge.
+
+### Discipline pattern reinforcement: visible-by-default
+
+This 73rd follow-up establishes **visible-by-default** as a fourth meta-discipline pattern alongside the take-stock-after-N (66th) + cross-domain spot check (70th) + validate-after-fixing (71st) trio. The pattern: when a class-of-issue is invisible by default (silent try/except, deferred validation, post-hoc rationalisation), instrument the visibility BEFORE the issue can recur. Without instrumentation, the discipline relies on the next operator noticing the gap — that worked for 70th + 72nd because the same operator pulled deferred work forward, but it doesn't scale.
+
+Four meta-discipline patterns now operating above the 5 honesty patterns at the workstream level:
+
+| Pattern | Established | Purpose |
+|---|---|---|
+| Take-stock-after-N | 66th | Periodic systemic snapshot recovers the view that per-commit work hides. |
+| Cross-domain spot check | 70th | One-domain finding → ask "is this in the other 3?" before dismissing. |
+| Validate-after-fixing | 71st | Empirically verify Critical fixes in the production path; "code compiles" is weaker than "trained weights flow correctly." |
+| Visible-by-default | 73rd | When a hazard is invisible by default, instrument visibility before recurrence; don't rely on the next operator noticing. |
+
+### Files modified (73rd follow-up)
+
+| Path | Change |
+|---|---|
+| `scripts/smoke_test_detect_e2e.py` | `_OrchestratorExceptionCapture` handler + `_finalize_status` post-call check + summary section surfaces `SILENT_EXC` count + exit code 1 on any silent exception. Updated module docstring documenting the new discipline. |
+| `docs/templates/candidate-promotion-checklist.md` | §Evaluation: added zero-orchestrator-caught-exceptions item with explicit precedent cross-references to 70th + 72nd. |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 73rd follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No production code (orchestrator) changes**: the 14 except-Exception branches across the 4 detect.py files are correct — they exist for graceful degradation under unusual extractions, not for hiding wiring bugs. The discipline closure is at the smoke-test + checklist level, not in the orchestrators themselves.
+- **No pytest integration of the smoke test**: smoke test remains a diagnostic script, not a CI gate. Future workstream (would touch the "where this isn't enforced by tooling" deferral in the checklist). The exit code is honored by operator invocation; that's the discipline contract today.
+- **No model card / `_version.py` changes**: registry unchanged; metrics unchanged; honest scope unchanged.
+
+### Cross-references
+
+- 70th-follow-up (first Critical wiring fix; weight-loading layer).
+- 72nd-follow-up (second Critical wiring fix; input-shape layer; flagged this 73rd-follow-up work).
+- 66th-follow-up scorecard (workstream C foundation).
+- `docs/templates/candidate-promotion-checklist.md` (the artifact extended today).
+
+### Honest scope reminder
+
+**4-of-4 PASS with SILENT_EXC=0.** Yesterday's claim ("orchestrator path works end-to-end across all 4 domains") is now reinforced by the explicit zero-silent-exceptions evidence. No metric numbers shifted. No registry changes. All four heads stay at `-candidate`.
+
+**The discipline gap that bit twice in 3 days is now closed at the discipline level**, not just for the two specific instances. Future operators running the candidate-promotion checklist will catch this class of issue before merge — the 73rd-follow-up converts the bite-cost from "two Critical retroactive audit follow-ups" to "smoke-test exit code 1 on a 30-second diagnostic run."
+
+**No new event types**: no new audit-log event types introduced.

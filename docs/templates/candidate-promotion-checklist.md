@@ -22,6 +22,7 @@ The checklist's purpose is to prevent recurrence of the systemic gaps surfaced b
 - [ ] **Held-out evaluation script run** at promotion time. Output JSON committed at `ml/training/<domain>/checkpoints/eval_*.json`.
 - [ ] **Held-out is cross-distribution** at the team/site/instrument level where possible. If only same-corpus held-out is available, this MUST be documented as a `-candidate` (not `-shadow`) restriction in the model card.
 - [ ] **Honest scope caveats** documented in model card + MANIFEST: what the held-out does and does NOT prove; class-coverage gaps; label-derivation circularity; etc.
+- [ ] **E2E smoke test produces ZERO orchestrator-caught exceptions** on canonical inputs (added 73rd-follow-up). Run `scripts/smoke_test_detect_e2e.py` for the domain; verify the summary shows `SILENT_EXC: 0`. The silent `try/except Exception` branches in `detect.py` exist for graceful degradation but MUST NOT fire on canonical-input smoke tests — if they do, the orchestrator is wired incorrectly to its trained head (precedent: 70th-follow-up `from_pretrained` gap; 72nd-follow-up channel-mismatch gap).
 
 ### Documentation
 - [ ] **Model card top-of-card** describes the current canonical state. Lower sections that describe predecessor / scaffold state are clearly marked as historical (`SUPERSEDED <date>`, `historical reference`, etc.).
