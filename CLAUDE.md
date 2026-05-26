@@ -63,6 +63,7 @@ A multi-domain drone inspection platform serving:
 6. **Audit log everything** that touches client data — utility clients will ask for the records.
 7. **Run `reviewer` before declaring work done.** Critical findings block.
 8. **Candidate-promotion checklist** at `docs/templates/candidate-promotion-checklist.md` MUST be satisfied before any commit that ships a new `*-candidate.pt`. Operationalises agreements #1-#7 at the promotion moment; per 70th-follow-up workstream C.
+9. **Phase A inspection checklist** at `docs/templates/phase-a-inspection-checklist.md` MUST be satisfied before any bulk download of a new training corpus. Gates adoption-time discipline at the source-authority + structural-fitness + compliance-gate axes; per 78th-follow-up.
 
 ## Repo layout (assumed — adjust to match yours)
 

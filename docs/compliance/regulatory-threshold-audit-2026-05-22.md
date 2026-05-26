@@ -7018,3 +7018,88 @@ Complements the 70th-follow-up `from_pretrained` discipline + the 72nd-follow-up
 **First operational code change since the 9-day discipline arc closed at the 76th-follow-up scorecard.** The 77th-follow-up demonstrates the discipline architecture supports bounded defensive fixes without overclaiming progress — what the candidate-promotion checklist + visible-by-default discipline were designed to enable.
 
 **No new event types**: no new audit-log event types introduced.
+
+---
+
+## 78th follow-up — 2026-06-09 — Phase A inspection checklist (Layer 3 operational artifact)
+
+### What happened
+
+Added `docs/templates/phase-a-inspection-checklist.md` as the second operational artifact at the discipline architecture's Layer 3 (alongside `candidate-promotion-checklist.md` landed 70th + refined 73rd + 75th).
+
+The two checklists run sequentially at different points in the adoption lifecycle:
+
+| Checklist | Gates | Runs at | Established |
+|---|---|---|---|
+| Phase A inspection | Bulk download begins | BEFORE adapter authoring | 78th (today) |
+| Candidate-promotion | `*-candidate.pt` ships | AFTER training completes | 70th + 73rd + 75th |
+
+CLAUDE.md gained working agreement #9 pointing at the Phase A checklist (mirrors agreement #8 which points at the candidate-promotion checklist).
+
+### Why this checklist now
+
+The Stanford withdrawal precedent (47th-follow-up) IS the canonical Phase A failure: ADR-0009 selected a CC-BY 4.0 dataset that was license-verbatim-verified — but Phase A inspection found the public release shipped ground-truth ONLY (no satellite imagery). The honest-withdrawal pattern that followed established Phase A as a load-bearing discipline; memory `phase_a_inspection_discipline.md` recorded the lesson across sessions.
+
+The 12 adoption-related ADRs (ADR-0001 through ADR-0015) all reference Phase A inspection in their integration plans, but the discipline was scattered across ADR-by-ADR phrasing. Today's checklist consolidates it into a single reusable artifact.
+
+The candidate-promotion checklist (70th) closed workstream C from the 66th-follow-up scorecard at the promotion-moment axis. Today's Phase A checklist closes workstream C at the adoption-moment axis — completing the operational-artifact coverage of the adoption lifecycle.
+
+### What the checklist contains
+
+Four sections:
+- **Source authority** — verbatim license, attribution, official distribution channel
+- **Structural fitness** — modality match, sample structure, scale, CRS, parseability (the Stanford-withdrawal-prevention axis)
+- **Discipline alignment** — metadata API probe, Windows-friendly access, documented auth pattern
+- **Compliance gates** — regulatory blockers, license-commercial-fit, attribution propagation
+
+Plus **STOP conditions** that trigger the honest-withdrawal pattern (47th-follow-up) + **codified precedents** referencing the framework ADRs' Rejected/Deferred sections.
+
+### Discipline architecture Layer 3 — now complete
+
+| Layer | Patterns / Artifacts |
+|---|---|
+| Layer 1 — Per-commit honesty | 5 patterns (47th, Stanford+, 61st, 63rd, 64th) |
+| Layer 2 — Per-workstream meta-discipline | 4 patterns (66th, 70th, 71st, 73rd) |
+| **Layer 3 — Operational artifacts** | 2 checklists + 1 diagnostic tool |
+| | • `candidate-promotion-checklist.md` (70th + 73rd + 75th) |
+| | • `phase-a-inspection-checklist.md` (78th today) |
+| | • `scripts/smoke_test_detect_e2e.py` (71st + 73rd + 75th) |
+
+The architecture now covers the entire adoption lifecycle:
+1. Phase A inspection (this checklist) — pre-bulk-download
+2. Adapter authoring → training
+3. Candidate-promotion checklist (70th checklist) — pre-promotion
+4. Smoke test discipline (71st-75th) — post-promotion validation
+
+### Files modified (78th follow-up)
+
+| Path | Change |
+|---|---|
+| `docs/templates/phase-a-inspection-checklist.md` | NEW (~130 lines). Source authority + structural fitness + discipline alignment + compliance gates + STOP conditions + codified precedents. |
+| `CLAUDE.md` | Working agreement #9 added pointing at the Phase A checklist (mirrors #8 for candidate-promotion). |
+| `docs/compliance/regulatory-threshold-audit-2026-05-22.md` | This 78th follow-up appended. |
+
+### Files NOT modified (deliberately)
+
+- **No code changes**: this is documentation discipline at the same layer as the 70th-follow-up's candidate-promotion checklist.
+- **No new ADR**: the checklist is an operational artifact, not an architecture decision. The discipline it codifies is from memory + the 47th-follow-up Stanford precedent — both already established.
+- **No registry / metrics changes**: same as the 70th + 73rd + 75th follow-ups that landed the candidate-promotion checklist.
+- **No CI integration**: same "documentation discipline, not CI gate" framing as the candidate-promotion checklist. Both checklists move to PR-template chunks IF the platform transitions to multi-developer flow.
+
+### Cross-references
+
+- 47th-follow-up: Stanford withdrawal (the canonical Phase A failure that motivated the discipline).
+- 61st-follow-up: Roboflow rejection (the canonical license-gate failure; complementary precedent).
+- 66th-follow-up scorecard: identified workstream C; the candidate-promotion checklist closed the promotion-axis half; today closes the adoption-axis half.
+- 70th + 73rd + 75th follow-ups: candidate-promotion checklist evolution (the sibling artifact).
+- Memory: `phase_a_inspection_discipline.md` (the discipline this artifact operationalises).
+
+### Honest scope reminder
+
+**This checklist is documentation discipline, not a CI gate.** Future operators MUST consult it before bulk-downloading any training corpus; the audit-doc series remains the corrective record when items are missed.
+
+**No code changes, no registry changes, no metric shifts.** All four heads stay at `-candidate`. Pytest 197/197 (unchanged; no code touched).
+
+**The discipline architecture Layer 3 is now structurally complete across the adoption lifecycle**: Phase A → adapter → training → promotion → smoke test. Future adoption work has a single coherent operational framework to follow.
+
+**No new event types**: no new audit-log event types introduced.
