@@ -4,7 +4,7 @@ Navigation aid for `docs/compliance/regulatory-threshold-audit-2026-05-22.md` (7
 
 The audit-doc follow-ups span 2026-05-22 → 2026-06-09 in eight phases. Subsequent platform-evolution work (2026-06-10 onward) shipped as standalone artifacts in `docs/adr/` + `docs/compliance/` + `docs/templates/` rather than as new follow-ups; those are listed in §"Post-78 standalone artifacts" below.
 
-This index refresh: 2026-06-21.
+This index refresh: 2026-06-22.
 
 ## Phase 1 — Initial compliance framework build-out (1st-29th)
 
@@ -178,6 +178,8 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | 2026-06-21 | `ml/cards/oil_gas/methane/*.md` + `ml/cards/agriculture/*.md` (6 cards) | `0b6dc989` | Stewardship-status callout added to all 6 methane + agriculture model cards per ADR-0025. Each card carries a one-block notice + cross-references to ADR-0025 + the relevant per-card ADRs. No promotion paths invalidated. | — |
 | 2026-06-21 | `docs/compliance/regulatory-threshold-audit-INDEX.md` (Phase 9 eighth refresh) | `e220f8b7` | INDEX refresh — Phase 9 +5 rows (ADR-0024 + ADR-0025 + cards + 2 self-references) + 2 new cross-ref shortcuts (Strategic focus pivot + Pre-design ADR pattern) + scorecard timeline rewritten | — |
 | 2026-06-21 | `docs/compliance/platform-discipline-scorecard-2026-06-21.md` | `3d76c47a` | **FOURTH platform-discipline scorecard** — documents ADR-0025 strategic focus pivot as dominant theme. New "Focus" column on the domain matrix; new column 12 (Stage 1 selection layer); new workstream E (strategic focus operationalization; closed same-day). Two new patterns documented (not promoted to Layer 2): strategic-focus-via-ADR + pre-design ADR pattern (ADR-0010 + ADR-0024 family). Supersedes 3rd on dominant-theme axis. | — |
+| 2026-06-21 | `docs/compliance/regulatory-threshold-audit-INDEX.md` (Phase 9 ninth refresh) | `8c92e88b` | INDEX refresh — Phase 9 +2 rows (4th scorecard explicit row + self-reference) | — |
+| 2026-06-22 | `docs/adr/ADR-0026-flight-ops-module-scaffold-dji-msdk.md` + `flight_ops/*` + `tests/test_flight_ops_scaffold.py` | `e344adb7` | **First IN-FOCUS forward-engineering work post-strategic-pivot**. ADR-0026 + greenfield `flight_ops/` package (Mission + Waypoint + GimbalAction + TelemetryRecord contracts + DJI MSDK adapter SCAFFOLD raising NotImplementedError). 26 new tests pass (pytest 197 → 223). Vendor-adapter pattern mirrors ML head pattern; sibling-domain isolation preserved. Forward work: targets/ + geofence + Skydio/MAVLink adapters + DJI MSDK candidate-stage implementation (companion app OR Cloud API). | Cites ADR-0008 · ADR-0012/13 · ADR-0017/21 · ADR-0025 · CLAUDE.md flight-ops agent |
 
 **Critical context the audit doc does NOT capture (read this if you're auditing the Stage 2 workstream)**:
 
@@ -201,6 +203,7 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | **4 audit-trail review gaps from 2026-06-15** | All 4 closed same-day: #1 INDEX (`6b4fc7f7`) · #2 promotion-review-file (`6ab69313`) · #3 scorecard (`2751769f`) · #4 synthetic-only-`-candidate` convention (`95ac144f`) |
 | **All four heads at `-candidate`** | unchanged across the entire post-78 work — `_version.py` registry has zero updates since 2026-05-25 |
 | **Strategic focus pivot (2026-06-21)** | **ADR-0025** declares solar + substation IN FOCUS + methane + agriculture STEWARDSHIP MODE. First platform-wide prioritization ADR. 6 model cards updated with stewardship-status callout (commit `0b6dc989`). 4th scorecard at `platform-discipline-scorecard-2026-06-21.md` documents the focus annotation. Reactivation: single supersession ADR. |
+| **Flight-ops layer (2026-06-22)** | **ADR-0026** + `flight_ops/` package — Priority 1 of ADR-0025's reallocated capacity targets. Mission + Telemetry contracts + DJI MSDK vendor-adapter scaffold (raises NotImplementedError; Python can't link MSDK natively). 26 new tests; pytest 197 → 223. Vendor-adapter pattern mirrors `ml/inference/<domain>/_version.py`. Forward work: `flight_ops/targets/` asset-driven planners + `flight_ops/geofence.py` + Skydio + MAVLink adapters + candidate-stage DJI MSDK (companion mobile app OR DJI Cloud API REST). |
 | **Pre-design ADR pattern** (forward-design ahead of corpus availability) | ADR-0010 (methane head architecture; pre-corpus) · ADR-0024 (methane TDLAS contract reconciliation Option α; pre-Stage-1-adoption) — closest sibling pair; establishes forward-design ADR family |
 
 ## Notes
@@ -224,4 +227,5 @@ After the 78th-follow-up (Phase A inspection checklist), the platform deliberate
 | 2026-06-19 | `64d0a546` | Phase 9 extended with 2 more rows (the 6d1767df self-reference + ADR-0022 methane OGI Stage 1 deferred selection). "Stage 2 SELECTION ADRs" cross-reference row generalized to "5 selection-layer ADRs across the platform" (4 Stage-2 + 1 Stage-1). Header date 2026-06-18 → 2026-06-19. |
 | 2026-06-19 | `2e58a0c3` | Phase 9 extended with 2 more rows (the 64d0a546 self-reference + ADR-0023 methane TDLAS Stage 1 deferred selection). "Selection-layer ADRs" cross-reference row updated 5 → 6 with same-day-paired-deferred-selection annotation (ADR-0022 + ADR-0023 both 2026-06-19; paired-framework → paired-deferred-selection pattern). |
 | 2026-06-21 | `e220f8b7` | Phase 9 extended with 5 new rows: ADR-0024 (TDLAS contract-reconciliation pre-design; commit `1f55e907`) + ADR-0025 (platform-focus pivot; commit `84c5d354`) + the 0b6dc989 6-card stewardship update + the 2e58a0c3 prior-INDEX-refresh self-reference + this commit's self-reference. Two new key-cross-reference rows added: "Strategic focus pivot (2026-06-21)" + "Pre-design ADR pattern" (covers ADR-0010 + ADR-0024). Scorecard timeline note rewritten to introduce the 4th scorecard (2026-06-21; current). Header date 2026-06-19 → 2026-06-21. |
-| 2026-06-21 | (this commit) | Phase 9 extended with 2 more rows: the e220f8b7 self-reference + the 4th scorecard row (commit `3d76c47a`). |
+| 2026-06-21 | `8c92e88b` | Phase 9 extended with 2 more rows: the e220f8b7 self-reference + the 4th scorecard row (commit `3d76c47a`). |
+| 2026-06-22 | (this commit) | Phase 9 extended with 2 more rows: the 8c92e88b self-reference + ADR-0026 + flight_ops scaffold (commit `e344adb7`). New key-cross-reference row added: "Flight-ops layer (2026-06-22)". This is the platform's first IN-FOCUS forward-engineering work post-strategic-pivot — translates ADR-0025 from documentation into code (pytest 197 → 223). Header date 2026-06-21 → 2026-06-22. |
