@@ -71,6 +71,14 @@ MODEL_VERSION_REGISTRY: dict[str, AdapterVersion] = {
     # adapter's output, OR (b) DJI Cloud API REST integration that uploads
     # the adapter's output to Hub-managed drones for execution.
     "dji_msdk": AdapterVersion("dji_msdk_exporter", "0.1.0", "scaffold"),
+    # Skydio adapter — scaffold. Per ADR-0026, second vendor adapter under
+    # the same framework. Structurally simpler integration than DJI: the
+    # Skydio Cloud API is REST-able directly from Python (no Android/iOS
+    # mobile-app layer required). Candidate advancement requires (a) an
+    # operator-side Skydio Cloud API key with mission-upload scope, AND
+    # (b) per-tenant DPA covering data residency for telemetry / flight
+    # logs / captured media. Cost-gated by Skydio Enterprise subscription.
+    "skydio": AdapterVersion("skydio_exporter", "0.1.0", "scaffold"),
 }
 
 

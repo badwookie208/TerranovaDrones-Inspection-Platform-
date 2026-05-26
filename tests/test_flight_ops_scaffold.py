@@ -31,6 +31,7 @@ from flight_ops import (
     Waypoint,
 )
 from flight_ops.adapters.dji_msdk import DjiMsdkExporter
+from flight_ops.adapters.skydio import SkydioExporter
 
 
 # ---------------------------------------------------------------------------
@@ -45,6 +46,22 @@ def test_registry_has_dji_msdk_at_scaffold() -> None:
     assert v.name == "dji_msdk_exporter"
     assert v.stage == "scaffold"
     assert str(v) == "dji_msdk_exporter-0.1.0-scaffold"
+
+
+def test_registry_has_skydio_at_scaffold() -> None:
+    assert "skydio" in MODEL_VERSION_REGISTRY
+    v = MODEL_VERSION_REGISTRY["skydio"]
+    assert isinstance(v, AdapterVersion)
+    assert v.name == "skydio_exporter"
+    assert v.stage == "scaffold"
+    assert str(v) == "skydio_exporter-0.1.0-scaffold"
+
+
+def test_registry_contains_both_vendor_adapters() -> None:
+    """Registry has DJI + Skydio at scaffold; both are first-class entries."""
+    assert set(MODEL_VERSION_REGISTRY.keys()) == {"dji_msdk", "skydio"}
+    for v in MODEL_VERSION_REGISTRY.values():
+        assert v.stage == "scaffold"
 
 
 # ---------------------------------------------------------------------------
@@ -253,6 +270,52 @@ def test_dji_msdk_exporter_parse_telemetry_raises_at_scaffold() -> None:
     e = DjiMsdkExporter(vendor_sdk_version="V5")
     with pytest.raises(NotImplementedError, match="ADR-0026"):
         e.parse_telemetry({"some": "blob"})
+
+
+# ---------------------------------------------------------------------------
+# Skydio adapter scaffold gates (parallel to DJI MSDK)
+# ---------------------------------------------------------------------------
+
+
+def test_skydio_exporter_empty_sdk_version_rejected() -> None:
+    with pytest.raises(ValueError, match="vendor_sdk_version"):
+        SkydioExporter(vendor_sdk_version="")
+
+
+def test_skydio_exporter_whitespace_sdk_version_rejected() -> None:
+    with pytest.raises(ValueError, match="vendor_sdk_version"):
+        SkydioExporter(vendor_sdk_version="   ")
+
+
+def test_skydio_exporter_adapter_version_round_trip() -> None:
+    e = SkydioExporter(vendor_sdk_version="CloudAPI v0")
+    assert e.adapter_version_str == "skydio_exporter-0.1.0-scaffold"
+    assert e.adapter_version.stage == "scaffold"
+    assert e.vendor_sdk_version == "CloudAPI v0"
+
+
+def test_skydio_exporter_serialize_raises_at_scaffold() -> None:
+    e = SkydioExporter(vendor_sdk_version="CloudAPI v0")
+    m = _valid_mission()
+    with pytest.raises(NotImplementedError, match="ADR-0026"):
+        e.serialize(m)
+
+
+def test_skydio_exporter_parse_telemetry_raises_at_scaffold() -> None:
+    e = SkydioExporter(vendor_sdk_version="CloudAPI v0")
+    with pytest.raises(NotImplementedError, match="ADR-0026"):
+        e.parse_telemetry({"some": "blob"})
+
+
+def test_skydio_exporter_serialize_error_mentions_dpa_requirement() -> None:
+    """The Skydio scaffold's error message should reference per-tenant DPA + Enterprise subscription."""
+    e = SkydioExporter(vendor_sdk_version="CloudAPI v0")
+    with pytest.raises(NotImplementedError) as exc_info:
+        e.serialize(_valid_mission())
+    msg = str(exc_info.value)
+    assert "Enterprise" in msg or "DPA" in msg, (
+        f"Skydio scaffold error should mention Enterprise subscription or DPA gate; got: {msg}"
+    )
 
 
 # ---------------------------------------------------------------------------
