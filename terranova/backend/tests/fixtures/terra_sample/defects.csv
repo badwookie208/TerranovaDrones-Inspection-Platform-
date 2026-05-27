@@ -1,0 +1,11 @@
+defect_id,latitude,longitude,defect_type,severity,delta_t,affected_modules,thermal_image,rgb_image,confidence
+1,36.0010,-115.5012,Hotspot,2,8.3,1,thermal_001.jpg,rgb_001.jpg,0.92
+2,36.0015,-115.5020,Multi-cell Hotspot,4,15.2,3,thermal_002.jpg,rgb_002.jpg,0.87
+3,36.0020,-115.5030,String Outage,5,,28,thermal_003.jpg,rgb_003.jpg,0.95
+4,36.0025,-115.5040,Soiling,2,,5,thermal_004.jpg,rgb_004.jpg,0.78
+5,36.0030,-115.5050,Vegetation,3,,2,thermal_005.jpg,rgb_005.jpg,0.85
+6,36.0035,-115.5060,Bypass Diode,4,11.0,1,thermal_006.jpg,rgb_006.jpg,0.81
+7,36.0040,-115.5070,PID,3,,8,thermal_007.jpg,rgb_007.jpg,0.74
+8,36.0045,-115.5080,Junction Box,4,9.5,1,thermal_008.jpg,rgb_008.jpg,0.88
+9,36.0050,-115.5090,Cell Crack,3,,1,thermal_009.jpg,rgb_009.jpg,0.91
+10,36.0055,-115.5100,UnknownExperimental,3,,1,thermal_010.jpg,rgb_010.jpg,0.70

@@ -1,0 +1,360 @@
+"""
+Terranova database models.
+
+Conventions:
+- UUIDs for all primary keys (except time-series tables)
+- TimestampMixin on all entities that aren't append-only
+- Multi-tenancy enforced by always scoping queries to organization_id
+- PostGIS Geometry columns use SRID 4326 (WGS84)
+- Asset hierarchy via parent_id self-reference
+
+Do not modify this file without updating ARCHITECTURE.md and writing an
+Alembic migration.
+"""
+
+from datetime import datetime, timezone
+from enum import Enum
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    Column, String, Integer, BigInteger, Float, Boolean, DateTime, ForeignKey,
+    Text, Index, Enum as SAEnum, UniqueConstraint
+)
+from sqlalchemy.dialects.postgresql import UUID as PgUUID, JSONB
+from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
+from geoalchemy2 import Geometry
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ---- Enums ----
+
+class VerticalType(str, Enum):
+    SOLAR = "solar"
+    SUBSTATION = "substation"
+    OIL_GAS = "oil_gas"
+    AGRICULTURE = "agriculture"
+
+
+class AssetType(str, Enum):
+    # Solar
+    INVERTER = "inverter"
+    COMBINER = "combiner"
+    STRING = "string"
+    MODULE = "module"
+    TRACKER_ROW = "tracker_row"
+    # Substation (parked, but schema-ready)
+    TRANSFORMER = "transformer"
+    SWITCHGEAR = "switchgear"
+    BUSHING = "bushing"
+    # Generic
+    OTHER = "other"
+
+
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    ANALYST = "analyst"
+    VIEWER = "viewer"
+    FIELD_TECH = "field_tech"
+
+
+class InspectionStatus(str, Enum):
+    DRAFT = "draft"
+    PROCESSING = "processing"
+    PROCESSED = "processed"
+    REVIEWED = "reviewed"
+    DELIVERED = "delivered"
+    FAILED = "failed"
+
+
+class DefectStatus(str, Enum):
+    NEW = "new"
+    ACKNOWLEDGED = "acknowledged"
+    WORK_ORDERED = "work_ordered"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
+    DISMISSED = "dismissed"
+
+
+# ---- Mixin ----
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+
+# ---- Core entities ----
+
+class Organization(Base, TimestampMixin):
+    __tablename__ = "organizations"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    logo_url: Mapped[str | None] = mapped_column(String(1024))
+    # settings: kwh_price_usd, sun_hours_per_day, module_replacement_cost_usd,
+    # truck_roll_cost_usd, etc. Org-level defaults; overridden by site.settings
+    settings: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+    users = relationship("User", back_populates="organization", cascade="all, delete-orphan")
+    sites = relationship("Site", back_populates="organization", cascade="all, delete-orphan")
+
+
+class User(Base, TimestampMixin):
+    __tablename__ = "users"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    clerk_user_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    full_name: Mapped[str | None] = mapped_column(String(255))
+    role: Mapped[UserRole] = mapped_column(SAEnum(UserRole), default=UserRole.VIEWER, nullable=False)
+
+    organization = relationship("Organization", back_populates="users")
+    __table_args__ = (Index("idx_users_org", "organization_id"),)
+
+
+class Site(Base, TimestampMixin):
+    __tablename__ = "sites"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    vertical: Mapped[VerticalType] = mapped_column(
+        SAEnum(VerticalType), nullable=False, default=VerticalType.SOLAR
+    )
+    location_text: Mapped[str | None] = mapped_column(String(512))
+    centroid: Mapped[str | None] = mapped_column(Geometry("POINT", srid=4326))
+    boundary: Mapped[str | None] = mapped_column(Geometry("POLYGON", srid=4326))
+    capacity_mw: Mapped[float | None] = mapped_column(Float)
+    commissioned_date: Mapped[datetime | None] = mapped_column(DateTime)
+    module_count: Mapped[int | None] = mapped_column(Integer)
+    module_wp: Mapped[int | None] = mapped_column(Integer)  # watts per module
+    settings: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+    organization = relationship("Organization", back_populates="sites")
+    assets = relationship("Asset", back_populates="site", cascade="all, delete-orphan")
+    inspections = relationship("Inspection", back_populates="site", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("idx_sites_org", "organization_id"),
+        Index("idx_sites_centroid", "centroid", postgresql_using="gist"),
+        Index("idx_sites_boundary", "boundary", postgresql_using="gist"),
+    )
+
+
+class Asset(Base, TimestampMixin):
+    __tablename__ = "assets"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    site_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("sites.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    parent_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("assets.id", ondelete="CASCADE"),
+    )
+    # external_id: customer's ID (e.g., INV4-CB12-S7-M18) — important for CMMS mapping
+    external_id: Mapped[str | None] = mapped_column(String(255))
+    asset_type: Mapped[AssetType] = mapped_column(SAEnum(AssetType), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(255))
+    geometry: Mapped[str | None] = mapped_column(Geometry("GEOMETRY", srid=4326))
+    metadata_json: Mapped[dict] = mapped_column(JSONB, default=dict, name="metadata")
+
+    site = relationship("Site", back_populates="assets")
+    parent = relationship("Asset", remote_side="Asset.id", backref="children")
+    defects = relationship("Defect", back_populates="asset")
+    readings = relationship("InverterReading", back_populates="asset")
+
+    __table_args__ = (
+        Index("idx_assets_site", "site_id"),
+        Index("idx_assets_parent", "parent_id"),
+        Index("idx_assets_external_id", "site_id", "external_id"),
+        Index("idx_assets_geometry", "geometry", postgresql_using="gist"),
+        UniqueConstraint("site_id", "external_id", name="uq_asset_external_per_site"),
+    )
+
+
+class Inspection(Base, TimestampMixin):
+    __tablename__ = "inspections"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    site_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("sites.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    inspection_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    status: Mapped[InspectionStatus] = mapped_column(
+        SAEnum(InspectionStatus), default=InspectionStatus.DRAFT, nullable=False
+    )
+    pilot_name: Mapped[str | None] = mapped_column(String(255))
+    drone_model: Mapped[str | None] = mapped_column(String(255))
+    thermal_sensor: Mapped[str | None] = mapped_column(String(255))
+    rgb_sensor: Mapped[str | None] = mapped_column(String(255))
+    flight_altitude_m: Mapped[float | None] = mapped_column(Float)
+    gsd_cm: Mapped[float | None] = mapped_column(Float)
+    ambient_temp_c: Mapped[float | None] = mapped_column(Float)
+    irradiance_w_m2: Mapped[float | None] = mapped_column(Float)
+    wind_speed_ms: Mapped[float | None] = mapped_column(Float)
+    sky_conditions: Mapped[str | None] = mapped_column(String(255))
+    capture_start: Mapped[datetime | None] = mapped_column(DateTime)
+    capture_end: Mapped[datetime | None] = mapped_column(DateTime)
+    orthomosaic_thermal_url: Mapped[str | None] = mapped_column(String(1024))
+    orthomosaic_rgb_url: Mapped[str | None] = mapped_column(String(1024))
+    raw_imagery_url: Mapped[str | None] = mapped_column(String(1024))
+    processing_log: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+    site = relationship("Site", back_populates="inspections")
+    defects = relationship("Defect", back_populates="inspection", cascade="all, delete-orphan")
+    reports = relationship("Report", back_populates="inspection", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index("idx_inspections_site_date", "site_id", "inspection_date"),
+        Index("idx_inspections_status", "status"),
+    )
+
+
+class DefectType(Base):
+    """Taxonomy table. Seeded per vertical."""
+    __tablename__ = "defect_types"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    vertical: Mapped[VerticalType] = mapped_column(SAEnum(VerticalType), nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)  # e.g., "hotspot_multi"
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    iec_reference: Mapped[str | None] = mapped_column(String(64))
+    description: Mapped[str | None] = mapped_column(Text)
+    default_severity: Mapped[int] = mapped_column(Integer, default=3)
+
+    __table_args__ = (
+        UniqueConstraint("vertical", "code", name="uq_defect_type_vertical_code"),
+    )
+
+
+class Defect(Base, TimestampMixin):
+    __tablename__ = "defects"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    inspection_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("inspections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    asset_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("assets.id", ondelete="SET NULL"),
+    )
+    defect_type_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("defect_types.id"),
+        nullable=False,
+    )
+    # severity: 1=INFO, 2=LOW, 3=MEDIUM, 4=HIGH, 5=CRITICAL.
+    # Integer (not Postgres enum) so range queries and arithmetic work.
+    # Named constants live in app/services/correlation_rules.py::Severity.
+    severity: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[DefectStatus] = mapped_column(
+        SAEnum(DefectStatus), default=DefectStatus.NEW, nullable=False
+    )
+    location: Mapped[str | None] = mapped_column(Geometry("POINT", srid=4326))
+    delta_temp_c: Mapped[float | None] = mapped_column(Float)
+    affected_module_count: Mapped[int] = mapped_column(Integer, default=1)
+    thermal_image_url: Mapped[str | None] = mapped_column(String(1024))
+    rgb_image_url: Mapped[str | None] = mapped_column(String(1024))
+    estimated_power_loss_kw: Mapped[float | None] = mapped_column(Float)
+    estimated_annual_loss_usd: Mapped[float | None] = mapped_column(Float)
+    confidence: Mapped[float | None] = mapped_column(Float)  # 0-1
+    recommended_action: Mapped[str | None] = mapped_column(Text)
+    correlation_notes: Mapped[list] = mapped_column(JSONB, default=list)
+    notes: Mapped[str | None] = mapped_column(Text)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)
+    acknowledged_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    inspection = relationship("Inspection", back_populates="defects")
+    asset = relationship("Asset", back_populates="defects")
+    defect_type = relationship("DefectType")
+
+    __table_args__ = (
+        Index("idx_defects_inspection", "inspection_id"),
+        Index("idx_defects_asset", "asset_id"),
+        Index("idx_defects_severity", "severity"),
+        Index("idx_defects_status", "status"),
+        Index("idx_defects_location", "location", postgresql_using="gist"),
+    )
+
+
+class InverterReading(Base):
+    """Time-series production data. Append-only, no updated_at.
+
+    BigInteger PK: SCADA cadences (5-min × hundreds of strings × multi-tenant)
+    can blow past the 2.1B-row 32-bit ceiling; the cost of a wider PK here is
+    negligible compared to a mid-prod migration.
+    """
+    __tablename__ = "inverter_readings"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    asset_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("assets.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    kw_output: Mapped[float] = mapped_column(Float, nullable=False)
+    expected_kw: Mapped[float | None] = mapped_column(Float)
+    irradiance_w_m2: Mapped[float | None] = mapped_column(Float)
+    ambient_temp_c: Mapped[float | None] = mapped_column(Float)
+    source: Mapped[str | None] = mapped_column(String(64))
+
+    asset = relationship("Asset", back_populates="readings")
+
+    __table_args__ = (Index("idx_readings_asset_time", "asset_id", "timestamp"),)
+
+
+class Report(Base, TimestampMixin):
+    """Generated PDFs are immutable. Regenerating creates a new version."""
+    __tablename__ = "reports"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    inspection_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("inspections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    pdf_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    generated_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    template_version: Mapped[str | None] = mapped_column(String(32))
+
+    inspection = relationship("Inspection", back_populates="reports")
+
+    __table_args__ = (Index("idx_reports_inspection", "inspection_id"),)
+
+
+class FeedbackSubmission(Base, TimestampMixin):
+    __tablename__ = "feedback_submissions"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id")
+    )
+    organization_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("organizations.id")
+    )
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    context: Mapped[dict] = mapped_column(JSONB, default=dict)

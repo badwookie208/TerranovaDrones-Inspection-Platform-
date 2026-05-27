@@ -1,0 +1,25 @@
+"""API v1 router aggregation."""
+from fastapi import APIRouter
+
+from app.api.v1 import (
+    assets,
+    correlation,
+    dashboard,
+    defects,
+    feedback,
+    inspections,
+    organizations,
+    reports,
+    sites,
+)
+
+api_router = APIRouter()
+api_router.include_router(organizations.router)
+api_router.include_router(sites.router)
+api_router.include_router(assets.router)
+api_router.include_router(inspections.router)
+api_router.include_router(defects.router)
+api_router.include_router(dashboard.router)
+api_router.include_router(correlation.router)
+api_router.include_router(reports.router)
+api_router.include_router(feedback.router)

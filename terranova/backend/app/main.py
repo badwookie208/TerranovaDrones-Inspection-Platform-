@@ -1,0 +1,82 @@
+"""FastAPI application factory and lifespan."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
+from sqlalchemy.exc import ProgrammingError
+
+from app.api.v1 import api_router
+from app.core.config import get_settings
+from app.core.logging import configure_logging, get_logger
+from app.core.sentry import init_sentry
+from app.db.models import DefectType, VerticalType
+from app.db.session import AsyncSessionLocal
+from app.middleware.errors import register_error_handlers
+from app.middleware.request_id import RequestIdMiddleware
+from app.services.correlation_rules import validate_codes_against_taxonomy
+
+# Initialise Sentry at module load — must happen before the app object is
+# constructed so the FastAPI integration installs cleanly. No-op when
+# SENTRY_DSN isn't set.
+init_sentry()
+
+log = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    configure_logging()
+    settings = get_settings()
+    log.info("startup", env=settings.env)
+
+    # Validate that defect codes referenced by correlation rules exist in the
+    # seeded taxonomy. Skipped silently before the first migration runs.
+    try:
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(DefectType.code).where(DefectType.vertical == VerticalType.SOLAR)
+            )
+            codes = {row[0] for row in result.all()}
+            if codes:
+                validate_codes_against_taxonomy(codes)
+                log.info("taxonomy_validated", code_count=len(codes))
+    except ProgrammingError as e:
+        log.warning("taxonomy_validation_skipped", error=str(e.orig) if e.orig else str(e))
+
+    yield
+    log.info("shutdown")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="Terranova Inspection API",
+        version="0.1.0",
+        description="Drone-based asset inspection for solar PV (v1).",
+        lifespan=lifespan,
+    )
+
+    # Innermost first (CORS). Outermost last (RequestId, so structlog has
+    # request_id bound before anything else runs).
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.add_middleware(RequestIdMiddleware)
+    register_error_handlers(app)
+    app.include_router(api_router, prefix="/api/v1")
+
+    @app.get("/health", tags=["health"])
+    async def health() -> dict:
+        return {"status": "ok"}
+
+    return app
+
+
+app = create_app()

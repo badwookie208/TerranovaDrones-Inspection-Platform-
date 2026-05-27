@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class OrganizationBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    logo_url: str | None = None
+    settings: dict = Field(default_factory=dict)
+
+
+class OrganizationCreate(OrganizationBase):
+    slug: str = Field(..., min_length=1, max_length=255, pattern=r"^[a-z0-9-]+$")
+
+
+class OrganizationUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=255)
+    logo_url: str | None = None
+    settings: dict | None = None
+
+
+class OrganizationRead(OrganizationBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    slug: str
+    created_at: datetime
+    updated_at: datetime

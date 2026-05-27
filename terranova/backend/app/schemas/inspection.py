@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class InspectionBase(BaseModel):
+    inspection_date: datetime
+    status: str = "draft"
+    pilot_name: str | None = Field(None, max_length=255)
+    drone_model: str | None = Field(None, max_length=255)
+    thermal_sensor: str | None = Field(None, max_length=255)
+    rgb_sensor: str | None = Field(None, max_length=255)
+    flight_altitude_m: float | None = None
+    gsd_cm: float | None = None
+    ambient_temp_c: float | None = None
+    irradiance_w_m2: float | None = None
+    wind_speed_ms: float | None = None
+    sky_conditions: str | None = Field(None, max_length=255)
+    capture_start: datetime | None = None
+    capture_end: datetime | None = None
+
+
+class InspectionCreate(InspectionBase):
+    site_id: UUID
+
+
+class InspectionUpdate(BaseModel):
+    inspection_date: datetime | None = None
+    status: str | None = None
+    pilot_name: str | None = Field(None, max_length=255)
+    drone_model: str | None = Field(None, max_length=255)
+    thermal_sensor: str | None = Field(None, max_length=255)
+    rgb_sensor: str | None = Field(None, max_length=255)
+    flight_altitude_m: float | None = None
+    gsd_cm: float | None = None
+    ambient_temp_c: float | None = None
+    irradiance_w_m2: float | None = None
+    wind_speed_ms: float | None = None
+    sky_conditions: str | None = Field(None, max_length=255)
+    capture_start: datetime | None = None
+    capture_end: datetime | None = None
+    orthomosaic_thermal_url: str | None = None
+    orthomosaic_rgb_url: str | None = None
+    raw_imagery_url: str | None = None
+
+
+class InspectionRead(InspectionBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    site_id: UUID
+    orthomosaic_thermal_url: str | None
+    orthomosaic_rgb_url: str | None
+    raw_imagery_url: str | None
+    processing_log: dict
+    created_at: datetime
+    updated_at: datetime

@@ -1,0 +1,101 @@
+"""Organization CRUD.
+
+Organizations are the multi-tenant root. A user can only see their own org
+(read/update/delete). Creating an org is an admin/onboarding flow — exposed
+here for completeness but in production it'd be gated behind a different path.
+"""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Organization
+from app.schemas.organization import (
+    OrganizationCreate,
+    OrganizationRead,
+    OrganizationUpdate,
+)
+
+
+def _to_read(org: Organization) -> OrganizationRead:
+    return OrganizationRead(
+        id=org.id,
+        slug=org.slug,
+        name=org.name,
+        logo_url=org.logo_url,
+        settings=org.settings or {},
+        created_at=org.created_at,
+        updated_at=org.updated_at,
+    )
+
+
+async def list_for_user(
+    session: AsyncSession, org_id: UUID, page: int, page_size: int
+) -> tuple[list[OrganizationRead], int]:
+    # Multi-tenant: a user lists exactly one org (their own).
+    base = select(Organization).where(Organization.id == org_id)
+    total = (
+        await session.execute(select(func.count()).select_from(base.subquery()))
+    ).scalar_one()
+    result = await session.execute(
+        base.offset((page - 1) * page_size).limit(page_size)
+    )
+    return [_to_read(o) for o in result.scalars().all()], total
+
+
+async def get(session: AsyncSession, org_id: UUID, target_id: UUID) -> OrganizationRead:
+    if target_id != org_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    result = await session.execute(select(Organization).where(Organization.id == org_id))
+    org = result.scalar_one_or_none()
+    if not org:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    return _to_read(org)
+
+
+async def create(
+    session: AsyncSession, payload: OrganizationCreate
+) -> OrganizationRead:
+    org = Organization(
+        name=payload.name,
+        slug=payload.slug,
+        logo_url=payload.logo_url,
+        settings=payload.settings,
+    )
+    session.add(org)
+    await session.commit()
+    await session.refresh(org)
+    return _to_read(org)
+
+
+async def update(
+    session: AsyncSession,
+    org_id: UUID,
+    target_id: UUID,
+    payload: OrganizationUpdate,
+) -> OrganizationRead:
+    if target_id != org_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    result = await session.execute(select(Organization).where(Organization.id == org_id))
+    org = result.scalar_one_or_none()
+    if not org:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(org, k, v)
+    await session.commit()
+    await session.refresh(org)
+    return _to_read(org)
+
+
+async def delete(session: AsyncSession, org_id: UUID, target_id: UUID) -> None:
+    if target_id != org_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    result = await session.execute(select(Organization).where(Organization.id == org_id))
+    org = result.scalar_one_or_none()
+    if not org:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    await session.delete(org)
+    await session.commit()

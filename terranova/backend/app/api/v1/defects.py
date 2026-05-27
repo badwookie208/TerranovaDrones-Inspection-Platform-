@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_db
+from app.ingestion.storage import make_store_from_settings
+from app.middleware.auth import CurrentUser, get_current_user
+from app.schemas.common import Paginated
+from app.schemas.defect import AssetPath, DefectCreate, DefectRead, DefectUpdate
+from app.services import defect_service
+
+router = APIRouter(prefix="/defects", tags=["defects"])
+
+
+@router.get("", response_model=Paginated[DefectRead])
+async def list_defects(
+    site_id: UUID | None = Query(None),
+    inspection_id: UUID | None = Query(None),
+    severity_min: int | None = Query(None, ge=1, le=5),
+    status_: str | None = Query(None, alias="status"),
+    date_from: datetime | None = Query(None),
+    date_to: datetime | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> Paginated[DefectRead]:
+    items, total = await defect_service.list_for_org(
+        session,
+        user.organization_id,
+        site_id,
+        inspection_id,
+        severity_min,
+        status_,
+        date_from,
+        date_to,
+        page,
+        page_size,
+    )
+    return Paginated(items=items, total=total, page=page, page_size=page_size)
+
+
+@router.post("", response_model=DefectRead, status_code=status.HTTP_201_CREATED)
+async def create_defect(
+    payload: DefectCreate,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> DefectRead:
+    return await defect_service.create(session, user.organization_id, payload)
+
+
+@router.get("/{defect_id}", response_model=DefectRead)
+async def get_defect(
+    defect_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> DefectRead:
+    return await defect_service.get(session, user.organization_id, defect_id)
+
+
+@router.patch("/{defect_id}", response_model=DefectRead)
+async def update_defect(
+    defect_id: UUID,
+    payload: DefectUpdate,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> DefectRead:
+    return await defect_service.update(
+        session, user.organization_id, defect_id, payload, actor_user_id=user.id
+    )
+
+
+@router.get("/{defect_id}/asset-path", response_model=AssetPath)
+async def get_defect_asset_path(
+    defect_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> AssetPath:
+    return await defect_service.get_asset_path(session, user.organization_id, defect_id)
+
+
+_ALLOWED_PHOTO_TYPES = {
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/heic",
+    "image/webp",
+}
+
+
+@router.post("/{defect_id}/photos", response_model=DefectRead)
+async def upload_defect_photo(
+    defect_id: UUID,
+    file: UploadFile = File(..., description="Field-tech photo from a phone camera"),
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> DefectRead:
+    """Attach a field-tech photo to a defect.
+
+    Uploads to `sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`
+    and appends an entry to the defect's `correlation_notes` JSONB:
+    `{"kind": "field_photo", "url": ..., "uploaded_at": ..., "uploaded_by": ...}`.
+    Returns the updated defect.
+    """
+    if file.content_type and file.content_type not in _ALLOWED_PHOTO_TYPES:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            f"Unsupported photo content type: {file.content_type}",
+        )
+    if file.size is not None and file.size > 20 * 1024 * 1024:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "Photo exceeds 20 MB.",
+        )
+
+    body = await file.read()
+    suffix = Path(file.filename or "photo.jpg").suffix or ".jpg"
+
+    with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as tmp:
+        tmp.write(body)
+        tmp_path = Path(tmp.name)
+    try:
+        result = await defect_service.attach_photo(
+            session,
+            org_id=user.organization_id,
+            defect_id=defect_id,
+            local_path=tmp_path,
+            suffix=suffix,
+            uploader_id=user.id,
+            store=make_store_from_settings(),
+        )
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return result
+
+
+@router.delete("/{defect_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_defect(
+    defect_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    await defect_service.delete(session, user.organization_id, defect_id)

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ site.name }} - Inspection Report</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+
+  {# ===== COVER ===== #}
+  <section class="cover">
+    <div class="cover-header">
+      {% if org.logo_url %}
+      <img src="{{ org.logo_url }}" class="logo-customer" alt="{{ org.name }}">
+      {% endif %}
+      <img src="{{ terranova_logo_url }}" class="logo-terranova" alt="Terranova">
+    </div>
+    <div class="cover-body">
+      <p class="eyebrow">Aerial Thermal Inspection Report</p>
+      <h1>{{ site.name }}</h1>
+      <p class="subtitle">{{ site.capacity_mw }} MW · {{ site.location }}</p>
+    </div>
+    <div class="cover-meta">
+      <div><span>Inspection Date</span><strong>{{ inspection.date | format_date }}</strong></div>
+      <div><span>Report Generated</span><strong>{{ report.generated_at | format_date }}</strong></div>
+      <div><span>Methodology</span><strong>IEC 62446-3</strong></div>
+      <div><span>Drone</span><strong>{{ inspection.drone_model }}</strong></div>
+      <div><span>Pilot</span><strong>{{ inspection.pilot_name }}</strong></div>
+      <div><span>Weather</span><strong>{{ inspection.weather_summary }}</strong></div>
+    </div>
+  </section>
+
+  {# ===== EXECUTIVE SUMMARY ===== #}
+  <section class="page">
+    <header class="page-header">
+      <span>{{ site.name }}</span>
+      <span>Executive Summary</span>
+    </header>
+    <h2>Executive Summary</h2>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <p class="kpi-value">${{ summary.total_annual_loss_usd | format_currency }}</p>
+        <p class="kpi-label">Estimated annual production loss</p>
+      </div>
+      <div class="kpi">
+        <p class="kpi-value">{{ summary.total_defects }}</p>
+        <p class="kpi-label">Total defects identified</p>
+      </div>
+      <div class="kpi">
+        <p class="kpi-value kpi-critical">{{ summary.critical_defects }}</p>
+        <p class="kpi-label">Critical (severity 4–5)</p>
+      </div>
+      <div class="kpi">
+        <p class="kpi-value">{{ summary.recoverable_kw | round(1) }} kW</p>
+        <p class="kpi-label">Recoverable capacity</p>
+      </div>
+    </div>
+
+    <h3>Priority Actions</h3>
+    <ol class="priority-list">
+      {% for action in summary.top_actions %}
+      <li>
+        <div class="priority-content">
+          <strong>{{ action.title }}</strong>
+          <p>{{ action.description }}</p>
+        </div>
+        <div class="priority-value">${{ action.annual_value_usd | format_currency }}/yr</div>
+      </li>
+      {% endfor %}
+    </ol>
+
+    {% if previous_inspection %}
+    <h3>Compared to Previous Inspection ({{ previous_inspection.date | format_date }})</h3>
+    <table class="comparison">
+      <thead>
+        <tr><th></th><th>Previous</th><th>Current</th><th>Change</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Total defects</td>
+          <td>{{ previous_inspection.total_defects }}</td>
+          <td>{{ summary.total_defects }}</td>
+          <td class="{{ 'delta-up' if summary.total_defects > previous_inspection.total_defects else 'delta-down' }}">{{ summary.defect_delta_pct | format_pct }}</td>
+        </tr>
+        <tr>
+          <td>Critical defects</td>
+          <td>{{ previous_inspection.critical_defects }}</td>
+          <td>{{ summary.critical_defects }}</td>
+          <td class="{{ 'delta-up' if summary.critical_defects > previous_inspection.critical_defects else 'delta-down' }}">{{ summary.critical_delta_pct | format_pct }}</td>
+        </tr>
+        <tr>
+          <td>Estimated annual loss</td>
+          <td>${{ previous_inspection.annual_loss_usd | format_currency }}</td>
+          <td>${{ summary.total_annual_loss_usd | format_currency }}</td>
+          <td class="{{ 'delta-up' if summary.total_annual_loss_usd > previous_inspection.annual_loss_usd else 'delta-down' }}">{{ summary.loss_delta_pct | format_pct }}</td>
+        </tr>
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+
+  {# ===== SITE OVERVIEW ===== #}
+  <section class="page">
+    <header class="page-header">
+      <span>{{ site.name }}</span>
+      <span>Site Overview</span>
+    </header>
+    <h2>Site Overview</h2>
+    {% if site.orthomosaic_with_defects_url %}
+    <img src="{{ site.orthomosaic_with_defects_url }}" class="site-map" alt="Site orthomosaic with defects">
+    {% else %}
+    <div class="site-map" style="display:flex;align-items:center;justify-content:center;height:280pt;background:#f9fafb;border:1pt dashed #e5e7eb;color:#6b7280;font-size:9pt;">
+      Orthomosaic not available for this inspection.
+    </div>
+    {% endif %}
+    <div class="legend">
+      <span class="legend-dot sev-5"></span> Critical
+      <span class="legend-dot sev-4"></span> High
+      <span class="legend-dot sev-3"></span> Medium
+      <span class="legend-dot sev-2"></span> Low
+      <span class="legend-dot sev-1"></span> Info
+    </div>
+
+    <h3>Defect Distribution by Inverter Block</h3>
+    <table class="block-table">
+      <thead>
+        <tr><th>Block</th><th>Defects</th><th>Critical</th><th>Est. Annual Loss</th></tr>
+      </thead>
+      <tbody>
+        {% for block in summary.by_block %}
+        <tr>
+          <td>{{ block.name }}</td>
+          <td>{{ block.defect_count }}</td>
+          <td>{{ block.critical_count }}</td>
+          <td>${{ block.annual_loss_usd | format_currency }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# ===== CRITICAL FINDINGS ===== #}
+  {% for defect in critical_defects %}
+  <section class="page finding-page">
+    <header class="page-header">
+      <span>{{ site.name }}</span>
+      <span>Critical Finding {{ loop.index }} of {{ critical_defects | length }}</span>
+    </header>
+    <div class="finding-header">
+      <span class="severity-badge sev-{{ defect.severity }}">Severity {{ defect.severity }}</span>
+      <h2>{{ defect.type_display }}</h2>
+      <p class="asset-path">{{ defect.asset_path }}</p>
+    </div>
+
+    <div class="image-pair">
+      <figure>
+        <img src="{{ defect.thermal_image_url }}" alt="Thermal">
+        <figcaption>Thermal · Δ{{ defect.delta_temp_c | round(1) }}°C</figcaption>
+      </figure>
+      <figure>
+        <img src="{{ defect.rgb_image_url }}" alt="RGB">
+        <figcaption>Visible spectrum</figcaption>
+      </figure>
+    </div>
+
+    <div class="finding-data">
+      <div><span>GPS</span><strong>{{ defect.lat | round(6) }}, {{ defect.lng | round(6) }}</strong></div>
+      <div><span>Affected Modules</span><strong>{{ defect.affected_modules }}</strong></div>
+      <div><span>Est. Annual Loss</span><strong>${{ defect.annual_loss_usd | format_currency }}</strong></div>
+      <div><span>String Underperformance</span><strong>{{ defect.string_underperformance_pct | format_pct }}</strong></div>
+    </div>
+
+    <h3>Recommended Action</h3>
+    <p class="action">{{ defect.recommended_action }}</p>
+
+    {% if defect.correlation_notes %}
+    <h3>Notes</h3>
+    <ul class="notes">
+      {% for note in defect.correlation_notes %}
+      <li>{{ note }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endfor %}
+
+  {# ===== PRODUCTION CORRELATION ===== #}
+  {% if has_scada %}
+  <section class="page">
+    <header class="page-header">
+      <span>{{ site.name }}</span>
+      <span>Production Correlation</span>
+    </header>
+    <h2>Production Correlation</h2>
+    <p class="lede">SCADA data from the 30 days preceding the inspection was correlated against drone-detected defects to identify underperforming strings and quantify financial impact.</p>
+
+    <table class="correlation-table">
+      <thead>
+        <tr><th>Asset</th><th>Underperform</th><th>Linked Defects</th><th>Annual Loss</th><th>Action</th></tr>
+      </thead>
+      <tbody>
+        {% for c in correlations %}
+        <tr>
+          <td>{{ c.asset_path }}</td>
+          <td>{{ c.underperformance_pct | format_pct }}</td>
+          <td>{{ c.linked_defect_count }}</td>
+          <td>${{ c.annual_loss_usd | format_currency }}</td>
+          <td>{{ c.action_summary }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  {# ===== DEFECT INVENTORY ===== #}
+  <section class="page">
+    <header class="page-header">
+      <span>{{ site.name }}</span>
+      <span>Defect Inventory</span>
+    </header>
+    <h2>Defect Inventory</h2>
+    <table class="inventory-table">
+      <thead>
+        <tr>
+          <th>ID</th><th>Type</th><th>Severity</th><th>Asset</th><th>Est. Loss/yr</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in all_defects %}
+        <tr>
+          <td class="mono">{{ d.id_short }}</td>
+          <td>{{ d.type_display }}</td>
+          <td><span class="sev-pill sev-{{ d.severity }}">{{ d.severity }}</span></td>
+          <td>{{ d.asset_path }}</td>
+          <td>${{ d.annual_loss_usd | format_currency }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# ===== METHODOLOGY ===== #}
+  <section class="page">
+    <header class="page-header">
+      <span>{{ site.name }}</span>
+      <span>Methodology</span>
+    </header>
+    <h2>Methodology</h2>
+    <p>This inspection was conducted in accordance with IEC 62446-3 guidelines for outdoor infrared thermography of photovoltaic modules. Capture parameters and processing methodology are documented below.</p>
+
+    <h3>Capture Conditions</h3>
+    <ul>
+      <li>Irradiance during capture: ≥{{ inspection.min_irradiance_w_m2 }} W/m²</li>
+      <li>Ambient temperature: {{ inspection.ambient_temp_c }}°C</li>
+      <li>Wind speed: {{ inspection.wind_speed_ms }} m/s</li>
+      <li>Sky conditions: {{ inspection.sky_conditions }}</li>
+      <li>Time of capture: {{ inspection.capture_start_local }} – {{ inspection.capture_end_local }} local</li>
+    </ul>
+
+    <h3>Equipment</h3>
+    <ul>
+      <li>Drone: {{ inspection.drone_model }}</li>
+      <li>Thermal sensor: {{ inspection.thermal_sensor }}, radiometric R-JPEG</li>
+      <li>Visible sensor: {{ inspection.rgb_sensor }}</li>
+      <li>Flight altitude: {{ inspection.flight_altitude_m }} m AGL</li>
+      <li>Ground sampling distance: {{ inspection.gsd_cm }} cm/px</li>
+    </ul>
+
+    <h3>Processing</h3>
+    <p>Imagery was processed using DJI Terra for orthomosaic generation and radiometric calibration. Defect detection performed using Terranova's classification models. Severity scored 1–5 based on thermal delta-T, affected area, and string-level production impact where SCADA data was available.</p>
+
+    <h3>Limitations</h3>
+    <p>Aerial thermal inspection identifies surface temperature anomalies indicative of module defects. Conclusive root cause analysis may require on-site IV curve tracing, electroluminescence imaging, or module disassembly. All recommendations are based on best available data; actual results may vary with site conditions, repair quality, and weather.</p>
+  </section>
+
+  <footer class="report-footer">
+    <p>Generated by Terranova · {{ report.id_short }} · {{ report.generated_at | format_datetime }}</p>
+  </footer>
+
+</body>
+</html>

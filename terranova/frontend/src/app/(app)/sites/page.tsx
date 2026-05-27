@@ -1,0 +1,204 @@
+'use client';
+
+import Link from 'next/link';
+import { Plus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+
+import { PageHeader } from '@/components/page-header';
+import { PageShell } from '@/components/page-shell';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useSitesQuery, type SiteRead } from '@/hooks/use-sites';
+import { formatDate, formatNumber } from '@/lib/utils';
+
+type SortKey = 'name' | 'capacity_mw' | 'module_count' | 'commissioned_date';
+
+export default function SitesPage() {
+  const { data, isLoading, error } = useSitesQuery();
+  const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const filtered = useMemo(() => {
+    const items = data?.items ?? [];
+    const q = search.toLowerCase().trim();
+    const matched = q
+      ? items.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            (s.location_text ?? '').toLowerCase().includes(q),
+        )
+      : items;
+    const sorted = [...matched].sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (av < bv) return sortDir === 'asc' ? -1 : 1;
+      if (av > bv) return sortDir === 'asc' ? 1 : -1;
+      return 0;
+    });
+    return sorted;
+  }, [data, search, sortKey, sortDir]);
+
+  const toggleSort = (k: SortKey) => {
+    if (k === sortKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortKey(k);
+      setSortDir('asc');
+    }
+  };
+
+  return (
+    <PageShell>
+      <PageHeader
+        title="Sites"
+        description="Solar plants and inspection sites in your portfolio."
+        actions={
+          <Button>
+            <Plus className="h-4 w-4" />
+            New site
+          </Button>
+        }
+      />
+
+      <div className="flex items-center gap-2">
+        <Input
+          placeholder="Filter by name or location…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="max-w-sm"
+        />
+        {data ? (
+          <span className="text-xs text-muted-foreground">
+            {filtered.length} of {data.total}
+          </span>
+        ) : null}
+      </div>
+
+      {isLoading ? (
+        <SitesSkeleton />
+      ) : error ? (
+        <ErrorState message={(error as Error).message} />
+      ) : filtered.length === 0 ? (
+        <EmptyState />
+      ) : (
+        <div className="rounded-lg border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <SortableHead label="Name" onClick={() => toggleSort('name')} active={sortKey === 'name'} dir={sortDir} />
+                <TableHead>Vertical</TableHead>
+                <TableHead>Location</TableHead>
+                <SortableHead label="Capacity (MW)" onClick={() => toggleSort('capacity_mw')} active={sortKey === 'capacity_mw'} dir={sortDir} />
+                <SortableHead label="Modules" onClick={() => toggleSort('module_count')} active={sortKey === 'module_count'} dir={sortDir} />
+                <SortableHead label="Commissioned" onClick={() => toggleSort('commissioned_date')} active={sortKey === 'commissioned_date'} dir={sortDir} />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((s: SiteRead) => (
+                <TableRow key={s.id}>
+                  <TableCell>
+                    <Link
+                      href={`/sites/${s.id}`}
+                      className="font-medium hover:underline"
+                    >
+                      {s.name}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{s.vertical}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {s.location_text ?? '—'}
+                  </TableCell>
+                  <TableCell>{formatNumber(s.capacity_mw)}</TableCell>
+                  <TableCell>{formatNumber(s.module_count)}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {formatDate(s.commissioned_date)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </PageShell>
+  );
+}
+
+function SortableHead({
+  label,
+  onClick,
+  active,
+  dir,
+}: {
+  label: string;
+  onClick: () => void;
+  active: boolean;
+  dir: 'asc' | 'desc';
+}) {
+  return (
+    <TableHead>
+      <button
+        onClick={onClick}
+        className="flex items-center gap-1 text-left font-medium text-muted-foreground hover:text-foreground"
+      >
+        {label}
+        {active ? <span aria-hidden>{dir === 'asc' ? '▲' : '▼'}</span> : null}
+      </button>
+    </TableHead>
+  );
+}
+
+function SitesSkeleton() {
+  return (
+    <div className="rounded-lg border bg-card">
+      {[1, 2, 3].map((i) => (
+        <div
+          key={i}
+          className="flex h-14 animate-pulse items-center gap-6 border-b border-border px-4 last:border-b-0"
+        >
+          <div className="h-3 w-40 rounded bg-muted" />
+          <div className="h-3 w-16 rounded bg-muted" />
+          <div className="h-3 w-24 rounded bg-muted" />
+          <div className="h-3 w-12 rounded bg-muted" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ErrorState({ message }: { message: string }) {
+  return (
+    <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
+      <p className="font-medium">Couldn&apos;t load sites.</p>
+      <p className="mt-1 text-xs opacity-80">{message}</p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Check that the backend is running at{' '}
+        <code>{process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000'}</code>{' '}
+        and that <code>AUTH_DEV_BYPASS=true</code> is set on the backend (you&apos;re
+        signed in as a dev user).
+      </p>
+    </div>
+  );
+}
+
+function EmptyState() {
+  return (
+    <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center">
+      <p className="text-sm font-medium">No sites yet.</p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Run <code>python -m app.scripts.seed_dev</code> on the backend to seed
+        the demo dataset.
+      </p>
+    </div>
+  );
+}
