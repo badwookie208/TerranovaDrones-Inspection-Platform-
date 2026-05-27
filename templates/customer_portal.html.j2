@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+{# Standalone offline-capable customer inspection portal. Single HTML file.
+   No CDN deps. Anomaly data + thumbnails embedded as JSON + base64 data URIs.
+   Salvaged shape from HelioSight prototypes (Field_Hub + Ops_Console; May 2026).
+   Per ADR-0031 forward-work (customer-facing portal) + the 2026-05-26
+   HelioSight salvage decision. #}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ site.name }} — Inspection Portal</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif; color: #111827; background: #f3f4f6; }
+  body { padding: 0 0 60px 0; line-height: 1.45; font-size: 14px; }
+
+  /* Header */
+  header.app {
+    background: #1f2937; color: #f9fafb;
+    padding: 20px 32px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  header.app .brand { font-weight: 700; letter-spacing: 0.5px; font-size: 14px; color: #9ca3af; text-transform: uppercase; }
+  header.app h1 { margin: 4px 0 0 0; font-size: 22px; font-weight: 600; }
+  header.app .meta { text-align: right; font-size: 12px; color: #d1d5db; }
+  header.app .meta .v { color: #f9fafb; font-weight: 600; }
+
+  /* Container */
+  main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
+
+  /* CFO headline card */
+  .headline {
+    background: white; border-left: 4px solid #f59e0b;
+    padding: 18px 22px; border-radius: 6px; margin-bottom: 18px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .headline .label { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #6b7280; }
+  .headline .value { font-size: 28px; font-weight: 700; margin-top: 4px; }
+  .headline .note { font-size: 12px; color: #6b7280; margin-top: 4px; }
+
+  /* KPI grid */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: white; padding: 16px; border-radius: 6px; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .kpi .num { font-size: 22px; font-weight: 700; }
+  .kpi .lbl { font-size: 10px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
+  .kpi.critical .num { color: #dc2626; }
+
+  /* Filter bar */
+  .filters {
+    background: white; padding: 12px 16px; border-radius: 6px; margin-bottom: 18px;
+    display: flex; gap: 24px; align-items: center; flex-wrap: wrap;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .filters label { font-size: 12px; color: #374151; display: flex; align-items: center; gap: 6px; }
+  .filters label input[type=checkbox] { margin: 0 4px 0 0; }
+  .filters .group { display: flex; align-items: center; gap: 12px; }
+  .filters .group-label { font-size: 11px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
+  .filters .reset {
+    margin-left: auto; background: #e5e7eb; color: #374151; border: none;
+    padding: 6px 12px; border-radius: 4px; font-size: 12px; cursor: pointer;
+  }
+  .filters .reset:hover { background: #d1d5db; }
+
+  /* Priority pills */
+  .priority-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 10px; font-weight: 700; color: white;
+  }
+  .priority-P0 { background: #dc2626; }
+  .priority-P1 { background: #ea580c; }
+  .priority-P2 { background: #ca8a04; }
+  .priority-P3 { background: #6b7280; }
+
+  /* Map */
+  .map-card { background: white; padding: 14px; border-radius: 6px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .map-card h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; font-weight: 600; }
+  .map-svg { width: 100%; height: 280px; border: 1px solid #e5e7eb; border-radius: 4px; background: #f9fafb; }
+  .map-svg circle.anomaly { cursor: pointer; }
+  .map-svg circle.anomaly:hover { stroke: #1f2937; stroke-width: 2; }
+  .map-svg circle.hidden-anomaly { display: none; }
+  .map-svg .axis-label { fill: #9ca3af; font-size: 9px; }
+
+  /* Table */
+  .table-card { background: white; border-radius: 6px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04); margin-bottom: 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  thead th {
+    background: #f9fafb; text-align: left; padding: 10px 12px;
+    font-weight: 600; color: #374151; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+    border-bottom: 1px solid #e5e7eb; cursor: pointer; user-select: none;
+  }
+  thead th:hover { background: #f3f4f6; }
+  thead th .arrow { font-size: 9px; margin-left: 4px; color: #9ca3af; }
+  tbody td { padding: 10px 12px; border-bottom: 1px solid #f3f4f6; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #f9fafb; }
+  tbody tr.selected { background: #fef3c7; }
+  tbody tr.hidden-row { display: none; }
+
+  /* Detail panel */
+  .detail-panel { background: white; border-radius: 6px; padding: 18px 22px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .detail-panel.empty .empty-state { color: #9ca3af; font-style: italic; text-align: center; padding: 40px 0; }
+  .detail-panel.empty .detail-content { display: none; }
+  .detail-panel:not(.empty) .empty-state { display: none; }
+  .detail-panel h3 { margin: 0 0 6px 0; font-size: 16px; }
+  .detail-panel .meta { color: #6b7280; font-size: 12px; margin-bottom: 12px; }
+  .detail-panel .images { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0; }
+  .detail-panel .images img { width: 100%; border-radius: 4px; border: 1px solid #d1d5db; }
+  .detail-panel .images .caption { font-size: 11px; color: #6b7280; text-align: center; margin-top: 4px; }
+  .detail-panel .action {
+    background: #fef9c3; border-left: 3px solid #f59e0b;
+    padding: 8px 12px; border-radius: 4px; margin-top: 12px; font-size: 13px;
+  }
+
+  /* Stats footer */
+  .footer-stats { font-size: 11px; color: #6b7280; margin-top: 12px; text-align: right; }
+
+  /* Print: hide filters + use full width */
+  @media print {
+    body { background: white; }
+    .filters, .map-card { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="app">
+  <div>
+    <div class="brand">Terranova Drones · Inspection Portal</div>
+    <h1>{{ site.name }}</h1>
+  </div>
+  <div class="meta">
+    <div><span>{{ customer.name }}</span></div>
+    <div>Flight {{ flight.date }} · Report {{ report.generated_on }}</div>
+    <div class="v">{{ report.id }}</div>
+  </div>
+</header>
+
+<main>
+
+{% if summary.p1_recoverable_annual_usd > 0 %}
+<div class="headline">
+  <div class="label">Estimated Annual Loss Recoverable (P0 + P1)</div>
+  <div class="value">${{ "{:,.0f}".format(summary.p1_recoverable_annual_usd) }}</div>
+  <div class="note">If all P0 (safety) and P1 (urgent) anomalies are repaired at the modeled tariff of ${{ loss_model.tariff_usd_per_kwh }}/kWh.</div>
+</div>
+{% endif %}
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="num" id="kpi-count">{{ summary.anomaly_count }}</div><div class="lbl">Anomalies (visible / total)</div></div>
+  <div class="kpi critical"><div class="num">{{ summary.high_severity_count }}</div><div class="lbl">High severity</div></div>
+  <div class="kpi"><div class="num">{{ "%.1f"|format(summary.affected_kw) }} kW</div><div class="lbl">Affected capacity</div></div>
+  <div class="kpi"><div class="num">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</div><div class="lbl">Total annual $ loss</div></div>
+</div>
+
+<div class="filters">
+  <div class="group">
+    <span class="group-label">Priority</span>
+    <label><input type="checkbox" data-priority="P0" checked> <span class="priority-pill priority-P0">P0</span></label>
+    <label><input type="checkbox" data-priority="P1" checked> <span class="priority-pill priority-P1">P1</span></label>
+    <label><input type="checkbox" data-priority="P2" checked> <span class="priority-pill priority-P2">P2</span></label>
+    <label><input type="checkbox" data-priority="P3" checked> <span class="priority-pill priority-P3">P3</span></label>
+  </div>
+  <div class="group">
+    <span class="group-label">Min |ΔT| °C</span>
+    <input type="range" id="min-delta-t" min="0" max="30" value="0" step="1" style="width: 140px;">
+    <span id="min-delta-t-value" style="font-weight: 600; color: #374151; min-width: 24px;">0</span>
+  </div>
+  <button class="reset" id="reset-filters">Reset</button>
+</div>
+
+<div class="map-card">
+  <h3>Anomaly map (relative positions; click a dot to view detail)</h3>
+  <svg class="map-svg" id="anomaly-map" preserveAspectRatio="xMidYMid meet"></svg>
+</div>
+
+<div class="table-card">
+  <table>
+    <thead>
+      <tr>
+        <th data-sort="id">ID <span class="arrow"></span></th>
+        <th data-sort="class_name">Class <span class="arrow"></span></th>
+        <th data-sort="address">Inverter / String <span class="arrow"></span></th>
+        <th data-sort="priority">Priority <span class="arrow"></span></th>
+        <th data-sort="delta_t_c" data-numeric="1">ΔT <span class="arrow"></span></th>
+        <th data-sort="kw_affected" data-numeric="1">kW <span class="arrow"></span></th>
+        <th data-sort="annual_loss_usd" data-numeric="1">$ loss <span class="arrow"></span></th>
+      </tr>
+    </thead>
+    <tbody id="anomaly-tbody">
+      {% for a in anomalies %}
+      <tr data-anomaly-id="{{ a.id }}" data-priority="{{ a.priority }}" data-delta-t-abs="{{ "%.1f"|format(a.delta_t_c|abs) }}">
+        <td>{{ a.id }}</td>
+        <td>{{ a.class_name }}</td>
+        <td>{{ a.address }}</td>
+        <td><span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span></td>
+        <td>{{ "%+.1f"|format(a.delta_t_c) }} °C</td>
+        <td>{{ "%.2f"|format(a.kw_affected) }}</td>
+        <td>${{ "{:,.0f}".format(a.annual_loss_usd) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="footer-stats" style="padding: 8px 16px;"><span id="filter-stats">{{ summary.anomaly_count }} of {{ summary.anomaly_count }} shown</span></div>
+</div>
+
+<div class="detail-panel empty" id="detail-panel">
+  <div class="empty-state">Click any anomaly in the table or the map above to view detail.</div>
+  <div class="detail-content">
+    <h3 id="detail-title"></h3>
+    <div class="meta" id="detail-meta"></div>
+    <div class="images">
+      <div><img id="detail-thermal" alt="Thermal"><div class="caption">Thermal radiometric</div></div>
+      <div><img id="detail-rgb" alt="RGB"><div class="caption">RGB orthomosaic crop</div></div>
+    </div>
+    <div class="action" id="detail-action"></div>
+  </div>
+</div>
+
+</main>
+
+<script>
+{# Embedded JSON data — single source of truth for the JS layer. #}
+const ANOMALIES = {{ anomalies_json | safe }};
+
+// --------------------------------------------------------------------------
+// State
+// --------------------------------------------------------------------------
+const filterState = {
+  priorities: new Set(['P0', 'P1', 'P2', 'P3']),
+  minDeltaT: 0,
+  sortKey: null,
+  sortAsc: true,
+};
+
+// --------------------------------------------------------------------------
+// Helpers
+// --------------------------------------------------------------------------
+function isVisible(a) {
+  if (!filterState.priorities.has(a.priority)) return false;
+  if (Math.abs(a.delta_t_c) < filterState.minDeltaT) return false;
+  return true;
+}
+
+function applyFilters() {
+  const tbody = document.getElementById('anomaly-tbody');
+  let visible = 0;
+  for (const row of tbody.querySelectorAll('tr')) {
+    const id = row.dataset.anomalyId;
+    const a = ANOMALIES.find(x => x.id === id);
+    if (isVisible(a)) {
+      row.classList.remove('hidden-row');
+      visible++;
+    } else {
+      row.classList.add('hidden-row');
+    }
+  }
+  // Map dots
+  for (const c of document.querySelectorAll('#anomaly-map circle.anomaly')) {
+    const id = c.dataset.anomalyId;
+    const a = ANOMALIES.find(x => x.id === id);
+    c.classList.toggle('hidden-anomaly', !isVisible(a));
+  }
+  document.getElementById('filter-stats').textContent = visible + ' of ' + ANOMALIES.length + ' shown';
+  document.getElementById('kpi-count').textContent = visible;
+}
+
+function sortBy(key, isNumeric) {
+  if (filterState.sortKey === key) {
+    filterState.sortAsc = !filterState.sortAsc;
+  } else {
+    filterState.sortKey = key;
+    filterState.sortAsc = true;
+  }
+  const tbody = document.getElementById('anomaly-tbody');
+  const rows = Array.from(tbody.querySelectorAll('tr'));
+  rows.sort((r1, r2) => {
+    const a1 = ANOMALIES.find(x => x.id === r1.dataset.anomalyId);
+    const a2 = ANOMALIES.find(x => x.id === r2.dataset.anomalyId);
+    let v1 = a1[key]; let v2 = a2[key];
+    if (isNumeric) { v1 = Number(v1); v2 = Number(v2); }
+    if (v1 < v2) return filterState.sortAsc ? -1 : 1;
+    if (v1 > v2) return filterState.sortAsc ? 1 : -1;
+    return 0;
+  });
+  for (const r of rows) tbody.appendChild(r);
+  // Update arrows
+  for (const th of document.querySelectorAll('thead th')) {
+    const arr = th.querySelector('.arrow');
+    if (arr) arr.textContent = th.dataset.sort === key ? (filterState.sortAsc ? '▲' : '▼') : '';
+  }
+}
+
+function selectAnomaly(id) {
+  const a = ANOMALIES.find(x => x.id === id);
+  if (!a) return;
+  const panel = document.getElementById('detail-panel');
+  panel.classList.remove('empty');
+  document.getElementById('detail-title').innerHTML = a.id + ' — ' + escapeHtml(a.class_name) +
+    ' <span class="priority-pill priority-' + a.priority + '">' + a.priority + '</span>';
+  document.getElementById('detail-meta').textContent =
+    a.address + ' · ΔT ' + (a.delta_t_c > 0 ? '+' : '') + a.delta_t_c.toFixed(1) + '°C · $' +
+    a.annual_loss_usd.toLocaleString('en-US', {maximumFractionDigits: 0}) + '/yr · (' +
+    a.lat.toFixed(6) + ', ' + a.lon.toFixed(6) + ')';
+  document.getElementById('detail-thermal').src = a.thermal_thumbnail || '';
+  document.getElementById('detail-rgb').src = a.rgb_thumbnail || '';
+  document.getElementById('detail-action').textContent = a.recommended_action;
+  // Highlight selected row
+  for (const r of document.querySelectorAll('tbody tr')) {
+    r.classList.toggle('selected', r.dataset.anomalyId === id);
+  }
+  // Scroll detail panel into view
+  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// --------------------------------------------------------------------------
+// Build map (SVG with relative coordinates)
+// --------------------------------------------------------------------------
+function buildMap() {
+  if (ANOMALIES.length === 0) return;
+  const svg = document.getElementById('anomaly-map');
+  const W = 800, H = 280, PAD = 30;
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+  const lats = ANOMALIES.map(a => a.lat);
+  const lons = ANOMALIES.map(a => a.lon);
+  const latMin = Math.min(...lats), latMax = Math.max(...lats);
+  const lonMin = Math.min(...lons), lonMax = Math.max(...lons);
+  // Pad so points don't sit on the boundary
+  const latRange = (latMax - latMin) || 0.0001;
+  const lonRange = (lonMax - lonMin) || 0.0001;
+
+  function project(lat, lon) {
+    const x = PAD + ((lon - lonMin) / lonRange) * (W - 2 * PAD);
+    const y = PAD + (1 - (lat - latMin) / latRange) * (H - 2 * PAD);
+    return [x, y];
+  }
+
+  // Axis labels
+  const labels = [
+    { x: 4, y: 14, t: lonMin.toFixed(5) + ' W → ' + lonMax.toFixed(5) },
+    { x: 4, y: H - 4, t: latMin.toFixed(5) + ' N → ' + latMax.toFixed(5) },
+  ];
+  for (const l of labels) {
+    const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    t.setAttribute('x', l.x); t.setAttribute('y', l.y); t.setAttribute('class', 'axis-label');
+    t.textContent = l.t;
+    svg.appendChild(t);
+  }
+
+  const colors = { P0: '#dc2626', P1: '#ea580c', P2: '#ca8a04', P3: '#6b7280' };
+
+  for (const a of ANOMALIES) {
+    const [x, y] = project(a.lat, a.lon);
+    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    c.setAttribute('cx', x); c.setAttribute('cy', y);
+    c.setAttribute('r', a.priority === 'P0' ? 7 : a.priority === 'P1' ? 6 : a.priority === 'P2' ? 5 : 4);
+    c.setAttribute('fill', colors[a.priority] || '#6b7280');
+    c.setAttribute('fill-opacity', '0.75');
+    c.setAttribute('class', 'anomaly');
+    c.dataset.anomalyId = a.id;
+    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    title.textContent = a.id + ' · ' + a.class_name + ' · ΔT ' + a.delta_t_c.toFixed(1) + '°C';
+    c.appendChild(title);
+    c.addEventListener('click', () => selectAnomaly(a.id));
+    svg.appendChild(c);
+  }
+}
+
+// --------------------------------------------------------------------------
+// Wire up
+// --------------------------------------------------------------------------
+function wireUp() {
+  // Priority checkboxes
+  for (const cb of document.querySelectorAll('input[type=checkbox][data-priority]')) {
+    cb.addEventListener('change', () => {
+      const p = cb.dataset.priority;
+      if (cb.checked) filterState.priorities.add(p);
+      else filterState.priorities.delete(p);
+      applyFilters();
+    });
+  }
+  // Min ΔT slider
+  const slider = document.getElementById('min-delta-t');
+  const sliderLabel = document.getElementById('min-delta-t-value');
+  slider.addEventListener('input', () => {
+    filterState.minDeltaT = Number(slider.value);
+    sliderLabel.textContent = filterState.minDeltaT;
+    applyFilters();
+  });
+  // Reset filters
+  document.getElementById('reset-filters').addEventListener('click', () => {
+    filterState.priorities = new Set(['P0', 'P1', 'P2', 'P3']);
+    filterState.minDeltaT = 0;
+    for (const cb of document.querySelectorAll('input[type=checkbox][data-priority]')) cb.checked = true;
+    slider.value = '0'; sliderLabel.textContent = '0';
+    applyFilters();
+  });
+  // Row click
+  for (const r of document.querySelectorAll('#anomaly-tbody tr')) {
+    r.addEventListener('click', () => selectAnomaly(r.dataset.anomalyId));
+  }
+  // Header sort
+  for (const th of document.querySelectorAll('thead th[data-sort]')) {
+    th.addEventListener('click', () => sortBy(th.dataset.sort, th.dataset.numeric === '1'));
+  }
+}
+
+// --------------------------------------------------------------------------
+// Init
+// --------------------------------------------------------------------------
+buildMap();
+wireUp();
+applyFilters();
+</script>
+
+</body>
+</html>

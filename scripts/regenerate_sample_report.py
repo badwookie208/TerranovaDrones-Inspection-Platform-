@@ -32,6 +32,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from tnv.classify import ClassifiedAnomaly, severity_to_priority
+from tnv.customer_portal import render_portal
 from tnv.production_loss import LossModel, compute_per_anomaly_loss, summarize
 from tnv.report import generate
 
@@ -255,6 +256,12 @@ def main() -> int:
     # Render HTML + PDF.
     pdf_path = generate(SAMPLE_SITE)
     print(f"PDF: {pdf_path}")
+
+    # Render standalone offline customer portal (single-file HTML with
+    # embedded thumbnails as base64 data URIs).
+    portal_path = render_portal(SAMPLE_SITE)
+    portal_size_kb = portal_path.stat().st_size // 1024
+    print(f"Portal: {portal_path} ({portal_size_kb} KB)")
     return 0
 
 
