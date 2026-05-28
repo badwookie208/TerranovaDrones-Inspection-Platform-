@@ -8,7 +8,14 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { track } from '@/lib/analytics';
 
-const CAL_LINK = 'https://cal.com/terranova/feedback';
+// Env-overridable so we can repoint these without a rebuild flag tweak.
+const CAL_LINK =
+  process.env.NEXT_PUBLIC_HELP_CAL_URL || 'https://cal.com/terranova/feedback';
+const DOCS_LINK =
+  process.env.NEXT_PUBLIC_DOCS_URL ||
+  'https://github.com/terranova/terranova-inspection-platform/tree/main/docs';
+const STATUS_LINK =
+  process.env.NEXT_PUBLIC_STATUS_URL || 'https://status.terranova.dev';
 
 export default function HelpPage() {
   return (
@@ -77,7 +84,7 @@ export default function HelpPage() {
           <CardContent>
             <Button asChild variant="outline" size="sm">
               <a
-                href="https://github.com/terranova/terranova-inspection-platform/tree/main/docs"
+                href={DOCS_LINK}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => track('help_docs_clicked')}
@@ -100,7 +107,7 @@ export default function HelpPage() {
           <CardContent>
             <Button asChild variant="outline" size="sm">
               <a
-                href="https://status.terranova.dev"
+                href={STATUS_LINK}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => track('help_status_clicked')}

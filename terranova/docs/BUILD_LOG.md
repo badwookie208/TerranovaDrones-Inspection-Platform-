@@ -13,6 +13,38 @@ By: <human or agent name>
 
 ---
 
+## 2026-05-28 — Low/polish: lasso select + tile prefetch + adjacent-strings heuristic + Help URLs
+
+### Lasso polygon selection on the site map
+
+- **`lasso-overlay.tsx`** (new) — SVG capture surface that records pointer samples, draws the in-progress polygon with a dashed yellow stroke, and closes on `pointerup`. Skips redundant samples within 4 px to keep the polygon tractable. Exports `pointInPolygon` (ray-cast) for the parent's hit-test.
+- **`site-map.tsx`** gets a `selectionMode: 'pan' | 'lasso'` prop and an `onLassoComplete` callback. The overlay closes over `mapRef.current.unproject` via a `getLngLat` prop so polygon math stays in WGS84.
+- **`sites/[id]/page.tsx`** adds a Pan/Lasso toggle in the top-right overlay stack (lucide `MousePointer2` + `Lasso`). Lasso results union into the existing `selectedIds` set — the bulk action bar from the high-impact bundle just picks them up.
+
+### Per-site Mapbox tile prefetch (field mode)
+
+- **`lib/map-prefetch.ts`** (new) — computes a bbox from defect locations + site centroid, walks the tile grid for zooms 14–16, and fires `fetch()` per tile URL. The service worker (added in the offline-mode bundle) catches the response and stashes it in `TILES_CACHE`. Capped at 200 tiles per call with concurrency 6.
+- **Field site page** kicks off the prefetch once per site visit via an effect keyed on `siteId + defects.length + !!centroid`. AbortController cleanup so a navigate-away cancels in-flight tile fetches.
+
+### `adjacent_strings_normal` heuristic (correlation engine)
+
+- The `Adjacent strings normal?` correlation signal was hardcoded `True`. Now derived from coverage: if affected modules are <30% of the inverter's total modules, adjacent strings are presumed normal (localized issue); else widespread (combiner/inverter-level) and the signal flips to `False`.
+- `_DESCENDANTS_SQL` CTE now selects `asset_type::text` alongside `id` so we can compute the module-typed denominator.
+- A more rigorous version would compare per-string SCADA underperformance against siblings under the same combiner; deferred until we have consistent string-level production data.
+
+### Help-page URLs via env
+
+- `NEXT_PUBLIC_HELP_CAL_URL`, `NEXT_PUBLIC_DOCS_URL`, `NEXT_PUBLIC_STATUS_URL` added to `frontend/.env.example`. `/help` reads them with the current strings as fallbacks — lets a deploy repoint links without a code change.
+
+### Known issues / followups
+
+- Lasso tested by inspection only — verify against a real browser before the next demo.
+- 30% widespread cutoff is a guess; refine once we have a few real sites to calibrate against.
+
+By: Claude (auto)
+
+---
+
 ## 2026-05-28 — Medium deferreds: last_seen tracking + inspection/defect/report detail pages
 
 ### `users.last_seen_at` + weekly-digest active-users count
