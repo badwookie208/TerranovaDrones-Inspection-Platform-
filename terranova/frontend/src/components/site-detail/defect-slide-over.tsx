@@ -36,6 +36,26 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
     setNotes(defect.notes ?? '');
   }, [defect.id, defect.notes]);
 
+  // Wire the page-level A/E keyboard shortcuts. The page dispatches a
+  // CustomEvent('terranova:defect-shortcut') on keypress; we listen here so
+  // the handler is bound to the currently-selected defect.
+  useEffect(() => {
+    const handle = (e: Event) => {
+      const detail = (e as CustomEvent<{ kind: 'acknowledge' | 'export' }>).detail;
+      if (!detail) return;
+      if (detail.kind === 'acknowledge') {
+        if (defect.status !== 'acknowledged') {
+          handleStatusChange('acknowledged');
+        }
+      } else if (detail.kind === 'export') {
+        handleExport();
+      }
+    };
+    window.addEventListener('terranova:defect-shortcut', handle);
+    return () => window.removeEventListener('terranova:defect-shortcut', handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defect.id, defect.status, pathData]);
+
   const handleStatusChange = (newStatus: string) => {
     mutation.mutate(
       { defectId: defect.id, patch: { status: newStatus } },

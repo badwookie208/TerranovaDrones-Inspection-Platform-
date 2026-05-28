@@ -10,10 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.schemas.common import Paginated
 from app.schemas.defect import AssetPath, DefectCreate, DefectRead, DefectUpdate
 from app.services import defect_service
+from app.services.image_utils import normalize_image_for_web
 
 router = APIRouter(prefix="/defects", tags=["defects"])
 
@@ -90,6 +91,7 @@ _ALLOWED_PHOTO_TYPES = {
     "image/jpg",
     "image/png",
     "image/heic",
+    "image/heif",
     "image/webp",
 }
 
@@ -98,15 +100,18 @@ _ALLOWED_PHOTO_TYPES = {
 async def upload_defect_photo(
     defect_id: UUID,
     file: UploadFile = File(..., description="Field-tech photo from a phone camera"),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_role("field_tech", "admin")),
     session: AsyncSession = Depends(get_db),
 ) -> DefectRead:
     """Attach a field-tech photo to a defect.
 
-    Uploads to `sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`
+    Restricted to `field_tech` and `admin` roles (analysts and viewers are
+    read-only on defect annotations). Uploads to
+    `sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`
     and appends an entry to the defect's `correlation_notes` JSONB:
     `{"kind": "field_photo", "url": ..., "uploaded_at": ..., "uploaded_by": ...}`.
-    Returns the updated defect.
+    HEIC uploads (iPhone default) are converted to JPEG before being stored
+    so the web preview + PDF renderer can display them.
     """
     if file.content_type and file.content_type not in _ALLOWED_PHOTO_TYPES:
         raise HTTPException(
@@ -125,6 +130,8 @@ async def upload_defect_photo(
     with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as tmp:
         tmp.write(body)
         tmp_path = Path(tmp.name)
+    # Convert HEIC → JPEG (in place or to a sibling file) before upload.
+    tmp_path, suffix = normalize_image_for_web(tmp_path, suffix)
     try:
         result = await defect_service.attach_photo(
             session,

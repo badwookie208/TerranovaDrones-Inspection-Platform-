@@ -259,10 +259,13 @@ export interface paths {
          * Upload Defect Photo
          * @description Attach a field-tech photo to a defect.
          *
-         *     Uploads to `sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`
+         *     Restricted to `field_tech` and `admin` roles (analysts and viewers are
+         *     read-only on defect annotations). Uploads to
+         *     `sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`
          *     and appends an entry to the defect's `correlation_notes` JSONB:
          *     `{"kind": "field_photo", "url": ..., "uploaded_at": ..., "uploaded_by": ...}`.
-         *     Returns the updated defect.
+         *     HEIC uploads (iPhone default) are converted to JPEG before being stored
+         *     so the web preview + PDF renderer can display them.
          */
         post: operations["upload_defect_photo_api_v1_defects__defect_id__photos_post"];
         delete?: never;
@@ -368,6 +371,29 @@ export interface paths {
         put?: never;
         /** Submit Feedback */
         post: operations["submit_feedback_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clerk/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clerk Webhook
+         * @description Handle Clerk user.created / user.updated / user.deleted events.
+         *
+         *     Verifies the svix signature when `CLERK_WEBHOOK_SIGNING_SECRET` is set.
+         *     Skipped (with a warning) when blank — acceptable in dev, never in prod.
+         */
+        post: operations["clerk_webhook_api_v1_clerk_webhook_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2424,6 +2450,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clerk_webhook_api_v1_clerk_webhook_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

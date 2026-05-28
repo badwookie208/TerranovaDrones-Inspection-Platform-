@@ -112,8 +112,18 @@ export function useAssetPathQuery(defectId: string | null) {
   });
 }
 
+async function _resolveAuthToken(): Promise<string | null> {
+  const devBypass = process.env.NEXT_PUBLIC_AUTH_DEV_BYPASS === 'true';
+  if (devBypass) {
+    const email = localStorage.getItem('terranova:dev_user_email');
+    return email ? `dev-${email}` : null;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const w = window as any;
+  return (await w.Clerk?.session?.getToken?.()) ?? null;
+}
+
 export function useDefectMutation(siteId: string | undefined) {
-  const api = useApiClient();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({
@@ -123,12 +133,34 @@ export function useDefectMutation(siteId: string | undefined) {
       defectId: string;
       patch: { status?: string; notes?: string | null };
     }) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const res = await (api as any).PATCH(`/api/v1/defects/${defectId}`, {
+      const { performJsonMutationOrQueue } = await import('@/lib/offline-queue');
+      const baseUrl =
+        process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+      const token = await _resolveAuthToken();
+      const result = await performJsonMutationOrQueue({
+        url: `${baseUrl}/api/v1/defects/${defectId}`,
+        method: 'PATCH',
+        authToken: token,
         body: patch,
+        kind: 'patch-defect',
+        label: `Defect ${defectId.slice(0, 8)} ${
+          patch.status ? `→ ${patch.status}` : 'notes'
+        }`,
       });
-      if (res.error) throw new Error('Failed to update defect');
-      return res.data as DefectRead;
+      if (result.queued) {
+        // Returning the patch shape lets the UI show optimistic state until
+        // the queue replays and refetches the real defect.
+        return {
+          id: defectId,
+          ...patch,
+          _queued_offline: true,
+        } as unknown as DefectRead;
+      }
+      const { response } = result;
+      if (!response.ok) {
+        throw new Error(`Failed to update defect (${response.status})`);
+      }
+      return (await response.json()) as DefectRead;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['defects', 'by-site', siteId] });
