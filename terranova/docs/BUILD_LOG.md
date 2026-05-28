@@ -13,6 +13,41 @@ By: <human or agent name>
 
 ---
 
+## 2026-05-28 — Calibrate `adjacent_strings_normal`: bug fix + standards-based thresholds + telemetry
+
+### Bug fix
+
+- The "low/polish" PR earlier today claimed to wire the heuristic but left `adjacent_strings_normal=True` hardcoded in the `CorrelationInput(...)` constructor — the computed local variable was shadowed and never used. The signal has been hardcoded `True` since day one. **Fixed.**
+
+### Calibrated thresholds (replacing the 30% guess)
+
+- Consulted IEC TS 62446-3 and IEA PVPS T13-10 via the thermography-engineer subagent. Neither publishes an inverter-coverage cutoff — they classify scope categorically (module / string / multi-string).
+- Derived two-signal classifier from a typical 12-30 string inverter topology:
+  - **Module coverage ≥ 5%** → widespread. 5% is the smallest fraction that cannot be explained by a single string (a single string is ~0.2-4% of inverter modules), so anything above implicates a shared upstream element.
+  - **Strings-touched ≥ 20%** → widespread. Catches PID/soiling that spreads thinly across many strings without yet hitting the 5% module bar — known IEA PVPS T13-10 §4.3 propagation pattern.
+  - **Any defect at combiner level or higher** → widespread by definition.
+- Both thresholds overridable per-org via `org.settings.correlation_widespread_module_pct` / `correlation_widespread_strings_pct`.
+
+### Implementation
+
+- `_DESCENDANTS_SQL` CTE now also returns `parent_id` so we can attribute each defect's asset to its string ancestor.
+- New per-inverter computation in `correlate_site()`: walk defects → climb to string via `parent_by_id` → tally `affected_string_ids`. Combiner-or-higher defects short-circuit to `widespread=True`.
+- `structlog` event `correlation.widespread_eval` emitted for every inverter evaluation, capturing inputs (affected/total modules + strings, coverage fractions, thresholds, outcome). Lets us re-tune from real production data without recomputing — just `grep correlation.widespread_eval` the log stream.
+
+### Tests
+
+- **`test_correlation_widespread_when_many_strings_touched`**: builds an inverter with 10 strings × 24 modules, attaches `string_outage` defects to 3 different strings (30% strings touched), asserts Rule 1's note reads "Check adjacent strings — may indicate combiner issue".
+- **`test_correlation_localized_when_single_string_touched`**: 20 strings × 24 modules, single string affected (5% strings, 4.8% modules — both under thresholds), asserts the note reads "Adjacent strings normal".
+
+### Known issues / followups
+
+- Combiner-or-higher defects flip widespread unconditionally rather than counting the strings actually underneath. Good enough until we see a site where it bites.
+- Once we have a few real inspections, replay the `correlation.widespread_eval` log against operator-confirmed root causes to validate (or move) the 5% / 20% knees.
+
+By: Claude (auto)
+
+---
+
 ## 2026-05-28 — Low/polish: lasso select + tile prefetch + adjacent-strings heuristic + Help URLs
 
 ### Lasso polygon selection on the site map

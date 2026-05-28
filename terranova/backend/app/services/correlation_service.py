@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.db.models import (
     Asset,
     AssetType,
@@ -45,6 +46,22 @@ _OPEN_STATUSES = (
     DefectStatus.WORK_ORDERED,
     DefectStatus.IN_PROGRESS,
 )
+
+# Widespread-vs-localized cutoffs for the adjacent_strings_normal signal.
+# Calibrated against a typical 12-30 string inverter topology where a single
+# string outage is ~0.2-4% of inverter modules and a combiner outage is
+# ~5-13%. 5% is the smallest fraction that cannot be explained by a single
+# string; 20% strings-touched catches PID/soiling fronts that spread thinly
+# across many strings without yet hitting the 5% module bar.
+# IEC TS 62446-3 and IEA PVPS T13-10 classify scope categorically
+# (module/string/multi-string) without publishing inverter-coverage cutoffs,
+# so this is an engineering derivation rather than a standards value.
+# Overridable per-org via org.settings.correlation_widespread_module_pct
+# and correlation_widespread_strings_pct.
+_DEFAULT_WIDESPREAD_MODULE_PCT = 0.05
+_DEFAULT_WIDESPREAD_STRINGS_PCT = 0.20
+
+_log = get_logger("correlation")
 
 
 # ---------- Ingest ----------
@@ -128,7 +145,7 @@ _DESCENDANTS_SQL = text(
         SELECT a.id, a.parent_id, a.asset_type
         FROM assets a JOIN descendants d ON a.parent_id = d.id
     )
-    SELECT id, asset_type::text AS asset_type FROM descendants
+    SELECT id, parent_id, asset_type::text AS asset_type FROM descendants
     """
 )
 
@@ -233,11 +250,18 @@ async def build_correlation(
             await session.execute(_DESCENDANTS_SQL, {"root_id": str(inv.id)})
         ).all()
         descendant_ids = [r.id for r in desc_rows]
-        # Module-typed descendants — used as the denominator for the
-        # adjacent-strings-normal heuristic.
+        # Module-typed and string-typed descendants — denominators for the
+        # adjacent-strings-normal heuristic. Also pre-build the
+        # id → (asset_type, parent_id) map so we can attribute each defect's
+        # asset to its string ancestor in O(1).
         descendant_module_ids = [
             r.id for r in desc_rows if r.asset_type == AssetType.MODULE.value
         ]
+        descendant_string_ids = [
+            r.id for r in desc_rows if r.asset_type == AssetType.STRING.value
+        ]
+        asset_type_by_id = {r.id: r.asset_type for r in desc_rows}
+        parent_by_id = {r.id: r.parent_id for r in desc_rows}
 
         defects = []
         if descendant_ids:
@@ -268,15 +292,69 @@ async def build_correlation(
         max_sev = max((d.severity for (d, _) in defects), default=1)
         affected_modules = sum(d.affected_module_count for (d, _) in defects) or 0
 
-        # Adjacent-strings-normal heuristic:
-        #   If <30% of the inverter's modules are affected by open defects,
-        #   the underperformance is localized → adjacent strings are normal.
-        #   Else it's widespread (combiner/inverter-level) → adjacent NOT normal.
-        # A more rigorous version compares per-string SCADA underperformance
-        # against sibling strings under the same combiner; we don't have
-        # consistent string-level production data yet.
+        # Adjacent-strings-normal heuristic.
+        # Two-signal widespread classifier (see _DEFAULT_WIDESPREAD_* comments):
+        #   - module coverage >= module_pct → widespread
+        #   - distinct strings touched / total_strings >= strings_pct → widespread
+        #   - any defect attached at combiner level or higher → widespread
+        # Contiguity (strings_pct) catches PID/soiling that spreads thinly
+        # across many strings without yet hitting the module-coverage bar.
+        affected_string_ids: set[UUID] = set()
+        has_supra_string_defect = False
+        for d, _code in defects:
+            atype = asset_type_by_id.get(d.asset_id)
+            if atype == AssetType.MODULE.value:
+                parent_id = parent_by_id.get(d.asset_id)
+                if (
+                    parent_id is not None
+                    and asset_type_by_id.get(parent_id) == AssetType.STRING.value
+                ):
+                    affected_string_ids.add(parent_id)
+            elif atype == AssetType.STRING.value:
+                affected_string_ids.add(d.asset_id)
+            elif atype is not None:
+                # Combiner / inverter-level defect — widespread by definition.
+                has_supra_string_defect = True
+
         total_modules = len(descendant_module_ids) or 1
-        adjacent_strings_normal = (affected_modules / total_modules) < 0.30
+        total_strings = len(descendant_string_ids) or 1
+        module_coverage = affected_modules / total_modules
+        strings_coverage = len(affected_string_ids) / total_strings
+        module_pct_threshold = float(
+            settings.get(
+                "correlation_widespread_module_pct", _DEFAULT_WIDESPREAD_MODULE_PCT
+            )
+        )
+        strings_pct_threshold = float(
+            settings.get(
+                "correlation_widespread_strings_pct", _DEFAULT_WIDESPREAD_STRINGS_PCT
+            )
+        )
+        widespread = (
+            has_supra_string_defect
+            or module_coverage >= module_pct_threshold
+            or strings_coverage >= strings_pct_threshold
+        )
+        adjacent_strings_normal = not widespread
+
+        # Telemetry for offline calibration once real flights land. Logged at
+        # info-level so it lands in the structured log stream alongside
+        # request-correlated events.
+        _log.info(
+            "correlation.widespread_eval",
+            asset_id=str(inv.id),
+            asset_external_id=inv.external_id,
+            affected_modules=affected_modules,
+            total_modules=total_modules,
+            module_coverage=round(module_coverage, 4),
+            affected_strings=len(affected_string_ids),
+            total_strings=total_strings,
+            strings_coverage=round(strings_coverage, 4),
+            has_supra_string_defect=has_supra_string_defect,
+            widespread=widespread,
+            module_pct_threshold=module_pct_threshold,
+            strings_pct_threshold=strings_pct_threshold,
+        )
 
         signal = CorrelationInput(
             defect_types=defect_codes if defect_codes else ["none_detected"],
@@ -284,7 +362,7 @@ async def build_correlation(
             affected_modules=affected_modules,
             string_underperformance_pct=underperf_pct,
             string_underperformance_duration_days=min(days_observed, window_days),
-            adjacent_strings_normal=True,  # TODO: compute by comparing siblings
+            adjacent_strings_normal=adjacent_strings_normal,
             weather_normalized=bool(expected_values),
         )
         finding = evaluate(

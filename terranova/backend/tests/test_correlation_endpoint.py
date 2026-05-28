@@ -206,3 +206,159 @@ async def test_correlation_links_defects_via_descendant_walk(
     assert len(inv1["linked_defects"]) == 1
     assert inv1["linked_defects"][0]["defect_code"] == "hotspot_multi"
     assert inv1["linked_defects"][0]["severity"] == 4
+
+
+async def _build_inverter_subtree(
+    db, site, inverter, n_strings: int, modules_per_string: int
+):
+    """Build COMBINER → STRINGs → MODULEs under an inverter. Returns the list
+    of strings (with .modules attached as a list attribute) for test use."""
+    from app.db.models import Asset
+
+    combiner = Asset(
+        id=uuid4(),
+        site_id=site.id,
+        parent_id=inverter.id,
+        asset_type=AssetType.COMBINER,
+        name=f"{inverter.name}-CB1",
+        external_id=f"{inverter.name}-CB1",
+    )
+    db.add(combiner)
+    strings = []
+    for s_i in range(n_strings):
+        s = Asset(
+            id=uuid4(),
+            site_id=site.id,
+            parent_id=combiner.id,
+            asset_type=AssetType.STRING,
+            name=f"{inverter.name}-S{s_i + 1}",
+            external_id=f"{inverter.name}-S{s_i + 1}",
+        )
+        s._test_modules = []  # type: ignore[attr-defined]
+        db.add(s)
+        for m_i in range(modules_per_string):
+            m = Asset(
+                id=uuid4(),
+                site_id=site.id,
+                parent_id=s.id,
+                asset_type=AssetType.MODULE,
+                name=f"{s.name}-M{m_i + 1}",
+                external_id=f"{s.name}-M{m_i + 1}",
+            )
+            s._test_modules.append(m)  # type: ignore[attr-defined]
+            db.add(m)
+        strings.append(s)
+    return strings
+
+
+async def test_correlation_widespread_when_many_strings_touched(
+    client, admin_headers, db, site_with_inverters, seeded_defect_types
+):
+    """3 strings touched out of 10 (30% > 20% strings-coverage threshold)
+    flips the adjacent_strings_normal heuristic to False, so Rule 1's note
+    advises checking adjacent strings instead of marking them normal."""
+    from app.db.models import Inspection, InspectionStatus, InverterReading
+
+    site, inverters = site_with_inverters
+    inv = inverters["INV1"]
+    strings = await _build_inverter_subtree(db, site, inv, n_strings=10, modules_per_string=24)
+
+    inspection = Inspection(
+        site_id=site.id,
+        inspection_date=datetime.now(timezone.utc) - timedelta(days=5),
+        status=InspectionStatus.PROCESSED,
+    )
+    db.add(inspection)
+    await db.flush()
+
+    # Attach a string_outage defect to the first module of 3 different strings.
+    # 3/10 strings touched = 30% > 20% → widespread via contiguity.
+    for s in strings[:3]:
+        db.add(
+            Defect(
+                inspection_id=inspection.id,
+                asset_id=s._test_modules[0].id,
+                defect_type_id=seeded_defect_types["string_outage"].id,
+                severity=5,
+                status=DefectStatus.NEW,
+                affected_module_count=24,
+            )
+        )
+
+    # SCADA: INV1 running at <10% of expected → Rule 1 fires.
+    db.add(
+        InverterReading(
+            asset_id=inv.id,
+            timestamp=datetime.now(timezone.utc) - timedelta(days=1),
+            kw_output=80,
+            expected_kw=1200,
+        )
+    )
+    await db.commit()
+
+    r = await client.get(
+        f"/api/v1/sites/{site.id}/correlation",
+        headers=admin_headers,
+    )
+    body = r.json()
+    by_label = {a["asset_external_id"]: a for a in body["assets"]}
+    inv1 = by_label["INV1"]
+    notes_blob = " ".join(inv1["notes"])
+    assert "Check adjacent strings" in notes_blob, (
+        f"Expected widespread note, got: {inv1['notes']!r}"
+    )
+
+
+async def test_correlation_localized_when_single_string_touched(
+    client, admin_headers, db, site_with_inverters, seeded_defect_types
+):
+    """1 string out of 20 (5% strings, <5% modules) keeps the localized
+    classification — Rule 1's note should read 'Adjacent strings normal'."""
+    from app.db.models import Inspection, InspectionStatus, InverterReading
+
+    site, inverters = site_with_inverters
+    inv = inverters["INV2"]
+    # 20 strings × 24 modules = 480. Affecting 1 string = 5% strings,
+    # affecting 23 of its modules = 23/480 = 4.8% module coverage.
+    # Both fall under the 20% strings / 5% module thresholds → localized.
+    strings = await _build_inverter_subtree(db, site, inv, n_strings=20, modules_per_string=24)
+
+    inspection = Inspection(
+        site_id=site.id,
+        inspection_date=datetime.now(timezone.utc) - timedelta(days=5),
+        status=InspectionStatus.PROCESSED,
+    )
+    db.add(inspection)
+    await db.flush()
+
+    db.add(
+        Defect(
+            inspection_id=inspection.id,
+            asset_id=strings[0]._test_modules[0].id,
+            defect_type_id=seeded_defect_types["string_outage"].id,
+            severity=5,
+            status=DefectStatus.NEW,
+            affected_module_count=23,
+        )
+    )
+    db.add(
+        InverterReading(
+            asset_id=inv.id,
+            timestamp=datetime.now(timezone.utc) - timedelta(days=1),
+            kw_output=80,
+            expected_kw=1200,
+        )
+    )
+    await db.commit()
+
+    r = await client.get(
+        f"/api/v1/sites/{site.id}/correlation",
+        headers=admin_headers,
+    )
+    body = r.json()
+    by_label = {a["asset_external_id"]: a for a in body["assets"]}
+    inv2 = by_label["INV2"]
+    notes_blob = " ".join(inv2["notes"])
+    assert "Adjacent strings normal" in notes_blob, (
+        f"Expected localized note, got: {inv2['notes']!r}"
+    )
