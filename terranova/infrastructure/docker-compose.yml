@@ -1,0 +1,93 @@
+services:
+  postgres:
+    image: postgis/postgis:15-3.4
+    environment:
+      POSTGRES_USER: terranova
+      POSTGRES_PASSWORD: terranova
+      POSTGRES_DB: terranova
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U terranova -d terranova"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  titiler:
+    image: ghcr.io/developmentseed/titiler:latest
+    environment:
+      # Read COGs / GeoTIFFs from MinIO via the S3 protocol.
+      AWS_ACCESS_KEY_ID: minio
+      AWS_SECRET_ACCESS_KEY: miniopass
+      AWS_S3_ENDPOINT: http://minio:9000
+      AWS_VIRTUAL_HOSTING: "FALSE"
+      AWS_HTTPS: "NO"
+      CPL_VSIL_CURL_USE_HEAD: "FALSE"
+      GDAL_DISABLE_READDIR_ON_OPEN: "EMPTY_DIR"
+      # CORS so the browser can fetch tiles from titiler directly.
+      CORS_ORIGINS: "*"
+    ports:
+      - "8001:8000"
+    depends_on:
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniopass
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    environment:
+      ENV: local
+      DATABASE_URL: postgresql+asyncpg://terranova:terranova@postgres:5432/terranova
+      AUTH_DEV_BYPASS: "true"
+      CORS_ORIGINS: http://localhost:3000
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: terranova-dev
+      S3_ACCESS_KEY: minio
+      S3_SECRET_KEY: miniopass
+      LOG_LEVEL: INFO
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../backend/app:/app/app
+      - ../backend/alembic:/app/alembic
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host", "0.0.0.0",
+        "--port", "8000",
+        "--reload",
+      ]
+
+volumes:
+  postgres_data:
+  minio_data:

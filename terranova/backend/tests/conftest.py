@@ -1,0 +1,212 @@
+"""Pytest fixtures.
+
+Strategy:
+- Env vars set BEFORE app modules import (so the engine binds to the test DB
+  and AUTH_DEV_BYPASS is on).
+- Schema created once per session via `Base.metadata.create_all`. We do not
+  run Alembic in tests — migrations get a separate `integration` marker test.
+- Each test truncates all tables before running, then creates the org/users
+  it needs via the `seeded_org` fixture.
+
+Required: a running Postgres+PostGIS at TEST_DATABASE_URL (default:
+postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_test).
+"""
+from __future__ import annotations
+
+import os
+from uuid import uuid4
+
+# IMPORTANT: env must be set before importing app.*
+os.environ.setdefault("ENV", "test")
+os.environ.setdefault("AUTH_DEV_BYPASS", "true")
+os.environ.setdefault(
+    "DATABASE_URL",
+    os.environ.get(
+        "TEST_DATABASE_URL",
+        "postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_test",
+    ),
+)
+
+import pytest  # noqa: E402
+import pytest_asyncio  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from app.db.models import (  # noqa: E402
+    Base,
+    DefectType,
+    Organization,
+    User,
+    UserRole,
+    VerticalType,
+)
+from app.db.session import AsyncSessionLocal, engine  # noqa: E402
+from app.main import create_app  # noqa: E402
+
+
+@pytest_asyncio.fixture(scope="session", autouse=True)
+async def setup_database():
+    """Create schema and seed defect_types once per test session."""
+    async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def clean_tables():
+    """Truncate all data tables before each test (defect_types reseeded per-test)."""
+    async with AsyncSessionLocal() as s:
+        # Order matters — children before parents. Easier: CASCADE everything.
+        for table in reversed(Base.metadata.sorted_tables):
+            await s.execute(text(f'TRUNCATE TABLE "{table.name}" RESTART IDENTITY CASCADE'))
+        await s.commit()
+    yield
+
+
+@pytest_asyncio.fixture
+async def db():
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
+@pytest_asyncio.fixture
+async def seeded_full_taxonomy(db):
+    """All 11 solar defect codes seeded — for parser/pipeline tests that
+    exercise the full Terra type mapping."""
+    codes = [
+        ("hotspot_single", "Single-cell hotspot", 2),
+        ("hotspot_multi", "Multi-cell hotspot cluster", 4),
+        ("bypass_diode", "Bypass diode failure", 4),
+        ("string_outage", "String outage", 5),
+        ("pid", "Potential induced degradation", 3),
+        ("cell_crack", "Cell crack", 3),
+        ("soiling", "Soiling", 2),
+        ("vegetation", "Vegetation shading", 3),
+        ("junction_box", "Junction box failure", 4),
+        ("disconnected", "Disconnected module", 5),
+        ("none_detected", "No defect detected", 1),
+    ]
+    rows = [
+        DefectType(
+            id=uuid4(),
+            vertical=VerticalType.SOLAR,
+            code=c,
+            display_name=name,
+            default_severity=sev,
+        )
+        for c, name, sev in codes
+    ]
+    db.add_all(rows)
+    await db.commit()
+    return {r.code: r for r in rows}
+
+
+@pytest_asyncio.fixture
+async def seeded_defect_types(db):
+    """Insert a handful of solar defect_types for tests to reference."""
+    rows = [
+        DefectType(
+            id=uuid4(),
+            vertical=VerticalType.SOLAR,
+            code="hotspot_multi",
+            display_name="Multi-cell hotspot",
+            iec_reference="62446-3 §6.2.2",
+            default_severity=4,
+        ),
+        DefectType(
+            id=uuid4(),
+            vertical=VerticalType.SOLAR,
+            code="string_outage",
+            display_name="String outage",
+            iec_reference="62446-3 §6.4",
+            default_severity=5,
+        ),
+        DefectType(
+            id=uuid4(),
+            vertical=VerticalType.SOLAR,
+            code="soiling",
+            display_name="Soiling",
+            iec_reference="62446-3 §6.6",
+            default_severity=2,
+        ),
+    ]
+    db.add_all(rows)
+    await db.commit()
+    return {r.code: r for r in rows}
+
+
+@pytest_asyncio.fixture
+async def seeded_org(db):
+    """Create one org + admin + viewer. Returns (org, admin, viewer)."""
+    org = Organization(name="Test Org", slug="test-org")
+    db.add(org)
+    await db.flush()
+    admin = User(
+        organization_id=org.id,
+        clerk_user_id="user_test_admin",
+        email="admin@test.dev",
+        full_name="Admin",
+        role=UserRole.ADMIN,
+    )
+    viewer = User(
+        organization_id=org.id,
+        clerk_user_id="user_test_viewer",
+        email="viewer@test.dev",
+        full_name="Viewer",
+        role=UserRole.VIEWER,
+    )
+    db.add_all([admin, viewer])
+    await db.commit()
+    await db.refresh(org)
+    await db.refresh(admin)
+    await db.refresh(viewer)
+    return org, admin, viewer
+
+
+@pytest_asyncio.fixture
+async def seeded_other_org(db):
+    """A second, unrelated org + user — used for cross-tenant isolation tests."""
+    org = Organization(name="Other Org", slug="other-org")
+    db.add(org)
+    await db.flush()
+    user = User(
+        organization_id=org.id,
+        clerk_user_id="user_other_admin",
+        email="other@test.dev",
+        full_name="Other Admin",
+        role=UserRole.ADMIN,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(org)
+    return org, user
+
+
+@pytest.fixture
+def admin_headers():
+    return {"Authorization": "Bearer dev-admin@test.dev"}
+
+
+@pytest.fixture
+def viewer_headers():
+    return {"Authorization": "Bearer dev-viewer@test.dev"}
+
+
+@pytest.fixture
+def other_headers():
+    return {"Authorization": "Bearer dev-other@test.dev"}
+
+
+@pytest_asyncio.fixture
+async def client():
+    app = create_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as c:
+        yield c

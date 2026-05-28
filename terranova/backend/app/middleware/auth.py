@@ -1,0 +1,147 @@
+"""Clerk JWT verification + dev-bypass auth.
+
+Authentication runs as a FastAPI dependency (`get_current_user`), not as an
+ASGI middleware — that's the idiomatic FastAPI pattern and lets us inject the
+DB session via the existing `get_db` dep. The "middleware" wording in the
+prompt refers to the concept (a request-level interceptor), not Starlette's
+specific middleware class.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from uuid import UUID
+
+import httpx
+import jwt
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.core.logging import get_logger
+from app.db.models import User
+from app.db.session import get_db
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class CurrentUser:
+    id: UUID
+    organization_id: UUID
+    clerk_user_id: str
+    email: str
+    role: str
+
+
+class _JWKSCache:
+    """Caches the Clerk JWKS in-process. Refetches on a kid miss."""
+
+    def __init__(self) -> None:
+        self._keys: dict[str, dict] = {}
+
+    async def get_key(self, jwks_url: str, kid: str) -> dict | None:
+        if kid in self._keys:
+            return self._keys[kid]
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(jwks_url)
+            r.raise_for_status()
+            data = r.json()
+        self._keys = {k["kid"]: k for k in data.get("keys", [])}
+        return self._keys.get(kid)
+
+
+@lru_cache
+def _jwks_cache() -> _JWKSCache:
+    return _JWKSCache()
+
+
+def _extract_bearer(request: Request) -> str | None:
+    auth = request.headers.get("authorization")
+    if not auth:
+        return None
+    parts = auth.split(maxsplit=1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    return parts[1].strip()
+
+
+async def _decode_clerk_jwt(token: str, settings: Settings) -> dict:
+    if not settings.clerk_jwks_url:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "Clerk JWKS not configured",
+        )
+    header = jwt.get_unverified_header(token)
+    kid = header.get("kid")
+    if not kid:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token missing kid header")
+
+    jwk_data = await _jwks_cache().get_key(settings.clerk_jwks_url, kid)
+    if not jwk_data:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown signing key")
+
+    public_key = jwt.algorithms.RSAAlgorithm.from_jwk(jwk_data)
+    kwargs: dict = {
+        "algorithms": ["RS256"],
+        "options": {"verify_aud": bool(settings.clerk_audience)},
+    }
+    if settings.clerk_issuer:
+        kwargs["issuer"] = settings.clerk_issuer
+    if settings.clerk_audience:
+        kwargs["audience"] = settings.clerk_audience
+    return jwt.decode(token, public_key, **kwargs)
+
+
+async def get_current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> CurrentUser:
+    token = _extract_bearer(request)
+    if not token:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing bearer token")
+
+    user_row: User | None = None
+
+    if settings.auth_dev_bypass and token.startswith("dev-"):
+        email = token.removeprefix("dev-")
+        result = await session.execute(select(User).where(User.email == email))
+        user_row = result.scalar_one_or_none()
+    else:
+        try:
+            claims = await _decode_clerk_jwt(token, settings)
+        except jwt.PyJWTError as e:
+            log.warning("jwt_decode_failed", error=str(e))
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from e
+        clerk_user_id = claims.get("sub")
+        if not clerk_user_id:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token missing sub")
+        result = await session.execute(
+            select(User).where(User.clerk_user_id == clerk_user_id)
+        )
+        user_row = result.scalar_one_or_none()
+
+    if user_row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not provisioned")
+
+    role_value = user_row.role.value if hasattr(user_row.role, "value") else user_row.role
+    return CurrentUser(
+        id=user_row.id,
+        organization_id=user_row.organization_id,
+        clerk_user_id=user_row.clerk_user_id,
+        email=user_row.email,
+        role=role_value,
+    )
+
+
+def require_role(*allowed: str):
+    """Dependency factory: enforce one of the given roles on the route."""
+
+    async def _checker(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if user.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
+        return user
+
+    return _checker

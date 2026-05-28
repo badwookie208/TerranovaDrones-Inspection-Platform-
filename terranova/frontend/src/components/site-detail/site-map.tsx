@@ -1,0 +1,217 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+
+import { SEVERITY_RGBA, clampSeverity } from '@/lib/severity-colors';
+import { loadMapState, saveMapState } from '@/lib/map-state';
+import type { DefectRead } from '@/hooks/use-site-detail';
+import type { BaseLayer } from '@/components/site-detail/layer-toggles';
+
+const MAPBOX_STYLE = 'mapbox://styles/mapbox/satellite-streets-v12';
+
+interface Props {
+  siteId: string;
+  defects: DefectRead[];
+  initialCenter: [number, number];
+  selectedDefectId: string | null;
+  onSelectDefect: (id: string | null) => void;
+  baseLayer: BaseLayer;
+  thermalTileUrl: string | null;
+  rgbTileUrl: string | null;
+}
+
+export function SiteMap({
+  siteId,
+  defects,
+  initialCenter,
+  selectedDefectId,
+  onSelectDefect,
+  baseLayer,
+  thermalTileUrl,
+  rgbTileUrl,
+}: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mapRef = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const overlayRef = useRef<any>(null);
+  // Cache the latest props so the persistent click handler doesn't go stale.
+  const defectsRef = useRef(defects);
+  const selectedRef = useRef(selectedDefectId);
+  const onSelectRef = useRef(onSelectDefect);
+  useEffect(() => {
+    defectsRef.current = defects;
+  }, [defects]);
+  useEffect(() => {
+    selectedRef.current = selectedDefectId;
+  }, [selectedDefectId]);
+  useEffect(() => {
+    onSelectRef.current = onSelectDefect;
+  }, [onSelectDefect]);
+
+  // Mount map once
+  useEffect(() => {
+    if (!containerRef.current) return;
+    if (mapRef.current) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+      if (!token) {
+        console.warn(
+          '[SiteMap] NEXT_PUBLIC_MAPBOX_TOKEN is missing; map will not load.',
+        );
+        return;
+      }
+      const mapboxgl = (await import('mapbox-gl')).default;
+      const { MapboxOverlay } = await import('@deck.gl/mapbox');
+      const { ScatterplotLayer } = await import('@deck.gl/layers');
+      if (cancelled || !containerRef.current) return;
+
+      mapboxgl.accessToken = token;
+
+      const saved = loadMapState(siteId);
+      const map = new mapboxgl.Map({
+        container: containerRef.current,
+        style: MAPBOX_STYLE,
+        center: saved?.center ?? initialCenter,
+        zoom: saved?.zoom ?? 14,
+        bearing: saved?.bearing ?? 0,
+        pitch: saved?.pitch ?? 0,
+        attributionControl: false,
+      });
+      mapRef.current = map;
+
+      map.on('moveend', () => {
+        const c = map.getCenter();
+        saveMapState(siteId, {
+          center: [c.lng, c.lat],
+          zoom: map.getZoom(),
+          bearing: map.getBearing(),
+          pitch: map.getPitch(),
+        });
+      });
+
+      map.on('load', () => {
+        const layer = new ScatterplotLayer<DefectRead>({
+          id: 'defects',
+          data: defectsRef.current.filter((d) => d.location !== null),
+          pickable: true,
+          stroked: true,
+          getPosition: (d) =>
+            d.location ? [d.location.lng, d.location.lat, 0] : [0, 0, 0],
+          getRadius: (d) => (d.id === selectedRef.current ? 8 : 5),
+          radiusMinPixels: 4,
+          radiusMaxPixels: 14,
+          getFillColor: (d) => SEVERITY_RGBA[clampSeverity(d.severity)],
+          getLineColor: (d) =>
+            d.id === selectedRef.current ? [255, 255, 255, 255] : [0, 0, 0, 80],
+          getLineWidth: (d) => (d.id === selectedRef.current ? 2 : 1),
+          lineWidthUnits: 'pixels',
+          updateTriggers: {
+            getRadius: [selectedRef.current],
+            getLineColor: [selectedRef.current],
+            getLineWidth: [selectedRef.current],
+          },
+          onClick: ({ object }) => {
+            if (object) onSelectRef.current(object.id);
+          },
+        });
+
+        const overlay = new MapboxOverlay({ layers: [layer] });
+        overlayRef.current = overlay;
+        map.addControl(overlay);
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+        overlayRef.current = null;
+      }
+    };
+    // siteId is the only key — re-mount the map only when the site changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteId]);
+
+  // Update the scatter layer when defects or selection change
+  useEffect(() => {
+    (async () => {
+      if (!overlayRef.current) return;
+      const { ScatterplotLayer } = await import('@deck.gl/layers');
+      const layer = new ScatterplotLayer<DefectRead>({
+        id: 'defects',
+        data: defects.filter((d) => d.location !== null),
+        pickable: true,
+        stroked: true,
+        getPosition: (d) =>
+          d.location ? [d.location.lng, d.location.lat, 0] : [0, 0, 0],
+        getRadius: (d) => (d.id === selectedDefectId ? 8 : 5),
+        radiusMinPixels: 4,
+        radiusMaxPixels: 14,
+        getFillColor: (d) => SEVERITY_RGBA[clampSeverity(d.severity)],
+        getLineColor: (d) =>
+          d.id === selectedDefectId ? [255, 255, 255, 255] : [0, 0, 0, 80],
+        getLineWidth: (d) => (d.id === selectedDefectId ? 2 : 1),
+        lineWidthUnits: 'pixels',
+        updateTriggers: {
+          getRadius: [selectedDefectId],
+          getLineColor: [selectedDefectId],
+          getLineWidth: [selectedDefectId],
+        },
+        onClick: ({ object }) => {
+          if (object) onSelectDefect(object.id);
+        },
+      });
+      overlayRef.current.setProps({ layers: [layer] });
+    })();
+  }, [defects, selectedDefectId, onSelectDefect]);
+
+  // Swap base raster layers (thermal / RGB) when toggled.
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const map = mapRef.current;
+    if (!map.isStyleLoaded()) {
+      map.once('styledata', () => applyBaseLayer());
+      return;
+    }
+    applyBaseLayer();
+
+    function applyBaseLayer() {
+      ['thermal-ortho', 'rgb-ortho'].forEach((id) => {
+        if (map.getLayer(id)) map.removeLayer(id);
+        if (map.getSource(id)) map.removeSource(id);
+      });
+      if (baseLayer === 'thermal' && thermalTileUrl) {
+        map.addSource('thermal-ortho', {
+          type: 'raster',
+          tiles: [thermalTileUrl],
+          tileSize: 256,
+        });
+        map.addLayer({ id: 'thermal-ortho', type: 'raster', source: 'thermal-ortho' });
+      } else if (baseLayer === 'rgb' && rgbTileUrl) {
+        map.addSource('rgb-ortho', {
+          type: 'raster',
+          tiles: [rgbTileUrl],
+          tileSize: 256,
+        });
+        map.addLayer({ id: 'rgb-ortho', type: 'raster', source: 'rgb-ortho' });
+      }
+    }
+  }, [baseLayer, thermalTileUrl, rgbTileUrl]);
+
+  return (
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="absolute inset-0" />
+      {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-muted/60 text-sm text-muted-foreground">
+          NEXT_PUBLIC_MAPBOX_TOKEN is missing — set it in frontend/.env.local to
+          render the map.
+        </div>
+      ) : null}
+    </div>
+  );
+}

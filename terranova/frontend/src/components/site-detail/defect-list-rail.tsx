@@ -1,0 +1,170 @@
+'use client';
+
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { SeverityBadge } from '@/components/ui/severity-badge';
+import { cn, formatCurrency } from '@/lib/utils';
+import type { DefectRead } from '@/hooks/use-site-detail';
+
+interface Props {
+  defects: DefectRead[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  search: string;
+  onSearchChange: (s: string) => void;
+  severityFilter: Set<number>;
+  onSeverityToggle: (level: number) => void;
+  statusFilter: Set<string>;
+  onStatusToggle: (status: string) => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+}
+
+const STATUSES = ['new', 'acknowledged', 'work_ordered', 'in_progress', 'resolved'] as const;
+
+export function DefectListRail({
+  defects,
+  selectedId,
+  onSelect,
+  search,
+  onSearchChange,
+  severityFilter,
+  onSeverityToggle,
+  statusFilter,
+  onStatusToggle,
+  collapsed,
+  onToggleCollapsed,
+}: Props) {
+  if (collapsed) {
+    return (
+      <div className="flex h-full w-10 shrink-0 flex-col items-center border-r border-border bg-card">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onToggleCollapsed}
+          aria-label="Expand defect list"
+          className="mt-2"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+        <div className="mt-4 text-[10px] [writing-mode:vertical-rl] text-muted-foreground">
+          {defects.length} defects
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full w-80 shrink-0 flex-col border-r border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+        <span className="text-sm font-medium">
+          Defects · <span className="text-muted-foreground">{defects.length}</span>
+        </span>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onToggleCollapsed}
+          aria-label="Collapse defect list"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+      </div>
+
+      <div className="border-b border-border px-3 py-3 space-y-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search action / notes…"
+            className="pl-7 h-8 text-xs"
+            aria-label="Search defects"
+          />
+        </div>
+
+        <div>
+          <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+            Severity
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {[5, 4, 3, 2, 1].map((s) => (
+              <button
+                key={s}
+                onClick={() => onSeverityToggle(s)}
+                className={cn(
+                  'rounded-full border px-2 py-0.5 text-[11px]',
+                  severityFilter.has(s)
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border text-muted-foreground hover:border-foreground/30',
+                )}
+                aria-pressed={severityFilter.has(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+            Status
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {STATUSES.map((st) => (
+              <button
+                key={st}
+                onClick={() => onStatusToggle(st)}
+                className={cn(
+                  'rounded-full border px-2 py-0.5 text-[11px] capitalize',
+                  statusFilter.has(st)
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border text-muted-foreground hover:border-foreground/30',
+                )}
+                aria-pressed={statusFilter.has(st)}
+              >
+                {st.replace('_', ' ')}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <ul className="flex-1 overflow-y-auto" role="list">
+        {defects.length === 0 ? (
+          <li className="p-6 text-center text-xs text-muted-foreground">
+            No defects match the current filters.
+          </li>
+        ) : (
+          defects.map((d) => (
+            <li key={d.id}>
+              <button
+                onClick={() => onSelect(d.id)}
+                className={cn(
+                  'flex w-full items-start gap-3 border-b border-border/50 px-3 py-3 text-left transition-colors hover:bg-muted/40',
+                  selectedId === d.id && 'bg-primary/10 hover:bg-primary/15',
+                )}
+              >
+                <SeverityBadge level={d.severity} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium">
+                    {d.recommended_action ?? '(no recommended action)'}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                    {d.affected_module_count} module
+                    {d.affected_module_count === 1 ? '' : 's'} · status:{' '}
+                    {d.status.replace('_', ' ')}
+                  </p>
+                  <p className="mt-1 text-[11px] font-mono text-foreground">
+                    {formatCurrency(d.estimated_annual_loss_usd)}/yr
+                  </p>
+                </div>
+              </button>
+            </li>
+          ))
+        )}
+      </ul>
+    </div>
+  );
+}
