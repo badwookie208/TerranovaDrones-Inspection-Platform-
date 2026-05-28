@@ -43,27 +43,53 @@ def _find_repo_root() -> Path:
     raise RuntimeError("Could not locate repo root from " + str(here))
 
 
-def _embed_image_as_data_uri(path: Optional[str]) -> Optional[str]:
+def _embed_image_as_data_uri(
+    path: Optional[str],
+    site_dir: Optional[Path] = None,
+) -> Optional[str]:
     """Read a local image file + return a base64 data: URI. Returns None if path is
-    None or the file doesn't exist (so the portal renders without broken refs)."""
+    None or the file can't be located (so the portal renders without broken refs).
+
+    Resolution order:
+      1. The path as given (stripping any leading file:/// prefix).
+      2. If `site_dir` is provided and step 1 didn't resolve, look for a
+         file with the same name under ``site_dir/analysis/thumbnails/``.
+
+    The fallback exists because `anomalies.json` historically stores absolute
+    `file:///C:/...` paths from the machine that produced it. When the repo
+    is checked out somewhere else (CI runners at `D:\\a\\...`, another dev's
+    laptop, …) those absolute paths don't exist. Resolving by basename inside
+    the site dir keeps the portal portable.
+    """
     if not path:
         return None
     # Strip file:// prefix if present (anomalies.json stores file:/// URLs).
     cleaned = re.sub(r"^file:///?", "", path)
     p = Path(cleaned)
+    if not p.exists() and site_dir is not None:
+        fallback = site_dir / "analysis" / "thumbnails" / p.name
+        if fallback.exists():
+            p = fallback
     if not p.exists():
         return None
     mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
     return f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode('ascii')}"
 
 
-def _prepare_anomalies_for_embed(anomalies: list[dict]) -> list[dict]:
+def _prepare_anomalies_for_embed(
+    anomalies: list[dict],
+    site_dir: Optional[Path] = None,
+) -> list[dict]:
     """Return a JSON-embedable copy of anomalies with thumbnails inlined as data URIs."""
     out = []
     for a in anomalies:
         b = dict(a)
-        b["thermal_thumbnail"] = _embed_image_as_data_uri(a.get("thermal_thumbnail"))
-        b["rgb_thumbnail"] = _embed_image_as_data_uri(a.get("rgb_thumbnail"))
+        b["thermal_thumbnail"] = _embed_image_as_data_uri(
+            a.get("thermal_thumbnail"), site_dir=site_dir
+        )
+        b["rgb_thumbnail"] = _embed_image_as_data_uri(
+            a.get("rgb_thumbnail"), site_dir=site_dir
+        )
         out.append(b)
     return out
 
@@ -81,7 +107,7 @@ def render_portal(site_dir: Path) -> Path:
         summary = json.load(f)
 
     short_id = site_cfg["site"]["short_id"]
-    anomalies = _prepare_anomalies_for_embed(raw_anomalies)
+    anomalies = _prepare_anomalies_for_embed(raw_anomalies, site_dir=site_dir)
 
     env = Environment(
         loader=FileSystemLoader(str(repo_root / "templates")),
