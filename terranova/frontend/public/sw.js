@@ -18,6 +18,10 @@
 
 const STATIC_CACHE = 'terranova-static-v1';
 const API_CACHE = 'terranova-api-v1';
+const TILES_CACHE = 'terranova-mapbox-tiles-v1';
+// Hard cap so an aggressive panner doesn't fill up the device. Tiles are
+// trimmed FIFO when exceeded.
+const TILES_CACHE_MAX_ENTRIES = 1500;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -28,10 +32,9 @@ self.addEventListener('activate', (event) => {
     (async () => {
       // Drop any caches from older SW versions.
       const names = await caches.keys();
+      const keep = new Set([STATIC_CACHE, API_CACHE, TILES_CACHE]);
       await Promise.all(
-        names
-          .filter((n) => n !== STATIC_CACHE && n !== API_CACHE)
-          .map((n) => caches.delete(n)),
+        names.filter((n) => !keep.has(n)).map((n) => caches.delete(n)),
       );
       await self.clients.claim();
     })(),
@@ -60,10 +63,60 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cross-origin (Mapbox tiles, MinIO images): let the browser's normal
-  // HTTP cache handle them. Sub-optimal for offline; a future iteration
-  // could pin a tile range for the current site.
+  // Mapbox tiles + style assets. Pass-through-with-cache: serve the network
+  // response normally, but stash a clone so subsequent offline navigation
+  // can render whatever the user has already panned over.
+  if (
+    url.hostname.endsWith('mapbox.com') ||
+    url.hostname.endsWith('tiles.mapbox.com')
+  ) {
+    event.respondWith(tileCache(req));
+    return;
+  }
+
+  // Other cross-origin (MinIO images, posthog, etc.): let the browser's
+  // normal HTTP cache handle them.
 });
+
+
+async function tileCache(request) {
+  const cache = await caches.open(TILES_CACHE);
+  const cached = await cache.match(request);
+  if (cached) {
+    // Fire-and-forget refresh so the cache stays warm.
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok) {
+          cache.put(request, response.clone()).catch(() => {});
+          trimCache(TILES_CACHE, TILES_CACHE_MAX_ENTRIES);
+        }
+      })
+      .catch(() => {});
+    return cached;
+  }
+  try {
+    const response = await fetch(request);
+    if (response && response.ok) {
+      cache
+        .put(request, response.clone())
+        .then(() => trimCache(TILES_CACHE, TILES_CACHE_MAX_ENTRIES))
+        .catch(() => {});
+    }
+    return response;
+  } catch {
+    return new Response('', { status: 503, statusText: 'Tile unavailable offline' });
+  }
+}
+
+async function trimCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  // FIFO: drop the oldest. Cache.keys() returns in insertion order in
+  // every browser engine that ships Service Workers.
+  const drop = keys.slice(0, keys.length - maxEntries);
+  await Promise.all(drop.map((req) => cache.delete(req)));
+}
 
 async function staleWhileRevalidate(request, cacheName) {
   const cache = await caches.open(cacheName);

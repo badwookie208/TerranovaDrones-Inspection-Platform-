@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { Activity, Map as MapIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { BulkActionsToolbar } from '@/components/site-detail/bulk-actions-toolbar';
 import { CorrelationTab } from '@/components/site-detail/correlation-tab';
 import { DefectListRail } from '@/components/site-detail/defect-list-rail';
 import { DefectSlideOver } from '@/components/site-detail/defect-slide-over';
@@ -73,6 +74,32 @@ export default function SiteDetailPage() {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [baseLayer, setBaseLayer] = useState<BaseLayer>('satellite');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const handleSelectDefect = useCallback(
+    (id: string | null, opts?: { multi?: boolean }) => {
+      if (!id) {
+        setSelectedId(null);
+        return;
+      }
+      if (opts?.multi) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      } else {
+        setSelectedId(id);
+      }
+    },
+    [],
+  );
+
+  const selectedDefects = useMemo(
+    () => defects.filter((d) => selectedIds.has(d.id)),
+    [defects, selectedIds],
+  );
 
   const filteredDefects = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -141,6 +168,7 @@ export default function SiteDetailPage() {
         navigateDefect('prev');
       } else if (e.key === 'Escape') {
         setSelectedId(null);
+        setSelectedIds(new Set());
       }
     };
     window.addEventListener('keydown', onKey);
@@ -182,7 +210,8 @@ export default function SiteDetailPage() {
             defects={filteredDefects}
             initialCenter={initialCenter}
             selectedDefectId={selectedId}
-            onSelectDefect={setSelectedId}
+            selectedIds={selectedIds}
+            onSelectDefect={handleSelectDefect}
             baseLayer={baseLayer}
             thermalTileUrl={thermalTileUrl}
             rgbTileUrl={rgbTileUrl}
@@ -282,6 +311,15 @@ export default function SiteDetailPage() {
           siteId={siteId}
           onClose={() => setSelectedId(null)}
           onNavigate={navigateDefect}
+        />
+      ) : null}
+
+      {/* Bulk actions toolbar — only when 2+ defects are shift-click selected. */}
+      {selectedDefects.length > 1 ? (
+        <BulkActionsToolbar
+          siteId={siteId}
+          selected={selectedDefects}
+          onClear={() => setSelectedIds(new Set())}
         />
       ) : null}
     </div>

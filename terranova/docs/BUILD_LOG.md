@@ -13,6 +13,59 @@ By: <human or agent name>
 
 ---
 
+## 2026-05-28 — High-impact deferred items: bulk select + Clerk multi-tenant + Mapbox tile cache
+
+Three of the highest-impact remaining deferreds.
+
+### Bulk select + bulk actions toolbar
+
+- `site-map.tsx` — `onSelectDefect` callback now passes `{ multi: boolean }` derived from `evt.srcEvent.shiftKey`. Layer styling: single-selected = white ring radius 8; multi-selected = yellow ring radius 7. updateTriggers keyed off both `selectedDefectId` + `selectedIds` so the deck.gl layer refreshes correctly.
+- `hooks/use-bulk-defects.ts` — `useBulkDefectMutation` PATCHes serially through `performJsonMutationOrQueue` (the same path as single-defect updates), so a tech bulk-acknowledging 30 defects through patchy reception keeps working. Returns `{ succeeded, queued, failed }`.
+- `components/site-detail/bulk-actions-toolbar.tsx` — pill-shaped toolbar fixed to the bottom-center when `selectedIds.size > 1`. Shows count + total annual loss exposure. Buttons: Acknowledge / Resolve / Export CSV / Clear. Fires `defects_bulk_status_changed` + `defects_bulk_exported` PostHog events.
+- `app/(app)/sites/[id]/page.tsx` — new `selectedIds: Set<string>` state, `handleSelectDefect(id, opts)` that toggles the set on multi or sets `selectedId` on single. Escape now clears both. Toolbar renders only when ≥2 selected.
+
+Lasso polygon drawing is **explicitly deferred** — it requires a Mapbox map state machine I can't validate without a real browser. Pattern: an SVG overlay capturing mouse events while in 'lasso' mode, `map.unproject` each point into lat/lng, ray-cast each visible defect's lat/lng against the closed polygon. Skeleton can land in a follow-up.
+
+### Clerk multi-tenant via `organization.*` + `organizationMembership.*`
+
+- `clerk_webhook_service.py` extended with five new handlers:
+  - `upsert_organization_from_clerk` — matches our Organization by `slug` (Clerk's slug = ours; customer onboarding keeps them in sync). Creates if missing, updates name + logo otherwise.
+  - `delete_organization_from_clerk` — drops the Organization row (cascades to users/sites/etc. via FK).
+  - `upsert_membership_from_clerk` — primary path. Maps Clerk role string → our `UserRole` via `_CLERK_ROLE_TO_LOCAL`: `admin` → ADMIN, `basic_member`/`member` → ANALYST, anything else → VIEWER (least-privilege default). Falls back to email match when `clerk_user_id` is new but the email is recognized (handles users who existed pre-webhook). When the membership event fires before the corresponding `organization.created`, creates the org on the fly with a warning.
+  - `remove_membership_from_clerk` — deletes the User row (our schema doesn't support multi-org membership).
+- `clerk_webhooks.py` route handles all five new event types: `organization.created`/`updated`/`deleted` and `organizationMembership.created`/`updated`/`deleted`.
+- `tests/test_clerk_webhooks.py` — 7 new tests covering org create/update, membership-create-with-known-org, membership-creates-org-on-the-fly (out-of-order event), unknown-role-defaults-to-VIEWER, membership-deleted-removes-user, unknown-event-type-returns-noop.
+- Documented limitation: still single-org-per-user. If you eventually need users-across-orgs, change `remove_membership_from_clerk` to drop a membership row instead of the user, and add an `OrganizationMembership` join table.
+
+### Mapbox tile SW caching
+
+- `public/sw.js` — new `TILES_CACHE` ("terranova-mapbox-tiles-v1") with a `TILES_CACHE_MAX_ENTRIES` cap of 1500 entries.
+- New fetch handler matches `*.mapbox.com` / `*.tiles.mapbox.com`. Strategy: cache-first-with-background-refresh. On a hit, return the cache + fire a background `fetch` that overwrites with the latest response (and trims the cache FIFO). On a miss, fetch + cache + return.
+- Activate hook now keeps `TILES_CACHE` in the keep-set (alongside STATIC_CACHE + API_CACHE).
+- Outcome: a field tech who panned the site map online will see the same tiles offline. Cache eviction is FIFO on overflow.
+
+A "per-site prefetch" (compute the site's bbox + walk it at zooms 14-18 + warm the cache before the tech goes offline) is the natural next step — needs the actual Mapbox tile-URL format to be plumbed through. Documented as a follow-up.
+
+**Verified on this machine:**
+- Backend: 129 tests collected (was 122), 7 new Clerk tests parse cleanly. Routes 42 (no new routes — same `/clerk/webhook` accepts more event types). OpenAPI paths unchanged.
+- Frontend: `tsc --noEmit` exit **0** across all the new bulk-select + toolbar code.
+
+**You verify locally:**
+- `pytest tests/test_clerk_webhooks.py -v` — 7 tests pass against live Postgres.
+- Site detail map: shift-click two defects → yellow rings, bottom-center toolbar appears with count + total annual loss. Acknowledge → backend mutations fire serially, banner shows "synced" toasts.
+- Production: in your Clerk dashboard, enable the new webhook events (`organization.*`, `organizationMembership.*`); confirm new memberships land in the right org with the right role.
+- Field offline + tiles: `npm run build && npm run start`, visit `/field/sites/<id>`, pan the map around online, DevTools → Network → Offline, refresh — already-seen tiles still render.
+
+**Known limitations:**
+- Lasso polygon drawing: deferred (browser-only verification gap; skeleton documented).
+- Multi-org-per-user: single-org schema; needs an `OrganizationMembership` table if it becomes a requirement.
+- Mapbox tile pre-fetch per site: documented follow-up.
+- The 1500-entry tile cache cap is a rough number — the right number depends on actual usage. Bump if customer field tests reveal cache thrash.
+
+By: Claude (Opus 4.7, 1M context)
+
+---
+
 ## 2026-05-28 — Deferred items: quick wins + offline mode + weekly digest
 
 Tackled the three bundles of deferred items called out in earlier prompts' BUILD_LOG entries.
