@@ -133,6 +133,23 @@ async def test_compute_org_stats_counts_only_within_window(db, weekly_world):
     assert stats.new_annual_loss_usd == 5300.0  # 5000 + 200 + 100
     assert stats.reports_generated == 1
     assert stats.inspections_completed == 2
+    # last_seen tracking: none of the fixture users have last_seen_at set, so
+    # active_users == 0 even though they exist.
+    assert stats.active_users == 0
+
+
+async def test_compute_org_stats_active_users_counts_recent_logins(db, weekly_world):
+    """Set last_seen_at on the admin and confirm active_users picks it up."""
+    admin = weekly_world["admin"]
+    admin.last_seen_at = datetime.now(timezone.utc) - timedelta(days=1)
+    await db.commit()
+
+    org = weekly_world["org"]
+    now = datetime.now(timezone.utc)
+    stats = await compute_org_stats(
+        db, org.id, window_start=now - timedelta(days=7), window_end=now
+    )
+    assert stats.active_users == 1
     # Top sites: Site A (5200) > Site B (100). Two entries.
     assert len(stats.top_sites) == 2
     assert stats.top_sites[0]["name"] == "Site A"

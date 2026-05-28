@@ -57,3 +57,9 @@ class InspectionRead(InspectionBase):
     processing_log: dict
     created_at: datetime
     updated_at: datetime
+    # Optional counts populated by `list_for_org` for list views (defect /
+    # report panels per inspection). None on `get` for performance — call the
+    # /defects and /reports endpoints directly for full data.
+    defect_count: int | None = None
+    critical_defect_count: int | None = None
+    report_count: int | None = None

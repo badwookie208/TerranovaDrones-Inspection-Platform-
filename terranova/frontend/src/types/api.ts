@@ -922,6 +922,12 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Defect Count */
+            defect_count?: number | null;
+            /** Critical Defect Count */
+            critical_defect_count?: number | null;
+            /** Report Count */
+            report_count?: number | null;
         };
         /** InspectionUpdate */
         InspectionUpdate: {

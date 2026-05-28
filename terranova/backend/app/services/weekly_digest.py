@@ -37,7 +37,7 @@ from app.db.models import (
     Site,
     User,
     UserRole,
-)
+)  # noqa: F401 — User used for active_users count below
 from app.reporting.filters import JINJA_FILTERS
 from app.services.mailer import EmailPayload, Mailer, make_mailer_from_settings
 
@@ -54,6 +54,7 @@ class OrgWeeklyStats:
     new_annual_loss_usd: float = 0.0
     reports_generated: int = 0
     inspections_completed: int = 0
+    active_users: int = 0  # distinct users with last_seen_at in window
     top_sites: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -128,6 +129,16 @@ async def compute_org_stats(
         )
     ).scalar_one()
 
+    active_users = (
+        await session.execute(
+            select(func.count(User.id)).where(
+                User.organization_id == org_id,
+                User.last_seen_at >= window_start,
+                User.last_seen_at < window_end,
+            )
+        )
+    ).scalar_one()
+
     top_sites_rows = (
         await session.execute(
             select(
@@ -163,6 +174,7 @@ async def compute_org_stats(
         new_annual_loss_usd=float(new_loss),
         reports_generated=int(reports_generated),
         inspections_completed=int(inspections_completed),
+        active_users=int(active_users),
         top_sites=top_sites,
     )
 

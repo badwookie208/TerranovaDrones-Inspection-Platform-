@@ -121,9 +121,17 @@ class User(Base, TimestampMixin):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     full_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[UserRole] = mapped_column(SAEnum(UserRole), default=UserRole.VIEWER, nullable=False)
+    # Refreshed by the auth middleware on each request, throttled to one
+    # write per ~5 min per user. Feeds the weekly digest's logins-this-week.
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     organization = relationship("Organization", back_populates="users")
-    __table_args__ = (Index("idx_users_org", "organization_id"),)
+    __table_args__ = (
+        Index("idx_users_org", "organization_id"),
+        Index("idx_users_last_seen", "last_seen_at"),
+    )
 
 
 class Site(Base, TimestampMixin):

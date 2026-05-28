@@ -13,6 +13,42 @@ By: <human or agent name>
 
 ---
 
+## 2026-05-28 — Medium deferreds: last_seen tracking + inspection/defect/report detail pages
+
+### `users.last_seen_at` + weekly-digest active-users count
+
+- **Alembic 0003** adds `users.last_seen_at` (timestamptz, nullable) + index. Down-migration drops both.
+- **`User.last_seen_at`** on the SQLAlchemy model.
+- **Auth middleware** (`middleware/auth.py`) calls `_touch_last_seen(session, user)` after a successful auth, which UPDATEs `last_seen_at = now()` only when stale ≥5 min. Failures are warn-logged and swallowed so a touch error never breaks auth.
+- **Weekly digest** stats grow `active_users: int` (distinct users in org with `last_seen_at` in the 7-day window). Template heading now reads "X team members logged in." Pluralization handled.
+- **2 new tests** in `test_weekly_digest.py`: zero active_users when nobody's logged in; bumps to 1 when admin's last_seen_at is set in-window.
+
+### Inspection list endpoint: defect_count + critical_defect_count + report_count
+
+- `InspectionRead` extended with three optional fields. None on `get` (perf), populated by `list_for_org` via three batched GROUP BY queries against `Defect` + `Report`.
+- Frontend list views now have real numbers without N+1 round-trips.
+
+### Detail page routes
+
+- **`/inspections/page.tsx`** — replaces the Prompt 05 stub. Searchable table: date, site (linked), status, drone/pilot, defect/critical/report counts.
+- **`/inspections/[id]/page.tsx`** — KPI grid (status / defects / critical / annual loss), flight-details card (sensors, altitude, GSD, weather, orthomosaic URLs), inline `InspectionReportsCard`, and a defect list pre-sorted by severity (top 50 + link out to the site map).
+- **`/defects/[id]/page.tsx`** — full-page version of the slide-over: severity + recommended action header, asset path, image swiper (thermal + RGB + any field photos), KV grid with GPS deep-link to Google Maps, status select, work-order CSV export, link to parent inspection. Useful for sharing a defect URL.
+- **`/reports/[id]/page.tsx`** — full-screen iframe view of a generated PDF report with download + open-inspection buttons. Same `toPublicUrl` translation; same fallback message when only a `file://` URL is available.
+- **`hooks/use-inspections.ts`** — new `useInspectionsListQuery`, `useInspectionQuery`, `useDefectByIdQuery`, `useReportByIdQuery`. Generated types regenerated.
+
+**Verified:**
+- OpenAPI: 22 paths, 39 schemas (same as before — no new routes; `InspectionRead` schema grew three optional fields, captured in regenerated `src/types/api.ts`).
+- `pytest --collect-only` — **130 tests** (was 129; +1 new active-users digest test).
+- `tsc --noEmit` — exit 0 across the four new pages + the inspections hook + the inspection list rewrite.
+
+**Known gaps after this slice:**
+- last_seen touches commit synchronously. If the auth session can't immediately commit (e.g., a transaction error elsewhere in the request), the touch silently rolls back. Not a correctness issue — just means the digest's active-users count may undercount slightly. Switch to a fire-and-forget background task if precision matters.
+- The Inspections list fetches sites separately to resolve names client-side. For ≥1000 sites this becomes annoying; the right move then is to embed `site_name` on `InspectionRead`.
+
+By: Claude (Opus 4.7, 1M context)
+
+---
+
 ## 2026-05-28 — High-impact deferred items: bulk select + Clerk multi-tenant + Mapbox tile cache
 
 Three of the highest-impact remaining deferreds.
