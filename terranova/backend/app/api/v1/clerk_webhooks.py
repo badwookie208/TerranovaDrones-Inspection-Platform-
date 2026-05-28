@@ -49,7 +49,24 @@ async def clerk_webhook(
         deleted = await svc.delete_user_from_clerk(session, data)
         return {"handled": event_type, "deleted": deleted}
 
-    # Unhandled event types (org.*, session.*, etc.) — log + 200 OK so Clerk
+    if event_type in ("organization.created", "organization.updated"):
+        org = await svc.upsert_organization_from_clerk(session, data)
+        return {"handled": event_type, "organization_id": str(org.id) if org else None}
+    if event_type == "organization.deleted":
+        deleted = await svc.delete_organization_from_clerk(session, data)
+        return {"handled": event_type, "deleted": deleted}
+
+    if event_type in (
+        "organizationMembership.created",
+        "organizationMembership.updated",
+    ):
+        user = await svc.upsert_membership_from_clerk(session, data)
+        return {"handled": event_type, "user_id": str(user.id) if user else None}
+    if event_type == "organizationMembership.deleted":
+        deleted = await svc.remove_membership_from_clerk(session, data)
+        return {"handled": event_type, "deleted": deleted}
+
+    # Unhandled event types (session.*, email.*, etc.) — log + 200 OK so Clerk
     # doesn't retry.
     log.info("clerk_webhook_unhandled_type", type=event_type)
     return {"handled": "noop", "type": event_type}

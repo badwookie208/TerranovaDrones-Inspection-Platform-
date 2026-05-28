@@ -14,7 +14,14 @@ interface Props {
   defects: DefectRead[];
   initialCenter: [number, number];
   selectedDefectId: string | null;
-  onSelectDefect: (id: string | null) => void;
+  /** Multi-select set (shift-click). Defects in this set get a yellow ring. */
+  selectedIds?: Set<string>;
+  /**
+   * Called when a defect dot is clicked.
+   * `opts.multi=true` when the user shift-clicked — caller should toggle in
+   * the multi-select set rather than replacing single-selection.
+   */
+  onSelectDefect: (id: string | null, opts?: { multi?: boolean }) => void;
   baseLayer: BaseLayer;
   thermalTileUrl: string | null;
   rgbTileUrl: string | null;
@@ -25,6 +32,7 @@ export function SiteMap({
   defects,
   initialCenter,
   selectedDefectId,
+  selectedIds,
   onSelectDefect,
   baseLayer,
   thermalTileUrl,
@@ -38,6 +46,7 @@ export function SiteMap({
   // Cache the latest props so the persistent click handler doesn't go stale.
   const defectsRef = useRef(defects);
   const selectedRef = useRef(selectedDefectId);
+  const selectedIdsRef = useRef<Set<string>>(selectedIds ?? new Set());
   const onSelectRef = useRef(onSelectDefect);
   useEffect(() => {
     defectsRef.current = defects;
@@ -45,6 +54,9 @@ export function SiteMap({
   useEffect(() => {
     selectedRef.current = selectedDefectId;
   }, [selectedDefectId]);
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds ?? new Set();
+  }, [selectedIds]);
   useEffect(() => {
     onSelectRef.current = onSelectDefect;
   }, [onSelectDefect]);
@@ -101,21 +113,38 @@ export function SiteMap({
           stroked: true,
           getPosition: (d) =>
             d.location ? [d.location.lng, d.location.lat, 0] : [0, 0, 0],
-          getRadius: (d) => (d.id === selectedRef.current ? 8 : 5),
+          getRadius: (d) =>
+            d.id === selectedRef.current
+              ? 8
+              : selectedIdsRef.current.has(d.id)
+                ? 7
+                : 5,
           radiusMinPixels: 4,
           radiusMaxPixels: 14,
           getFillColor: (d) => SEVERITY_RGBA[clampSeverity(d.severity)],
           getLineColor: (d) =>
-            d.id === selectedRef.current ? [255, 255, 255, 255] : [0, 0, 0, 80],
-          getLineWidth: (d) => (d.id === selectedRef.current ? 2 : 1),
+            d.id === selectedRef.current
+              ? [255, 255, 255, 255]
+              : selectedIdsRef.current.has(d.id)
+                ? [250, 204, 21, 255] // yellow-400 — multi-select ring
+                : [0, 0, 0, 80],
+          getLineWidth: (d) =>
+            d.id === selectedRef.current
+              ? 2
+              : selectedIdsRef.current.has(d.id)
+                ? 2
+                : 1,
           lineWidthUnits: 'pixels',
           updateTriggers: {
-            getRadius: [selectedRef.current],
-            getLineColor: [selectedRef.current],
-            getLineWidth: [selectedRef.current],
+            getRadius: [selectedRef.current, selectedIdsRef.current],
+            getLineColor: [selectedRef.current, selectedIdsRef.current],
+            getLineWidth: [selectedRef.current, selectedIdsRef.current],
           },
-          onClick: ({ object }) => {
-            if (object) onSelectRef.current(object.id);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onClick: ({ object }, evt: any) => {
+            if (!object) return;
+            const multi = !!evt?.srcEvent?.shiftKey;
+            onSelectRef.current(object.id, { multi });
           },
         });
 
@@ -142,6 +171,7 @@ export function SiteMap({
     (async () => {
       if (!overlayRef.current) return;
       const { ScatterplotLayer } = await import('@deck.gl/layers');
+      const multi = selectedIds ?? new Set<string>();
       const layer = new ScatterplotLayer<DefectRead>({
         id: 'defects',
         data: defects.filter((d) => d.location !== null),
@@ -149,26 +179,35 @@ export function SiteMap({
         stroked: true,
         getPosition: (d) =>
           d.location ? [d.location.lng, d.location.lat, 0] : [0, 0, 0],
-        getRadius: (d) => (d.id === selectedDefectId ? 8 : 5),
+        getRadius: (d) =>
+          d.id === selectedDefectId ? 8 : multi.has(d.id) ? 7 : 5,
         radiusMinPixels: 4,
         radiusMaxPixels: 14,
         getFillColor: (d) => SEVERITY_RGBA[clampSeverity(d.severity)],
         getLineColor: (d) =>
-          d.id === selectedDefectId ? [255, 255, 255, 255] : [0, 0, 0, 80],
-        getLineWidth: (d) => (d.id === selectedDefectId ? 2 : 1),
+          d.id === selectedDefectId
+            ? [255, 255, 255, 255]
+            : multi.has(d.id)
+              ? [250, 204, 21, 255]
+              : [0, 0, 0, 80],
+        getLineWidth: (d) =>
+          d.id === selectedDefectId ? 2 : multi.has(d.id) ? 2 : 1,
         lineWidthUnits: 'pixels',
         updateTriggers: {
-          getRadius: [selectedDefectId],
-          getLineColor: [selectedDefectId],
-          getLineWidth: [selectedDefectId],
+          getRadius: [selectedDefectId, multi],
+          getLineColor: [selectedDefectId, multi],
+          getLineWidth: [selectedDefectId, multi],
         },
-        onClick: ({ object }) => {
-          if (object) onSelectDefect(object.id);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onClick: ({ object }, evt: any) => {
+          if (!object) return;
+          const isMulti = !!evt?.srcEvent?.shiftKey;
+          onSelectDefect(object.id, { multi: isMulti });
         },
       });
       overlayRef.current.setProps({ layers: [layer] });
     })();
-  }, [defects, selectedDefectId, onSelectDefect]);
+  }, [defects, selectedDefectId, selectedIds, onSelectDefect]);
 
   // Swap base raster layers (thermal / RGB) when toggled.
   useEffect(() => {

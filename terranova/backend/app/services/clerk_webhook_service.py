@@ -25,6 +25,23 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.models import Organization, User, UserRole
 
+
+# Map Clerk membership role strings → our UserRole. Conservative default
+# (VIEWER) for anything unexpected so the principle of least privilege holds.
+_CLERK_ROLE_TO_LOCAL: dict[str, UserRole] = {
+    "admin": UserRole.ADMIN,
+    "org:admin": UserRole.ADMIN,
+    "basic_member": UserRole.ANALYST,
+    "org:member": UserRole.ANALYST,
+    "member": UserRole.ANALYST,
+}
+
+
+def _clerk_role_to_local(role: str | None) -> UserRole:
+    if role and role in _CLERK_ROLE_TO_LOCAL:
+        return _CLERK_ROLE_TO_LOCAL[role]
+    return UserRole.VIEWER
+
 log = get_logger(__name__)
 
 
@@ -172,3 +189,196 @@ async def delete_user_from_clerk(
     await session.commit()
     log.info("clerk_webhook_user_deleted", clerk_user_id=clerk_user_id)
     return True
+
+
+# ---------- Organization events ----------
+
+
+async def upsert_organization_from_clerk(
+    session: AsyncSession, org_data: dict[str, Any]
+) -> Organization | None:
+    """Apply a Clerk `organization.created` / `organization.updated` payload.
+
+    Matches our Organization by `slug` (Clerk gives us a slug; the customer
+    is expected to keep them in sync at onboarding time). Creates if missing,
+    updates name/logo if present.
+    """
+    slug = org_data.get("slug")
+    name = org_data.get("name") or slug
+    if not slug:
+        log.warning("clerk_webhook_org_payload_missing_slug")
+        return None
+
+    result = await session.execute(
+        select(Organization).where(Organization.slug == slug)
+    )
+    existing = result.scalar_one_or_none()
+
+    if existing:
+        if name:
+            existing.name = name
+        logo = org_data.get("logo_url") or org_data.get("image_url")
+        if logo:
+            existing.logo_url = logo
+        await session.commit()
+        await session.refresh(existing)
+        log.info(
+            "clerk_webhook_org_updated",
+            slug=slug,
+            org_id=str(existing.id),
+        )
+        return existing
+
+    org = Organization(
+        slug=slug,
+        name=name or slug,
+        logo_url=org_data.get("logo_url") or org_data.get("image_url"),
+    )
+    session.add(org)
+    await session.commit()
+    await session.refresh(org)
+    log.info("clerk_webhook_org_created", slug=slug, org_id=str(org.id))
+    return org
+
+
+async def delete_organization_from_clerk(
+    session: AsyncSession, org_data: dict[str, Any]
+) -> bool:
+    """Delete our Organization row by slug. Cascades to users + sites + …
+    via the FK relationships."""
+    slug = org_data.get("slug")
+    if not slug:
+        return False
+    result = await session.execute(
+        select(Organization).where(Organization.slug == slug)
+    )
+    org = result.scalar_one_or_none()
+    if not org:
+        return False
+    await session.delete(org)
+    await session.commit()
+    log.info("clerk_webhook_org_deleted", slug=slug)
+    return True
+
+
+# ---------- Membership events ----------
+
+
+async def upsert_membership_from_clerk(
+    session: AsyncSession, membership_data: dict[str, Any]
+) -> User | None:
+    """Apply `organizationMembership.created` / `organizationMembership.updated`.
+
+    Payload shape (Clerk):
+      data.organization.slug, data.organization.id
+      data.public_user_data.user_id (the clerk_user_id)
+      data.public_user_data.identifier (typically the email)
+      data.public_user_data.first_name / last_name
+      data.role
+    """
+    org_data = (membership_data or {}).get("organization") or {}
+    pud = (membership_data or {}).get("public_user_data") or {}
+    role = (membership_data or {}).get("role")
+
+    clerk_user_id = pud.get("user_id")
+    if not clerk_user_id:
+        log.warning("clerk_webhook_membership_missing_user_id")
+        return None
+
+    org = None
+    slug = org_data.get("slug")
+    if slug:
+        org = (
+            await session.execute(
+                select(Organization).where(Organization.slug == slug)
+            )
+        ).scalar_one_or_none()
+    if org is None:
+        # The membership event fired before the corresponding organization.created
+        # — or the slug was renamed. Create-on-the-fly with the slug Clerk gave us.
+        if slug:
+            log.warning(
+                "clerk_webhook_membership_org_missing_creating",
+                slug=slug,
+            )
+            org = await upsert_organization_from_clerk(session, org_data)
+        if org is None:
+            log.warning("clerk_webhook_membership_cannot_resolve_org")
+            return None
+
+    email = pud.get("identifier")
+    full_name_parts = [pud.get("first_name") or "", pud.get("last_name") or ""]
+    full_name = " ".join(p for p in full_name_parts if p).strip() or None
+
+    local_role = _clerk_role_to_local(role)
+
+    # Find by clerk_user_id first (canonical) — falls back to email match for
+    # accounts that existed before the webhook was wired up.
+    result = await session.execute(
+        select(User).where(User.clerk_user_id == clerk_user_id)
+    )
+    user = result.scalar_one_or_none()
+    if user is None and email:
+        result = await session.execute(select(User).where(User.email == email))
+        user = result.scalar_one_or_none()
+        if user is not None:
+            user.clerk_user_id = clerk_user_id
+
+    if user:
+        user.organization_id = org.id
+        user.role = local_role
+        if email:
+            user.email = email
+        if full_name:
+            user.full_name = full_name
+        await session.commit()
+        await session.refresh(user)
+        log.info(
+            "clerk_webhook_membership_updated",
+            user_id=str(user.id),
+            org_id=str(org.id),
+            role=local_role.value,
+        )
+        return user
+
+    if not email:
+        log.warning(
+            "clerk_webhook_membership_no_email_cannot_create",
+            clerk_user_id=clerk_user_id,
+        )
+        return None
+
+    user = User(
+        organization_id=org.id,
+        clerk_user_id=clerk_user_id,
+        email=email,
+        full_name=full_name,
+        role=local_role,
+    )
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
+    log.info(
+        "clerk_webhook_membership_user_created",
+        user_id=str(user.id),
+        org_id=str(org.id),
+        role=local_role.value,
+    )
+    return user
+
+
+async def remove_membership_from_clerk(
+    session: AsyncSession, membership_data: dict[str, Any]
+) -> bool:
+    """Apply `organizationMembership.deleted`.
+
+    Conservatively deletes the User row — they no longer belong to this org
+    in Clerk, and our schema doesn't allow a user without an org. If you
+    eventually support users spanning multiple orgs, change this to remove
+    just the membership.
+    """
+    pud = (membership_data or {}).get("public_user_data") or {}
+    clerk_user_id = pud.get("user_id")
+    if not clerk_user_id:
+        return False
+    return await delete_user_from_clerk(session, {"id": clerk_user_id})
