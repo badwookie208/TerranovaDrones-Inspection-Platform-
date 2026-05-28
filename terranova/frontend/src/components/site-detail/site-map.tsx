@@ -10,6 +10,13 @@ import type { BaseLayer } from '@/components/site-detail/layer-toggles';
 
 const MAPBOX_STYLE = 'mapbox://styles/mapbox/satellite-streets-v12';
 
+// E2E escape hatch. When set, the map mounts a stub that supports the lasso
+// overlay's unproject() call with a 1:1 pixel→lat/lng identity mapping, and
+// skips loading Mapbox GL entirely. This lets Playwright exercise lasso
+// drawing, bulk select, and the map UI shell without WebGL / network tiles.
+// Keep narrow — never gate user-visible behavior on this.
+const TEST_MODE = process.env.NEXT_PUBLIC_TEST_MODE === 'true';
+
 interface Props {
   siteId: string;
   defects: DefectRead[];
@@ -73,6 +80,17 @@ export function SiteMap({
   useEffect(() => {
     if (!containerRef.current) return;
     if (mapRef.current) return;
+
+    if (TEST_MODE) {
+      // Identity-mapped stub — lng = x, lat = y. Lets Playwright set up
+      // defects at known coordinates and draw matching lasso pixel rects.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mapRef.current = {
+        unproject: ([x, y]: [number, number]) => ({ lng: x, lat: y }),
+        remove: () => {},
+      } as any;
+      return;
+    }
 
     let cancelled = false;
 
@@ -176,6 +194,7 @@ export function SiteMap({
 
   // Update the scatter layer when defects or selection change
   useEffect(() => {
+    if (TEST_MODE) return;
     (async () => {
       if (!overlayRef.current) return;
       const { ScatterplotLayer } = await import('@deck.gl/layers');
@@ -219,6 +238,7 @@ export function SiteMap({
 
   // Swap base raster layers (thermal / RGB) when toggled.
   useEffect(() => {
+    if (TEST_MODE) return;
     if (!mapRef.current) return;
     const map = mapRef.current;
     if (!map.isStyleLoaded()) {

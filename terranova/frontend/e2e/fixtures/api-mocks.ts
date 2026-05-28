@@ -1,0 +1,107 @@
+import type { Page, Route } from '@playwright/test';
+
+export const TEST_SITE_ID = '00000000-0000-0000-0000-0000000000aa';
+export const TEST_ORG_ID = '00000000-0000-0000-0000-0000000000bb';
+export const TEST_INSPECTION_ID = '00000000-0000-0000-0000-0000000000cc';
+
+const NOW_ISO = new Date().toISOString();
+
+export interface MockDefect {
+  id: string;
+  /** Coordinates are interpreted 1:1 against lasso pixels in TEST_MODE. */
+  lng: number;
+  lat: number;
+  severity?: number;
+}
+
+export function buildSite(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: TEST_SITE_ID,
+    organization_id: TEST_ORG_ID,
+    name: 'Test Solar Site',
+    vertical: 'solar',
+    location_text: 'Permian Basin',
+    centroid: { lng: 100, lat: 100 },
+    capacity_mw: 50,
+    commissioned_date: '2024-01-01',
+    module_count: 100_000,
+    module_wp: 400,
+    settings: { kwh_price_usd: 0.05, sun_hours_per_day: 5.0 },
+    created_at: NOW_ISO,
+    updated_at: NOW_ISO,
+    ...overrides,
+  };
+}
+
+export function buildDefect(d: MockDefect) {
+  return {
+    id: d.id,
+    inspection_id: TEST_INSPECTION_ID,
+    asset_id: null,
+    defect_type_id: '00000000-0000-0000-0000-0000000000dd',
+    severity: d.severity ?? 3,
+    status: 'new',
+    location: { lng: d.lng, lat: d.lat },
+    delta_temp_c: 8.5,
+    affected_module_count: 1,
+    thermal_image_url: null,
+    rgb_image_url: null,
+    estimated_power_loss_kw: 0.4,
+    estimated_annual_loss_usd: 120,
+    confidence: 0.92,
+    recommended_action: 'Test action',
+    notes: null,
+    correlation_notes: [],
+    acknowledged_at: null,
+    acknowledged_by: null,
+    resolved_at: null,
+    created_at: NOW_ISO,
+    updated_at: NOW_ISO,
+  };
+}
+
+export interface InstallMocksOpts {
+  defects: MockDefect[];
+  /** Override the mocked site's centroid. Lasso tests use TEST_MODE's
+   * identity-mapped pixel coords (lat=100, lng=100) — field tests need
+   * real-world lat/lng so the Mapbox tile-URL math doesn't NaN out. */
+  centroid?: { lng: number; lat: number };
+}
+
+/** Wire backend API stubs onto the page. Call once before page.goto. */
+export async function installApiMocks(page: Page, opts: InstallMocksOpts) {
+  const site = buildSite(
+    opts.centroid ? { centroid: opts.centroid } : {},
+  );
+  const defects = opts.defects.map(buildDefect);
+
+  const handler = async (route: Route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path === `/api/v1/sites/${TEST_SITE_ID}`) {
+      return route.fulfill({ status: 200, json: site });
+    }
+    if (path === '/api/v1/sites') {
+      return route.fulfill({
+        status: 200,
+        json: { items: [site], total: 1, page: 1, page_size: 50 },
+      });
+    }
+    if (path === '/api/v1/defects') {
+      return route.fulfill({
+        status: 200,
+        json: { items: defects, total: defects.length },
+      });
+    }
+    if (path === '/api/v1/inspections') {
+      return route.fulfill({ status: 200, json: { items: [] } });
+    }
+    // Unknown — surface a 404 so the test fails loudly if it depends on it.
+    return route.fulfill({
+      status: 404,
+      json: { detail: `unmocked: ${path}` },
+    });
+  };
+
+  await page.route('**/api/v1/**', handler);
+}

@@ -13,6 +13,39 @@ By: <human or agent name>
 
 ---
 
+## 2026-05-28 — Browser verification: Playwright e2e for lasso + tile prefetch
+
+Closes the "never verified in a browser" gap from earlier today. Two real-browser tests run in CI against a Next.js dev server with mocked API responses — no live backend needed.
+
+### Test-mode escape hatch in SiteMap
+
+- `NEXT_PUBLIC_TEST_MODE=true` makes `site-map.tsx` skip Mapbox GL init and mount a stub with `unproject([x, y]) => ({ lng: x, lat: y })`. Lasso and overlay code paths run normally; only the WebGL canvas + tile fetches are gated off.
+- Documented in `.env.example` with a strong warning never to enable it outside Playwright.
+
+### Playwright suite
+
+- `playwright.config.ts` boots `npm run dev` with TEST_MODE / DEV_BYPASS / a fake Mapbox token, single worker, chromium only.
+- `e2e/fixtures/api-mocks.ts` — page.route handlers for `/api/v1/sites/<id>`, `/api/v1/defects`, `/api/v1/inspections`. Builds a site with overridable centroid (lasso uses identity-mapped 100/100; field uses real-world -115.45/36.05 so the tile-URL math doesn't NaN out).
+- `e2e/fixtures/auth.ts` — `signInAsDevUser` stamps `localStorage[terranova:dev_user_email]` via `page.addInitScript`, so the (app) layout sees an authenticated user without going through Clerk.
+
+### Tests
+
+- **`lasso-bulk-select.spec.ts`** — switches to Lasso mode, drags a square at pixel coords (50,50)→(150,150), and asserts the BulkActionsToolbar appears with 2 selected (the 2 defects inside the polygon, ignoring the one at 250/250). Also asserts selectionMode snaps back to "pan" after the lasso closes.
+- **`field-tile-prefetch.spec.ts`** — loads `/field/sites/<id>`, intercepts every `mapbox.com` request, and asserts ≥1 tile URL is requested, with the expected `satellite-streets-v12` style in the path.
+
+### CI
+
+- New `e2e` job in `.github/workflows/ci.yml` (ubuntu-latest, Node 20). Caches npm + Playwright browsers, uploads the HTML report on failure.
+
+### Known issues / followups
+
+- Defect-dot click and field bottom-sheet navigation aren't covered yet — would need real deck.gl rendering or DOM-fallback dots in TEST_MODE.
+- The stub map's identity projection masks any real bugs in Mapbox/deck.gl integration. These tests prove the JS layer wires up correctly; a smoke test against a real Mapbox token (with a real flight site) is still needed before a customer demo.
+
+By: Claude (auto)
+
+---
+
 ## 2026-05-28 — Calibrate `adjacent_strings_normal`: bug fix + standards-based thresholds + telemetry
 
 ### Bug fix
