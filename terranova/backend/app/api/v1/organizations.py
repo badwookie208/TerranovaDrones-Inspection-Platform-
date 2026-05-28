@@ -13,6 +13,7 @@ from app.middleware.auth import CurrentUser, get_current_user
 from app.schemas.common import Paginated
 from app.schemas.organization import OrganizationCreate, OrganizationRead, OrganizationUpdate
 from app.services import organization_service
+from app.services.image_utils import normalize_image_for_web
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
@@ -79,6 +80,8 @@ async def upload_my_organization_logo(
     with tempfile.NamedTemporaryFile("wb", suffix=suffix, delete=False) as tmp:
         tmp.write(body)
         tmp_path = Path(tmp.name)
+    # Convert HEIC → JPEG if the operator uploaded from an iPhone.
+    tmp_path, suffix = normalize_image_for_web(tmp_path, suffix)
     try:
         store = make_store_from_settings()
         key = f"orgs/{user.organization_id}/logo{suffix}"

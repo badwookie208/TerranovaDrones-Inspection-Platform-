@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     clerk_jwks_url: str = ""
     clerk_audience: str = ""
     auth_dev_bypass: bool = False
+    # Clerk webhook signing secret (`svix` HMAC). Set the same value in your
+    # Clerk dashboard's webhook endpoint. Required in prod; if blank, the
+    # webhook handler logs a warning per request and skips signature checks.
+    clerk_webhook_signing_secret: str = ""
 
     # Storage (S3 / MinIO)
     s3_endpoint: str = ""
@@ -46,6 +50,16 @@ class Settings(BaseSettings):
 
     # Feedback widget → Slack incoming webhook (optional).
     slack_feedback_webhook_url: str = ""
+
+    # Email (weekly digest + future transactional). When SMTP_HOST is blank,
+    # the mailer logs to stdout instead — useful in dev / CI.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+    smtp_from: str = "Terranova <noreply@terranova.dev>"
+    digest_dashboard_url: str = "http://localhost:3000/dashboard"
 
     @property
     def is_local(self) -> bool:

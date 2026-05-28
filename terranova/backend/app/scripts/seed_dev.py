@@ -92,8 +92,33 @@ async def seed() -> None:
         await s.flush()
 
         print("Building asset tree (4 inv × 6 cb × 12 str × 28 mod = 8064 modules)...")
+        # Synthetic grid layout — each module occupies one cell of a 112×72 grid
+        # centered on the site centroid. Hierarchy → grid position:
+        #   inverter i (0..3): col-block (i%2), row-block (i//2)         (each 56 cols × 36 rows)
+        #   combiner  cb (0..5): col-sub (cb%2), row-sub (cb//2)         (each 28 cols × 12 rows)
+        #   string    st (0..11): one row within the combiner            (1 row × 28 cols)
+        #   module    m (0..27): one cell along that row
+        # Total: 2*56=112 cols, 2*36=72 rows = 8064 cells.
+        GRID_COLS, GRID_ROWS = 112, 72
+        # Real-world module footprint ≈ 2.5 m × 1.5 m. At lat 36°N:
+        #   1 m latitude ≈ 9e-6 deg
+        #   1 m longitude ≈ 1.11e-5 deg (cos(36°) × 1/111000)
+        MOD_W_DEG = 2.5 * 1.11e-5
+        MOD_H_DEG = 1.5 * 9e-6
+        SITE_LNG, SITE_LAT = -115.5, 36.0
+        ORIGIN_LNG = SITE_LNG - (GRID_COLS / 2) * MOD_W_DEG  # top-left
+        ORIGIN_LAT = SITE_LAT + (GRID_ROWS / 2) * MOD_H_DEG
+
+        def _pt(col_center: float, row_center: float) -> str:
+            """EWKT POINT for a (col, row) fractional cell index."""
+            lng = ORIGIN_LNG + col_center * MOD_W_DEG
+            lat = ORIGIN_LAT - row_center * MOD_H_DEG
+            return f"SRID=4326;POINT({lng} {lat})"
+
         modules: list[Asset] = []
         for i in range(4):
+            inv_col_block = i % 2
+            inv_row_block = i // 2
             inv_id = uuid4()
             s.add(
                 Asset(
@@ -102,10 +127,16 @@ async def seed() -> None:
                     asset_type=AssetType.INVERTER,
                     name=f"INV{i+1}",
                     external_id=f"INV{i+1}",
+                    geometry=_pt(
+                        inv_col_block * 56 + 28,
+                        inv_row_block * 36 + 18,
+                    ),
                     metadata_json={"capacity_kw": 1250},
                 )
             )
             for cb in range(6):
+                cb_col_sub = cb % 2
+                cb_row_sub = cb // 2
                 cb_id = uuid4()
                 s.add(
                     Asset(
@@ -115,6 +146,10 @@ async def seed() -> None:
                         asset_type=AssetType.COMBINER,
                         name=f"INV{i+1}-CB{cb+1}",
                         external_id=f"INV{i+1}-CB{cb+1}",
+                        geometry=_pt(
+                            inv_col_block * 56 + cb_col_sub * 28 + 14,
+                            inv_row_block * 36 + cb_row_sub * 12 + 6,
+                        ),
                     )
                 )
                 for st in range(12):
@@ -127,10 +162,16 @@ async def seed() -> None:
                             asset_type=AssetType.STRING,
                             name=f"INV{i+1}-CB{cb+1}-S{st+1}",
                             external_id=f"INV{i+1}-CB{cb+1}-S{st+1}",
+                            geometry=_pt(
+                                inv_col_block * 56 + cb_col_sub * 28 + 14,
+                                inv_row_block * 36 + cb_row_sub * 12 + st + 0.5,
+                            ),
                         )
                     )
                     for m in range(28):
                         m_id = uuid4()
+                        col = inv_col_block * 56 + cb_col_sub * 28 + m
+                        row = inv_row_block * 36 + cb_row_sub * 12 + st
                         mod = Asset(
                             id=m_id,
                             site_id=site.id,
@@ -138,13 +179,14 @@ async def seed() -> None:
                             asset_type=AssetType.MODULE,
                             name=f"INV{i+1}-CB{cb+1}-S{st+1}-M{m+1}",
                             external_id=f"INV{i+1}-CB{cb+1}-S{st+1}-M{m+1}",
+                            geometry=_pt(col + 0.5, row + 0.5),
                             metadata_json={"wp": 400},
                         )
                         s.add(mod)
                         modules.append(mod)
             print(f"  inverter {i+1}/4 staged.")
         await s.commit()
-        print(f"  {len(modules)} modules committed.")
+        print(f"  {len(modules)} modules committed (with geometry).")
 
         print("Creating inspection...")
         inspection = Inspection(

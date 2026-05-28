@@ -3,6 +3,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     assets,
+    clerk_webhooks,
     correlation,
     dashboard,
     defects,
@@ -23,3 +24,4 @@ api_router.include_router(dashboard.router)
 api_router.include_router(correlation.router)
 api_router.include_router(reports.router)
 api_router.include_router(feedback.router)
+api_router.include_router(clerk_webhooks.router)

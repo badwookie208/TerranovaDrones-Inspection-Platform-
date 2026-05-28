@@ -13,6 +13,59 @@ By: <human or agent name>
 
 ---
 
+## 2026-05-28 — Deferred items: quick wins + offline mode + weekly digest
+
+Tackled the three bundles of deferred items called out in earlier prompts' BUILD_LOG entries.
+
+### Bundle 1 — Quick wins (7 items)
+
+- **Asset geometry in `seed_dev.py`** — synthetic 112×72 module grid, POINT geometry on every asset; unblocks the production-overlay visual.
+- **Clerk webhook stub** — `POST /api/v1/clerk/webhook`, svix signature verification when `CLERK_WEBHOOK_SIGNING_SECRET` set, upserts/deletes User. New deps: `svix`.
+- **A/E keyboard shortcuts** — slide-over now listens for `terranova:defect-shortcut` CustomEvents (acknowledge / export).
+- **HEIC normalization on uploads** — `image_utils.normalize_image_for_web()`, registered for photo + logo endpoints. Pillow + pillow-heif.
+- **`field_tech` role enforcement** — `Depends(require_role("field_tech","admin"))` on the photo endpoint.
+- **PDF image downsampling** — `image_utils.url_to_compressed_data_uri()` fetches s3://, http(s)://, file:// URIs, resizes to ≤1200px @ q80, embeds as data URI. Only applied to critical-defect pages in the view model.
+- **Sentry Next.js sourcemaps** — `@sentry/nextjs` + `withSentryConfig` wrapper in `next.config.mjs` + `sentry.{client,server,edge}.config.ts`. Source-map upload fires when `SENTRY_AUTH_TOKEN`+`SENTRY_ORG`+`SENTRY_PROJECT` set.
+
+### Bundle 2 — Field offline mode
+
+- **Service worker** at `public/sw.js` — stale-while-revalidate on `GET /api/v1/*`, cache-first on same-origin static. Mutations not intercepted.
+- **`lib/sw-register.ts`** registers in production builds, skipped in dev.
+- **IndexedDB mutation queue** at `lib/offline-queue.ts` via `idb`. `performJsonMutationOrQueue` + `performFileUploadOrQueue` try network → fallback to enqueue. `replayQueue()` drains FIFO on `online` event.
+- **`OnlineStatusBanner`** in `field/layout.tsx` — pending count + replay indicator + sync toasts.
+- **Field mutation hooks updated** — `useDefectMutation` (status/notes) and `useDefectPhotoUploadMutation` (camera) now route through the queue. New dep: `idb`.
+
+### Bundle 3 — Weekly digest email
+
+- **`Mailer` abstraction** (`SMTPMailer` + `LogMailer`) — stdlib `smtplib`/STARTTLS; falls back to LogMailer when `SMTP_HOST` blank.
+- **`compute_org_stats` + `run_weekly_digest`** in `app/services/weekly_digest.py`. Stats: new_defects, new_critical, new_annual_loss_usd, reports_generated, inspections_completed, top_sites (top 5).
+- **HTML template** at `app/reporting/templates/weekly_digest.html` — table-based, inline-CSS, email-client-safe.
+- **CLI** — `terranova-weekly-digest` (registered in pyproject). For external cron / Kubernetes CronJob.
+- **4 new tests** — stats within window, full-org dispatch, no-admin skip, HTML rendering.
+- Env: `SMTP_HOST`/`SMTP_PORT`/`SMTP_USERNAME`/`SMTP_PASSWORD`/`SMTP_STARTTLS`/`SMTP_FROM`/`DIGEST_DASHBOARD_URL`.
+
+**Verified on this machine:**
+- OpenAPI: paths **21 → 22** (`POST /api/v1/clerk/webhook`), schemas unchanged at 39. Routes **41 → 42**.
+- `pytest --collect-only` — **122 tests** (was 118), 4 new digest tests parse cleanly.
+- `tsc --noEmit` — **exit 0** across the entire frontend.
+- `terranova-weekly-digest` CLI runs end-to-end against a live Postgres (LogMailer path).
+
+**Backend dep additions:** `svix>=1.30.0`, `pillow>=11.0.0`, `pillow-heif>=0.18.0`.
+**Frontend dep additions:** `@sentry/nextjs`, `idb`.
+**New env vars (backend):** `CLERK_WEBHOOK_SIGNING_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `SMTP_FROM`, `DIGEST_DASHBOARD_URL`.
+**New env vars (frontend):** `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_ENV`, `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN`.
+
+**Known gaps (deliberate):**
+- Offline queue: no retry-with-backoff (single attempt on `online`), no conflict detection, no Background Sync API. Adequate for the field-tech workflow.
+- Clerk webhook: new users land in the *first* org. Multi-tenant production needs email-domain→org mapping or `organizationMembership.created`-driven assignment.
+- PDF image downsampling: critical-defect pages only (lower-severity rows don't embed images in the template).
+- Weekly digest: no login count (no server-side last-seen tracking yet).
+- Sentry source-map upload requires `SENTRY_AUTH_TOKEN` at build time.
+
+By: Claude (Opus 4.7, 1M context)
+
+---
+
 ## 2026-05-27 — Observability + feedback hooks (Prompt 11)
 
 Shipped the "core 4" of the observability prompt: Sentry on the backend, structlog request logging with correlation IDs, PostHog product analytics on the frontend, an in-app feedback widget that lands in DB + Slack, and a Help page with Cal.com / docs / status links. The weekly digest is deferred (separate subsystem — email provider + cron + HTML templating).

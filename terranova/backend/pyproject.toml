@@ -21,10 +21,14 @@ dependencies = [
     "pyshp>=2.3.0",
     "python-multipart>=0.0.9",
     "sentry-sdk[fastapi]>=2.14.0",
+    "svix>=1.30.0",
+    "pillow>=11.0.0",
+    "pillow-heif>=0.18.0",
 ]
 
 [project.scripts]
 terranova-ingest = "app.ingestion.cli:main"
+terranova-weekly-digest = "app.scripts.weekly_digest:main"
 
 [project.optional-dependencies]
 dev = [

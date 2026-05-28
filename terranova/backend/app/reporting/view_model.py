@@ -316,14 +316,28 @@ async def build_report_view_model(
     ]
 
     # 6. Compose the view model
-    def _defect_to_template(d: _DefectViewRow) -> dict[str, Any]:
+    # For critical-defect pages (severity >= 4), pre-fetch and downsample the
+    # thermal + RGB images and embed them as data URIs. WeasyPrint then doesn't
+    # have to fetch them itself at render time, and the per-image bytes are
+    # bounded so a 200-defect report stays under ~15 MB. For lower-severity
+    # rows (the inventory table) we keep the raw URL; the template doesn't
+    # embed those images.
+    from app.services.image_utils import url_to_compressed_data_uri
+
+    def _maybe_inline(url: str | None) -> str | None:
+        if not url:
+            return None
+        embedded = url_to_compressed_data_uri(url, max_dim=1200, quality=80)
+        return embedded or url
+
+    def _defect_to_template(d: _DefectViewRow, *, inline_images: bool) -> dict[str, Any]:
         return {
             "id_short": str(d.id)[:8],
             "type_display": d.display,
             "severity": d.severity,
             "asset_path": d.asset_path,
-            "thermal_image_url": d.thermal_image_url,
-            "rgb_image_url": d.rgb_image_url,
+            "thermal_image_url": _maybe_inline(d.thermal_image_url) if inline_images else d.thermal_image_url,
+            "rgb_image_url": _maybe_inline(d.rgb_image_url) if inline_images else d.rgb_image_url,
             "delta_temp_c": d.delta_temp_c,
             "affected_modules": d.affected_modules,
             "annual_loss_usd": d.annual_loss_usd,
@@ -370,9 +384,13 @@ async def build_report_view_model(
         },
         "summary": summary,
         "critical_defects": [
-            _defect_to_template(d) for d in defects_view if d.severity >= 4
+            _defect_to_template(d, inline_images=True)
+            for d in defects_view
+            if d.severity >= 4
         ],
-        "all_defects": [_defect_to_template(d) for d in defects_view],
+        "all_defects": [
+            _defect_to_template(d, inline_images=False) for d in defects_view
+        ],
         "previous_inspection": prev_view,
         "has_scada": has_scada,
         "correlations": correlations_view,

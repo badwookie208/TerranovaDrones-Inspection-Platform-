@@ -1418,7 +1418,7 @@
           "defects"
         ],
         "summary": "Upload Defect Photo",
-        "description": "Attach a field-tech photo to a defect.\n\nUploads to `sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`\nand appends an entry to the defect's `correlation_notes` JSONB:\n`{\"kind\": \"field_photo\", \"url\": ..., \"uploaded_at\": ..., \"uploaded_by\": ...}`.\nReturns the updated defect.",
+        "description": "Attach a field-tech photo to a defect.\n\nRestricted to `field_tech` and `admin` roles (analysts and viewers are\nread-only on defect annotations). Uploads to\n`sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}.{ext}`\nand appends an entry to the defect's `correlation_notes` JSONB:\n`{\"kind\": \"field_photo\", \"url\": ..., \"uploaded_at\": ..., \"uploaded_by\": ...}`.\nHEIC uploads (iPhone default) are converted to JPEG before being stored\nso the web preview + PDF renderer can display them.",
         "operationId": "upload_defect_photo_api_v1_defects__defect_id__photos_post",
         "parameters": [
           {
@@ -1791,6 +1791,30 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clerk/webhook": {
+      "post": {
+        "tags": [
+          "clerk-webhooks"
+        ],
+        "summary": "Clerk Webhook",
+        "description": "Handle Clerk user.created / user.updated / user.deleted events.\n\nVerifies the svix signature when `CLERK_WEBHOOK_SIGNING_SECRET` is set.\nSkipped (with a warning) when blank \u2014 acceptable in dev, never in prod.",
+        "operationId": "clerk_webhook_api_v1_clerk_webhook_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Clerk Webhook Api V1 Clerk Webhook Post"
                 }
               }
             }
