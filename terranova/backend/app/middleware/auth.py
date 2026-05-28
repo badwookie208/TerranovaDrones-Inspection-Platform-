@@ -9,6 +9,7 @@ specific middleware class.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from uuid import UUID
 
@@ -22,6 +23,33 @@ from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.db.models import User
 from app.db.session import get_db
+
+
+# Refresh `users.last_seen_at` only when it's stale by this margin or more.
+# Cuts authenticated-request writes from "one per request" to ~one per session.
+_LAST_SEEN_FRESH_FOR = timedelta(minutes=5)
+
+
+async def _touch_last_seen(session: AsyncSession, user: User) -> None:
+    """Update users.last_seen_at when stale. Swallows any DB error — auth
+    succeeds even if the touch fails."""
+    now = datetime.now(timezone.utc)
+    prev = user.last_seen_at
+    if prev is not None:
+        # Pydantic / SA may return tz-naive in older drivers; coerce to UTC.
+        if prev.tzinfo is None:
+            prev = prev.replace(tzinfo=timezone.utc)
+        if now - prev < _LAST_SEEN_FRESH_FOR:
+            return
+    try:
+        user.last_seen_at = now
+        await session.commit()
+    except Exception as e:
+        log.warning("last_seen_touch_failed", user_id=str(user.id), error=str(e))
+        try:
+            await session.rollback()
+        except Exception:
+            pass
 
 log = get_logger(__name__)
 
@@ -125,6 +153,8 @@ async def get_current_user(
 
     if user_row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not provisioned")
+
+    await _touch_last_seen(session, user_row)
 
     role_value = user_row.role.value if hasattr(user_row.role, "value") else user_row.role
     return CurrentUser(

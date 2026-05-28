@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Inspection, InspectionStatus, Site
+from app.db.models import Defect, Inspection, InspectionStatus, Report, Site
 from app.schemas.inspection import InspectionCreate, InspectionRead, InspectionUpdate
 
 
@@ -77,12 +77,54 @@ async def list_for_org(
     total = (
         await session.execute(select(func.count()).select_from(base.subquery()))
     ).scalar_one()
-    result = await session.execute(
-        base.order_by(Inspection.inspection_date.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    )
-    return [_to_read(i) for i in result.scalars().all()], total
+    rows = (
+        await session.execute(
+            base.order_by(Inspection.inspection_date.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
+
+    # Per-inspection defect + report counts (one round-trip each, batched
+    # via IN). Cheap compared to N+1 per row.
+    ids = [r.id for r in rows]
+    defect_counts: dict[UUID, int] = {}
+    critical_counts: dict[UUID, int] = {}
+    report_counts: dict[UUID, int] = {}
+    if ids:
+        for row in (
+            await session.execute(
+                select(Defect.inspection_id, func.count(Defect.id))
+                .where(Defect.inspection_id.in_(ids))
+                .group_by(Defect.inspection_id)
+            )
+        ).all():
+            defect_counts[row[0]] = int(row[1])
+        for row in (
+            await session.execute(
+                select(Defect.inspection_id, func.count(Defect.id))
+                .where(Defect.inspection_id.in_(ids), Defect.severity >= 4)
+                .group_by(Defect.inspection_id)
+            )
+        ).all():
+            critical_counts[row[0]] = int(row[1])
+        for row in (
+            await session.execute(
+                select(Report.inspection_id, func.count(Report.id))
+                .where(Report.inspection_id.in_(ids))
+                .group_by(Report.inspection_id)
+            )
+        ).all():
+            report_counts[row[0]] = int(row[1])
+
+    items: list[InspectionRead] = []
+    for r in rows:
+        out = _to_read(r)
+        out.defect_count = defect_counts.get(r.id, 0)
+        out.critical_defect_count = critical_counts.get(r.id, 0)
+        out.report_count = report_counts.get(r.id, 0)
+        items.append(out)
+    return items, total
 
 
 async def get(session: AsyncSession, org_id: UUID, inspection_id: UUID) -> InspectionRead:

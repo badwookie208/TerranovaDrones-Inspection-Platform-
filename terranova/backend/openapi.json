@@ -3321,6 +3321,39 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "defect_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defect Count"
+          },
+          "critical_defect_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Defect Count"
+          },
+          "report_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Count"
           }
         },
         "type": "object",

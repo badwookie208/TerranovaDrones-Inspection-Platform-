@@ -1,16 +1,166 @@
+'use client';
+
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useInspectionsListQuery } from '@/hooks/use-inspections';
+import { useSitesQuery } from '@/hooks/use-sites';
+import { cn, formatDate, formatNumber } from '@/lib/utils';
 
-export default function InspectionsPage() {
+export default function InspectionsListPage() {
+  const { data: inspections = [], isLoading, error } = useInspectionsListQuery();
+  const { data: sitesData } = useSitesQuery();
+  const sitesById = useMemo(() => {
+    const map = new Map<string, string>();
+    (sitesData?.items ?? []).forEach((s) => map.set(s.id, s.name));
+    return map;
+  }, [sitesData]);
+
+  const [search, setSearch] = useState('');
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    const list = [...inspections].sort(
+      (a, b) =>
+        new Date(b.inspection_date).getTime() -
+        new Date(a.inspection_date).getTime(),
+    );
+    if (!q) return list;
+    return list.filter((i) => {
+      const siteName = sitesById.get(i.site_id) ?? '';
+      return (
+        siteName.toLowerCase().includes(q) ||
+        i.status.toLowerCase().includes(q) ||
+        (i.drone_model ?? '').toLowerCase().includes(q) ||
+        (i.pilot_name ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [inspections, search, sitesById]);
+
   return (
     <PageShell>
       <PageHeader
         title="Inspections"
-        description="Drone flights, processing status, and per-flight defect counts."
+        description="Every drone flight, its processing status, and a roll-up of defects + reports."
       />
-      <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
-        Inspection list and detail pages arrive in a later prompt.
+
+      <div className="flex items-center gap-2">
+        <Input
+          placeholder="Filter by site, status, drone, pilot…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="max-w-sm"
+        />
+        <span className="text-xs text-muted-foreground">
+          {filtered.length}
+          {inspections.length !== filtered.length ? ` of ${inspections.length}` : ''}
+        </span>
       </div>
+
+      {isLoading ? (
+        <div className="space-y-2">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-12 animate-pulse rounded bg-muted" />
+          ))}
+        </div>
+      ) : error ? (
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+          {(error as Error).message}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
+          No inspections yet. Run <code>python -m app.scripts.seed_dev</code>
+          to seed the demo dataset, or use <code>terranova-ingest</code>.
+        </div>
+      ) : (
+        <div className="rounded-lg border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Date</TableHead>
+                <TableHead>Site</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Drone / Pilot</TableHead>
+                <TableHead className="text-right">Defects</TableHead>
+                <TableHead className="text-right">Critical</TableHead>
+                <TableHead className="text-right">Reports</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((i) => {
+                const siteName = sitesById.get(i.site_id) ?? i.site_id.slice(0, 8);
+                return (
+                  <TableRow key={i.id}>
+                    <TableCell>
+                      <Link
+                        href={`/inspections/${i.id}`}
+                        className="font-medium hover:underline"
+                      >
+                        {formatDate(i.inspection_date)}
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <Link
+                        href={`/sites/${i.site_id}`}
+                        className="text-muted-foreground hover:underline"
+                      >
+                        {siteName}
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge status={i.status} />
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs">
+                      <div>{i.drone_model ?? '—'}</div>
+                      <div className="opacity-70">{i.pilot_name ?? '—'}</div>
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-sm">
+                      {formatNumber(i.defect_count)}
+                    </TableCell>
+                    <TableCell
+                      className={cn(
+                        'text-right font-mono text-sm',
+                        (i.critical_defect_count ?? 0) > 0 && 'text-severity-5 font-semibold',
+                      )}
+                    >
+                      {formatNumber(i.critical_defect_count)}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-sm">
+                      {formatNumber(i.report_count)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
     </PageShell>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const variant: 'default' | 'secondary' | 'destructive' | 'outline' =
+    status === 'processed' || status === 'delivered'
+      ? 'default'
+      : status === 'failed'
+        ? 'destructive'
+        : 'secondary';
+  return (
+    <Badge variant={variant} className="text-[10px] uppercase tracking-wider">
+      {status.replace('_', ' ')}
+    </Badge>
   );
 }
