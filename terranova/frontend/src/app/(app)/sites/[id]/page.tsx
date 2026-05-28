@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { Activity, Map as MapIcon } from 'lucide-react';
+import { Activity, Lasso, Map as MapIcon, MousePointer2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BulkActionsToolbar } from '@/components/site-detail/bulk-actions-toolbar';
@@ -73,6 +73,7 @@ export default function SiteDetailPage() {
   );
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [baseLayer, setBaseLayer] = useState<BaseLayer>('satellite');
+  const [selectionMode, setSelectionMode] = useState<'pan' | 'lasso'>('pan');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -215,6 +216,15 @@ export default function SiteDetailPage() {
             baseLayer={baseLayer}
             thermalTileUrl={thermalTileUrl}
             rgbTileUrl={rgbTileUrl}
+            selectionMode={selectionMode}
+            onLassoComplete={(ids) => {
+              setSelectedIds((prev) => {
+                const next = new Set(prev);
+                for (const id of ids) next.add(id);
+                return next;
+              });
+              setSelectionMode('pan');
+            }}
           />
         ) : (
           <CorrelationTab siteId={siteId} onSelectDefect={setSelectedId} />
@@ -288,6 +298,12 @@ export default function SiteDetailPage() {
                 hasScada={correlation?.has_scada_data ?? false}
               />
             </div>
+            <div className="pointer-events-auto">
+              <SelectionToolToggle
+                mode={selectionMode}
+                onChange={setSelectionMode}
+              />
+            </div>
           </div>
         ) : null}
 
@@ -348,6 +364,47 @@ function TabButton({
     >
       {children}
     </button>
+  );
+}
+
+function SelectionToolToggle({
+  mode,
+  onChange,
+}: {
+  mode: 'pan' | 'lasso';
+  onChange: (m: 'pan' | 'lasso') => void;
+}) {
+  return (
+    <div className="flex items-center gap-1 rounded-md border border-border/60 bg-background/80 p-1 backdrop-blur shadow-sm">
+      <button
+        onClick={() => onChange('pan')}
+        className={cn(
+          'flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium',
+          mode === 'pan'
+            ? 'bg-primary text-primary-foreground'
+            : 'text-muted-foreground hover:text-foreground',
+        )}
+        aria-pressed={mode === 'pan'}
+        title="Pan / click (default)"
+      >
+        <MousePointer2 className="h-3 w-3" />
+        Pan
+      </button>
+      <button
+        onClick={() => onChange('lasso')}
+        className={cn(
+          'flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium',
+          mode === 'lasso'
+            ? 'bg-primary text-primary-foreground'
+            : 'text-muted-foreground hover:text-foreground',
+        )}
+        aria-pressed={mode === 'lasso'}
+        title="Lasso — drag to multi-select"
+      >
+        <Lasso className="h-3 w-3" />
+        Lasso
+      </button>
+    </div>
   );
 }
 

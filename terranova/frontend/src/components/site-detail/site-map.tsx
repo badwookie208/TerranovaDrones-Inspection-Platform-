@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 
+import { LassoOverlay, pointInPolygon } from '@/components/site-detail/lasso-overlay';
 import { SEVERITY_RGBA, clampSeverity } from '@/lib/severity-colors';
 import { loadMapState, saveMapState } from '@/lib/map-state';
 import type { DefectRead } from '@/hooks/use-site-detail';
@@ -25,6 +26,11 @@ interface Props {
   baseLayer: BaseLayer;
   thermalTileUrl: string | null;
   rgbTileUrl: string | null;
+  /** When 'lasso', renders an SVG capture surface; pan + click are disabled. */
+  selectionMode?: 'pan' | 'lasso';
+  /** Called once the user closes a lasso polygon. Caller decides what to do
+   * with the matched defect IDs (typically union them into selectedIds). */
+  onLassoComplete?: (defectIds: string[]) => void;
 }
 
 export function SiteMap({
@@ -37,6 +43,8 @@ export function SiteMap({
   baseLayer,
   thermalTileUrl,
   rgbTileUrl,
+  selectionMode = 'pan',
+  onLassoComplete,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -242,9 +250,29 @@ export function SiteMap({
     }
   }, [baseLayer, thermalTileUrl, rgbTileUrl]);
 
+  const handleLasso = (polygon: Array<[number, number]>) => {
+    if (!onLassoComplete) return;
+    const matched: string[] = [];
+    for (const d of defectsRef.current) {
+      if (!d.location) continue;
+      if (pointInPolygon(d.location, polygon)) matched.push(d.id);
+    }
+    onLassoComplete(matched);
+  };
+
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="absolute inset-0" />
+      <LassoOverlay
+        active={selectionMode === 'lasso'}
+        getLngLat={(x, y) => {
+          const map = mapRef.current;
+          if (!map) return null;
+          const ll = map.unproject([x, y]);
+          return { lng: ll.lng, lat: ll.lat };
+        }}
+        onComplete={handleLasso}
+      />
       {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN ? (
         <div className="absolute inset-0 flex items-center justify-center bg-muted/60 text-sm text-muted-foreground">
           NEXT_PUBLIC_MAPBOX_TOKEN is missing — set it in frontend/.env.local to

@@ -1,13 +1,14 @@
 'use client';
 
 import { useParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { FieldBottomSheet } from '@/components/field/field-bottom-sheet';
 import { FieldTopBar } from '@/components/field/field-top-bar';
 import { SiteMap } from '@/components/site-detail/site-map';
 import { useSiteDefectsQuery } from '@/hooks/use-site-detail';
 import { useSiteQuery } from '@/hooks/use-sites';
+import { bboxFromPoints, prefetchMapboxTiles } from '@/lib/map-prefetch';
 
 export default function FieldSitePage() {
   const { siteId } = useParams<{ siteId: string }>();
@@ -27,6 +28,23 @@ export default function FieldSitePage() {
     if (first?.location) return [first.location.lng, first.location.lat];
     return [-115.5, 36.0];
   }, [site, defects]);
+
+  // Pin the site's tile range in the SW cache so panning works offline.
+  // Best-effort; fires once per site visit once defects are known.
+  useEffect(() => {
+    if (defects.length === 0 && !site?.centroid) return;
+    const points: Array<{ lng: number; lat: number }> = defects
+      .map((d) => d.location)
+      .filter((p): p is { lng: number; lat: number } => p !== null);
+    if (site?.centroid) points.push(site.centroid);
+    const bbox = bboxFromPoints(points);
+    if (!bbox) return;
+
+    const ac = new AbortController();
+    void prefetchMapboxTiles({ bbox, signal: ac.signal });
+    return () => ac.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteId, defects.length, !!site?.centroid]);
 
   return (
     <div className="flex h-[100dvh] flex-col bg-background">

@@ -128,7 +128,7 @@ _DESCENDANTS_SQL = text(
         SELECT a.id, a.parent_id, a.asset_type
         FROM assets a JOIN descendants d ON a.parent_id = d.id
     )
-    SELECT id FROM descendants
+    SELECT id, asset_type::text AS asset_type FROM descendants
     """
 )
 
@@ -233,6 +233,11 @@ async def build_correlation(
             await session.execute(_DESCENDANTS_SQL, {"root_id": str(inv.id)})
         ).all()
         descendant_ids = [r.id for r in desc_rows]
+        # Module-typed descendants — used as the denominator for the
+        # adjacent-strings-normal heuristic.
+        descendant_module_ids = [
+            r.id for r in desc_rows if r.asset_type == AssetType.MODULE.value
+        ]
 
         defects = []
         if descendant_ids:
@@ -262,6 +267,16 @@ async def build_correlation(
         defect_codes = [code for (_d, code) in defects]
         max_sev = max((d.severity for (d, _) in defects), default=1)
         affected_modules = sum(d.affected_module_count for (d, _) in defects) or 0
+
+        # Adjacent-strings-normal heuristic:
+        #   If <30% of the inverter's modules are affected by open defects,
+        #   the underperformance is localized → adjacent strings are normal.
+        #   Else it's widespread (combiner/inverter-level) → adjacent NOT normal.
+        # A more rigorous version compares per-string SCADA underperformance
+        # against sibling strings under the same combiner; we don't have
+        # consistent string-level production data yet.
+        total_modules = len(descendant_module_ids) or 1
+        adjacent_strings_normal = (affected_modules / total_modules) < 0.30
 
         signal = CorrelationInput(
             defect_types=defect_codes if defect_codes else ["none_detected"],
