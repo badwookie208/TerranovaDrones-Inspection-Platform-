@@ -1,36 +1,71 @@
 from __future__ import annotations
 
-"""Worker that runs the solar end-to-end pipeline against a site dir.
+"""Worker that runs the end-to-end pipeline against a site dir.
 
-PR 4c lands the solar vertical only. The pipeline is:
+Solar is the only 3-stage vertical:
 
-  1. Detect  -> tnv.detect.run(site_dir)        ML inference + raw anomalies
-  2. Analyze -> tnv.analyze.run(site_dir)       classify + production_loss + punchlist
-  3. Report  -> tnv.report.generate(site_dir)   Jinja2 HTML + Edge headless PDF
+  1. Detect   -> tnv.detect.run(site_dir)        ML inference + raw anomalies
+  2. Analyze  -> tnv.analyze.run(site_dir)       classify + production_loss + punchlist
+  3. Report   -> tnv.report.generate(site_dir)   Jinja2 HTML + Edge headless PDF
+
+Methane / substation / agriculture each ship as a single
+domain-orchestrator + the shared report step:
+
+  1. <Vertical>  -> tnv.<vertical>.run(site_dir)     full domain pipeline
+  2. Report      -> tnv.report.generate(site_dir)    PDF deliverable
 
 Each stage emits :attr:`stage_started(name)` before the underlying
 call and :attr:`stage_finished(name)` after a successful return. A
-stage that raises propagates as :attr:`failed` on the base class
-(``PipelineWorker.failed``) — partial work is not rolled back; the
-operator inspects the log and re-runs after fixing the input.
+stage that raises propagates as :attr:`failed` on the base class —
+partial work is not rolled back; the operator inspects the log and
+re-runs after fixing the input.
 
-Non-solar verticals (methane, substation, agriculture) raise
-``NotImplementedError`` from :meth:`execute`; the corresponding
-orchestrators land in a follow-up PR that wires ``tnv.methane`` etc.
-This keeps PR 4c reviewable in one sitting.
+Why the dispatch is name-based rather than table-driven
+-------------------------------------------------------
+
+Earlier drafts stored ``(stage_label, callable)`` tuples in a
+module-level dict so :meth:`execute` could iterate. That captured the
+underlying ``tnv.*`` callables at import time, which made the test
+suite's ``monkeypatch.setattr`` calls (which only rebind the
+module-level name, not the dict's snapshot) silently fall through to
+the real ``rasterio`` / ML paths. The current shape passes the
+callable straight into :meth:`_run_domain` from :meth:`execute`, so
+Python resolves the global at call time and tests can monkeypatch
+``terranova_operator.workers.process_worker.<vertical>_run`` the way
+the rest of the operator suite does.
 """
 
 from pathlib import Path
 
+from tnv.agriculture import run as agriculture_run
 from tnv.analyze import run as analyze_run
 from tnv.detect import run as detect_run
+from tnv.methane import run as methane_run
 from tnv.report import generate as report_generate
+from tnv.substation import run as substation_run
+
+from PySide6.QtCore import Signal
 
 from terranova_operator.workers.base import PipelineCancelled, PipelineWorker
-from PySide6.QtCore import Signal
 
 
 SOLAR_STAGES: tuple[str, ...] = ("Detect", "Analyze", "Report")
+
+_NON_SOLAR_STAGE_LABELS: dict[str, str] = {
+    "methane": "Methane",
+    "substation": "Substation",
+    "agriculture": "Agriculture",
+}
+
+
+def stages_for_vertical(vertical: str) -> tuple[str, ...]:
+    """Return the ordered stage labels :class:`ProcessWorker` will run
+    for ``vertical``. Empty tuple if the vertical isn't supported."""
+    if vertical == "solar":
+        return SOLAR_STAGES
+    if vertical in _NON_SOLAR_STAGE_LABELS:
+        return (_NON_SOLAR_STAGE_LABELS[vertical], "Report")
+    return ()
 
 
 class ProcessWorker(PipelineWorker):
@@ -44,26 +79,35 @@ class ProcessWorker(PipelineWorker):
 
     @property
     def stage_names(self) -> tuple[str, ...]:
-        if self._vertical == "solar":
-            return SOLAR_STAGES
-        return ()
+        return stages_for_vertical(self._vertical)
 
     def execute(self) -> dict:
-        if self._vertical != "solar":
-            raise NotImplementedError(
-                f"Process page only supports solar in PR 4c; "
-                f"{self._vertical} orchestrator lands in a follow-up. "
-                "See VERTICAL_CHOICES in terranova_operator.screens.wizard."
-            )
+        if self._vertical == "solar":
+            return self._run_solar()
+        if self._vertical == "methane":
+            return self._run_domain("Methane", methane_run)
+        if self._vertical == "substation":
+            return self._run_domain("Substation", substation_run)
+        if self._vertical == "agriculture":
+            return self._run_domain("Agriculture", agriculture_run)
+        raise ValueError(
+            f"Unknown vertical {self._vertical!r}. Supported: "
+            f"solar, {', '.join(_NON_SOLAR_STAGE_LABELS)}."
+        )
 
+    def _run_solar(self) -> dict:
         results: dict[str, object] = {}
-
         self._run_stage("Detect", detect_run, results)
         self._check_cancel()
-
         self._run_stage("Analyze", analyze_run, results)
         self._check_cancel()
+        self._run_stage("Report", report_generate, results)
+        return results
 
+    def _run_domain(self, stage_label: str, orchestrator) -> dict:
+        results: dict[str, object] = {}
+        self._run_stage(stage_label, orchestrator, results)
+        self._check_cancel()
         self._run_stage("Report", report_generate, results)
         return results
 
