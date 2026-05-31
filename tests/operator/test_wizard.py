@@ -11,6 +11,7 @@ from terranova_operator.screens.wizard import (
     PAGE_CUSTOMER_SITE,
     PAGE_INGEST,
     PAGE_INTRO,
+    PAGE_PROCESS as PR_4C_PAGE_PROCESS,
     PAGE_SUMMARY,
     PAGE_VALIDATE,
     PAGE_VERTICAL,
@@ -136,6 +137,17 @@ def test_summary_page_reflects_selections(qtbot, synthetic_repo, tmp_path, monke
     qtbot.waitUntil(
         lambda: screen._validate_page.result() is not None, timeout=2000
     )
+    wizard.next()
+
+    # PAGE_PROCESS sits here in PR 4c; the page won't be complete without
+    # an actual site_dir + a real run, so we short-circuit by setting the
+    # result directly to advance to the summary.
+    assert wizard.currentId() == PR_4C_PAGE_PROCESS
+    screen._process_page._result = {"detect": {}, "analyze": {}, "report": ""}
+    screen._process_page._stage_states = {
+        name: "done" for name in screen._process_page._stage_states
+    }
+    screen._process_page.completeChanged.emit()
     wizard.next()
 
     assert wizard.currentId() == PAGE_SUMMARY
