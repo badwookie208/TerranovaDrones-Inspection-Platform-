@@ -34,6 +34,11 @@ simplekml==1.3.6
 
 # Config
 tomli==2.0.2 ; python_version < "3.11"
+# tomli_w (TOML writer) added 2026-05-31 for the customer-form save path
+# in terranova_operator/services/customer_write.py. Currently a transitive
+# dep via other packages; pinned explicitly here so the write path stays
+# stable across environment refreshes. BSD-3-Clause.
+tomli_w==1.2.0
 
 # Operator HMI (terranova_operator/)
 # Qt 6.8 LTS — five-year support, LGPLv3, same pin-to-stable posture as

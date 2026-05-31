@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+"""Customer-creation / customer-update write path.
+
+The Customers screen's New + Edit buttons read into a typed payload
+(:class:`CustomerPayload`) and call :func:`save_customer` to write it
+to disk as ``customers/<slug>/customer.toml``. The edit path reads
+the existing file first so any TOML keys outside the form's scope —
+``[technical_defaults]``, ``[economics_defaults]``, ``[branding]``,
+``[report_preferences]``, ``[severity_thresholds]``, ``[operations]``,
+``[compliance]``, ``[notes]`` — are preserved verbatim. The form only
+mutates the sections it surfaces.
+
+No Qt dependency. Slug validation rules mirror the documented
+constraint in ``customers/_template/customer.toml`` (``slug must be
+URL/path-safe and match folder name``).
+"""
+
+import logging
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import tomli_w
+
+logger = logging.getLogger(__name__)
+
+
+CUSTOMERS_DIRNAME = "customers"
+TEMPLATE_CUSTOMER_SLUG = "_template"
+
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
+
+
+@dataclass
+class CustomerPayload:
+    """Form-level shape; mirrors customer.toml's [identity] / [contacts.*]
+    / [portfolio] / [delivery] sections. Only fields surfaced by the
+    form live here — unknown TOML keys are preserved by reading the
+    existing file at write time."""
+
+    slug: str
+    legal_name: str
+    trade_name: str = ""
+    naics: str = "221114"
+    master_agreement: str = ""
+    nda_on_file: bool = False
+    date_onboarded: str = ""
+
+    primary_name: str = ""
+    primary_title: str = ""
+    primary_email: str = ""
+    primary_phone: str = ""
+
+    technical_name: str = ""
+    technical_title: str = ""
+    technical_email: str = ""
+    technical_phone: str = ""
+
+    billing_name: str = ""
+    billing_email: str = ""
+    billing_phone: str = ""
+    billing_address: str = ""
+    ap_email: str = ""
+    po_required: bool = False
+    payment_terms: str = "Net 30"
+
+    total_sites: int = 0
+    total_capacity_mw: float = 0.0
+    recurring_inspections: bool = False
+    inspection_cadence: str = "annual"
+    storm_response_oncall: bool = False
+
+    delivery_method: str = "secure-link"
+    secure_link_ttl_days: int = 30
+    customer_s3_bucket: str = ""
+    customer_s3_path: str = ""
+    delivery_sla_hours: int = 48
+    weekend_delivery_ok: bool = False
+
+
+def slugify(text: str) -> str:
+    """Derive a slug from a legal name. Lowercase, ASCII letters /
+    digits / hyphens; collapses runs of separators, trims leading and
+    trailing separators."""
+    lower = text.lower()
+    out = re.sub(r"[^a-z0-9]+", "-", lower).strip("-")
+    return out[:64]
+
+
+def is_valid_slug(slug: str) -> bool:
+    return bool(_SLUG_RE.match(slug)) and slug != TEMPLATE_CUSTOMER_SLUG
+
+
+def slug_exists(repo_root: Path, slug: str) -> bool:
+    return (repo_root / CUSTOMERS_DIRNAME / slug / "customer.toml").is_file()
+
+
+def customer_toml_path(repo_root: Path, slug: str) -> Path:
+    return repo_root / CUSTOMERS_DIRNAME / slug / "customer.toml"
+
+
+def _existing_data(repo_root: Path, slug: str) -> dict:
+    path = customer_toml_path(repo_root, slug)
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        logger.warning("customer_write: could not read %s: %s", path, exc)
+        return {}
+
+
+def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
+    """Merge ``payload`` onto ``existing``; unknown sections survive."""
+    out = dict(existing)
+    out.setdefault("identity", {})
+    out.setdefault("contacts", {})
+    out["contacts"].setdefault("primary", {})
+    out["contacts"].setdefault("technical", {})
+    out["contacts"].setdefault("billing", {})
+    out.setdefault("portfolio", {})
+    out.setdefault("delivery", {})
+
+    out["identity"].update(
+        {
+            "legal_name": payload.legal_name,
+            "trade_name": payload.trade_name,
+            "slug": payload.slug,
+            "naics": payload.naics,
+            "master_agreement": payload.master_agreement,
+            "nda_on_file": payload.nda_on_file,
+            "date_onboarded": payload.date_onboarded,
+        }
+    )
+    out["contacts"]["primary"].update(
+        {
+            "name": payload.primary_name,
+            "title": payload.primary_title,
+            "email": payload.primary_email,
+            "phone": payload.primary_phone,
+        }
+    )
+    out["contacts"]["technical"].update(
+        {
+            "name": payload.technical_name,
+            "title": payload.technical_title,
+            "email": payload.technical_email,
+            "phone": payload.technical_phone,
+        }
+    )
+    out["contacts"]["billing"].update(
+        {
+            "name": payload.billing_name,
+            "email": payload.billing_email,
+            "phone": payload.billing_phone,
+            "billing_address": payload.billing_address,
+            "ap_email": payload.ap_email,
+            "po_required": payload.po_required,
+            "payment_terms": payload.payment_terms,
+        }
+    )
+    out["portfolio"].update(
+        {
+            "total_sites": int(payload.total_sites),
+            "total_capacity_mw": float(payload.total_capacity_mw),
+            "recurring_inspections": payload.recurring_inspections,
+            "inspection_cadence": payload.inspection_cadence,
+            "storm_response_oncall": payload.storm_response_oncall,
+        }
+    )
+    out["delivery"].update(
+        {
+            "method": payload.delivery_method,
+            "secure_link_ttl_days": int(payload.secure_link_ttl_days),
+            "customer_s3_bucket": payload.customer_s3_bucket,
+            "customer_s3_path": payload.customer_s3_path,
+            "delivery_sla_hours": int(payload.delivery_sla_hours),
+            "weekend_delivery_ok": payload.weekend_delivery_ok,
+        }
+    )
+    return out
+
+
+def save_customer(repo_root: Path, payload: CustomerPayload) -> Path:
+    """Write ``customers/<slug>/customer.toml``.
+
+    For a slug that already exists, the prior file is read first so
+    unknown sections (``[technical_defaults]``, ``[branding]``,
+    ``[notes]``, etc.) are preserved verbatim. For a fresh slug, a
+    minimal file is written from the payload.
+
+    Returns the path of the written file.
+
+    Raises:
+        ValueError if the slug fails :func:`is_valid_slug`.
+    """
+    if not is_valid_slug(payload.slug):
+        raise ValueError(
+            f"Invalid slug {payload.slug!r}: must be lowercase ASCII letters / "
+            "digits / hyphens, 3–64 chars, not '_template'."
+        )
+
+    existing = _existing_data(repo_root, payload.slug)
+    merged = _apply_payload(existing, payload)
+
+    path = customer_toml_path(repo_root, payload.slug)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        tomli_w.dump(merged, f)
+    return path
+
+
+def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
+    """Read an existing customer back into a :class:`CustomerPayload`."""
+    if not slug_exists(repo_root, slug):
+        return None
+    data = _existing_data(repo_root, slug)
+    identity = data.get("identity", {})
+    contacts = data.get("contacts", {})
+    primary = contacts.get("primary", {}) if isinstance(contacts, dict) else {}
+    technical = contacts.get("technical", {}) if isinstance(contacts, dict) else {}
+    billing = contacts.get("billing", {}) if isinstance(contacts, dict) else {}
+    portfolio = data.get("portfolio", {})
+    delivery = data.get("delivery", {})
+
+    def _str(d: dict, key: str, default: str = "") -> str:
+        v = d.get(key, default)
+        return v if isinstance(v, str) else default
+
+    def _bool(d: dict, key: str, default: bool = False) -> bool:
+        v = d.get(key, default)
+        return v if isinstance(v, bool) else default
+
+    def _int(d: dict, key: str, default: int = 0) -> int:
+        v = d.get(key, default)
+        return int(v) if isinstance(v, (int, float)) else default
+
+    def _float(d: dict, key: str, default: float = 0.0) -> float:
+        v = d.get(key, default)
+        return float(v) if isinstance(v, (int, float)) else default
+
+    return CustomerPayload(
+        slug=_str(identity, "slug", slug),
+        legal_name=_str(identity, "legal_name"),
+        trade_name=_str(identity, "trade_name"),
+        naics=_str(identity, "naics", "221114"),
+        master_agreement=_str(identity, "master_agreement"),
+        nda_on_file=_bool(identity, "nda_on_file"),
+        date_onboarded=_str(identity, "date_onboarded"),
+        primary_name=_str(primary, "name"),
+        primary_title=_str(primary, "title"),
+        primary_email=_str(primary, "email"),
+        primary_phone=_str(primary, "phone"),
+        technical_name=_str(technical, "name"),
+        technical_title=_str(technical, "title"),
+        technical_email=_str(technical, "email"),
+        technical_phone=_str(technical, "phone"),
+        billing_name=_str(billing, "name"),
+        billing_email=_str(billing, "email"),
+        billing_phone=_str(billing, "phone"),
+        billing_address=_str(billing, "billing_address"),
+        ap_email=_str(billing, "ap_email"),
+        po_required=_bool(billing, "po_required"),
+        payment_terms=_str(billing, "payment_terms", "Net 30"),
+        total_sites=_int(portfolio, "total_sites"),
+        total_capacity_mw=_float(portfolio, "total_capacity_mw"),
+        recurring_inspections=_bool(portfolio, "recurring_inspections"),
+        inspection_cadence=_str(portfolio, "inspection_cadence", "annual"),
+        storm_response_oncall=_bool(portfolio, "storm_response_oncall"),
+        delivery_method=_str(delivery, "method", "secure-link"),
+        secure_link_ttl_days=_int(delivery, "secure_link_ttl_days", 30),
+        customer_s3_bucket=_str(delivery, "customer_s3_bucket"),
+        customer_s3_path=_str(delivery, "customer_s3_path"),
+        delivery_sla_hours=_int(delivery, "delivery_sla_hours", 48),
+        weekend_delivery_ok=_bool(delivery, "weekend_delivery_ok"),
+    )
+
+
+CADENCE_CHOICES: tuple[str, ...] = ("annual", "semi-annual", "quarterly", "ad-hoc")
+DELIVERY_METHOD_CHOICES: tuple[str, ...] = ("secure-link", "customer-s3", "email", "usb")
