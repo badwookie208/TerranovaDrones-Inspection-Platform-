@@ -101,6 +101,8 @@ def run(site_dir: Path) -> dict:
         deliverable_dir,
         short_id=cfg["site"]["short_id"],
         site_name=cfg["site"]["name"],
+        site_toml=cfg,
+        site_dir=site_dir,
     )
 
     return {
