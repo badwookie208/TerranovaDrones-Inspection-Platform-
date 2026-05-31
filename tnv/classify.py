@@ -129,47 +129,77 @@ def _build_address(raw: RawAnomaly) -> str:
     return " / ".join(parts) if parts else "(unaddressed)"
 
 
-def _confidence_for(raw: RawAnomaly, class_slug: str, in_range: bool) -> float:
+def _confidence_for(
+    raw: RawAnomaly,
+    class_slug: str,
+    in_range: bool,
+    class_cfg: Optional[dict] = None,
+) -> float:
     """
     Heuristic confidence:
       - 0.95 if a specific pattern hint matched and delta_t in range
-      - 0.80 if only delta_t-based (no pattern hint)
-      - 0.60 if delta_t is borderline (within 20% of threshold edges)
-      - 0.40 if no pattern hint and delta_t weak
+        (hint corroboration trumps borderline ΔT)
+      - 0.80 if only delta_t-based (no pattern hint), comfortably inside range
+      - 0.60 if no pattern hint and delta_t is borderline (within 20% of
+        threshold edges) — operator should manually review
+      - 0.40 if no pattern hint and delta_t weak / out of range
     """
     has_hint = any(PATTERN_TO_CLASS.get(h) == class_slug for h in raw.pattern_hints)
     if has_hint and in_range:
         return 0.95
     if in_range:
+        if class_cfg is not None and _is_borderline(raw.delta_t_c, class_cfg):
+            return 0.60
         return 0.80
     return 0.40
 
 
+def _is_borderline(delta_t_c: float, class_cfg: dict) -> bool:
+    """True if delta_t sits within 20% of either edge of the class's ΔT range.
+
+    Reflection-artifact's ±100 °C "always-matches" range yields a 40 °C
+    borderline shoulder on each side, which is wider than any other class's
+    full range. Skip the check for that pseudo-class.
+    """
+    lo = class_cfg["delta_t_c_min"]
+    hi = class_cfg["delta_t_c_max"]
+    width = hi - lo
+    if width <= 0:
+        return False
+    shoulder = 0.2 * width
+    return (delta_t_c - lo) < shoulder or (hi - delta_t_c) < shoulder
+
+
 def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
     classes = thresholds["anomaly_classes"]
+    hint_set = set(raw.pattern_hints)
 
-    # 1. Honor explicit pattern hints in priority order (reflection check first)
-    for hint in raw.pattern_hints:
-        slug = PATTERN_TO_CLASS.get(hint)
-        if slug and slug in classes:
-            cfg = classes[slug]
-            in_range = cfg["delta_t_c_min"] <= raw.delta_t_c <= cfg["delta_t_c_max"]
-            return ClassifiedAnomaly(
-                id=raw.id,
-                lat=raw.lat,
-                lon=raw.lon,
-                delta_t_c=raw.delta_t_c,
-                class_slug=slug,
-                class_name=cfg["label"],
-                severity=cfg["severity"],
-                confidence=_confidence_for(raw, slug, in_range),
-                recommended_action=cfg["default_action"],
-                production_derate=cfg["production_derate"],
-                address=_build_address(raw),
-                rgb_thumbnail=raw.rgb_thumbnail,
-                thermal_thumbnail=raw.thermal_thumbnail,
-                priority=severity_to_priority(cfg["severity"]),
-            )
+    # 1. Honor explicit pattern hints in PATTERN_TO_CLASS priority order
+    # (reflection_artifact is first, so a reflection hint always wins —
+    # protects against caller-supplied hint lists in arbitrary order).
+    for hint, slug in PATTERN_TO_CLASS.items():
+        if hint not in hint_set:
+            continue
+        cfg = classes.get(slug)
+        if cfg is None:
+            continue
+        in_range = cfg["delta_t_c_min"] <= raw.delta_t_c <= cfg["delta_t_c_max"]
+        return ClassifiedAnomaly(
+            id=raw.id,
+            lat=raw.lat,
+            lon=raw.lon,
+            delta_t_c=raw.delta_t_c,
+            class_slug=slug,
+            class_name=cfg["label"],
+            severity=cfg["severity"],
+            confidence=_confidence_for(raw, slug, in_range, cfg),
+            recommended_action=cfg["default_action"],
+            production_derate=cfg["production_derate"],
+            address=_build_address(raw),
+            rgb_thumbnail=raw.rgb_thumbnail,
+            thermal_thumbnail=raw.thermal_thumbnail,
+            priority=severity_to_priority(cfg["severity"]),
+        )
 
     # 2. No hints? Fall back to delta_t-based assignment, most-specific first.
     # Order matters: bypass_diode beats single_cell when delta_t in both ranges.
@@ -185,7 +215,9 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
         "module_outage",
     ]
     for slug in fallback_order:
-        cfg = classes[slug]
+        cfg = classes.get(slug)
+        if cfg is None:
+            continue
         if cfg["delta_t_c_min"] <= raw.delta_t_c <= cfg["delta_t_c_max"]:
             return ClassifiedAnomaly(
                 id=raw.id,
@@ -195,7 +227,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 class_slug=slug,
                 class_name=cfg["label"],
                 severity=cfg["severity"],
-                confidence=_confidence_for(raw, slug, True),
+                confidence=_confidence_for(raw, slug, True, cfg),
                 recommended_action=cfg["default_action"],
                 production_derate=cfg["production_derate"],
                 address=_build_address(raw),
