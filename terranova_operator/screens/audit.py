@@ -2,19 +2,34 @@ from __future__ import annotations
 
 """Audit screen — tail of <site>/analysis/audit_log.jsonl.
 
-Replaces the PR #1 placeholder. Pickers for site, event_type, domain,
-and severity_min map 1:1 onto :func:`tnv.audit_log.read_events`
-parameters; ``Refresh`` rereads the log. Auto-tail (file-watcher
-poll) is deliberately not in PR #5 — operators rarely need < 60s
-latency on audit visibility, so the simpler refresh-on-click flow
-ships first.
+Pickers for site / event_type / domain / severity_min map 1:1 onto
+:func:`tnv.audit_log.read_events` parameters; ``Refresh`` rereads
+the log on demand and the ``Auto-tail`` checkbox installs a
+``QFileSystemWatcher`` on the selected site's ``audit_log.jsonl`` so
+fresh events surface without a click.
+
+Auto-tail mechanics
+-------------------
+
+``QFileSystemWatcher.fileChanged`` can fire repeatedly for a single
+logical append (one for the size change, one for the mtime tick, etc.),
+and on some platforms removes the watch when the path is deleted /
+rotated. We therefore:
+
+  * Use a single-shot :class:`QTimer` to coalesce bursts of
+    ``fileChanged`` signals into one refresh.
+  * Re-add the watched path if the file vanished and reappeared
+    (compaction or rotation).
+  * Treat the watcher as dependent on the currently selected site —
+    selecting a different site moves the watch.
 """
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QFileSystemWatcher, QTimer, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QHeaderView,
@@ -42,10 +57,19 @@ _SEVERITY_ORDER = ("info", "notice", "warning", "error", "critical")
 
 
 class AuditScreen(QWidget):
+    AUTOTAIL_COALESCE_MS = 200
+
     def __init__(self, repo_root: Path | None = None, parent=None) -> None:
         super().__init__(parent)
         self._repo_root = repo_root or locate_repo_root()
         self._model = AuditTableModel()
+
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.fileChanged.connect(self._on_watched_file_changed)
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(self.AUTOTAIL_COALESCE_MS)
+        self._refresh_timer.timeout.connect(self._refresh_from_autotail)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -60,6 +84,10 @@ class AuditScreen(QWidget):
         self._site_picker.currentIndexChanged.connect(self.refresh)
         site_row.addWidget(self._site_picker)
         site_row.addStretch(1)
+        self._autotail_check = QCheckBox("Auto-tail", self)
+        self._autotail_check.setObjectName("auditAutotailCheck")
+        self._autotail_check.toggled.connect(self._on_autotail_toggled)
+        site_row.addWidget(self._autotail_check)
         self._refresh_btn = QPushButton("Refresh", self)
         self._refresh_btn.setObjectName("auditRefreshButton")
         self._refresh_btn.clicked.connect(self.refresh)
@@ -143,6 +171,7 @@ class AuditScreen(QWidget):
         if not short_id:
             self._model.set_events([])
             self._status.setText("No site selected.")
+            self._sync_watcher_path()
             return
         site_dir = self._repo_root / "sites" / short_id
         events = list_events(
@@ -155,7 +184,57 @@ class AuditScreen(QWidget):
         self._status.setText(
             f"{len(events)} event{'s' if len(events) != 1 else ''} matching filters "
             f"under {site_dir / 'analysis' / 'audit_log.jsonl'}"
+            f"{'  (auto-tail on)' if self._autotail_check.isChecked() else ''}"
         )
+        self._sync_watcher_path()
 
     def model(self) -> AuditTableModel:
         return self._model
+
+    # ------------------------------------------------------------------
+    # auto-tail mechanics
+    # ------------------------------------------------------------------
+
+    def auto_tail_enabled(self) -> bool:
+        return self._autotail_check.isChecked()
+
+    def set_auto_tail(self, enabled: bool) -> None:
+        self._autotail_check.setChecked(enabled)
+
+    def _on_autotail_toggled(self, _checked: bool) -> None:
+        # refresh() updates the watcher, table contents, and status
+        # label in one shot so toggling Auto-tail surfaces the latest
+        # events immediately and re-prints the "(auto-tail on)" marker.
+        self.refresh()
+
+    def _watched_log_path(self) -> Path | None:
+        short_id = self.selected_site_short_id()
+        if not short_id:
+            return None
+        return self._repo_root / "sites" / short_id / "analysis" / "audit_log.jsonl"
+
+    def _sync_watcher_path(self) -> None:
+        """Reconcile the QFileSystemWatcher's paths with the current
+        site selection + auto-tail checkbox state."""
+        for path in list(self._watcher.files()):
+            self._watcher.removePath(path)
+        if not self._autotail_check.isChecked():
+            return
+        log_path = self._watched_log_path()
+        if log_path is None or not log_path.is_file():
+            return
+        self._watcher.addPath(str(log_path))
+
+    def _on_watched_file_changed(self, path: str) -> None:
+        # Coalesce a burst of fileChanged signals into one refresh.
+        self._refresh_timer.start()
+        # If the watcher dropped the path (rotation / atomic-rename),
+        # re-add it so the next append still surfaces.
+        if path not in self._watcher.files():
+            if Path(path).is_file():
+                self._watcher.addPath(path)
+
+    def _refresh_from_autotail(self) -> None:
+        if not self._autotail_check.isChecked():
+            return
+        self.refresh()
