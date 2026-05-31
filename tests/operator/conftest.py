@@ -30,9 +30,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def _qt_resource_cleanup():
     """Bound Qt resource accumulation across the operator suite.
 
-    The CI Windows runner crashes the pytest process around test 123 +
+    The CI Windows runner crashes the pytest process around test N
     (no traceback, no FAILED marker) when Qt resource handles leak
-    across many tests. Three things were observed to accumulate:
+    across many tests. Four things were observed to accumulate:
 
     1. ``QThread`` instances from :class:`PipelineWorker` tests that
        return as soon as the worker's first relevant signal arrives,
@@ -43,11 +43,16 @@ def _qt_resource_cleanup():
        out of scope).
     3. ``deleteLater`` calls that don't execute until the event loop
        processes pending events.
+    4. Matplotlib ``Figure`` instances embedded via
+       :class:`FigureCanvasQTAgg` (PR #44 acquisition panel). They are
+       not top-level windows so ``closeAllWindows`` does not catch
+       them; matplotlib holds a global registry that has to be
+       explicitly cleared with ``pyplot.close("all")``.
 
     Walking the application's children at teardown and waiting on
-    threads + closing windows + processing events bounds the live
-    handle backlog to at most one per test regardless of how the test
-    wired its Qt objects.
+    threads + closing windows + processing events + closing matplotlib
+    figures bounds the live handle backlog to at most one per test
+    regardless of how the test wired its Qt objects.
     """
     yield
 
@@ -73,6 +78,17 @@ def _qt_resource_cleanup():
     try:
         app.closeAllWindows()
     except RuntimeError:
+        pass
+
+    # Release any matplotlib figures still held by the global pyplot
+    # registry — embedded FigureCanvasQTAgg widgets get cleaned up via
+    # deleteLater below, but the underlying Figure object holds its own
+    # memory pool that has to be torn down here.
+    try:
+        import matplotlib.pyplot as _plt
+
+        _plt.close("all")
+    except ImportError:  # pragma: no cover
         pass
 
     # Flush deleteLater queues so the C++ objects actually get destroyed
