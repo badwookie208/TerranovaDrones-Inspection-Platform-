@@ -35,6 +35,15 @@ simplekml==1.3.6
 # Config
 tomli==2.0.2 ; python_version < "3.11"
 
+# Operator HMI (terranova_operator/)
+# Qt 6.8 LTS — five-year support, LGPLv3, same pin-to-stable posture as
+# numpy/opencv/rasterio above. PySide6 is the official Qt for Python binding
+# (LGPL, not GPL — keeps redistribution open for per-laptop installer
+# deployment). Added 2026-05-31 for the operator desktop GUI (PR
+# feat/terranova-hmi-shell), which replaces the bin/tnv-*.ps1 wizards as
+# the office operator's primary workflow surface.
+PySide6==6.8.3
+
 # Detection Review UI (frontend/app.py)
 # streamlit bumped 1.45.1 -> 1.57.0 on 2026-05-23 to clear a fresh-install
 # resolution failure: streamlit 1.45.1 pinned pandas<3 but the platform pins
@@ -47,6 +56,11 @@ streamlit-folium==0.24.0
 
 # Testing
 pytest==8.3.4
+# pytest-qt drives the operator HMI tests under tests/operator/. Pinned to
+# the 4.x line (compatible with Qt 6.8 LTS via PySide6); kept alongside
+# pytest above since the platform's convention is test deps live in the
+# main requirements.txt (claude-skills/ is an untracked auxiliary tree).
+pytest-qt==4.5.0
 
 # Vulnerability scanning
 pip-audit==2.10.0

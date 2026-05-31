@@ -48,6 +48,11 @@ jobs:
         run: pip list
 
       - name: Run pytest
+        env:
+          # Operator HMI tests under tests/operator/ drive PySide6 widgets;
+          # the Windows runner has no display, so force the offscreen Qt
+          # platform plugin for the whole pytest invocation.
+          QT_QPA_PLATFORM: offscreen
         run: pytest -q
 
   e2e:
