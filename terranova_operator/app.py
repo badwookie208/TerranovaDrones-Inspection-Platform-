@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QApplication
 
 from terranova_operator.main_window import MainWindow
 from terranova_operator.services.config import locate_assets_dir
+from terranova_operator.theme import apply_palette
 
 APPLICATION_NAME = "Terranova Operator"
 ORGANIZATION_NAME = "Terranova Drones"
@@ -58,6 +59,7 @@ def build_app(argv: Sequence[str] | None = None) -> QApplication:
     app.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
+    apply_palette(app)
     return app
 
 
