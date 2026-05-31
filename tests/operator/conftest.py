@@ -37,9 +37,11 @@ def make_synthetic_customer(
     *,
     legal_name: str = "Synthetic Holdings",
     trade_name: str = "",
+    total_sites: int = 0,
     total_capacity_mw: float = 100.0,
     inspection_cadence: str = "annual",
     date_onboarded: str = "2026-01-01",
+    delivery_sla_hours: int = 48,
 ) -> Path:
     customer_dir = repo_root / "customers" / slug
     _write(
@@ -54,8 +56,12 @@ def make_synthetic_customer(
         nda_on_file    = false
 
         [portfolio]
+        total_sites        = {total_sites}
         total_capacity_mw  = {total_capacity_mw}
         inspection_cadence = "{inspection_cadence}"
+
+        [delivery]
+        delivery_sla_hours = {delivery_sla_hours}
         """,
     )
     return customer_dir
@@ -93,6 +99,40 @@ def make_synthetic_site(
         """,
     )
     return site_dir
+
+
+def attach_analysis(
+    site_dir: Path,
+    *,
+    anomaly_count: int = 12,
+    high_severity_count: int = 3,
+    annual_revenue_loss_usd: float = 5000.0,
+    affected_kw: float = 8.5,
+) -> Path:
+    """Attach analysis/summary.json — bumps the site to >= post-analysis."""
+    summary_path = site_dir / "analysis" / "summary.json"
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    import json
+    summary_path.write_text(
+        json.dumps(
+            {
+                "anomaly_count": anomaly_count,
+                "high_severity_count": high_severity_count,
+                "annual_revenue_loss_usd": annual_revenue_loss_usd,
+                "affected_kw": affected_kw,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return summary_path
+
+
+def attach_deliverable_pdf(site_dir: Path, *, name: str = "synthetic") -> Path:
+    """Attach deliverable/*-inspection-report.pdf — bumps to delivered."""
+    pdf_path = site_dir / "deliverable" / f"{name}-inspection-report.pdf"
+    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    pdf_path.write_bytes(b"%PDF-1.4\n%test\n")
+    return pdf_path
 
 
 @pytest.fixture
