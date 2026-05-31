@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-"""Customers screen — read-only QTableView over customers/ on disk.
+"""Customers screen — QTableView with New + Edit affordances.
 
-PR #2 ships read-only: load the customers, render them, emit
-``customerSelected(slug)`` when a row is activated, and expose a
-filter line edit. New / edit / delete come in a later PR alongside
-the form modal and validation wired against bin/tnv-new-customer.ps1
-field rules.
+Listing path was shipped read-only in PR #31. Create + edit land
+here: a button row above the table opens a :class:`CustomerFormDialog`
+for either a fresh customer or the currently selected row. On save
+the screen refreshes its model so the new / updated row shows
+immediately, then re-emits :attr:`customerSelected` so the
+MainWindow can route the operator into the Sites view for the new
+record if they want to continue with an inspection.
+
+Double-click keeps the original behaviour (navigate to Sites for
+the selected customer) — operator's most-common gesture stays the
+same; Edit is opt-in via the button.
 """
 
 from pathlib import Path
@@ -14,10 +20,12 @@ from pathlib import Path
 from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QPushButton,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -28,6 +36,7 @@ from terranova_operator.models.customer_model import (
     COLUMN_SLUG,
     CustomerTableModel,
 )
+from terranova_operator.screens.customer_form import CustomerFormDialog
 from terranova_operator.services.config import locate_repo_root
 from terranova_operator.services.customers import (
     Customer,
@@ -58,6 +67,17 @@ class CustomersScreen(QWidget):
         header_row.addWidget(QLabel("Customers", self))
         header_row.addStretch(1)
 
+        self._new_btn = QPushButton("New customer…", self)
+        self._new_btn.setObjectName("customersNewButton")
+        self._new_btn.clicked.connect(self._open_new_dialog)
+        header_row.addWidget(self._new_btn)
+
+        self._edit_btn = QPushButton("Edit selected…", self)
+        self._edit_btn.setObjectName("customersEditButton")
+        self._edit_btn.setEnabled(False)
+        self._edit_btn.clicked.connect(self._open_edit_dialog)
+        header_row.addWidget(self._edit_btn)
+
         self._filter = QLineEdit(self)
         self._filter.setPlaceholderText("Filter by name or slug…")
         self._filter.setClearButtonEnabled(True)
@@ -79,6 +99,8 @@ class CustomersScreen(QWidget):
         )
         self._table.activated.connect(self._on_activated)
         self._table.doubleClicked.connect(self._on_activated)
+        self._table.selectionModel().selectionChanged.connect(self._refresh_edit_enabled)
+        self._table.selectionModel().currentRowChanged.connect(self._refresh_edit_enabled)
         layout.addWidget(self._table)
 
         self._status = QLabel("", self)
@@ -108,6 +130,12 @@ class CustomersScreen(QWidget):
         source_index = self._proxy.mapToSource(index)
         return self._model.customer_at(source_index.row())
 
+    def _refresh_edit_enabled(self, *_args) -> None:
+        # Called by both selectionChanged (row select) and currentRowChanged
+        # (programmatic setCurrentIndex). One handler keeps the button
+        # state honest regardless of which path the user / test took.
+        self._edit_btn.setEnabled(self.selected_customer() is not None)
+
     def _on_activated(self, proxy_index) -> None:
         if not proxy_index.isValid():
             return
@@ -115,3 +143,28 @@ class CustomersScreen(QWidget):
         customer = self._model.customer_at(source_index.row())
         if customer is not None:
             self.customerSelected.emit(customer.slug)
+
+    def _open_new_dialog(self) -> None:
+        dialog = CustomerFormDialog(self._repo_root, parent=self)
+        dialog.customerSaved.connect(self._on_customer_saved)
+        dialog.exec()
+
+    def _open_edit_dialog(self) -> None:
+        customer = self.selected_customer()
+        if customer is None:
+            return
+        dialog = CustomerFormDialog(
+            self._repo_root, slug_to_edit=customer.slug, parent=self
+        )
+        dialog.customerSaved.connect(self._on_customer_saved)
+        dialog.exec()
+
+    def _on_customer_saved(self, slug: str) -> None:
+        self.refresh()
+        # Move selection onto the saved row so Edit re-targets it cleanly.
+        for row in range(self._model.rowCount()):
+            if self._model.data(self._model.index(row, COLUMN_SLUG)) == slug:
+                proxy_index = self._proxy.mapFromSource(self._model.index(row, COLUMN_NAME))
+                if proxy_index.isValid():
+                    self._table.setCurrentIndex(proxy_index)
+                break
