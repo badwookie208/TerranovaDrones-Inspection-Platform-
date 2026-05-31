@@ -144,3 +144,58 @@ def test_embed_image_strips_file_url_prefix(tmp_path: Path) -> None:
     uri = _embed_image_as_data_uri(file_url)
     assert uri is not None
     assert uri.startswith("data:image/png;base64,")
+
+
+# --------------------------------------------------------------------------- #
+# Determinism                                                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_render_portal_with_explicit_timestamp_is_byte_deterministic() -> None:
+    """Two calls with the same generated_at against the same site_dir
+    must produce byte-identical HTML. Closes the demo-bundle drift
+    where re-running the generator rewrote permian-demo-block-a-…
+    -customer-portal.html with only a timestamp change."""
+    first = render_portal(SAMPLE_SITE, generated_at="2026-05-31 17:04")
+    bytes_first = first.read_bytes()
+    second = render_portal(SAMPLE_SITE, generated_at="2026-05-31 17:04")
+    bytes_second = second.read_bytes()
+    assert bytes_first == bytes_second
+
+
+def test_render_portal_embeds_the_passed_timestamp() -> None:
+    out = render_portal(SAMPLE_SITE, generated_at="2026-12-31 23:59")
+    body = out.read_text(encoding="utf-8")
+    assert "2026-12-31 23:59" in body
+
+
+def test_render_portal_default_timestamp_uses_now() -> None:
+    """When generated_at is omitted the wall-clock fallback fires —
+    preserves the CLI / wizard behaviour. We don't assert the exact
+    timestamp (it's `now()`); the previous test covers the explicit
+    path."""
+    out = render_portal(SAMPLE_SITE)
+    body = out.read_text(encoding="utf-8")
+    # Should contain a YYYY-MM-DD HH:MM looking string in the header.
+    assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", body)
+
+
+def test_render_portal_inline_json_uses_sort_keys() -> None:
+    """The ANOMALIES const should serialise with stable key order so
+    even mismatched insertion orders in the input list produce
+    identical output."""
+    out = render_portal(SAMPLE_SITE, generated_at="2026-05-31 17:04")
+    html = out.read_text(encoding="utf-8")
+    # Pull the inline JSON out of the script block. Cheap test: confirm
+    # within each anomaly object 'id' comes before 'lat' (alphabetical),
+    # i.e. the object {"id":"A-001","lat":...} would NOT appear as
+    # {"lat":...,"id":"A-001",...} with sort_keys=True.
+    m = re.search(r'const ANOMALIES = (\[.*?\]);', html, flags=re.DOTALL)
+    assert m, "ANOMALIES const not found in inline script"
+    arr = json.loads(m.group(1))
+    assert arr, "expected at least one anomaly in the inline JSON"
+    first = arr[0]
+    keys = list(first.keys())
+    # sort_keys=True forces alphabetical key order; a few sanity points
+    # along that alphabet:
+    assert keys == sorted(keys)

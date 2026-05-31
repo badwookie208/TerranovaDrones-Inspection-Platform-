@@ -94,8 +94,25 @@ def _prepare_anomalies_for_embed(
     return out
 
 
-def render_portal(site_dir: Path) -> Path:
-    """Render the portal HTML for a site. Returns the output path."""
+def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path:
+    """Render the portal HTML for a site. Returns the output path.
+
+    Parameters
+    ----------
+    site_dir:
+        Site directory; the rendered HTML is written to
+        ``<site_dir>/deliverable/<short_id>-customer-portal.html``.
+    generated_at:
+        Timestamp string embedded in the portal header as
+        ``Report <generated_at>``. When ``None`` (the default), uses
+        ``datetime.now()`` formatted as ``YYYY-MM-DD HH:MM`` — the
+        prior behaviour, preserved for CLI / wizard callers. Pass an
+        explicit value to make :func:`render_portal` deterministic for
+        a given input — useful for tests, for the demo-bundle
+        fixture under ``sites/permian-demo-block-a-2026-05-18/``, and
+        for any operator workflow that regenerates a portal without
+        wanting the timestamp to drift.
+    """
     site_dir = site_dir.resolve()
     repo_root = _find_repo_root()
 
@@ -114,6 +131,11 @@ def render_portal(site_dir: Path) -> Path:
         autoescape=select_autoescape(["html", "xml"]),
     )
     template = env.get_template("customer_portal.html.j2")
+    timestamp = (
+        generated_at
+        if generated_at is not None
+        else datetime.now().strftime("%Y-%m-%d %H:%M")
+    )
     html = template.render(
         site=site_cfg.get("site", {}),
         customer=site_cfg.get("customer", {}),
@@ -121,10 +143,16 @@ def render_portal(site_dir: Path) -> Path:
         loss_model=site_cfg.get("loss_model", {}),
         summary=summary,
         anomalies=anomalies,
-        anomalies_json=json.dumps(anomalies, separators=(",", ":")),
+        # sort_keys forces a stable JSON serialisation even when the
+        # input list of dicts has inconsistent insertion order, so the
+        # inline <script> block is byte-identical for byte-identical
+        # input data — the other half of the determinism story.
+        anomalies_json=json.dumps(
+            anomalies, separators=(",", ":"), sort_keys=True
+        ),
         report={
             "id": short_id.upper(),
-            "generated_on": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "generated_on": timestamp,
         },
     )
 
