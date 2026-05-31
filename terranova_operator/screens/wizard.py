@@ -71,6 +71,7 @@ from terranova_operator.services.customers import (
     sites_for_customer,
 )
 from terranova_operator.workers.ingest_worker import IngestWorker
+from terranova_operator.workers.process_worker import ProcessWorker, SOLAR_STAGES
 from terranova_operator.workers.validate_worker import ValidateWorker
 
 
@@ -79,7 +80,21 @@ PAGE_CUSTOMER_SITE = 1
 PAGE_VERTICAL = 2
 PAGE_INGEST = 3
 PAGE_VALIDATE = 4
-PAGE_SUMMARY = 5
+PAGE_PROCESS = 5
+PAGE_SUMMARY = 6
+
+
+STAGE_STATE_PENDING = "pending"
+STAGE_STATE_RUNNING = "running"
+STAGE_STATE_DONE = "done"
+STAGE_STATE_FAILED = "failed"
+
+_STAGE_PREFIX = {
+    STAGE_STATE_PENDING: "[ ]",
+    STAGE_STATE_RUNNING: "[…]",
+    STAGE_STATE_DONE: "[✓]",
+    STAGE_STATE_FAILED: "[✗]",
+}
 
 
 @dataclass(frozen=True)
@@ -116,7 +131,7 @@ class IntroPage(QWizardPage):
                 "  2. The inspection vertical (solar / methane / substation / agriculture)\n"
                 "  3. The DJI flight folder for ingest audit\n"
                 "  4. The radiometric ortho .tif for the validate gate\n"
-                "  5. Processing (lands in PR 4c)\n"
+                "  5. The end-to-end pipeline (detect / analyze / report)\n"
                 "  6. Review and deliver (lands in PR 4d)\n\n"
                 "Click Next to begin.",
                 self,
@@ -457,14 +472,206 @@ class ValidatePage(_WorkerPageBase):
         self.completeChanged.emit()
 
 
+class ProcessPage(QWizardPage):
+    def __init__(self, repo_root: Path) -> None:
+        super().__init__()
+        self._repo_root = repo_root
+        self._worker: ProcessWorker | None = None
+        self._stage_states: dict[str, str] = {}
+        self._result: dict | None = None
+        self._busy: bool = False
+
+        self.setTitle("Process")
+        self.setSubTitle(
+            "Run the end-to-end pipeline against the site folder: "
+            "Detect (ML inference), Analyze (classify + production loss "
+            "+ punchlist), Report (Jinja2 + Edge PDF). Solar only in "
+            "PR 4c; other verticals land in a follow-up."
+        )
+
+        layout = QVBoxLayout(self)
+
+        self._site_label = QLabel("Site folder:  (not selected)", self)
+        self._site_label.setObjectName("processSiteLabel")
+        layout.addWidget(self._site_label)
+
+        self._vertical_label = QLabel("Vertical:     -", self)
+        self._vertical_label.setObjectName("processVerticalLabel")
+        layout.addWidget(self._vertical_label)
+
+        self._stages_list = QListWidget(self)
+        self._stages_list.setObjectName("processStagesList")
+        layout.addWidget(self._stages_list)
+
+        action_row = QHBoxLayout()
+        self._run_btn = QPushButton("Run pipeline", self)
+        self._run_btn.setObjectName("processRunButton")
+        self._run_btn.clicked.connect(self.start_pipeline)
+        action_row.addWidget(self._run_btn)
+        self._cancel_btn = QPushButton("Cancel", self)
+        self._cancel_btn.setObjectName("processCancelButton")
+        self._cancel_btn.setEnabled(False)
+        self._cancel_btn.clicked.connect(self._on_cancel)
+        action_row.addWidget(self._cancel_btn)
+        action_row.addStretch(1)
+        self._status_label = QLabel("Idle.", self)
+        self._status_label.setObjectName("processStatusLabel")
+        action_row.addWidget(self._status_label)
+        layout.addLayout(action_row)
+
+        self._log = QTextEdit(self)
+        self._log.setObjectName("processLog")
+        self._log.setReadOnly(True)
+        layout.addWidget(self._log)
+
+    def initializePage(self) -> None:
+        wiz = self.wizard()
+        cs_page = wiz.page(PAGE_CUSTOMER_SITE)
+        v_page = wiz.page(PAGE_VERTICAL)
+        site_short_id = (
+            cs_page.selected_site_short_id() if cs_page is not None else ""
+        )
+        vertical = v_page.selected_vertical() if v_page is not None else ""
+
+        self._site_label.setText(
+            f"Site folder:  {self._resolved_site_dir() or '(none — pick a site on the Customer & Site page)'}"
+        )
+        self._vertical_label.setText(f"Vertical:     {vertical or '-'}")
+
+        stages = SOLAR_STAGES if vertical == "solar" else ()
+        self._reset_stages(stages)
+        self._run_btn.setEnabled(bool(stages) and bool(site_short_id))
+
+    # ------------------------------------------------------------------
+    # public test affordances
+    # ------------------------------------------------------------------
+
+    def stage_state(self, name: str) -> str:
+        return self._stage_states.get(name, STAGE_STATE_PENDING)
+
+    def result(self) -> dict | None:
+        return self._result
+
+    def start_pipeline(self) -> None:
+        if self._busy:
+            return
+        site_dir = self._resolved_site_dir()
+        v_page = self.wizard().page(PAGE_VERTICAL)
+        vertical = v_page.selected_vertical() if v_page is not None else ""
+        if site_dir is None or not vertical:
+            self._status_label.setText("Cannot run: pick a site + vertical first.")
+            return
+
+        self._busy = True
+        self._result = None
+        self._run_btn.setEnabled(False)
+        self._cancel_btn.setEnabled(True)
+        self._status_label.setText("Running pipeline…")
+        self._log.clear()
+        self.completeChanged.emit()
+
+        worker = ProcessWorker(site_dir, vertical)
+        worker.log.connect(self._append_log)
+        worker.stage_started.connect(self._on_stage_started)
+        worker.stage_finished.connect(self._on_stage_finished)
+        worker.finished_work.connect(self._on_finished)
+        worker.failed.connect(self._on_failed)
+        worker.cancelled.connect(self._on_cancelled)
+        worker.start()
+        self._worker = worker
+
+    def isComplete(self) -> bool:
+        return self._result is not None and all(
+            self._stage_states.get(name) == STAGE_STATE_DONE
+            for name in self._stage_states
+        )
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+
+    def _resolved_site_dir(self) -> Path | None:
+        cs_page = self.wizard().page(PAGE_CUSTOMER_SITE)
+        short_id = cs_page.selected_site_short_id() if cs_page is not None else ""
+        if not short_id:
+            return None
+        return self._repo_root / "sites" / short_id
+
+    def _reset_stages(self, stages: tuple[str, ...]) -> None:
+        self._stages_list.clear()
+        self._stage_states = {name: STAGE_STATE_PENDING for name in stages}
+        for name in stages:
+            self._stages_list.addItem(self._stage_text(name))
+
+    def _stage_text(self, name: str) -> str:
+        state = self._stage_states.get(name, STAGE_STATE_PENDING)
+        return f"  {_STAGE_PREFIX[state]}  {name}"
+
+    def _refresh_stage_row(self, name: str) -> None:
+        for row in range(self._stages_list.count()):
+            item = self._stages_list.item(row)
+            if item is None:
+                continue
+            if name in item.text():
+                item.setText(self._stage_text(name))
+                break
+
+    def _append_log(self, line: str) -> None:
+        self._log.append(line)
+
+    def _on_stage_started(self, name: str) -> None:
+        self._stage_states[name] = STAGE_STATE_RUNNING
+        self._refresh_stage_row(name)
+
+    def _on_stage_finished(self, name: str, _payload: object) -> None:
+        self._stage_states[name] = STAGE_STATE_DONE
+        self._refresh_stage_row(name)
+
+    def _on_finished(self, result: object) -> None:
+        self._busy = False
+        self._cancel_btn.setEnabled(False)
+        self._run_btn.setEnabled(True)
+        self._status_label.setText("Pipeline complete.")
+        self._result = result if isinstance(result, dict) else {}
+        self.completeChanged.emit()
+
+    def _on_failed(self, exc_type: str, traceback_text: str) -> None:
+        self._busy = False
+        self._cancel_btn.setEnabled(False)
+        self._run_btn.setEnabled(True)
+        # Whichever stage was running becomes FAILED; others stay as-is.
+        for name, state in self._stage_states.items():
+            if state == STAGE_STATE_RUNNING:
+                self._stage_states[name] = STAGE_STATE_FAILED
+                self._refresh_stage_row(name)
+        self._status_label.setText(f"FAILED ({exc_type})")
+        self._append_log(traceback_text)
+        self.completeChanged.emit()
+
+    def _on_cancelled(self) -> None:
+        self._busy = False
+        self._cancel_btn.setEnabled(False)
+        self._run_btn.setEnabled(True)
+        for name, state in self._stage_states.items():
+            if state == STAGE_STATE_RUNNING:
+                self._stage_states[name] = STAGE_STATE_PENDING
+                self._refresh_stage_row(name)
+        self._status_label.setText("Cancelled.")
+        self.completeChanged.emit()
+
+    def _on_cancel(self) -> None:
+        if self._worker is not None and self._busy:
+            self._append_log("Cancel requested.")
+            self._worker.cancel()
+
+
 class SummaryPage(QWizardPage):
     def __init__(self) -> None:
         super().__init__()
         self.setTitle("Configuration captured")
         self.setSubTitle(
-            "PR 4b stops here. PR 4c wires the Process page "
-            "(detect / classify / production_loss / punchlist / report) "
-            "behind this page; PR 4d adds Review + Deliver."
+            "PR 4c stops here. PR 4d adds Review (per-anomaly punchlist "
+            "table) + Deliver (open deliverable folder) behind this page."
         )
 
         layout = QVBoxLayout(self)
@@ -480,6 +687,7 @@ class SummaryPage(QWizardPage):
         v_page = wiz.page(PAGE_VERTICAL)
         ingest_page = wiz.page(PAGE_INGEST)
         validate_page = wiz.page(PAGE_VALIDATE)
+        process_page = wiz.page(PAGE_PROCESS)
         slug = cs_page.selected_customer_slug() if cs_page is not None else ""
         site_id = (
             cs_page.selected_site_short_id() if cs_page is not None else ""
@@ -487,6 +695,7 @@ class SummaryPage(QWizardPage):
         vertical = v_page.selected_vertical() if v_page is not None else ""
         ingest_report = ingest_page.result() if ingest_page is not None else None
         validate_result = validate_page.result() if validate_page is not None else None
+        process_result = process_page.result() if process_page is not None else None
         ingest_line = (
             f"V={ingest_report.visible_count} T={ingest_report.thermal_count} "
             f"passed={ingest_report.passed}"
@@ -500,12 +709,18 @@ class SummaryPage(QWizardPage):
             if validate_result is not None
             else "(not run)"
         )
+        process_line = (
+            f"stages={list(process_result.keys())}"
+            if process_result
+            else "(not run)"
+        )
         self._summary.setText(
             f"Customer slug:  {slug}\n"
             f"Site folder:    {site_id}\n"
             f"Vertical:       {vertical}\n"
             f"Ingest:         {ingest_line}\n"
             f"Validate:       {validate_line}\n"
+            f"Process:        {process_line}\n"
         )
 
 
@@ -533,6 +748,7 @@ class WizardScreen(QWidget):
         self._vertical_page = VerticalPage()
         self._ingest_page = IngestPage()
         self._validate_page = ValidatePage()
+        self._process_page = ProcessPage(self._repo_root)
         self._summary_page = SummaryPage()
 
         self._wizard.setPage(PAGE_INTRO, self._intro_page)
@@ -540,6 +756,7 @@ class WizardScreen(QWidget):
         self._wizard.setPage(PAGE_VERTICAL, self._vertical_page)
         self._wizard.setPage(PAGE_INGEST, self._ingest_page)
         self._wizard.setPage(PAGE_VALIDATE, self._validate_page)
+        self._wizard.setPage(PAGE_PROCESS, self._process_page)
         self._wizard.setPage(PAGE_SUMMARY, self._summary_page)
 
         layout = QVBoxLayout(self)
@@ -576,6 +793,9 @@ class WizardScreen(QWidget):
 
     def validate_result(self):
         return self._validate_page.result()
+
+    def process_result(self):
+        return self._process_page.result()
 
     def current_page_id(self) -> int:
         return self._wizard.currentId()

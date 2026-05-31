@@ -26,6 +26,42 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+@pytest.fixture(autouse=True)
+def _wait_for_qthreads():
+    """Wait on every live ``QThread`` at test teardown.
+
+    Several operator tests start a :class:`PipelineWorker(QThread)` and
+    return as soon as the worker's first relevant signal arrives. Without
+    this fixture the Python-side reference goes out of scope while the
+    C++ thread may still be terminating; on a slower runner (CI Windows)
+    the leaked threads accumulate across the operator suite and exhaust
+    Qt resources, which surfaces as a process-level exit-1 crash mid-run
+    (no stack trace, no FAILED marker — the harness on PR #35 hit this
+    around test 77/78). Walking ``QApplication.findChildren(QThread)``
+    at teardown and calling ``wait()`` on each is enough to bound the
+    backlog to at most one per test.
+    """
+    yield
+
+    try:
+        from PySide6.QtCore import QThread
+        from PySide6.QtWidgets import QApplication
+    except ImportError:  # pragma: no cover — fixture is no-op without Qt
+        return
+
+    app = QApplication.instance()
+    if app is None:
+        return
+
+    for thread in list(app.findChildren(QThread)):
+        try:
+            if thread.isRunning():
+                thread.wait(2000)
+        except RuntimeError:
+            # C++ object already deleted by deleteLater — nothing to wait on.
+            continue
+
+
 def _write(path: Path, contents: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(textwrap.dedent(contents).lstrip(), encoding="utf-8")
