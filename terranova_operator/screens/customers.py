@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableView,
     QVBoxLayout,
@@ -38,6 +39,10 @@ from terranova_operator.models.customer_model import (
 )
 from terranova_operator.screens.customer_form import CustomerFormDialog
 from terranova_operator.services.config import locate_repo_root
+from terranova_operator.services.customer_write import (
+    archive_customer,
+    can_delete_customer,
+)
 from terranova_operator.services.customers import (
     Customer,
     load_customers,
@@ -77,6 +82,12 @@ class CustomersScreen(QWidget):
         self._edit_btn.setEnabled(False)
         self._edit_btn.clicked.connect(self._open_edit_dialog)
         header_row.addWidget(self._edit_btn)
+
+        self._delete_btn = QPushButton("Delete…", self)
+        self._delete_btn.setObjectName("customersDeleteButton")
+        self._delete_btn.setEnabled(False)
+        self._delete_btn.clicked.connect(self._open_delete_dialog)
+        header_row.addWidget(self._delete_btn)
 
         self._filter = QLineEdit(self)
         self._filter.setPlaceholderText("Filter by name or slug…")
@@ -134,7 +145,9 @@ class CustomersScreen(QWidget):
         # Called by both selectionChanged (row select) and currentRowChanged
         # (programmatic setCurrentIndex). One handler keeps the button
         # state honest regardless of which path the user / test took.
-        self._edit_btn.setEnabled(self.selected_customer() is not None)
+        has_selection = self.selected_customer() is not None
+        self._edit_btn.setEnabled(has_selection)
+        self._delete_btn.setEnabled(has_selection)
 
     def _on_activated(self, proxy_index) -> None:
         if not proxy_index.isValid():
@@ -158,6 +171,43 @@ class CustomersScreen(QWidget):
         )
         dialog.customerSaved.connect(self._on_customer_saved)
         dialog.exec()
+
+    def _open_delete_dialog(self) -> None:
+        customer = self.selected_customer()
+        if customer is None:
+            return
+        allowed, reason = can_delete_customer(self._repo_root, customer.slug)
+        if not allowed:
+            QMessageBox.information(
+                self,
+                "Cannot delete customer",
+                f"{customer.display_name} ({customer.slug}) cannot be archived "
+                f"yet.\n\n{reason}",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Archive customer?",
+            (
+                f"Archive {customer.display_name} ({customer.slug})?\n\n"
+                f"The customer directory will be renamed to a hidden "
+                f"'.archived-{customer.slug}-<timestamp>' folder under "
+                f"customers/. It will disappear from this list but stays on "
+                f"disk so you can recover it from a file manager."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            archive_customer(self._repo_root, customer.slug)
+        except (OSError, RuntimeError, FileNotFoundError) as exc:
+            QMessageBox.critical(
+                self, "Archive failed", f"Could not archive customer: {exc}"
+            )
+            return
+        self.refresh()
 
     def _on_customer_saved(self, slug: str) -> None:
         self.refresh()

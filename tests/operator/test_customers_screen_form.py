@@ -87,3 +87,108 @@ def test_open_dialogs_can_be_constructed(qtbot, synthetic_repo, monkeypatch):
     # Should not raise.
     screen._open_new_dialog()
     screen._open_edit_dialog()
+
+
+# ---------------------------------------------------------------------------
+# Delete (archive) flow
+# ---------------------------------------------------------------------------
+
+
+def test_delete_button_present_and_disabled_without_selection(
+    qtbot, synthetic_repo
+):
+    screen = CustomersScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    assert screen._delete_btn.isEnabled() is False
+
+
+def test_delete_button_enables_with_selection(qtbot, synthetic_repo):
+    from PySide6.QtWidgets import QTableView
+
+    screen = CustomersScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    table = screen.findChild(QTableView)
+    table.setCurrentIndex(table.model().index(0, 0))
+    assert screen._delete_btn.isEnabled() is True
+
+
+def test_delete_blocked_when_customer_has_sites(
+    qtbot, synthetic_repo, monkeypatch
+):
+    """synthetic_repo includes acme with bound sites; clicking Delete
+    should surface a "Cannot delete" message and not archive."""
+    from PySide6.QtWidgets import QMessageBox, QTableView
+
+    info_calls: list[str] = []
+    monkeypatch.setattr(
+        "terranova_operator.screens.customers.QMessageBox.information",
+        lambda parent, title, text: info_calls.append(text),
+    )
+
+    screen = CustomersScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    table = screen.findChild(QTableView)
+    # Find the row whose slug is "acme" so we don't depend on sort order.
+    for row in range(screen.model().rowCount()):
+        if screen.model().data(screen.model().index(row, 1)) == "acme":  # COLUMN_SLUG = 1
+            from terranova_operator.models.customer_model import COLUMN_NAME
+
+            source_index = screen.model().index(row, COLUMN_NAME)
+            proxy_index = screen._proxy.mapFromSource(source_index)
+            table.setCurrentIndex(proxy_index)
+            break
+
+    screen._open_delete_dialog()
+    assert info_calls, "expected the block-reason dialog to fire"
+    assert "acme-east-2026-03-15" in info_calls[0]
+
+    # Customer directory still present.
+    assert (synthetic_repo / "customers" / "acme").is_dir()
+
+
+def test_delete_archives_when_no_sites_bound(
+    qtbot, tmp_path, monkeypatch
+):
+    from PySide6.QtWidgets import QMessageBox, QTableView
+
+    from tests.operator.conftest import make_synthetic_customer
+
+    make_synthetic_customer(tmp_path, "orphan", legal_name="Orphan Co")
+
+    monkeypatch.setattr(
+        "terranova_operator.screens.customers.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    screen = CustomersScreen(repo_root=tmp_path)
+    qtbot.addWidget(screen)
+    table = screen.findChild(QTableView)
+    table.setCurrentIndex(table.model().index(0, 0))
+
+    assert screen.model().rowCount() == 1
+    screen._open_delete_dialog()
+    assert screen.model().rowCount() == 0
+    assert not (tmp_path / "customers" / "orphan").is_dir()
+    archived = list((tmp_path / "customers").glob(".archived-orphan-*"))
+    assert len(archived) == 1
+
+
+def test_delete_cancel_keeps_customer(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox, QTableView
+
+    from tests.operator.conftest import make_synthetic_customer
+
+    make_synthetic_customer(tmp_path, "orphan", legal_name="Orphan Co")
+
+    monkeypatch.setattr(
+        "terranova_operator.screens.customers.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Cancel,
+    )
+
+    screen = CustomersScreen(repo_root=tmp_path)
+    qtbot.addWidget(screen)
+    table = screen.findChild(QTableView)
+    table.setCurrentIndex(table.model().index(0, 0))
+
+    screen._open_delete_dialog()
+    assert (tmp_path / "customers" / "orphan").is_dir()
