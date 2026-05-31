@@ -92,7 +92,9 @@ class MainWindow(QMainWindow):
         self.sites_screen.select_customer(slug)
         self._nav.setCurrentRow(self._stack_index_by_id["sites"])
 
-    def _goto_wizard(self, _customer_slug: str) -> None:
+    def _goto_wizard(self, customer_slug: str) -> None:
+        if customer_slug:
+            self.wizard_screen.set_initial_customer(customer_slug)
         self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
 
     def nav_entry_count(self) -> int:
