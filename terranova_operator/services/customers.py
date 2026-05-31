@@ -148,7 +148,14 @@ def load_customers(repo_root: Path) -> list[Customer]:
         return []
     out: list[Customer] = []
     for child in sorted(customers_dir.iterdir()):
-        if not child.is_dir() or child.name == TEMPLATE_CUSTOMER_SLUG:
+        if not child.is_dir():
+            continue
+        if child.name == TEMPLATE_CUSTOMER_SLUG:
+            continue
+        # Dot-prefix directories (".archived-acme-20260531-211548", etc.)
+        # are the archive surface for soft-deleted customers; skip them
+        # so the GUI list reflects active customers only.
+        if child.name.startswith("."):
             continue
         parsed = parse_customer(child)
         if parsed is not None:

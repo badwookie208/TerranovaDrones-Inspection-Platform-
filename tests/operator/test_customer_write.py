@@ -133,3 +133,83 @@ def test_choice_constants_match_template_schema():
     assert "ad-hoc" in CADENCE_CHOICES
     assert "secure-link" in DELIVERY_METHOD_CHOICES
     assert "customer-s3" in DELIVERY_METHOD_CHOICES
+
+
+# ---------------------------------------------------------------------------
+# Delete / archive
+# ---------------------------------------------------------------------------
+
+
+def test_can_delete_unknown_slug_returns_false(tmp_path):
+    from terranova_operator.services.customer_write import can_delete_customer
+
+    allowed, reason = can_delete_customer(tmp_path, "ghost")
+    assert allowed is False
+    assert "ghost" in reason
+
+
+def test_can_delete_when_no_sites_bound(tmp_path):
+    from terranova_operator.services.customer_write import can_delete_customer
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    allowed, _ = can_delete_customer(tmp_path, "acme")
+    assert allowed is True
+
+
+def test_can_delete_blocks_when_sites_bound(tmp_path):
+    from tests.operator.conftest import make_synthetic_site
+
+    from terranova_operator.services.customer_write import can_delete_customer
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    make_synthetic_site(
+        tmp_path, "acme-block-2026-04-01", name="Block", customer_slug="acme"
+    )
+    allowed, reason = can_delete_customer(tmp_path, "acme")
+    assert allowed is False
+    assert "acme-block-2026-04-01" in reason
+
+
+def test_archive_renames_to_dot_archived_directory(tmp_path):
+    from terranova_operator.services.customer_write import archive_customer
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    customer_dir = tmp_path / "customers" / "acme"
+    assert customer_dir.is_dir()
+
+    archived = archive_customer(tmp_path, "acme")
+    assert archived.name.startswith(".archived-acme-")
+    assert archived.is_dir()
+    assert not customer_dir.exists()
+
+
+def test_archive_raises_when_blocked_by_sites(tmp_path):
+    from tests.operator.conftest import make_synthetic_site
+
+    from terranova_operator.services.customer_write import archive_customer
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    make_synthetic_site(
+        tmp_path, "acme-bound-2026-04-01", name="Bound", customer_slug="acme"
+    )
+    with pytest.raises(RuntimeError, match="site folder"):
+        archive_customer(tmp_path, "acme")
+
+
+def test_archive_unknown_slug_raises_file_not_found(tmp_path):
+    from terranova_operator.services.customer_write import archive_customer
+
+    with pytest.raises(FileNotFoundError):
+        archive_customer(tmp_path, "ghost")
+
+
+def test_load_customers_skips_archived_directories(tmp_path):
+    from terranova_operator.services.customer_write import archive_customer
+    from terranova_operator.services.customers import load_customers
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    save_customer(tmp_path, _payload(slug="orsted", legal_name="Orsted"))
+    assert {c.slug for c in load_customers(tmp_path)} == {"acme", "orsted"}
+
+    archive_customer(tmp_path, "acme")
+    assert {c.slug for c in load_customers(tmp_path)} == {"orsted"}

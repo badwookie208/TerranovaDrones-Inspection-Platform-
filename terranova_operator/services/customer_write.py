@@ -20,9 +20,12 @@ import logging
 import re
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import tomli_w
+
+from terranova_operator.services.customers import load_sites, sites_for_customer
 
 logger = logging.getLogger(__name__)
 
@@ -281,3 +284,67 @@ def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
 
 CADENCE_CHOICES: tuple[str, ...] = ("annual", "semi-annual", "quarterly", "ad-hoc")
 DELIVERY_METHOD_CHOICES: tuple[str, ...] = ("secure-link", "customer-s3", "email", "usb")
+
+
+# ---------------------------------------------------------------------------
+# Delete / archive
+# ---------------------------------------------------------------------------
+
+
+def can_delete_customer(repo_root: Path, slug: str) -> tuple[bool, str]:
+    """Return ``(allowed, reason)``.
+
+    Soft-cascade gate: the operator can archive a customer iff no site
+    folders have ``[customer].slug == <slug>``. The block message
+    enumerates the blocking sites so the operator sees what's tied
+    to the customer without having to dig.
+    """
+    if not slug_exists(repo_root, slug):
+        return False, f"No customer with slug {slug!r} on disk."
+    bound = sites_for_customer(load_sites(repo_root), slug)
+    if bound:
+        names = ", ".join(s.short_id for s in bound[:5])
+        more = "" if len(bound) <= 5 else f" (+{len(bound) - 5} more)"
+        return (
+            False,
+            (
+                f"{len(bound)} site folder(s) still point at this customer: "
+                f"{names}{more}. Archive those sites first."
+            ),
+        )
+    return True, ""
+
+
+def archive_customer(repo_root: Path, slug: str) -> Path:
+    """Rename ``customers/<slug>/`` to
+    ``customers/.archived-<slug>-<YYYYMMDD-HHMMSS>/``.
+
+    Hidden-prefix (``.``) means :func:`load_customers` skips it, so
+    archived customers don't surface in the GUI. Operators recover by
+    renaming the directory back from a file manager.
+
+    Raises:
+        FileNotFoundError if the customer directory doesn't exist.
+        RuntimeError if :func:`can_delete_customer` returns False —
+        callers must check first; this function is the write half of
+        the gated action.
+    """
+    source = repo_root / CUSTOMERS_DIRNAME / slug
+    if not source.is_dir():
+        raise FileNotFoundError(f"Customer directory not found: {source}")
+
+    allowed, reason = can_delete_customer(repo_root, slug)
+    if not allowed:
+        raise RuntimeError(reason)
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = repo_root / CUSTOMERS_DIRNAME / f".archived-{slug}-{stamp}"
+    # Collision is exceptionally unlikely (same-second double archive),
+    # but be deterministic just in case.
+    suffix = 0
+    while target.exists():
+        suffix += 1
+        target = repo_root / CUSTOMERS_DIRNAME / f".archived-{slug}-{stamp}-{suffix}"
+    source.rename(target)
+    logger.info("customer_write: archived %s -> %s", slug, target)
+    return target
