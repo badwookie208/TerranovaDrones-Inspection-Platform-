@@ -120,31 +120,58 @@ def _resolve_customer_logo(repo_root: Path, slug: str, customer_cfg: Optional[di
     return ""
 
 
-def _build_conditions_table(site_cfg: dict) -> list:
-    """Materialize the IEC TS 62446-3 acquisition conditions table."""
+def _load_iec_thresholds(repo_root: Path) -> dict:
+    """Read config/iec_thresholds.toml so the report's conditions table
+    stays in lockstep with the platform's canonical IEC thresholds.
+
+    Returns the parsed ``[acquisition]`` sub-dict, or an empty dict if the
+    file is missing — defensive against running outside a checked-out repo.
+    """
+    cfg_path = repo_root / "config" / "iec_thresholds.toml"
+    if not cfg_path.exists():
+        return {}
+    return _load_toml(cfg_path).get("acquisition", {})
+
+
+def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
+    """Materialize the IEC TS 62446-3 acquisition conditions table.
+
+    Threshold values are sourced from ``config/iec_thresholds.toml`` so any
+    audit-driven bump (see ``docs/compliance/regulatory-threshold-audit-
+    2026-05-22.md``) flows through automatically without touching this file.
+    """
     acq = site_cfg.get("acquisition", {})
+    iec = _load_iec_thresholds(repo_root)
+
     irr = acq.get("irradiance_w_per_m2", 0)
     wind_avg = acq.get("wind_avg_m_per_s", 0)
     wind_gust = acq.get("wind_gust_m_per_s", 0)
     refl = acq.get("reflected_temp_c", 0)
+
+    irr_min = iec.get("irradiance_min_w_per_m2", 600)
+    wind_avg_max = iec.get("wind_avg_max_m_per_s", 4.0)
+    wind_gust_max = iec.get("wind_gust_max_m_per_s", 8.0)
+    emissivity = iec.get("emissivity_pv_glass", 0.88)
+    stab_min = iec.get("module_stabilization_min_minutes", 15)
+
     return [
         {
             "parameter": "Irradiance (plane of array)",
-            "required": ">= 600 W/m^2",
+            "required": f">= {irr_min} W/m^2",
             "measured": f"{irr} W/m^2",
-            "passed": irr >= 600,
+            "passed": irr >= irr_min,
         },
         {
             "parameter": "Wind speed (average)",
-            "required": "<= 4 m/s",
+            "required": f"<= {wind_avg_max} m/s",
             "measured": f"{wind_avg} m/s",
-            "passed": wind_avg <= 4,
+            "passed": wind_avg <= wind_avg_max,
         },
         {
             "parameter": "Wind gust",
-            "required": "<= 8 m/s",
+            "required": f"<= {wind_gust_max} m/s",
             "measured": f"{wind_gust} m/s",
-            "passed": wind_gust <= 8,
+            "passed": wind_gust <= wind_gust_max,
         },
         {
             "parameter": "Reflected apparent temperature",
@@ -154,14 +181,14 @@ def _build_conditions_table(site_cfg: dict) -> list:
         },
         {
             "parameter": "Module thermal stabilization",
-            "required": ">= 15 min energized at MPP",
+            "required": f">= {stab_min} min energized at MPP",
             "measured": "Confirmed by operator",
             "passed": True,
         },
         {
             "parameter": "Emissivity (PV glass)",
             "required": "0.85 - 0.90",
-            "measured": "0.88",
+            "measured": f"{emissivity}",
             "passed": True,
         },
     ]
@@ -229,7 +256,7 @@ def render_html(site_dir: Path) -> Path:
         site=dict(site_cfg["site"]),
         flight=flight,
         equipment=equipment,
-        conditions=_build_conditions_table(site_cfg),
+        conditions=_build_conditions_table(site_cfg, repo_root),
         summary=summary,
         punchlist=anomalies,
         loss_model=loss_model,
@@ -263,19 +290,28 @@ def html_to_pdf(html_path: Path) -> Path:
     if pdf_path.exists():
         pdf_path.unlink()
     html_url = "file:///" + str(html_path).replace("\\", "/")
-    subprocess.run(
-        [
-            str(edge),
-            "--headless",
-            "--disable-gpu",
-            "--no-pdf-header-footer",
-            f"--print-to-pdf={pdf_path}",
-            html_url,
-        ],
-        check=True,
-        capture_output=True,
-        timeout=120,
-    )
+    try:
+        subprocess.run(
+            [
+                str(edge),
+                "--headless",
+                "--disable-gpu",
+                "--no-pdf-header-footer",
+                f"--print-to-pdf={pdf_path}",
+                html_url,
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
+    except subprocess.CalledProcessError as exc:
+        # Operator-facing error: surface Edge's stderr instead of swallowing it.
+        # Default capture_output=True hides it inside the exception otherwise.
+        stderr = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"Edge headless PDF generation failed (exit {exc.returncode}). "
+            f"stderr: {stderr or '(empty)'}"
+        ) from exc
     if not pdf_path.exists():
         raise RuntimeError("Edge did not produce a PDF")
     return pdf_path
