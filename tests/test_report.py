@@ -396,3 +396,59 @@ def test_html_to_pdf_raises_when_pdf_not_produced(monkeypatch, tmp_path) -> None
     html_path.write_text("<html/>", encoding="utf-8")
     with pytest.raises(RuntimeError, match="did not produce a PDF"):
         html_to_pdf(html_path)
+
+
+# --------------------------------------------------------------------------- #
+# Determinism                                                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_render_html_with_explicit_timestamp_is_byte_deterministic(
+    synthetic_site: Path,
+) -> None:
+    """Two render_html calls with the same generated_at against the
+    same synthetic site_dir must produce byte-identical HTML.
+    Closes the demo-bundle drift where re-running the generator
+    rewrote the inspection report with only a timestamp change."""
+    first = render_html(synthetic_site, generated_at="2026-05-31 17:04").read_bytes()
+    second = render_html(synthetic_site, generated_at="2026-05-31 17:04").read_bytes()
+    assert first == second
+
+
+def test_render_html_embeds_passed_timestamp(synthetic_site: Path) -> None:
+    body = render_html(
+        synthetic_site, generated_at="2026-12-31 23:59"
+    ).read_text(encoding="utf-8")
+    assert "2026-12-31 23:59" in body
+
+
+def test_render_html_default_timestamp_uses_now(synthetic_site: Path) -> None:
+    """When generated_at is omitted the wall-clock fallback fires —
+    preserves the CLI / wizard behaviour."""
+    body = render_html(synthetic_site).read_text(encoding="utf-8")
+    import re
+
+    assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", body)
+
+
+def test_generate_threads_generated_at_through(
+    synthetic_site: Path, monkeypatch
+) -> None:
+    """tnv.report.generate forwards generated_at to render_html so the
+    PDF wrapper preserves determinism too. We stub html_to_pdf so the
+    test doesn't actually require Edge."""
+    captured: dict[str, str | None] = {}
+
+    real_render_html = report_mod.render_html
+
+    def spy_render(site_dir, *, generated_at=None):
+        captured["generated_at"] = generated_at
+        return real_render_html(site_dir, generated_at=generated_at)
+
+    monkeypatch.setattr(report_mod, "render_html", spy_render)
+    monkeypatch.setattr(
+        report_mod, "html_to_pdf", lambda html_path: html_path.with_suffix(".pdf")
+    )
+
+    report_mod.generate(synthetic_site, generated_at="2026-05-31 17:04")
+    assert captured["generated_at"] == "2026-05-31 17:04"

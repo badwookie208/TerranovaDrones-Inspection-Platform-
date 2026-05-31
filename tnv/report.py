@@ -194,8 +194,25 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
     ]
 
 
-def render_html(site_dir: Path) -> Path:
-    """Render the Jinja2 template to HTML in deliverable/."""
+def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
+    """Render the Jinja2 template to HTML in deliverable/.
+
+    Parameters
+    ----------
+    site_dir:
+        Site directory; the rendered HTML is written to
+        ``<site_dir>/deliverable/<short_id>-inspection-report.html``.
+    generated_at:
+        Timestamp string embedded in the report header as
+        ``Generated <generated_at>``. When ``None`` (the default),
+        uses ``datetime.now()`` formatted as ``YYYY-MM-DD HH:MM`` —
+        the prior behaviour, preserved for CLI / wizard callers.
+        Pass an explicit value to make the rendered HTML deterministic
+        for a given input (useful for tests, for the demo-bundle
+        fixture under ``sites/permian-demo-block-a-2026-05-18/``, and
+        for any operator workflow that regenerates without wanting
+        the timestamp to drift).
+    """
     site_dir = site_dir.resolve()
     repo_root = find_repo_root()
 
@@ -262,7 +279,11 @@ def render_html(site_dir: Path) -> Path:
         loss_model=loss_model,
         report={
             "id": short_id.upper(),
-            "generated_on": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "generated_on": (
+                generated_at
+                if generated_at is not None
+                else datetime.now().strftime("%Y-%m-%d %H:%M")
+            ),
         },
     )
 
@@ -317,9 +338,12 @@ def html_to_pdf(html_path: Path) -> Path:
     return pdf_path
 
 
-def generate(site_dir: Path) -> Path:
-    """Full render path: site_dir -> deliverable/<id>-inspection-report.pdf"""
-    html_path = render_html(site_dir)
+def generate(site_dir: Path, *, generated_at: str | None = None) -> Path:
+    """Full render path: site_dir -> deliverable/<id>-inspection-report.pdf.
+
+    See :func:`render_html` for the meaning of ``generated_at``.
+    """
+    html_path = render_html(site_dir, generated_at=generated_at)
     pdf_path = html_to_pdf(html_path)
     return pdf_path
 
