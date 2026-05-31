@@ -47,11 +47,15 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QRadioButton,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
     QWizard,
@@ -66,12 +70,16 @@ from terranova_operator.services.customers import (
     load_sites,
     sites_for_customer,
 )
+from terranova_operator.workers.ingest_worker import IngestWorker
+from terranova_operator.workers.validate_worker import ValidateWorker
 
 
 PAGE_INTRO = 0
 PAGE_CUSTOMER_SITE = 1
 PAGE_VERTICAL = 2
-PAGE_SUMMARY = 3
+PAGE_INGEST = 3
+PAGE_VALIDATE = 4
+PAGE_SUMMARY = 5
 
 
 @dataclass(frozen=True)
@@ -106,9 +114,10 @@ class IntroPage(QWizardPage):
                 "You'll be asked for:\n"
                 "  1. The customer and (optionally) an existing site folder\n"
                 "  2. The inspection vertical (solar / methane / substation / agriculture)\n"
-                "  3. The SD-card path (in PR 4b)\n"
-                "  4. Validation + processing (in PR 4c)\n"
-                "  5. Review and deliver (in PR 4d)\n\n"
+                "  3. The DJI flight folder for ingest audit\n"
+                "  4. The radiometric ortho .tif for the validate gate\n"
+                "  5. Processing (lands in PR 4c)\n"
+                "  6. Review and deliver (lands in PR 4d)\n\n"
                 "Click Next to begin.",
                 self,
             )
@@ -234,14 +243,228 @@ class VerticalPage(QWizardPage):
         return ""
 
 
+class _WorkerPageBase(QWizardPage):
+    """Shared scaffolding for pages that run one tnv/ call on a
+    PipelineWorker thread and display the resulting dataclass."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._worker = None
+        self._result = None
+        self._busy: bool = False
+
+    def reset_result(self) -> None:
+        self._result = None
+        self.completeChanged.emit()
+
+    def isComplete(self) -> bool:
+        return self._result is not None and getattr(self._result, "passed", False)
+
+    def result(self):
+        return self._result
+
+
+class IngestPage(_WorkerPageBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setTitle("Ingest")
+        self.setSubTitle(
+            "Audit a folder of raw DJI flight photos: parity check "
+            "(_V vs _T frames), EXIF spot-check (emissivity, reflected "
+            "temp, camera model), and dimensions sanity. Wraps "
+            "tnv.ingest.audit_folder."
+        )
+
+        layout = QVBoxLayout(self)
+
+        folder_row = QHBoxLayout()
+        folder_row.addWidget(QLabel("Flight folder:", self))
+        self._folder_edit = QLineEdit(self)
+        self._folder_edit.setObjectName("ingestFolderEdit")
+        self._folder_edit.setReadOnly(True)
+        folder_row.addWidget(self._folder_edit, stretch=1)
+        self._browse_btn = QPushButton("Browse…", self)
+        self._browse_btn.setObjectName("ingestBrowseButton")
+        self._browse_btn.clicked.connect(self._on_browse)
+        folder_row.addWidget(self._browse_btn)
+        layout.addLayout(folder_row)
+
+        action_row = QHBoxLayout()
+        self._run_btn = QPushButton("Audit folder", self)
+        self._run_btn.setObjectName("ingestRunButton")
+        self._run_btn.setEnabled(False)
+        self._run_btn.clicked.connect(self.start_audit)
+        action_row.addWidget(self._run_btn)
+        action_row.addStretch(1)
+        self._status_label = QLabel("Idle.", self)
+        self._status_label.setObjectName("ingestStatusLabel")
+        action_row.addWidget(self._status_label)
+        layout.addLayout(action_row)
+
+        self._log = QTextEdit(self)
+        self._log.setObjectName("ingestLog")
+        self._log.setReadOnly(True)
+        layout.addWidget(self._log)
+
+    # ------------------------------------------------------------------
+    # public test affordances
+    # ------------------------------------------------------------------
+
+    def set_folder(self, path: Path) -> None:
+        self._folder_edit.setText(str(path))
+        self._run_btn.setEnabled(True)
+
+    def folder(self) -> str:
+        return self._folder_edit.text()
+
+    def start_audit(self) -> None:
+        folder = self.folder()
+        if not folder or self._busy:
+            return
+        self.reset_result()
+        self._busy = True
+        self._run_btn.setEnabled(False)
+        self._status_label.setText("Auditing…")
+        self._log.clear()
+
+        worker = IngestWorker(Path(folder))
+        worker.log.connect(self._append_log)
+        worker.finished_work.connect(self._on_finished)
+        worker.failed.connect(self._on_failed)
+        worker.start()
+        self._worker = worker
+
+    # ------------------------------------------------------------------
+    # slots
+    # ------------------------------------------------------------------
+
+    def _on_browse(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Select flight folder")
+        if path:
+            self.set_folder(Path(path))
+
+    def _append_log(self, line: str) -> None:
+        self._log.append(line)
+
+    def _on_finished(self, report) -> None:
+        self._busy = False
+        self._result = report
+        self._run_btn.setEnabled(True)
+        self._status_label.setText(
+            f"PASS  (V={report.visible_count}, T={report.thermal_count})"
+            if report.passed
+            else f"FAIL  ({len(report.issues)} issue(s))"
+        )
+        self.completeChanged.emit()
+
+    def _on_failed(self, exc_type: str, traceback_text: str) -> None:
+        self._busy = False
+        self._run_btn.setEnabled(True)
+        self._status_label.setText(f"ERROR  ({exc_type})")
+        self._append_log(traceback_text)
+        self.completeChanged.emit()
+
+
+class ValidatePage(_WorkerPageBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setTitle("Validate radiometric ortho")
+        self.setSubTitle(
+            "After DJI Terra or Pix4D produces a thermal ortho .tif, "
+            "validate that it is radiometric (single-band float32 °C) "
+            "and not a visualization. Wraps tnv.validate.validate_ortho."
+        )
+
+        layout = QVBoxLayout(self)
+
+        path_row = QHBoxLayout()
+        path_row.addWidget(QLabel("Radiometric ortho:", self))
+        self._path_edit = QLineEdit(self)
+        self._path_edit.setObjectName("validateOrthoEdit")
+        self._path_edit.setReadOnly(True)
+        path_row.addWidget(self._path_edit, stretch=1)
+        self._browse_btn = QPushButton("Browse…", self)
+        self._browse_btn.setObjectName("validateBrowseButton")
+        self._browse_btn.clicked.connect(self._on_browse)
+        path_row.addWidget(self._browse_btn)
+        layout.addLayout(path_row)
+
+        action_row = QHBoxLayout()
+        self._run_btn = QPushButton("Validate", self)
+        self._run_btn.setObjectName("validateRunButton")
+        self._run_btn.setEnabled(False)
+        self._run_btn.clicked.connect(self.start_validation)
+        action_row.addWidget(self._run_btn)
+        action_row.addStretch(1)
+        self._status_label = QLabel("Idle.", self)
+        self._status_label.setObjectName("validateStatusLabel")
+        action_row.addWidget(self._status_label)
+        layout.addLayout(action_row)
+
+        self._log = QTextEdit(self)
+        self._log.setObjectName("validateLog")
+        self._log.setReadOnly(True)
+        layout.addWidget(self._log)
+
+    def set_ortho_path(self, path: Path) -> None:
+        self._path_edit.setText(str(path))
+        self._run_btn.setEnabled(True)
+
+    def ortho_path(self) -> str:
+        return self._path_edit.text()
+
+    def start_validation(self) -> None:
+        path = self.ortho_path()
+        if not path or self._busy:
+            return
+        self.reset_result()
+        self._busy = True
+        self._run_btn.setEnabled(False)
+        self._status_label.setText("Validating…")
+        self._log.clear()
+
+        worker = ValidateWorker(Path(path))
+        worker.log.connect(self._append_log)
+        worker.finished_work.connect(self._on_finished)
+        worker.failed.connect(self._on_failed)
+        worker.start()
+        self._worker = worker
+
+    def _on_browse(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select radiometric ortho", filter="GeoTIFF (*.tif *.tiff);;All files (*)"
+        )
+        if path:
+            self.set_ortho_path(Path(path))
+
+    def _append_log(self, line: str) -> None:
+        self._log.append(line)
+
+    def _on_finished(self, result) -> None:
+        self._busy = False
+        self._result = result
+        self._run_btn.setEnabled(True)
+        self._status_label.setText(
+            "PASS" if result.passed else f"FAIL  ({len(result.issues)} issue(s))"
+        )
+        self.completeChanged.emit()
+
+    def _on_failed(self, exc_type: str, traceback_text: str) -> None:
+        self._busy = False
+        self._run_btn.setEnabled(True)
+        self._status_label.setText(f"ERROR  ({exc_type})")
+        self._append_log(traceback_text)
+        self.completeChanged.emit()
+
+
 class SummaryPage(QWizardPage):
     def __init__(self) -> None:
         super().__init__()
         self.setTitle("Configuration captured")
         self.setSubTitle(
-            "PR 4a stops here. PRs 4b–4d wire the rest of the "
-            "pipeline (Ingest, Validate, Process, Review, Deliver) "
-            "behind this page."
+            "PR 4b stops here. PR 4c wires the Process page "
+            "(detect / classify / production_loss / punchlist / report) "
+            "behind this page; PR 4d adds Review + Deliver."
         )
 
         layout = QVBoxLayout(self)
@@ -255,15 +478,34 @@ class SummaryPage(QWizardPage):
         wiz = self.wizard()
         cs_page = wiz.page(PAGE_CUSTOMER_SITE)
         v_page = wiz.page(PAGE_VERTICAL)
+        ingest_page = wiz.page(PAGE_INGEST)
+        validate_page = wiz.page(PAGE_VALIDATE)
         slug = cs_page.selected_customer_slug() if cs_page is not None else ""
         site_id = (
             cs_page.selected_site_short_id() if cs_page is not None else ""
-        ) or "(new site, created in PR 4b)"
+        ) or "(new site, to be created)"
         vertical = v_page.selected_vertical() if v_page is not None else ""
+        ingest_report = ingest_page.result() if ingest_page is not None else None
+        validate_result = validate_page.result() if validate_page is not None else None
+        ingest_line = (
+            f"V={ingest_report.visible_count} T={ingest_report.thermal_count} "
+            f"passed={ingest_report.passed}"
+            if ingest_report is not None
+            else "(not run)"
+        )
+        validate_line = (
+            f"passed={validate_result.passed} "
+            f"issues={len(validate_result.issues)} "
+            f"warnings={len(validate_result.warnings)}"
+            if validate_result is not None
+            else "(not run)"
+        )
         self._summary.setText(
             f"Customer slug:  {slug}\n"
             f"Site folder:    {site_id}\n"
             f"Vertical:       {vertical}\n"
+            f"Ingest:         {ingest_line}\n"
+            f"Validate:       {validate_line}\n"
         )
 
 
@@ -289,11 +531,15 @@ class WizardScreen(QWidget):
         self._intro_page = IntroPage()
         self._customer_site_page = CustomerSitePage(self._repo_root)
         self._vertical_page = VerticalPage()
+        self._ingest_page = IngestPage()
+        self._validate_page = ValidatePage()
         self._summary_page = SummaryPage()
 
         self._wizard.setPage(PAGE_INTRO, self._intro_page)
         self._wizard.setPage(PAGE_CUSTOMER_SITE, self._customer_site_page)
         self._wizard.setPage(PAGE_VERTICAL, self._vertical_page)
+        self._wizard.setPage(PAGE_INGEST, self._ingest_page)
+        self._wizard.setPage(PAGE_VALIDATE, self._validate_page)
         self._wizard.setPage(PAGE_SUMMARY, self._summary_page)
 
         layout = QVBoxLayout(self)
@@ -324,6 +570,12 @@ class WizardScreen(QWidget):
 
     def selected_vertical(self) -> str:
         return self._vertical_page.selected_vertical()
+
+    def ingest_result(self):
+        return self._ingest_page.result()
+
+    def validate_result(self):
+        return self._validate_page.result()
 
     def current_page_id(self) -> int:
         return self._wizard.currentId()
