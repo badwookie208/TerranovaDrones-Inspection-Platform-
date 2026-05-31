@@ -164,7 +164,8 @@ def categorize_files(file_paths: list[str]) -> str:
         "bin/",
     )
     if any(
-        p.endswith(".py") and any(p.startswith(pfx) for pfx in _SOURCE_PREFIXES)
+        p.endswith((".py", ".pyw"))
+        and any(p.startswith(pfx) for pfx in _SOURCE_PREFIXES)
         for p in paths
     ):
         return "source_code"
