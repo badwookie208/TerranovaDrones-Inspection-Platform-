@@ -4,11 +4,34 @@ Punch-list exporters: XLSX (O&M routing), GeoJSON (modern GIS), KML (Google Eart
 All three exports carry the same anomaly records; the formats differ only in
 shape. Customers who want to merge results into their own platform pick whichever
 format matches their stack.
+
+Masking (ISO/IEC 27001:2022 A.8.11)
+------------------------------------
+``export_all`` accepts an optional ``site_toml`` dict (the full parsed
+site.toml). When present, masking policy is read from the ``[masking]``
+block and applied per-record before building XLSX rows / KML placemarks /
+GeoJSON features. A ``data.masked`` audit-log event is emitted per output
+file when masking is active. If the ``[masking]`` block is absent (or
+``site_toml`` is ``None``), behaviour is unchanged from the pre-masking
+baseline.
+
+The solar pipeline uses the legacy ``ClassifiedAnomaly`` shape (not the
+richer ``SolarDetection`` used by the three new domain punchlists). The
+masking module's ``apply_to`` expects ``centroid_lat`` / ``centroid_lon``
+keys; this module injects them from ``ClassifiedAnomaly.lat`` /
+``ClassifiedAnomaly.lon`` before calling ``apply_to``, then reads the
+masked values back into the row/feature. Fields not present on
+``ClassifiedAnomaly`` (e.g. ``tenant_id``) are no-ops for the dict-keyed
+policy actions — that is the expected behaviour for the legacy shape and
+is not a regression to fix here. Full ``SolarDetection`` migration tracked
+upstream in the A.8.11 fifth follow-up of
+``docs/compliance/regulatory-threshold-audit-2026-05-22.md``.
 """
 from __future__ import annotations
 
-import json
+import logging
 from pathlib import Path
+import json
 
 import simplekml
 from openpyxl import Workbook
@@ -16,6 +39,9 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from .classify import ClassifiedAnomaly
+from .masking import MaskingPolicy, apply_to, pseudonymise
+
+_logger = logging.getLogger(__name__)
 
 
 SEVERITY_RANK = {"High": 0, "Medium-High": 1, "Medium": 2, "Low": 3, "Reject": 9}
@@ -36,14 +62,85 @@ KML_COLORS = {
 
 
 def _sort_for_om(anomalies: list[ClassifiedAnomaly]) -> list[ClassifiedAnomaly]:
-    """Severity desc, then production impact desc, then address asc."""
+    """Severity desc, then production impact desc, then address asc.
+
+    Sort runs on the unmasked attributes so ordering is stable for O&M
+    routing regardless of what the export ultimately renders.
+    """
     return sorted(
         anomalies,
         key=lambda a: (SEVERITY_RANK.get(a.severity, 9), -a.kw_affected, a.address),
     )
 
 
-def export_xlsx(anomalies: list[ClassifiedAnomaly], out_path: Path) -> Path:
+# ---------------------------------------------------------------------------
+# Masking helpers (internal)
+# ---------------------------------------------------------------------------
+
+
+def _apply_masking_to_anomalies(
+    anomalies: list[ClassifiedAnomaly],
+    policy: MaskingPolicy,
+) -> list[tuple[ClassifiedAnomaly, dict]]:
+    """Return ``[(anomaly, masked_dict), ...]``.
+
+    Records that fail masking are omitted from the returned list and logged
+    at ``logger.error`` — better to omit than to leak unmasked data.
+    """
+    results: list[tuple[ClassifiedAnomaly, dict]] = []
+    for a in anomalies:
+        try:
+            base_dict = a.to_dict()
+            # ClassifiedAnomaly stores lat/lon directly; the masking module
+            # keys off centroid_lat/centroid_lon. Inject them so coordinate
+            # masking takes effect on this shape.
+            base_dict.setdefault("centroid_lat", a.lat)
+            base_dict.setdefault("centroid_lon", a.lon)
+            masked = apply_to(base_dict, policy, domain="solar")
+            results.append((a, masked))
+        except Exception as exc:
+            _logger.error(
+                "masking.apply_to failed for anomaly %s (domain=solar): %s — "
+                "record omitted from export",
+                getattr(a, "id", "unknown"),
+                exc,
+            )
+    return results
+
+
+def _masked_lat_lon(a: ClassifiedAnomaly, masked: dict | None) -> tuple[float, float]:
+    """Return (lat, lon) — masked when present, else the anomaly's own."""
+    if masked is not None:
+        m_lat = masked.get("centroid_lat")
+        m_lon = masked.get("centroid_lon")
+        if m_lat is not None and m_lon is not None:
+            return float(m_lat), float(m_lon)
+    return a.lat, a.lon
+
+
+def _masked_field(a: ClassifiedAnomaly, masked: dict | None, field: str):
+    """Return masked dict's ``field`` if present, else the anomaly's attribute.
+
+    Lets ``redact_metadata_keys`` and ``redact_path_segments`` flow through
+    to whatever string field the operator chose to mask (address,
+    recommended_action, thumbnails, etc.) without the exporter caring.
+    """
+    if masked is not None and field in masked:
+        return masked[field]
+    return getattr(a, field)
+
+
+# ---------------------------------------------------------------------------
+# XLSX
+# ---------------------------------------------------------------------------
+
+
+def export_xlsx(
+    anomalies: list[ClassifiedAnomaly],
+    out_path: Path,
+    *,
+    policy: MaskingPolicy | None = None,
+) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "Punch List"
@@ -60,18 +157,28 @@ def export_xlsx(anomalies: list[ClassifiedAnomaly], out_path: Path) -> Path:
         c.fill = PatternFill("solid", fgColor="003B5C")  # Terranova navy
         c.alignment = Alignment(horizontal="left", vertical="center")
 
-    for a in _sort_for_om(anomalies):
+    sorted_anoms = _sort_for_om(anomalies)
+
+    if policy is not None and not policy.is_noop:
+        # Mask preserving the sorted order: build dict-by-id then walk in order.
+        masked_by_id = {a.id: m for a, m in _apply_masking_to_anomalies(sorted_anoms, policy)}
+        rows = [(a, masked_by_id.get(a.id)) for a in sorted_anoms if a.id in masked_by_id]
+    else:
+        rows = [(a, None) for a in sorted_anoms]
+
+    for a, masked in rows:
+        lat, lon = _masked_lat_lon(a, masked)
         ws.append([
             a.id,
             a.severity,
             a.class_name,
-            a.address,
-            a.lat,
-            a.lon,
+            _masked_field(a, masked, "address"),
+            lat,
+            lon,
             a.delta_t_c,
             a.confidence,
             a.kw_affected,
-            a.recommended_action,
+            _masked_field(a, masked, "recommended_action"),
         ])
         fill = SEVERITY_FILL.get(a.severity)
         if fill is not None:
@@ -91,14 +198,30 @@ def export_xlsx(anomalies: list[ClassifiedAnomaly], out_path: Path) -> Path:
     return out_path
 
 
-def export_geojson(anomalies: list[ClassifiedAnomaly], out_path: Path) -> Path:
+# ---------------------------------------------------------------------------
+# GeoJSON
+# ---------------------------------------------------------------------------
+
+
+def export_geojson(
+    anomalies: list[ClassifiedAnomaly],
+    out_path: Path,
+    *,
+    policy: MaskingPolicy | None = None,
+) -> Path:
+    if policy is not None and not policy.is_noop:
+        pairs = _apply_masking_to_anomalies(anomalies, policy)
+    else:
+        pairs = [(a, None) for a in anomalies]
+
     features = []
-    for a in anomalies:
+    for a, masked in pairs:
+        lat, lon = _masked_lat_lon(a, masked)
         features.append({
             "type": "Feature",
             "geometry": {
                 "type": "Point",
-                "coordinates": [a.lon, a.lat],
+                "coordinates": [lon, lat],
             },
             "properties": {
                 "id": a.id,
@@ -107,9 +230,9 @@ def export_geojson(anomalies: list[ClassifiedAnomaly], out_path: Path) -> Path:
                 "severity": a.severity,
                 "delta_t_c": a.delta_t_c,
                 "confidence": a.confidence,
-                "address": a.address,
+                "address": _masked_field(a, masked, "address"),
                 "kw_affected": a.kw_affected,
-                "recommended_action": a.recommended_action,
+                "recommended_action": _masked_field(a, masked, "recommended_action"),
             },
         })
 
@@ -123,7 +246,18 @@ def export_geojson(anomalies: list[ClassifiedAnomaly], out_path: Path) -> Path:
     return out_path
 
 
-def export_kml(anomalies: list[ClassifiedAnomaly], out_path: Path, site_name: str) -> Path:
+# ---------------------------------------------------------------------------
+# KML
+# ---------------------------------------------------------------------------
+
+
+def export_kml(
+    anomalies: list[ClassifiedAnomaly],
+    out_path: Path,
+    site_name: str,
+    *,
+    policy: MaskingPolicy | None = None,
+) -> Path:
     kml = simplekml.Kml(name=f"{site_name} — Thermal Anomalies")
 
     # Group folders by severity so it's easy to toggle in Google Earth
@@ -131,17 +265,28 @@ def export_kml(anomalies: list[ClassifiedAnomaly], out_path: Path, site_name: st
     for sev in ("High", "Medium-High", "Medium", "Low"):
         folders[sev] = kml.newfolder(name=sev)
 
-    for a in _sort_for_om(anomalies):
+    sorted_anoms = _sort_for_om(anomalies)
+
+    if policy is not None and not policy.is_noop:
+        masked_by_id = {a.id: m for a, m in _apply_masking_to_anomalies(sorted_anoms, policy)}
+        rows = [(a, masked_by_id.get(a.id)) for a in sorted_anoms if a.id in masked_by_id]
+    else:
+        rows = [(a, None) for a in sorted_anoms]
+
+    for a, masked in rows:
         folder = folders.get(a.severity, kml.document)
-        pnt = folder.newpoint(name=f"{a.id} — {a.class_name}", coords=[(a.lon, a.lat)])
+        lat, lon = _masked_lat_lon(a, masked)
+        address = _masked_field(a, masked, "address")
+        action = _masked_field(a, masked, "recommended_action")
+        pnt = folder.newpoint(name=f"{a.id} — {a.class_name}", coords=[(lon, lat)])
         pnt.description = (
             f"Class: {a.class_name}\n"
             f"Severity: {a.severity}\n"
             f"Delta T: {a.delta_t_c:+.1f} C\n"
             f"Confidence: {a.confidence:.2f}\n"
-            f"Address: {a.address}\n"
+            f"Address: {address}\n"
             f"kW affected: {a.kw_affected:.2f}\n"
-            f"Action: {a.recommended_action}"
+            f"Action: {action}"
         )
         color = KML_COLORS.get(a.severity, simplekml.Color.white)
         pnt.style.iconstyle.color = color
@@ -153,28 +298,84 @@ def export_kml(anomalies: list[ClassifiedAnomaly], out_path: Path, site_name: st
     return out_path
 
 
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
 def export_all(
     anomalies: list[ClassifiedAnomaly],
     deliverable_dir: Path,
     short_id: str,
     site_name: str,
-    masking_policy: object = None,  # type: ignore[assignment]
+    *,
+    site_toml: dict | None = None,
+    site_dir: Path | None = None,
 ) -> dict[str, Path]:
-    """Export all three formats. Returns {format: path}.
+    """Export all three formats. Returns ``{format: path}``.
 
-    .. note::
-        ``masking_policy`` is accepted but NOT YET applied. The solar
-        punchlist uses the legacy ``ClassifiedAnomaly`` type rather than the
-        ``SolarDetection`` dataclass used by the three new domain punchlists.
-        TODO(masking): wire ``site_toml`` through the solar call chain
-        (``tnv/analyze.py`` → ``tnv/punchlist.py``) once the solar pipeline is
-        migrated to ``SolarDetection``. Tracked as a known partial gap in the
-        A.8.11 fifth follow-up in
-        ``docs/compliance/regulatory-threshold-audit-2026-05-22.md``.
+    Parameters
+    ----------
+    anomalies:
+        Classified anomalies to export.
+    deliverable_dir:
+        Output directory for the three files.
+    short_id:
+        Short site identifier used in filenames.
+    site_name:
+        Human-readable site name used in KML document title.
+    site_toml:
+        Full parsed site.toml dict. When present, the ``[masking]`` block
+        is read and applied. When ``None`` or when ``[masking]`` is absent,
+        behaviour is unchanged (no masking).
+    site_dir:
+        Site directory for the audit log. Required for ``data.masked`` audit
+        event emission when masking is active. When ``None`` the audit event
+        is skipped silently.
     """
+    policy = MaskingPolicy.from_site_toml(site_toml or {})
+    effective = policy if not policy.is_noop else None
+
     paths = {
-        "xlsx":    export_xlsx(anomalies,    deliverable_dir / f"{short_id}-anomalies.xlsx"),
-        "geojson": export_geojson(anomalies, deliverable_dir / f"{short_id}-anomalies.geojson"),
-        "kml":     export_kml(anomalies,     deliverable_dir / f"{short_id}-anomalies.kml", site_name),
+        "xlsx":    export_xlsx(anomalies,    deliverable_dir / f"{short_id}-anomalies.xlsx", policy=effective),
+        "geojson": export_geojson(anomalies, deliverable_dir / f"{short_id}-anomalies.geojson", policy=effective),
+        "kml":     export_kml(anomalies,     deliverable_dir / f"{short_id}-anomalies.kml", site_name, policy=effective),
     }
+
+    if effective is not None and site_dir is not None:
+        from tnv.audit_log import emit as _audit_emit
+
+        # ClassifiedAnomaly carries no tenant/site/mission fields; read from
+        # site.toml [detect] when present, fall back to empty string.
+        detect_cfg = (site_toml or {}).get("detect", {}) if site_toml else {}
+        tenant_id = str(detect_cfg.get("tenant_id", ""))
+        site_id = str(detect_cfg.get("site_id", ""))
+        mission_id = str(detect_cfg.get("mission_id", ""))
+
+        policy_summary = {
+            "coordinate_precision_m": policy.coordinate_precision_m,
+            "pseudonymise_tenant_id": policy.pseudonymise_tenant_id,
+            "pseudonymise_reviewer": policy.pseudonymise_reviewer,
+            "redact_metadata_keys": list(policy.redact_metadata_keys),
+            "redact_path_segments": list(policy.redact_path_segments),
+            "salt_witness": pseudonymise(policy.salt, salt="audit-witness")[:8],
+        }
+        for fmt, path in paths.items():
+            _audit_emit(
+                site_dir,
+                event_type="data.masked",
+                severity="notice",
+                tenant_id=tenant_id,
+                site_id=site_id,
+                mission_id=mission_id,
+                domain="solar",
+                actor="tnv.punchlist.export_all",
+                details={
+                    "deliverable_path": str(path),
+                    "format": fmt,
+                    "policy_summary": policy_summary,
+                    "records_masked_count": len(anomalies),
+                },
+            )
+
     return paths
