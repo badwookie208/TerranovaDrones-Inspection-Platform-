@@ -27,19 +27,27 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(autouse=True)
-def _wait_for_qthreads():
-    """Wait on every live ``QThread`` at test teardown.
+def _qt_resource_cleanup():
+    """Bound Qt resource accumulation across the operator suite.
 
-    Several operator tests start a :class:`PipelineWorker(QThread)` and
-    return as soon as the worker's first relevant signal arrives. Without
-    this fixture the Python-side reference goes out of scope while the
-    C++ thread may still be terminating; on a slower runner (CI Windows)
-    the leaked threads accumulate across the operator suite and exhaust
-    Qt resources, which surfaces as a process-level exit-1 crash mid-run
-    (no stack trace, no FAILED marker — the harness on PR #35 hit this
-    around test 77/78). Walking ``QApplication.findChildren(QThread)``
-    at teardown and calling ``wait()`` on each is enough to bound the
-    backlog to at most one per test.
+    The CI Windows runner crashes the pytest process around test 123 +
+    (no traceback, no FAILED marker) when Qt resource handles leak
+    across many tests. Three things were observed to accumulate:
+
+    1. ``QThread`` instances from :class:`PipelineWorker` tests that
+       return as soon as the worker's first relevant signal arrives,
+       leaving the C++ thread still terminating. (PR #35.)
+    2. Top-level dialogs constructed in tests but never explicitly
+       closed (PR #41 customer-delete tests construct
+       ``CustomerFormDialog`` via ``_open_*_dialog`` and let it fall
+       out of scope).
+    3. ``deleteLater`` calls that don't execute until the event loop
+       processes pending events.
+
+    Walking the application's children at teardown and waiting on
+    threads + closing windows + processing events bounds the live
+    handle backlog to at most one per test regardless of how the test
+    wired its Qt objects.
     """
     yield
 
@@ -60,6 +68,19 @@ def _wait_for_qthreads():
         except RuntimeError:
             # C++ object already deleted by deleteLater — nothing to wait on.
             continue
+
+    # Close any top-level dialogs / windows the test left open.
+    try:
+        app.closeAllWindows()
+    except RuntimeError:
+        pass
+
+    # Flush deleteLater queues so the C++ objects actually get destroyed
+    # before the next test starts adding its own.
+    try:
+        app.processEvents()
+    except RuntimeError:
+        pass
 
 
 def _write(path: Path, contents: str) -> None:
