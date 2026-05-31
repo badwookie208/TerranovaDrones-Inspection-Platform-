@@ -33,7 +33,7 @@ function Write-Warn2($msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow 
 function Write-Fail($msg)  { Write-Host "  [FAIL] $msg" -ForegroundColor Red }
 
 # 1. System checks
-Write-Section "Step 1 / 8 — System checks"
+Write-Section "Step 1 / 9 — System checks"
 $os = Get-CimInstance Win32_OperatingSystem
 $ram = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
 $winVer = $os.Version
@@ -46,7 +46,7 @@ if ($freeGB -lt 256) { Write-Warn2 "Free disk < 256 GB — typical utility-scale
 Write-Ok "System OK"
 
 # 2. winget
-Write-Section "Step 2 / 8 — winget package manager"
+Write-Section "Step 2 / 9 — winget package manager"
 $winget = Get-Command winget -ErrorAction SilentlyContinue
 if (-not $winget) {
   Write-Fail "winget not available. Install 'App Installer' from Microsoft Store, then re-run."
@@ -55,7 +55,7 @@ if (-not $winget) {
 Write-Ok "winget present"
 
 # 3. Python 3.13
-Write-Section "Step 3 / 8 — Python 3.13"
+Write-Section "Step 3 / 9 — Python 3.13"
 $pythonOk = $false
 $pyExe = $null
 try {
@@ -73,7 +73,7 @@ if (-not $pythonOk) {
 }
 
 # 4. Pandoc (markdown -> HTML for reports)
-Write-Section "Step 4 / 8 — Pandoc"
+Write-Section "Step 4 / 9 — Pandoc"
 $pandocOk = $false
 try { $null = Get-Command pandoc -ErrorAction Stop; $pandocOk = $true; Write-Ok "Pandoc present" } catch {}
 if (-not $pandocOk) {
@@ -84,13 +84,13 @@ if (-not $pandocOk) {
 }
 
 # 5. Microsoft Edge (HTML -> PDF). Ships with Windows 10/11, just verify.
-Write-Section "Step 5 / 8 — Microsoft Edge (PDF renderer)"
+Write-Section "Step 5 / 9 — Microsoft Edge (PDF renderer)"
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $edge)) { $edge = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
 if (Test-Path $edge) { Write-Ok "Edge present: $edge" } else { Write-Fail "Edge not found — required for PDF generation"; exit 1 }
 
 # 6. Venv + Python dependencies
-Write-Section "Step 6 / 8 — Python venv + dependencies"
+Write-Section "Step 6 / 9 — Python venv + dependencies"
 $venvPath = Join-Path $InstallRoot "venv"
 if (Test-Path $venvPath) {
   Write-Skip "venv already exists at $venvPath (re-run will reuse)"
@@ -111,7 +111,7 @@ if (Test-Path $req) {
 }
 
 # 7. Smoke test
-Write-Section "Step 7 / 8 — Smoke test"
+Write-Section "Step 7 / 9 — Smoke test"
 $tnvPkg = Join-Path $InstallRoot "tnv"
 if (Test-Path $tnvPkg) {
   $smokeScript = @"
@@ -133,8 +133,33 @@ print(f'  geopandas={geopandas.__version__}')
   Write-Warn2 "tnv package not yet at $tnvPkg — smoke test skipped"
 }
 
-# 8. DJI Terra (manual — licensed install)
-Write-Section "Step 8 / 8 — DJI Terra"
+# 8. Start Menu shortcut for the operator GUI
+Write-Section "Step 8 / 9 — Operator GUI shortcut"
+$launcher = Join-Path $InstallRoot "bin\launch_operator.pyw"
+$pythonwExe = Join-Path $venvPath "Scripts\pythonw.exe"
+$startMenuDir = Join-Path ([Environment]::GetFolderPath("Programs")) "Terranova Drones"
+$shortcutPath = Join-Path $startMenuDir "Terranova Operator.lnk"
+$iconPath = Join-Path $InstallRoot "assets\terranova.ico"
+if ((Test-Path $launcher) -and (Test-Path $pythonwExe)) {
+  if (-not (Test-Path $startMenuDir)) {
+    New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
+  }
+  $shell = New-Object -ComObject WScript.Shell
+  $shortcut = $shell.CreateShortcut($shortcutPath)
+  $shortcut.TargetPath = $pythonwExe
+  $shortcut.Arguments = "`"$launcher`""
+  $shortcut.WorkingDirectory = $InstallRoot
+  $shortcut.WindowStyle = 1
+  if (Test-Path $iconPath) { $shortcut.IconLocation = $iconPath }
+  $shortcut.Description = "Terranova Drones — operator HMI"
+  $shortcut.Save()
+  Write-Ok "Start Menu shortcut created: $shortcutPath"
+} else {
+  Write-Warn2 "Launcher or pythonw not found yet — skipping shortcut. Re-run after cloning the repo + venv install."
+}
+
+# 9. DJI Terra (manual — licensed install)
+Write-Section "Step 9 / 9 — DJI Terra"
 if ($SkipDjiTerra) {
   Write-Skip "DJI Terra install skipped (per -SkipDjiTerra)"
 } else {
@@ -157,7 +182,10 @@ Write-Host "  Install root: $InstallRoot"
 Write-Host "  Venv python : $venvPy"
 Write-Host ""
 Write-Host "  Next steps:"
-Write-Host "    1. Run 'bin\tnv-new-site.ps1 -CustomerName ... -SiteName ...' to scaffold a site"
+Write-Host "    1. Launch 'Terranova Operator' from the Start Menu (the operator HMI)"
 Write-Host "    2. Activate Terra license in-app (one-time per laptop)"
 Write-Host "    3. Review docs\field-reference.md before the first flight"
+Write-Host ""
+Write-Host "  Advanced / devops scripts (see docs\operator\migration.md):"
+Write-Host "    bin\tnv-test.ps1 / tnv-review.ps1 / tnv-sca-scan.ps1 / tnv-audit-tail.ps1"
 Write-Host ""
