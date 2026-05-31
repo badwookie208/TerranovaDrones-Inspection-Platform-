@@ -16,18 +16,23 @@ from terranova_operator.services.intake_draft import (
 )
 
 
-def test_screen_builds_with_five_section_titles(qtbot, synthetic_repo):
+def test_screen_builds_with_intake_and_pipeline_sections(qtbot, synthetic_repo):
     screen = InspectionIntakeScreen(repo_root=synthetic_repo)
     qtbot.addWidget(screen)
     titles = [
         screen._sub_nav.item(i).text() for i in range(screen._sub_nav.count())
     ]
     assert titles == [
+        # intake (top half)
         "Customer & Site",
         "Operator",
         "DJI Terra exports",
         "Acquisition conditions",
         "Review & Submit",
+        # pipeline (gated until Submit fires)
+        "Process",
+        "Punchlist",
+        "Deliver",
     ]
     assert screen.current_section_index() == 0
 

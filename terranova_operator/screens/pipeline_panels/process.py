@@ -1,0 +1,228 @@
+from __future__ import annotations
+
+"""Process pipeline panel — standalone QWidget wrapping ProcessWorker.
+
+Equivalent to wizard.py's ``ProcessPage`` but decoupled from the
+:class:`QWizard` parent / sibling-page lookup pattern. Takes a
+``(short_id, vertical)`` pair via :meth:`set_site`; resolves the
+site dir from ``repo_root / "sites" / short_id``; runs the
+:class:`ProcessWorker` against it on the operator's click.
+
+Stage progress + log + cancel mirrors the wizard implementation —
+same signal contract, same icons.
+"""
+
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+)
+
+from terranova_operator.screens.intake_panels._base import (
+    make_card,
+    make_section_header,
+)
+from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
+from terranova_operator.workers.process_worker import (
+    ProcessWorker,
+    stages_for_vertical,
+)
+
+
+STAGE_STATE_PENDING = "pending"
+STAGE_STATE_RUNNING = "running"
+STAGE_STATE_DONE = "done"
+STAGE_STATE_FAILED = "failed"
+
+_STAGE_PREFIX = {
+    STAGE_STATE_PENDING: "[ ]",
+    STAGE_STATE_RUNNING: "[…]",
+    STAGE_STATE_DONE: "[✓]",
+    STAGE_STATE_FAILED: "[✗]",
+}
+
+
+class ProcessPipelinePanel(PipelinePanelBase):
+    section_title = "Process"
+
+    def __init__(self, repo_root: Path, parent=None) -> None:
+        super().__init__(parent)
+        self._repo_root = repo_root
+        self._worker: ProcessWorker | None = None
+        self._stage_states: dict[str, str] = {}
+        self._result: dict | None = None
+        self._busy: bool = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+        layout.addWidget(make_section_header(self.section_title, self))
+
+        card = make_card(self)
+        card_layout: QVBoxLayout = card.layout()  # type: ignore[assignment]
+
+        self._site_label = QLabel("Site folder:  (submit intake first)", card)
+        self._site_label.setObjectName("processSiteLabel")
+        card_layout.addWidget(self._site_label)
+
+        self._vertical_label = QLabel("Vertical:     -", card)
+        self._vertical_label.setObjectName("processVerticalLabel")
+        card_layout.addWidget(self._vertical_label)
+
+        self._stages_list = QListWidget(card)
+        self._stages_list.setObjectName("processStagesList")
+        card_layout.addWidget(self._stages_list)
+
+        action_row = QHBoxLayout()
+        self._run_btn = QPushButton("Run pipeline", card)
+        self._run_btn.setObjectName("processRunButton")
+        self._run_btn.setEnabled(False)
+        self._run_btn.clicked.connect(self.start_pipeline)
+        action_row.addWidget(self._run_btn)
+        self._cancel_btn = QPushButton("Cancel", card)
+        self._cancel_btn.setObjectName("processCancelButton")
+        self._cancel_btn.setProperty("secondary", True)
+        self._cancel_btn.setEnabled(False)
+        self._cancel_btn.clicked.connect(self._on_cancel)
+        action_row.addWidget(self._cancel_btn)
+        action_row.addStretch(1)
+        self._status_label = QLabel("Idle.", card)
+        self._status_label.setObjectName("processStatusLabel")
+        action_row.addWidget(self._status_label)
+        card_layout.addLayout(action_row)
+
+        self._log = QTextEdit(card)
+        self._log.setObjectName("processLog")
+        self._log.setReadOnly(True)
+        card_layout.addWidget(self._log)
+
+        layout.addWidget(card)
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # PipelinePanelBase
+    # ------------------------------------------------------------------
+
+    def set_site(self, short_id: str, vertical: str) -> None:
+        super().set_site(short_id, vertical)
+        site_dir = self._resolved_site_dir()
+        self._site_label.setText(
+            f"Site folder:  {site_dir or '(submit intake first)'}"
+        )
+        self._vertical_label.setText(f"Vertical:     {vertical or '-'}")
+
+        stages = stages_for_vertical(vertical)
+        self._reset_stages(stages)
+        self._run_btn.setEnabled(bool(stages) and bool(short_id))
+
+    # ------------------------------------------------------------------
+    # public test affordances
+    # ------------------------------------------------------------------
+
+    def stage_state(self, name: str) -> str:
+        return self._stage_states.get(name, STAGE_STATE_PENDING)
+
+    def result(self) -> dict | None:
+        return self._result
+
+    def start_pipeline(self) -> None:
+        if self._busy:
+            return
+        site_dir = self._resolved_site_dir()
+        if site_dir is None or not self._vertical:
+            self._status_label.setText("Cannot run: submit intake first.")
+            return
+
+        self._busy = True
+        self._result = None
+        self._run_btn.setEnabled(False)
+        self._cancel_btn.setEnabled(True)
+        self._status_label.setText("Running pipeline…")
+        self._log.clear()
+
+        worker = ProcessWorker(site_dir, self._vertical)
+        worker.log.connect(self._append_log)
+        worker.stage_started.connect(self._on_stage_started)
+        worker.stage_finished.connect(self._on_stage_finished)
+        worker.finished_work.connect(self._on_finished)
+        worker.failed.connect(self._on_failed)
+        worker.cancelled.connect(self._on_cancelled)
+        worker.start()
+        self._worker = worker
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+
+    def _resolved_site_dir(self) -> Path | None:
+        if not self._short_id:
+            return None
+        return self._repo_root / "sites" / self._short_id
+
+    def _reset_stages(self, stages: tuple[str, ...]) -> None:
+        self._stages_list.clear()
+        self._stage_states = {name: STAGE_STATE_PENDING for name in stages}
+        for name in stages:
+            self._stages_list.addItem(self._stage_text(name))
+
+    def _stage_text(self, name: str) -> str:
+        state = self._stage_states.get(name, STAGE_STATE_PENDING)
+        return f"  {_STAGE_PREFIX[state]}  {name}"
+
+    def _refresh_stage_row(self, name: str) -> None:
+        for row in range(self._stages_list.count()):
+            item = self._stages_list.item(row)
+            if item is None:
+                continue
+            if name in item.text():
+                item.setText(self._stage_text(name))
+                break
+
+    def _append_log(self, line: str) -> None:
+        self._log.append(line)
+
+    def _on_stage_started(self, name: str) -> None:
+        self._stage_states[name] = STAGE_STATE_RUNNING
+        self._refresh_stage_row(name)
+
+    def _on_stage_finished(self, name: str, _payload: object) -> None:
+        self._stage_states[name] = STAGE_STATE_DONE
+        self._refresh_stage_row(name)
+
+    def _on_finished(self, result: object) -> None:
+        self._busy = False
+        self._cancel_btn.setEnabled(False)
+        self._run_btn.setEnabled(True)
+        self._status_label.setText("Pipeline complete.")
+        self._result = result if isinstance(result, dict) else {}
+
+    def _on_failed(self, exc_type: str, traceback_text: str) -> None:
+        self._busy = False
+        self._cancel_btn.setEnabled(False)
+        self._run_btn.setEnabled(True)
+        for name, state in self._stage_states.items():
+            if state == STAGE_STATE_RUNNING:
+                self._stage_states[name] = STAGE_STATE_FAILED
+                self._refresh_stage_row(name)
+        self._status_label.setText(f"FAILED ({exc_type})")
+        self._append_log(traceback_text)
+
+    def _on_cancelled(self) -> None:
+        self._busy = False
+        self._cancel_btn.setEnabled(False)
+        self._run_btn.setEnabled(True)
+        for name, state in self._stage_states.items():
+            if state == STAGE_STATE_RUNNING:
+                self._stage_states[name] = STAGE_STATE_PENDING
+                self._refresh_stage_row(name)
+        self._status_label.setText("Cancelled.")
+
+    def _on_cancel(self) -> None:
+        if self._worker is not None and self._busy:
+            self._append_log("Cancel requested.")
+            self._worker.cancel()

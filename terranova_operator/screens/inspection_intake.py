@@ -3,29 +3,43 @@ from __future__ import annotations
 """Inspection-intake screen.
 
 Replaces the wizard placeholder for the operator's primary entry
-flow. Left sub-nav lets the operator jump between five sections of
-the intake (Customer & Site → Operator → Terra exports → Acquisition
-→ Review/Submit); right side hosts the active section panel.
+flow. Left sub-nav lets the operator jump between five **intake**
+sections (Customer & Site → Operator → Terra exports → Acquisition
+→ Review/Submit) plus three **pipeline** sections (Process →
+Punchlist → Deliver) that activate only after the operator clicks
+Submit on the Review panel.
 
 Auto-save lifecycle
 -------------------
 
-The screen owns one :class:`IntakeDraft` instance. Every panel
-emits :attr:`fieldChanged` when any of its fields change. A
-debounced :class:`QTimer` (default 350 ms) coalesces a burst of
-changes into one save call so the operator doesn't pay a TOML write
-per keystroke. ``save_draft`` writes to
+The screen owns one :class:`IntakeDraft` instance. Every intake
+panel emits :attr:`IntakePanelBase.fieldChanged` when any of its
+fields change. A debounced :class:`QTimer` (default 350 ms)
+coalesces a burst of changes into one save call so the operator
+doesn't pay a TOML write per keystroke. ``save_draft`` writes to
 ``sites/<short_id>/.intake-draft.toml`` — see
 :mod:`terranova_operator.services.intake_draft`.
 
 Until the operator types a non-empty site short id, the draft has
-no persistence path, so the auto-save is suppressed. The status bar
-shows ``(no short id — draft will save once you set one)`` instead.
+no persistence path, so the auto-save is suppressed. The status
+bar shows a "draft will save once you set one" hint instead.
+
+Pipeline gating
+---------------
+
+The pipeline panels (Process / Punchlist / Deliver) are appended
+to the sub-nav at construction time but their list-items are
+flagged as not-enabled. When :meth:`_on_submitted` fires, each
+pipeline panel's :meth:`PipelinePanelBase.set_site` is called with
+the just-submitted ``(short_id, vertical)`` pair and the sub-nav
+items are re-enabled. The operator can then click into them in
+order: Process to run, Punchlist to review, Deliver to open the
+bundle folder.
 """
 
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -42,6 +56,10 @@ from terranova_operator.screens.intake_panels.customer_site import CustomerSiteP
 from terranova_operator.screens.intake_panels.operator import OperatorPanel
 from terranova_operator.screens.intake_panels.review_submit import ReviewSubmitPanel
 from terranova_operator.screens.intake_panels.terra_exports import TerraExportsPanel
+from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
+from terranova_operator.screens.pipeline_panels.deliver import DeliverPanel
+from terranova_operator.screens.pipeline_panels.process import ProcessPipelinePanel
+from terranova_operator.screens.pipeline_panels.punchlist import PunchlistPanel
 from terranova_operator.services.config import locate_repo_root
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
@@ -89,21 +107,38 @@ class InspectionIntakeScreen(QWidget):
         layout.addWidget(self._sub_nav)
         layout.addWidget(right, stretch=1)
 
-        # Build panels
-        self._panels: list[IntakePanelBase] = [
+        # Intake panels (top of sub-nav)
+        self._intake_panels: list[IntakePanelBase] = [
             CustomerSitePanel(self._repo_root, parent=self._stack),
             OperatorPanel(parent=self._stack),
             TerraExportsPanel(parent=self._stack),
             AcquisitionPanel(parent=self._stack),
             ReviewSubmitPanel(self._repo_root, parent=self._stack),
         ]
-        for panel in self._panels:
+
+        # Pipeline panels (bottom of sub-nav; gated until Submit fires)
+        self._pipeline_panels: list[PipelinePanelBase] = [
+            ProcessPipelinePanel(self._repo_root, parent=self._stack),
+            PunchlistPanel(self._repo_root, parent=self._stack),
+            DeliverPanel(self._repo_root, parent=self._stack),
+        ]
+
+        self._all_panels: list[QWidget] = [*self._intake_panels, *self._pipeline_panels]
+        self._intake_panel_count = len(self._intake_panels)
+
+        for panel in self._intake_panels:
             self._sub_nav.addItem(QListWidgetItem(panel.section_title))
             self._stack.addWidget(panel)
             panel.fieldChanged.connect(self._on_panel_field_changed)
 
+        for panel in self._pipeline_panels:
+            item = QListWidgetItem(panel.section_title)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self._sub_nav.addItem(item)
+            self._stack.addWidget(panel)
+
         # Review panel emits "submitted" when the operator clicks Submit.
-        review = self._panels[-1]
+        review = self._intake_panels[-1]
         assert isinstance(review, ReviewSubmitPanel)
         review.submitted.connect(self._on_submitted)
 
@@ -129,8 +164,8 @@ class InspectionIntakeScreen(QWidget):
         return item.text() if item is not None else ""
 
     def draft(self) -> IntakeDraft:
-        # Pull the latest from every panel before returning.
-        for panel in self._panels:
+        # Pull the latest from every intake panel before returning.
+        for panel in self._intake_panels:
             panel.apply_to_draft(self._draft)
         return self._draft
 
@@ -139,37 +174,50 @@ class InspectionIntakeScreen(QWidget):
         if existing is None:
             return False
         self._draft = existing
-        for panel in self._panels:
+        for panel in self._intake_panels:
             panel.populate_from_draft(self._draft)
         self._refresh_status()
         return True
 
     def populate_from_draft(self, draft: IntakeDraft) -> None:
-        """Replace the current draft and re-populate every panel."""
+        """Replace the current draft and re-populate every intake panel."""
         self._draft = draft
-        for panel in self._panels:
+        for panel in self._intake_panels:
             panel.populate_from_draft(self._draft)
         self._refresh_status()
+
+    def pipeline_panels(self) -> list[PipelinePanelBase]:
+        return list(self._pipeline_panels)
+
+    @property
+    def _panels(self) -> list[IntakePanelBase]:
+        """Backward-compat shim for tests written before the pipeline
+        panels existed; ``_panels`` still refers to the five intake
+        panels."""
+        return self._intake_panels
 
     # ------------------------------------------------------------------
     # signal handlers
     # ------------------------------------------------------------------
 
     def _on_section_changed(self, index: int) -> None:
-        # Pull the active panel's state into the draft before switching
-        # so the Review panel always shows the latest values.
-        if 0 <= index < len(self._panels):
-            for panel in self._panels:
+        if 0 <= index < len(self._all_panels):
+            for panel in self._intake_panels:
                 panel.apply_to_draft(self._draft)
             self._stack.setCurrentIndex(index)
-            self._panels[index].populate_from_draft(self._draft)
+            target = self._all_panels[index]
+            if isinstance(target, IntakePanelBase):
+                target.populate_from_draft(self._draft)
+            elif isinstance(target, PipelinePanelBase):
+                if hasattr(target, "refresh"):
+                    target.refresh()
         self._refresh_status()
 
     def _on_panel_field_changed(self) -> None:
         self._save_timer.start()
 
     def _perform_autosave(self) -> None:
-        for panel in self._panels:
+        for panel in self._intake_panels:
             panel.apply_to_draft(self._draft)
         if not self._draft.short_id:
             self._refresh_status()
@@ -179,7 +227,6 @@ class InspectionIntakeScreen(QWidget):
         except (OSError, ValueError) as exc:
             self._status_label.setText(f"Draft save failed: {exc}")
             return
-        # Refresh review panel summary if it's currently selected.
         current = self._stack.currentWidget()
         if isinstance(current, ReviewSubmitPanel):
             current.populate_from_draft(self._draft)
@@ -187,6 +234,13 @@ class InspectionIntakeScreen(QWidget):
 
     def _on_submitted(self, short_id: str) -> None:
         self._refresh_status()
+        # Enable pipeline panels in the sub-nav.
+        vertical = self._draft.vertical or "solar"
+        for offset, panel in enumerate(self._pipeline_panels):
+            panel.set_site(short_id, vertical)
+            item = self._sub_nav.item(self._intake_panel_count + offset)
+            if item is not None:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEnabled)
         self.inspectionSubmitted.emit(short_id)
 
     def _refresh_status(self) -> None:
