@@ -58,7 +58,6 @@ modifying this module's append-only path.
 
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -333,6 +332,18 @@ def emit(
             "audit_log.emit: unknown event_type %r — writing anyway (forward-compat). "
             "Add to KNOWN_EVENT_TYPES when the event type is stable.",
             event_type,
+        )
+    if severity not in _VALID_SEVERITIES:
+        logger.warning(
+            "audit_log.emit: unknown severity %r (expected one of %s) — writing anyway",
+            severity,
+            sorted(_VALID_SEVERITIES),
+        )
+    if domain not in _VALID_DOMAINS:
+        logger.warning(
+            "audit_log.emit: unknown domain %r (expected one of %s) — writing anyway",
+            domain,
+            sorted(_VALID_DOMAINS),
         )
 
     event: dict = {
