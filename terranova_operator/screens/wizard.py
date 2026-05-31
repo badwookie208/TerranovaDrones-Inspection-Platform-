@@ -43,18 +43,22 @@ switching tabs).
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QTableView,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -70,6 +74,11 @@ from terranova_operator.services.customers import (
     load_sites,
     sites_for_customer,
 )
+from terranova_operator.models.anomaly_model import (
+    AnomalyTableModel,
+    COLUMN_ADDRESS,
+)
+from terranova_operator.services.anomalies import load_anomalies, load_summary
 from terranova_operator.workers.ingest_worker import IngestWorker
 from terranova_operator.workers.process_worker import ProcessWorker, SOLAR_STAGES
 from terranova_operator.workers.validate_worker import ValidateWorker
@@ -81,7 +90,9 @@ PAGE_VERTICAL = 2
 PAGE_INGEST = 3
 PAGE_VALIDATE = 4
 PAGE_PROCESS = 5
-PAGE_SUMMARY = 6
+PAGE_REVIEW = 6
+PAGE_DELIVER = 7
+PAGE_SUMMARY = 8
 
 
 STAGE_STATE_PENDING = "pending"
@@ -132,7 +143,8 @@ class IntroPage(QWizardPage):
                 "  3. The DJI flight folder for ingest audit\n"
                 "  4. The radiometric ortho .tif for the validate gate\n"
                 "  5. The end-to-end pipeline (detect / analyze / report)\n"
-                "  6. Review and deliver (lands in PR 4d)\n\n"
+                "  6. Review the punchlist (priority pills, sortable)\n"
+                "  7. Open the deliverable folder for the customer\n\n"
                 "Click Next to begin.",
                 self,
             )
@@ -665,13 +677,185 @@ class ProcessPage(QWizardPage):
             self._worker.cancel()
 
 
+class ReviewPage(QWizardPage):
+    def __init__(self, repo_root: Path) -> None:
+        super().__init__()
+        self._repo_root = repo_root
+        self._anomalies = []
+        self._summary: dict = {}
+
+        self.setTitle("Review punchlist")
+        self.setSubTitle(
+            "Triage the classified anomalies before delivery. Sortable, "
+            "priority pills (P0-P3) match the HelioSight colour banding "
+            "from tnv.classify.SEVERITY_TO_PRIORITY."
+        )
+
+        layout = QVBoxLayout(self)
+
+        self._stats_label = QLabel("Loading punchlist…", self)
+        self._stats_label.setObjectName("reviewStatsLabel")
+        layout.addWidget(self._stats_label)
+
+        self._model = AnomalyTableModel()
+        self._table = QTableView(self)
+        self._table.setObjectName("reviewTable")
+        self._table.setModel(self._model)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setSortingEnabled(True)
+        self._table.verticalHeader().setVisible(False)
+        self._table.horizontalHeader().setSectionResizeMode(
+            COLUMN_ADDRESS, QHeaderView.ResizeMode.Stretch
+        )
+        layout.addWidget(self._table)
+
+    def initializePage(self) -> None:
+        site_dir = self._resolved_site_dir()
+        if site_dir is None:
+            self._anomalies = []
+            self._summary = {}
+            self._model.set_anomalies([])
+            self._stats_label.setText("(no site selected — nothing to review)")
+            return
+        self._anomalies = load_anomalies(site_dir)
+        self._summary = load_summary(site_dir)
+        self._model.set_anomalies(self._anomalies)
+        priority_count = self._count_by_priority()
+        self._stats_label.setText(
+            f"{len(self._anomalies)} classified anomalies  ·  "
+            f"P0={priority_count.get('P0', 0)}  "
+            f"P1={priority_count.get('P1', 0)}  "
+            f"P2={priority_count.get('P2', 0)}  "
+            f"P3={priority_count.get('P3', 0)}  ·  "
+            f"high-severity={self._summary.get('high_severity_count', 0)}  ·  "
+            f"$loss/yr={self._format_loss()}"
+        )
+
+    def model(self) -> AnomalyTableModel:
+        return self._model
+
+    def anomalies(self):
+        return list(self._anomalies)
+
+    def summary_dict(self) -> dict:
+        return dict(self._summary)
+
+    def isComplete(self) -> bool:
+        # Review is informational; the operator can always proceed to
+        # Deliver. (A future PR can gate this if review-then-sign-off
+        # becomes a workflow requirement.)
+        return True
+
+    def _resolved_site_dir(self) -> Path | None:
+        cs_page = self.wizard().page(PAGE_CUSTOMER_SITE)
+        short_id = cs_page.selected_site_short_id() if cs_page is not None else ""
+        if not short_id:
+            return None
+        return self._repo_root / "sites" / short_id
+
+    def _count_by_priority(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for a in self._anomalies:
+            counts[a.priority] = counts.get(a.priority, 0) + 1
+        return counts
+
+    def _format_loss(self) -> str:
+        loss = self._summary.get("annual_revenue_loss_usd")
+        if not isinstance(loss, (int, float)):
+            return "-"
+        return f"${loss:,.0f}"
+
+
+class DeliverPage(QWizardPage):
+    def __init__(self, repo_root: Path) -> None:
+        super().__init__()
+        self._repo_root = repo_root
+
+        self.setTitle("Deliver")
+        self.setSubTitle(
+            "Inspect the deliverable bundle and open the folder in "
+            "Explorer. Customer-side delivery (signed link / email / "
+            "SFTP) lives in the existing bin/tnv-* wizards in PR 4d; "
+            "promotion to the GUI is a follow-up after this sub-arc."
+        )
+
+        layout = QVBoxLayout(self)
+
+        self._site_label = QLabel("Site folder:  (none)", self)
+        self._site_label.setObjectName("deliverSiteLabel")
+        layout.addWidget(self._site_label)
+
+        self._files_list = QListWidget(self)
+        self._files_list.setObjectName("deliverFilesList")
+        layout.addWidget(self._files_list)
+
+        button_row = QHBoxLayout()
+        self._open_btn = QPushButton("Open deliverable folder", self)
+        self._open_btn.setObjectName("deliverOpenButton")
+        self._open_btn.clicked.connect(self._on_open_folder)
+        button_row.addWidget(self._open_btn)
+        button_row.addStretch(1)
+        self._status_label = QLabel("", self)
+        self._status_label.setObjectName("deliverStatusLabel")
+        button_row.addWidget(self._status_label)
+        layout.addLayout(button_row)
+
+    def initializePage(self) -> None:
+        site_dir = self._resolved_site_dir()
+        self._files_list.clear()
+        if site_dir is None:
+            self._site_label.setText("Site folder:  (none — pick a site to deliver)")
+            self._open_btn.setEnabled(False)
+            self._status_label.setText("")
+            return
+
+        deliverable = site_dir / "deliverable"
+        self._site_label.setText(f"Site folder:  {site_dir}")
+        if not deliverable.is_dir():
+            self._open_btn.setEnabled(False)
+            self._status_label.setText("(no deliverable/ folder yet)")
+            return
+
+        for path in sorted(deliverable.iterdir()):
+            if not path.is_file():
+                continue
+            size_kb = path.stat().st_size / 1024
+            self._files_list.addItem(f"{path.name}    ({size_kb:,.1f} KB)")
+        self._open_btn.setEnabled(True)
+        self._status_label.setText(
+            f"{self._files_list.count()} file{'s' if self._files_list.count() != 1 else ''} in deliverable/"
+        )
+
+    def deliverable_dir(self) -> Path | None:
+        site_dir = self._resolved_site_dir()
+        return site_dir / "deliverable" if site_dir is not None else None
+
+    def isComplete(self) -> bool:
+        return True
+
+    def _on_open_folder(self) -> None:
+        path = self.deliverable_dir()
+        if path is None or not path.is_dir():
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _resolved_site_dir(self) -> Path | None:
+        cs_page = self.wizard().page(PAGE_CUSTOMER_SITE)
+        short_id = cs_page.selected_site_short_id() if cs_page is not None else ""
+        if not short_id:
+            return None
+        return self._repo_root / "sites" / short_id
+
+
 class SummaryPage(QWizardPage):
     def __init__(self) -> None:
         super().__init__()
-        self.setTitle("Configuration captured")
+        self.setTitle("Inspection wrapped")
         self.setSubTitle(
-            "PR 4c stops here. PR 4d adds Review (per-anomaly punchlist "
-            "table) + Deliver (open deliverable folder) behind this page."
+            "Final echo of everything the wizard captured. Use the nav "
+            "rail to start another inspection or jump to the dashboard "
+            "to see this one in the portfolio view."
         )
 
         layout = QVBoxLayout(self)
@@ -688,6 +872,8 @@ class SummaryPage(QWizardPage):
         ingest_page = wiz.page(PAGE_INGEST)
         validate_page = wiz.page(PAGE_VALIDATE)
         process_page = wiz.page(PAGE_PROCESS)
+        review_page = wiz.page(PAGE_REVIEW)
+        deliver_page = wiz.page(PAGE_DELIVER)
         slug = cs_page.selected_customer_slug() if cs_page is not None else ""
         site_id = (
             cs_page.selected_site_short_id() if cs_page is not None else ""
@@ -714,6 +900,15 @@ class SummaryPage(QWizardPage):
             if process_result
             else "(not run)"
         )
+        review_anomalies = (
+            review_page.anomalies() if review_page is not None else []
+        )
+        deliver_dir = (
+            deliver_page.deliverable_dir() if deliver_page is not None else None
+        )
+        deliver_line = (
+            f"{deliver_dir}" if deliver_dir is not None else "(no deliverable folder)"
+        )
         self._summary.setText(
             f"Customer slug:  {slug}\n"
             f"Site folder:    {site_id}\n"
@@ -721,6 +916,8 @@ class SummaryPage(QWizardPage):
             f"Ingest:         {ingest_line}\n"
             f"Validate:       {validate_line}\n"
             f"Process:        {process_line}\n"
+            f"Review:         {len(review_anomalies)} anomalies on punchlist\n"
+            f"Deliver:        {deliver_line}\n"
         )
 
 
@@ -749,6 +946,8 @@ class WizardScreen(QWidget):
         self._ingest_page = IngestPage()
         self._validate_page = ValidatePage()
         self._process_page = ProcessPage(self._repo_root)
+        self._review_page = ReviewPage(self._repo_root)
+        self._deliver_page = DeliverPage(self._repo_root)
         self._summary_page = SummaryPage()
 
         self._wizard.setPage(PAGE_INTRO, self._intro_page)
@@ -757,6 +956,8 @@ class WizardScreen(QWidget):
         self._wizard.setPage(PAGE_INGEST, self._ingest_page)
         self._wizard.setPage(PAGE_VALIDATE, self._validate_page)
         self._wizard.setPage(PAGE_PROCESS, self._process_page)
+        self._wizard.setPage(PAGE_REVIEW, self._review_page)
+        self._wizard.setPage(PAGE_DELIVER, self._deliver_page)
         self._wizard.setPage(PAGE_SUMMARY, self._summary_page)
 
         layout = QVBoxLayout(self)
@@ -796,6 +997,12 @@ class WizardScreen(QWidget):
 
     def process_result(self):
         return self._process_page.result()
+
+    def review_anomalies(self):
+        return self._review_page.anomalies()
+
+    def deliverable_dir(self):
+        return self._deliver_page.deliverable_dir()
 
     def current_page_id(self) -> int:
         return self._wizard.currentId()

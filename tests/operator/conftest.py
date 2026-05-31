@@ -171,6 +171,69 @@ def attach_deliverable_pdf(site_dir: Path, *, name: str = "synthetic") -> Path:
     return pdf_path
 
 
+def attach_anomalies(
+    site_dir: Path, anomalies: list[dict] | None = None
+) -> Path:
+    """Attach analysis/anomalies.json with a default mix of priorities."""
+    import json
+
+    if anomalies is None:
+        anomalies = [
+            {
+                "id": "A001",
+                "lat": 31.5,
+                "lon": -103.5,
+                "delta_t_c": 18.4,
+                "class_slug": "bypass_diode",
+                "class_name": "Bypass Diode Failure",
+                "severity": "High",
+                "confidence": 0.88,
+                "recommended_action": "Replace bypass diode",
+                "production_derate": 0.33,
+                "address": "INV-03/STR-12/MOD-08",
+                "kw_affected": 0.18,
+                "annual_loss_usd": 320.0,
+                "priority": "P0",
+            },
+            {
+                "id": "A002",
+                "lat": 31.51,
+                "lon": -103.51,
+                "delta_t_c": 9.2,
+                "class_slug": "pid",
+                "class_name": "Potential-Induced Degradation",
+                "severity": "Medium-High",
+                "confidence": 0.71,
+                "recommended_action": "Schedule re-inspection in 90d",
+                "production_derate": 0.12,
+                "address": "INV-04/STR-02/MOD-22",
+                "kw_affected": 0.066,
+                "annual_loss_usd": 120.0,
+                "priority": "P1",
+            },
+            {
+                "id": "A003",
+                "lat": 31.52,
+                "lon": -103.52,
+                "delta_t_c": 4.1,
+                "class_slug": "soiling",
+                "class_name": "Soiling / Bird Droppings",
+                "severity": "Low",
+                "confidence": 0.62,
+                "recommended_action": "Cleaning crew dispatch",
+                "production_derate": 0.02,
+                "address": "INV-01/STR-08/MOD-04",
+                "kw_affected": 0.011,
+                "annual_loss_usd": 18.0,
+                "priority": "P3",
+            },
+        ]
+    path = site_dir / "analysis" / "anomalies.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(anomalies), encoding="utf-8")
+    return path
+
+
 @pytest.fixture
 def synthetic_repo(tmp_path: Path) -> Path:
     """A tmp_path repo with two customers and a mix of associated / orphan sites."""

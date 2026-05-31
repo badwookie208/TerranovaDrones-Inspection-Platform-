@@ -148,7 +148,8 @@ def test_summary_page_reflects_selections(qtbot, synthetic_repo, tmp_path, monke
         name: "done" for name in screen._process_page._stage_states
     }
     screen._process_page.completeChanged.emit()
-    wizard.next()
+    # Walk through PAGE_REVIEW + PAGE_DELIVER (both auto-complete) to Summary.
+    _advance_to(wizard, PAGE_SUMMARY)
 
     assert wizard.currentId() == PAGE_SUMMARY
     text = screen._summary_page._summary.text()
