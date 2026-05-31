@@ -143,7 +143,9 @@ def test_summary_page_now_echoes_process_stages(
     page = screen._process_page
     page.start_pipeline()
     qtbot.waitUntil(lambda: page.result() is not None, timeout=5000)
-    wiz.next()
+    # Review + Deliver pages are auto-complete (isComplete returns True);
+    # walk through them to reach Summary.
+    _advance_to(wiz, PAGE_SUMMARY)
     assert wiz.currentId() == PAGE_SUMMARY
     text = screen._summary_page._summary.text()
     assert "stages=" in text
