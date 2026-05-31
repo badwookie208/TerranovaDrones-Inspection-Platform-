@@ -26,8 +26,8 @@ from terranova_operator.navigation import NAV_ENTRIES
 from terranova_operator.screens.audit import AuditScreen
 from terranova_operator.screens.customers import CustomersScreen
 from terranova_operator.screens.dashboard import DashboardScreen
+from terranova_operator.screens.inspection_intake import InspectionIntakeScreen
 from terranova_operator.screens.sites import SitesScreen
-from terranova_operator.screens.wizard import WizardScreen
 from terranova_operator.services.config import locate_repo_root
 
 
@@ -51,7 +51,7 @@ class MainWindow(QMainWindow):
 
         self.customers_screen = CustomersScreen()
         self.sites_screen = SitesScreen()
-        self.wizard_screen = WizardScreen()
+        self.wizard_screen = InspectionIntakeScreen()
         self.dashboard_screen = DashboardScreen()
         self.audit_screen = AuditScreen()
 
@@ -93,8 +93,10 @@ class MainWindow(QMainWindow):
         self._nav.setCurrentRow(self._stack_index_by_id["sites"])
 
     def _goto_wizard(self, customer_slug: str) -> None:
-        if customer_slug:
-            self.wizard_screen.set_initial_customer(customer_slug)
+        # InspectionIntakeScreen prefills via its draft model on the
+        # Customer & Site panel; for now just jump to the tab so the
+        # operator can pick the customer themselves. Pre-fill on
+        # the slug parameter is a future small follow-up.
         self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
 
     def nav_entry_count(self) -> int:

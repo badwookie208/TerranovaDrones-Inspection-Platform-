@@ -1,0 +1,345 @@
+from __future__ import annotations
+
+"""Persistent draft for the inspection-intake form.
+
+When the operator enters intake data, the screen auto-saves a draft
+TOML at ``<repo_root>/sites/<short_id>/.intake-draft.toml``. The
+hidden-prefix keeps it off the active surface
+(:func:`terranova_operator.services.customers.load_sites` will skip
+it since it lives under an existing site dir, not as a sibling).
+
+Schema mirrors the operator-supplied subset of ``site.toml``:
+
+  [identity]                  -- short_id, vertical
+  [customer]                  -- slug, name (snapshot, for display)
+  [site]                      -- name, capacity_mw, location
+  [operator]                  -- pilot, pilot_credential, aircraft
+  [terra_exports]             -- radiometric_tif, rgb_tif, at_report_pdf
+  [acquisition]               -- ambient C, wind, reflected, plus
+                                 irradiance_readings table (list of
+                                 ``{time: "HH:MM", w_per_m2: int}``)
+
+On submit the draft is merged into ``<site>/site.toml`` and then the
+draft file is removed. Unknown top-level TOML keys in the existing
+``site.toml`` (e.g. operator-managed ``[notes]`` or ``[branding]``)
+are preserved verbatim — same pattern customer_write.py uses.
+"""
+
+import logging
+import tomllib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+import tomli_w
+
+logger = logging.getLogger(__name__)
+
+DRAFT_FILENAME = ".intake-draft.toml"
+
+
+@dataclass
+class IrradianceReading:
+    time: str  # "HH:MM"
+    w_per_m2: int
+
+
+@dataclass
+class IntakeDraft:
+    # identity + selection
+    short_id: str = ""
+    vertical: str = "solar"
+
+    # customer (snapshot of picked slug + display name)
+    customer_slug: str = ""
+    customer_name: str = ""
+
+    # site
+    site_name: str = ""
+    capacity_mw: float = 0.0
+    location: str = ""
+
+    # operator (maps to site.toml [flight] block on promote)
+    pilot: str = ""
+    pilot_credential: str = ""
+    aircraft: str = ""
+    flight_date: str = ""
+
+    # DJI Terra exports
+    radiometric_tif_path: str = ""
+    rgb_tif_path: str = ""
+    at_report_pdf_path: str = ""
+
+    # Acquisition conditions
+    irradiance_readings: list[IrradianceReading] = field(default_factory=list)
+    ambient_c_takeoff: float = 0.0
+    ambient_c_landing: float = 0.0
+    wind_avg_m_per_s: float = 0.0
+    wind_gust_m_per_s: float = 0.0
+    reflected_temp_c: float = 0.0
+    acquisition_notes: str = ""
+
+    # Bookkeeping
+    last_saved_utc: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Path helpers
+# ---------------------------------------------------------------------------
+
+
+def draft_path(repo_root: Path, short_id: str) -> Path:
+    return repo_root / "sites" / short_id / DRAFT_FILENAME
+
+
+def has_draft(repo_root: Path, short_id: str) -> bool:
+    return draft_path(repo_root, short_id).is_file()
+
+
+# ---------------------------------------------------------------------------
+# Serialisation
+# ---------------------------------------------------------------------------
+
+
+def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
+    """Project the dataclass into a TOML-friendly dict."""
+    return {
+        "identity": {
+            "short_id": draft.short_id,
+            "vertical": draft.vertical,
+        },
+        "customer": {
+            "slug": draft.customer_slug,
+            "name": draft.customer_name,
+        },
+        "site": {
+            "name": draft.site_name,
+            "capacity_mw": float(draft.capacity_mw),
+            "location": draft.location,
+        },
+        "operator": {
+            "pilot": draft.pilot,
+            "pilot_credential": draft.pilot_credential,
+            "aircraft": draft.aircraft,
+            "flight_date": draft.flight_date,
+        },
+        "terra_exports": {
+            "radiometric_tif": draft.radiometric_tif_path,
+            "rgb_tif": draft.rgb_tif_path,
+            "at_report_pdf": draft.at_report_pdf_path,
+        },
+        "acquisition": {
+            "ambient_c_takeoff": float(draft.ambient_c_takeoff),
+            "ambient_c_landing": float(draft.ambient_c_landing),
+            "wind_avg_m_per_s": float(draft.wind_avg_m_per_s),
+            "wind_gust_m_per_s": float(draft.wind_gust_m_per_s),
+            "reflected_temp_c": float(draft.reflected_temp_c),
+            "notes": draft.acquisition_notes,
+            "irradiance_readings": [
+                {"time": r.time, "w_per_m2": int(r.w_per_m2)}
+                for r in draft.irradiance_readings
+            ],
+        },
+        "_meta": {
+            "last_saved_utc": draft.last_saved_utc,
+        },
+    }
+
+
+def _str(d: dict, key: str, default: str = "") -> str:
+    v = d.get(key, default)
+    return v if isinstance(v, str) else default
+
+
+def _float(d: dict, key: str, default: float = 0.0) -> float:
+    v = d.get(key, default)
+    return float(v) if isinstance(v, (int, float)) else default
+
+
+def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
+    identity = data.get("identity", {}) if isinstance(data.get("identity"), dict) else {}
+    customer = data.get("customer", {}) if isinstance(data.get("customer"), dict) else {}
+    site = data.get("site", {}) if isinstance(data.get("site"), dict) else {}
+    operator = data.get("operator", {}) if isinstance(data.get("operator"), dict) else {}
+    terra = data.get("terra_exports", {}) if isinstance(data.get("terra_exports"), dict) else {}
+    acq = data.get("acquisition", {}) if isinstance(data.get("acquisition"), dict) else {}
+    meta = data.get("_meta", {}) if isinstance(data.get("_meta"), dict) else {}
+
+    raw_readings = acq.get("irradiance_readings") or []
+    readings: list[IrradianceReading] = []
+    if isinstance(raw_readings, list):
+        for entry in raw_readings:
+            if not isinstance(entry, dict):
+                continue
+            time = _str(entry, "time")
+            value = entry.get("w_per_m2", 0)
+            if not time:
+                continue
+            try:
+                value_int = int(value)
+            except (TypeError, ValueError):
+                continue
+            readings.append(IrradianceReading(time=time, w_per_m2=value_int))
+
+    return IntakeDraft(
+        short_id=_str(identity, "short_id", short_id),
+        vertical=_str(identity, "vertical", "solar"),
+        customer_slug=_str(customer, "slug"),
+        customer_name=_str(customer, "name"),
+        site_name=_str(site, "name"),
+        capacity_mw=_float(site, "capacity_mw"),
+        location=_str(site, "location"),
+        pilot=_str(operator, "pilot"),
+        pilot_credential=_str(operator, "pilot_credential"),
+        aircraft=_str(operator, "aircraft"),
+        flight_date=_str(operator, "flight_date"),
+        radiometric_tif_path=_str(terra, "radiometric_tif"),
+        rgb_tif_path=_str(terra, "rgb_tif"),
+        at_report_pdf_path=_str(terra, "at_report_pdf"),
+        irradiance_readings=readings,
+        ambient_c_takeoff=_float(acq, "ambient_c_takeoff"),
+        ambient_c_landing=_float(acq, "ambient_c_landing"),
+        wind_avg_m_per_s=_float(acq, "wind_avg_m_per_s"),
+        wind_gust_m_per_s=_float(acq, "wind_gust_m_per_s"),
+        reflected_temp_c=_float(acq, "reflected_temp_c"),
+        acquisition_notes=_str(acq, "notes"),
+        last_saved_utc=_str(meta, "last_saved_utc"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def load_draft(repo_root: Path, short_id: str) -> IntakeDraft | None:
+    """Return the persisted draft or ``None`` if no draft exists."""
+    path = draft_path(repo_root, short_id)
+    if not path.is_file():
+        return None
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        logger.warning("intake_draft: could not read %s: %s", path, exc)
+        return None
+    return _toml_dict_to_draft(data, short_id)
+
+
+def save_draft(repo_root: Path, draft: IntakeDraft) -> Path:
+    """Write the draft to ``<repo>/sites/<short_id>/.intake-draft.toml``.
+
+    Stamps :attr:`IntakeDraft.last_saved_utc` so the screen can show
+    "Draft saved HH:MM". Requires a non-empty ``short_id`` so the
+    persistence path is well-defined.
+    """
+    if not draft.short_id:
+        raise ValueError("save_draft: draft.short_id is required")
+    draft.last_saved_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = draft_path(repo_root, draft.short_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        tomli_w.dump(_draft_to_toml_dict(draft), f)
+    return path
+
+
+def delete_draft(repo_root: Path, short_id: str) -> bool:
+    """Remove the draft file. Returns True if the file existed."""
+    path = draft_path(repo_root, short_id)
+    if path.is_file():
+        path.unlink()
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Promote draft to site.toml
+# ---------------------------------------------------------------------------
+
+
+def _read_site_toml(site_dir: Path) -> dict:
+    path = site_dir / "site.toml"
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        logger.warning("intake_draft: could not read existing %s: %s", path, exc)
+        return {}
+
+
+def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
+    """Merge the form payload onto an existing site.toml dict; unknown
+    top-level sections (notes, branding, etc.) survive."""
+    out = dict(existing)
+    out.setdefault("site", {})
+    out.setdefault("customer", {})
+    out.setdefault("flight", {})
+    out.setdefault("acquisition", {})
+    out.setdefault("terra_exports", {})
+
+    if draft.short_id:
+        out["site"]["short_id"] = draft.short_id
+    if draft.site_name:
+        out["site"]["name"] = draft.site_name
+    if draft.capacity_mw:
+        out["site"]["capacity_mw"] = float(draft.capacity_mw)
+    if draft.location:
+        out["site"]["location"] = draft.location
+
+    if draft.customer_slug:
+        out["customer"]["slug"] = draft.customer_slug
+    if draft.customer_name:
+        out["customer"]["name"] = draft.customer_name
+
+    if draft.pilot:
+        out["flight"]["pilot"] = draft.pilot
+    if draft.pilot_credential:
+        out["flight"]["pilot_credential"] = draft.pilot_credential
+    if draft.aircraft:
+        out["flight"]["aircraft"] = draft.aircraft
+    if draft.flight_date:
+        out["flight"]["date"] = draft.flight_date
+
+    out["terra_exports"].update(
+        {
+            "radiometric_tif": draft.radiometric_tif_path,
+            "rgb_tif": draft.rgb_tif_path,
+            "at_report_pdf": draft.at_report_pdf_path,
+        }
+    )
+
+    out["acquisition"]["ambient_c_takeoff"] = float(draft.ambient_c_takeoff)
+    out["acquisition"]["ambient_c_landing"] = float(draft.ambient_c_landing)
+    out["acquisition"]["wind_avg_m_per_s"] = float(draft.wind_avg_m_per_s)
+    out["acquisition"]["wind_gust_m_per_s"] = float(draft.wind_gust_m_per_s)
+    out["acquisition"]["reflected_temp_c"] = float(draft.reflected_temp_c)
+    if draft.acquisition_notes:
+        out["acquisition"]["notes"] = draft.acquisition_notes
+    out["acquisition"]["irradiance_readings"] = [
+        {"time": r.time, "w_per_m2": int(r.w_per_m2)}
+        for r in draft.irradiance_readings
+    ]
+    return out
+
+
+def promote_to_site_toml(
+    repo_root: Path, draft: IntakeDraft, *, delete_after: bool = True
+) -> Path:
+    """Merge the draft into ``<site>/site.toml`` and optionally remove
+    the draft file. Returns the path of the written site.toml."""
+    if not draft.short_id:
+        raise ValueError("promote_to_site_toml: draft.short_id is required")
+    site_dir = repo_root / "sites" / draft.short_id
+    site_dir.mkdir(parents=True, exist_ok=True)
+    existing = _read_site_toml(site_dir)
+    merged = _apply_draft_to_site_dict(existing, draft)
+
+    path = site_dir / "site.toml"
+    with open(path, "wb") as f:
+        tomli_w.dump(merged, f)
+
+    if delete_after:
+        delete_draft(repo_root, draft.short_id)
+    return path
