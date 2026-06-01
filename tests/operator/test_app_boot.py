@@ -48,12 +48,12 @@ def test_nav_logo_loaded_from_assets(qtbot):
     assert not pixmap.isNull(), "logo pixmap should load from assets/terranova_logo.png"
     # The logo is scaled to ~180 px wide, less than the nav-rail width.
     assert 0 < pixmap.width() <= 200
-    assert pixmap.hasAlphaChannel(), "white background must be keyed out — pixmap should carry an alpha channel"
 
 
-def test_nav_logo_corner_pixel_is_transparent(qtbot):
-    """Spot-check the keying: a corner pixel (originally white) should
-    be transparent after the runtime mask is applied."""
+def test_nav_logo_corner_pixel_is_white(qtbot):
+    """The original asset has a white background; the QSS-styled
+    plaque rests on that, so the corner pixel of the pixmap should
+    still be (near-)white."""
     app = build_app([])
     window = build_main_window(app)
     qtbot.addWidget(window)
@@ -61,9 +61,9 @@ def test_nav_logo_corner_pixel_is_transparent(qtbot):
     assert logo is not None
     image = logo.pixmap().toImage()
     corner = image.pixelColor(0, 0)
-    assert corner.alpha() < 30, (
+    assert corner.red() > 240 and corner.green() > 240 and corner.blue() > 240, (
         f"corner pixel was {corner.red(),corner.green(),corner.blue(),corner.alpha()!r}; "
-        "expected fully or near-fully transparent after white-key"
+        "expected near-white (original asset, no runtime keying)"
     )
 
 
