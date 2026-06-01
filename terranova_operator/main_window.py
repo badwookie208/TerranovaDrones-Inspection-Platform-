@@ -10,6 +10,7 @@ the Wizard screen (which lands real in PR #4).
 """
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QStackedWidget,
     QStatusBar,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -28,7 +30,11 @@ from terranova_operator.screens.customers import CustomersScreen
 from terranova_operator.screens.dashboard import DashboardScreen
 from terranova_operator.screens.inspection_intake import InspectionIntakeScreen
 from terranova_operator.screens.sites import SitesScreen
-from terranova_operator.services.config import locate_repo_root
+from terranova_operator.services.config import locate_assets_dir, locate_repo_root
+
+
+_NAV_RAIL_WIDTH = 220
+_NAV_LOGO_WIDTH = 180
 
 
 class MainWindow(QMainWindow):
@@ -41,10 +47,26 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self._nav = QListWidget(central)
+        # Left-rail container holds the nav list at the top and the
+        # branded logo plaque at the bottom. The container itself
+        # inherits the navy `navRailContainer` style so the area
+        # between the last nav entry and the logo plaque keeps the
+        # rail's colour rather than falling back to the page background.
+        nav_container = QWidget(central)
+        nav_container.setObjectName("navRailContainer")
+        nav_container.setFixedWidth(_NAV_RAIL_WIDTH)
+        nav_layout = QVBoxLayout(nav_container)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(0)
+
+        self._nav = QListWidget(nav_container)
         self._nav.setObjectName("navRail")
-        self._nav.setFixedWidth(220)
         self._nav.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        nav_layout.addWidget(self._nav, stretch=1)
+
+        self._nav_logo = self._build_nav_logo(nav_container)
+        if self._nav_logo is not None:
+            nav_layout.addWidget(self._nav_logo)
 
         self._stack = QStackedWidget(central)
         self._stack.setObjectName("screenStack")
@@ -73,7 +95,7 @@ class MainWindow(QMainWindow):
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
         self._nav.setCurrentRow(0)
 
-        layout.addWidget(self._nav)
+        layout.addWidget(nav_container)
         layout.addWidget(self._stack, stretch=1)
         self.setCentralWidget(central)
 
@@ -83,6 +105,28 @@ class MainWindow(QMainWindow):
         self.setStatusBar(status)
 
         self._wire_cross_screen_signals()
+
+    def _build_nav_logo(self, parent: QWidget) -> QLabel | None:
+        """Return a `QLabel` displaying the Terranova logo on a white
+        plaque, suitable for parking at the bottom of the navy nav
+        rail. Returns ``None`` if the logo asset is missing — boot
+        keeps working without it."""
+        logo_path = locate_assets_dir() / "terranova_logo.png"
+        if not logo_path.is_file():
+            return None
+        pixmap = QPixmap(str(logo_path))
+        if pixmap.isNull():
+            return None
+        scaled = pixmap.scaledToWidth(
+            _NAV_LOGO_WIDTH, Qt.TransformationMode.SmoothTransformation
+        )
+        label = QLabel(parent)
+        label.setObjectName("navRailLogo")
+        label.setPixmap(scaled)
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.setFixedWidth(_NAV_RAIL_WIDTH)
+        label.setContentsMargins(12, 16, 12, 16)
+        return label
 
     def _wire_cross_screen_signals(self) -> None:
         self.customers_screen.customerSelected.connect(self._goto_sites_for)

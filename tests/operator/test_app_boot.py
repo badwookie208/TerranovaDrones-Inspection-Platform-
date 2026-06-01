@@ -38,6 +38,18 @@ def test_main_window_builds_with_five_screens(qtbot):
         assert window.screen_id_at(index) == expected_id
 
 
+def test_nav_logo_loaded_from_assets(qtbot):
+    app = build_app([])
+    window = build_main_window(app)
+    qtbot.addWidget(window)
+    logo = window._nav_logo
+    assert logo is not None, "expected the nav-rail logo plaque to be built"
+    pixmap = logo.pixmap()
+    assert not pixmap.isNull(), "logo pixmap should load from assets/terranova_logo.png"
+    # The logo is scaled to ~180 px wide, less than the nav-rail width.
+    assert 0 < pixmap.width() <= 200
+
+
 def test_status_bar_shows_version(qtbot):
     from PySide6.QtWidgets import QLabel
 
