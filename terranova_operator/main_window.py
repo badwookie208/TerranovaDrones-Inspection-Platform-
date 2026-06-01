@@ -10,7 +10,7 @@ the Wizard screen (which lands real in PR #4).
 """
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -35,6 +35,80 @@ from terranova_operator.services.config import locate_assets_dir, locate_repo_ro
 
 _NAV_RAIL_WIDTH = 220
 _NAV_LOGO_WIDTH = 180
+
+
+# Module-level cache for the keyed nav-rail logo pixmap.
+#
+# The keying pass is per-pixel Python in :func:`_key_out_white_background`
+# and the source PNG goes through QImage -> scale -> key -> QPixmap.
+# Done per ``MainWindow`` build, that's ~32K iterations + 4 QImage
+# allocations every test that instantiates ``MainWindow``. PR #50's
+# initial CI crashed deterministically around test 158 (end of
+# test_pipeline_panels.py / start of test_process_worker.py) — the
+# extra QImage pressure across 200+ operator tests pushed the runner
+# over the resource ceiling that the autouse cleanup fixture catches.
+# Caching the result once per process is the structural fix: every
+# subsequent ``MainWindow`` reuses the cached pixmap.
+#
+# Sentinel values:
+#   None         — not yet built; first call builds it
+#   QPixmap()    — build attempted but asset missing / failed
+#   real pixmap  — cached result
+_NAV_LOGO_PIXMAP_CACHE: QPixmap | None = None
+
+
+def _load_nav_logo_pixmap() -> QPixmap:
+    """Return the scaled + white-keyed nav-rail logo pixmap.
+
+    Builds it on first call and caches at module scope. The returned
+    QPixmap is ``isNull()`` when the asset is missing / unreadable so
+    callers can do a single ``isNull`` check instead of two-stage
+    error handling.
+    """
+    global _NAV_LOGO_PIXMAP_CACHE
+    if _NAV_LOGO_PIXMAP_CACHE is not None:
+        return _NAV_LOGO_PIXMAP_CACHE
+    logo_path = locate_assets_dir() / "terranova_logo.png"
+    if not logo_path.is_file():
+        _NAV_LOGO_PIXMAP_CACHE = QPixmap()
+        return _NAV_LOGO_PIXMAP_CACHE
+    image = QImage(str(logo_path))
+    if image.isNull():
+        _NAV_LOGO_PIXMAP_CACHE = QPixmap()
+        return _NAV_LOGO_PIXMAP_CACHE
+    scaled = image.scaledToWidth(
+        _NAV_LOGO_WIDTH, Qt.TransformationMode.SmoothTransformation
+    )
+    keyed = _key_out_white_background(scaled)
+    _NAV_LOGO_PIXMAP_CACHE = QPixmap.fromImage(keyed)
+    return _NAV_LOGO_PIXMAP_CACHE
+
+
+def _key_out_white_background(image: QImage) -> QImage:
+    """Return a copy of *image* with white pixels keyed to transparent.
+
+    Uses inverse white-distance as alpha so antialiased edges between
+    the logo strokes and the white background fade smoothly into the
+    rail's navy rather than leaving hard halos. A pixel at pure white
+    (255, 255, 255) becomes fully transparent; navy stays fully
+    opaque; the brighter-blue accent on the drone ends up ~80%
+    opaque, which reads cleanly against navy.
+    """
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            dr = 255 - color.red()
+            dg = 255 - color.green()
+            db = 255 - color.blue()
+            # Max channel distance from white; scale to alpha.
+            # A dr/dg/db of ~200 (deep navy) -> alpha 255.
+            # A dr/dg/db of ~10 (near-white halo) -> alpha ~13.
+            distance = max(dr, dg, db)
+            alpha = min(255, distance + distance // 4)
+            color.setAlpha(alpha)
+            image.setPixelColor(x, y, color)
+    return image
 
 
 class MainWindow(QMainWindow):
@@ -107,22 +181,21 @@ class MainWindow(QMainWindow):
         self._wire_cross_screen_signals()
 
     def _build_nav_logo(self, parent: QWidget) -> QLabel | None:
-        """Return a `QLabel` displaying the Terranova logo on a white
-        plaque, suitable for parking at the bottom of the navy nav
-        rail. Returns ``None`` if the logo asset is missing — boot
-        keeps working without it."""
-        logo_path = locate_assets_dir() / "terranova_logo.png"
-        if not logo_path.is_file():
-            return None
-        pixmap = QPixmap(str(logo_path))
+        """Return a `QLabel` displaying the cached, white-keyed Terranova
+        logo pinned to the foot of the navy nav rail. Returns ``None``
+        if the logo asset is missing — boot keeps working without it.
+
+        The expensive part (load + scale + white-keying) lives in
+        :func:`_load_nav_logo_pixmap` and is cached at module scope;
+        this method just wraps the cached pixmap in a fresh ``QLabel``
+        per :class:`MainWindow`.
+        """
+        pixmap = _load_nav_logo_pixmap()
         if pixmap.isNull():
             return None
-        scaled = pixmap.scaledToWidth(
-            _NAV_LOGO_WIDTH, Qt.TransformationMode.SmoothTransformation
-        )
         label = QLabel(parent)
         label.setObjectName("navRailLogo")
-        label.setPixmap(scaled)
+        label.setPixmap(pixmap)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setFixedWidth(_NAV_RAIL_WIDTH)
         label.setContentsMargins(12, 16, 12, 16)
