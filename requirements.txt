@@ -67,5 +67,18 @@ pytest==8.3.4
 # main requirements.txt (claude-skills/ is an untracked auxiliary tree).
 pytest-qt==4.5.0
 
+# Field-tablet HTTP server (terranova_operator/field_tablet/) — the v1
+# field-tablet UI shipped as a vanilla HTML/JS form served by a small
+# FastAPI app running on a QThread inside the operator GUI. Pinned to
+# the same posture as PySide6 / numpy: known-stable release line.
+# uvicorn==0.48.0 was already a transitive dep via streamlit; pinning
+# both explicitly so the field-tablet server doesn't drift on env
+# refreshes.
+fastapi==0.115.14
+uvicorn==0.48.0
+# httpx pulled in for fastapi.testclient.TestClient (which we use to drive
+# the field-tablet endpoints in tests without binding a real port).
+httpx==0.28.1
+
 # Vulnerability scanning
 pip-audit==2.10.0
