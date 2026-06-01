@@ -37,6 +37,53 @@ _NAV_RAIL_WIDTH = 220
 _NAV_LOGO_WIDTH = 180
 
 
+# Module-level cache for the keyed nav-rail logo pixmap.
+#
+# The keying pass is per-pixel Python in :func:`_key_out_white_background`
+# and the source PNG goes through QImage -> scale -> key -> QPixmap.
+# Done per ``MainWindow`` build, that's ~32K iterations + 4 QImage
+# allocations every test that instantiates ``MainWindow``. PR #50's
+# initial CI crashed deterministically around test 158 (end of
+# test_pipeline_panels.py / start of test_process_worker.py) — the
+# extra QImage pressure across 200+ operator tests pushed the runner
+# over the resource ceiling that the autouse cleanup fixture catches.
+# Caching the result once per process is the structural fix: every
+# subsequent ``MainWindow`` reuses the cached pixmap.
+#
+# Sentinel values:
+#   None         — not yet built; first call builds it
+#   QPixmap()    — build attempted but asset missing / failed
+#   real pixmap  — cached result
+_NAV_LOGO_PIXMAP_CACHE: QPixmap | None = None
+
+
+def _load_nav_logo_pixmap() -> QPixmap:
+    """Return the scaled + white-keyed nav-rail logo pixmap.
+
+    Builds it on first call and caches at module scope. The returned
+    QPixmap is ``isNull()`` when the asset is missing / unreadable so
+    callers can do a single ``isNull`` check instead of two-stage
+    error handling.
+    """
+    global _NAV_LOGO_PIXMAP_CACHE
+    if _NAV_LOGO_PIXMAP_CACHE is not None:
+        return _NAV_LOGO_PIXMAP_CACHE
+    logo_path = locate_assets_dir() / "terranova_logo.png"
+    if not logo_path.is_file():
+        _NAV_LOGO_PIXMAP_CACHE = QPixmap()
+        return _NAV_LOGO_PIXMAP_CACHE
+    image = QImage(str(logo_path))
+    if image.isNull():
+        _NAV_LOGO_PIXMAP_CACHE = QPixmap()
+        return _NAV_LOGO_PIXMAP_CACHE
+    scaled = image.scaledToWidth(
+        _NAV_LOGO_WIDTH, Qt.TransformationMode.SmoothTransformation
+    )
+    keyed = _key_out_white_background(scaled)
+    _NAV_LOGO_PIXMAP_CACHE = QPixmap.fromImage(keyed)
+    return _NAV_LOGO_PIXMAP_CACHE
+
+
 def _key_out_white_background(image: QImage) -> QImage:
     """Return a copy of *image* with white pixels keyed to transparent.
 
@@ -134,29 +181,21 @@ class MainWindow(QMainWindow):
         self._wire_cross_screen_signals()
 
     def _build_nav_logo(self, parent: QWidget) -> QLabel | None:
-        """Return a `QLabel` displaying the Terranova logo with its
-        white background keyed out, suitable for parking directly on
-        the navy nav rail. Returns ``None`` if the logo asset is
-        missing — boot keeps working without it.
+        """Return a `QLabel` displaying the cached, white-keyed Terranova
+        logo pinned to the foot of the navy nav rail. Returns ``None``
+        if the logo asset is missing — boot keeps working without it.
 
-        Order matters: scale first, key second. The source asset is
-        1024×1024; keying the full image would be a per-pixel loop
-        over ~1 M pixels each app launch. Scaling down to ~180 px
-        first cuts the keying pass to ~32 K pixels (~30× faster).
+        The expensive part (load + scale + white-keying) lives in
+        :func:`_load_nav_logo_pixmap` and is cached at module scope;
+        this method just wraps the cached pixmap in a fresh ``QLabel``
+        per :class:`MainWindow`.
         """
-        logo_path = locate_assets_dir() / "terranova_logo.png"
-        if not logo_path.is_file():
+        pixmap = _load_nav_logo_pixmap()
+        if pixmap.isNull():
             return None
-        image = QImage(str(logo_path))
-        if image.isNull():
-            return None
-        scaled = image.scaledToWidth(
-            _NAV_LOGO_WIDTH, Qt.TransformationMode.SmoothTransformation
-        )
-        keyed = _key_out_white_background(scaled)
         label = QLabel(parent)
         label.setObjectName("navRailLogo")
-        label.setPixmap(QPixmap.fromImage(keyed))
+        label.setPixmap(pixmap)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setFixedWidth(_NAV_RAIL_WIDTH)
         label.setContentsMargins(12, 16, 12, 16)
