@@ -10,7 +10,7 @@ the Wizard screen (which lands real in PR #4).
 """
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -35,6 +35,33 @@ from terranova_operator.services.config import locate_assets_dir, locate_repo_ro
 
 _NAV_RAIL_WIDTH = 220
 _NAV_LOGO_WIDTH = 180
+
+
+def _key_out_white_background(image: QImage) -> QImage:
+    """Return a copy of *image* with white pixels keyed to transparent.
+
+    Uses inverse white-distance as alpha so antialiased edges between
+    the logo strokes and the white background fade smoothly into the
+    rail's navy rather than leaving hard halos. A pixel at pure white
+    (255, 255, 255) becomes fully transparent; navy stays fully
+    opaque; the brighter-blue accent on the drone ends up ~80%
+    opaque, which reads cleanly against navy.
+    """
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            dr = 255 - color.red()
+            dg = 255 - color.green()
+            db = 255 - color.blue()
+            # Max channel distance from white; scale to alpha.
+            # A dr/dg/db of ~200 (deep navy) -> alpha 255.
+            # A dr/dg/db of ~10 (near-white halo) -> alpha ~13.
+            distance = max(dr, dg, db)
+            alpha = min(255, distance + distance // 4)
+            color.setAlpha(alpha)
+            image.setPixelColor(x, y, color)
+    return image
 
 
 class MainWindow(QMainWindow):
@@ -107,22 +134,29 @@ class MainWindow(QMainWindow):
         self._wire_cross_screen_signals()
 
     def _build_nav_logo(self, parent: QWidget) -> QLabel | None:
-        """Return a `QLabel` displaying the Terranova logo on a white
-        plaque, suitable for parking at the bottom of the navy nav
-        rail. Returns ``None`` if the logo asset is missing — boot
-        keeps working without it."""
+        """Return a `QLabel` displaying the Terranova logo with its
+        white background keyed out, suitable for parking directly on
+        the navy nav rail. Returns ``None`` if the logo asset is
+        missing — boot keeps working without it.
+
+        Order matters: scale first, key second. The source asset is
+        1024×1024; keying the full image would be a per-pixel loop
+        over ~1 M pixels each app launch. Scaling down to ~180 px
+        first cuts the keying pass to ~32 K pixels (~30× faster).
+        """
         logo_path = locate_assets_dir() / "terranova_logo.png"
         if not logo_path.is_file():
             return None
-        pixmap = QPixmap(str(logo_path))
-        if pixmap.isNull():
+        image = QImage(str(logo_path))
+        if image.isNull():
             return None
-        scaled = pixmap.scaledToWidth(
+        scaled = image.scaledToWidth(
             _NAV_LOGO_WIDTH, Qt.TransformationMode.SmoothTransformation
         )
+        keyed = _key_out_white_background(scaled)
         label = QLabel(parent)
         label.setObjectName("navRailLogo")
-        label.setPixmap(scaled)
+        label.setPixmap(QPixmap.fromImage(keyed))
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setFixedWidth(_NAV_RAIL_WIDTH)
         label.setContentsMargins(12, 16, 12, 16)

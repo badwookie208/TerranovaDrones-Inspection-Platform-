@@ -103,12 +103,12 @@ QWidget#navRailContainer {{
     background-color: {NAVY};
 }}
 
-/* Branded logo plaque pinned to the foot of the rail. The Terranova
-   logo is navy on white in `assets/terranova_logo.png`, so we host
-   it on a white plaque rather than trying to invert it at runtime. */
+/* Branded logo pinned to the foot of the rail. The PNG asset's
+   white background is keyed out at runtime so the navy text /
+   brighter-blue drone icon sit directly on the navy rail without
+   a white plaque around them. */
 QLabel#navRailLogo {{
-    background-color: #FFFFFF;
-    border-top: 1px solid {NAVY_DARK};
+    background-color: transparent;
 }}
 
 /* Left nav rail on MainWindow */
