@@ -28,6 +28,7 @@ def test_screen_builds_with_intake_and_pipeline_sections(qtbot, synthetic_repo):
         "Operator",
         "DJI Terra exports",
         "Acquisition conditions",
+        "Field tablet",
         "Review & Submit",
         # pipeline (gated until Submit fires)
         "Process",

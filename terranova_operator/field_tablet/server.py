@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+"""HTTP server for the field-tablet UI.
+
+The office operator runs the operator GUI; the pilot opens the
+served HTML form on their tablet's browser; submissions land in
+``sites/<short_id>/.intake-draft.toml`` via the existing
+:func:`terranova_operator.services.intake_draft.save_draft`
+write path.
+
+Architecture
+------------
+
+* A FastAPI app served by uvicorn — a single GET ``/`` that returns
+  the static HTML, three static assets (CSS, JS, favicon), and a
+  POST ``/api/intake-submit`` that accepts a JSON payload.
+* ``FieldTabletServer`` wraps the app in a :class:`QThread` so the
+  operator GUI can start/stop it without blocking the UI thread.
+  Same pattern :class:`PipelineWorker` uses for ``tnv`` calls.
+* No authentication. v1 assumes LAN-only office Wi-Fi; the operator
+  controls when the server is running. Auth lands when a customer
+  asks for it.
+
+Connectivity model is "office Wi-Fi at submit time" per the design
+question ahead of this PR. No offline buffer, no service worker; the
+pilot needs to reach the office laptop's IP when they hit Submit.
+``lan_url`` returns the auto-detected URL the operator shows to the
+pilot.
+"""
+
+import logging
+import socket
+from pathlib import Path
+from typing import Callable
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from PySide6.QtCore import QThread, Signal
+from pydantic import BaseModel, Field
+
+from terranova_operator.services.intake_draft import (
+    IntakeDraft,
+    IrradianceReading,
+    load_draft,
+    save_draft,
+)
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PORT = 8765
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+# ---------------------------------------------------------------------------
+# Wire payloads — match the form fields one-to-one.
+# ---------------------------------------------------------------------------
+
+
+class IrradianceReadingPayload(BaseModel):
+    time: str
+    w_per_m2: int
+
+
+class IntakeSubmissionPayload(BaseModel):
+    short_id: str = Field(..., min_length=1)
+    pilot: str = ""
+    pilot_credential: str = ""
+    aircraft: str = ""
+    flight_date: str = ""
+    irradiance_readings: list[IrradianceReadingPayload] = Field(default_factory=list)
+    ambient_c_takeoff: float = 0.0
+    ambient_c_landing: float = 0.0
+    wind_avg_m_per_s: float = 0.0
+    wind_gust_m_per_s: float = 0.0
+    reflected_temp_c: float = 0.0
+    notes: str = ""
+
+
+# ---------------------------------------------------------------------------
+# App factory
+# ---------------------------------------------------------------------------
+
+
+def build_app(
+    repo_root: Path,
+    on_submission: Callable[[str], None] | None = None,
+) -> FastAPI:
+    """Build the FastAPI app rooted at ``repo_root``.
+
+    ``on_submission`` is invoked with the just-saved ``short_id``
+    after every successful POST to ``/api/intake-submit``. The
+    :class:`FieldTabletServer` wires this to a Qt signal so the
+    office-side GUI knows to re-read the draft. Tests pass a simple
+    list-append callback.
+
+    Factored out so tests can drive the endpoints via ``TestClient``
+    without spinning a real uvicorn loop.
+    """
+    app = FastAPI(title="Terranova Field Tablet", docs_url=None, redoc_url=None)
+
+    app.mount(
+        "/static",
+        StaticFiles(directory=str(STATIC_DIR)),
+        name="static",
+    )
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/healthz")
+    def healthz() -> dict:
+        return {"status": "ok"}
+
+    @app.post("/api/intake-submit")
+    def intake_submit(payload: IntakeSubmissionPayload) -> dict:
+        draft = load_draft(repo_root, payload.short_id) or IntakeDraft(
+            short_id=payload.short_id
+        )
+        # Carry over the customer/site fields the office operator
+        # already typed; the field tablet overwrites only the
+        # operator + acquisition + flight fields it has authority for.
+        draft.short_id = payload.short_id
+        if payload.pilot:
+            draft.pilot = payload.pilot
+        if payload.pilot_credential:
+            draft.pilot_credential = payload.pilot_credential
+        if payload.aircraft:
+            draft.aircraft = payload.aircraft
+        if payload.flight_date:
+            draft.flight_date = payload.flight_date
+        if payload.irradiance_readings:
+            draft.irradiance_readings = [
+                IrradianceReading(time=r.time, w_per_m2=int(r.w_per_m2))
+                for r in payload.irradiance_readings
+            ]
+        draft.ambient_c_takeoff = float(payload.ambient_c_takeoff)
+        draft.ambient_c_landing = float(payload.ambient_c_landing)
+        draft.wind_avg_m_per_s = float(payload.wind_avg_m_per_s)
+        draft.wind_gust_m_per_s = float(payload.wind_gust_m_per_s)
+        draft.reflected_temp_c = float(payload.reflected_temp_c)
+        if payload.notes:
+            draft.acquisition_notes = payload.notes
+
+        try:
+            save_draft(repo_root, draft)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if on_submission is not None:
+            try:
+                on_submission(payload.short_id)
+            except Exception:  # pragma: no cover — defensive
+                logger.exception("on_submission callback raised")
+        return {"status": "ok", "short_id": payload.short_id}
+
+    return app
+
+
+# ---------------------------------------------------------------------------
+# QThread wrapper for the uvicorn loop
+# ---------------------------------------------------------------------------
+
+
+def detect_lan_ip() -> str:
+    """Return the laptop's LAN IP without hitting any external host.
+
+    Opens a connect-but-no-traffic UDP socket to a public IP so the
+    OS routing table picks the right outbound interface, then reads
+    the socket's local address. Returns ``"127.0.0.1"`` when no
+    network is configured.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        sock.close()
+
+
+def build_lan_url(host: str | None = None, port: int = DEFAULT_PORT) -> str:
+    return f"http://{host or detect_lan_ip()}:{port}/"
+
+
+class FieldTabletServer(QThread):
+    started_listening = Signal(str)
+    stopped_listening = Signal()
+    failed = Signal(str)
+    submission_received = Signal(str)
+
+    def __init__(
+        self,
+        repo_root: Path,
+        port: int = DEFAULT_PORT,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._repo_root = repo_root
+        self._port = port
+        self._uvicorn_server: uvicorn.Server | None = None
+
+    def url(self) -> str:
+        return build_lan_url(port=self._port)
+
+    def port(self) -> int:
+        return self._port
+
+    def run(self) -> None:
+        app = build_app(self._repo_root, on_submission=self._emit_submission)
+        config = uvicorn.Config(
+            app,
+            host="0.0.0.0",
+            port=self._port,
+            log_level="warning",
+            access_log=False,
+        )
+        server = uvicorn.Server(config)
+        self._uvicorn_server = server
+        self.started_listening.emit(self.url())
+        try:
+            server.run()
+        except Exception as exc:  # pragma: no cover — defensive
+            self.failed.emit(str(exc))
+            return
+        self.stopped_listening.emit()
+
+    def request_stop(self) -> None:
+        if self._uvicorn_server is not None:
+            self._uvicorn_server.should_exit = True
+
+    def _emit_submission(self, short_id: str) -> None:
+        # Called from uvicorn's worker (this QThread). Qt's queued
+        # connection delivers the signal on the receiver's home
+        # thread, so connected slots run on the main GUI thread.
+        self.submission_received.emit(short_id)

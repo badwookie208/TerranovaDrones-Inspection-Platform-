@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 from terranova_operator.screens.intake_panels._base import IntakePanelBase
 from terranova_operator.screens.intake_panels.acquisition import AcquisitionPanel
 from terranova_operator.screens.intake_panels.customer_site import CustomerSitePanel
+from terranova_operator.screens.intake_panels.field_tablet import FieldTabletPanel
 from terranova_operator.screens.intake_panels.operator import OperatorPanel
 from terranova_operator.screens.intake_panels.review_submit import ReviewSubmitPanel
 from terranova_operator.screens.intake_panels.terra_exports import TerraExportsPanel
@@ -113,6 +114,7 @@ class InspectionIntakeScreen(QWidget):
             OperatorPanel(parent=self._stack),
             TerraExportsPanel(parent=self._stack),
             AcquisitionPanel(parent=self._stack),
+            FieldTabletPanel(self._repo_root, parent=self._stack),
             ReviewSubmitPanel(self._repo_root, parent=self._stack),
         ]
 
@@ -141,6 +143,14 @@ class InspectionIntakeScreen(QWidget):
         review = self._intake_panels[-1]
         assert isinstance(review, ReviewSubmitPanel)
         review.submitted.connect(self._on_submitted)
+
+        # Field-tablet panel re-emits when a pilot's POST lands so we
+        # can re-read the draft off disk and refresh the other panels.
+        self._field_tablet_panel = self._intake_panels[4]
+        assert isinstance(self._field_tablet_panel, FieldTabletPanel)
+        self._field_tablet_panel.submissionReceived.connect(
+            self._on_field_tablet_submission
+        )
 
         # Auto-save debounce timer
         self._save_timer = QTimer(self)
@@ -244,6 +254,25 @@ class InspectionIntakeScreen(QWidget):
         current = self._stack.currentWidget()
         if isinstance(current, ReviewSubmitPanel):
             current.populate_from_draft(self._draft)
+        self._refresh_status()
+
+    def _on_field_tablet_submission(self, short_id: str) -> None:
+        """A pilot POST landed at the LAN server. The handler wrote
+        the draft to disk; re-load it so the office-side panels show
+        the just-arrived values."""
+        if not short_id:
+            return
+        if short_id != self._draft.short_id:
+            # Pilot submitted for a different site than the office is
+            # currently editing — skip the in-memory swap; the file
+            # is on disk for whoever loads that short_id next.
+            return
+        reloaded = load_draft(self._repo_root, short_id)
+        if reloaded is None:
+            return
+        self._draft = reloaded
+        for panel in self._intake_panels:
+            panel.populate_from_draft(self._draft)
         self._refresh_status()
 
     def _on_submitted(self, short_id: str) -> None:

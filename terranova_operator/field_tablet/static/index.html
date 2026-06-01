@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Terranova Field Tablet</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="brand">
+    <div class="brand__title">Terranova Drones</div>
+    <div class="brand__subtitle">Field intake</div>
+  </header>
+
+  <main>
+    <form id="intake-form" autocomplete="off">
+      <section class="card">
+        <h2>Site</h2>
+        <label>
+          <span>Site short id <em>required</em></span>
+          <input name="short_id" required placeholder="acme-energy-permian-block-7-2026-06-15" />
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Operator</h2>
+        <label>
+          <span>Pilot</span>
+          <input name="pilot" placeholder="Last name, first initial" />
+        </label>
+        <label>
+          <span>Credentials</span>
+          <input name="pilot_credential" placeholder="Part 107 sUAS, ITC II, …" />
+        </label>
+        <label>
+          <span>Aircraft</span>
+          <select name="aircraft">
+            <option value="DJI Mavic 3 Thermal (M3T)">DJI Mavic 3 Thermal (M3T)</option>
+            <option value="DJI Matrice 400 + H30T">DJI Matrice 400 + H30T</option>
+            <option value="DJI Mavic 30T (M30T)">DJI Mavic 30T (M30T)</option>
+            <option value="DJI Matrice 200 + XT2">DJI Matrice 200 + XT2</option>
+            <option value="DJI Matrice 300 + H20T">DJI Matrice 300 + H20T</option>
+          </select>
+        </label>
+        <label>
+          <span>Flight date</span>
+          <input name="flight_date" type="date" />
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Irradiance readings (W/m²)</h2>
+        <p class="muted">Log every ~30 min during the flight window. IEC TS 62446-3 minimum: 600 W/m².</p>
+        <table id="irradiance-table">
+          <thead>
+            <tr><th>Time (UTC)</th><th>W/m²</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <button type="button" class="ghost" id="add-reading">+ Add reading</button>
+      </section>
+
+      <section class="card">
+        <h2>Acquisition conditions</h2>
+        <div class="grid">
+          <label><span>Ambient °C (takeoff)</span>  <input name="ambient_c_takeoff" type="number" step="0.1" /></label>
+          <label><span>Ambient °C (landing)</span>  <input name="ambient_c_landing" type="number" step="0.1" /></label>
+          <label><span>Wind avg m/s</span>          <input name="wind_avg_m_per_s" type="number" step="0.1" min="0" /></label>
+          <label><span>Wind gust m/s</span>         <input name="wind_gust_m_per_s" type="number" step="0.1" min="0" /></label>
+          <label><span>Reflected °C</span>          <input name="reflected_temp_c" type="number" step="0.1" /></label>
+        </div>
+        <label>
+          <span>Notes</span>
+          <textarea name="notes" rows="3" placeholder="Cloud cover, soiling notes, anomalies noticed, …"></textarea>
+        </label>
+      </section>
+
+      <div class="submit-row">
+        <button type="submit" id="submit">Submit to office</button>
+        <div id="status" class="status"></div>
+      </div>
+    </form>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

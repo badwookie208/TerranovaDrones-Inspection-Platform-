@@ -51,7 +51,7 @@ def test_window_builds_with_intake_at_wizard_slot(qtbot):
     blowing up on customer / site discovery."""
     window = _build_window(qtbot)
     intake = window.wizard_screen
-    assert len(intake._intake_panels) == 5
+    assert len(intake._intake_panels) == 6
     assert len(intake.pipeline_panels()) == 3
 
 
