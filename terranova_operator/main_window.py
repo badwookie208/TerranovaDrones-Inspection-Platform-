@@ -55,18 +55,19 @@ _NAV_LOGO_PIXMAP_CACHE: QPixmap | None = None
 
 
 def _load_nav_logo_pixmap() -> QPixmap:
-    """Return the scaled white-text logo pixmap for the nav rail.
+    """Return the scaled Terranova logo pixmap for the nav rail.
 
-    Loads ``assets/terranova_logo_white.png`` — the pre-generated
-    white-text variant produced by
-    ``scripts/generate_white_logo_variant.py``. Its background is
-    already transparent so we don't need any runtime keying. Caches
+    Loads the original ``assets/terranova_logo.png`` brand mark
+    (navy text + drone silhouette on white). The accompanying QSS
+    in :mod:`terranova_operator.theme` gives the surrounding label
+    a white background so the navy-on-white logo reads cleanly as a
+    branded plaque pinned to the foot of the navy nav rail. Caches
     at module scope; subsequent calls return the same pixmap.
     """
     global _NAV_LOGO_PIXMAP_CACHE
     if _NAV_LOGO_PIXMAP_CACHE is not None:
         return _NAV_LOGO_PIXMAP_CACHE
-    logo_path = locate_assets_dir() / "terranova_logo_white.png"
+    logo_path = locate_assets_dir() / "terranova_logo.png"
     if not logo_path.is_file():
         _NAV_LOGO_PIXMAP_CACHE = QPixmap()
         return _NAV_LOGO_PIXMAP_CACHE
