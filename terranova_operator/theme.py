@@ -96,6 +96,21 @@ QMainWindow, QDialog {{
     background-color: {LIGHT_SURFACE};
 }}
 
+/* Left nav rail container — the vertical strip holding the rail +
+   the branded logo plaque. Stays navy in the gap between the last
+   nav entry and the plaque so the rail's colour reads cleanly. */
+QWidget#navRailContainer {{
+    background-color: {NAVY};
+}}
+
+/* Branded logo plaque pinned to the foot of the rail. The Terranova
+   logo is navy on white in `assets/terranova_logo.png`, so we host
+   it on a white plaque rather than trying to invert it at runtime. */
+QLabel#navRailLogo {{
+    background-color: #FFFFFF;
+    border-top: 1px solid {NAVY_DARK};
+}}
+
 /* Left nav rail on MainWindow */
 QListWidget#navRail {{
     background-color: {NAVY};
