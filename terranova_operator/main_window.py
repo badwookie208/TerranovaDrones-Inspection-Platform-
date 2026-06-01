@@ -93,10 +93,11 @@ class MainWindow(QMainWindow):
         self._nav.setCurrentRow(self._stack_index_by_id["sites"])
 
     def _goto_wizard(self, customer_slug: str) -> None:
-        # InspectionIntakeScreen prefills via its draft model on the
-        # Customer & Site panel; for now just jump to the tab so the
-        # operator can pick the customer themselves. Pre-fill on
-        # the slug parameter is a future small follow-up.
+        # Pre-select the customer on the intake's Customer & Site panel
+        # so the operator doesn't have to re-pick the customer they
+        # just came from. set_initial_customer is a no-op on empty
+        # slugs / unknown customers, so it's safe to call unconditionally.
+        self.wizard_screen.set_initial_customer(customer_slug)
         self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
 
     def nav_entry_count(self) -> int:

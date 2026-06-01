@@ -140,6 +140,19 @@ class CustomerSitePanel(IntakePanelBase):
             self._customer_picker.addItem(customer.display_name, customer.slug)
         self._customer_picker.blockSignals(False)
 
+    def set_customer_slug(self, slug: str) -> None:
+        """Pre-select the customer picker without touching any other
+        field. Used by the Sites screen's "New inspection…" button so
+        the operator doesn't have to re-pick the customer they just
+        came from. If the slug doesn't match a loaded customer this
+        is a no-op."""
+        for index in range(self._customer_picker.count()):
+            if self._customer_picker.itemData(index) == slug:
+                self._customer_picker.setCurrentIndex(index)
+                # currentIndexChanged fires _on_customer_changed which
+                # refreshes the site list and emits fieldChanged.
+                return
+
     def _refresh_site_picker(self, customer_slug: str) -> None:
         self._site_picker.blockSignals(True)
         prior_text = self._site_picker.currentText()
