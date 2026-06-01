@@ -179,6 +179,20 @@ class InspectionIntakeScreen(QWidget):
         self._refresh_status()
         return True
 
+    def set_initial_customer(self, slug: str) -> None:
+        """Hook called by :class:`MainWindow` when the operator clicks
+        "New inspection…" on the Sites screen. Pre-selects the
+        customer on the Customer & Site panel and switches focus to
+        that panel; other intake fields (site name, operator,
+        acquisition, etc.) are left alone so any work-in-progress
+        draft survives."""
+        if not slug:
+            return
+        customer_site_panel = self._intake_panels[0]
+        assert isinstance(customer_site_panel, CustomerSitePanel)
+        customer_site_panel.set_customer_slug(slug)
+        self._sub_nav.setCurrentRow(0)
+
     def populate_from_draft(self, draft: IntakeDraft) -> None:
         """Replace the current draft and re-populate every intake panel."""
         self._draft = draft

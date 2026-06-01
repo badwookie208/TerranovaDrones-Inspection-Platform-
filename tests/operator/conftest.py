@@ -80,14 +80,34 @@ def _qt_resource_cleanup():
     except RuntimeError:
         pass
 
-    # Release any matplotlib figures still held by the global pyplot
-    # registry — embedded FigureCanvasQTAgg widgets get cleaned up via
-    # deleteLater below, but the underlying Figure object holds its own
-    # memory pool that has to be torn down here.
+    # Release matplotlib figures. Two registries to clear:
+    #
+    #   1. pyplot's global Gcf manager — figures created via
+    #      ``pyplot.figure()``. ``pyplot.close("all")`` handles those.
+    #   2. Figures created via the ``Figure(...)`` constructor directly
+    #      (what AcquisitionPanel does, since it embeds a canvas in a
+    #      Qt layout rather than using pyplot). These are NOT in the
+    #      Gcf manager — ``close("all")`` is a no-op for them. They
+    #      have to be cleared by walking the live FigureCanvasQTAgg
+    #      widgets and calling ``figure.clear()`` + ``deleteLater``.
+    #      Skipping this is the leak that crashed PR #47's CI around
+    #      test 152.
     try:
         import matplotlib.pyplot as _plt
 
         _plt.close("all")
+    except ImportError:  # pragma: no cover
+        pass
+
+    try:
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+
+        for canvas in list(app.findChildren(FigureCanvasQTAgg)):
+            try:
+                canvas.figure.clear()
+                canvas.deleteLater()
+            except RuntimeError:
+                continue
     except ImportError:  # pragma: no cover
         pass
 

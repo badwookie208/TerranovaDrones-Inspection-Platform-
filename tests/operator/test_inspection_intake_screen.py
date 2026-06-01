@@ -124,6 +124,54 @@ def test_populate_from_draft_round_trips_into_panels(
     assert draft.vertical == "methane"
 
 
+def test_set_initial_customer_selects_picker(qtbot, synthetic_repo):
+    screen = InspectionIntakeScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    # synthetic_repo defines customer "acme"
+    screen.set_initial_customer("acme")
+    cs_panel = screen._intake_panels[0]
+    assert cs_panel._customer_picker.currentData() == "acme"
+    # Nav-jumps focus to Customer & Site panel (index 0)
+    assert screen.current_section_index() == 0
+
+
+def test_set_initial_customer_does_not_touch_other_fields(
+    qtbot, synthetic_repo
+):
+    screen = InspectionIntakeScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    # Operator types into the Operator panel BEFORE clicking
+    # "New inspection..." in the Sites tab.
+    op_panel = screen._intake_panels[1]
+    op_panel._pilot_edit.setText("Smith, A.")
+    op_panel._flight_date_edit.setText("2026-06-01")
+
+    screen.set_initial_customer("acme")
+
+    # Operator panel fields survive the pre-fill.
+    assert op_panel._pilot_edit.text() == "Smith, A."
+    assert op_panel._flight_date_edit.text() == "2026-06-01"
+
+
+def test_set_initial_customer_no_op_on_unknown_slug(qtbot, synthetic_repo):
+    screen = InspectionIntakeScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    screen.set_initial_customer("not-a-real-customer")
+    cs_panel = screen._intake_panels[0]
+    # Picker stays on the "(select a customer)" sentinel.
+    assert cs_panel._customer_picker.currentData() == ""
+
+
+def test_set_initial_customer_no_op_on_empty_slug(qtbot, synthetic_repo):
+    screen = InspectionIntakeScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    cs_panel = screen._intake_panels[0]
+    cs_panel._customer_picker.setCurrentIndex(0)
+    screen.set_initial_customer("")
+    # No exception, no nav switch beyond the index 0 default.
+    assert cs_panel._customer_picker.currentData() == ""
+
+
 def test_submit_promotes_draft_to_site_toml(
     qtbot, synthetic_repo, monkeypatch
 ):
