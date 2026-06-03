@@ -107,3 +107,46 @@ def test_edit_saves_back_with_updates(qtbot, tmp_path):
     payload = load_payload(tmp_path, "acme")
     assert payload is not None
     assert payload.legal_name == "Updated Name"
+
+
+# ---------------------------------------------------------------------------
+# Activity tab
+# ---------------------------------------------------------------------------
+
+
+def test_activity_tab_present_in_both_modes(qtbot, tmp_path):
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    titles = [dialog._tabs.tabText(i) for i in range(dialog._tabs.count())]
+    assert "Activity" in titles
+
+
+def test_activity_tab_empty_state_in_create_mode(qtbot, tmp_path):
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    assert "Save first" in dialog._activity_intro.text()
+    assert dialog._activity_table.rowCount() == 0
+
+
+def test_activity_tab_populates_from_audit_log_in_edit_mode(
+    qtbot, tmp_path
+):
+    from terranova_operator.services.customer_write import save_customer, CustomerPayload
+
+    # Save twice → one create + one edit event in the audit log.
+    save_customer(
+        tmp_path, CustomerPayload(slug="acme", legal_name="Original Name")
+    )
+    save_customer(
+        tmp_path,
+        CustomerPayload(slug="acme", legal_name="Renamed", total_capacity_mw=42.0),
+    )
+
+    dialog = CustomerFormDialog(tmp_path, slug_to_edit="acme")
+    qtbot.addWidget(dialog)
+    assert dialog._activity_table.rowCount() == 2
+    # Most-recent first → row 0 is the edit, row 1 is the create.
+    assert dialog._activity_table.item(0, 1).text() == "customer.edited"
+    assert dialog._activity_table.item(1, 1).text() == "customer.created"
+    # Path label shows the audit-log file path.
+    assert "audit_log.jsonl" in dialog._activity_path_label.text()
