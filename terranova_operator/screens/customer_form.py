@@ -22,6 +22,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -29,18 +30,23 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from terranova_operator.services.customer_audit_view import build_activity_rows
 from terranova_operator.services.customer_write import (
     CADENCE_CHOICES,
     DELIVERY_METHOD_CHOICES,
     CustomerPayload,
+    customer_toml_path,
     is_valid_slug,
     load_payload,
     save_customer,
@@ -78,6 +84,7 @@ class CustomerFormDialog(QDialog):
         self._build_contacts_tab()
         self._build_portfolio_tab()
         self._build_delivery_tab()
+        self._build_activity_tab()
         outer.addWidget(self._tabs)
 
         self._status_label = QLabel("", self)
@@ -248,6 +255,77 @@ class CustomerFormDialog(QDialog):
         layout.addRow("Weekend delivery OK", self._weekend_delivery_ok)
 
         self._tabs.addTab(tab, "Delivery")
+
+    def _build_activity_tab(self) -> None:
+        tab = QWidget(self)
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+
+        self._activity_intro = QLabel("", tab)
+        self._activity_intro.setObjectName("activityIntroLabel")
+        self._activity_intro.setWordWrap(True)
+        layout.addWidget(self._activity_intro)
+
+        self._activity_table = QTableWidget(tab)
+        self._activity_table.setObjectName("customerActivityTable")
+        self._activity_table.setColumnCount(4)
+        self._activity_table.setHorizontalHeaderLabels(
+            ["When", "Event", "Actor", "Details"]
+        )
+        self._activity_table.verticalHeader().setVisible(False)
+        self._activity_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self._activity_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self._activity_table.setAlternatingRowColors(True)
+        header = self._activity_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._activity_table, stretch=1)
+
+        self._activity_path_label = QLabel("", tab)
+        self._activity_path_label.setObjectName("activityPathLabel")
+        self._activity_path_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._activity_path_label.setStyleSheet("color: #5C6577; font-size: 9pt;")
+        layout.addWidget(self._activity_path_label)
+
+        self._tabs.addTab(tab, "Activity")
+
+        if self._mode_create:
+            self._activity_intro.setText(
+                "Save first — events appear here once the customer record is created."
+            )
+        else:
+            self._refresh_activity()
+
+    def _refresh_activity(self) -> None:
+        """Re-read the audit log into the table. Called on open and after
+        a successful save when the dialog stays open."""
+        if self._initial_slug is None:
+            return
+        customer_dir = customer_toml_path(self._repo_root, self._initial_slug).parent
+        rows = build_activity_rows(customer_dir)
+        self._activity_table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for col, value in enumerate((row.when, row.event_type, row.actor, row.summary)):
+                self._activity_table.setItem(i, col, QTableWidgetItem(value))
+        audit_log_path = customer_dir / "audit_log.jsonl"
+        if rows:
+            self._activity_intro.setText(
+                f"{len(rows)} event(s) recorded. Most recent first."
+            )
+        else:
+            self._activity_intro.setText(
+                "No events recorded yet. (Edits and archives append here as they happen.)"
+            )
+        self._activity_path_label.setText(f"Raw log: {audit_log_path}")
 
     # ------------------------------------------------------------------
     # behavior
