@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from terranova_operator.field_tablet.qr import qr_pixmap
 from terranova_operator.field_tablet.server import (
     DEFAULT_PORT,
     FieldTabletServer,
@@ -112,6 +113,13 @@ class FieldTabletPanel(IntakePanelBase):
         self._url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self._url_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         card_layout.addWidget(self._url_label)
+
+        self._qr_label = QLabel(card)
+        self._qr_label.setObjectName("fieldTabletQrLabel")
+        self._qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._qr_label.setContentsMargins(0, 8, 0, 8)
+        self._qr_label.setVisible(False)
+        card_layout.addWidget(self._qr_label)
 
         log_label = QLabel("Submissions", card)
         log_label.setObjectName("fieldTabletLogLabel")
@@ -190,6 +198,14 @@ class FieldTabletPanel(IntakePanelBase):
     def _on_server_started(self, url: str) -> None:
         self._url_label.setText(f"Serving at {url}")
         self._stop_btn.setEnabled(True)
+        try:
+            pixmap = qr_pixmap(url)
+        except (ValueError, OSError):
+            self._qr_label.clear()
+            self._qr_label.setVisible(False)
+        else:
+            self._qr_label.setPixmap(pixmap)
+            self._qr_label.setVisible(True)
         self.serverStarted.emit(url)
 
     @Slot()
@@ -197,6 +213,8 @@ class FieldTabletPanel(IntakePanelBase):
         self._url_label.setText("Server is not running.")
         self._start_btn.setEnabled(self._draft_has_short_id)
         self._stop_btn.setEnabled(False)
+        self._qr_label.clear()
+        self._qr_label.setVisible(False)
         if self._server is not None:
             self._server.wait(2000)
             self._server.deleteLater()
@@ -208,6 +226,8 @@ class FieldTabletPanel(IntakePanelBase):
         self._url_label.setText(f"Server error: {message}")
         self._start_btn.setEnabled(self._draft_has_short_id)
         self._stop_btn.setEnabled(False)
+        self._qr_label.clear()
+        self._qr_label.setVisible(False)
 
     # ------------------------------------------------------------------
     # External hooks
