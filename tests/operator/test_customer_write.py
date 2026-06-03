@@ -213,3 +213,80 @@ def test_load_customers_skips_archived_directories(tmp_path):
 
     archive_customer(tmp_path, "acme")
     assert {c.slug for c in load_customers(tmp_path)} == {"orsted"}
+
+
+# ---------------------------------------------------------------------------
+# Audit-log emits — customer.created / customer.edited / customer.archived
+# ---------------------------------------------------------------------------
+
+
+def test_save_emits_customer_created_for_new_slug(tmp_path):
+    from tnv.audit_log import read_customer_events
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme Energy"))
+    events = read_customer_events(tmp_path / "customers" / "acme")
+    assert len(events) == 1
+    event = events[0]
+    assert event["event_type"] == "customer.created"
+    assert event["severity"] == "notice"
+    assert event["tenant_id"] == "acme"
+    assert event["site_id"] == ""
+    assert event["mission_id"] == ""
+    assert event["domain"] == "platform"
+    assert event["details"]["legal_name"] == "Acme Energy"
+    assert event["actor"].startswith("operator:")
+
+
+def test_save_emits_customer_edited_with_field_diff(tmp_path):
+    from tnv.audit_log import read_customer_events
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Original"))
+    # Second save with a changed legal_name + a touched portfolio field.
+    save_customer(
+        tmp_path,
+        _payload(
+            slug="acme", legal_name="Renamed Co", total_capacity_mw=420.0
+        ),
+    )
+    events = read_customer_events(tmp_path / "customers" / "acme")
+    types = [e["event_type"] for e in events]
+    assert types == ["customer.created", "customer.edited"]
+    edit = events[1]
+    assert "identity.legal_name" in edit["details"]["fields_changed"]
+    assert "portfolio.total_capacity_mw" in edit["details"]["fields_changed"]
+
+
+def test_edit_with_no_changes_emits_empty_diff(tmp_path):
+    from tnv.audit_log import read_customer_events
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    events = read_customer_events(tmp_path / "customers" / "acme")
+    assert events[1]["event_type"] == "customer.edited"
+    assert events[1]["details"]["fields_changed"] == []
+
+
+def test_archive_emits_customer_archived_in_archived_dir(tmp_path):
+    from tnv.audit_log import read_customer_events
+    from terranova_operator.services.customer_write import archive_customer
+
+    save_customer(tmp_path, _payload(slug="acme", legal_name="Acme"))
+    archived = archive_customer(tmp_path, "acme")
+
+    events = read_customer_events(archived)
+    # The archive event lands in the new archived dir; the source's own
+    # audit log (with the prior create event) moved with the dir, so the
+    # archive event is appended after it.
+    types = [e["event_type"] for e in events]
+    assert types == ["customer.created", "customer.archived"]
+    assert events[-1]["details"]["archived_to"] == archived.name
+    assert events[-1]["tenant_id"] == "acme"
+
+
+def test_save_invalid_slug_does_not_emit(tmp_path):
+    from tnv.audit_log import read_customer_events
+
+    with pytest.raises(ValueError):
+        save_customer(tmp_path, _payload(slug="_template"))
+    # No directory was created, so no audit log either.
+    assert read_customer_events(tmp_path / "customers" / "_template") == []

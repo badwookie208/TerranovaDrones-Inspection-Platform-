@@ -16,8 +16,11 @@ constraint in ``customers/_template/customer.toml`` (``slug must be
 URL/path-safe and match folder name``).
 """
 
+import copy
 import logging
+import os
 import re
+import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,6 +28,7 @@ from pathlib import Path
 
 import tomli_w
 
+from tnv.audit_log import emit_customer_event
 from terranova_operator.services.customers import load_sites, sites_for_customer
 
 logger = logging.getLogger(__name__)
@@ -195,6 +199,11 @@ def save_customer(repo_root: Path, payload: CustomerPayload) -> Path:
     ``[notes]``, etc.) are preserved verbatim. For a fresh slug, a
     minimal file is written from the payload.
 
+    Emits a ``customer.created`` or ``customer.edited`` event to
+    ``<customer_dir>/audit_log.jsonl`` via
+    :func:`tnv.audit_log.emit_customer_event` — the emit is best-effort
+    (never raises) and runs after the TOML write completes.
+
     Returns the path of the written file.
 
     Raises:
@@ -207,12 +216,47 @@ def save_customer(repo_root: Path, payload: CustomerPayload) -> Path:
         )
 
     existing = _existing_data(repo_root, payload.slug)
+    is_create = not existing
+    # _apply_payload mutates the nested dicts in ``existing`` in place
+    # (shallow copy), so snapshot before merging to compute the diff.
+    before_snapshot = copy.deepcopy(existing)
     merged = _apply_payload(existing, payload)
 
     path = customer_toml_path(repo_root, payload.slug)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
         tomli_w.dump(merged, f)
+
+    customer_dir = path.parent
+    actor = _operator_actor(repo_root)
+    if is_create:
+        emit_customer_event(
+            customer_dir,
+            event_type="customer.created",
+            severity="notice",
+            customer_slug=payload.slug,
+            actor=actor,
+            details={
+                "slug": payload.slug,
+                "legal_name": payload.legal_name,
+                "trade_name": payload.trade_name,
+            },
+        )
+    else:
+        fields_changed = _diff_customer_fields(before_snapshot, merged)
+        emit_customer_event(
+            customer_dir,
+            event_type="customer.edited",
+            severity="notice",
+            customer_slug=payload.slug,
+            actor=actor,
+            details={
+                "slug": payload.slug,
+                "legal_name": payload.legal_name,
+                "trade_name": payload.trade_name,
+                "fields_changed": fields_changed,
+            },
+        )
     return path
 
 
@@ -287,6 +331,91 @@ DELIVERY_METHOD_CHOICES: tuple[str, ...] = ("secure-link", "customer-s3", "email
 
 
 # ---------------------------------------------------------------------------
+# Actor + diff helpers for the audit-log emits
+# ---------------------------------------------------------------------------
+
+
+def _operator_actor(repo_root: Path) -> str:
+    """Return ``operator:<git-user.email-or-USERNAME>``.
+
+    Mirrors :func:`tnv.post_commit_hook._git_actor` so customer events
+    name the same actor a git commit would, when available. Falls back
+    to ``$env:USERNAME`` (or the POSIX ``USER``) and finally ``unknown``.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "config", "user.email"],
+            capture_output=True,
+            text=True,
+            cwd=str(repo_root),
+            timeout=5,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return f"operator:{result.stdout.strip()}"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    username = os.environ.get("USERNAME") or os.environ.get("USER") or "unknown"
+    return f"operator:{username}"
+
+
+_CUSTOMER_AUDIT_PATHS: tuple[tuple[str, ...], ...] = (
+    ("identity", "legal_name"),
+    ("identity", "trade_name"),
+    ("identity", "naics"),
+    ("identity", "master_agreement"),
+    ("identity", "nda_on_file"),
+    ("identity", "date_onboarded"),
+    ("contacts", "primary", "name"),
+    ("contacts", "primary", "title"),
+    ("contacts", "primary", "email"),
+    ("contacts", "primary", "phone"),
+    ("contacts", "technical", "name"),
+    ("contacts", "technical", "title"),
+    ("contacts", "technical", "email"),
+    ("contacts", "technical", "phone"),
+    ("contacts", "billing", "name"),
+    ("contacts", "billing", "email"),
+    ("contacts", "billing", "phone"),
+    ("contacts", "billing", "billing_address"),
+    ("contacts", "billing", "ap_email"),
+    ("contacts", "billing", "po_required"),
+    ("contacts", "billing", "payment_terms"),
+    ("portfolio", "total_sites"),
+    ("portfolio", "total_capacity_mw"),
+    ("portfolio", "recurring_inspections"),
+    ("portfolio", "inspection_cadence"),
+    ("portfolio", "storm_response_oncall"),
+    ("delivery", "method"),
+    ("delivery", "secure_link_ttl_days"),
+    ("delivery", "customer_s3_bucket"),
+    ("delivery", "customer_s3_path"),
+    ("delivery", "delivery_sla_hours"),
+    ("delivery", "weekend_delivery_ok"),
+)
+
+
+def _get_nested(data: dict, path: tuple[str, ...]):
+    cursor = data
+    for key in path:
+        if not isinstance(cursor, dict):
+            return None
+        cursor = cursor.get(key)
+    return cursor
+
+
+def _diff_customer_fields(before: dict, after: dict) -> list[str]:
+    """Return dotted field paths whose value changed between ``before``
+    and ``after``. Walks only the form-managed paths; ``[branding]`` /
+    ``[notes]`` / other unknown sections preserved by ``_apply_payload``
+    don't appear here because the form doesn't surface them."""
+    changed: list[str] = []
+    for path in _CUSTOMER_AUDIT_PATHS:
+        if _get_nested(before, path) != _get_nested(after, path):
+            changed.append(".".join(path))
+    return changed
+
+
+# ---------------------------------------------------------------------------
 # Delete / archive
 # ---------------------------------------------------------------------------
 
@@ -345,6 +474,29 @@ def archive_customer(repo_root: Path, slug: str) -> Path:
     while target.exists():
         suffix += 1
         target = repo_root / CUSTOMERS_DIRNAME / f".archived-{slug}-{stamp}-{suffix}"
+
+    # Snapshot the legal/trade name for the event before the dir moves.
+    existing = _existing_data(repo_root, slug)
+    identity = existing.get("identity", {}) if isinstance(existing.get("identity"), dict) else {}
+    legal_name = identity.get("legal_name", "") if isinstance(identity.get("legal_name"), str) else ""
+    trade_name = identity.get("trade_name", "") if isinstance(identity.get("trade_name"), str) else ""
+
     source.rename(target)
     logger.info("customer_write: archived %s -> %s", slug, target)
+
+    # Emit AFTER the rename so the audit log lands inside the archived
+    # directory (which is the permanent home of the record). Best-effort.
+    emit_customer_event(
+        target,
+        event_type="customer.archived",
+        severity="notice",
+        customer_slug=slug,
+        actor=_operator_actor(repo_root),
+        details={
+            "slug": slug,
+            "legal_name": legal_name,
+            "trade_name": trade_name,
+            "archived_to": target.name,
+        },
+    )
     return target
