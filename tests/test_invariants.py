@@ -782,7 +782,19 @@ def test_audit_log_known_event_types_documented():
     per_tenant), ``approval_actors`` (list — at minimum reviewer-agent +
     operator from $env:USERNAME), ``adr_reference`` (nullable),
     ``audit_doc_follow_up_section`` (nullable), ``rollback`` (bool),
-    ``prior_commit_sha`` (nullable, set when rollback=True)."""
+    ``prior_commit_sha`` (nullable, set when rollback=True).
+    The 22nd / 23rd / 24th events are ``customer.created`` /
+    ``customer.edited`` / ``customer.archived`` (added 2026-06-03) emitted by
+    :func:`tnv.audit_log.emit_customer_event` (NOT :func:`emit`) — the file
+    lives under ``<customer_dir>/audit_log.jsonl`` rather than a site's
+    ``analysis/`` directory, since customer dirs have no ``analysis/`` sub-dir
+    and ``tenant_id`` is already the customer slug. Severity = notice. Wired
+    from ``terranova_operator/services/customer_write.py`` — ``save_customer``
+    distinguishes create vs edit by whether the prior TOML existed and emits
+    a field-diff on edits; ``archive_customer`` emits after the rename so the
+    record lands inside the permanent archived directory. Closes the long-
+    standing operator-side gap of having no audit trail for customer CRUD
+    (git history of ``customers/<slug>/`` remains the companion artefact)."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -805,6 +817,9 @@ def test_audit_log_known_event_types_documented():
         "deliverable.egressed",
         "dependency.cve_found",
         "change.merged",
+        "customer.created",
+        "customer.edited",
+        "customer.archived",
     }
     assert KNOWN_EVENT_TYPES == expected, (
         f"KNOWN_EVENT_TYPES mismatch.\n"

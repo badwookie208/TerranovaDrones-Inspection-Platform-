@@ -232,6 +232,30 @@ _SCHEMA_VERSION: int = 1
 #: audit anchor across the twelve categories. The git history is the
 #: companion artefact (commit messages + PR descriptions ARE the platform's
 #: "ticket" under the documented no-formal-ticketing baseline).
+#: ``customer.created`` / ``customer.edited`` / ``customer.archived``
+#: (added 2026-06-03) close the long-standing operator-side gap (deferred since
+#: the PR #41-era CustomerForm shipped) of having no audit trail for customer
+#: lifecycle events. The git history of ``customers/<slug>/`` is still the
+#: companion artefact, but a structured event surfaces the actor +
+#: machine-readable trail per CRUD action. Emitted via
+#: :func:`emit_customer_event` (NOT :func:`emit` — the file lives under
+#: ``<customer_dir>/audit_log.jsonl`` rather than a site's ``analysis/``
+#: directory, since customer dirs have no ``analysis/`` sub-directory and
+#: tenant_id = customer slug already). Severity = notice. Details carry:
+#:   ``slug`` — customer slug (key the file is keyed under; redundant with
+#:     tenant_id but kept on the event for replay clarity).
+#:   ``legal_name`` — customer legal name at the time of the event.
+#:   ``trade_name`` — customer trade name at the time of the event (``""``
+#:     when unset).
+#:   ``fields_changed`` — for ``customer.edited`` only, list of dotted
+#:     paths (e.g. ``"identity.legal_name"``, ``"contacts.primary.email"``)
+#:     that diff between the prior file and the just-written payload.
+#:   ``archived_to`` — for ``customer.archived`` only, the destination dir
+#:     name (e.g. ``".archived-acme-20260603-181500"``).
+#: Retention class: same as ``change.merged`` — life-of-platform per
+#: regulator-audit-trail floor. Customer-lifecycle records are evidence a
+#: tenant auditor may request to replay the platform's customer-onboarding
+#: + offboarding posture for the life of the engagement.
 KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "pipeline.run_started",
@@ -255,6 +279,9 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "deliverable.egressed",
         "dependency.cve_found",
         "change.merged",
+        "customer.created",
+        "customer.edited",
+        "customer.archived",
     }
 )
 
@@ -498,4 +525,174 @@ def read_events(
             "audit_log.read_events: could not open %s: %s", audit_log_path, exc
         )
 
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Customer-scoped audit log (added 2026-06-03)
+# ---------------------------------------------------------------------------
+#
+# Customer dirs (``customers/<slug>/``) have no ``analysis/`` sub-directory,
+# so the customer-event audit log lives at ``<customer_dir>/audit_log.jsonl``
+# directly. The schema is unchanged (same atomic + append-only contract);
+# ``site_id`` and ``mission_id`` are intentionally empty strings for
+# customer-scope events, and ``domain`` is ``"platform"`` (these aren't
+# flight-vertical events). ``tenant_id`` is the customer slug.
+
+
+def emit_customer_event(
+    customer_dir: Path,
+    *,
+    event_type: str,
+    severity: Literal["info", "notice", "warning", "error", "critical"],
+    customer_slug: str,
+    actor: str,
+    details: dict | None = None,
+) -> None:
+    """Append one customer-scope event to ``<customer_dir>/audit_log.jsonl``.
+
+    Same atomic / append-only / best-effort contract as :func:`emit` — this
+    function NEVER raises. ``site_id`` and ``mission_id`` are written as empty
+    strings; ``domain`` is fixed at ``"platform"``; ``tenant_id`` is the
+    customer slug.
+
+    Parameters
+    ----------
+    customer_dir:
+        Customer directory (e.g. ``<repo>/customers/acme``). The audit log
+        path is ``<customer_dir>/audit_log.jsonl``; the directory is created
+        if it does not exist.
+    event_type:
+        Dotted event name. Soft validation against :data:`KNOWN_EVENT_TYPES`.
+    severity:
+        One of ``info``, ``notice``, ``warning``, ``error``, ``critical``.
+    customer_slug:
+        The customer slug (written into ``tenant_id``).
+    actor:
+        Who or what triggered the event (e.g. ``"operator:alice@example.com"``).
+    details:
+        Optional event-specific payload dict.
+    """
+    if event_type not in KNOWN_EVENT_TYPES:
+        logger.warning(
+            "audit_log.emit_customer_event: unknown event_type %r — writing anyway",
+            event_type,
+        )
+    if severity not in _VALID_SEVERITIES:
+        logger.warning(
+            "audit_log.emit_customer_event: unknown severity %r — writing anyway",
+            severity,
+        )
+
+    event: dict = {
+        "schema_version": _SCHEMA_VERSION,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "event_type": event_type,
+        "severity": severity,
+        "tenant_id": customer_slug,
+        "site_id": "",
+        "mission_id": "",
+        "domain": "platform",
+        "actor": actor,
+        "details": details if details is not None else {},
+    }
+
+    try:
+        line: str = json.dumps(event, default=str) + "\n"
+    except Exception as exc:  # pragma: no cover
+        logger.error(
+            "audit_log.emit_customer_event: JSON serialisation failed for "
+            "event_type=%r: %s",
+            event_type,
+            exc,
+        )
+        return
+
+    try:
+        customer_dir = Path(customer_dir)
+        customer_dir.mkdir(parents=True, exist_ok=True)
+        audit_log_path = customer_dir / "audit_log.jsonl"
+    except Exception as exc:
+        logger.error(
+            "audit_log.emit_customer_event: could not create %s: %s",
+            customer_dir,
+            exc,
+        )
+        return
+
+    try:
+        with open(audit_log_path, "a", encoding="utf-8") as f:
+            f.write(line)
+            f.flush()
+    except Exception as exc:
+        logger.error(
+            "audit_log.emit_customer_event: write failed to %s: %s — "
+            "event_type=%r was NOT recorded",
+            audit_log_path,
+            exc,
+            event_type,
+        )
+
+
+def read_customer_events(
+    customer_dir: Path,
+    *,
+    event_type: str | None = None,
+    since: datetime | None = None,
+) -> list[dict]:
+    """Read customer-scope events from ``<customer_dir>/audit_log.jsonl``.
+
+    Returns an empty list if the file does not exist. Never raises on parse
+    errors — skips malformed lines with a ``logger.warning``. Supports the
+    same filtering shape as :func:`read_events` but only the filters that
+    apply to customer-scope events (``event_type`` and ``since``); ``domain``
+    is always ``"platform"`` for these events so it's omitted.
+    """
+    audit_log_path = Path(customer_dir) / "audit_log.jsonl"
+    if not audit_log_path.exists():
+        return []
+
+    results: list[dict] = []
+    try:
+        with open(audit_log_path, encoding="utf-8") as f:
+            for lineno, raw_line in enumerate(f, start=1):
+                raw_line = raw_line.rstrip("\n")
+                if not raw_line:
+                    continue
+                try:
+                    event = json.loads(raw_line)
+                except json.JSONDecodeError as exc:
+                    logger.warning(
+                        "audit_log.read_customer_events: skipping malformed "
+                        "line %d in %s: %s",
+                        lineno,
+                        audit_log_path,
+                        exc,
+                    )
+                    continue
+
+                if event_type is not None and event.get("event_type") != event_type:
+                    continue
+
+                if since is not None:
+                    ts_raw = event.get("timestamp_utc", "")
+                    try:
+                        ev_ts = datetime.fromisoformat(ts_raw)
+                        cmp_since = since
+                        if ev_ts.tzinfo is not None and since.tzinfo is None:
+                            cmp_since = since.replace(tzinfo=timezone.utc)
+                        elif ev_ts.tzinfo is None and since.tzinfo is not None:
+                            ev_ts = ev_ts.replace(tzinfo=timezone.utc)
+                        if ev_ts < cmp_since:
+                            continue
+                    except (ValueError, AttributeError):
+                        pass
+
+                results.append(event)
+    except OSError as exc:
+        logger.warning(
+            "audit_log.read_customer_events: could not open %s: %s",
+            audit_log_path,
+            exc,
+        )
     return results
