@@ -79,6 +79,37 @@ def test_starting_server_updates_url_label(qtbot, tmp_path: Path, monkeypatch):
     assert not panel._start_btn.isEnabled()
 
 
+def test_starting_server_shows_qr_code(qtbot, tmp_path: Path, monkeypatch):
+    panel = FieldTabletPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(IntakeDraft(short_id="acme-test-2026-06-05-qr"))
+
+    fake = _FakeServer(url="http://10.0.0.5:8765/")
+    monkeypatch.setattr(panel, "_build_server", lambda: fake)
+
+    assert not panel._qr_label.isVisible()
+    panel._on_start_clicked()
+
+    assert panel._qr_label.isVisible() or not panel._qr_label.pixmap().isNull()
+    assert not panel._qr_label.pixmap().isNull()
+
+
+def test_stopping_server_hides_qr_code(qtbot, tmp_path: Path, monkeypatch):
+    panel = FieldTabletPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(IntakeDraft(short_id="acme-test-2026-06-05-qr2"))
+
+    fake = _FakeServer(url="http://10.0.0.5:8765/")
+    monkeypatch.setattr(panel, "_build_server", lambda: fake)
+
+    panel._on_start_clicked()
+    assert not panel._qr_label.pixmap().isNull()
+
+    panel._on_stop_clicked()
+    assert panel._qr_label.pixmap().isNull()
+    assert not panel._qr_label.isVisible()
+
+
 def test_stopping_server_clears_state(qtbot, tmp_path: Path, monkeypatch):
     panel = FieldTabletPanel(tmp_path)
     qtbot.addWidget(panel)
