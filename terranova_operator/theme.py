@@ -279,6 +279,18 @@ QTabBar::tab:selected {{
 QRadioButton, QCheckBox {{
     spacing: 8px;
 }}
+
+/* Field-tablet panel: troubleshooting hint shown below the URL/QR
+   while the server is running. Muted so it sits under the operator's
+   eye rather than competing with the URL. */
+QLabel#fieldTabletLanHint {{
+    color: {TEXT_MUTED};
+    background-color: {LIGHT_SURFACE};
+    border: 1px solid {CARD_BORDER};
+    border-radius: 4px;
+    padding: 8px 12px;
+    font-size: 9pt;
+}}
 """
 
 

@@ -121,6 +121,25 @@ class FieldTabletPanel(IntakePanelBase):
         self._qr_label.setVisible(False)
         card_layout.addWidget(self._qr_label)
 
+        # Visible only while the server is running. Walks the four
+        # blockers that turned up on the first smoke (2026-06-03 — see
+        # the terranova-field-tablet-lan-gotchas memory): firewall,
+        # network profile, antivirus, phone-side traffic interception.
+        # Each customer deploy hits some subset of these; surfacing the
+        # checklist in-panel is cheaper than walking it by phone.
+        self._lan_hint_label = QLabel(
+            "Tablet can't reach this URL? Check, in order: (1) Windows Firewall "
+            "allows inbound TCP 8765 on the active profile; (2) the Wi-Fi network "
+            "is set to Private, not Public; (3) any antivirus (Norton / McAfee) "
+            "isn't intercepting plaintext HTTP to local IPs; (4) the tablet has no "
+            "VPN, iOS Private Relay, or Android Private DNS active.",
+            card,
+        )
+        self._lan_hint_label.setObjectName("fieldTabletLanHint")
+        self._lan_hint_label.setWordWrap(True)
+        self._lan_hint_label.setVisible(False)
+        card_layout.addWidget(self._lan_hint_label)
+
         log_label = QLabel("Submissions", card)
         log_label.setObjectName("fieldTabletLogLabel")
         card_layout.addWidget(log_label)
@@ -206,6 +225,7 @@ class FieldTabletPanel(IntakePanelBase):
         else:
             self._qr_label.setPixmap(pixmap)
             self._qr_label.setVisible(True)
+        self._lan_hint_label.setVisible(True)
         self.serverStarted.emit(url)
 
     @Slot()
@@ -215,6 +235,7 @@ class FieldTabletPanel(IntakePanelBase):
         self._stop_btn.setEnabled(False)
         self._qr_label.clear()
         self._qr_label.setVisible(False)
+        self._lan_hint_label.setVisible(False)
         if self._server is not None:
             self._server.wait(2000)
             self._server.deleteLater()
@@ -228,6 +249,7 @@ class FieldTabletPanel(IntakePanelBase):
         self._stop_btn.setEnabled(False)
         self._qr_label.clear()
         self._qr_label.setVisible(False)
+        self._lan_hint_label.setVisible(False)
 
     # ------------------------------------------------------------------
     # External hooks

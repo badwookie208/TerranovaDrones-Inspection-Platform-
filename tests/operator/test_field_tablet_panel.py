@@ -110,6 +110,29 @@ def test_stopping_server_hides_qr_code(qtbot, tmp_path: Path, monkeypatch):
     assert not panel._qr_label.isVisible()
 
 
+def test_lan_hint_visible_only_while_running(qtbot, tmp_path: Path, monkeypatch):
+    panel = FieldTabletPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(IntakeDraft(short_id="acme-test-2026-06-05-hint"))
+
+    fake = _FakeServer(url="http://10.0.0.5:8765/")
+    monkeypatch.setattr(panel, "_build_server", lambda: fake)
+
+    # Idle (server not running) → no hint.
+    assert not panel._lan_hint_label.isVisibleTo(panel)
+    # Hint text covers the four blockers that appeared on the first
+    # smoke (firewall, Wi-Fi profile, antivirus, phone-side relay).
+    hint_text = panel._lan_hint_label.text().lower()
+    for needle in ("firewall", "private", "antivirus", "vpn"):
+        assert needle in hint_text, f"hint missing keyword: {needle}"
+
+    panel._on_start_clicked()
+    assert panel._lan_hint_label.isVisibleTo(panel)
+
+    panel._on_stop_clicked()
+    assert not panel._lan_hint_label.isVisibleTo(panel)
+
+
 def test_stopping_server_clears_state(qtbot, tmp_path: Path, monkeypatch):
     panel = FieldTabletPanel(tmp_path)
     qtbot.addWidget(panel)
