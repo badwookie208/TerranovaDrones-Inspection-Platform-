@@ -9,8 +9,15 @@ follow-up PRs as the platform expands those verticals.
 
 from tnv.customer_pdf.rendering.asset_plugins._base import AssetPlugin
 from tnv.customer_pdf.rendering.asset_plugins.solar import SolarPlugin
+from tnv.customer_pdf.rendering.asset_plugins.substation import SubstationPlugin
 
-__all__ = ["AssetPlugin", "SolarPlugin", "default_plugin", "plugin_for_vertical"]
+__all__ = [
+    "AssetPlugin",
+    "SolarPlugin",
+    "SubstationPlugin",
+    "default_plugin",
+    "plugin_for_vertical",
+]
 
 
 def default_plugin() -> AssetPlugin:
@@ -20,6 +27,7 @@ def default_plugin() -> AssetPlugin:
 
 _PLUGINS: dict[str, type[AssetPlugin]] = {
     "solar": SolarPlugin,
+    "substation": SubstationPlugin,
 }
 
 

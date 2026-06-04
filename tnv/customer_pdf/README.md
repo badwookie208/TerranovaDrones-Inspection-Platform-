@@ -139,11 +139,18 @@ Two visual axes per marker:
    markers + a small "C" badge above. Per the brief, customer-supplied
    findings must never appear unattributed.
 
-Per-vertical asset plugins live under `rendering/asset_plugins/`. PR D
-ships **solar** (panels → squares, strings → bars, other →
-circles). Substation / oil-field / utilities plugins land as those
-verticals expand. `plugin_for_vertical(name)` falls back to solar for
-any vertical without a registered plugin.
+Per-vertical asset plugins live under `rendering/asset_plugins/`.
+Shipped today:
+
+* **solar** (PR #65) — panels / modules → squares, strings → bars,
+  other → circles
+* **substation** (PR #69) — bays → wide rectangles, transformers →
+  squares, breakers / disconnects → diamonds, bushings / insulators
+  → small circles, other → circles
+
+Oil-field and utilities plugins land as those verticals expand on the
+platform. `plugin_for_vertical(name)` falls back to solar for any
+vertical without a registered plugin.
 
 Findings without a `pixel_position` are skipped (counted into
 `RenderResult.skipped_unplaced`) — drawing them at (0, 0) would mislead;
