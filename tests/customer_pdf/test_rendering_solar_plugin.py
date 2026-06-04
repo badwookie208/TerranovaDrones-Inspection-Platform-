@@ -168,6 +168,104 @@ def test_unknown_component_type_draws_circle():
     assert image.getpixel((100, 108)) != (255, 255, 255, 255)
 
 
+def _shape_bbox(image, window):
+    xs: list[int] = []
+    ys: list[int] = []
+    for x in window:
+        for y in window:
+            if image.getpixel((x, y)) != (255, 255, 255, 255):
+                xs.append(x)
+                ys.append(y)
+    width = (max(xs) - min(xs)) if xs else 0
+    height = (max(ys) - min(ys)) if ys else 0
+    return width, height
+
+
+# ---------------------------------------------------------------------------
+# Combiner + inverter (PR #75)
+# ---------------------------------------------------------------------------
+
+
+def test_combiner_marker_is_taller_than_wide():
+    """Combiner box's tall profile — opposite axis from string's
+    horizontal bar so they're visually distinguishable on the map."""
+    image, draw, font = _draw_target()
+    finding = _finding(component_type="combiner", component_id="CB-01")
+    SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+    # Tight window — combiner is only 12 px wide, so even a 110 right
+    # bound would catch label glyphs at (x+10, y-8).
+    width, height = _shape_bbox(image, range(85, 110))
+    assert height > width
+
+
+def test_combiner_synonyms_route_to_same_shape():
+    """`combiner box`, `j-box`, `junction box`, `recombiner` all
+    map to the upright rectangle."""
+    for alias in ("combiner box", "j-box", "junction box", "recombiner"):
+        image, draw, font = _draw_target()
+        finding = _finding(component_type=alias)
+        SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+        width, height = _shape_bbox(image, range(85, 110))
+        assert height > width, f"{alias!r} did not draw an upright rectangle"
+
+
+def test_inverter_marker_is_larger_than_panel():
+    """Inverter alarms dominate the map for mature fleets — the
+    shape needs to be visibly bigger than a panel marker."""
+    image_panel, draw_p, font = _draw_target()
+    SolarPlugin().render_marker(
+        draw_p, 100, 100, _finding(component_type="panel"), SeverityPalette(), font,
+    )
+    panel_w, panel_h = _shape_bbox(image_panel, range(85, 116))
+
+    image_inv, draw_i, font = _draw_target()
+    SolarPlugin().render_marker(
+        draw_i, 100, 100, _finding(component_type="inverter"), SeverityPalette(), font,
+    )
+    inv_w, inv_h = _shape_bbox(image_inv, range(80, 121))
+    assert inv_w > panel_w
+    assert inv_h > panel_h
+
+
+def test_inverter_synonyms_route_to_same_shape():
+    for alias in ("inverter", "central inverter", "string inverter"):
+        image, draw, font = _draw_target()
+        finding = _finding(component_type=alias)
+        SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+        # Hexagon has 6 vertices around radius 14 — the left vertex
+        # at (86, 100) and right at (114, 100) should both be coloured.
+        assert image.getpixel((86, 100)) != (255, 255, 255, 255), f"{alias!r} missing left vertex"
+        assert image.getpixel((114, 100)) != (255, 255, 255, 255), f"{alias!r} missing right vertex"
+
+
+def test_combiner_customer_pdf_is_outline_only():
+    image, draw, font = _draw_target()
+    finding = _finding(
+        source=FindingSource.CUSTOMER_PDF,
+        component_type="combiner",
+        component_id="CB-X",
+    )
+    SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+    # Outline-only rectangle → centre stays the background colour.
+    assert image.getpixel((100, 100)) == (255, 255, 255, 255)
+    # But the upright sides are coloured.
+    assert image.getpixel((94, 100)) != (255, 255, 255, 255)
+
+
+def test_inverter_customer_pdf_is_outline_only():
+    image, draw, font = _draw_target()
+    finding = _finding(
+        source=FindingSource.CUSTOMER_PDF,
+        component_type="inverter",
+        component_id="INV-X",
+    )
+    SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+    # Hexagon outline only → centre still background.
+    assert image.getpixel((100, 100)) == (255, 255, 255, 255)
+    # Left vertex coloured.
+    assert image.getpixel((86, 100)) != (255, 255, 255, 255)
+
+
 def test_label_text_renders_with_white_halo():
     image, draw, font = _draw_target()
     finding = _finding(component_id="MOD-42")
