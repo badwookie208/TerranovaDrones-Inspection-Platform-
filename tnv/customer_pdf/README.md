@@ -42,8 +42,8 @@ inspection PDFs (the *what*) with Terra Nova's flight data and orthomosaics
 |----|--------|--------|
 | A  | `schema.py` — `Finding` + `FindingSource` + provenance plumbing | ✅ PR #59 |
 | B  | `resolver.py` + `exif_reader.py` + `flight_log.py` + `ortho_io.py` (top-level) | ✅ PR #59 |
-| C  | `extractors/` — pdfplumber + heuristics + tesseract OCR + optional Anthropic JSON-coerce | ✅ this PR |
-| D  | `rendering/` — label drawing on ortho + thermal raster, asset plugins | ☐ next |
+| C  | `extractors/` — pdfplumber + heuristics + tesseract OCR + optional Anthropic JSON-coerce | ✅ PR #64 |
+| D  | `rendering/` — label drawing on ortho + asset plugins (solar shipped) | ✅ this PR |
 | E  | Streamlit integration in `frontend/app.py` | ☐ |
 | F  | NL query chat (Anthropic dep needed) | ☐ optional |
 
@@ -69,6 +69,45 @@ Every Finding emitted carries `source=FindingSource.CUSTOMER_PDF`;
 the orchestrator asserts that invariant before returning. The Finding
 records are ready to feed straight into the PR B resolver to pick up
 ortho-anchored coordinates + pixel positions.
+
+## Rendering (PR D)
+
+`render_labels_on_ortho(ortho_path, findings, out_dir)` reads the
+GeoTIFF, draws every Finding with a `pixel_position` set, and writes:
+
+- `<ortho_stem>-labeled.png` — annotated PNG for the client review packet
+- `<ortho_stem>-labeled.tif` — annotated GeoTIFF with the original
+  CRS + affine preserved for downstream GIS / Streamlit map use
+
+Two visual axes per marker:
+
+1. **Color** by severity (`critical` red → `high` orange → `medium`
+   amber → `low` green → `info` blue → unknown grey). UNRESOLVED
+   findings get a red diamond overlay.
+2. **Source distinction** — `OWN_INSPECTION` findings are drawn with
+   *filled* markers; `CUSTOMER_PDF` findings get *outline-only*
+   markers + a small "C" badge above. Per the brief, customer-supplied
+   findings must never appear unattributed.
+
+Per-vertical asset plugins live under `rendering/asset_plugins/`. PR D
+ships **solar** (panels → squares, strings → bars, other →
+circles). Substation / oil-field / utilities plugins land as those
+verticals expand. `plugin_for_vertical(name)` falls back to solar for
+any vertical without a registered plugin.
+
+Findings without a `pixel_position` are skipped (counted into
+`RenderResult.skipped_unplaced`) — drawing them at (0, 0) would mislead;
+the PR E review panel surfaces them in a "needs placement" list.
+
+CLI:
+
+```
+python -m tnv.customer_pdf render \
+    --findings-in resolved.json \
+    --ortho       site.tif \
+    --out-dir     deliverable/ \
+    --vertical    solar
+```
 
 ## Accuracy tiers
 

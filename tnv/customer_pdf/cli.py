@@ -22,6 +22,8 @@ from pathlib import Path
 
 from tnv.customer_pdf.extractors import extract_findings
 from tnv.customer_pdf.flight_log import FlightLog
+from tnv.customer_pdf.rendering import render_labels_on_ortho
+from tnv.customer_pdf.rendering.asset_plugins import plugin_for_vertical
 from tnv.customer_pdf.resolver import (
     DictAssetDB,
     ResolverInputs,
@@ -115,11 +117,34 @@ def _build_parser() -> argparse.ArgumentParser:
 
     render = subparsers.add_parser(
         "render",
-        help="(Stub) Render labeled ortho + thermal layers — PR D.",
+        help="Draw labels for resolved findings onto an orthomosaic.",
     )
-    render.add_argument("--findings-in", required=True, type=Path)
-    render.add_argument("--ortho", required=True, type=Path)
-    render.add_argument("--out-dir", required=True, type=Path)
+    render.add_argument(
+        "--findings-in",
+        required=True,
+        type=Path,
+        help="Resolved findings JSON (output of the resolve subcommand).",
+    )
+    render.add_argument(
+        "--ortho",
+        required=True,
+        type=Path,
+        help="Orthomosaic GeoTIFF (same one the resolver anchored against).",
+    )
+    render.add_argument(
+        "--out-dir",
+        required=True,
+        type=Path,
+        help="Directory to write the labeled PNG + GeoTIFF into.",
+    )
+    render.add_argument(
+        "--vertical",
+        default="solar",
+        help=(
+            "Asset-plugin vertical (solar / substation / oil_field / "
+            "utilities). PR D ships solar; other plugins fall back to solar."
+        ),
+    )
 
     return parser
 
@@ -174,13 +199,23 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_render(_args: argparse.Namespace) -> int:
-    print(
-        "tnv.customer_pdf render: not implemented in PR A/B. "
-        "Label rendering lands in PR D.",
-        file=sys.stderr,
+def _cmd_render(args: argparse.Namespace) -> int:
+    findings = load_findings(args.findings_in)
+    plugin = plugin_for_vertical(args.vertical)
+    result = render_labels_on_ortho(
+        args.ortho,
+        findings,
+        args.out_dir,
+        plugin=plugin,
     )
-    return 2
+    print(
+        f"rendered {result.rendered_count} of {len(findings)} finding(s); "
+        f"{result.skipped_unplaced} unplaced (no pixel_position — need "
+        f"manual placement)."
+    )
+    print(f"  PNG:     {result.png_path}")
+    print(f"  GeoTIFF: {result.geotiff_path}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

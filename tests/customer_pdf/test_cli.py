@@ -138,16 +138,36 @@ def test_extract_subcommand_writes_findings_json(
     assert "1 PDF(s)" in msg
 
 
-def test_render_subcommand_is_stubbed(capsys, synth_ortho_path: Path, tmp_path: Path):
+def test_render_subcommand_end_to_end(
+    capsys, synth_ortho_path: Path, tmp_path: Path
+):
+    """Render against the synthetic ortho with one placed finding."""
+    from tnv.customer_pdf.schema import PixelPosition
+
+    placed = Finding.new(
+        source=FindingSource.OWN_INSPECTION,
+        component_id="MOD-09",
+        component_type="panel",
+        severity="critical",
+    )
+    placed.pixel_position = PixelPosition(col=50, row=50)
+    unplaced = Finding.new(
+        source=FindingSource.CUSTOMER_PDF, component_id="MOD-X"
+    )
     findings_in = tmp_path / "findings.json"
-    dump_findings([], findings_in)
+    dump_findings([placed, unplaced], findings_in)
+    out_dir = tmp_path / "deliverable"
+
     rc = main([
         "render",
         "--findings-in", str(findings_in),
         "--ortho", str(synth_ortho_path),
-        "--out-dir", str(tmp_path / "out"),
+        "--out-dir", str(out_dir),
     ])
-    assert rc == 2
-    err = capsys.readouterr().err
-    assert "not implemented" in err
-    assert "PR D" in err
+    assert rc == 0
+    assert (out_dir / f"{synth_ortho_path.stem}-labeled.png").is_file()
+    assert (out_dir / f"{synth_ortho_path.stem}-labeled.tif").is_file()
+
+    output = capsys.readouterr().out
+    assert "rendered 1 of 2" in output
+    assert "1 unplaced" in output
