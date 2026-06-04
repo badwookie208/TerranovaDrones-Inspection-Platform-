@@ -131,7 +131,7 @@ GeoTIFF, draws every Finding with a `pixel_position` set, and writes:
 - `<ortho_stem>-labeled.tif` — annotated GeoTIFF with the original
   CRS + affine preserved for downstream GIS / Streamlit map use
 
-Two visual axes per marker:
+Visual axes per marker:
 
 1. **Color** by severity (`critical` red → `high` orange → `medium`
    amber → `low` green → `info` blue → unknown grey). UNRESOLVED
@@ -140,6 +140,10 @@ Two visual axes per marker:
    *filled* markers; `CUSTOMER_PDF` findings get *outline-only*
    markers + a small "C" badge above. Per the brief, customer-supplied
    findings must never appear unattributed.
+3. **Review state** (PR #80) — `DISMISSED` findings get a grey
+   diagonal ✗ cross drawn on top of everything else. The marker
+   still draws (audit-trail transparency) but the cross signals
+   "reviewed and waived." PENDING and CONFIRMED draw normally.
 
 Per-vertical asset plugins live under `rendering/asset_plugins/`.
 Shipped today:

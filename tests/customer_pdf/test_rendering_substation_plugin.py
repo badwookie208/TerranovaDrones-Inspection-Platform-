@@ -206,3 +206,21 @@ def test_unresolved_finding_gets_diamond_flag_on_substation():
     SubstationPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
     # Diamond overlay top point (10 px above centre) should be marked.
     assert image.getpixel((100, 90)) != (255, 255, 255, 255)
+
+
+def test_substation_dismissed_finding_draws_grey_cross():
+    """Substation plugin honors the PR #80 DISMISSED overlay via the
+    same _base primitive solar uses."""
+    from tnv.customer_pdf.schema import ReviewState
+
+    image, draw, font = _draw_target()
+    finding = _finding(component_type="transformer", component_id="XFMR-D")
+    finding.review_state = ReviewState.DISMISSED
+    SubstationPlugin().render_marker(
+        draw, 100, 100, finding, SeverityPalette(), font
+    )
+    # Centre on the diagonal → painted grey.
+    assert image.getpixel((100, 100)) == (130, 130, 130, 255)
+    # Cross corners painted.
+    for dx, dy in ((-12, -12), (12, 12), (-12, 12), (12, -12)):
+        assert image.getpixel((100 + dx, 100 + dy)) == (130, 130, 130, 255)

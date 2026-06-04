@@ -26,6 +26,7 @@ from PIL import ImageDraw, ImageFont
 
 from tnv.customer_pdf.rendering.asset_plugins._base import (
     AssetPlugin,
+    draw_dismissed_overlay,
     draw_filled_square,
     draw_label_text,
     draw_outline_square,
@@ -86,6 +87,7 @@ class SubstationPlugin:
         draw_unresolved_flag(draw, x_px, y_px, finding, palette)
         draw_source_badge(draw, x_px, y_px, finding, font)
         draw_label_text(draw, x_px, y_px, finding.component_id, font)
+        draw_dismissed_overlay(draw, x_px, y_px, finding)
 
     # ------------------------------------------------------------------
 
