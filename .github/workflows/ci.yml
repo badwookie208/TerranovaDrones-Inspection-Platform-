@@ -53,7 +53,19 @@ jobs:
           # the Windows runner has no display, so force the offscreen Qt
           # platform plugin for the whole pytest invocation.
           QT_QPA_PLATFORM: offscreen
-        run: pytest -q
+          # Diagnostics for the recurring "abort at ~13% with no traceback"
+          # CI flake (first seen on PR #55, worsened through #58/#59 to
+          # needing 3 attempts to land green). Enable faulthandler globally
+          # so a Windows access violation / SIGABRT inside PySide6 or any
+          # native ext dumps a Python traceback to stderr instead of
+          # silently exiting 1; unbuffer stdout so the dot-progress and
+          # any prints survive the crash. The verbose `-v` flag names each
+          # test as it runs, so even when faulthandler can't catch the
+          # exit, the CI log tail still tells us which test was running
+          # at abort time.
+          PYTHONFAULTHANDLER: '1'
+          PYTHONUNBUFFERED: '1'
+        run: pytest --verbose --tb=long
 
   e2e:
     name: playwright (terranova frontend)
