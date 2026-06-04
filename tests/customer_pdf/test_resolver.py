@@ -336,6 +336,85 @@ def test_resolver_preserves_source_on_unresolved(
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# snap_manual_finding (PR #71)
+# ---------------------------------------------------------------------------
+
+
+def test_snap_manual_finding_sets_pixel_position(synth_ortho_path: Path):
+    from tnv.customer_pdf.resolver import snap_manual_finding
+
+    finding = _new(coordinates=Coordinates(x=_CENTER_X, y=_CENTER_Y, crs=SYNTH_ORTHO_CRS))
+    finding.confidence_tier = ConfidenceTier.MANUAL
+    snapped = snap_manual_finding(finding, _inputs(synth_ortho_path))
+    assert snapped is True
+    assert finding.pixel_position is not None
+    assert finding.pixel_position.col == 50
+    assert finding.pixel_position.row == 50
+
+
+def test_snap_manual_finding_preserves_manual_tier(synth_ortho_path: Path):
+    """The regular Tier 1 path upgrades UNRESOLVED → STANDARD_GPS_M.
+    snap_manual_finding must leave MANUAL alone — the operator
+    deliberately placed it."""
+    from tnv.customer_pdf.resolver import snap_manual_finding
+
+    finding = _new(coordinates=Coordinates(x=_CENTER_X, y=_CENTER_Y, crs=SYNTH_ORTHO_CRS))
+    finding.confidence_tier = ConfidenceTier.MANUAL
+    snap_manual_finding(finding, _inputs(synth_ortho_path))
+    assert finding.confidence_tier == ConfidenceTier.MANUAL
+
+
+def test_snap_manual_finding_out_of_footprint_keeps_coords(synth_ortho_path: Path):
+    """Out-of-footprint manual placement keeps the WGS84 coord intact
+    (operator may have placed it on a partial mosaic). Only
+    pixel_position stays None."""
+    from tnv.customer_pdf.resolver import snap_manual_finding
+
+    offsite = Coordinates(
+        x=SYNTH_ORTHO_ORIGIN_X + 100_000,
+        y=_CENTER_Y,
+        crs=SYNTH_ORTHO_CRS,
+    )
+    finding = _new(coordinates=offsite)
+    finding.confidence_tier = ConfidenceTier.MANUAL
+    snapped = snap_manual_finding(finding, _inputs(synth_ortho_path))
+    assert snapped is False
+    assert finding.coordinates is not None
+    assert finding.coordinates.x == pytest.approx(offsite.x)
+    assert finding.pixel_position is None
+    assert finding.confidence_tier == ConfidenceTier.MANUAL
+
+
+def test_snap_manual_finding_no_coords(synth_ortho_path: Path):
+    from tnv.customer_pdf.resolver import snap_manual_finding
+
+    finding = _new()
+    finding.confidence_tier = ConfidenceTier.MANUAL
+    assert snap_manual_finding(finding, _inputs(synth_ortho_path)) is False
+
+
+def test_snap_manual_finding_reprojects_wgs84_to_ortho_crs(synth_ortho_path: Path):
+    """Operator types lat/lon; the snap should reproject into the
+    ortho's CRS (here UTM Zone 13N) before pixel snapping."""
+    from tnv.customer_pdf.resolver import snap_manual_finding
+    from tnv.ortho_io import reproject_coordinates
+
+    geo = reproject_coordinates(
+        Coordinates(x=_CENTER_X, y=_CENTER_Y, crs=SYNTH_ORTHO_CRS),
+        "EPSG:4326",
+    )
+    finding = _new(coordinates=geo)
+    finding.confidence_tier = ConfidenceTier.MANUAL
+    snapped = snap_manual_finding(finding, _inputs(synth_ortho_path))
+    assert snapped is True
+    assert finding.coordinates is not None
+    assert finding.coordinates.crs == SYNTH_ORTHO_CRS
+    assert finding.pixel_position is not None
+    assert abs(finding.pixel_position.col - 50) <= 1
+    assert abs(finding.pixel_position.row - 50) <= 1
+
+
 def test_resolve_findings_returns_tier_tally(
     synth_ortho_path: Path, jpeg_without_gps: Path
 ):

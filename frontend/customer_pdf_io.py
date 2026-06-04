@@ -26,17 +26,20 @@ All paths are derivable from the site_dir so the UI never has to
 reason about layout.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 
+from tnv.customer_pdf.resolver import ResolverInputs, snap_manual_finding
 from tnv.customer_pdf.schema import (
     ConfidenceTier,
     Coordinates,
     Finding,
     FindingSource,
 )
+from tnv.ortho_io import OrthoContext
 
 
 CUSTOMER_PDF_DIRNAME = "customer_pdf"
@@ -189,10 +192,8 @@ def apply_manual_coords(
     """Mutate ``finding`` in place with manually-supplied WGS84
     coordinates and stamp it as :attr:`ConfidenceTier.MANUAL`.
 
-    Pixel_position is NOT set — the caller is expected to re-run the
-    resolver against the live ortho so the manual coord is reprojected
-    + snapped to pixel space using the same affine the rendering layer
-    uses.
+    Pixel_position is NOT set here — callers that want the snap
+    should use :func:`apply_and_snap_placement` instead.
     """
     finding.coordinates = Coordinates(
         x=float(longitude),
@@ -201,6 +202,60 @@ def apply_manual_coords(
     )
     finding.confidence_tier = ConfidenceTier.MANUAL
     return finding
+
+
+@dataclass(frozen=True)
+class PlacementResult:
+    """What :func:`apply_and_snap_placement` did. Used by the
+    Streamlit panel to render the right success / warning copy."""
+
+    snapped: bool
+    """``True`` when ``pixel_position`` was set on the finding."""
+    ortho_found: bool
+    """``True`` when an ortho was actually on disk for the site."""
+    out_of_footprint: bool
+    """``True`` when the snap failed because the manual coord lay
+    outside the ortho footprint — coords + tier are preserved."""
+    error: str | None = None
+    """Populated when the ortho was on disk but couldn't be opened
+    (corrupt GeoTIFF, missing CRS, etc.)."""
+
+
+def apply_and_snap_placement(
+    finding: Finding,
+    latitude: float,
+    longitude: float,
+    ortho_path: Path | None,
+) -> PlacementResult:
+    """Operator-facing one-call: stamp the manual coords, then snap
+    against the ortho if one is available.
+
+    ``finding.confidence_tier`` stays :attr:`ConfidenceTier.MANUAL`
+    even on a successful snap — see :func:`snap_manual_finding`. Out-
+    of-footprint placements keep the WGS84 coord intact so the
+    deliverable still records the placement (only ``pixel_position``
+    stays None).
+    """
+    apply_manual_coords(finding, latitude, longitude)
+    if ortho_path is None or not Path(ortho_path).is_file():
+        return PlacementResult(
+            snapped=False, ortho_found=False, out_of_footprint=False
+        )
+    try:
+        ortho = OrthoContext.from_geotiff(ortho_path)
+    except Exception as exc:
+        return PlacementResult(
+            snapped=False,
+            ortho_found=True,
+            out_of_footprint=False,
+            error=str(exc),
+        )
+    snapped = snap_manual_finding(finding, ResolverInputs(ortho=ortho))
+    return PlacementResult(
+        snapped=snapped,
+        ortho_found=True,
+        out_of_footprint=not snapped,
+    )
 
 
 def placement_map_center(

@@ -11,6 +11,7 @@ import pytest
 from frontend.customer_pdf_io import (
     EXTRACTED_FILENAME,
     RESOLVED_FILENAME,
+    apply_and_snap_placement,
     apply_manual_coords,
     coord_label,
     extracted_findings_path,
@@ -315,3 +316,111 @@ def test_coord_label_em_dash_when_either_is_none():
     assert coord_label(None, -103.5) == "—"
     assert coord_label(31.6, None) == "—"
     assert coord_label(None, None) == "—"
+
+
+# ---------------------------------------------------------------------------
+# apply_and_snap_placement (PR #71)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def synth_ortho(tmp_path: Path) -> Path:
+    """Reuse the same UTM Zone 13N footprint as the customer_pdf
+    resolver tests so the snap target lands deterministically."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    path = tmp_path / "ortho.tif"
+    transform = from_origin(500_000.0, 3_500_000.0, 1.0, 1.0)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=100,
+        width=100,
+        count=1,
+        dtype="uint8",
+        crs="EPSG:32613",
+        transform=transform,
+    ) as dst:
+        dst.write(np.zeros((100, 100), dtype="uint8"), 1)
+    return path
+
+
+def _utm_center_in_wgs84():
+    """Reproject the ortho centre to WGS84 so the test feeds the
+    placement helper lat/lon (as the operator would type)."""
+    from tnv.customer_pdf.schema import Coordinates
+    from tnv.ortho_io import reproject_coordinates
+
+    geo = reproject_coordinates(
+        Coordinates(x=500_050.0, y=3_499_950.0, crs="EPSG:32613"),
+        "EPSG:4326",
+    )
+    return geo.y, geo.x
+
+
+def test_apply_and_snap_placement_sets_pixel_position(synth_ortho: Path):
+    lat, lon = _utm_center_in_wgs84()
+    finding = _make_finding()
+    result = apply_and_snap_placement(finding, lat, lon, synth_ortho)
+    assert result.snapped is True
+    assert result.ortho_found is True
+    assert result.out_of_footprint is False
+    assert result.error is None
+    assert finding.pixel_position is not None
+    assert abs(finding.pixel_position.col - 50) <= 1
+    assert abs(finding.pixel_position.row - 50) <= 1
+    assert finding.confidence_tier == ConfidenceTier.MANUAL
+
+
+def test_apply_and_snap_placement_no_ortho_path():
+    finding = _make_finding()
+    result = apply_and_snap_placement(finding, 31.6, -103.5, None)
+    assert result.snapped is False
+    assert result.ortho_found is False
+    assert result.out_of_footprint is False
+    assert result.error is None
+    assert finding.pixel_position is None
+    # Coords + MANUAL tier still applied even without ortho.
+    assert finding.coordinates is not None
+    assert finding.confidence_tier == ConfidenceTier.MANUAL
+
+
+def test_apply_and_snap_placement_missing_ortho_file(tmp_path: Path):
+    finding = _make_finding()
+    result = apply_and_snap_placement(
+        finding, 31.6, -103.5, tmp_path / "missing.tif"
+    )
+    assert result.snapped is False
+    assert result.ortho_found is False
+    assert finding.pixel_position is None
+    assert finding.coordinates is not None
+
+
+def test_apply_and_snap_placement_out_of_footprint(synth_ortho: Path):
+    """Lat/lon way south of the synthetic ortho footprint — snap
+    fails but the WGS84 coord stays on the finding."""
+    finding = _make_finding()
+    result = apply_and_snap_placement(finding, 10.0, -103.5, synth_ortho)
+    assert result.snapped is False
+    assert result.ortho_found is True
+    assert result.out_of_footprint is True
+    assert finding.pixel_position is None
+    assert finding.coordinates is not None
+    assert finding.coordinates.y == pytest.approx(10.0)
+    assert finding.confidence_tier == ConfidenceTier.MANUAL
+
+
+def test_apply_and_snap_placement_corrupt_ortho(tmp_path: Path):
+    bogus = tmp_path / "not_an_ortho.tif"
+    bogus.write_bytes(b"definitely not a geotiff")
+    finding = _make_finding()
+    result = apply_and_snap_placement(finding, 31.6, -103.5, bogus)
+    assert result.snapped is False
+    assert result.ortho_found is True
+    assert result.error is not None
+    # Coords + MANUAL tier still applied even on failed open.
+    assert finding.coordinates is not None
+    assert finding.confidence_tier == ConfidenceTier.MANUAL

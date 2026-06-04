@@ -259,3 +259,49 @@ def resolve_findings(
         tier = resolve_finding(finding, inputs)
         counts[tier] = counts.get(tier, 0) + 1
     return counts
+
+
+# ---------------------------------------------------------------------------
+# Manual-placement snap (PR #71)
+# ---------------------------------------------------------------------------
+
+
+def snap_manual_finding(finding: Finding, inputs: ResolverInputs) -> bool:
+    """Compute and set ``finding.pixel_position`` for a Finding the
+    operator has already MANUAL-placed (via the PR #70 map-click
+    flow). Differs from :func:`_resolve_tier_existing` in two ways:
+
+    1. The confidence tier is **not** touched — a MANUAL placement
+       stays MANUAL even after snapping. The regular Tier-1 path
+       upgrades UNRESOLVED → STANDARD_GPS_M; that would be wrong
+       for an operator placement.
+    2. Coordinates are **not** cleared on out-of-footprint. If the
+       operator deliberately placed the pin outside the ortho (e.g.
+       because the ortho is a partial mosaic), keep the WGS84 coord
+       intact so the deliverable still records the placement; just
+       leave ``pixel_position`` unset.
+
+    Returns ``True`` when a pixel position was set, ``False`` when
+    the finding lacked coordinates or fell outside the ortho.
+    Mutates the finding in place. Never raises.
+    """
+    if finding.coordinates is None or not inputs.ortho.crs:
+        return False
+    try:
+        in_ortho_crs = reproject_coordinates(finding.coordinates, inputs.ortho.crs)
+    except Exception as exc:
+        logger.warning(
+            "snap_manual_finding: reproject failed for %s (%s -> %s): %s",
+            finding.finding_id,
+            finding.coordinates.crs,
+            inputs.ortho.crs,
+            exc,
+        )
+        return False
+    if not inputs.ortho.contains_xy(in_ortho_crs.x, in_ortho_crs.y):
+        return False
+    finding.coordinates = in_ortho_crs
+    finding.pixel_position = inputs.ortho.world_to_pixel(
+        in_ortho_crs.x, in_ortho_crs.y
+    )
+    return True

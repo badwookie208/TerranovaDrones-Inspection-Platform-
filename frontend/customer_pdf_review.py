@@ -36,7 +36,7 @@ import streamlit as st
 
 from frontend import customer_pdf_chat
 from frontend.customer_pdf_io import (
-    apply_manual_coords,
+    apply_and_snap_placement,
     coord_label,
     extracted_findings_path,
     file_mtime_utc,
@@ -269,14 +269,34 @@ def _manual_placement_panel(site_dir: Path) -> None:
         key=f"customer_pdf_apply_{site_dir.name}_{target.finding_id}",
         type="primary",
     ):
-        apply_manual_coords(target, lat, lon)
+        ortho_path = find_ortho(site_dir)
+        result = apply_and_snap_placement(target, lat, lon, ortho_path)
         path = _current_findings_path(site_dir)
         dump_findings(findings, path)
         st.session_state.pop(captured_key, None)
-        st.success(
-            f"Marked {target.component_id} as MANUAL at "
-            f"({lat:.6f}, {lon:.6f}). Re-run the resolver to snap to pixel."
+        prefix = (
+            f"Marked {target.component_id} as MANUAL at ({lat:.6f}, {lon:.6f})"
         )
+        if result.snapped and target.pixel_position is not None:
+            st.success(
+                f"{prefix}; snapped to pixel ({target.pixel_position.col}, "
+                f"{target.pixel_position.row}) on `{ortho_path.name}`."
+            )
+        elif result.error:
+            st.warning(
+                f"{prefix}. Couldn't open `{ortho_path.name}` to snap: "
+                f"{result.error}."
+            )
+        elif result.out_of_footprint:
+            st.warning(
+                f"{prefix}, but the click lay outside `{ortho_path.name}` — "
+                "no pixel position recorded."
+            )
+        elif not result.ortho_found:
+            st.info(
+                f"{prefix}. No ortho on disk for this site yet; pixel "
+                "position will fill in once the resolver runs."
+            )
 
 
 def _placement_map(
