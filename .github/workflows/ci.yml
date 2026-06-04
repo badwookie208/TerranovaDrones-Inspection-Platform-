@@ -20,13 +20,18 @@ permissions:
 
 jobs:
   test:
-    # Sharded into operator + tnv to halve per-job state accumulation
-    # (the Windows pytest job has been intermittently aborting at
-    # ~10-20% with no traceback since PR #55 — see CI flake memory.
-    # The orphan-QThread + gc.collect fixes in PR #61/#62 reduced but
-    # didn't eliminate the flake; structural fix is to keep per-process
-    # handle/memory state bounded by running fewer tests per job).
-    # `shard` selects which subset of tests this job runs.
+    # Three shards (PR #74): operator + process_worker + tnv.
+    # The Windows pytest job has been intermittently aborting at
+    # ~10-20% with no traceback since PR #55. The orphan-QThread +
+    # gc.collect fixes (PR #61/#62/#72) reduced but didn't kill it.
+    # PR #73 confirmed the residual leak compounds across
+    # tests/operator/test_process_worker.py as a class — each
+    # construction adds a bit, and after PR #72 the crash point
+    # just shifted from test_solar_worker_runs_all_three_stages
+    # forward to test_non_solar_worker_runs_two_stages[methane].
+    # Splitting that one file into its own job isolates the leak in
+    # a fresh process so it can't compound into the rest of the
+    # operator suite. `shard` selects which subset of tests runs.
     name: pytest (${{ matrix.shard }} / ${{ matrix.python-version }} / ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -34,7 +39,7 @@ jobs:
       matrix:
         os: [windows-latest]
         python-version: ['3.13']
-        shard: [operator, tnv]
+        shard: [operator, process_worker, tnv]
 
     steps:
       - name: Checkout
@@ -55,7 +60,7 @@ jobs:
       - name: Show installed versions (audit-trail)
         run: pip list
 
-      - name: Run pytest (operator shard)
+      - name: Run pytest (operator shard, minus test_process_worker)
         if: matrix.shard == 'operator'
         env:
           # Operator HMI tests under tests/operator/ drive PySide6 widgets;
@@ -69,7 +74,20 @@ jobs:
           # tail names the last test if pytest does exit silently.
           PYTHONFAULTHANDLER: '1'
           PYTHONUNBUFFERED: '1'
-        run: pytest tests/operator --verbose --tb=long
+        run: pytest tests/operator --ignore=tests/operator/test_process_worker.py --verbose --tb=long
+
+      - name: Run pytest (process_worker shard)
+        if: matrix.shard == 'process_worker'
+        env:
+          # The test_process_worker.py file alone — isolated so the
+          # known per-test QThread shell leak (PRs #61/#62/#72) can't
+          # compound into the rest of the operator suite. Fresh
+          # process, ~22 tests, well under whatever Windows handle
+          # threshold was tripping the crash.
+          QT_QPA_PLATFORM: offscreen
+          PYTHONFAULTHANDLER: '1'
+          PYTHONUNBUFFERED: '1'
+        run: pytest tests/operator/test_process_worker.py --verbose --tb=long
 
       - name: Run pytest (tnv shard)
         if: matrix.shard == 'tnv'
