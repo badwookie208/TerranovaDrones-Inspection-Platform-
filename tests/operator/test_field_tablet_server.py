@@ -53,6 +53,31 @@ def test_index_serves_html(tmp_repo: Path):
         assert "/static/app.js" in response.text
 
 
+def test_index_carries_offline_queue_badge_markup(tmp_repo: Path):
+    """PR #81 wires the offline queue badge into the header so the
+    JS layer can show pending-submission count. The badge ships
+    hidden by default; the JS reveals it when localStorage has
+    queued entries."""
+    with TestClient(build_app(tmp_repo)) as client:
+        body = client.get("/").text
+    assert 'id="queue-badge"' in body
+    assert 'id="queue-count"' in body
+    assert 'id="queue-retry"' in body
+    assert "hidden" in body  # ships hidden — JS reveals on queue presence
+
+
+def test_app_js_declares_queue_storage_key(tmp_repo: Path):
+    """Belt and braces: verify the JS module the index page pulls
+    in actually carries the offline-queue plumbing. Catches a
+    regression where the JS gets reverted to the pre-PR-#81 version
+    without the HTML changing."""
+    with TestClient(build_app(tmp_repo)) as client:
+        body = client.get("/static/app.js").text
+    assert "tnv_field_tablet_queue" in body
+    assert "retryQueue" in body
+    assert "enqueue" in body
+
+
 def test_static_assets_served(tmp_repo: Path):
     with TestClient(build_app(tmp_repo)) as client:
         assert client.get("/static/styles.css").status_code == 200
