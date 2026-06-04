@@ -29,6 +29,8 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -46,6 +48,35 @@ from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 from terranova_operator.workers.ship_worker import ShipWorker
 
 logger = logging.getLogger(__name__)
+
+
+_SENSITIVITY_CHOICES: tuple[str, ...] = (
+    "public",
+    "farmer_confidential",
+    "BCSI",
+    "CEII",
+    "pseudonymised",
+)
+
+_DEFAULT_SENSITIVITY_BY_VERTICAL: dict[str, str] = {
+    "substation": "BCSI",
+    "methane":    "CEII",
+    "agriculture": "farmer_confidential",
+    "solar":      "farmer_confidential",
+}
+
+
+def _default_sensitivity_for_vertical(vertical: str) -> str:
+    """The DLP framework's default sensitivity class per vertical.
+
+    Substation findings are BCSI (NERC CIP regulated), methane is
+    CEII (utility critical-infrastructure pipeline data), and
+    agriculture / solar default to farmer_confidential. The operator
+    can always override at ship time — the picker exposes all five
+    documented classes."""
+    return _DEFAULT_SENSITIVITY_BY_VERTICAL.get(
+        (vertical or "").lower(), "farmer_confidential"
+    )
 
 
 def _operator_actor(repo_root: Path) -> str:
@@ -122,6 +153,15 @@ class DeliverPanel(PipelinePanelBase):
         channel_row.addStretch(1)
         card_layout.addLayout(channel_row)
 
+        sensitivity_row = QFormLayout()
+        sensitivity_row.setContentsMargins(0, 0, 0, 0)
+        self._sensitivity_combo = QComboBox(card)
+        self._sensitivity_combo.setObjectName("deliverSensitivityCombo")
+        for choice in _SENSITIVITY_CHOICES:
+            self._sensitivity_combo.addItem(choice, choice)
+        sensitivity_row.addRow("Sensitivity class:", self._sensitivity_combo)
+        card_layout.addLayout(sensitivity_row)
+
         self._checklist_check = QCheckBox(
             "Pre-flight DLP checklist completed", card
         )
@@ -148,7 +188,17 @@ class DeliverPanel(PipelinePanelBase):
 
     def set_site(self, short_id: str, vertical: str) -> None:
         super().set_site(short_id, vertical)
+        self._apply_default_sensitivity(vertical)
         self.refresh()
+
+    def _apply_default_sensitivity(self, vertical: str) -> None:
+        """Pick the DLP default for the vertical. Doesn't lock — the
+        operator can still override before clicking Ship."""
+        default = _default_sensitivity_for_vertical(vertical)
+        for idx in range(self._sensitivity_combo.count()):
+            if self._sensitivity_combo.itemData(idx) == default:
+                self._sensitivity_combo.setCurrentIndex(idx)
+                return
 
     def refresh(self) -> None:
         site_dir = self._resolved_site_dir()
@@ -254,12 +304,15 @@ class DeliverPanel(PipelinePanelBase):
 
         self._ship_btn.setEnabled(False)
         self._ship_status_label.setText("Shipping…")
+        sensitivity = (
+            self._sensitivity_combo.currentData() or "farmer_confidential"
+        )
         self._ship_worker = ShipWorker(
             site_dir,
             customer_dir,
             channel=channel,
             pre_flight_checklist_completed=self._checklist_check.isChecked(),
-            sensitivity_class="farmer_confidential",
+            sensitivity_class=sensitivity,
             actor=_operator_actor(self._repo_root),
             parent=self,
         )
