@@ -12,6 +12,7 @@ from frontend.customer_pdf_io import (
     EXTRACTED_FILENAME,
     RESOLVED_FILENAME,
     apply_manual_coords,
+    coord_label,
     extracted_findings_path,
     file_mtime_utc,
     find_ortho,
@@ -19,6 +20,7 @@ from frontend.customer_pdf_io import (
     list_site_dirs,
     list_uploaded_pdfs,
     persist_uploaded_pdf,
+    placement_map_center,
     rendered_dir,
     resolved_findings_path,
     split_unplaced,
@@ -259,3 +261,57 @@ def test_file_mtime_utc_returns_iso8601_for_existing_file(site_dir: Path):
 
 def test_file_mtime_utc_returns_empty_for_missing_file(tmp_path: Path):
     assert file_mtime_utc(tmp_path / "missing.json") == ""
+
+
+# ---------------------------------------------------------------------------
+# placement_map_center + coord_label (PR #70)
+# ---------------------------------------------------------------------------
+
+
+def _placed(lat: float, lon: float) -> Finding:
+    finding = _make_finding(coordinates=Coordinates(x=lon, y=lat))
+    finding.pixel_position = PixelPosition(col=0, row=0)
+    finding.confidence_tier = ConfidenceTier.STANDARD_GPS_M
+    return finding
+
+
+def test_placement_map_center_uses_target_coords_when_present():
+    target = _make_finding(coordinates=Coordinates(x=-103.5, y=31.6))
+    assert placement_map_center(target, []) == (31.6, -103.5)
+
+
+def test_placement_map_center_uses_target_even_if_unresolved():
+    """UNRESOLVED findings with off-ortho coords still anchor the map
+    where the operator can see them — better than centering on (0, 0)."""
+    target = _make_finding(coordinates=Coordinates(x=-100.0, y=50.0))
+    target.confidence_tier = ConfidenceTier.UNRESOLVED
+    assert placement_map_center(target, []) == (50.0, -100.0)
+
+
+def test_placement_map_center_falls_back_to_centroid_of_placed():
+    target = _make_finding()  # no coords
+    placed = [_placed(31.0, -103.0), _placed(32.0, -104.0)]
+    lat, lon = placement_map_center(target, placed)
+    assert lat == pytest.approx(31.5)
+    assert lon == pytest.approx(-103.5)
+
+
+def test_placement_map_center_skips_placed_findings_without_coords():
+    target = _make_finding()
+    placed = [_placed(31.0, -103.0), _make_finding()]
+    assert placement_map_center(target, placed) == (31.0, -103.0)
+
+
+def test_placement_map_center_zero_zero_last_resort():
+    target = _make_finding()
+    assert placement_map_center(target, []) == (0.0, 0.0)
+
+
+def test_coord_label_formats_six_decimal_places():
+    assert coord_label(31.605833, -103.504722) == "31.605833, -103.504722"
+
+
+def test_coord_label_em_dash_when_either_is_none():
+    assert coord_label(None, -103.5) == "—"
+    assert coord_label(31.6, None) == "—"
+    assert coord_label(None, None) == "—"

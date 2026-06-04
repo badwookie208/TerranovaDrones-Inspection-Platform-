@@ -37,6 +37,7 @@ import streamlit as st
 from frontend import customer_pdf_chat
 from frontend.customer_pdf_io import (
     apply_manual_coords,
+    coord_label,
     extracted_findings_path,
     file_mtime_utc,
     find_ortho,
@@ -44,10 +45,23 @@ from frontend.customer_pdf_io import (
     list_site_dirs,
     list_uploaded_pdfs,
     persist_uploaded_pdf,
+    placement_map_center,
     rendered_dir,
     resolved_findings_path,
     split_unplaced,
 )
+
+# streamlit_folium is already pinned alongside the existing detection-
+# review map; we soft-import so the placement panel falls back to plain
+# number inputs if the install is broken (and the AppTest smoke can
+# still validate the rest of the view).
+try:
+    import folium
+    from streamlit_folium import st_folium
+
+    _FOLIUM_AVAILABLE = True
+except ImportError:
+    _FOLIUM_AVAILABLE = False
 
 from tnv.customer_pdf.extractors import extract_findings
 from tnv.customer_pdf.schema import (
@@ -212,30 +226,114 @@ def _manual_placement_panel(site_dir: Path) -> None:
     )
     idx = label_for_index[chosen]
     target = unplaced[idx]
-    cols = st.columns(3)
+
+    captured_key = f"customer_pdf_captured_{site_dir.name}_{target.finding_id}"
+    captured: tuple[float, float] | None = st.session_state.get(captured_key)
+
+    if _FOLIUM_AVAILABLE:
+        clicked = _placement_map(site_dir, target, placed, captured)
+        if clicked is not None and clicked != captured:
+            st.session_state[captured_key] = clicked
+            st.rerun()
+
+    cols = st.columns([2, 2, 2])
+    default_lat = (
+        captured[0]
+        if captured is not None
+        else (float(target.coordinates.y) if target.coordinates else 0.0)
+    )
+    default_lon = (
+        captured[1]
+        if captured is not None
+        else (float(target.coordinates.x) if target.coordinates else 0.0)
+    )
     lat = cols[0].number_input(
         "Latitude (°)",
-        value=float(target.coordinates.y) if target.coordinates else 0.0,
+        value=default_lat,
         format="%.6f",
         key=f"customer_pdf_lat_{site_dir.name}_{target.finding_id}",
     )
     lon = cols[1].number_input(
         "Longitude (°)",
-        value=float(target.coordinates.x) if target.coordinates else 0.0,
+        value=default_lon,
         format="%.6f",
         key=f"customer_pdf_lon_{site_dir.name}_{target.finding_id}",
     )
-    if cols[2].button(
+    if _FOLIUM_AVAILABLE:
+        cols[2].markdown(
+            f"**Captured:** `{coord_label(captured[0] if captured else None, captured[1] if captured else None)}`"
+        )
+
+    if st.button(
         "Apply placement",
         key=f"customer_pdf_apply_{site_dir.name}_{target.finding_id}",
+        type="primary",
     ):
         apply_manual_coords(target, lat, lon)
         path = _current_findings_path(site_dir)
         dump_findings(findings, path)
+        st.session_state.pop(captured_key, None)
         st.success(
             f"Marked {target.component_id} as MANUAL at "
             f"({lat:.6f}, {lon:.6f}). Re-run the resolver to snap to pixel."
         )
+
+
+def _placement_map(
+    site_dir: Path,
+    target: "Finding",
+    placed: list["Finding"],
+    captured: tuple[float, float] | None,
+) -> tuple[float, float] | None:
+    """Render a Folium map for the placement panel; return the
+    ``(lat, lon)`` of the most-recent click or ``None``.
+
+    Centred on the target's existing coords → centroid of placed
+    findings → ``(0, 0)``. Target shown as an orange marker; placed
+    findings shown as small navy dots (capped at 50 for performance);
+    captured click (if any) shown as a green pin.
+    """
+    centre = placement_map_center(target, placed)
+    folium_map = folium.Map(location=list(centre), zoom_start=18, tiles="OpenStreetMap")
+
+    if target.coordinates is not None:
+        folium.Marker(
+            [target.coordinates.y, target.coordinates.x],
+            tooltip=f"{target.component_id or '(no id)'} (current)",
+            icon=folium.Icon(color="orange", icon="info-sign"),
+        ).add_to(folium_map)
+
+    for finding in placed[:50]:
+        if finding.coordinates is None:
+            continue
+        folium.CircleMarker(
+            [finding.coordinates.y, finding.coordinates.x],
+            radius=4,
+            color="#1B2A4A",
+            fill=True,
+            fillColor="#1B2A4A",
+            fillOpacity=0.6,
+            tooltip=finding.component_id or "(no id)",
+        ).add_to(folium_map)
+
+    if captured is not None:
+        folium.Marker(
+            [captured[0], captured[1]],
+            tooltip="Captured click — Apply to save",
+            icon=folium.Icon(color="green", icon="ok"),
+        ).add_to(folium_map)
+
+    map_state = st_folium(
+        folium_map,
+        width=720,
+        height=420,
+        key=f"placement_map_{site_dir.name}_{target.finding_id}",
+        returned_objects=["last_clicked"],
+    )
+    last_clicked = (map_state or {}).get("last_clicked")
+    if last_clicked and "lat" in last_clicked and "lng" in last_clicked:
+        return (float(last_clicked["lat"]), float(last_clicked["lng"]))
+    return None
 
 
 # ---------------------------------------------------------------------------

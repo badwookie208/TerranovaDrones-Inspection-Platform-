@@ -203,6 +203,44 @@ def apply_manual_coords(
     return finding
 
 
+def placement_map_center(
+    target: Finding, placed: list[Finding]
+) -> tuple[float, float]:
+    """Best ``(lat, lon)`` to centre the placement map on.
+
+    Priority:
+
+    1. ``target.coordinates`` if it has any — even an UNRESOLVED finding
+       that has rough coords (e.g. extracted from a PDF table that
+       didn't land in the ortho footprint) gives the operator a useful
+       anchor.
+    2. Centroid of the placed findings — operator sees the rest of the
+       site as context.
+    3. ``(0, 0)`` — last-resort. The operator zooms / pans from there.
+
+    Pure-function so the map-click panel can stay thin.
+    """
+    if target.coordinates is not None:
+        return (target.coordinates.y, target.coordinates.x)
+    lats: list[float] = []
+    lons: list[float] = []
+    for finding in placed:
+        if finding.coordinates is not None:
+            lats.append(finding.coordinates.y)
+            lons.append(finding.coordinates.x)
+    if lats and lons:
+        return (sum(lats) / len(lats), sum(lons) / len(lons))
+    return (0.0, 0.0)
+
+
+def coord_label(lat: float | None, lon: float | None) -> str:
+    """Render a ``(lat, lon)`` pair as a human-readable string. Used
+    by the placement panel's "Captured" display."""
+    if lat is None or lon is None:
+        return "—"
+    return f"{lat:.6f}, {lon:.6f}"
+
+
 # ---------------------------------------------------------------------------
 # Site discovery
 # ---------------------------------------------------------------------------
