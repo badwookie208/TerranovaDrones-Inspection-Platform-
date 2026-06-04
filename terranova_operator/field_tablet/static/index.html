@@ -14,6 +14,22 @@
 
   <main>
     <form id="intake-form" autocomplete="off">
+      <section class="card" id="auth-card" hidden>
+        <h2>Office code</h2>
+        <p class="muted">Read the 6-digit code off the office laptop screen.</p>
+        <label>
+          <span>Code <em>required</em></span>
+          <input
+            name="auth_code"
+            inputmode="numeric"
+            pattern="[0-9]{6}"
+            maxlength="6"
+            autocomplete="off"
+            placeholder="123456"
+          />
+        </label>
+      </section>
+
       <section class="card">
         <h2>Site</h2>
         <label>

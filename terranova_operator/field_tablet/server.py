@@ -29,6 +29,7 @@ pilot.
 """
 
 import logging
+import secrets
 import socket
 from pathlib import Path
 from typing import Callable
@@ -65,6 +66,7 @@ class IrradianceReadingPayload(BaseModel):
 
 class IntakeSubmissionPayload(BaseModel):
     short_id: str = Field(..., min_length=1)
+    auth_code: str = ""
     pilot: str = ""
     pilot_credential: str = ""
     aircraft: str = ""
@@ -86,6 +88,7 @@ class IntakeSubmissionPayload(BaseModel):
 def build_app(
     repo_root: Path,
     on_submission: Callable[[str], None] | None = None,
+    auth_code: str | None = None,
 ) -> FastAPI:
     """Build the FastAPI app rooted at ``repo_root``.
 
@@ -94,6 +97,15 @@ def build_app(
     :class:`FieldTabletServer` wires this to a Qt signal so the
     office-side GUI knows to re-read the draft. Tests pass a simple
     list-append callback.
+
+    ``auth_code`` — when set, the POST handler requires the inbound
+    ``auth_code`` field to match. The operator panel generates a
+    fresh 6-digit code per server start (PR #68) so a pilot has to
+    read the code off the office laptop's screen before they can
+    submit, closing the "anyone on the LAN can POST" hole left open
+    in PR #53. ``None`` (the default) keeps the legacy "no auth"
+    behavior — useful for the test fixtures that exercise the rest
+    of the surface.
 
     Factored out so tests can drive the endpoints via ``TestClient``
     without spinning a real uvicorn loop.
@@ -114,8 +126,17 @@ def build_app(
     def healthz() -> dict:
         return {"status": "ok"}
 
+    @app.get("/api/auth-config")
+    def auth_config() -> dict:
+        """Probe endpoint the tablet form uses on page load — lets it
+        show / hide the auth-code input without exposing the code
+        itself (the pilot reads the code off the operator screen)."""
+        return {"required": auth_code is not None}
+
     @app.post("/api/intake-submit")
     def intake_submit(payload: IntakeSubmissionPayload) -> dict:
+        if auth_code is not None and payload.auth_code != auth_code:
+            raise HTTPException(status_code=401, detail="invalid or missing auth_code")
         draft = load_draft(repo_root, payload.short_id) or IntakeDraft(
             short_id=payload.short_id
         )
@@ -185,6 +206,18 @@ def build_lan_url(host: str | None = None, port: int = DEFAULT_PORT) -> str:
     return f"http://{host or detect_lan_ip()}:{port}/"
 
 
+def generate_auth_code() -> str:
+    """Six-digit numeric auth code, zero-padded.
+
+    Uses :mod:`secrets` so it's not predictable from process state.
+    Six digits = 1M possibilities; combined with the LAN-only posture
+    and one-attempt-per-tablet-screen it's strong enough for the
+    threat model documented in the
+    terranova-field-tablet-lan-gotchas memory.
+    """
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
 class FieldTabletServer(QThread):
     started_listening = Signal(str)
     stopped_listening = Signal()
@@ -195,11 +228,13 @@ class FieldTabletServer(QThread):
         self,
         repo_root: Path,
         port: int = DEFAULT_PORT,
+        auth_code: str | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._repo_root = repo_root
         self._port = port
+        self._auth_code = auth_code
         self._uvicorn_server: uvicorn.Server | None = None
 
     def url(self) -> str:
@@ -208,8 +243,15 @@ class FieldTabletServer(QThread):
     def port(self) -> int:
         return self._port
 
+    def auth_code(self) -> str | None:
+        return self._auth_code
+
     def run(self) -> None:
-        app = build_app(self._repo_root, on_submission=self._emit_submission)
+        app = build_app(
+            self._repo_root,
+            on_submission=self._emit_submission,
+            auth_code=self._auth_code,
+        )
         config = uvicorn.Config(
             app,
             host="0.0.0.0",
