@@ -99,14 +99,43 @@ def test_resolve_subcommand_with_asset_db(
     assert out[0].confidence_tier == ConfidenceTier.DB_APPROX
 
 
-def test_extract_subcommand_is_stubbed(capsys, tmp_path: Path):
-    pdf = tmp_path / "fake.pdf"
-    pdf.write_bytes(b"%PDF-1.4\n%fake\n")
-    rc = main(["extract", "--pdf", str(pdf)])
-    assert rc == 2
-    err = capsys.readouterr().err
-    assert "not implemented" in err
-    assert "PR C" in err
+def test_extract_subcommand_writes_findings_json(
+    tmp_path: Path, capsys, monkeypatch
+):
+    """End-to-end extract on a real (matplotlib-built) PDF."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    pdf = tmp_path / "report.pdf"
+    fig = plt.figure(figsize=(8.5, 11))
+    ax = fig.add_subplot(111)
+    ax.axis("off")
+    ax.text(
+        0.1,
+        0.8,
+        "Panel MOD-08 with bypass diode failure at 31.6, -103.5.",
+        fontsize=10,
+    )
+    fig.savefig(pdf, format="pdf")
+    plt.close(fig)
+
+    out = tmp_path / "findings.json"
+    rc = main([
+        "extract",
+        "--pdf", str(pdf),
+        "--findings-out", str(out),
+    ])
+    assert rc == 0
+    assert out.is_file()
+
+    findings = load_findings(out)
+    assert len(findings) >= 1
+    assert findings[0].source == FindingSource.CUSTOMER_PDF
+    msg = capsys.readouterr().out
+    assert "extracted" in msg
+    assert "1 PDF(s)" in msg
 
 
 def test_render_subcommand_is_stubbed(capsys, synth_ortho_path: Path, tmp_path: Path):

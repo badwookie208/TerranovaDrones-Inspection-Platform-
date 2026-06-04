@@ -84,5 +84,16 @@ httpx==0.28.1
 # backend, which Pillow above already satisfies. MIT.
 qrcode==8.0
 
+# Customer-PDF extraction (tnv/customer_pdf/extractors/, PR C of the
+# customer-PDF arc). pdfplumber wraps pdfminer.six for native text + table
+# extraction (MIT). pytesseract is the OCR fallback for scanned/photo PDFs
+# (Apache 2.0); the tesseract binary itself is NOT bundled — the OCR layer
+# checks pytesseract.get_tesseract_version() at call time and gracefully
+# degrades when the binary is missing. The optional Anthropic JSON-coerce
+# pass (PR F) is lazy-imported in tnv.customer_pdf.extractors.coerce so
+# the SDK dep stays unpinned until that PR.
+pdfplumber==0.11.7
+pytesseract==0.3.13
+
 # Vulnerability scanning
 pip-audit==2.10.0
