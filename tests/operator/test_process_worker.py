@@ -8,6 +8,28 @@ substation, and agriculture each run a 2-stage pipeline
 against sentinel returns so the worker's stage_started /
 stage_finished signal lifecycle is exercised without spinning up the
 real ML inference or rasterio reads.
+
+Sync-start fixture (PR #76)
+---------------------------
+
+``ProcessWorker.start`` is monkeypatched module-wide to use
+``QTimer.singleShot(0, self.run)`` instead of the real
+``QThread.start()``. The signal sequence we're verifying
+(``started_work`` → ``stage_started`` → … → ``finished_work``) is
+identical either way: ``PipelineWorker.run`` is pure Python and Qt's
+signal delivery doesn't care whether the emitter lives on a
+worker thread or the main thread. What changes is that we never
+spawn an OS thread, so the cumulative QThread shell leak that's
+been crashing the Windows runner since PR #55 (chased through PRs
+#61 / #62 / #72 / #74) can't accumulate — there's nothing to
+accumulate.
+
+Tests that need the *real* QThread lifecycle (start → run on
+background thread → join) live in ``test_workers.py`` against the
+base :class:`PipelineWorker` and run in the ``operator`` shard. This
+file's tests don't exercise the threading aspect; they exercise the
+orchestration + dispatch + failure-propagation logic that's pure
+Python regardless of which thread it runs on.
 """
 
 from pathlib import Path
@@ -17,11 +39,25 @@ import pytest
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 
+from PySide6.QtCore import QTimer
+
 from terranova_operator.workers.process_worker import (
     SOLAR_STAGES,
     ProcessWorker,
     stages_for_vertical,
 )
+
+
+@pytest.fixture(autouse=True)
+def _sync_process_worker_start(monkeypatch):
+    """Module-wide: every ``ProcessWorker.start()`` call dispatches
+    ``run()`` synchronously through ``QTimer.singleShot(0, ...)``
+    instead of spawning a native thread. See the module docstring
+    for why this is correct."""
+    def _sync_start(self) -> None:
+        QTimer.singleShot(0, self.run)
+
+    monkeypatch.setattr(ProcessWorker, "start", _sync_start)
 
 
 def _patch_solar_pipeline(monkeypatch, results: dict | None = None):
