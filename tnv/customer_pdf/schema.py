@@ -76,6 +76,38 @@ class ConfidenceTier(str, Enum):
     """No tier succeeded; finding requires manual placement."""
 
 
+class ReviewState(str, Enum):
+    """Operator's review verdict on a finding.
+
+    Orthogonal to :class:`ConfidenceTier` — a finding can have
+    centimetre-grade coordinates AND be reviewed-and-dismissed (e.g.
+    "yes I see the thermal anomaly but it's a shadow from the row
+    behind, not a defect"). Today this is the audit-trail gap the
+    2026-06-04 technician assessment flagged: the only "needs
+    attention" state was UNRESOLVED, which conflates "we couldn't
+    place it" with "we haven't looked at it." This enum splits that
+    apart.
+
+    Default :attr:`PENDING` for every freshly-extracted finding so
+    the customer-PDF arc's existing read/write paths stay backward-
+    compatible — old extracted.json files without a ``review_state``
+    field round-trip as ``pending``.
+    """
+
+    PENDING = "pending"
+    """Operator hasn't reviewed yet. The default."""
+
+    CONFIRMED = "confirmed"
+    """Operator reviewed and confirms the finding is a real defect."""
+
+    DISMISSED = "dismissed"
+    """Operator reviewed and marks the finding as a known-good /
+    false-positive / shadow / etc. The finding stays in the file —
+    audit trail demands we keep the record — but the rendering
+    layer can filter it out of the labeled ortho if the deliverable
+    excludes dismissed items."""
+
+
 @dataclass
 class Coordinates:
     """A point in space, tagged with its CRS so the resolver can
@@ -157,6 +189,11 @@ class Finding:
       back to the raw acquisition for EXIF / flight-log fallback.
     * ``coordinates`` / ``pixel_position`` — spatial location;
       populated by the resolver.
+    * ``review_state`` — :class:`ReviewState`; ``PENDING`` until the
+      operator marks the finding confirmed or dismissed in the
+      review panel (PR #79). Orthogonal to confidence_tier — a
+      finding can be precisely-placed AND reviewed-dismissed if the
+      operator decides it's a known good.
     * ``notes`` — free-text from the operator or PDF extraction.
     """
 
@@ -173,6 +210,7 @@ class Finding:
     timestamp: str = ""
     coordinates: Coordinates | None = None
     pixel_position: PixelPosition | None = None
+    review_state: ReviewState = ReviewState.PENDING
     notes: str = ""
 
     # ----------------------------------------------------------------
@@ -193,6 +231,7 @@ class Finding:
         source_frame: str = "",
         timestamp: str = "",
         coordinates: Coordinates | None = None,
+        review_state: ReviewState = ReviewState.PENDING,
         notes: str = "",
     ) -> Finding:
         """Construct a Finding with a fresh UUID4 ``finding_id``.
@@ -212,6 +251,7 @@ class Finding:
             source_frame=source_frame,
             timestamp=timestamp,
             coordinates=coordinates,
+            review_state=review_state,
             notes=notes,
         )
 
@@ -234,6 +274,7 @@ class Finding:
             "timestamp": self.timestamp,
             "coordinates": self.coordinates.to_dict() if self.coordinates else None,
             "pixel_position": self.pixel_position.to_dict() if self.pixel_position else None,
+            "review_state": self.review_state.value,
             "notes": self.notes,
         }
 
@@ -255,6 +296,7 @@ class Finding:
             timestamp=str(d.get("timestamp", "")),
             coordinates=Coordinates.from_dict(coords_raw) if coords_raw else None,
             pixel_position=PixelPosition.from_dict(pixel_raw) if pixel_raw else None,
+            review_state=ReviewState(d.get("review_state", "pending")),
             notes=str(d.get("notes", "")),
         )
 

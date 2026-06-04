@@ -17,6 +17,7 @@ from tnv.customer_pdf.schema import (
     Finding,
     FindingSource,
     PixelPosition,
+    ReviewState,
     dump_findings,
     load_findings,
 )
@@ -151,6 +152,55 @@ def test_coordinates_round_trip_without_elevation():
     restored = Coordinates.from_dict(original.to_dict())
     assert restored == original
     assert restored.elevation_m is None
+
+
+# ---------------------------------------------------------------------------
+# ReviewState (PR #79)
+# ---------------------------------------------------------------------------
+
+
+def test_review_state_values_are_documented_strings():
+    assert ReviewState.PENDING.value == "pending"
+    assert ReviewState.CONFIRMED.value == "confirmed"
+    assert ReviewState.DISMISSED.value == "dismissed"
+    assert {m.value for m in ReviewState} == {"pending", "confirmed", "dismissed"}
+
+
+def test_finding_defaults_review_state_to_pending():
+    f = Finding.new(source=FindingSource.CUSTOMER_PDF)
+    assert f.review_state == ReviewState.PENDING
+
+
+def test_finding_new_accepts_review_state_override():
+    f = Finding.new(
+        source=FindingSource.OWN_INSPECTION,
+        review_state=ReviewState.DISMISSED,
+    )
+    assert f.review_state == ReviewState.DISMISSED
+
+
+def test_finding_round_trip_preserves_review_state():
+    original = Finding.new(
+        source=FindingSource.CUSTOMER_PDF,
+        review_state=ReviewState.CONFIRMED,
+    )
+    restored = Finding.from_dict(original.to_dict())
+    assert restored.review_state == ReviewState.CONFIRMED
+
+
+def test_from_dict_treats_missing_review_state_as_pending():
+    """Backward-compat: extracted.json files written before PR #79
+    have no ``review_state`` key. They must round-trip as PENDING."""
+    payload = {
+        "finding_id": "abc",
+        "component_id": "MOD-1",
+        "component_type": "",
+        "defect_type": "",
+        "severity": "",
+        "source": "customer_pdf",
+    }
+    restored = Finding.from_dict(payload)
+    assert restored.review_state == ReviewState.PENDING
 
 
 def test_pixel_position_round_trip():

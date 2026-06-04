@@ -38,6 +38,7 @@ from tnv.customer_pdf.schema import (
     Coordinates,
     Finding,
     FindingSource,
+    ReviewState,
 )
 from tnv.ortho_io import OrthoContext
 
@@ -123,6 +124,7 @@ _DATAFRAME_COLUMNS: tuple[str, ...] = (
     "defect_type",
     "severity",
     "confidence_tier",
+    "review_state",
     "latitude",
     "longitude",
     "pixel_col",
@@ -130,6 +132,12 @@ _DATAFRAME_COLUMNS: tuple[str, ...] = (
     "timestamp",
     "notes",
 )
+
+REVIEW_STATE_CHOICES: tuple[str, ...] = tuple(s.value for s in ReviewState)
+"""Drop-down options for the review_state column in the Streamlit
+data editor. Keep in declaration order — pending / confirmed /
+dismissed — so the editor's dropdown lists them top-to-bottom in the
+order the operator typically walks through them."""
 
 
 def findings_to_dataframe(findings: list[Finding]) -> pd.DataFrame:
@@ -148,6 +156,7 @@ def findings_to_dataframe(findings: list[Finding]) -> pd.DataFrame:
             "defect_type": f.defect_type,
             "severity": f.severity,
             "confidence_tier": f.confidence_tier.value,
+            "review_state": f.review_state.value,
             "latitude": f.coordinates.y if f.coordinates else None,
             "longitude": f.coordinates.x if f.coordinates else None,
             "pixel_col": f.pixel_position.col if f.pixel_position else None,
@@ -157,6 +166,34 @@ def findings_to_dataframe(findings: list[Finding]) -> pd.DataFrame:
         })
     df = pd.DataFrame(rows, columns=list(_DATAFRAME_COLUMNS))
     return df
+
+
+def apply_review_state_edits(
+    findings: list[Finding],
+    edits: dict[str, str],
+) -> int:
+    """Apply ``{finding_id: new_state}`` updates to ``findings`` in
+    place. Returns the count of findings whose state actually changed
+    (so the UI can show "saved N updates").
+
+    Invalid review-state strings are skipped silently — the dataframe
+    editor's selectbox column constrains to legal values, but a
+    defensive parse keeps us safe against future widget changes.
+    """
+    by_id = {f.finding_id: f for f in findings}
+    changed = 0
+    for finding_id, raw in (edits or {}).items():
+        target = by_id.get(finding_id)
+        if target is None:
+            continue
+        try:
+            new_state = ReviewState(raw)
+        except ValueError:
+            continue
+        if target.review_state != new_state:
+            target.review_state = new_state
+            changed += 1
+    return changed
 
 
 def split_unplaced(findings: list[Finding]) -> tuple[list[Finding], list[Finding]]:
