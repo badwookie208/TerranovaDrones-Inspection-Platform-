@@ -44,8 +44,8 @@ inspection PDFs (the *what*) with Terra Nova's flight data and orthomosaics
 | B  | `resolver.py` + `exif_reader.py` + `flight_log.py` + `ortho_io.py` (top-level) | ✅ PR #59 |
 | C  | `extractors/` — pdfplumber + heuristics + tesseract OCR + optional Anthropic JSON-coerce | ✅ PR #64 |
 | D  | `rendering/` — label drawing on ortho + asset plugins (solar shipped) | ✅ PR #65 |
-| E  | Streamlit integration in `frontend/app.py` + `frontend/customer_pdf_review.py` | ✅ this PR |
-| F  | NL query chat (Anthropic dep needed) | ☐ next |
+| E  | Streamlit integration in `frontend/app.py` + `frontend/customer_pdf_review.py` | ✅ PR #66 |
+| F  | NL query chat in `frontend/customer_pdf_chat.py` | ✅ this PR |
 
 ## Streamlit integration (PR E)
 
@@ -72,6 +72,30 @@ view-switcher (`Detection Review` / `Customer PDF`). Selecting
 The Streamlit layer is intentionally thin — the persistence /
 projection / placement helpers live in `frontend/customer_pdf_io.py`
 so they're unit-testable without a Streamlit AppTest.
+
+## NL chat (PR F)
+
+A sixth panel — "Ask the findings" — lets the operator type natural-
+language questions over the structured findings. Example prompts the
+brief calls out:
+
+- *which components have no coordinate yet*
+- *show all critical-severity findings from the customer PDF*
+- *how many panels did their report flag vs. mine*
+
+The chat operates over the structured findings JSON, not the raw
+PDF text — Claude is given the system prompt + the full
+`extracted.json` / `resolved.json` payload, then the operator's
+question. Source provenance is baked into the system prompt:
+`customer_pdf` findings are the customer's claim, `own_inspection`
+findings are Terra Nova's, and Claude must filter accordingly when
+asked "theirs vs ours" questions.
+
+Requires `anthropic` (pinned at v0.105.2) + `ANTHROPIC_API_KEY` in
+the environment. Without either, panel 6 shows a setup hint instead
+of a broken widget. The chat helper module
+(`frontend/customer_pdf_chat.py`) is pure-Python; the Streamlit
+panel wiring lives in `frontend/customer_pdf_review.py`.
 
 ## Extractor dispatch (PR C)
 

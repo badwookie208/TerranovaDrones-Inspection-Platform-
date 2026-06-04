@@ -63,6 +63,7 @@ def test_view_renders_panels_when_a_site_exists(tmp_path: Path):
         "3 · Review extracted findings",
         "4 · Manual placement",
         "5 · Labeled ortho",
+        "6 · Ask the findings",
     ]
     for header in expected:
         assert any(header in (txt or "") for txt in subheader_texts), header

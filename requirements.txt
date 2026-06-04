@@ -89,11 +89,18 @@ qrcode==8.0
 # extraction (MIT). pytesseract is the OCR fallback for scanned/photo PDFs
 # (Apache 2.0); the tesseract binary itself is NOT bundled — the OCR layer
 # checks pytesseract.get_tesseract_version() at call time and gracefully
-# degrades when the binary is missing. The optional Anthropic JSON-coerce
-# pass (PR F) is lazy-imported in tnv.customer_pdf.extractors.coerce so
-# the SDK dep stays unpinned until that PR.
+# degrades when the binary is missing.
 pdfplumber==0.11.7
 pytesseract==0.3.13
+
+# Customer-PDF NL chat (PR F of the customer-PDF arc;
+# frontend/customer_pdf_chat.py). The SDK was deliberately unpinned through
+# PRs A-E so the dep decision could be deferred; now pinned because PR F
+# ships both the JSON-coerce path (extractors/coerce.py) and the operator-
+# facing chat surface (Streamlit). MIT license. Calls gated on
+# ANTHROPIC_API_KEY at runtime so a fresh install without a key gracefully
+# degrades rather than crashing.
+anthropic==0.105.2
 
 # Vulnerability scanning
 pip-audit==2.10.0
