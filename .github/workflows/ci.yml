@@ -20,13 +20,21 @@ permissions:
 
 jobs:
   test:
-    name: pytest (${{ matrix.python-version }} / ${{ matrix.os }})
+    # Sharded into operator + tnv to halve per-job state accumulation
+    # (the Windows pytest job has been intermittently aborting at
+    # ~10-20% with no traceback since PR #55 — see CI flake memory.
+    # The orphan-QThread + gc.collect fixes in PR #61/#62 reduced but
+    # didn't eliminate the flake; structural fix is to keep per-process
+    # handle/memory state bounded by running fewer tests per job).
+    # `shard` selects which subset of tests this job runs.
+    name: pytest (${{ matrix.shard }} / ${{ matrix.python-version }} / ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest]
         python-version: ['3.13']
+        shard: [operator, tnv]
 
     steps:
       - name: Checkout
@@ -47,25 +55,33 @@ jobs:
       - name: Show installed versions (audit-trail)
         run: pip list
 
-      - name: Run pytest
+      - name: Run pytest (operator shard)
+        if: matrix.shard == 'operator'
         env:
           # Operator HMI tests under tests/operator/ drive PySide6 widgets;
           # the Windows runner has no display, so force the offscreen Qt
           # platform plugin for the whole pytest invocation.
           QT_QPA_PLATFORM: offscreen
-          # Diagnostics for the recurring "abort at ~13% with no traceback"
-          # CI flake (first seen on PR #55, worsened through #58/#59 to
-          # needing 3 attempts to land green). Enable faulthandler globally
-          # so a Windows access violation / SIGABRT inside PySide6 or any
-          # native ext dumps a Python traceback to stderr instead of
-          # silently exiting 1; unbuffer stdout so the dot-progress and
-          # any prints survive the crash. The verbose `-v` flag names each
-          # test as it runs, so even when faulthandler can't catch the
-          # exit, the CI log tail still tells us which test was running
-          # at abort time.
+          # See the PR #60 entry in memory for why these are pinned to '1'
+          # — faulthandler so a Windows access violation inside PySide6
+          # dumps a Python traceback; unbuffer so the dot-progress and
+          # any prints survive the crash. Verbose / long-tb so the CI log
+          # tail names the last test if pytest does exit silently.
           PYTHONFAULTHANDLER: '1'
           PYTHONUNBUFFERED: '1'
-        run: pytest --verbose --tb=long
+        run: pytest tests/operator --verbose --tb=long
+
+      - name: Run pytest (tnv shard)
+        if: matrix.shard == 'tnv'
+        env:
+          # tnv tests don't touch Qt directly but a few do import
+          # operator code transitively; keep the offscreen platform set
+          # so transitive Qt initialisation doesn't try to open a real
+          # display.
+          QT_QPA_PLATFORM: offscreen
+          PYTHONFAULTHANDLER: '1'
+          PYTHONUNBUFFERED: '1'
+        run: pytest tests --ignore=tests/operator --verbose --tb=long
 
   e2e:
     name: playwright (terranova frontend)
