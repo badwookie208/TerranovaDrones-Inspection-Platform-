@@ -34,6 +34,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from frontend import customer_pdf_chat
 from frontend.customer_pdf_io import (
     apply_manual_coords,
     extracted_findings_path,
@@ -80,6 +81,7 @@ def render(repo_root: Path) -> None:
     _review_panel(site_dir)
     _manual_placement_panel(site_dir)
     _map_panel(site_dir)
+    _chat_panel(site_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +262,61 @@ def _map_panel(site_dir: Path) -> None:
         )
         return
     st.image(str(png), caption=f"{ortho.stem}-labeled.png", use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
+# Panel 6 — NL chat over the structured findings (PR F)
+# ---------------------------------------------------------------------------
+
+
+def _chat_panel(site_dir: Path) -> None:
+    st.subheader("6 · Ask the findings")
+    if not customer_pdf_chat.is_available():
+        st.info(
+            "The chat needs the `anthropic` Python SDK and an "
+            "`ANTHROPIC_API_KEY` environment variable. With both in "
+            "place, ask questions like *which components have no "
+            "coordinate yet*, *show me critical findings from the "
+            "customer PDF*, or *how many panels did the customer flag "
+            "vs. ours*."
+        )
+        return
+    findings = _load_current(site_dir)
+    if not findings:
+        st.info("Run extraction (panel 2) first; the chat answers over the structured findings.")
+        return
+
+    history_key = f"customer_pdf_chat_history_{site_dir.name}"
+    history: list[customer_pdf_chat.ChatMessage] = st.session_state.setdefault(
+        history_key, []
+    )
+
+    cols = st.columns([5, 1])
+    cols[0].caption(f"Chat operates over {len(findings)} finding(s) currently on disk.")
+    if cols[1].button("Clear chat", key=f"customer_pdf_chat_clear_{site_dir.name}"):
+        history.clear()
+        st.rerun()
+
+    for msg in history:
+        with st.chat_message(msg.role):
+            st.write(msg.content)
+
+    question = st.chat_input(
+        "Ask about the findings…",
+        key=f"customer_pdf_chat_input_{site_dir.name}",
+    )
+    if not question:
+        return
+    history.append(customer_pdf_chat.ChatMessage(role="user", content=question))
+    with st.chat_message("user"):
+        st.write(question)
+    with st.spinner("Thinking…"):
+        reply = customer_pdf_chat.ask(findings, question, history=history[:-1])
+    if not reply:
+        reply = "(no response — check ANTHROPIC_API_KEY and the run log)"
+    history.append(customer_pdf_chat.ChatMessage(role="assistant", content=reply))
+    with st.chat_message("assistant"):
+        st.write(reply)
 
 
 # ---------------------------------------------------------------------------
