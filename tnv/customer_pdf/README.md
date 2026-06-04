@@ -63,9 +63,11 @@ view-switcher (`Detection Review` / `Customer PDF`). Selecting
 4. **Review table** — `st.dataframe` over the projected findings with
    source / severity / confidence / coords / pixel position columns.
 5. **Manual placement** — operator picks an UNRESOLVED / unplaced
-   finding, types lat/lon, and the entry is stamped
-   `ConfidenceTier.MANUAL`. Caller re-runs the resolver to snap to
-   pixel space.
+   finding, drops a pin on a Folium map (or types lat/lon directly),
+   and the entry is stamped `ConfidenceTier.MANUAL`. Caller re-runs
+   the resolver to snap to pixel space. Map centres on the target's
+   existing coords → centroid of placed findings → `(0, 0)`; shows
+   placed findings as small navy dots for context (PR #70).
 6. **Labeled ortho** — inline preview of the PR D `*-labeled.png`
    when present; otherwise a copy-pasteable CLI hint.
 
