@@ -151,6 +151,20 @@ def _qt_resource_cleanup():
     except RuntimeError:
         pass
 
+    # When this test left a live QThread behind, force a Python GC pass
+    # so the Python wrapper + qtbot signal-connection objects (which
+    # hold references back to the worker via their slot closures) drop
+    # their refcounts and the C++ thread shell actually frees. Without
+    # this, PR #61's gc.get_objects() walk SAW the orphan thread and
+    # waited on it but the C++ object stayed alive because Python still
+    # held the wrapper — the CI runner aborted mid-test on
+    # test_process_worker.py::test_unknown_vertical_emits_failed_value_
+    # error around 19%. Gating on ``threads`` keeps the common case
+    # (most tests have no live QThread at teardown) free of the gc cost
+    # — full suite went 17s → 33s when we collected unconditionally.
+    if threads:
+        gc.collect()
+
 
 def _write(path: Path, contents: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
