@@ -18,6 +18,12 @@ Two visual axes for every marker:
 
 UNRESOLVED findings (no resolver tier succeeded) get a diamond
 overlay regardless of source so the operator can manually place them.
+
+DISMISSED findings (PR #80, follow-on to PR #79's review_state) get
+a grey diagonal "✗" cross overlay. The marker still draws so the
+customer can see what was reviewed — transparency over silent
+omission — but the cross signals "looked, decided this isn't a
+defect."
 """
 
 from typing import Protocol
@@ -29,6 +35,7 @@ from tnv.customer_pdf.schema import (
     ConfidenceTier,
     Finding,
     FindingSource,
+    ReviewState,
 )
 
 
@@ -36,6 +43,9 @@ _BADGE_BG = (255, 255, 255)
 _BADGE_TEXT = (27, 42, 74)  # NAVY
 _LABEL_HALO = (255, 255, 255)
 _LABEL_TEXT = (27, 42, 74)
+_DISMISSED_COLOR = (130, 130, 130)
+_DISMISSED_HALF = 12
+_DISMISSED_LINE_WIDTH = 3
 
 
 class AssetPlugin(Protocol):
@@ -134,6 +144,39 @@ def draw_unresolved_flag(
         return
     points = [(x, y - 10), (x + 10, y), (x, y + 10), (x - 10, y)]
     draw.polygon(points, outline=palette.unresolved, width=2)
+
+
+def draw_dismissed_overlay(
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    finding: Finding,
+) -> None:
+    """Grey diagonal ✗ cross for findings marked
+    :attr:`ReviewState.DISMISSED` in the review panel.
+
+    The marker itself still draws (audit-trail transparency — the
+    customer can see what was inspected) but the cross signals
+    "reviewed and waived" so the operator and the customer reading
+    the deliverable both know it doesn't count against the defect
+    tally.
+
+    No-op for PENDING and CONFIRMED findings.
+    """
+    if finding.review_state != ReviewState.DISMISSED:
+        return
+    draw.line(
+        [(x - _DISMISSED_HALF, y - _DISMISSED_HALF),
+         (x + _DISMISSED_HALF, y + _DISMISSED_HALF)],
+        fill=_DISMISSED_COLOR,
+        width=_DISMISSED_LINE_WIDTH,
+    )
+    draw.line(
+        [(x - _DISMISSED_HALF, y + _DISMISSED_HALF),
+         (x + _DISMISSED_HALF, y - _DISMISSED_HALF)],
+        fill=_DISMISSED_COLOR,
+        width=_DISMISSED_LINE_WIDTH,
+    )
 
 
 def draw_label_text(

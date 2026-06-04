@@ -266,6 +266,84 @@ def test_inverter_customer_pdf_is_outline_only():
     assert image.getpixel((86, 100)) != (255, 255, 255, 255)
 
 
+# ---------------------------------------------------------------------------
+# DISMISSED overlay (PR #80)
+# ---------------------------------------------------------------------------
+
+
+def _count_grey_pixels(image) -> int:
+    """Tally pixels that match the DISMISSED overlay grey (130,130,130)."""
+    grey = (130, 130, 130, 255)
+    return sum(
+        1
+        for x in range(image.width)
+        for y in range(image.height)
+        if image.getpixel((x, y)) == grey
+    )
+
+
+def test_dismissed_finding_draws_grey_cross():
+    from tnv.customer_pdf.schema import ReviewState
+
+    image, draw, font = _draw_target()
+    finding = _finding(component_id="MOD-D")
+    finding.review_state = ReviewState.DISMISSED
+    SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+    # The diagonals span ±12 px; some grey pixels MUST exist on the
+    # canvas after rendering.
+    assert _count_grey_pixels(image) > 0
+    # Specifically, the centre should be on one of the diagonals.
+    assert image.getpixel((100, 100)) == (130, 130, 130, 255)
+    # And the four corners of the cross.
+    for dx, dy in ((-12, -12), (12, 12), (-12, 12), (12, -12)):
+        assert image.getpixel((100 + dx, 100 + dy)) == (130, 130, 130, 255), (
+            f"cross corner ({dx},{dy}) not painted"
+        )
+
+
+def test_pending_finding_does_not_draw_grey_cross():
+    image, draw, font = _draw_target()
+    finding = _finding(component_id="MOD-P")
+    # Default review_state is PENDING.
+    SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+    assert _count_grey_pixels(image) == 0
+
+
+def test_confirmed_finding_does_not_draw_grey_cross():
+    from tnv.customer_pdf.schema import ReviewState
+
+    image, draw, font = _draw_target()
+    finding = _finding(component_id="MOD-C")
+    finding.review_state = ReviewState.CONFIRMED
+    SolarPlugin().render_marker(draw, 100, 100, finding, SeverityPalette(), font)
+    assert _count_grey_pixels(image) == 0
+
+
+def test_dismissed_helper_fires_only_for_dismissed_finding():
+    """Test the primitive in isolation — same pattern as
+    test_draw_source_badge_only_fires_for_customer_pdf."""
+    from tnv.customer_pdf.rendering.asset_plugins._base import (
+        draw_dismissed_overlay,
+    )
+    from tnv.customer_pdf.schema import ReviewState
+
+    def _count_non_white(review_state):
+        image, draw, _ = _draw_target()
+        finding = _finding()
+        finding.review_state = review_state
+        draw_dismissed_overlay(draw, 100, 100, finding)
+        return sum(
+            1
+            for x in range(200)
+            for y in range(200)
+            if image.getpixel((x, y)) != (255, 255, 255, 255)
+        )
+
+    assert _count_non_white(ReviewState.PENDING) == 0
+    assert _count_non_white(ReviewState.CONFIRMED) == 0
+    assert _count_non_white(ReviewState.DISMISSED) > 0
+
+
 def test_label_text_renders_with_white_halo():
     image, draw, font = _draw_target()
     finding = _finding(component_id="MOD-42")
