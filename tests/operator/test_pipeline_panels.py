@@ -328,6 +328,95 @@ def test_ship_click_constructs_worker_with_expected_args(
     assert panel._ship_worker is not None and panel._ship_worker.started_called
 
 
+def test_sensitivity_default_for_substation_is_bcsi(qtbot, tmp_path):
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, "acme-sub-2026-05-31", name="Sub", customer_slug="acme"
+    )
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-sub-2026-05-31", "substation")
+    assert panel._sensitivity_combo.currentData() == "BCSI"
+
+
+def test_sensitivity_default_for_methane_is_ceii(qtbot, tmp_path):
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("orphan-methane-2026-05-31", "methane")
+    assert panel._sensitivity_combo.currentData() == "CEII"
+
+
+def test_sensitivity_default_for_solar_and_agriculture_is_farmer_confidential(
+    qtbot, tmp_path
+):
+    for vertical in ("solar", "agriculture", "unknown-vertical"):
+        panel = DeliverPanel(tmp_path)
+        qtbot.addWidget(panel)
+        panel.set_site(f"site-{vertical}-2026-05-31", vertical)
+        assert panel._sensitivity_combo.currentData() == "farmer_confidential", (
+            f"unexpected default for {vertical}"
+        )
+
+
+def test_sensitivity_combo_carries_all_five_dlp_choices(qtbot, tmp_path):
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    values = [
+        panel._sensitivity_combo.itemData(i)
+        for i in range(panel._sensitivity_combo.count())
+    ]
+    assert values == [
+        "public",
+        "farmer_confidential",
+        "BCSI",
+        "CEII",
+        "pseudonymised",
+    ]
+
+
+def test_operator_override_passes_through_to_worker(
+    qtbot, tmp_path, monkeypatch
+):
+    """Operator picks CEII for what would have defaulted to
+    BCSI — the override flows into the ShipWorker."""
+    make_synthetic_customer(tmp_path, "acme")
+    site = make_synthetic_site(
+        tmp_path, "acme-override-2026-05-31", name="Ov", customer_slug="acme"
+    )
+    attach_deliverable_pdf(site, name="acme-override-2026-05-31")
+
+    captured: dict = {}
+    import terranova_operator.screens.pipeline_panels.deliver as deliver_mod
+
+    class _FakeWorker:
+        def __init__(self, *args, **kwargs):
+            captured["sensitivity_class"] = kwargs.get("sensitivity_class")
+            self.finished_work = _FakeSignal()
+            self.failed = _FakeSignal()
+
+        def start(self):
+            pass
+
+    class _FakeSignal:
+        def connect(self, _slot):
+            pass
+
+    monkeypatch.setattr(deliver_mod, "ShipWorker", _FakeWorker)
+
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-override-2026-05-31", "substation")
+    assert panel._sensitivity_combo.currentData() == "BCSI"
+    # Operator overrides:
+    for idx in range(panel._sensitivity_combo.count()):
+        if panel._sensitivity_combo.itemData(idx) == "CEII":
+            panel._sensitivity_combo.setCurrentIndex(idx)
+            break
+    panel._checklist_check.setChecked(True)
+    panel._ship_btn.click()
+    assert captured["sensitivity_class"] == "CEII"
+
+
 def test_ship_click_routes_to_email_channel_when_selected(
     qtbot, tmp_path, monkeypatch
 ):
