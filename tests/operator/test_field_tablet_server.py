@@ -164,3 +164,88 @@ def test_build_lan_url_explicit_host_port():
 def test_build_lan_url_default_port():
     url = build_lan_url("10.0.0.5")
     assert url == f"http://10.0.0.5:{DEFAULT_PORT}/"
+
+
+# ---------------------------------------------------------------------------
+# Auth-code gating (PR #68)
+# ---------------------------------------------------------------------------
+
+
+def test_auth_config_endpoint_reports_no_auth_required(tmp_repo: Path):
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.get("/api/auth-config")
+    assert response.status_code == 200
+    assert response.json() == {"required": False}
+
+
+def test_auth_config_endpoint_reports_auth_required_when_code_set(tmp_repo: Path):
+    with TestClient(build_app(tmp_repo, auth_code="123456")) as client:
+        response = client.get("/api/auth-config")
+    assert response.json() == {"required": True}
+
+
+def test_submit_with_correct_auth_code_succeeds(tmp_repo: Path):
+    with TestClient(build_app(tmp_repo, auth_code="123456")) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={"short_id": "acme-test-2026-06-04-auth", "auth_code": "123456"},
+        )
+    assert response.status_code == 200
+
+
+def test_submit_with_wrong_auth_code_returns_401(tmp_repo: Path):
+    with TestClient(build_app(tmp_repo, auth_code="123456")) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={"short_id": "acme-test-2026-06-04-wrong", "auth_code": "999999"},
+        )
+    assert response.status_code == 401
+    assert "auth_code" in response.json()["detail"]
+
+
+def test_submit_without_auth_code_returns_401_when_required(tmp_repo: Path):
+    with TestClient(build_app(tmp_repo, auth_code="123456")) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={"short_id": "acme-test-2026-06-04-missing"},
+        )
+    assert response.status_code == 401
+
+
+def test_submit_without_auth_code_succeeds_when_not_required(tmp_repo: Path):
+    """Legacy behavior: when build_app gets auth_code=None, the
+    endpoint accepts payloads without an auth_code field."""
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={"short_id": "acme-test-2026-06-04-legacy"},
+        )
+    assert response.status_code == 200
+
+
+def test_failed_auth_does_not_invoke_callback(tmp_repo: Path):
+    received: list[str] = []
+    app = build_app(tmp_repo, on_submission=received.append, auth_code="123456")
+    with TestClient(app) as client:
+        client.post(
+            "/api/intake-submit",
+            json={"short_id": "acme-x", "auth_code": "wrong"},
+        )
+    assert received == []
+
+
+def test_generate_auth_code_is_six_digits():
+    from terranova_operator.field_tablet.server import generate_auth_code
+
+    code = generate_auth_code()
+    assert len(code) == 6
+    assert code.isdigit()
+
+
+def test_generate_auth_code_produces_distinct_values():
+    """1M-possibility space — two consecutive calls should ~always
+    differ. (1-in-a-million collision is acceptable test noise.)"""
+    from terranova_operator.field_tablet.server import generate_auth_code
+
+    codes = {generate_auth_code() for _ in range(20)}
+    assert len(codes) > 1

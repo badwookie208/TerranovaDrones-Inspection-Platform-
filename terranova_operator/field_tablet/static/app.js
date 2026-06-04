@@ -5,6 +5,30 @@
   const addButton = document.querySelector("#add-reading");
   const form = document.querySelector("#intake-form");
   const status = document.querySelector("#status");
+  const authCard = document.querySelector("#auth-card");
+
+  // On load, ask the server whether an auth code is required for the
+  // current session. The "Office code" card is hidden by default and
+  // only shown when the server reports `required: true`.
+  fetch("/api/auth-config")
+    .then(function (response) {
+      if (!response.ok) return null;
+      return response.json();
+    })
+    .then(function (config) {
+      if (config && config.required && authCard) {
+        authCard.hidden = false;
+        const codeInput = authCard.querySelector("input[name='auth_code']");
+        if (codeInput) {
+          codeInput.required = true;
+        }
+      }
+    })
+    .catch(function () {
+      // Network error reading the probe — leave the card hidden. The
+      // POST itself will 401 if a code was actually required, and the
+      // submit handler surfaces that.
+    });
 
   function nextSuggestedTime() {
     const rows = tbody.querySelectorAll("tr");
@@ -51,6 +75,7 @@
     const data = new FormData(form);
     return {
       short_id: (data.get("short_id") || "").toString().trim(),
+      auth_code: (data.get("auth_code") || "").toString().trim(),
       pilot: (data.get("pilot") || "").toString().trim(),
       pilot_credential: (data.get("pilot_credential") || "").toString().trim(),
       aircraft: (data.get("aircraft") || "").toString().trim(),

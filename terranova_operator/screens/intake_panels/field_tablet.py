@@ -43,6 +43,7 @@ from terranova_operator.field_tablet.server import (
     DEFAULT_PORT,
     FieldTabletServer,
     build_lan_url,
+    generate_auth_code,
 )
 from terranova_operator.screens.intake_panels._base import (
     IntakePanelBase,
@@ -120,6 +121,25 @@ class FieldTabletPanel(IntakePanelBase):
         self._qr_label.setContentsMargins(0, 8, 0, 8)
         self._qr_label.setVisible(False)
         card_layout.addWidget(self._qr_label)
+
+        # 6-digit auth code, regenerated per server start. Closes the
+        # "anyone on the LAN can POST" hole left open in PR #53 — the
+        # pilot has to read the code off this label and type it into
+        # the tablet form before they can submit.
+        self._auth_code_label = QLabel("", card)
+        self._auth_code_label.setObjectName("fieldTabletAuthCodeLabel")
+        self._auth_code_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._auth_code_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        auth_font = QFont("Consolas")
+        auth_font.setStyleHint(QFont.StyleHint.Monospace)
+        auth_font.setPointSize(28)
+        auth_font.setBold(True)
+        self._auth_code_label.setFont(auth_font)
+        self._auth_code_label.setContentsMargins(0, 4, 0, 4)
+        self._auth_code_label.setVisible(False)
+        card_layout.addWidget(self._auth_code_label)
 
         # Visible only while the server is running. Walks the four
         # blockers that turned up on the first smoke (2026-06-03 — see
@@ -225,6 +245,15 @@ class FieldTabletPanel(IntakePanelBase):
         else:
             self._qr_label.setPixmap(pixmap)
             self._qr_label.setVisible(True)
+        code = self._server.auth_code() if self._server is not None else None
+        if code:
+            self._auth_code_label.setText(
+                f"Pilot enters this code on the tablet: {code}"
+            )
+            self._auth_code_label.setVisible(True)
+        else:
+            self._auth_code_label.clear()
+            self._auth_code_label.setVisible(False)
         self._lan_hint_label.setVisible(True)
         self.serverStarted.emit(url)
 
@@ -235,6 +264,8 @@ class FieldTabletPanel(IntakePanelBase):
         self._stop_btn.setEnabled(False)
         self._qr_label.clear()
         self._qr_label.setVisible(False)
+        self._auth_code_label.clear()
+        self._auth_code_label.setVisible(False)
         self._lan_hint_label.setVisible(False)
         if self._server is not None:
             self._server.wait(2000)
@@ -249,6 +280,8 @@ class FieldTabletPanel(IntakePanelBase):
         self._stop_btn.setEnabled(False)
         self._qr_label.clear()
         self._qr_label.setVisible(False)
+        self._auth_code_label.clear()
+        self._auth_code_label.setVisible(False)
         self._lan_hint_label.setVisible(False)
 
     # ------------------------------------------------------------------
@@ -284,7 +317,12 @@ class FieldTabletPanel(IntakePanelBase):
     # ------------------------------------------------------------------
 
     def _build_server(self) -> FieldTabletServer:
-        return FieldTabletServer(self._repo_root, port=DEFAULT_PORT, parent=self)
+        return FieldTabletServer(
+            self._repo_root,
+            port=DEFAULT_PORT,
+            auth_code=generate_auth_code(),
+            parent=self,
+        )
 
     def _refresh_gate_state(self) -> None:
         if self._server is not None:
