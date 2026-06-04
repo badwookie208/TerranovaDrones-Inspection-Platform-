@@ -1,15 +1,142 @@
 (function () {
   "use strict";
 
+  const QUEUE_KEY = "tnv_field_tablet_queue";
+
   const tbody = document.querySelector("#irradiance-table tbody");
   const addButton = document.querySelector("#add-reading");
   const form = document.querySelector("#intake-form");
   const status = document.querySelector("#status");
   const authCard = document.querySelector("#auth-card");
+  const queueBadge = document.querySelector("#queue-badge");
+  const queueCount = document.querySelector("#queue-count");
+  const retryButton = document.querySelector("#queue-retry");
 
-  // On load, ask the server whether an auth code is required for the
-  // current session. The "Office code" card is hidden by default and
-  // only shown when the server reports `required: true`.
+  // ---------------------------------------------------------------------
+  // Offline submission queue
+  // ---------------------------------------------------------------------
+  //
+  // localStorage-backed queue so the pilot can fill the form out of
+  // Wi-Fi range and submit when they're back in cell signal / office
+  // LAN. Each entry is one POST payload + the timestamp it was
+  // queued + the most recent error message. The page calls
+  // `retryQueue()` once on load and again after every successful
+  // online submit; the operator can also force a retry via the
+  // "Retry now" button.
+
+  function loadQueue() {
+    try {
+      const raw = localStorage.getItem(QUEUE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function saveQueue(queue) {
+    try {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    } catch (err) {
+      // localStorage full / disabled — surface in status if possible.
+      if (status) {
+        status.textContent =
+          "Couldn't save to local queue: " + (err && err.message ? err.message : err);
+        status.className = "status err";
+      }
+    }
+  }
+
+  function genQueueId() {
+    return "q-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
+  function enqueue(payload, errorMessage) {
+    const queue = loadQueue();
+    queue.push({
+      id: genQueueId(),
+      payload: payload,
+      queuedAt: new Date().toISOString(),
+      lastError: errorMessage || "",
+    });
+    saveQueue(queue);
+    renderQueueBadge();
+  }
+
+  function removeFromQueue(id) {
+    const queue = loadQueue().filter(function (entry) {
+      return entry.id !== id;
+    });
+    saveQueue(queue);
+    renderQueueBadge();
+  }
+
+  function renderQueueBadge() {
+    if (!queueBadge || !queueCount) return;
+    const queue = loadQueue();
+    if (queue.length === 0) {
+      queueBadge.hidden = true;
+      return;
+    }
+    queueBadge.hidden = false;
+    queueCount.textContent = String(queue.length);
+  }
+
+  function postPayload(payload) {
+    return fetch("/api/intake-submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.json().then(function (body) {
+          throw new Error(body && body.detail ? body.detail : "submit failed");
+        });
+      }
+      return response.json();
+    });
+  }
+
+  function retryQueue() {
+    const queue = loadQueue();
+    if (queue.length === 0) return Promise.resolve({ sent: 0, remaining: 0 });
+    // Walk the queue sequentially. A 401 (wrong auth code) on one
+    // entry doesn't prove every entry is bad — but we still don't
+    // want to hammer the server in a tight loop, so on any failure
+    // we stop and leave the rest for the next retry.
+    let sent = 0;
+    let chain = Promise.resolve();
+    queue.forEach(function (entry) {
+      chain = chain.then(function () {
+        return postPayload(entry.payload)
+          .then(function () {
+            removeFromQueue(entry.id);
+            sent += 1;
+          })
+          .catch(function (err) {
+            // Stop on the first failure; keep remaining entries.
+            entry.lastError = err && err.message ? err.message : String(err);
+            saveQueue(loadQueue().map(function (e) {
+              return e.id === entry.id ? entry : e;
+            }));
+            return Promise.reject(err);
+          });
+      });
+    });
+    return chain
+      .then(function () {
+        return { sent: sent, remaining: 0 };
+      })
+      .catch(function () {
+        return { sent: sent, remaining: loadQueue().length };
+      });
+  }
+
+  // ---------------------------------------------------------------------
+  // Auth-code visibility probe (existing PR #68 behaviour)
+  // ---------------------------------------------------------------------
+
   fetch("/api/auth-config")
     .then(function (response) {
       if (!response.ok) return null;
@@ -26,9 +153,12 @@
     })
     .catch(function () {
       // Network error reading the probe — leave the card hidden. The
-      // POST itself will 401 if a code was actually required, and the
-      // submit handler surfaces that.
+      // POST itself will 401 if a code was actually required.
     });
+
+  // ---------------------------------------------------------------------
+  // Form behaviour (irradiance rows + payload assembly)
+  // ---------------------------------------------------------------------
 
   function nextSuggestedTime() {
     const rows = tbody.querySelectorAll("tr");
@@ -56,9 +186,11 @@
     tbody.appendChild(tr);
   }
 
-  addButton.addEventListener("click", function () {
-    addReadingRow(nextSuggestedTime(), 0);
-  });
+  if (addButton) {
+    addButton.addEventListener("click", function () {
+      addReadingRow(nextSuggestedTime(), 0);
+    });
+  }
 
   function gatherReadings() {
     const out = [];
@@ -102,26 +234,51 @@
       return;
     }
 
-    fetch("/api/intake-submit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    })
-      .then(function (response) {
-        if (!response.ok) {
-          return response.json().then(function (body) {
-            throw new Error(body && body.detail ? body.detail : "submit failed");
-          });
-        }
-        return response.json();
-      })
+    postPayload(payload)
       .then(function () {
         status.textContent = "Submitted to office.";
         status.className = "status ok";
+        // Take advantage of the just-proven connectivity to flush
+        // anything that was queued from a prior offline session.
+        return retryQueue();
+      })
+      .then(function (result) {
+        if (result && result.sent > 0) {
+          status.textContent =
+            "Submitted to office. (Also synced " + result.sent + " queued submission(s).)";
+        }
       })
       .catch(function (err) {
-        status.textContent = "Error: " + (err && err.message ? err.message : err);
-        status.className = "status err";
+        const message = err && err.message ? err.message : String(err);
+        enqueue(payload, message);
+        status.textContent =
+          "No connection — saved locally. Will retry when reachable. (" + message + ")";
+        status.className = "status warn";
       });
   });
+
+  if (retryButton) {
+    retryButton.addEventListener("click", function () {
+      status.textContent = "Retrying queued submissions…";
+      status.className = "status";
+      retryQueue().then(function (result) {
+        if (result.sent === 0 && result.remaining > 0) {
+          status.textContent = "Still no connection (" + result.remaining + " queued).";
+          status.className = "status warn";
+        } else if (result.sent > 0 && result.remaining === 0) {
+          status.textContent = "Sent " + result.sent + " queued submission(s).";
+          status.className = "status ok";
+        } else if (result.sent > 0) {
+          status.textContent =
+            "Sent " + result.sent + " queued. " + result.remaining + " still waiting.";
+          status.className = "status warn";
+        }
+      });
+    });
+  }
+
+  // Initial queue retry on page load — the pilot may have arrived
+  // back at the office and just reopened the form.
+  renderQueueBadge();
+  retryQueue();
 })();
