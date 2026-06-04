@@ -10,9 +10,11 @@ import pytest
 
 from frontend.customer_pdf_io import (
     EXTRACTED_FILENAME,
+    REVIEW_STATE_CHOICES,
     RESOLVED_FILENAME,
     apply_and_snap_placement,
     apply_manual_coords,
+    apply_review_state_edits,
     coord_label,
     extracted_findings_path,
     file_mtime_utc,
@@ -33,6 +35,7 @@ from tnv.customer_pdf.schema import (
     Finding,
     FindingSource,
     PixelPosition,
+    ReviewState,
 )
 
 
@@ -135,6 +138,7 @@ def test_findings_to_dataframe_has_stable_columns():
         "defect_type",
         "severity",
         "confidence_tier",
+        "review_state",
         "latitude",
         "longitude",
         "pixel_col",
@@ -142,6 +146,17 @@ def test_findings_to_dataframe_has_stable_columns():
         "timestamp",
         "notes",
     ]
+
+
+def test_findings_to_dataframe_includes_review_state_defaulting_to_pending():
+    df = findings_to_dataframe([_make_finding()])
+    assert df.loc[0, "review_state"] == "pending"
+
+
+def test_review_state_choices_is_pending_confirmed_dismissed_in_order():
+    """Drop-down option order — operator typically walks pending →
+    confirmed → dismissed in that direction."""
+    assert REVIEW_STATE_CHOICES == ("pending", "confirmed", "dismissed")
 
 
 def test_findings_to_dataframe_projects_coordinates_and_pixel():
@@ -316,6 +331,50 @@ def test_coord_label_em_dash_when_either_is_none():
     assert coord_label(None, -103.5) == "—"
     assert coord_label(31.6, None) == "—"
     assert coord_label(None, None) == "—"
+
+
+# ---------------------------------------------------------------------------
+# apply_review_state_edits (PR #79)
+# ---------------------------------------------------------------------------
+
+
+def test_apply_review_state_edits_mutates_matching_findings():
+    f = _make_finding()
+    edits = {f.finding_id: "dismissed"}
+    changed = apply_review_state_edits([f], edits)
+    assert changed == 1
+    assert f.review_state == ReviewState.DISMISSED
+
+
+def test_apply_review_state_edits_ignores_unknown_finding_ids():
+    f = _make_finding()
+    edits = {"some-other-uuid": "confirmed", f.finding_id: "confirmed"}
+    changed = apply_review_state_edits([f], edits)
+    assert changed == 1
+    assert f.review_state == ReviewState.CONFIRMED
+
+
+def test_apply_review_state_edits_skips_invalid_state_strings():
+    f = _make_finding()
+    edits = {f.finding_id: "not-a-state"}
+    changed = apply_review_state_edits([f], edits)
+    assert changed == 0
+    assert f.review_state == ReviewState.PENDING
+
+
+def test_apply_review_state_edits_skips_no_op_updates():
+    f = _make_finding()
+    # f.review_state is already PENDING; supplying the same value
+    # shouldn't bump the changed counter.
+    edits = {f.finding_id: "pending"}
+    changed = apply_review_state_edits([f], edits)
+    assert changed == 0
+
+
+def test_apply_review_state_edits_handles_empty_input():
+    findings = [_make_finding(), _make_finding()]
+    assert apply_review_state_edits(findings, {}) == 0
+    assert apply_review_state_edits(findings, None) == 0  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

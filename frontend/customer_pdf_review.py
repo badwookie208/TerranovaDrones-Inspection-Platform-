@@ -36,7 +36,9 @@ import streamlit as st
 
 from frontend import customer_pdf_chat
 from frontend.customer_pdf_io import (
+    REVIEW_STATE_CHOICES,
     apply_and_snap_placement,
+    apply_review_state_edits,
     coord_label,
     extracted_findings_path,
     file_mtime_utc,
@@ -195,7 +197,46 @@ def _review_panel(site_dir: Path) -> None:
         st.info("No findings on disk yet. Run extraction (panel 2) first.")
         return
     df = findings_to_dataframe(findings)
-    st.dataframe(df, use_container_width=True, hide_index=True)
+
+    form_key = f"customer_pdf_review_state_form_{site_dir.name}"
+    with st.form(form_key):
+        editor_key = f"customer_pdf_review_editor_{site_dir.name}"
+        edited = st.data_editor(
+            df,
+            use_container_width=True,
+            hide_index=True,
+            key=editor_key,
+            disabled=[c for c in df.columns if c != "review_state"],
+            column_config={
+                "review_state": st.column_config.SelectboxColumn(
+                    "Review",
+                    help=(
+                        "Operator verdict. `dismissed` keeps the row in the "
+                        "audit trail but flags it as known-good / false "
+                        "positive."
+                    ),
+                    options=list(REVIEW_STATE_CHOICES),
+                    required=True,
+                ),
+            },
+        )
+        submitted = st.form_submit_button("Save review-state changes")
+    if not submitted:
+        return
+
+    edits = {
+        str(row["finding_id"]): str(row["review_state"])
+        for _, row in edited.iterrows()
+    }
+    changed = apply_review_state_edits(findings, edits)
+    if changed == 0:
+        st.info("No review-state changes to save.")
+        return
+    path = _current_findings_path(site_dir)
+    dump_findings(findings, path)
+    st.success(
+        f"Saved {changed} review-state update(s) → `{path.relative_to(site_dir)}`."
+    )
 
 
 # ---------------------------------------------------------------------------
