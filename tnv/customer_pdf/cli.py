@@ -20,6 +20,7 @@ import logging
 import sys
 from pathlib import Path
 
+from tnv.customer_pdf.extractors import extract_findings
 from tnv.customer_pdf.flight_log import FlightLog
 from tnv.customer_pdf.resolver import (
     DictAssetDB,
@@ -82,9 +83,35 @@ def _build_parser() -> argparse.ArgumentParser:
 
     extract = subparsers.add_parser(
         "extract",
-        help="(Stub) Extract findings from customer PDF(s) — PR C.",
+        help="Extract findings from customer PDF(s).",
     )
-    extract.add_argument("--pdf", action="append", required=True, type=Path)
+    extract.add_argument(
+        "--pdf",
+        action="append",
+        required=True,
+        type=Path,
+        help="PDF input (repeatable).",
+    )
+    extract.add_argument(
+        "--findings-out",
+        required=True,
+        type=Path,
+        help="Output JSON path for the extracted findings.",
+    )
+    extract.add_argument(
+        "--no-ocr",
+        action="store_true",
+        help="Skip the tesseract OCR fallback for scanned pages.",
+    )
+    extract.add_argument(
+        "--use-anthropic",
+        action="store_true",
+        help=(
+            "Run the Anthropic JSON-coerce pass for pages no other tier "
+            "extracted from. Requires ANTHROPIC_API_KEY and the "
+            "anthropic SDK installed; no-ops otherwise."
+        ),
+    )
 
     render = subparsers.add_parser(
         "render",
@@ -130,13 +157,21 @@ def _cmd_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_extract(_args: argparse.Namespace) -> int:
+def _cmd_extract(args: argparse.Namespace) -> int:
+    all_findings = []
+    for pdf in args.pdf:
+        all_findings.extend(
+            extract_findings(
+                pdf,
+                use_ocr=not args.no_ocr,
+                use_anthropic=args.use_anthropic,
+            )
+        )
+    dump_findings(all_findings, args.findings_out)
     print(
-        "tnv.customer_pdf extract: not implemented in PR A/B. "
-        "PDF extraction (pdfplumber / PyMuPDF / OCR) lands in PR C.",
-        file=sys.stderr,
+        f"extracted {len(all_findings)} finding(s) from {len(args.pdf)} PDF(s)"
     )
-    return 2
+    return 0
 
 
 def _cmd_render(_args: argparse.Namespace) -> int:

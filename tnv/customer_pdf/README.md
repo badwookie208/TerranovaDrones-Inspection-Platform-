@@ -40,12 +40,35 @@ inspection PDFs (the *what*) with Terra Nova's flight data and orthomosaics
 
 | PR | Module | Status |
 |----|--------|--------|
-| A  | `schema.py` — `Finding` + `FindingSource` + provenance plumbing | ✅ this PR |
-| B  | `resolver.py` + `exif_reader.py` + `flight_log.py` + `ortho_io.py` (top-level) | ✅ this PR |
-| C  | `extractors/` — pdfplumber / PyMuPDF / OCR / optional Anthropic JSON-coerce | ☐ next |
-| D  | `rendering/` — label drawing on ortho + thermal raster, asset plugins | ☐ |
+| A  | `schema.py` — `Finding` + `FindingSource` + provenance plumbing | ✅ PR #59 |
+| B  | `resolver.py` + `exif_reader.py` + `flight_log.py` + `ortho_io.py` (top-level) | ✅ PR #59 |
+| C  | `extractors/` — pdfplumber + heuristics + tesseract OCR + optional Anthropic JSON-coerce | ✅ this PR |
+| D  | `rendering/` — label drawing on ortho + thermal raster, asset plugins | ☐ next |
 | E  | Streamlit integration in `frontend/app.py` | ☐ |
 | F  | NL query chat (Anthropic dep needed) | ☐ optional |
+
+## Extractor dispatch (PR C)
+
+`extract_findings(pdf_path)` walks the PDF page by page and tries
+four tiers in order; the first to yield findings wins for that page.
+
+1. **Native tables** via `pdfplumber.Page.extract_tables()`, matched
+   against the column-header patterns in `extractors/heuristics.py`.
+   Richest signal — yields component_id + defect_type + severity +
+   often lat/lon.
+2. **Native text** via `pdfplumber.Page.extract_text()`, scanned for
+   component-ID patterns (`INV-XX/STR-XX/MOD-XX`, `MOD-XXX`, etc.) and
+   nearby coordinates.
+3. **OCR** via `pytesseract` for pages with no native text streams.
+   Gracefully no-ops when the tesseract binary isn't installed.
+4. **Anthropic JSON-coerce** (optional). Asks Claude to coerce free-
+   prose layouts into the Finding JSON schema. Gated on
+   `ANTHROPIC_API_KEY` + the SDK being importable — no-ops otherwise.
+
+Every Finding emitted carries `source=FindingSource.CUSTOMER_PDF`;
+the orchestrator asserts that invariant before returning. The Finding
+records are ready to feed straight into the PR B resolver to pick up
+ortho-anchored coordinates + pixel positions.
 
 ## Accuracy tiers
 
