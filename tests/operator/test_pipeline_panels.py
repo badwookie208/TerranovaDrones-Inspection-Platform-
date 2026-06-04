@@ -201,6 +201,171 @@ def test_deliver_panel_open_invokes_qdesktop_services(
 
 
 # ---------------------------------------------------------------------------
+# DeliverPanel — Ship to customer (PR #77)
+# ---------------------------------------------------------------------------
+
+
+def test_ship_button_disabled_until_deliverable_and_checklist(qtbot, tmp_path):
+    make_synthetic_customer(tmp_path, "acme")
+    site = make_synthetic_site(
+        tmp_path, "acme-ship-2026-05-31", name="Ship", customer_slug="acme"
+    )
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-ship-2026-05-31", "solar")
+    # No deliverable yet → disabled regardless of checklist.
+    assert panel.is_ship_button_enabled() is False
+    panel._checklist_check.setChecked(True)
+    assert panel.is_ship_button_enabled() is False
+
+    # Add a deliverable file.
+    attach_deliverable_pdf(site, name="acme-ship-2026-05-31")
+    panel.refresh()
+    # Deliverable exists + checklist on → enabled.
+    assert panel.is_ship_button_enabled() is True
+
+
+def test_ship_button_disabled_when_checklist_unticked_after_deliverable(
+    qtbot, tmp_path
+):
+    make_synthetic_customer(tmp_path, "acme")
+    site = make_synthetic_site(
+        tmp_path, "acme-ship2-2026-05-31", name="Ship2", customer_slug="acme"
+    )
+    attach_deliverable_pdf(site, name="acme-ship2-2026-05-31")
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-ship2-2026-05-31", "solar")
+    assert panel.is_ship_button_enabled() is False  # checklist still off
+    panel._checklist_check.setChecked(True)
+    assert panel.is_ship_button_enabled() is True
+    panel._checklist_check.setChecked(False)
+    assert panel.is_ship_button_enabled() is False
+
+
+def test_ship_default_channel_is_signed_link(qtbot, tmp_path):
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    assert panel._channel_signed_link.isChecked() is True
+    assert panel._channel_email.isChecked() is False
+
+
+def test_ship_click_warns_when_customer_record_missing(
+    qtbot, tmp_path, monkeypatch
+):
+    """site.toml has no [customer].slug → ship click pops a warning
+    instead of spawning a worker."""
+    make_synthetic_site(
+        tmp_path, "orphan-2026-05-31", name="Orphan", customer_slug=""
+    )
+    site = tmp_path / "sites" / "orphan-2026-05-31"
+    attach_deliverable_pdf(site, name="orphan-2026-05-31")
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "terranova_operator.screens.pipeline_panels.deliver.QMessageBox.warning",
+        lambda *args, **kwargs: warnings.append(args[1] if len(args) > 1 else ""),
+    )
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("orphan-2026-05-31", "solar")
+    panel._checklist_check.setChecked(True)
+    panel._ship_btn.click()
+    assert len(warnings) == 1
+    # No worker spun up because we short-circuited.
+    assert panel._ship_worker is None
+
+
+def test_ship_click_constructs_worker_with_expected_args(
+    qtbot, tmp_path, monkeypatch
+):
+    make_synthetic_customer(tmp_path, "acme")
+    site = make_synthetic_site(
+        tmp_path, "acme-ship3-2026-05-31", name="S3", customer_slug="acme"
+    )
+    attach_deliverable_pdf(site, name="acme-ship3-2026-05-31")
+
+    captured: dict = {}
+
+    # Replace the ShipWorker constructor at import-site so the click
+    # handler builds a recording fake instead of a real worker. The
+    # fake exposes the same start() the panel calls.
+    import terranova_operator.screens.pipeline_panels.deliver as deliver_mod
+
+    class _FakeWorker:
+        def __init__(self, *args, **kwargs):
+            captured["args"] = args
+            captured["kwargs"] = kwargs
+            from PySide6.QtCore import QObject, Signal
+            self.finished_work = _FakeSignal()
+            self.failed = _FakeSignal()
+            self.started_called = False
+
+        def start(self):
+            self.started_called = True
+
+    class _FakeSignal:
+        def connect(self, _slot):
+            pass
+
+    monkeypatch.setattr(deliver_mod, "ShipWorker", _FakeWorker)
+
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-ship3-2026-05-31", "solar")
+    panel._checklist_check.setChecked(True)
+    panel._channel_signed_link.setChecked(True)
+    panel._ship_btn.click()
+
+    args = captured.get("args", ())
+    kwargs = captured.get("kwargs", {})
+    assert args[0] == site
+    assert args[1] == tmp_path / "customers" / "acme"
+    assert kwargs.get("channel") == "signed_link"
+    assert kwargs.get("pre_flight_checklist_completed") is True
+    assert kwargs.get("sensitivity_class") == "farmer_confidential"
+    assert kwargs.get("actor", "").startswith("operator:")
+    assert panel._ship_worker is not None and panel._ship_worker.started_called
+
+
+def test_ship_click_routes_to_email_channel_when_selected(
+    qtbot, tmp_path, monkeypatch
+):
+    make_synthetic_customer(tmp_path, "acme")
+    site = make_synthetic_site(
+        tmp_path, "acme-ship4-2026-05-31", name="S4", customer_slug="acme"
+    )
+    attach_deliverable_pdf(site, name="acme-ship4-2026-05-31")
+
+    captured: dict = {}
+    import terranova_operator.screens.pipeline_panels.deliver as deliver_mod
+
+    class _FakeWorker:
+        def __init__(self, *args, **kwargs):
+            captured["channel"] = kwargs.get("channel")
+            self.finished_work = _FakeSignal()
+            self.failed = _FakeSignal()
+
+        def start(self):
+            pass
+
+    class _FakeSignal:
+        def connect(self, _slot):
+            pass
+
+    monkeypatch.setattr(deliver_mod, "ShipWorker", _FakeWorker)
+
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-ship4-2026-05-31", "solar")
+    panel._channel_email.setChecked(True)
+    panel._checklist_check.setChecked(True)
+    panel._ship_btn.click()
+
+    assert captured["channel"] == "email"
+
+
+# ---------------------------------------------------------------------------
 # Intake-screen gating
 # ---------------------------------------------------------------------------
 
