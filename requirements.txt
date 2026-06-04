@@ -102,5 +102,14 @@ pytesseract==0.3.13
 # degrades rather than crashing.
 anthropic==0.105.2
 
+# Customer deliverable shipping (tnv/delivery/). v1 of the "last-mile"
+# delivery path (PR #73): boto3 for S3 upload + pre-signed URL generation;
+# SMTP send via the stdlib smtplib + email packages (no external dep
+# needed). Credentials read from env at call time (AWS default chain for
+# boto3; TNV_SMTP_* for SMTP) — never logged, never written to disk. Apache
+# 2.0. Calls gated on the env vars at runtime so a fresh install without
+# AWS creds gracefully fails rather than crashing the operator workflow.
+boto3==1.35.36
+
 # Vulnerability scanning
 pip-audit==2.10.0
