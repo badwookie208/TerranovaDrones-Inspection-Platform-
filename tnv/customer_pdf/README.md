@@ -144,8 +144,9 @@ Two visual axes per marker:
 Per-vertical asset plugins live under `rendering/asset_plugins/`.
 Shipped today:
 
-* **solar** (PR #65) — panels / modules → squares, strings → bars,
-  other → circles
+* **solar** (PR #65 + PR #75) — panels / modules → squares,
+  strings → horizontal bars, combiners / j-boxes → upright
+  rectangles, inverters → hexagons, other → circles
 * **substation** (PR #69) — bays → wide rectangles, transformers →
   squares, breakers / disconnects → diamonds, bushings / insulators
   → small circles, other → circles
