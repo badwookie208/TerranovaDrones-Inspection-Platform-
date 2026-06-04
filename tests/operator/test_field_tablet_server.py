@@ -37,30 +37,29 @@ def tmp_repo(tmp_path: Path) -> Path:
 
 
 def test_health_endpoint(tmp_repo: Path):
-    client = TestClient(build_app(tmp_repo))
-    response = client.get("/healthz")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
 
 
 def test_index_serves_html(tmp_repo: Path):
-    client = TestClient(build_app(tmp_repo))
-    response = client.get("/")
-    assert response.status_code == 200
-    assert "Terranova Drones" in response.text
-    # Static-asset references the HTML expects to load:
-    assert "/static/styles.css" in response.text
-    assert "/static/app.js" in response.text
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "Terranova Drones" in response.text
+        # Static-asset references the HTML expects to load:
+        assert "/static/styles.css" in response.text
+        assert "/static/app.js" in response.text
 
 
 def test_static_assets_served(tmp_repo: Path):
-    client = TestClient(build_app(tmp_repo))
-    assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/static/app.js").status_code == 200
+    with TestClient(build_app(tmp_repo)) as client:
+        assert client.get("/static/styles.css").status_code == 200
+        assert client.get("/static/app.js").status_code == 200
 
 
 def test_submit_creates_draft_file(tmp_repo: Path):
-    client = TestClient(build_app(tmp_repo))
     payload = {
         "short_id": "acme-test-2026-06-01",
         "pilot": "Martinez, J.",
@@ -78,7 +77,8 @@ def test_submit_creates_draft_file(tmp_repo: Path):
         "reflected_temp_c": 24.0,
         "notes": "Clear sky, light haze east edge",
     }
-    response = client.post("/api/intake-submit", json=payload)
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post("/api/intake-submit", json=payload)
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "short_id": "acme-test-2026-06-01"}
 
@@ -111,14 +111,14 @@ def test_submit_preserves_office_typed_customer_fields(tmp_repo: Path):
     )
     save_draft(tmp_repo, pre_existing)
 
-    client = TestClient(build_app(tmp_repo))
-    response = client.post(
-        "/api/intake-submit",
-        json={
-            "short_id": "acme-test-2026-06-02",
-            "pilot": "Smith, A.",
-        },
-    )
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={
+                "short_id": "acme-test-2026-06-02",
+                "pilot": "Smith, A.",
+            },
+        )
     assert response.status_code == 200
 
     loaded = load_draft(tmp_repo, "acme-test-2026-06-02")
@@ -136,18 +136,18 @@ def test_submit_preserves_office_typed_customer_fields(tmp_repo: Path):
 def test_submit_invokes_on_submission_callback(tmp_repo: Path):
     received: list[str] = []
     app = build_app(tmp_repo, on_submission=received.append)
-    client = TestClient(app)
-    response = client.post(
-        "/api/intake-submit",
-        json={"short_id": "acme-test-2026-06-03"},
-    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={"short_id": "acme-test-2026-06-03"},
+        )
     assert response.status_code == 200
     assert received == ["acme-test-2026-06-03"]
 
 
 def test_submit_requires_short_id(tmp_repo: Path):
-    client = TestClient(build_app(tmp_repo))
-    response = client.post("/api/intake-submit", json={"short_id": ""})
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post("/api/intake-submit", json={"short_id": ""})
     assert response.status_code == 422  # pydantic min_length validation
 
 
