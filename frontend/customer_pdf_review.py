@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+"""Customer-PDF review view for the Streamlit app (PR E of the
+customer_pdf arc).
+
+Mounted by :mod:`frontend.app` when the sidebar view-switcher is set
+to "Customer PDF". Owns no global state; everything is keyed on the
+selected site directory + Streamlit's session_state. The pure-Python
+helpers (persistence, dataframe projection, manual placement) live
+in :mod:`frontend.customer_pdf_io` so they're unit-testable without
+spinning a Streamlit AppTest.
+
+Five panels:
+
+1. Site picker + status header — which site we're operating on,
+   plus the mtime of any existing ``extracted.json`` / ``resolved.json``
+   so the operator can tell what's stale.
+2. Upload zone — drag-and-drop multiple PDFs; they land in
+   ``<site>/customer_pdf/uploads/``.
+3. Extraction — runs :func:`tnv.customer_pdf.extractors.extract_findings`
+   on every uploaded PDF; results merged + written to
+   ``extracted.json``.
+4. Review table — every finding with severity / confidence / source
+   tag highlighted. Unplaced rows (UNRESOLVED OR no pixel_position)
+   surfaced in a separate panel for operator manual placement.
+5. Map view — if a labeled PNG exists under ``rendered/``, display
+   it inline. The operator runs the render step from the CLI (or a
+   future button) — PR E doesn't auto-render so the explicit-action
+   surface stays predictable.
+"""
+
+import logging
+from pathlib import Path
+
+import streamlit as st
+
+from frontend.customer_pdf_io import (
+    apply_manual_coords,
+    extracted_findings_path,
+    file_mtime_utc,
+    find_ortho,
+    findings_to_dataframe,
+    list_site_dirs,
+    list_uploaded_pdfs,
+    persist_uploaded_pdf,
+    rendered_dir,
+    resolved_findings_path,
+    split_unplaced,
+)
+
+from tnv.customer_pdf.extractors import extract_findings
+from tnv.customer_pdf.schema import (
+    Finding,
+    dump_findings,
+    load_findings,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def render(repo_root: Path) -> None:
+    """Top-level entry: draw every panel of the customer-PDF view."""
+    st.title("Customer PDF intake")
+    st.caption(
+        "Drop customer-supplied inspection PDFs for a site, extract "
+        "findings, and review them against Terra Nova's own data."
+    )
+
+    site_dir = _site_picker(repo_root)
+    if site_dir is None:
+        st.info(
+            "No sites under `sites/` — onboard a site through the "
+            "operator GUI first, then return here to ingest customer PDFs."
+        )
+        return
+
+    _status_header(site_dir)
+    _upload_panel(site_dir)
+    _extraction_panel(site_dir)
+    _review_panel(site_dir)
+    _manual_placement_panel(site_dir)
+    _map_panel(site_dir)
+
+
+# ---------------------------------------------------------------------------
+# Panel 0 — site picker / status
+# ---------------------------------------------------------------------------
+
+
+def _site_picker(repo_root: Path) -> Path | None:
+    sites = list_site_dirs(repo_root)
+    if not sites:
+        return None
+    labels = [s.name for s in sites]
+    selected_name = st.sidebar.selectbox(
+        "Site",
+        labels,
+        index=0,
+        key="customer_pdf_selected_site",
+    )
+    return sites[labels.index(selected_name)]
+
+
+def _status_header(site_dir: Path) -> None:
+    extracted_at = file_mtime_utc(extracted_findings_path(site_dir))
+    resolved_at = file_mtime_utc(resolved_findings_path(site_dir))
+    cols = st.columns(3)
+    cols[0].metric("Site", site_dir.name)
+    cols[1].metric(
+        "Extracted",
+        extracted_at if extracted_at else "—",
+    )
+    cols[2].metric(
+        "Resolved",
+        resolved_at if resolved_at else "—",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Panel 1 — upload zone
+# ---------------------------------------------------------------------------
+
+
+def _upload_panel(site_dir: Path) -> None:
+    st.subheader("1 · Upload customer PDFs")
+    files = st.file_uploader(
+        "Drop one or more PDFs",
+        type=["pdf"],
+        accept_multiple_files=True,
+        key=f"customer_pdf_uploader_{site_dir.name}",
+    )
+    if files:
+        for upload in files:
+            try:
+                persist_uploaded_pdf(site_dir, upload.name, upload.getvalue())
+            except ValueError as exc:
+                st.error(f"{upload.name}: {exc}")
+        st.success(f"Saved {len(files)} file(s).")
+
+    existing = list_uploaded_pdfs(site_dir)
+    if existing:
+        st.caption(f"{len(existing)} PDF(s) on disk:")
+        for path in existing:
+            st.write(f"• `{path.name}`")
+
+
+# ---------------------------------------------------------------------------
+# Panel 2 — extraction
+# ---------------------------------------------------------------------------
+
+
+def _extraction_panel(site_dir: Path) -> None:
+    st.subheader("2 · Extract findings")
+    if not list_uploaded_pdfs(site_dir):
+        st.info("Upload at least one PDF above before running extraction.")
+        return
+    if not st.button("Run extraction", key=f"customer_pdf_extract_{site_dir.name}"):
+        return
+    with st.spinner("Extracting…"):
+        all_findings: list[Finding] = []
+        for pdf in list_uploaded_pdfs(site_dir):
+            all_findings.extend(extract_findings(pdf))
+    out = extracted_findings_path(site_dir)
+    dump_findings(all_findings, out)
+    st.success(
+        f"Extracted {len(all_findings)} finding(s) → `{out.relative_to(site_dir)}`"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Panel 3 — review table
+# ---------------------------------------------------------------------------
+
+
+def _review_panel(site_dir: Path) -> None:
+    st.subheader("3 · Review extracted findings")
+    findings = _load_current(site_dir)
+    if not findings:
+        st.info("No findings on disk yet. Run extraction (panel 2) first.")
+        return
+    df = findings_to_dataframe(findings)
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+
+# ---------------------------------------------------------------------------
+# Panel 4 — manual placement
+# ---------------------------------------------------------------------------
+
+
+def _manual_placement_panel(site_dir: Path) -> None:
+    st.subheader("4 · Manual placement")
+    findings = _load_current(site_dir)
+    if not findings:
+        return
+    placed, unplaced = split_unplaced(findings)
+    st.caption(f"{len(placed)} placed · {len(unplaced)} need manual placement")
+    if not unplaced:
+        return
+
+    label_for_index: dict[str, int] = {}
+    options: list[str] = []
+    for idx, f in enumerate(unplaced):
+        label = f"{f.component_id or '(no id)'} — {f.severity or 'no severity'}"
+        options.append(label)
+        label_for_index[label] = idx
+    chosen = st.selectbox(
+        "Pick an unplaced finding",
+        options,
+        key=f"customer_pdf_unplaced_pick_{site_dir.name}",
+    )
+    idx = label_for_index[chosen]
+    target = unplaced[idx]
+    cols = st.columns(3)
+    lat = cols[0].number_input(
+        "Latitude (°)",
+        value=float(target.coordinates.y) if target.coordinates else 0.0,
+        format="%.6f",
+        key=f"customer_pdf_lat_{site_dir.name}_{target.finding_id}",
+    )
+    lon = cols[1].number_input(
+        "Longitude (°)",
+        value=float(target.coordinates.x) if target.coordinates else 0.0,
+        format="%.6f",
+        key=f"customer_pdf_lon_{site_dir.name}_{target.finding_id}",
+    )
+    if cols[2].button(
+        "Apply placement",
+        key=f"customer_pdf_apply_{site_dir.name}_{target.finding_id}",
+    ):
+        apply_manual_coords(target, lat, lon)
+        path = _current_findings_path(site_dir)
+        dump_findings(findings, path)
+        st.success(
+            f"Marked {target.component_id} as MANUAL at "
+            f"({lat:.6f}, {lon:.6f}). Re-run the resolver to snap to pixel."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Panel 5 — map (labeled-ortho preview)
+# ---------------------------------------------------------------------------
+
+
+def _map_panel(site_dir: Path) -> None:
+    st.subheader("5 · Labeled ortho")
+    ortho = find_ortho(site_dir)
+    if ortho is None:
+        st.info(
+            "No `*.tif` orthomosaic under `exports/` for this site yet — "
+            "the labeled PNG will appear here once the render step runs."
+        )
+        return
+    png = rendered_dir(site_dir) / f"{ortho.stem}-labeled.png"
+    if not png.is_file():
+        st.info(
+            "No labeled PNG yet. Run "
+            "`python -m tnv.customer_pdf render --findings-in "
+            f"{resolved_findings_path(site_dir)} --ortho {ortho} "
+            f"--out-dir {rendered_dir(site_dir)}` to produce it."
+        )
+        return
+    st.image(str(png), caption=f"{ortho.stem}-labeled.png", use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
+# Loaders — prefer resolved.json when present so the review reflects
+# the post-resolution state.
+# ---------------------------------------------------------------------------
+
+
+def _current_findings_path(site_dir: Path) -> Path:
+    """Resolved findings take priority over extracted ones — the
+    operator sees post-resolution data when they re-open the review."""
+    resolved = resolved_findings_path(site_dir)
+    return resolved if resolved.is_file() else extracted_findings_path(site_dir)
+
+
+def _load_current(site_dir: Path) -> list[Finding]:
+    path = _current_findings_path(site_dir)
+    if not path.is_file():
+        return []
+    return load_findings(path)

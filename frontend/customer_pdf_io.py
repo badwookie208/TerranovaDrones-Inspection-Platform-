@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+"""Pure-Python persistence + projection helpers for the customer-PDF
+review UI (PR E of the customer_pdf arc).
+
+Streamlit-free on purpose — the helpers are unit-testable against
+``tmp_path`` without spinning a Streamlit AppTest. The Streamlit-
+specific glue lives in :mod:`frontend.customer_pdf_review`.
+
+Layout under a site directory
+-----------------------------
+
+::
+
+    sites/<short_id>/customer_pdf/
+        uploads/                  ← raw customer PDFs the operator drops
+            customer-report.pdf
+            ...
+        extracted.json            ← list[Finding] from tnv.customer_pdf.extractors
+        resolved.json             ← list[Finding] after the PR B resolver
+        rendered/                 ← outputs of PR D's render_labels_on_ortho
+            <ortho-stem>-labeled.png
+            <ortho-stem>-labeled.tif
+
+All paths are derivable from the site_dir so the UI never has to
+reason about layout.
+"""
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from tnv.customer_pdf.schema import (
+    ConfidenceTier,
+    Coordinates,
+    Finding,
+    FindingSource,
+)
+
+
+CUSTOMER_PDF_DIRNAME = "customer_pdf"
+UPLOADS_DIRNAME = "uploads"
+RENDERED_DIRNAME = "rendered"
+
+EXTRACTED_FILENAME = "extracted.json"
+RESOLVED_FILENAME = "resolved.json"
+
+
+# ---------------------------------------------------------------------------
+# Path helpers
+# ---------------------------------------------------------------------------
+
+
+def customer_pdf_dir(site_dir: Path) -> Path:
+    return Path(site_dir) / CUSTOMER_PDF_DIRNAME
+
+
+def uploads_dir(site_dir: Path) -> Path:
+    return customer_pdf_dir(site_dir) / UPLOADS_DIRNAME
+
+
+def rendered_dir(site_dir: Path) -> Path:
+    return customer_pdf_dir(site_dir) / RENDERED_DIRNAME
+
+
+def extracted_findings_path(site_dir: Path) -> Path:
+    return customer_pdf_dir(site_dir) / EXTRACTED_FILENAME
+
+
+def resolved_findings_path(site_dir: Path) -> Path:
+    return customer_pdf_dir(site_dir) / RESOLVED_FILENAME
+
+
+# ---------------------------------------------------------------------------
+# Upload persistence
+# ---------------------------------------------------------------------------
+
+
+def persist_uploaded_pdf(site_dir: Path, filename: str, content: bytes) -> Path:
+    """Save an uploaded PDF to ``<site>/customer_pdf/uploads/<filename>``.
+
+    Sanitises the filename to its basename (drops any path components the
+    browser may have leaked) and refuses non-PDF extensions. Returns the
+    written path.
+
+    Raises:
+        ValueError if ``filename`` doesn't end in ``.pdf`` or sanitises
+        to empty.
+    """
+    safe = Path(filename).name
+    if not safe.lower().endswith(".pdf") or not safe.strip():
+        raise ValueError(f"persist_uploaded_pdf: refusing non-PDF filename {filename!r}")
+    target_dir = uploads_dir(site_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    out = target_dir / safe
+    out.write_bytes(content)
+    return out
+
+
+def list_uploaded_pdfs(site_dir: Path) -> list[Path]:
+    """Return all PDFs currently sitting in the uploads dir, sorted by
+    name. Empty list when the directory doesn't exist yet."""
+    folder = uploads_dir(site_dir)
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if p.suffix.lower() == ".pdf")
+
+
+# ---------------------------------------------------------------------------
+# Findings → DataFrame projection
+# ---------------------------------------------------------------------------
+
+
+_DATAFRAME_COLUMNS: tuple[str, ...] = (
+    "finding_id",
+    "source",
+    "component_id",
+    "component_type",
+    "defect_type",
+    "severity",
+    "confidence_tier",
+    "latitude",
+    "longitude",
+    "pixel_col",
+    "pixel_row",
+    "timestamp",
+    "notes",
+)
+
+
+def findings_to_dataframe(findings: list[Finding]) -> pd.DataFrame:
+    """Project a list of Findings into a DataFrame for ``st.dataframe``.
+
+    Columns are stable across calls so the UI can rely on column order
+    when wiring conditional formatting.
+    """
+    rows: list[dict] = []
+    for f in findings:
+        rows.append({
+            "finding_id": f.finding_id,
+            "source": f.source.value,
+            "component_id": f.component_id,
+            "component_type": f.component_type,
+            "defect_type": f.defect_type,
+            "severity": f.severity,
+            "confidence_tier": f.confidence_tier.value,
+            "latitude": f.coordinates.y if f.coordinates else None,
+            "longitude": f.coordinates.x if f.coordinates else None,
+            "pixel_col": f.pixel_position.col if f.pixel_position else None,
+            "pixel_row": f.pixel_position.row if f.pixel_position else None,
+            "timestamp": f.timestamp,
+            "notes": f.notes,
+        })
+    df = pd.DataFrame(rows, columns=list(_DATAFRAME_COLUMNS))
+    return df
+
+
+def split_unplaced(findings: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    """Partition findings into ``(placed, unplaced)`` where unplaced is
+    "no resolver tier succeeded OR no pixel_position".
+
+    Used by the review UI to flag the rows that need operator manual
+    placement.
+    """
+    placed: list[Finding] = []
+    unplaced: list[Finding] = []
+    for f in findings:
+        if (
+            f.pixel_position is None
+            or f.confidence_tier == ConfidenceTier.UNRESOLVED
+        ):
+            unplaced.append(f)
+        else:
+            placed.append(f)
+    return placed, unplaced
+
+
+# ---------------------------------------------------------------------------
+# Manual placement
+# ---------------------------------------------------------------------------
+
+
+def apply_manual_coords(
+    finding: Finding,
+    latitude: float,
+    longitude: float,
+) -> Finding:
+    """Mutate ``finding`` in place with manually-supplied WGS84
+    coordinates and stamp it as :attr:`ConfidenceTier.MANUAL`.
+
+    Pixel_position is NOT set — the caller is expected to re-run the
+    resolver against the live ortho so the manual coord is reprojected
+    + snapped to pixel space using the same affine the rendering layer
+    uses.
+    """
+    finding.coordinates = Coordinates(
+        x=float(longitude),
+        y=float(latitude),
+        crs="EPSG:4326",
+    )
+    finding.confidence_tier = ConfidenceTier.MANUAL
+    return finding
+
+
+# ---------------------------------------------------------------------------
+# Site discovery
+# ---------------------------------------------------------------------------
+
+
+def list_site_dirs(repo_root: Path) -> list[Path]:
+    """Return every immediate subdirectory of ``<repo_root>/sites/``
+    that isn't archived (no leading dot).
+
+    The customer-PDF flow needs to surface every site, not just ones
+    with existing detections — the operator may be onboarding a fresh
+    site from the customer's report.
+    """
+    sites = Path(repo_root) / "sites"
+    if not sites.is_dir():
+        return []
+    return sorted(
+        p for p in sites.iterdir()
+        if p.is_dir() and not p.name.startswith(".")
+    )
+
+
+def find_ortho(site_dir: Path) -> Path | None:
+    """Best-effort: look in the canonical export locations for a
+    ``*.tif`` orthomosaic. Returns the first match or ``None``."""
+    candidates = [
+        Path(site_dir) / "exports" / "ortho.tif",
+        Path(site_dir) / "exports" / "orthomosaic.tif",
+        Path(site_dir) / "ortho.tif",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    # Fallback: any *.tif under exports/.
+    exports = Path(site_dir) / "exports"
+    if exports.is_dir():
+        tifs = sorted(p for p in exports.iterdir() if p.suffix.lower() == ".tif")
+        if tifs:
+            return tifs[0]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Touch-stamp helpers (for the UI's "last extracted/resolved" display)
+# ---------------------------------------------------------------------------
+
+
+def file_mtime_utc(path: Path) -> str:
+    """Return the file's mtime as an ISO 8601 UTC string, or ``""``
+    when the file doesn't exist."""
+    if not Path(path).is_file():
+        return ""
+    return datetime.fromtimestamp(
+        Path(path).stat().st_mtime, tz=timezone.utc
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
