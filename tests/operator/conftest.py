@@ -159,11 +159,29 @@ def _qt_resource_cleanup():
     # waited on it but the C++ object stayed alive because Python still
     # held the wrapper — the CI runner aborted mid-test on
     # test_process_worker.py::test_unknown_vertical_emits_failed_value_
-    # error around 19%. Gating on ``threads`` keeps the common case
+    # error around 19%. Gating on ``had_threads`` keeps the common case
     # (most tests have no live QThread at teardown) free of the gc cost
     # — full suite went 17s → 33s when we collected unconditionally.
-    if threads:
+    #
+    # PR #72: drop the local ``threads`` + ``seen_ids`` references
+    # BEFORE ``gc.collect()``. The PR #62 version of this gating left
+    # ``threads`` (a list of refs to every QThread the fixture found)
+    # alive in this function's frame — so gc.collect() couldn't free
+    # the Python wrappers, the C++ thread shells stayed open, and the
+    # ``test_solar_worker_runs_all_three_stages`` flake kept firing
+    # ~1-in-8 PRs even after the matrix shard. Dropping the refs
+    # before collect() lets gc actually release them; the trailing
+    # processEvents() drains any deleteLater scheduled by the C++
+    # destructors as a result.
+    had_threads = bool(threads)
+    threads.clear()
+    seen_ids.clear()
+    if had_threads:
         gc.collect()
+        try:
+            app.processEvents()
+        except RuntimeError:
+            pass
 
 
 def _write(path: Path, contents: str) -> None:
