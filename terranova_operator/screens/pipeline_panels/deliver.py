@@ -2,20 +2,39 @@ from __future__ import annotations
 
 """Deliver panel — standalone QWidget version of the wizard's DeliverPage.
 
-Lists the contents of ``sites/<short_id>/deliverable/`` and exposes
-an Open-folder button that hands off to the OS file browser via
-``QDesktopServices.openUrl``. Customer-side delivery channels stay
-in PS1 for v1."""
+Lists the contents of ``sites/<short_id>/deliverable/``, exposes an
+Open-folder button that hands off to the OS file browser, and (PR #77)
+a Ship-to-customer button that fires the :func:`tnv.delivery.ship`
+pipeline on a background thread.
 
+The shipping UI gates on:
+
+* deliverable/ directory exists with at least one file
+* DLP-framework pre-flight checklist checkbox is ticked
+* a channel radio button is selected (defaults to ``signed_link``)
+
+Customer slug is read from ``site.toml``'s ``[customer].slug`` —
+orphan sites (no customer record) get a "customer record missing"
+message instead of an enabled button.
+"""
+
+import logging
+import os
+import subprocess
+import tomllib
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QMessageBox,
     QPushButton,
+    QRadioButton,
     QVBoxLayout,
 )
 
@@ -24,6 +43,29 @@ from terranova_operator.screens.intake_panels._base import (
     make_section_header,
 )
 from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
+from terranova_operator.workers.ship_worker import ShipWorker
+
+logger = logging.getLogger(__name__)
+
+
+def _operator_actor(repo_root: Path) -> str:
+    """``operator:<git-user.email>`` with USERNAME fallback. Same
+    helper shape as :func:`terranova_operator.services.customer_write._operator_actor`
+    — duplicated to avoid the customer_write import path."""
+    try:
+        result = subprocess.run(
+            ["git", "config", "user.email"],
+            capture_output=True,
+            text=True,
+            cwd=str(repo_root),
+            timeout=5,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return f"operator:{result.stdout.strip()}"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    username = os.environ.get("USERNAME") or os.environ.get("USER") or "unknown"
+    return f"operator:{username}"
 
 
 class DeliverPanel(PipelinePanelBase):
@@ -61,6 +103,46 @@ class DeliverPanel(PipelinePanelBase):
         button_row.addWidget(self._status_label)
         card_layout.addLayout(button_row)
 
+        # ----- Ship to customer (PR #77) -----
+        ship_header = QLabel("<b>Ship to customer</b>", card)
+        ship_header.setContentsMargins(0, 16, 0, 4)
+        card_layout.addWidget(ship_header)
+
+        channel_row = QHBoxLayout()
+        self._channel_signed_link = QRadioButton("S3 signed link", card)
+        self._channel_signed_link.setObjectName("deliverChannelSignedLinkRadio")
+        self._channel_signed_link.setChecked(True)
+        self._channel_email = QRadioButton("Email", card)
+        self._channel_email.setObjectName("deliverChannelEmailRadio")
+        self._channel_group = QButtonGroup(card)
+        self._channel_group.addButton(self._channel_signed_link)
+        self._channel_group.addButton(self._channel_email)
+        channel_row.addWidget(self._channel_signed_link)
+        channel_row.addWidget(self._channel_email)
+        channel_row.addStretch(1)
+        card_layout.addLayout(channel_row)
+
+        self._checklist_check = QCheckBox(
+            "Pre-flight DLP checklist completed", card
+        )
+        self._checklist_check.setObjectName("deliverChecklistCheck")
+        self._checklist_check.toggled.connect(self._refresh_ship_state)
+        card_layout.addWidget(self._checklist_check)
+
+        ship_row = QHBoxLayout()
+        self._ship_btn = QPushButton("Ship to customer", card)
+        self._ship_btn.setObjectName("deliverShipButton")
+        self._ship_btn.setEnabled(False)
+        self._ship_btn.clicked.connect(self._on_ship_clicked)
+        ship_row.addWidget(self._ship_btn)
+        ship_row.addStretch(1)
+        self._ship_status_label = QLabel("", card)
+        self._ship_status_label.setObjectName("deliverShipStatusLabel")
+        ship_row.addWidget(self._ship_status_label)
+        card_layout.addLayout(ship_row)
+
+        self._ship_worker: ShipWorker | None = None
+
         layout.addWidget(card)
         layout.addStretch(1)
 
@@ -93,6 +175,7 @@ class DeliverPanel(PipelinePanelBase):
         self._status_label.setText(
             f"{self._files_list.count()} file{'s' if self._files_list.count() != 1 else ''} in deliverable/"
         )
+        self._refresh_ship_state()
 
     # public test affordances ------------------------------------------
     def deliverable_dir(self) -> Path | None:
@@ -110,3 +193,110 @@ class DeliverPanel(PipelinePanelBase):
         if path is None or not path.is_dir():
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    # ------------------------------------------------------------------
+    # Ship (PR #77)
+    # ------------------------------------------------------------------
+
+    def _refresh_ship_state(self) -> None:
+        """Gate the Ship button on deliverable-exists +
+        checklist-confirmed. Channel selection always has a default."""
+        deliverable = self.deliverable_dir()
+        has_files = (
+            deliverable is not None
+            and deliverable.is_dir()
+            and any(p.is_file() for p in deliverable.iterdir())
+        )
+        self._ship_btn.setEnabled(
+            has_files and self._checklist_check.isChecked()
+        )
+
+    def _customer_dir(self) -> Path | None:
+        """Resolve ``customers/<slug>/`` from the site's
+        ``site.toml``. Returns ``None`` for orphan sites (no slug)
+        or when the customer directory doesn't exist on disk."""
+        site_dir = self._resolved_site_dir()
+        if site_dir is None:
+            return None
+        site_toml = site_dir / "site.toml"
+        if not site_toml.is_file():
+            return None
+        try:
+            with open(site_toml, "rb") as f:
+                data = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        slug = ((data.get("customer") or {}).get("slug") or "").strip()
+        if not slug:
+            return None
+        customer_dir = self._repo_root / "customers" / slug
+        return customer_dir if customer_dir.is_dir() else None
+
+    def _on_ship_clicked(self) -> None:
+        site_dir = self._resolved_site_dir()
+        if site_dir is None:
+            return
+        customer_dir = self._customer_dir()
+        if customer_dir is None:
+            QMessageBox.warning(
+                self,
+                "Customer record not found",
+                "site.toml is missing [customer].slug or the matching "
+                "customers/<slug>/ directory doesn't exist. Wire the site "
+                "to a customer record before shipping.",
+            )
+            return
+        channel = (
+            "signed_link"
+            if self._channel_signed_link.isChecked()
+            else "email"
+        )
+
+        self._ship_btn.setEnabled(False)
+        self._ship_status_label.setText("Shipping…")
+        self._ship_worker = ShipWorker(
+            site_dir,
+            customer_dir,
+            channel=channel,
+            pre_flight_checklist_completed=self._checklist_check.isChecked(),
+            sensitivity_class="farmer_confidential",
+            actor=_operator_actor(self._repo_root),
+            parent=self,
+        )
+        self._ship_worker.finished_work.connect(self._on_ship_finished)
+        self._ship_worker.failed.connect(self._on_ship_failed)
+        self._ship_worker.start()
+
+    def _on_ship_finished(self, result) -> None:
+        # result is a tnv.delivery.ship.ShipResult.
+        channel = getattr(result, "channel", "unknown")
+        if channel == "signed_link" and result.upload is not None:
+            msg = (
+                f"Shipped via S3.\n\nSigned URL (expires "
+                f"{result.upload.expires_at_utc}):\n\n"
+                f"{result.upload.signed_url}"
+            )
+        elif channel == "email" and result.email is not None:
+            mode = result.email.mode
+            msg = (
+                f"Shipped via email ({mode} mode) to "
+                f"{result.email.recipient}.\n\nSubject: {result.email.subject}"
+            )
+        else:
+            msg = f"Shipped via {channel}."
+        QMessageBox.information(self, "Ship complete", msg)
+        self._ship_status_label.setText("Shipped.")
+        self._refresh_ship_state()
+
+    def _on_ship_failed(self, exc_type: str, traceback_text: str) -> None:
+        self._ship_status_label.setText(f"Ship failed: {exc_type}")
+        QMessageBox.critical(
+            self,
+            "Ship failed",
+            f"{exc_type}\n\n{traceback_text}",
+        )
+        self._refresh_ship_state()
+
+    # Test affordances ---------------------------------------------------
+    def is_ship_button_enabled(self) -> bool:
+        return self._ship_btn.isEnabled()
