@@ -42,3 +42,12 @@ def test_qr_pixmap_scales_with_box_size(qtbot):
     small = qr_pixmap("http://192.168.1.42:8765/", box_size=4)
     big = qr_pixmap("http://192.168.1.42:8765/", box_size=12)
     assert big.width() > small.width()
+
+
+def test_qr_pixmap_repeated_call_same_url_returns_cached_pixmap(qtbot):
+    """Per-call QImage / QPixmap allocations on Windows are part of
+    the CI-flake hypothesis (PR #60). The cache deduplicates them when
+    the URL is unchanged."""
+    a = qr_pixmap("http://192.168.1.42:8765/")
+    b = qr_pixmap("http://192.168.1.42:8765/")
+    assert a is b

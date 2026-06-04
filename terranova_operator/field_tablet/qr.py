@@ -6,12 +6,24 @@ Turns the auto-detected LAN URL into a pixmap the pilot can scan with
 their tablet's camera instead of typing the IP. Kept behind a small
 helper so the panel module stays focused on Qt wiring, and the QR
 output is unit-testable without a Qt event loop.
+
+A small URL-keyed pixmap cache wraps :func:`qr_pixmap` — the URL stays
+constant for the lifetime of a server start, and the panel tests
+re-build the panel many times against the same URL. The cache mirrors
+the value-type Qt-resource discipline established in PR #50 (nav-rail
+logo pixmap caching): per-test fresh QImage allocations accumulate on
+Windows under offscreen Qt and contribute to the suite abort pattern
+documented in the CI flake memory entry.
 """
 
 import io
+from collections import OrderedDict
 
 import qrcode
 from PySide6.QtGui import QImage, QPixmap
+
+_PIXMAP_CACHE: OrderedDict[tuple[str, int, int], QPixmap] = OrderedDict()
+_PIXMAP_CACHE_MAX = 16
 
 
 def qr_png_bytes(url: str, *, box_size: int = 8, border: int = 2) -> bytes:
@@ -40,8 +52,25 @@ def qr_png_bytes(url: str, *, box_size: int = 8, border: int = 2) -> bytes:
 
 
 def qr_pixmap(url: str, *, box_size: int = 8, border: int = 2) -> QPixmap:
-    """Render ``url`` as a :class:`QPixmap` ready to drop into a QLabel."""
+    """Render ``url`` as a :class:`QPixmap` ready to drop into a QLabel.
+
+    Cached by ``(url, box_size, border)`` — QPixmap is a value-type
+    Qt resource and per-call ``QImage.loadFromData`` allocations
+    accumulate on the Windows runner. The cache is an LRU with cap
+    :data:`_PIXMAP_CACHE_MAX` (16 entries) so a long-running operator
+    session doesn't grow unbounded if the URL changes per server
+    start.
+    """
+    key = (url, box_size, border)
+    cached = _PIXMAP_CACHE.get(key)
+    if cached is not None:
+        _PIXMAP_CACHE.move_to_end(key)
+        return cached
     png = qr_png_bytes(url, box_size=box_size, border=border)
     image = QImage()
     image.loadFromData(png, "PNG")
-    return QPixmap.fromImage(image)
+    pixmap = QPixmap.fromImage(image)
+    _PIXMAP_CACHE[key] = pixmap
+    if len(_PIXMAP_CACHE) > _PIXMAP_CACHE_MAX:
+        _PIXMAP_CACHE.popitem(last=False)
+    return pixmap

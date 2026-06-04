@@ -66,7 +66,40 @@ def _qt_resource_cleanup():
     if app is None:
         return
 
-    for thread in list(app.findChildren(QThread)):
+    # Walk Qt's child tree first — covers parented workers.
+    threads: list[QThread] = list(app.findChildren(QThread))
+
+    # Then walk Python's gc to catch *unparented* QThreads. The PR #35
+    # fixture only handled parented workers; tests/operator/test_workers.py
+    # constructs PipelineWorker subclasses with no parent argument, so
+    # ``findChildren(QThread)`` does NOT see them. After ~200 such tests
+    # the orphan C++ thread shells exhaust Windows handles and the runner
+    # aborts at ~20% with no traceback (diagnosed via PR #60).
+    #
+    # Filter by ``type(obj) in qthread_classes`` (a flat set built from
+    # ``QThread.__subclasses__()`` recursively) instead of
+    # ``isinstance(obj, QThread)``. isinstance walks ``__mro__`` on each
+    # candidate and was triggering torch's deprecation-warning shim on
+    # ``torch.distributed.reduce_op`` for ~every object in gc. type()
+    # is a single lookup; set membership is O(1).
+    import gc
+
+    qthread_classes: set[type] = set()
+
+    def _collect(cls: type) -> None:
+        qthread_classes.add(cls)
+        for sub in cls.__subclasses__():
+            _collect(sub)
+
+    _collect(QThread)
+
+    seen_ids = {id(t) for t in threads}
+    for obj in gc.get_objects():
+        if type(obj) in qthread_classes and id(obj) not in seen_ids:
+            threads.append(obj)
+            seen_ids.add(id(obj))
+
+    for thread in threads:
         try:
             if thread.isRunning():
                 thread.wait(2000)
