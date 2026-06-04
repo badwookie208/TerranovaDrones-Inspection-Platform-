@@ -66,6 +66,10 @@ from frontend.review_data import (
 )
 from frontend.report import build_site_report
 
+_VIEW_DETECTION_REVIEW = "Detection Review"
+_VIEW_CUSTOMER_PDF = "Customer PDF"
+_VIEW_OPTIONS = (_VIEW_DETECTION_REVIEW, _VIEW_CUSTOMER_PDF)
+
 # ---------------------------------------------------------------------------
 # Page config — must be the first Streamlit call.
 # Wrapped in try/except because Streamlit raises
@@ -81,6 +85,26 @@ try:
     )
 except Exception:
     pass
+
+
+# ---------------------------------------------------------------------------
+# View-switcher (added 2026-06-04 alongside the customer-PDF intake flow).
+# The Detection Review surface is the default; the Customer PDF surface
+# is a separate page rendered by frontend.customer_pdf_review.render.
+# The switcher is at the top of the sidebar so it's always visible without
+# scrolling past the existing filter widgets.
+# ---------------------------------------------------------------------------
+_view = st.sidebar.radio(
+    "View",
+    _VIEW_OPTIONS,
+    index=0,
+    key="frontend_view_switcher",
+)
+if _view == _VIEW_CUSTOMER_PDF:
+    from frontend.customer_pdf_review import render as _render_customer_pdf
+
+    _render_customer_pdf(_REPO_ROOT)
+    st.stop()
 
 # ---------------------------------------------------------------------------
 # Soft-import streamlit-folium + folium (optional at import time so the app

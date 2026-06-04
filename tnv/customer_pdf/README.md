@@ -43,9 +43,35 @@ inspection PDFs (the *what*) with Terra Nova's flight data and orthomosaics
 | A  | `schema.py` — `Finding` + `FindingSource` + provenance plumbing | ✅ PR #59 |
 | B  | `resolver.py` + `exif_reader.py` + `flight_log.py` + `ortho_io.py` (top-level) | ✅ PR #59 |
 | C  | `extractors/` — pdfplumber + heuristics + tesseract OCR + optional Anthropic JSON-coerce | ✅ PR #64 |
-| D  | `rendering/` — label drawing on ortho + asset plugins (solar shipped) | ✅ this PR |
-| E  | Streamlit integration in `frontend/app.py` | ☐ |
-| F  | NL query chat (Anthropic dep needed) | ☐ optional |
+| D  | `rendering/` — label drawing on ortho + asset plugins (solar shipped) | ✅ PR #65 |
+| E  | Streamlit integration in `frontend/app.py` + `frontend/customer_pdf_review.py` | ✅ this PR |
+| F  | NL query chat (Anthropic dep needed) | ☐ next |
+
+## Streamlit integration (PR E)
+
+The Detection Review app at `frontend/app.py` gains a top-of-sidebar
+view-switcher (`Detection Review` / `Customer PDF`). Selecting
+`Customer PDF` renders the five-panel customer-intake view via
+`frontend.customer_pdf_review.render(repo_root)`:
+
+1. **Site picker + status header** — current site name + mtime of
+   any existing `extracted.json` / `resolved.json`.
+2. **Upload zone** — `st.file_uploader` writes PDFs into
+   `<site>/customer_pdf/uploads/`.
+3. **Extract** — button runs `extract_findings` on every uploaded PDF;
+   merged output written to `<site>/customer_pdf/extracted.json`.
+4. **Review table** — `st.dataframe` over the projected findings with
+   source / severity / confidence / coords / pixel position columns.
+5. **Manual placement** — operator picks an UNRESOLVED / unplaced
+   finding, types lat/lon, and the entry is stamped
+   `ConfidenceTier.MANUAL`. Caller re-runs the resolver to snap to
+   pixel space.
+6. **Labeled ortho** — inline preview of the PR D `*-labeled.png`
+   when present; otherwise a copy-pasteable CLI hint.
+
+The Streamlit layer is intentionally thin — the persistence /
+projection / placement helpers live in `frontend/customer_pdf_io.py`
+so they're unit-testable without a Streamlit AppTest.
 
 ## Extractor dispatch (PR C)
 
