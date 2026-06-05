@@ -37,6 +37,14 @@ logger = logging.getLogger(__name__)
 
 DRAFT_FILENAME = ".intake-draft.toml"
 
+# Aligned with config/iec_thresholds.toml: emissivity_pv_glass = 0.88
+# (AR-coated soda-lime glass, ASTM E1933 typical). detect.py's 0.85 fallback
+# is intentionally not aligned in this PR; PR β reconciles by reading the
+# IEC threshold directly.
+DEFAULT_EMISSIVITY_PV_GLASS = 0.88
+EMISSIVITY_VALID_MIN = 0.80
+EMISSIVITY_VALID_MAX = 0.95
+
 
 @dataclass
 class IrradianceReading:
@@ -78,6 +86,18 @@ class IntakeDraft:
     wind_gust_m_per_s: float = 0.0
     reflected_temp_c: float = 0.0
     acquisition_notes: str = ""
+
+    # Camera calibration (PR α of the camera-calibration arc).
+    # rh_percent / pressure_hpa / distance_to_target_m use 0.0 as the
+    # "not entered" sentinel — matches the existing acquisition-field
+    # convention. emissivity defaults to the IEC PV-glass value.
+    emissivity: float = DEFAULT_EMISSIVITY_PV_GLASS
+    rh_percent: float = 0.0
+    pressure_hpa: float = 0.0
+    sensor_calibration_id: str = ""
+    calibration_date_utc: str = ""
+    nuc_last_done_utc: str = ""
+    distance_to_target_m: float = 0.0
 
     # Bookkeeping
     last_saved_utc: str = ""
@@ -139,6 +159,13 @@ def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
                 {"time": r.time, "w_per_m2": int(r.w_per_m2)}
                 for r in draft.irradiance_readings
             ],
+            "emissivity": float(draft.emissivity),
+            "rh_percent": float(draft.rh_percent),
+            "pressure_hpa": float(draft.pressure_hpa),
+            "sensor_calibration_id": draft.sensor_calibration_id,
+            "calibration_date_utc": draft.calibration_date_utc,
+            "nuc_last_done_utc": draft.nuc_last_done_utc,
+            "distance_to_target_m": float(draft.distance_to_target_m),
         },
         "_meta": {
             "last_saved_utc": draft.last_saved_utc,
@@ -203,6 +230,13 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
         wind_gust_m_per_s=_float(acq, "wind_gust_m_per_s"),
         reflected_temp_c=_float(acq, "reflected_temp_c"),
         acquisition_notes=_str(acq, "notes"),
+        emissivity=_float(acq, "emissivity", DEFAULT_EMISSIVITY_PV_GLASS),
+        rh_percent=_float(acq, "rh_percent"),
+        pressure_hpa=_float(acq, "pressure_hpa"),
+        sensor_calibration_id=_str(acq, "sensor_calibration_id"),
+        calibration_date_utc=_str(acq, "calibration_date_utc"),
+        nuc_last_done_utc=_str(acq, "nuc_last_done_utc"),
+        distance_to_target_m=_float(acq, "distance_to_target_m"),
         last_saved_utc=_str(meta, "last_saved_utc"),
     )
 
@@ -321,6 +355,16 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         {"time": r.time, "w_per_m2": int(r.w_per_m2)}
         for r in draft.irradiance_readings
     ]
+    out["acquisition"]["emissivity"] = float(draft.emissivity)
+    out["acquisition"]["rh_percent"] = float(draft.rh_percent)
+    out["acquisition"]["pressure_hpa"] = float(draft.pressure_hpa)
+    if draft.sensor_calibration_id:
+        out["acquisition"]["sensor_calibration_id"] = draft.sensor_calibration_id
+    if draft.calibration_date_utc:
+        out["acquisition"]["calibration_date_utc"] = draft.calibration_date_utc
+    if draft.nuc_last_done_utc:
+        out["acquisition"]["nuc_last_done_utc"] = draft.nuc_last_done_utc
+    out["acquisition"]["distance_to_target_m"] = float(draft.distance_to_target_m)
     return out
 
 
