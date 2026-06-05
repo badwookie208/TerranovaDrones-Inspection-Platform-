@@ -805,11 +805,25 @@ def test_audit_log_known_event_types_documented():
     plus the resolved emissivity value, so compliance can query intake-driven
     coverage across the fleet without joining against solar_detections.json.
     ``calibration.iec_validity_warning`` (severity = warning) fires only when
-    ``emissivity_source == "iec_default"`` AND ``source_type == "rjpeg_frame"``
-    — the per-frame R-JPEG path with an unset operator emissivity, where
-    radiometric accuracy will degrade for non-trivial diagnoses (PID,
-    cell-crack ΔT). Ortho path never trips because Terra / Pix4D bakes
-    radiometrics in at processing time."""
+    a calibration input fell back to a degraded source for a per-frame R-JPEG
+    run. PR β introduced it for ``emissivity_source == "iec_default"``; PR γ
+    generalised it via the ``field`` payload key to also fire when
+    ``distance_to_target_m`` is missing on intake. Ortho path never trips
+    because Terra / Pix4D bakes radiometrics in at processing time.
+    The 27th event is ``calibration.atmospheric_transmittance_resolved``
+    (added 2026-06-05 by PR γ of the camera-calibration arc) emitted from
+    :func:`tnv.detect._run_detect_body` once per R-JPEG run only (the ortho
+    path is skipped because Terra / Pix4D bake the correction in). Severity
+    = info. Carries the inputs (``rh_percent``, ``air_temp_c``,
+    ``pressure_hpa``, ``distance_m``, ``distance_source``), the resolved
+    transmittance ``τ ∈ [0, 1]``, and a ``formula_version`` stamp tying
+    the value to a specific revision of the FLIR ATM coefficients (see
+    :mod:`thermography.standards.atmospheric_transmission`). When the
+    formula's required inputs are missing (RH or distance), the
+    ``transmittance`` and ``formula_version`` fields are emitted as
+    ``None`` rather than skipping the event, so compliance queries can
+    count "skipped because distance was missing" runs directly without
+    inferring from absence."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -820,6 +834,7 @@ def test_audit_log_known_event_types_documented():
         "deliverable.written",
         "calibration.source_resolved",
         "calibration.iec_validity_warning",
+        "calibration.atmospheric_transmittance_resolved",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
