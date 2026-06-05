@@ -365,15 +365,14 @@ def _dispatch_vendor(image_file: Path) -> str:
     """Inspect EXIF / file header to pick the vendor decoder.
 
     Returns one of ``"flir"``, ``"dji"``, ``"workswell"``, ``"unknown"``.
+
+    PR α' of the SDK-shim arc consolidated this dispatch into
+    :mod:`thermography.extract._vendor_dispatch` so the same posture
+    is reused by the solar R-JPEG path when PR γ' wires a non-DJI
+    fleet. Pure-EXIF inspection; no SDK dependency.
     """
-    # TODO: implement
-    #   - exiftool -Make / -Model on the file
-    #   - DJI files have a DJI-specific XMP block + 'FLIR' would not appear
-    #   - FLIR files have a 'FLIR' marker in EXIF Make
-    #   - Workswell files have their own marker
-    raise NotImplementedError(
-        "Vendor dispatch requires exifread or pyexiftool — install and wire."
-    )
+    from thermography.extract._vendor_dispatch import dispatch
+    return dispatch(image_file)
 
 
 def _invert_radiometric(
