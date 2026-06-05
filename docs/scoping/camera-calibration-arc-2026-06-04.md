@@ -1,7 +1,7 @@
 # Camera-calibration arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #82, 2026-06-05). PR β / γ / δ open.
-**Date:** 2026-06-04 (memo); 2026-06-05 (PR α shipped, scope questions resolved)
+**Status:** in flight. PR α + β shipped (PR #82, #83 on 2026-06-05). PR γ / δ open.
+**Date:** 2026-06-04 (memo); 2026-06-05 (PR α + β shipped, scope questions resolved)
 **Driver:** technician role-play assessment (2026-06-04 conversation),
 flagged as the biggest unaddressed gap after the 24-PR session that
 closed the customer-PDF / delivery / field-tablet arcs.
@@ -74,15 +74,47 @@ library.
 - +12 tests across the operator shard. Suite 1654 green
   (operator 263 / process_worker 16 / tnv 1375).
 
-### PR β — Wire intake → site.toml → detect
+### PR β — Wire intake → site.toml → detect ✅ SHIPPED (PR #83, 2026-06-05)
 
-~80 lines + tests.
+~80 lines + tests (as-shipped: 4 files, +438 / -31, larger than estimate
+because the source-attribution helper + IEC threshold loader + invariant-
+test narrative entry weren't in the original line-count).
 
-- `tnv.detect` prefers `[acquisition].emissivity` over `[detect].emissivity`
-  over the 0.85 fallback.
-- Audit log emits emissivity source: `"captured"` / `"site_toml_legacy"` / `"default"`.
-- IEC validity gate: if emissivity is default AND ortho is per-frame R-JPEG,
-  flag warning.
+- `tnv.detect._build_calibration` precedence chain landed for four fields:
+  `emissivity` / `sensor_calibration_id` / `calibration_date_utc` /
+  `nuc_last_done_utc`. The chain is `[acquisition]` → `[detect]` →
+  per-field final fallback (`iec_thresholds.emissivity_pv_glass = 0.88`
+  / `"unknown"` / `2000-01-01` + log warning / `None`).
+- **0.85 / 0.88 divergence closed.** The hard-coded `0.85` literal in
+  `_build_calibration` is gone. New `_load_iec_thresholds` walks up
+  from `site_dir` to find `config/iec_thresholds.toml` and reads the
+  IEC PV-glass value directly. `_EMISSIVITY_HARD_FALLBACK = 0.88` is
+  the last-resort safety net only (matches IEC).
+- New audit event `calibration.source_resolved` (info, always) carries
+  the per-field source map (`acquisition` / `detect_legacy` /
+  `iec_default` / `missing`) + the resolved emissivity value.
+- New audit event `calibration.iec_validity_warning` (warning,
+  conditional) fires only when `emissivity_source == "iec_default"`
+  AND `source_type == "rjpeg_frame"`. Ortho path never trips. The
+  gate condition is a 5-line `_should_emit_iec_validity_warning`
+  helper so the policy is unit-testable without mocking `run()`.
+- **As-shipped delta from memo:** NUC EXIF preference deferred from
+  PR β to PR γ. The DJI thermal NUC EXIF tag needs a spike that's
+  better placed in PR γ's atmospheric-correction work where the
+  per-frame EXIF read is happening anyway. PR β plumbs only the
+  intake-entered NUC value through to `SolarCalibration.nuc_last_done_utc`.
+- New `_resolve_calibration_sources` is independent from
+  `_build_calibration` — keeps the latter's single-return signature
+  stable so existing test imports didn't fan out beyond value updates.
+- Drift guards: both new event types added to `KNOWN_EVENT_TYPES` and
+  documented as events #25 / #26 in `test_audit_log_known_event_types
+  _documented`'s narrative, matching the existing entries' format.
+- +20 tests across the tnv shard (4 update existing `_build_calibration`
+  coverage; 5 new for nuc / sensor id / acquisition date-only string;
+  4 for `_resolve_calibration_sources`; 7 for the IEC validity gate
+  matrix + event-type drift guard). Suite 1674 green (operator 263,
+  process_worker 16, tnv 1395). Eighth consecutive PR with
+  `process_worker` green first-try since PR #76's sync-start fix.
 
 ### PR γ — Atmospheric transmission correction
 
@@ -156,34 +188,44 @@ unblocks the others:
 Total estimated effort: 1–2 sessions, depending on whether γ ships in the
 same session as β.
 
-## Next-up after PR α
+## Next-up after PR β
 
-PR β is the natural next step — schema is live in `IntakeDraft` and
-`site.toml [acquisition]`, so wiring detect to prefer the captured value is
-mechanical. Concrete shape PR β should ship:
+PR γ is the natural next step — the biggest of the four PRs and the one
+that finally lights up the radiometric math the calibration fields exist
+to feed. PR β's `calibration.source_resolved` already records the inputs
+γ needs; γ just consumes them. Concrete shape:
 
-- `tnv.detect` precedence: `[acquisition].emissivity` → `[detect].emissivity`
-  (legacy) → `iec_thresholds.emissivity_pv_glass` (no more `0.85` literal).
-- Audit-log emit on every detect run carrying `emissivity_source ∈
-  {"captured", "site_toml_legacy", "default"}` so compliance has a queryable
-  signal even when operators leave the field at default.
-- Same precedence pattern for `nuc_last_done_utc`: M3T EXIF → intake →
-  `"missing"`. EXIF read uses the same `exifread` infrastructure
-  `tnv.customer_pdf.exif_reader` shipped in PR #59; tags will differ
-  (DJI thermal NUC date), need to spike during PR β.
-- Soft IEC validity gate: if emissivity ended up at `"default"` AND the
-  ortho is per-frame R-JPEG, surface a warning in the report / dashboard.
+- For the per-frame R-JPEG path only, plug `[acquisition].rh_percent` +
+  `[acquisition].pressure_hpa` + per-frame distance (EXIF `GPSAltitude`
+  minus panel terrain altitude — or `[acquisition].distance_to_target_m`
+  fallback) into the atmospheric transmission formula from IEC TS
+  62446-3 Annex B. Recompute ΔT downstream.
+- **DJI thermal NUC EXIF tag spike** is in scope for γ — the
+  per-frame EXIF read is already happening for `GPSAltitude`, so
+  consume the NUC tag at the same time. Add the EXIF-prefers-intake
+  precedence to `_resolve_calibration_sources` (one extra source name
+  `nuc_last_done_source: "exif"`) and extend `_should_emit_iec_validity
+  _warning` if the policy generalises.
+- Ortho path untouched (Terra / Pix4D bake atmospheric effects in).
+- Likely ~200 lines + tests as originally estimated.
+- Deserves its own focused session — heaviest math + new per-frame
+  data path. Don't bundle with PR δ.
 
-PR γ + PR δ stay scoped as the memo originally described and can land in
+PR δ (field-tablet calibration panel) stays scoped as originally
+described and is parallel to PR γ — can land in
 either order once β is in.
 
 ## Related work / references
 
-- `thermography/extract/solar/contract.py` — existing schema (don't touch)
-- `tnv/detect.py` — current calibration loading + fallback (line ~184)
+- `thermography/extract/solar/contract.py` — `SolarCalibration` schema (don't touch)
+- `tnv/detect.py` — `_build_calibration` / `_resolve_calibration_sources`
+  / `_should_emit_iec_validity_warning` / `_load_iec_thresholds` (PR β)
 - `terranova_operator/services/intake_draft.py` — `IntakeDraft` dataclass
-- `terranova_operator/screens/intake_panels/acquisition.py` — UI extension point
-- `config/iec_thresholds.toml` — emissivity default + provenance
+  with PR α's 7 calibration fields
+- `terranova_operator/screens/intake_panels/acquisition.py` — UI surface
+  with PR α's Calibration card
+- `config/iec_thresholds.toml` — `emissivity_pv_glass = 0.88` (the
+  default detect.py now reads directly, post PR β)
 - PR #79 — `review_state` field add with backward-compat `from_dict` default;
   same pattern this arc should follow for emissivity
 - Memory: `terranova-inspection-platform.md` — PR ledger through PR #81
