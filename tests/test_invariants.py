@@ -823,7 +823,25 @@ def test_audit_log_known_event_types_documented():
     ``transmittance`` and ``formula_version`` fields are emitted as
     ``None`` rather than skipping the event, so compliance queries can
     count "skipped because distance was missing" runs directly without
-    inferring from absence."""
+    inferring from absence.
+    The 28th event is ``extraction.radiometric_inverted`` (added 2026-06-05
+    by PR β' of the SDK-shim arc) emitted from :func:`tnv.substation.
+    _run_substation_body` once per successful thermal-radiometric run
+    (R-JPEG via :mod:`flirpy`; DJI / Workswell still raise
+    NotImplementedError until PR γ' lands). Severity = info. Carries
+    ``frame_count`` / ``vendor_counts`` (mission-level vendor-mix dict, e.g.
+    ``{"flir": 4823, "dji": 117}``) / ``planck_constants_sample`` (first
+    frame's R1/R2/B/F/O snapshot — the constants are camera-family
+    invariant within a fleet so one sample is representative) /
+    ``per_pixel_stats`` (mission-aggregate min/max °C plus mean-of-frame-
+    means; ``frames_with_stats`` counts how many frames yielded usable
+    arrays — when the SDK shim is uninstalled this stays 0 and the
+    stats are emitted as ``None`` per the same posture as
+    `calibration.atmospheric_transmittance_resolved`) / ``formula_version``
+    stamp. Mission-level rather than per-frame to keep audit-log
+    cardinality manageable on 50k-frame substation walks. Not emitted
+    on the NotImplementedError-mid-stream path (the orchestrator
+    re-raises, so flow never reaches the emit)."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -835,6 +853,7 @@ def test_audit_log_known_event_types_documented():
         "calibration.source_resolved",
         "calibration.iec_validity_warning",
         "calibration.atmospheric_transmittance_resolved",
+        "extraction.radiometric_inverted",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",

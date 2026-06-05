@@ -546,6 +546,19 @@ def _run_substation_body(
     total_extractions: int = 0
     any_blocking_gate_fired: bool = False
 
+    # Radiometric inversion accumulators (PR β' of the SDK-shim arc).
+    # Mission-level aggregation rather than per-frame — a 50k-frame
+    # substation walk would produce 50k audit events if emitted per
+    # frame; one event with per-vendor counts + a representative
+    # Planck-constants sample + aggregated °C stats is queryable
+    # without flooding the audit log.
+    radiometric_vendor_counts: dict[str, int] = {}
+    radiometric_planck_sample: dict | None = None
+    radiometric_min_c: float = float("inf")
+    radiometric_max_c: float = float("-inf")
+    radiometric_mean_c_sum: float = 0.0
+    radiometric_frames_with_stats: int = 0
+
     try:
         for extraction in extraction_iter:
             # Tenant/site/mission cross-check per yield (defence-in-depth).
@@ -606,6 +619,29 @@ def _run_substation_body(
 
             total_extractions += 1
 
+            # Radiometric per-frame stats accumulation (PR β' of the
+            # SDK-shim arc). Thermal-radiometric modality only — UV /
+            # RGB extractions skip this branch.
+            if modality == "thermal_radiometric":
+                _extractor_params = extraction.provenance.get("extractor_params", {})
+                _vendor = _extractor_params.get("vendor", "unknown")
+                radiometric_vendor_counts[_vendor] = (
+                    radiometric_vendor_counts.get(_vendor, 0) + 1
+                )
+                if radiometric_planck_sample is None:
+                    radiometric_planck_sample = dict(
+                        _extractor_params.get("planck_constants") or {}
+                    )
+                _arr = getattr(extraction, "data", None)
+                if _arr is not None and hasattr(_arr, "min"):
+                    try:
+                        radiometric_min_c = min(radiometric_min_c, float(_arr.min()))
+                        radiometric_max_c = max(radiometric_max_c, float(_arr.max()))
+                        radiometric_mean_c_sum += float(_arr.mean())
+                        radiometric_frames_with_stats += 1
+                    except (ValueError, TypeError):
+                        pass
+
             # Run inference — do NOT wrap in try/except (ValueError = upstream bug).
             chunk_detections: list[SubstationDetection] = detect(extraction)
             detections.extend(chunk_detections)
@@ -619,6 +655,38 @@ def _run_substation_body(
             "The vendor SDK integration is not yet implemented in this scaffold. "
             f"Original error: {exc}"
         ) from exc
+
+    # Emit `extraction.radiometric_inverted` once per successful
+    # thermal-radiometric run with mission-level aggregates. Skipped on
+    # the NotImplementedError-mid-stream path (the except above re-raises,
+    # so flow never reaches here) — only complete runs are logged.
+    if modality == "thermal_radiometric" and total_extractions > 0:
+        _audit_emit(
+            **_audit_common,
+            event_type="extraction.radiometric_inverted",
+            severity="info",
+            details={
+                "frame_count": total_extractions,
+                "vendor_counts": dict(radiometric_vendor_counts),
+                "planck_constants_sample": dict(radiometric_planck_sample or {}),
+                "per_pixel_stats": {
+                    "min_c": (
+                        radiometric_min_c
+                        if radiometric_frames_with_stats else None
+                    ),
+                    "max_c": (
+                        radiometric_max_c
+                        if radiometric_frames_with_stats else None
+                    ),
+                    "mean_c": (
+                        radiometric_mean_c_sum / radiometric_frames_with_stats
+                        if radiometric_frames_with_stats else None
+                    ),
+                    "frames_with_stats": radiometric_frames_with_stats,
+                },
+                "formula_version": "flir-atm-via-flirpy-0.6",
+            },
+        )
 
     # Determine publishability.
     # Also accumulate NERC CIP classifications from actual detections.

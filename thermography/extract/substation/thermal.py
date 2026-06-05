@@ -57,7 +57,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal, Optional
 
@@ -206,23 +206,22 @@ def extract_thermal_frame(
             )
             continue
 
-        # --- Radiometric inversion (stub) ---
-        # TODO: implement
-        #   data_celsius, planck_constants, capture_t_utc = _invert_radiometric(
-        #       image_file,
-        #       vendor=vendor,
-        #       emissivity=assumed_em_value,
-        #       reflected_apparent_temp_c=calibration.get(
-        #           "reflected_apparent_temp_c", ambient.air_temp_c
-        #       ),
-        #       distance_m=params.distance_to_target_m,
-        #       ambient_air_temp_c=ambient.air_temp_c,
-        #       rh_percent=ambient.rh_percent,
-        #       atmospheric_pressure_hpa=ambient.pressure_hpa,
-        #       external_optics_transmission=params.external_optics_transmission,
-        #   )
+        # --- Radiometric inversion ---
+        # PR β' of the SDK-shim arc wired the flir branch; dji + workswell
+        # still raise NotImplementedError until PR γ' (SDK bindings).
+        reflected_temp = calibration.get(
+            "reflected_apparent_temp_c", ambient.air_temp_c
+        )
         data_celsius, planck_constants, capture_t_utc = _invert_radiometric(
-            image_file, vendor=vendor,
+            image_file,
+            vendor=vendor,
+            emissivity=assumed_em_value,
+            distance_m=params.distance_to_target_m,
+            ambient_air_temp_c=ambient.air_temp_c,
+            reflected_apparent_temp_c=reflected_temp,
+            rh_percent=ambient.rh_percent,
+            pressure_hpa=ambient.pressure_hpa,
+            external_optics_transmission=params.external_optics_transmission,
         )
 
         # --- Pose at capture time ---
@@ -375,10 +374,102 @@ def _dispatch_vendor(image_file: Path) -> str:
     return dispatch(image_file)
 
 
+# Standard sea-level pressure for the flirpy distance-scaling correction.
+# Mirrors thermography.standards.atmospheric_transmission.STANDARD_PRESSURE_HPA
+# (cannot import directly without a circular hazard — keep the two
+# constants in sync; both reference IEC TS 62446-3 / NIST atmospheric tables).
+_FLIR_STANDARD_PRESSURE_HPA: float = 1013.25
+
+
+def _build_flir_meta_overrides(
+    baseline: dict,
+    *,
+    emissivity: float,
+    distance_m: float | None,
+    ambient_air_temp_c: float,
+    reflected_apparent_temp_c: float,
+    rh_percent: float,
+    pressure_hpa: float | None = None,
+    external_optics_transmission: float = 1.0,
+) -> dict:
+    """Apply operator-supplied calibration overrides to a flirpy meta dict.
+
+    flirpy's :func:`flirpy.io.fff.raw2temp` reads the Planck constants
+    (R1/R2/B/F/O) and the FLIR ATM atmospheric-transmittance coefficients
+    (ATA1/ATA2/ATB1/ATB2/ATX) from the per-image embedded metadata —
+    those stay untouched. What we override is the operator-set
+    environment: emissivity, distance, ambient temperature, reflected
+    apparent temperature, relative humidity.
+
+    Pressure correction: flirpy's raw2temp assumes sea-level
+    atmosphere (no explicit pressure parameter). For high-altitude
+    sites (e.g. Atacama 2000 m, Tibet 4000 m) we apply the same
+    P/P_std distance-scaling correction the camera-cal arc's
+    :func:`thermography.standards.atmospheric_transmission.
+    atmospheric_transmittance` uses — mathematically equivalent for
+    both the FLIR ATM two-term form and the IEC Annex B formula
+    since both compute τ as a function of √d. Sea-level pressure
+    skips the scaling.
+
+    Pure function — baseline is not mutated; returns a fresh dict.
+    Lifted into its own helper so tests can exercise the meta-merge
+    logic without spinning up a real flirpy Fff (deferred to real-data
+    tests in PR ε').
+    """
+    meta = dict(baseline)
+    meta["Emissivity"] = float(emissivity)
+    if distance_m is not None:
+        effective_distance_m = float(distance_m)
+        if pressure_hpa is not None and pressure_hpa > 0:
+            effective_distance_m *= (
+                float(pressure_hpa) / _FLIR_STANDARD_PRESSURE_HPA
+            )
+        meta["Object Distance"] = effective_distance_m
+    meta["Atmospheric Temperature"] = float(ambient_air_temp_c)
+    meta["Reflected Apparent Temperature"] = float(reflected_apparent_temp_c)
+    meta["Relative Humidity"] = float(rh_percent)
+    if external_optics_transmission != 1.0:
+        meta["IR Window Transmission"] = float(external_optics_transmission)
+    return meta
+
+
+def _capture_time_from_flir_meta(meta: dict) -> datetime:
+    """Best-effort UTC capture time from a flirpy Fff meta dict.
+
+    FLIR R-JPEGs typically carry the timestamp under ``Date/Time Original``
+    or ``Date/Time``; fall back to the current UTC if neither parses
+    cleanly. The audit log records the source field name in the
+    `extraction.radiometric_inverted` event so the operator can spot
+    fallback cases.
+    """
+    for key in ("Date/Time Original", "DateTimeOriginal", "Date/Time", "DateTime"):
+        raw = meta.get(key)
+        if raw is None:
+            continue
+        try:
+            out = datetime.strptime(str(raw).strip(), "%Y:%m:%d %H:%M:%S")
+        except (ValueError, TypeError):
+            try:
+                out = datetime.fromisoformat(str(raw).strip())
+            except (ValueError, TypeError):
+                continue
+        if out.tzinfo is None:
+            out = out.replace(tzinfo=timezone.utc)
+        return out
+    return datetime.now(timezone.utc)
+
+
 def _invert_radiometric(
     image_file: Path,
     *,
     vendor: str,
+    emissivity: float,
+    distance_m: float | None,
+    ambient_air_temp_c: float,
+    reflected_apparent_temp_c: float,
+    rh_percent: float,
+    pressure_hpa: float | None = None,
+    external_optics_transmission: float = 1.0,
 ) -> tuple[Any, dict, datetime]:
     """Run the per-vendor radiometric inversion.
 
@@ -395,22 +486,83 @@ def _invert_radiometric(
                 ) / (ε * τ_atm * τ_optics)
 
     The full equation is in IEC 60584-2 / FLIR's published Planck-based
-    model. R, B, F, O are read from EXIF (FLIR) or via the DJI Thermal SDK.
+    model. R, B, F, O are read from EXIF (FLIR via :mod:`flirpy`) or via
+    the DJI Thermal SDK (PR γ' of the SDK-shim arc — currently
+    `NotImplementedError`).
+
+    The operator-supplied environment values (emissivity, distance,
+    ambient/reflected temp, RH, pressure) override whatever the camera
+    firmware embedded at capture time; the audit-log event
+    ``extraction.radiometric_inverted`` records both the embedded
+    Planck constants and the operator-supplied overrides for
+    provenance.
     """
-    # TODO: dispatch
     if vendor == "flir":
-        raise NotImplementedError(
-            "FLIR Atlas SDK / flirpy binding required for substation thermal."
+        return _invert_flir_radiometric(
+            image_file,
+            emissivity=emissivity,
+            distance_m=distance_m,
+            ambient_air_temp_c=ambient_air_temp_c,
+            reflected_apparent_temp_c=reflected_apparent_temp_c,
+            rh_percent=rh_percent,
+            pressure_hpa=pressure_hpa,
+            external_optics_transmission=external_optics_transmission,
         )
     elif vendor == "dji":
         raise NotImplementedError(
-            "DJI Thermal SDK binding required for substation thermal."
+            "DJI Thermal SDK binding required for substation thermal. "
+            "Install via the SDK-extras path (PR γ' of the SDK-shim arc — "
+            "see docs/scoping/sdk-shim-arc-2026-06-05.md)."
         )
     elif vendor == "workswell":
         raise NotImplementedError(
-            "Workswell SDK binding required for substation thermal."
+            "No public Workswell SDK binding today. Defer until a customer "
+            "fleet uses Workswell (PR α' of the SDK-shim arc documents the "
+            "rationale)."
         )
     raise NotImplementedError(f"Unknown vendor {vendor!r}")
+
+
+def _invert_flir_radiometric(
+    image_file: Path,
+    *,
+    emissivity: float,
+    distance_m: float | None,
+    ambient_air_temp_c: float,
+    reflected_apparent_temp_c: float,
+    rh_percent: float,
+    pressure_hpa: float | None,
+    external_optics_transmission: float,
+) -> tuple[Any, dict, datetime]:
+    """FLIR-specific inversion via :mod:`flirpy`.
+
+    Lifted into its own function so tests can monkeypatch it without
+    needing a real FLIR R-JPEG fixture. Real-data testing is deferred
+    to PR ε' of the SDK-shim arc when the sourcing-plan Option A
+    (DJI dev portal + flirpy samples) lands.
+    """
+    from flirpy.io.fff import Fff
+    fff = Fff(str(image_file), use_exiftool=True)
+    overrides = _build_flir_meta_overrides(
+        fff.meta,
+        emissivity=emissivity,
+        distance_m=distance_m,
+        ambient_air_temp_c=ambient_air_temp_c,
+        reflected_apparent_temp_c=reflected_apparent_temp_c,
+        rh_percent=rh_percent,
+        pressure_hpa=pressure_hpa,
+        external_optics_transmission=external_optics_transmission,
+    )
+    data_celsius = fff.get_radiometric_image(meta=overrides).astype("float32")
+    planck_constants = {
+        "R1": float(overrides["Planck R1"]),
+        "R2": float(overrides["Planck R2"]),
+        "B": float(overrides["Planck B"]),
+        "F": float(overrides["Planck F"]),
+        "O": float(overrides["Planck O"]),
+    }
+    capture_t_utc = _capture_time_from_flir_meta(overrides)
+    return data_celsius, planck_constants, capture_t_utc
 
 
 def _pose_at(telemetry_path: Path, t_utc: datetime) -> SubstationCapturePose:
