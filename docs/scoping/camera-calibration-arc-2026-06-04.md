@@ -1,7 +1,7 @@
 # Camera-calibration arc — scoping memo
 
-**Status:** in flight. PR α + β + γ shipped (PRs #82, #83, #84 on 2026-06-05). PR δ open.
-**Date:** 2026-06-04 (memo); 2026-06-05 (PR α + β + γ shipped, scope questions resolved)
+**Status:** ✅ COMPLETE. All four legs shipped on 2026-06-05 in a single session (PRs #82 / #83 / #84 / #85). 21 source files touched, +2225 / -69 LOC, +80 tests, suite 1722 green. Plus four `docs(scoping)` commits tracking as-shipped deltas.
+**Date:** 2026-06-04 (memo); 2026-06-05 (arc complete)
 **Driver:** technician role-play assessment (2026-06-04 conversation),
 flagged as the biggest unaddressed gap after the 24-PR session that
 closed the customer-PDF / delivery / field-tablet arcs.
@@ -189,15 +189,87 @@ inline so the next session doesn't re-litigate.**
   process_worker 16, tnv 1436). **Ninth consecutive PR with
   `process_worker` green first-try** since PR #76.
 
-### PR δ — Field-tablet calibration panel
+### PR δ — Field-tablet calibration panel ✅ SHIPPED (PR #85, 2026-06-05)
 
-~150 lines + tests.
+~150 lines + tests (as-shipped: 4 files, +247 / -0, close to estimate
+— smallest leg of the arc, no scoping cliff).
 
-- Pilot enters calibration values on the tablet during the flight.
-- New section in `terranova_operator/field_tablet/static/index.html`.
-- Wired through `/api/intake-submit` — the server's `IntakeSubmissionPayload`
-  gets the new fields.
-- Office-side `IntakeDraft` reflects what the pilot typed.
+- `IntakeSubmissionPayload` gains the seven calibration fields
+  mirroring PR α's `IntakeDraft` defaults (emissivity 0.88,
+  numerics 0.0 sentinel, strings empty). `DEFAULT_EMISSIVITY_PV_GLASS`
+  imported from `intake_draft` so 0.88 lives in one place across
+  schema + server + form + JS.
+- Handler follows the existing tablet contract documented inline:
+  numerics always overwrite the office-typed value (pilot
+  measurement wins for RH / pressure / distance — pilot's tablet
+  is authoritative for measured values); strings only overwrite
+  when non-empty (pilot leaving sensor cal ID blank doesn't wipe
+  the office-typed value).
+- New "Calibration" card in `index.html` under "Acquisition
+  conditions". HTML emissivity input clamped to `[0.80, 0.95]`
+  via `min`/`max` attributes mirroring PR α's spin-box range —
+  out-of-band entry impossible at the tablet layer too. Date
+  inputs for the two date strings; free-text for sensor cal ID.
+  Muted text reminds the pilot that submitting overwrites office
+  values — confirm before sending.
+- `gatherPayload` in `app.js` extended with the seven new field
+  names. Emissivity uses `parseFloat(...) || 0.88` (not `|| 0`) to
+  match the form default — the asymmetry vs the other numerics'
+  `|| 0` fallback is documented inline so a future cleanup doesn't
+  accidentally drop the IEC default.
+- **PR #81's localStorage offline queue rode the new fields for
+  free** — `gatherPayload`'s output IS the queue entry, so no PR δ
+  changes were needed in `app.js`'s queue plumbing.
+- +8 tests across the operator shard: payload round-trip, default
+  emissivity, preserve-empty-strings, always-overwrite-numerics,
+  HTML regression (markup present + emissivity clamped), JS
+  regression (gatherPayload field names). Suite 1722 green
+  (operator 270, process_worker 16, tnv 1436). **Tenth consecutive
+  PR with `process_worker` green first-try** since PR #76 —
+  the flake is decisively dead.
+
+## Arc summary (post-merge, 2026-06-05)
+
+| PR | Subject | Files | LOC | Tests added |
+|---|---|---|---|---|
+| #82 (α) | intake captures 7 calibration fields | 4 | +427 / -2 | +12 |
+| #83 (β) | source-attributed precedence in `tnv.detect` | 4 | +438 / -31 | +20 |
+| #84 (γ) | IEC Annex B transmittance + NUC EXIF spike | 9 | +1113 / -36 | +41 |
+| #85 (δ) | field-tablet calibration form | 4 | +247 / -0 | +7 |
+| **arc** | | **21** | **+2225 / -69** | **+80** |
+
+Single session. All four PRs green first-try on every CI shard. Plus
+four `docs(scoping)` commits on main tracking as-shipped deltas.
+
+**Provenance chain end-to-end:** operator/pilot enters values →
+`IntakeDraft` → `site.toml [acquisition]` → `tnv.detect` resolves
+with source attribution → audit log records
+`calibration.source_resolved` + `calibration.atmospheric_transmittance
+_resolved` + (conditionally) `calibration.iec_validity_warning` per
+run. Compliance can query "which fleet sites have intake-driven
+calibration coverage" and "which R-JPEG runs fell back to defaults"
+directly without joining against per-frame extraction records.
+
+**Known follow-ups (none blocking; all documented in individual PR
+bodies):**
+
+- DJI thermal NUC EXIF tag (`tnv/exif_nuc.py`) needs real-M3T /
+  M4T / H30T R-JPEG validation before production trust. Audit-log
+  `"exif"` source name is the marker compliance uses to find frames
+  where the spike fired vs. intake-supplied.
+- Software DJI R-JPEG inversion shim was explicitly rejected during
+  PR γ scoping; would need its own scoping memo + sourced DJI
+  reference data + calibration validation. Not on the roadmap.
+- Substation parallel for the distance plumb-through pattern in
+  `thermography/extract/substation/thermal.py` — pick up when the
+  substation arc gets touched again.
+- Per-frame distance from EXIF `GPSAltitude` minus DEM lookup +
+  per-frame NUC EXIF override during extraction — both depend on
+  the vendor SDK shim being real first.
+- `tnv/ingest.py` docstring "0.85-0.90 for PV" and `tnv/report.py`
+  conditions-table literal `"0.85 - 0.90"` — display copy worth
+  widening to the IEC valid band `[0.80, 0.95]` when the report
+  content gets its next pass. Non-algorithmic.
 
 ## Open scope questions — decided 2026-06-05
 
@@ -251,7 +323,14 @@ unblocks the others:
 Total estimated effort: 1–2 sessions, depending on whether γ ships in the
 same session as β.
 
-## Next-up after PR γ — the final leg
+## Arc closed (2026-06-05) — preserved next-up sections below for history
+
+PR δ shipped + merged as PR #85. See the arc summary table above. The
+next-up sections that follow are the historical record of how each
+session picked up from the previous PR; keep them intact rather than
+delete so future readers can see the iterative scoping in context.
+
+## (archived) Next-up after PR γ — the final leg
 
 PR δ (field-tablet calibration panel) is the only remaining leg and the
 smallest of the four. PR γ's `calibration.atmospheric_transmittance_resolved`
