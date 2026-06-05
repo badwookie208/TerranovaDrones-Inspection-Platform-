@@ -1,7 +1,7 @@
 # Camera-calibration arc — scoping memo
 
-**Status:** in flight. PR α + β shipped (PR #82, #83 on 2026-06-05). PR γ / δ open.
-**Date:** 2026-06-04 (memo); 2026-06-05 (PR α + β shipped, scope questions resolved)
+**Status:** in flight. PR α + β + γ shipped (PRs #82, #83, #84 on 2026-06-05). PR δ open.
+**Date:** 2026-06-04 (memo); 2026-06-05 (PR α + β + γ shipped, scope questions resolved)
 **Driver:** technician role-play assessment (2026-06-04 conversation),
 flagged as the biggest unaddressed gap after the 24-PR session that
 closed the customer-PDF / delivery / field-tablet arcs.
@@ -116,15 +116,78 @@ test narrative entry weren't in the original line-count).
   process_worker 16, tnv 1395). Eighth consecutive PR with
   `process_worker` green first-try since PR #76's sync-start fix.
 
-### PR γ — Atmospheric transmission correction
+### PR γ — Atmospheric transmission correction ✅ SHIPPED (PR #84, 2026-06-05)
 
-~200 lines + tests.
+~200 lines + tests (as-shipped: 9 files, +1113 / -36, larger than
+estimate because the formula module was new + the NUC EXIF spike
+shipped alongside + helper-boundary tests + invariant-narrative
+entry).
 
-- For the per-frame R-JPEG path, plug `rh_percent` + `pressure_hpa` +
-  `distance_to_target` into the atmospheric transmission formula
-  (IEC TS 62446-3 Annex B).
-- Recompute ΔT downstream.
-- Ortho path largely unchanged (Terra / Pix4D bake this in).
+**Pre-code scope finding that reshaped the PR (Option A vs B vs C):**
+the `thermography/extract/*` tree is fully scaffold stubs that raise
+`NotImplementedError` at every vendor-SDK integration boundary. The
+memo's original "recompute ΔT downstream" can't actually demonstrate
+end-to-end on real numbers today because there's no extraction path
+that returns numbers. The right shape (Option A, recommended +
+selected) was to ship the IEC Annex B formula + plumb-through +
+provenance as **load-bearing helpers ready for the SDK boundary**.
+A software DJI R-JPEG inversion shim was considered (Option C) and
+**explicitly rejected** — forbidden by `rjpeg.py:288`'s docstring and
+would need its own scoping memo + sourced DJI reference data +
+calibration validation before any code lands. **Decision recorded
+inline so the next session doesn't re-litigate.**
+
+- New `thermography/standards/atmospheric_transmission.py` — pure-Python
+  FLIR Atmospheric Transmission Model as the operational realisation
+  of IEC TS 62446-3 Annex B. Two-term LOWTRAN-derived fit. Optional
+  pressure correction scales effective path length by `P / 1013.25`.
+  Clamps τ to `[0, 1]` (the empirical fit can numerically overshoot
+  at very short distances). `FORMULA_VERSION` constant
+  (`"iec-ts-62446-3-annex-b-flir-atm-v1"`) stamps every audit event so
+  a future coefficient swap can't silently drift historical records.
+- New `tnv/exif_nuc.py` — best-effort DJI thermal NUC EXIF reader.
+  Walks a documented priority-ordered list of candidate XMP /
+  MakerNote tag names (`drone-dji:LastNUC` etc.). **Spike status**:
+  no vendor-certified tag contract from DJI; real-M3T/M4T/H30T
+  R-JPEG validation is a follow-up. Lazy `import exifread` lifted
+  into a `_read_tags` helper so tests have a single swap-point
+  (lesson learned: `patch.object` doesn't shadow late imports
+  resolving through `sys.modules`; documented in test docstrings).
+- `tnv.detect` wiring:
+  - `_resolve_calibration_sources` and `_build_calibration` take an
+    `exif_nuc_value` kwarg. Third state added: `nuc_last_done_source
+    ∈ {"exif", "acquisition", "missing"}`. New `nuc_last_done_value`
+    field on the source map carries the resolved datetime as ISO
+    string so the source-resolved event is one-stop.
+  - `_peek_exif_nuc` resolves a representative R-JPEG from the
+    `frames_dir`, reads NUC EXIF, returns the value (or `None` on any
+    IO failure). Mission-level representative — per-frame override
+    deferred until the SDK shim lights up.
+  - `_resolve_distance` walks `[acquisition].distance_to_target_m`
+    with PR α's `0.0`-sentinel contract (zero treated as missing,
+    since PR α's promote-merge always writes the numeric).
+  - Distance is plumbed into `RJPEGExtractionParams(distance_m_override
+    =…)` so the extractor has the right value when the SDK lands.
+  - `_should_warn_missing_distance` (same pattern as PR β's
+    `_should_emit_iec_validity_warning`) is a small pure helper —
+    policy matrix testable without running the body.
+- Two audit-log surfaces extended:
+  - **New** `calibration.atmospheric_transmittance_resolved` (info,
+    R-JPEG only — event #27). Carries `rh_percent` / `air_temp_c` /
+    `pressure_hpa` / `distance_m` / `distance_source` / `transmittance` /
+    `formula_version`. When required inputs are missing,
+    `transmittance` + `formula_version` are emitted as `None`
+    (compliance can count "skipped because input missing" runs without
+    inferring from absence). Skipped on ortho path because Terra /
+    Pix4D bake atmospheric correction in.
+  - `calibration.iec_validity_warning` **generalises** via the `field`
+    payload key — PR β fired for emissivity; PR γ extends for
+    `field="distance_to_target_m"` when distance is missing on R-JPEG.
+- +41 tests across the tnv shard (15 formula, 10 NUC EXIF, 12 EXIF
+  precedence wiring, 5 distance resolver, 4 gate matrix, 4 peek
+  dispatch, 1 drift guard). Suite 1715 green (operator 263,
+  process_worker 16, tnv 1436). **Ninth consecutive PR with
+  `process_worker` green first-try** since PR #76.
 
 ### PR δ — Field-tablet calibration panel
 
@@ -188,9 +251,46 @@ unblocks the others:
 Total estimated effort: 1–2 sessions, depending on whether γ ships in the
 same session as β.
 
-## Next-up after PR β
+## Next-up after PR γ — the final leg
 
-PR γ is the natural next step — the biggest of the four PRs and the one
+PR δ (field-tablet calibration panel) is the only remaining leg and the
+smallest of the four. PR γ's `calibration.atmospheric_transmittance_resolved`
+event already lights up for any R-JPEG run; PR δ just lets the pilot
+populate the inputs from the tablet during the flight instead of having
+the office operator back-fill afterwards. Concrete shape:
+
+- Add a "Calibration" section to `terranova_operator/field_tablet/static
+  /index.html` mirroring the seven AcquisitionPanel inputs (emissivity,
+  RH%, pressure, distance, sensor cal ID, sensor cal date, last NUC).
+  Match the existing pilot/aircraft/irradiance/acquisition section
+  styling (navy-on-white plaque, mobile-first form layout).
+- Extend `terranova_operator/field_tablet/server.py`'s
+  `IntakeSubmissionPayload` with the seven fields.
+- Wire through `/api/intake-submit`: the server's existing
+  `intake_draft.save_draft` path already accepts the IntakeDraft schema
+  PR α extended, so the server-side handler just maps payload to draft.
+- Office-side: no work needed — the office `IntakeDraft` already loads
+  the values whether the operator typed them in the office
+  AcquisitionPanel or the pilot typed them on the tablet (same draft
+  TOML, same schema).
+- Validation: range-clamp emissivity in the HTML input (mirror PR α's
+  `[0.80, 0.95]` spin-box range). Stale-cal-date warning is a
+  nice-to-have but skip for v1 to keep the form tight on a phone.
+- Localstorage offline queue from PR #81 already buffers offline
+  submits; the new fields ride that path for free.
+- ~150 lines + tests as originally estimated. Tests follow PR #53 / #55
+  / #68's pattern in `tests/operator/test_field_tablet_server.py`
+  (httpx TestClient + payload-round-trip assertions).
+- Single focused session; no cliff like PR γ's scoping-finding.
+
+The DJI NUC EXIF tag spike that landed in PR γ as `tnv/exif_nuc.py`
+still needs real-DJI-image validation before production trust; that's
+independent of PR δ and would be its own follow-up session if a fleet
+ever brings an issue.
+
+## Archived: original "next-up after PR β" plan (PR γ shipped 2026-06-05)
+
+PR γ was the natural next step — the biggest of the four PRs and the one
 that finally lights up the radiometric math the calibration fields exist
 to feed. PR β's `calibration.source_resolved` already records the inputs
 γ needs; γ just consumes them. Concrete shape:
@@ -218,8 +318,16 @@ either order once β is in.
 ## Related work / references
 
 - `thermography/extract/solar/contract.py` — `SolarCalibration` schema (don't touch)
+- `thermography/standards/atmospheric_transmission.py` — IEC Annex B
+  / FLIR ATM formula module (PR γ); `FORMULA_VERSION` stamps every
+  audit event
 - `tnv/detect.py` — `_build_calibration` / `_resolve_calibration_sources`
   / `_should_emit_iec_validity_warning` / `_load_iec_thresholds` (PR β)
+  / `_peek_exif_nuc` / `_resolve_distance` /
+  `_should_warn_missing_distance` / `_emit_atmospheric_transmittance
+  _event` (PR γ)
+- `tnv/exif_nuc.py` — DJI thermal NUC EXIF tag reader (PR γ spike;
+  real-image validation pending)
 - `terranova_operator/services/intake_draft.py` — `IntakeDraft` dataclass
   with PR α's 7 calibration fields
 - `terranova_operator/screens/intake_panels/acquisition.py` — UI surface
