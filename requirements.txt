@@ -113,13 +113,16 @@ boto3==1.35.36
 
 # FLIR R-JPEG radiometric inversion (PR β' of the SDK-shim arc;
 # thermography/extract/substation/thermal.py vendor="flir" branch).
-# MIT license, on PyPI, no click-through — picked first per the
-# arc's lowest-licensing-friction-first ordering.
-# Note: pulls numpy<2.4 (currently 2.3.5) — verified existing test
-# suite still passes at that version. DJI Thermal SDK lands in PR γ'
-# as a separate extras-style requirements-dji.txt install (EULA
-# acceptance is operator-side).
-flirpy==0.6.2
+# **NOT pinned in this file** — flirpy is published in extras at
+# requirements-flir.txt per the SDK-shim arc's documented pattern
+# (PR α' recommended separate requirements-{dji,flir}.txt files
+# rather than base-install pins). The base install ships without
+# flirpy; the flir branch of _invert_radiometric raises
+# NotImplementedError with an install hint when invoked. Operators
+# running FLIR fleets install via `pip install -r requirements-flir.txt`.
+# Rationale: keep the base install light + avoid numpy version
+# conflicts (flirpy → opencv-python-headless requires numpy<2.4
+# which collides with the numpy==2.4.5 pin above).
 
 # Vulnerability scanning
 pip-audit==2.10.0

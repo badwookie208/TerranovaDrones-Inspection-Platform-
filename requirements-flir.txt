@@ -1,0 +1,31 @@
+# Extras install for FLIR R-JPEG radiometric inversion (PR β' of the
+# SDK-shim arc; thermography/extract/substation/thermal.py
+# vendor="flir" branch).
+#
+# Usage:
+#     pip install -r requirements-flir.txt
+#
+# This file is NOT included by the base requirements.txt because:
+#
+#   1. The platform's base install ships without vendor SDK bindings
+#      per the SDK-shim arc's documented pattern (PR α' recommended
+#      separate requirements-{dji,flir}.txt extras rather than base
+#      pins). DJI Thermal SDK will land in requirements-dji.txt
+#      under the same pattern in PR γ' (with an extras CI matrix
+#      tier to validate the SDK-available path).
+#
+#   2. flirpy 0.6.2 transitively requires opencv-python-headless,
+#      which requires numpy<2.4. The base requirements.txt pins
+#      numpy==2.4.5 (validated against the rest of the dep tree).
+#      Mutually incompatible at install time.
+#
+# When flirpy is NOT installed:
+#   - The base test suite still passes (the flir-branch tests mock
+#     flirpy's Fff so they don't depend on the real import).
+#   - At runtime, thermography.extract.substation.thermal.
+#     _invert_flir_radiometric catches ImportError and raises
+#     NotImplementedError with an install hint pointing at this file.
+#
+# License: MIT (flirpy itself + all its transitive deps).
+
+flirpy==0.6.2

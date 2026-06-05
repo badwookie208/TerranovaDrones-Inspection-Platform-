@@ -523,6 +523,24 @@ def _invert_radiometric(
     raise NotImplementedError(f"Unknown vendor {vendor!r}")
 
 
+def _load_flirpy_fff_cls():
+    """Lazy + swappable loader for :class:`flirpy.io.fff.Fff`.
+
+    Lifted into its own helper so tests can simulate the
+    not-installed posture (PR β' extras-install pattern) without
+    touching the venv. Same swap-point discipline PR γ of the
+    camera-cal arc established for ``tnv.exif_nuc._read_tags`` and
+    PR α' of this arc reused for
+    ``thermography.extract._sdk_availability._module_is_importable``.
+
+    Raises ``ImportError`` when flirpy isn't installed; the caller
+    catches and re-raises as ``NotImplementedError`` with an install
+    hint.
+    """
+    from flirpy.io.fff import Fff
+    return Fff
+
+
 def _invert_flir_radiometric(
     image_file: Path,
     *,
@@ -540,8 +558,21 @@ def _invert_flir_radiometric(
     needing a real FLIR R-JPEG fixture. Real-data testing is deferred
     to PR ε' of the SDK-shim arc when the sourcing-plan Option A
     (DJI dev portal + flirpy samples) lands.
+
+    ``flirpy`` is published in ``requirements-flir.txt`` as an extras
+    install rather than the base ``requirements.txt`` — the operator
+    explicitly opts in. When the binding isn't present at import time,
+    raise ``NotImplementedError`` with the install hint so the operator
+    sees a clear path forward instead of an opaque ImportError.
     """
-    from flirpy.io.fff import Fff
+    try:
+        Fff = _load_flirpy_fff_cls()
+    except ImportError as exc:
+        raise NotImplementedError(
+            "flirpy binding required for FLIR substation thermal inversion. "
+            "Install via `pip install -r requirements-flir.txt` "
+            "(SDK-shim arc PR β'; see docs/scoping/sdk-shim-arc-2026-06-05.md)."
+        ) from exc
     fff = Fff(str(image_file), use_exiftool=True)
     overrides = _build_flir_meta_overrides(
         fff.meta,

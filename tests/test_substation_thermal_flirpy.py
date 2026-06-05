@@ -398,3 +398,40 @@ def test_new_event_type_registered():
     write) if the name drifts."""
     from tnv.audit_log import KNOWN_EVENT_TYPES
     assert "extraction.radiometric_inverted" in KNOWN_EVENT_TYPES
+
+
+# --------------------------------------------------------------------------- #
+# Not-installed posture — extras-install discipline                            #
+# --------------------------------------------------------------------------- #
+
+
+def test_flir_inversion_without_flirpy_raises_install_hint(
+    tmp_path, monkeypatch
+):
+    """When flirpy isn't installed, `_invert_radiometric(vendor="flir", ...)`
+    must raise `NotImplementedError` with a clear install hint pointing at
+    `requirements-flir.txt` — not an opaque ImportError. This is the
+    extras-install discipline PR α' of the SDK-shim arc documented.
+
+    Simulated by monkey-patching `_load_flirpy_fff_cls` to raise
+    ImportError, mirroring the not-installed venv state without
+    actually uninstalling flirpy from this dev environment.
+    """
+    fake = tmp_path / "FLIR_0001.JPG"
+    fake.write_bytes(b"\xff\xd8placeholder")
+
+    def _raise_import_error():
+        raise ImportError("simulated flirpy not installed")
+
+    monkeypatch.setattr(thermal_mod, "_load_flirpy_fff_cls", _raise_import_error)
+
+    with pytest.raises(NotImplementedError, match="flirpy binding required"):
+        _invert_radiometric(
+            fake,
+            vendor="flir",
+            emissivity=0.88,
+            distance_m=35.0,
+            ambient_air_temp_c=28.0,
+            reflected_apparent_temp_c=24.0,
+            rh_percent=42.0,
+        )
