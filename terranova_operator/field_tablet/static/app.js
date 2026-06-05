@@ -205,6 +205,12 @@
 
   function gatherPayload() {
     const data = new FormData(form);
+    // Emissivity has an HTML default of 0.88 (PR α's IEC PV-glass value),
+    // so we don't `|| 0` it the way the other numerics fall back — that
+    // would silently drop the default to 0 if the input were ever
+    // missing in a future form revision. Use `|| 0.88` for symmetry
+    // with the form default; the server's Pydantic model has the same
+    // default if the field is omitted from the JSON entirely.
     return {
       short_id: (data.get("short_id") || "").toString().trim(),
       auth_code: (data.get("auth_code") || "").toString().trim(),
@@ -219,6 +225,13 @@
       wind_gust_m_per_s: parseFloat(data.get("wind_gust_m_per_s")) || 0,
       reflected_temp_c: parseFloat(data.get("reflected_temp_c")) || 0,
       notes: (data.get("notes") || "").toString().trim(),
+      emissivity: parseFloat(data.get("emissivity")) || 0.88,
+      rh_percent: parseFloat(data.get("rh_percent")) || 0,
+      pressure_hpa: parseFloat(data.get("pressure_hpa")) || 0,
+      distance_to_target_m: parseFloat(data.get("distance_to_target_m")) || 0,
+      sensor_calibration_id: (data.get("sensor_calibration_id") || "").toString().trim(),
+      calibration_date_utc: (data.get("calibration_date_utc") || "").toString().trim(),
+      nuc_last_done_utc: (data.get("nuc_last_done_utc") || "").toString().trim(),
     };
   }
 

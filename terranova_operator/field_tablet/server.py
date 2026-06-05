@@ -42,6 +42,7 @@ from PySide6.QtCore import QThread, Signal
 from pydantic import BaseModel, Field
 
 from terranova_operator.services.intake_draft import (
+    DEFAULT_EMISSIVITY_PV_GLASS,
     IntakeDraft,
     IrradianceReading,
     load_draft,
@@ -78,6 +79,22 @@ class IntakeSubmissionPayload(BaseModel):
     wind_gust_m_per_s: float = 0.0
     reflected_temp_c: float = 0.0
     notes: str = ""
+
+    # Calibration fields (PR δ of the camera-calibration arc). Defaults
+    # mirror PR α's IntakeDraft contract — emissivity is the IEC PV-glass
+    # value (0.88) since it's a plausible operational default; the other
+    # numerics use 0.0 as the "not entered" sentinel; strings are empty.
+    # The handler below follows the existing tablet contract: numerics
+    # always overwrite the office-typed value (so the pilot's
+    # measurements win), strings only overwrite when non-empty (so a
+    # pilot who skips the field doesn't blank the office-side value).
+    emissivity: float = DEFAULT_EMISSIVITY_PV_GLASS
+    rh_percent: float = 0.0
+    pressure_hpa: float = 0.0
+    distance_to_target_m: float = 0.0
+    sensor_calibration_id: str = ""
+    calibration_date_utc: str = ""
+    nuc_last_done_utc: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +181,19 @@ def build_app(
         draft.reflected_temp_c = float(payload.reflected_temp_c)
         if payload.notes:
             draft.acquisition_notes = payload.notes
+
+        # Calibration: numerics always overwrite (pilot measurement wins);
+        # strings only overwrite when non-empty (skip preserves office).
+        draft.emissivity = float(payload.emissivity)
+        draft.rh_percent = float(payload.rh_percent)
+        draft.pressure_hpa = float(payload.pressure_hpa)
+        draft.distance_to_target_m = float(payload.distance_to_target_m)
+        if payload.sensor_calibration_id:
+            draft.sensor_calibration_id = payload.sensor_calibration_id
+        if payload.calibration_date_utc:
+            draft.calibration_date_utc = payload.calibration_date_utc
+        if payload.nuc_last_done_utc:
+            draft.nuc_last_done_utc = payload.nuc_last_done_utc
 
         try:
             save_draft(repo_root, draft)
