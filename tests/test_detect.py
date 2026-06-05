@@ -35,10 +35,13 @@ from tnv.detect import (
     _cross_check,
     _is_publishable_extractor_version,
     _is_publishable_model_version,
+    _peek_exif_nuc,
     _require_detect_cfg,
     _resolve_calibration_sources,
+    _resolve_distance,
     _resolve_path,
     _should_emit_iec_validity_warning,
+    _should_warn_missing_distance,
     cli,
 )
 
@@ -554,15 +557,96 @@ def test_sources_calibration_date_precedence(tmp_path) -> None:
     )["calibration_date_source"] == "missing"
 
 
-def test_sources_nuc_acquisition_or_missing_only(tmp_path) -> None:
-    """nuc_last_done_utc has no detect_legacy precedence — it's intake-only
-    in PR β (EXIF preference is a deferred follow-up)."""
-    assert _resolve_calibration_sources(
-        {"acquisition": {"nuc_last_done_utc": "2026-05-31"}}, {}, tmp_path
-    )["nuc_last_done_source"] == "acquisition"
-    assert _resolve_calibration_sources(
-        {"acquisition": {}}, {}, tmp_path
-    )["nuc_last_done_source"] == "missing"
+def test_sources_nuc_precedence_exif_wins_over_intake(tmp_path) -> None:
+    """PR γ wires the EXIF-prefers-intake precedence: when the caller
+    passes ``exif_nuc_value`` (resolved from a representative R-JPEG),
+    it overrides the intake-supplied value. Compliance can tell EXIF-
+    sourced NUC from intake-sourced via the recorded source name."""
+    exif_value = dt.datetime(2026, 5, 31, tzinfo=dt.timezone.utc)
+    src = _resolve_calibration_sources(
+        {"acquisition": {"nuc_last_done_utc": "2020-01-01"}},
+        {},
+        tmp_path,
+        exif_nuc_value=exif_value,
+    )
+    assert src["nuc_last_done_source"] == "exif"
+    assert src["nuc_last_done_value"] == exif_value.isoformat()
+
+
+def test_sources_nuc_falls_to_acquisition_when_exif_missing(tmp_path) -> None:
+    """No EXIF NUC available (spike didn't fire / no R-JPEG) — the
+    intake-supplied value takes over and the source records 'acquisition'."""
+    src = _resolve_calibration_sources(
+        {"acquisition": {"nuc_last_done_utc": "2026-05-31"}},
+        {},
+        tmp_path,
+        exif_nuc_value=None,
+    )
+    assert src["nuc_last_done_source"] == "acquisition"
+    assert src["nuc_last_done_value"] == "2026-05-31T00:00:00+00:00"
+
+
+def test_sources_nuc_missing_when_no_exif_and_no_intake(tmp_path) -> None:
+    src = _resolve_calibration_sources({"acquisition": {}}, {}, tmp_path)
+    assert src["nuc_last_done_source"] == "missing"
+    assert src["nuc_last_done_value"] is None
+
+
+def test_build_calibration_exif_nuc_wins_over_acquisition(tmp_path) -> None:
+    """_build_calibration mirrors the same precedence — the EXIF value
+    flows into SolarCalibration.nuc_last_done_utc when supplied."""
+    exif_value = dt.datetime(2026, 5, 31, tzinfo=dt.timezone.utc)
+    cal = _build_calibration(
+        {"acquisition": {"nuc_last_done_utc": "2020-01-01"}},
+        {},
+        tmp_path,
+        exif_nuc_value=exif_value,
+    )
+    assert cal.nuc_last_done_utc == exif_value
+
+
+# --------------------------------------------------------------------------- #
+# _resolve_distance                                                            #
+# --------------------------------------------------------------------------- #
+
+
+def test_resolve_distance_acquisition_when_positive() -> None:
+    value, source = _resolve_distance({"acquisition": {"distance_to_target_m": 35.0}})
+    assert value == 35.0
+    assert source == "acquisition"
+
+
+def test_resolve_distance_zero_sentinel_is_missing() -> None:
+    """PR α's promote-merge always writes the numeric (the 0.0 sentinel
+    is real content). PR γ documents that 0.0 means 'operator didn't
+    enter a value' and falls back to missing — no atmospheric correction
+    can be applied with a zero distance."""
+    value, source = _resolve_distance({"acquisition": {"distance_to_target_m": 0.0}})
+    assert value is None
+    assert source == "missing"
+
+
+def test_resolve_distance_negative_is_missing() -> None:
+    """Defensive: a hand-edited site.toml with a negative number is
+    treated as missing rather than passed through to the formula."""
+    value, source = _resolve_distance({"acquisition": {"distance_to_target_m": -1.0}})
+    assert value is None
+    assert source == "missing"
+
+
+def test_resolve_distance_no_acquisition_section_is_missing() -> None:
+    value, source = _resolve_distance({})
+    assert value is None
+    assert source == "missing"
+
+
+def test_resolve_distance_non_numeric_is_missing() -> None:
+    """Garbage in site.toml shouldn't crash detect — treat as missing."""
+    value, source = _resolve_distance(
+        {"acquisition": {"distance_to_target_m": "thirty meters"}}
+    )
+    assert value is None
+    assert source == "missing"
 
 
 # --------------------------------------------------------------------------- #
@@ -606,13 +690,102 @@ def test_iec_validity_gate_handles_missing_source_key() -> None:
 
 
 def test_new_calibration_event_types_are_registered() -> None:
-    """PR β adds two event types; KNOWN_EVENT_TYPES validation in
-    audit_log.emit will warn (and skip the audit log write) if either name
-    drifts. Drift guard here so a rename caught at review time, not from
-    a missed audit event in prod."""
+    """PR β added the first two calibration event types; PR γ adds the
+    third. KNOWN_EVENT_TYPES validation in audit_log.emit will warn (and
+    skip the audit log write) if any name drifts. Drift guard here so a
+    rename is caught at review time, not from a missed audit event in
+    prod."""
     from tnv.audit_log import KNOWN_EVENT_TYPES
     assert "calibration.source_resolved" in KNOWN_EVENT_TYPES
     assert "calibration.iec_validity_warning" in KNOWN_EVENT_TYPES
+    assert "calibration.atmospheric_transmittance_resolved" in KNOWN_EVENT_TYPES
+
+
+# --------------------------------------------------------------------------- #
+# _should_warn_missing_distance — PR γ generalisation of the IEC gate          #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "distance_source,source_type,expected",
+    [
+        # Only this combination trips the gate: missing intake distance on
+        # the R-JPEG path. Ortho never trips because Terra / Pix4D bake
+        # atmospheric correction in regardless.
+        ("missing", "rjpeg_frame", True),
+        ("missing", "validated_ortho", False),
+        ("acquisition", "rjpeg_frame", False),
+        ("acquisition", "validated_ortho", False),
+    ],
+)
+def test_distance_warning_gate_matrix(distance_source, source_type, expected) -> None:
+    assert (
+        _should_warn_missing_distance(distance_source, source_type) is expected
+    )
+
+
+# --------------------------------------------------------------------------- #
+# _peek_exif_nuc — mission-level representative R-JPEG read                    #
+# --------------------------------------------------------------------------- #
+
+
+def test_peek_exif_nuc_returns_none_for_ortho_path(tmp_path) -> None:
+    """The ortho source_type has no R-JPEGs to consult — SolarCalibration's
+    nuc_last_done_utc docstring is explicit: R-JPEG only. PR γ wires
+    that contract by returning None for validated_ortho regardless of
+    cfg / dcfg contents."""
+    out = _peek_exif_nuc(
+        cfg={}, dcfg={}, site_dir=tmp_path, source_type="validated_ortho"
+    )
+    assert out is None
+
+
+def test_peek_exif_nuc_returns_none_when_frames_dir_missing(tmp_path) -> None:
+    """Unconfigured frames_dir on an R-JPEG run shouldn't raise — the
+    rest of detect's validation handles that hard-fail; the EXIF peek
+    just returns None and the precedence walk falls through."""
+    out = _peek_exif_nuc(
+        cfg={},
+        dcfg={"rjpeg_frame": {}},
+        site_dir=tmp_path,
+        source_type="rjpeg_frame",
+    )
+    assert out is None
+
+
+def test_peek_exif_nuc_returns_none_when_no_jpegs(tmp_path) -> None:
+    """Empty frames_dir — no representative R-JPEG to read from."""
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    out = _peek_exif_nuc(
+        cfg={},
+        dcfg={"rjpeg_frame": {"frames_dir": str(frames_dir)}},
+        site_dir=tmp_path,
+        source_type="rjpeg_frame",
+    )
+    assert out is None
+
+
+def test_peek_exif_nuc_delegates_to_exif_nuc_module(tmp_path, monkeypatch) -> None:
+    """When a representative R-JPEG exists, _peek_exif_nuc delegates to
+    tnv.exif_nuc.read_nuc_last_done_utc. Mock the latter and confirm
+    the wiring."""
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    (frames_dir / "DJI_0001_T.JPG").write_bytes(b"\xff\xd8placeholder")
+
+    expected = dt.datetime(2026, 5, 31, tzinfo=dt.timezone.utc)
+    from tnv import exif_nuc
+
+    monkeypatch.setattr(exif_nuc, "read_nuc_last_done_utc", lambda _p: expected)
+
+    out = _peek_exif_nuc(
+        cfg={},
+        dcfg={"rjpeg_frame": {"frames_dir": str(frames_dir)}},
+        site_dir=tmp_path,
+        source_type="rjpeg_frame",
+    )
+    assert out == expected
 
 
 def test_build_calibration_camera_model_from_detect(tmp_path) -> None:

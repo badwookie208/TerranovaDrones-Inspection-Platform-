@@ -38,8 +38,13 @@ from thermography.extract.solar import (
     SolarAmbient,
     SolarCalibration,
     BLOCKING_FLAGS,
+    RJPEGExtractionParams,
     extract_ortho,
     extract_rjpeg,
+)
+from thermography.standards.atmospheric_transmission import (
+    FORMULA_VERSION as ATMOSPHERIC_FORMULA_VERSION,
+    atmospheric_transmittance,
 )
 from ml.inference.solar.thermal import (
     detect,
@@ -229,7 +234,13 @@ def _coerce_iso_datetime(raw) -> datetime:
     return out
 
 
-def _resolve_calibration_sources(cfg: dict, dcfg: dict, site_dir: Path) -> dict:
+def _resolve_calibration_sources(
+    cfg: dict,
+    dcfg: dict,
+    site_dir: Path,
+    *,
+    exif_nuc_value: datetime | None = None,
+) -> dict:
     """Walk the precedence chain for each calibration field and return a
     source-attribution map. Independent of _build_calibration so the
     detect-side audit emit can record where every value came from without
@@ -238,11 +249,19 @@ def _resolve_calibration_sources(cfg: dict, dcfg: dict, site_dir: Path) -> dict:
       emissivity_source           : "acquisition" | "detect_legacy" | "iec_default"
       sensor_calibration_id_source: "acquisition" | "detect_legacy" | "missing"
       calibration_date_source     : "acquisition" | "detect_legacy" | "missing"
-      nuc_last_done_source        : "acquisition" | "missing"
+      nuc_last_done_source        : "exif" | "acquisition" | "missing"
 
-    Plus the resolved emissivity value (so the audit event records both
-    where the number came from AND what the number was — gives compliance
-    a one-stop record without joining against solar_detections.json).
+    Plus the resolved values for fields that downstream audit queries
+    need without joining against solar_detections.json: emissivity_value
+    (always set, since precedence yields some number) and
+    nuc_last_done_value (the resolved datetime as ISO string, or None).
+
+    The ``exif_nuc_value`` parameter is the EXIF-prefers-intake hook —
+    when non-None (e.g. ``tnv.exif_nuc.read_nuc_last_done_utc`` returned
+    a parseable timestamp from a representative R-JPEG), it wins over
+    the intake-supplied value. The caller does the EXIF read because
+    this function intentionally has no file IO; tests pass ``exif_nuc_value``
+    directly without needing a real DJI fixture.
     """
     acq = cfg.get("acquisition", {})
 
@@ -275,13 +294,19 @@ def _resolve_calibration_sources(cfg: dict, dcfg: dict, site_dir: Path) -> dict:
     else:
         calibration_date_source = "missing"
 
-    # nuc_last_done_utc — intake-only for now. EXIF preference is a follow-up
-    # (DJI thermal NUC EXIF tag needs a spike; the contract docstring on
-    # SolarCalibration.nuc_last_done_utc says R-JPEG only, ortho is None).
-    if acq.get("nuc_last_done_utc"):
+    # nuc_last_done_utc precedence (PR γ): EXIF NUC → intake → missing.
+    # The EXIF tag detection itself is a spike in `tnv.exif_nuc`; until
+    # validated against real DJI R-JPEGs the audit `"exif"` source is
+    # the marker compliance uses to find frames where the spike fired.
+    if exif_nuc_value is not None:
+        nuc_last_done_source = "exif"
+        nuc_last_done_value = exif_nuc_value
+    elif acq.get("nuc_last_done_utc"):
         nuc_last_done_source = "acquisition"
+        nuc_last_done_value = _coerce_iso_datetime(acq["nuc_last_done_utc"])
     else:
         nuc_last_done_source = "missing"
+        nuc_last_done_value = None
 
     return {
         "emissivity_source": emissivity_source,
@@ -289,6 +314,9 @@ def _resolve_calibration_sources(cfg: dict, dcfg: dict, site_dir: Path) -> dict:
         "sensor_calibration_id_source": sensor_calibration_id_source,
         "calibration_date_source": calibration_date_source,
         "nuc_last_done_source": nuc_last_done_source,
+        "nuc_last_done_value": (
+            nuc_last_done_value.isoformat() if nuc_last_done_value else None
+        ),
     }
 
 
@@ -304,20 +332,145 @@ def _should_emit_iec_validity_warning(sources: dict, source_type: str) -> bool:
     )
 
 
-def _build_calibration(cfg: dict, dcfg: dict, site_dir: Path) -> SolarCalibration:
+def _should_warn_missing_distance(
+    distance_source: str, source_type: str
+) -> bool:
+    """Soft IEC validity gate for distance_to_target_m. Fires only for the
+    per-frame R-JPEG path when the operator left the field blank on
+    intake — atmospheric transmittance can't be computed and the
+    radiometric inversion will run with the SDK's mission-level default.
+    Ortho path doesn't trigger (same rationale as the emissivity gate)."""
+    return distance_source == "missing" and source_type == "rjpeg_frame"
+
+
+def _resolve_distance(cfg: dict) -> tuple[float | None, str]:
+    """Return ``(distance_m, distance_source)`` from PR α's intake field.
+
+    ``distance_source`` is ``"acquisition"`` when a non-zero positive
+    value was captured on intake; otherwise ``"missing"``. PR α stores
+    the field as ``0.0`` when the operator didn't enter a value (the
+    promote-merge always writes the numeric — see PR α's commit body),
+    so 0 is the documented sentinel and we treat it as missing here.
+    """
+    acq = cfg.get("acquisition", {})
+    raw = acq.get("distance_to_target_m")
+    if raw is None:
+        return None, "missing"
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None, "missing"
+    if value <= 0.0:
+        return None, "missing"
+    return value, "acquisition"
+
+
+def _peek_exif_nuc(
+    *, cfg: dict, dcfg: dict, site_dir: Path, source_type: str
+) -> datetime | None:
+    """Read the NUC EXIF tag from a representative R-JPEG, or ``None``.
+
+    Called only for the per-frame R-JPEG path; the ortho path has no
+    EXIF to consult (the SolarCalibration.nuc_last_done_utc docstring
+    explicitly says R-JPEG-only). Picks the first matched R-JPEG as a
+    mission-level representative; per-frame NUC would require pushing
+    EXIF reads into the extractor loop, which is deferred until the SDK
+    binding lands.
+
+    Best-effort — any IO failure returns ``None`` so the precedence
+    walk falls through to the intake-supplied value cleanly.
+    """
+    if source_type != "rjpeg_frame":
+        return None
+    try:
+        frames_dir = _resolve_path(dcfg["rjpeg_frame"]["frames_dir"], site_dir)
+    except (KeyError, TypeError):
+        return None
+    if not frames_dir.is_dir():
+        return None
+    candidates = sorted(frames_dir.glob("*_T.JPG"))
+    if not candidates:
+        candidates = sorted(frames_dir.glob("*.[Jj][Pp][Gg]"))
+    if not candidates:
+        return None
+    from tnv.exif_nuc import read_nuc_last_done_utc
+    return read_nuc_last_done_utc(candidates[0])
+
+
+def _emit_atmospheric_transmittance_event(
+    *,
+    ambient: SolarAmbient,
+    distance_m: float | None,
+    distance_source: str,
+    audit_common: dict,
+) -> None:
+    """Emit ``calibration.atmospheric_transmittance_resolved`` once per
+    R-JPEG run. Carries the inputs + the resolved τ + a formula-version
+    stamp so the radiometric provenance is queryable from the audit log
+    without joining against per-frame extraction records.
+
+    Sets ``transmittance`` / ``formula_version`` to ``None`` when any of
+    the formula's required inputs (RH, distance) are missing — compliance
+    queries can then count "skipped because distance was missing" runs
+    directly without inferring from absence.
+    """
+    if (
+        ambient.rh_percent is not None
+        and distance_m is not None
+        and distance_m > 0
+    ):
+        tau: float | None = atmospheric_transmittance(
+            rh_percent=ambient.rh_percent,
+            air_temp_c=ambient.air_temp_c,
+            distance_m=distance_m,
+            pressure_hpa=ambient.pressure_hpa,
+        )
+        formula_version: str | None = ATMOSPHERIC_FORMULA_VERSION
+    else:
+        tau = None
+        formula_version = None
+
+    _audit_emit(
+        **audit_common,
+        event_type="calibration.atmospheric_transmittance_resolved",
+        severity="info",
+        details={
+            "rh_percent": ambient.rh_percent,
+            "air_temp_c": ambient.air_temp_c,
+            "pressure_hpa": ambient.pressure_hpa,
+            "distance_m": distance_m,
+            "distance_source": distance_source,
+            "transmittance": tau,
+            "formula_version": formula_version,
+        },
+    )
+
+
+def _build_calibration(
+    cfg: dict,
+    dcfg: dict,
+    site_dir: Path,
+    *,
+    exif_nuc_value: datetime | None = None,
+) -> SolarCalibration:
     """
     Build a SolarCalibration with source precedence:
 
       emissivity:             [acquisition] -> [detect] -> iec_thresholds.toml
       sensor_calibration_id:  [acquisition] -> [detect] -> "unknown"
       calibration_date_utc:   [acquisition] -> [detect] -> 2000-01-01 placeholder
-      nuc_last_done_utc:      [acquisition] -> None (EXIF preference deferred)
+      nuc_last_done_utc:      EXIF (PR γ spike) -> [acquisition] -> None
       reflected_apparent_temp_c: [acquisition].reflected_temp_c
       camera_model:           [detect] -> [flight].aircraft -> "unknown"
 
     Source attribution for the four calibration fields is computed
     independently via _resolve_calibration_sources so the audit emit in
     _run_detect_body can record provenance without re-deriving values.
+
+    ``exif_nuc_value`` is the EXIF-prefers-intake NUC override resolved
+    by the caller (see ``tnv.exif_nuc.read_nuc_last_done_utc``). ``None``
+    means "EXIF read didn't yield a value" and the function falls back
+    to the intake-supplied ``[acquisition].nuc_last_done_utc``.
     """
     acq = cfg.get("acquisition", {})
 
@@ -354,10 +507,16 @@ def _build_calibration(cfg: dict, dcfg: dict, site_dir: Path) -> SolarCalibratio
         )
         calibration_date_utc = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
-    # nuc_last_done_utc — intake-only for now (PR α captures from pilot;
-    # EXIF preference is a deferred follow-up).
-    nuc_last_done_raw = acq.get("nuc_last_done_utc")
-    nuc_last_done_utc = _coerce_iso_datetime(nuc_last_done_raw) if nuc_last_done_raw else None
+    # nuc_last_done_utc — EXIF (PR γ spike) -> intake -> None. EXIF read
+    # itself lives in `tnv.exif_nuc`; the caller resolves and passes the
+    # value in so this function has no file IO.
+    if exif_nuc_value is not None:
+        nuc_last_done_utc = exif_nuc_value
+    else:
+        nuc_last_done_raw = acq.get("nuc_last_done_utc")
+        nuc_last_done_utc = (
+            _coerce_iso_datetime(nuc_last_done_raw) if nuc_last_done_raw else None
+        )
 
     # camera_model: [detect].camera_model > [flight].aircraft > "unknown"
     camera_model = dcfg.get("camera_model")
@@ -620,8 +779,25 @@ def _run_detect_body(
 ) -> dict:
 
     ambient = _build_ambient(cfg, dcfg)
-    calibration = _build_calibration(cfg, dcfg, site_dir)
-    calibration_sources = _resolve_calibration_sources(cfg, dcfg, site_dir)
+
+    # PR γ — resolve EXIF NUC for R-JPEG runs before building calibration
+    # so the EXIF preference shows up in calibration.source_resolved. The
+    # frames_dir resolution + R-JPEG glob is hoisted here from the
+    # extraction-generator block (Step 3 below) so the result can be reused;
+    # the actual extraction generator is built from the same `rjpeg_paths`
+    # variable.
+    rjpeg_paths: list[Path] = []
+    frames_dir: Path | None = None
+    exif_nuc_value = _peek_exif_nuc(
+        cfg=cfg, dcfg=dcfg, site_dir=site_dir, source_type=source_type
+    )
+
+    calibration = _build_calibration(
+        cfg, dcfg, site_dir, exif_nuc_value=exif_nuc_value
+    )
+    calibration_sources = _resolve_calibration_sources(
+        cfg, dcfg, site_dir, exif_nuc_value=exif_nuc_value
+    )
 
     # Record where each calibration field's value came from before any
     # extraction work. Always emit, even when every source is "acquisition"
@@ -668,6 +844,46 @@ def _run_detect_body(
             },
         )
 
+    # PR γ — atmospheric transmittance for the per-frame R-JPEG path.
+    # Ortho path is skipped because Terra / Pix4D bake atmospheric effects
+    # in at processing time; emitting our IEC Annex B τ for an ortho run
+    # would be misleading provenance.
+    distance_m, distance_source = _resolve_distance(cfg)
+    if source_type == "rjpeg_frame":
+        _emit_atmospheric_transmittance_event(
+            ambient=ambient,
+            distance_m=distance_m,
+            distance_source=distance_source,
+            audit_common=_audit_common,
+        )
+        if _should_warn_missing_distance(distance_source, source_type):
+            logger.warning(
+                "calibration.iec_validity_warning: distance_to_target_m is "
+                "not set on intake for R-JPEG run; atmospheric transmittance "
+                "skipped. Set [acquisition].distance_to_target_m on intake.",
+                extra={
+                    "source_type": source_type,
+                    "tenant_id": tenant_id,
+                    "site_id": site_id,
+                    "mission_id": mission_id,
+                },
+            )
+            _audit_emit(
+                **_audit_common,
+                event_type="calibration.iec_validity_warning",
+                severity="warning",
+                details={
+                    "field": "distance_to_target_m",
+                    "fell_back_to": "missing",
+                    "source_type": source_type,
+                    "reason": (
+                        "Per-frame R-JPEG run with no operator-provided "
+                        "distance can't apply atmospheric transmittance "
+                        "correction. Set [acquisition].distance_to_target_m."
+                    ),
+                },
+            )
+
     # ------------------------------------------------------------------
     # Step 3: Build the extraction generator  (body of _run_detect_body)
     # ------------------------------------------------------------------
@@ -699,6 +915,12 @@ def _run_detect_body(
         if not rjpeg_paths:
             rjpeg_paths = sorted(frames_dir.glob("*.[Jj][Pp][Gg]"))
 
+        # PR γ — plumb [acquisition].distance_to_target_m through to the
+        # extractor so the SDK consumes the operator's nominal AGL when
+        # the binding lands. Until then RJPEGExtractionParams stores it for
+        # provenance; the SDK boundary still raises NotImplementedError.
+        extract_params = RJPEGExtractionParams(distance_m_override=distance_m)
+
         extraction_iter = extract_rjpeg(
             image_paths=rjpeg_paths,
             ambient=ambient,
@@ -706,6 +928,7 @@ def _run_detect_body(
             tenant_id=tenant_id,
             site_id=site_id,
             mission_id=mission_id,
+            params=extract_params,
         )
 
     # ------------------------------------------------------------------
