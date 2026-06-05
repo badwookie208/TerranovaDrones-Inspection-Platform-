@@ -36,16 +36,25 @@ from PySide6.QtWidgets import (
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
+from datetime import datetime, timedelta, timezone
+
 from terranova_operator.screens.intake_panels._base import (
     IntakePanelBase,
     make_card,
     make_section_header,
 )
-from terranova_operator.services.intake_draft import IntakeDraft, IrradianceReading
+from terranova_operator.services.intake_draft import (
+    DEFAULT_EMISSIVITY_PV_GLASS,
+    EMISSIVITY_VALID_MAX,
+    EMISSIVITY_VALID_MIN,
+    IntakeDraft,
+    IrradianceReading,
+)
 from terranova_operator.theme import BLUE, CARD, CARD_BORDER, NAVY, TEXT, WARNING
 
 
 IEC_IRRADIANCE_THRESHOLD_W_PER_M2 = 600
+CALIBRATION_STALE_AFTER_DAYS = 365 * 2
 
 
 class _IrradianceChart(FigureCanvas):
@@ -186,6 +195,83 @@ class AcquisitionPanel(IntakePanelBase):
         card_layout.addLayout(sub_form)
 
         layout.addWidget(card)
+
+        # Calibration card — camera + atmospheric inputs that the
+        # radiometric stack needs for non-trivial diagnoses (PID,
+        # cell-crack ΔT, atmospheric transmission). PR α captures
+        # only; detect-side wiring lands in PR β.
+        cal_card = make_card(self)
+        cal_card_layout: QVBoxLayout = cal_card.layout()  # type: ignore[assignment]
+
+        cal_header = QLabel("Calibration (camera + atmosphere)", cal_card)
+        cal_header.setObjectName("fieldLabel")
+        cal_card_layout.addWidget(cal_header)
+
+        cal_form = QFormLayout()
+        cal_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        cal_form.setHorizontalSpacing(12)
+        cal_form.setVerticalSpacing(10)
+
+        self._emissivity_spin = QDoubleSpinBox(cal_card)
+        self._emissivity_spin.setObjectName("intakeEmissivitySpin")
+        self._emissivity_spin.setRange(EMISSIVITY_VALID_MIN, EMISSIVITY_VALID_MAX)
+        self._emissivity_spin.setSingleStep(0.01)
+        self._emissivity_spin.setDecimals(2)
+        self._emissivity_spin.setValue(DEFAULT_EMISSIVITY_PV_GLASS)
+        self._emissivity_spin.valueChanged.connect(self._field_changed)
+
+        self._rh_spin = QDoubleSpinBox(cal_card)
+        self._rh_spin.setObjectName("intakeRhSpin")
+        self._rh_spin.setRange(0.0, 100.0)
+        self._rh_spin.setDecimals(0)
+        self._rh_spin.setSuffix(" %")
+        self._rh_spin.valueChanged.connect(self._field_changed)
+
+        self._pressure_spin = QDoubleSpinBox(cal_card)
+        self._pressure_spin.setObjectName("intakePressureSpin")
+        self._pressure_spin.setRange(0.0, 1100.0)
+        self._pressure_spin.setDecimals(0)
+        self._pressure_spin.setSuffix(" hPa")
+        self._pressure_spin.valueChanged.connect(self._field_changed)
+
+        self._distance_spin = QDoubleSpinBox(cal_card)
+        self._distance_spin.setObjectName("intakeDistanceSpin")
+        self._distance_spin.setRange(0.0, 500.0)
+        self._distance_spin.setDecimals(1)
+        self._distance_spin.setSuffix(" m")
+        self._distance_spin.valueChanged.connect(self._field_changed)
+
+        self._sensor_cal_id_edit = QLineEdit(cal_card)
+        self._sensor_cal_id_edit.setObjectName("intakeSensorCalIdEdit")
+        self._sensor_cal_id_edit.setPlaceholderText("FLIR-ITC-2024-1138")
+        self._sensor_cal_id_edit.textChanged.connect(self._field_changed)
+
+        self._cal_date_edit = QLineEdit(cal_card)
+        self._cal_date_edit.setObjectName("intakeCalDateEdit")
+        self._cal_date_edit.setPlaceholderText("YYYY-MM-DD")
+        self._cal_date_edit.textChanged.connect(self._on_cal_date_changed)
+
+        self._nuc_date_edit = QLineEdit(cal_card)
+        self._nuc_date_edit.setObjectName("intakeNucDateEdit")
+        self._nuc_date_edit.setPlaceholderText("YYYY-MM-DD")
+        self._nuc_date_edit.textChanged.connect(self._field_changed)
+
+        cal_form.addRow("Emissivity", self._emissivity_spin)
+        cal_form.addRow("Relative humidity", self._rh_spin)
+        cal_form.addRow("Atmospheric pressure", self._pressure_spin)
+        cal_form.addRow("Distance to target", self._distance_spin)
+        cal_form.addRow("Sensor calibration ID", self._sensor_cal_id_edit)
+        cal_form.addRow("Sensor calibration date", self._cal_date_edit)
+        cal_form.addRow("Last NUC (UTC date)", self._nuc_date_edit)
+        cal_card_layout.addLayout(cal_form)
+
+        self._cal_warning_label = QLabel("", cal_card)
+        self._cal_warning_label.setObjectName("intakeCalWarningLabel")
+        self._cal_warning_label.setProperty("warning", True)
+        self._cal_warning_label.setVisible(False)
+        cal_card_layout.addWidget(self._cal_warning_label)
+
+        layout.addWidget(cal_card)
         layout.addStretch(1)
 
     def _make_temp_spin(
@@ -308,7 +394,15 @@ class AcquisitionPanel(IntakePanelBase):
         self._wind_gust.setValue(float(draft.wind_gust_m_per_s))
         self._reflected_temp.setValue(float(draft.reflected_temp_c))
         self._notes_edit.setText(draft.acquisition_notes)
+        self._emissivity_spin.setValue(float(draft.emissivity))
+        self._rh_spin.setValue(float(draft.rh_percent))
+        self._pressure_spin.setValue(float(draft.pressure_hpa))
+        self._distance_spin.setValue(float(draft.distance_to_target_m))
+        self._sensor_cal_id_edit.setText(draft.sensor_calibration_id)
+        self._cal_date_edit.setText(draft.calibration_date_utc)
+        self._nuc_date_edit.setText(draft.nuc_last_done_utc)
         self._refresh_chart()
+        self._refresh_calibration_warning()
         self._suspend_signals = False
 
     def apply_to_draft(self, draft: IntakeDraft) -> None:
@@ -319,3 +413,46 @@ class AcquisitionPanel(IntakePanelBase):
         draft.wind_gust_m_per_s = float(self._wind_gust.value())
         draft.reflected_temp_c = float(self._reflected_temp.value())
         draft.acquisition_notes = self._notes_edit.text().strip()
+        draft.emissivity = float(self._emissivity_spin.value())
+        draft.rh_percent = float(self._rh_spin.value())
+        draft.pressure_hpa = float(self._pressure_spin.value())
+        draft.distance_to_target_m = float(self._distance_spin.value())
+        draft.sensor_calibration_id = self._sensor_cal_id_edit.text().strip()
+        draft.calibration_date_utc = self._cal_date_edit.text().strip()
+        draft.nuc_last_done_utc = self._nuc_date_edit.text().strip()
+
+    # ------------------------------------------------------------------
+    # calibration date warning
+    # ------------------------------------------------------------------
+
+    def _on_cal_date_changed(self, _text: str) -> None:
+        self._refresh_calibration_warning()
+        self._field_changed()
+
+    def _refresh_calibration_warning(self) -> None:
+        text = self._cal_date_edit.text().strip()
+        warning = _calibration_warning(text, datetime.now(timezone.utc))
+        if warning:
+            self._cal_warning_label.setText(warning)
+            self._cal_warning_label.setVisible(True)
+        else:
+            self._cal_warning_label.clear()
+            self._cal_warning_label.setVisible(False)
+
+
+def _calibration_warning(date_text: str, now: datetime) -> str:
+    """Return a non-empty warning string when the sensor calibration
+    date parses cleanly AND is older than CALIBRATION_STALE_AFTER_DAYS.
+    Empty / unparseable text returns "" — no warning, since we don't
+    want to nag the operator about an as-yet-unfilled field."""
+    if not date_text:
+        return ""
+    try:
+        parsed = datetime.strptime(date_text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    age = now - parsed
+    if age > timedelta(days=CALIBRATION_STALE_AFTER_DAYS):
+        years = age.days / 365.25
+        return f"Sensor calibration is {years:.1f} years old — IEC TS 62446-3 recommends ≤ 2 years."
+    return ""

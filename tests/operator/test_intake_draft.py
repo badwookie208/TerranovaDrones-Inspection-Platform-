@@ -7,6 +7,7 @@ import tomllib
 import pytest
 
 from terranova_operator.services.intake_draft import (
+    DEFAULT_EMISSIVITY_PV_GLASS,
     DRAFT_FILENAME,
     IntakeDraft,
     IrradianceReading,
@@ -138,6 +139,133 @@ def test_promote_preserves_unknown_site_toml_sections(tmp_path):
 def test_promote_without_short_id_raises(tmp_path):
     with pytest.raises(ValueError):
         promote_to_site_toml(tmp_path, IntakeDraft(short_id=""))
+
+
+def test_intake_draft_defaults_emissivity_to_iec_pv_glass():
+    """The IEC PV-glass default (0.88) is what new drafts start at, so
+    detect-side downstream consumers can rely on the value being a
+    defensible IEC-traceable number rather than 0."""
+    draft = IntakeDraft()
+    assert draft.emissivity == DEFAULT_EMISSIVITY_PV_GLASS == 0.88
+    # Other calibration fields default to "not entered" sentinels.
+    assert draft.rh_percent == 0.0
+    assert draft.pressure_hpa == 0.0
+    assert draft.sensor_calibration_id == ""
+    assert draft.calibration_date_utc == ""
+    assert draft.nuc_last_done_utc == ""
+    assert draft.distance_to_target_m == 0.0
+
+
+def test_calibration_fields_round_trip_through_draft_toml(tmp_path):
+    draft = _make_draft(
+        emissivity=0.91,
+        rh_percent=42.0,
+        pressure_hpa=1013.0,
+        sensor_calibration_id="FLIR-ITC-2025-1138",
+        calibration_date_utc="2025-11-04",
+        nuc_last_done_utc="2026-05-31",
+        distance_to_target_m=38.5,
+    )
+    save_draft(tmp_path, draft)
+    loaded = load_draft(tmp_path, draft.short_id)
+    assert loaded is not None
+    assert loaded.emissivity == 0.91
+    assert loaded.rh_percent == 42.0
+    assert loaded.pressure_hpa == 1013.0
+    assert loaded.sensor_calibration_id == "FLIR-ITC-2025-1138"
+    assert loaded.calibration_date_utc == "2025-11-04"
+    assert loaded.nuc_last_done_utc == "2026-05-31"
+    assert loaded.distance_to_target_m == 38.5
+
+
+def test_load_draft_treats_missing_calibration_keys_as_defaults(tmp_path):
+    """Backward-compat — pre-arc draft TOML files have no [acquisition]
+    calibration keys at all; loading them must default emissivity to the
+    IEC PV-glass value and the rest to the 'not entered' sentinels,
+    same pattern PR #79 used for review_state."""
+    short_id = "pre-arc-site"
+    p = draft_path(tmp_path, short_id)
+    p.parent.mkdir(parents=True)
+    import tomli_w
+
+    with open(p, "wb") as f:
+        tomli_w.dump(
+            {
+                "identity": {"short_id": short_id, "vertical": "solar"},
+                "acquisition": {
+                    "ambient_c_takeoff": 20.0,
+                    "ambient_c_landing": 22.0,
+                    "wind_avg_m_per_s": 1.5,
+                    "wind_gust_m_per_s": 3.0,
+                    "reflected_temp_c": -25.0,
+                    "notes": "from before the arc",
+                    "irradiance_readings": [],
+                },
+            },
+            f,
+        )
+    loaded = load_draft(tmp_path, short_id)
+    assert loaded is not None
+    # Old fields preserved verbatim.
+    assert loaded.ambient_c_takeoff == 20.0
+    assert loaded.acquisition_notes == "from before the arc"
+    # New fields filled with backward-compat defaults.
+    assert loaded.emissivity == DEFAULT_EMISSIVITY_PV_GLASS
+    assert loaded.rh_percent == 0.0
+    assert loaded.pressure_hpa == 0.0
+    assert loaded.sensor_calibration_id == ""
+    assert loaded.calibration_date_utc == ""
+    assert loaded.nuc_last_done_utc == ""
+    assert loaded.distance_to_target_m == 0.0
+
+
+def test_promote_to_site_toml_writes_calibration_fields(tmp_path):
+    draft = _make_draft(
+        emissivity=0.91,
+        rh_percent=42.0,
+        pressure_hpa=1013.0,
+        sensor_calibration_id="FLIR-ITC-2025-1138",
+        calibration_date_utc="2025-11-04",
+        nuc_last_done_utc="2026-05-31",
+        distance_to_target_m=38.5,
+    )
+    save_draft(tmp_path, draft)
+    site_toml = promote_to_site_toml(tmp_path, draft)
+    with open(site_toml, "rb") as f:
+        data = tomllib.load(f)
+    acq = data["acquisition"]
+    assert acq["emissivity"] == 0.91
+    assert acq["rh_percent"] == 42.0
+    assert acq["pressure_hpa"] == 1013.0
+    assert acq["sensor_calibration_id"] == "FLIR-ITC-2025-1138"
+    assert acq["calibration_date_utc"] == "2025-11-04"
+    assert acq["nuc_last_done_utc"] == "2026-05-31"
+    assert acq["distance_to_target_m"] == 38.5
+
+
+def test_promote_to_site_toml_omits_empty_calibration_strings(tmp_path):
+    """When a string-typed calibration field is empty we'd rather not
+    write the key at all — keeps site.toml diffs clean and signals to
+    downstream readers that the value is genuinely absent (vs an
+    empty string the operator typed)."""
+    draft = _make_draft(
+        sensor_calibration_id="",
+        calibration_date_utc="",
+        nuc_last_done_utc="",
+    )
+    save_draft(tmp_path, draft)
+    site_toml = promote_to_site_toml(tmp_path, draft)
+    with open(site_toml, "rb") as f:
+        data = tomllib.load(f)
+    acq = data["acquisition"]
+    assert "sensor_calibration_id" not in acq
+    assert "calibration_date_utc" not in acq
+    assert "nuc_last_done_utc" not in acq
+    # Numeric calibration fields are always written (the 0.0 sentinel is
+    # legitimate site.toml content that PR β reads to gate warnings).
+    assert acq["emissivity"] == DEFAULT_EMISSIVITY_PV_GLASS
+    assert acq["rh_percent"] == 0.0
+    assert acq["distance_to_target_m"] == 0.0
 
 
 def test_load_draft_skips_malformed_irradiance_entries(tmp_path):
