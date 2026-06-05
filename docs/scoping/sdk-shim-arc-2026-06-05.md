@@ -1,7 +1,7 @@
 # Vendor SDK-shim arc — scoping memo
 
-**Status:** open. Not started.
-**Date:** 2026-06-05
+**Status:** in flight. PR α' shipped (PR #86, 2026-06-05). PRs β' / γ' / δ' / ε' open. **Blocker on Q2 (sourcing-plan path) before PR β'.**
+**Date:** 2026-06-05 (memo + PR α' both)
 **Driver:** PR γ of the camera-calibration arc surfaced (and explicitly
 deferred) the structural fact that `thermography/extract/*` is fully
 scaffold stubs — 105 `NotImplementedError` raise sites across the
@@ -61,15 +61,23 @@ Everything is queued at the SDK boundary. The shim arc is "wire the binding, val
 
 ## Proposed phased plan (5 PRs, multi-session)
 
-### PR α' — Vendor-dispatch + SDK availability gate + reference-data sourcing plan
+### PR α' — Vendor-dispatch + SDK availability gate + reference-data sourcing plan ✅ SHIPPED (PR #86, 2026-06-05)
 
 **Documentation + scaffold only.** No SDK code; no integration tests yet.
 ~80 lines code + a sourcing-plan doc + tests.
 
-- `thermography/extract/_vendor_dispatch.py` (new shared module): consolidates the `_dispatch_vendor(image_path) -> str` logic that's currently `NotImplementedError` in `substation/thermal.py:374`. Pure-EXIF inspection; no SDK dep. Returns `"dji" / "flir" / "workswell" / "unknown"`. Solar can reuse it for the same dispatch the substation path already documents.
-- `thermography/extract/_sdk_availability.py` (new): runtime `check_sdk_available(vendor: str) -> bool` that introspects whether the required Python binding is importable. Used by the per-vertical extractors to decide between (a) calling the shim and (b) raising `NotImplementedError` with a clear "install X" message. Same pattern as `tnv.customer_pdf.coerce`'s `is_available` lru-cached SDK probe.
-- **Reference-data sourcing plan** at `docs/scoping/sdk-shim-validation-data-plan.md`: where do we get DJI M3T / M4T / H30T R-JPEGs with vendor-issued reference °C output? Three candidate routes documented (DJI developer-portal sample set; partnership with an existing customer who has DJI Thermal Analysis Tool output we can diff against; in-house collection at a controlled-temperature reference target). Calibration / drift tolerance bands per IEC TS 62446-3 Annex A.
-- Tests: `_dispatch_vendor` against synthetic EXIF fixtures (mirror `tnv.customer_pdf.exif_reader`'s real-JPEG-with-Pillow pattern); `_sdk_availability` mocked-import-state coverage.
+As-shipped: 6 files, +661 / -8 LOC, +33 tests. Larger than the ~80
+line code estimate because the sourcing-plan doc grew to 166 lines
+(three options × cost/fidelity/timeline framework + IEC tolerance
+bands + DLP posture for the partner option) and the test files
+turned out 21 + 12 lines per module.
+
+- `thermography/extract/_vendor_dispatch.py` (new shared module): consolidates the `_dispatch_vendor(image_path) -> str` logic that was previously `NotImplementedError` in `substation/thermal.py:374`. Pure-EXIF inspection; no SDK dep. Returns `"dji" / "flir" / "workswell" / "unknown"`. **Case-insensitive substring match** on the EXIF `Image Make` tag with `EXIF Make` fallback, picked because firmware revisions across M3T / H30T / T-series / E-series write the Make field with varying capitalisation. Never raises — IO failure or missing EXIF returns `"unknown"`. `_read_exif_tags` swap-point helper for tests (same pattern PR γ of the camera-cal arc established for `tnv.exif_nuc._read_tags`; lesson noted in test docstrings so the trap doesn't repeat).
+- `thermography/extract/_sdk_availability.py` (new): runtime `check_sdk_available(vendor: str) -> bool` via `importlib.util.find_spec` — **not** an actual import; side-effect-free so SDK-side initialisation / license probes don't fire during the check. `required_module(vendor)` returns the PyPI name (`dji_thermal_sdk`, `flirpy`, or `None` for Workswell) so the per-vertical extractors can produce a clear "install X" message in their `NotImplementedError` fallback. Same `_module_is_importable` swap pattern.
+- Vendor → module table inline in `_sdk_availability.py`: `dji → dji_thermal_sdk`, `flir → flirpy`, `workswell → None` (no public binding today; defer until a customer fleet uses Workswell).
+- Substation wiring: `thermography/extract/substation/thermal.py:_dispatch_vendor` now delegates to `_vendor_dispatch.dispatch` — closes the decade-old `NotImplementedError` stub. Solar's R-JPEG path **intentionally not changed** — it's DJI-only by design today; PR γ' wires the shared dispatch in if a non-DJI solar fleet appears.
+- **Reference-data sourcing plan** at `docs/scoping/sdk-shim-validation-data-plan.md`: 166 lines. Three sourcing options enumerated with cost / fidelity / timeline / coverage trade-offs. Option A (DJI developer-portal samples, free, hours, lab-target scenes only); Option C (in-house blackbody rig, ~$2K + ops, weeks, metrology-traceable absolute °C); Option B (customer partnership, weeks-to-months external, real-fleet conditions but DPA work). **Recommend A + C for v1**; B if customer goodwill is available. IEC TS 62446-3 Annex A tolerance bands documented per use case (± 2 °C routine inspection; ± 0.5 °C cell-crack ΔT). DLP / customer-data egress posture documented for Option B per `tnv/delivery/`'s five-class sensitivity model.
+- +33 tests across the tnv shard (21 vendor_dispatch matrix + 12 sdk_availability drift/probe). Suite 1755 green (operator 270, process_worker 16, tnv 1469). **Eleventh consecutive PR with `process_worker` green first-try** since PR #76 — flake holds dead across two arcs now.
 
 ### PR β' — `flirpy` integration for FLIR R-JPEGs (lowest-licensing-friction first)
 
@@ -119,24 +127,65 @@ Everything is queued at the SDK boundary. The shim arc is "wire the binding, val
 
 ## Recommended starting move
 
-**PR α' (vendor dispatch + SDK availability + sourcing plan)** is the
-right starting move because it (a) commits zero SDK-vendor code, (b)
-produces the reference-data sourcing plan that determines whether the
-rest of the arc is even buildable, and (c) ships the
-`_dispatch_vendor` / `_sdk_availability` modules that PR β' through ε'
-all consume. ~1 session.
+**PR α' shipped 2026-06-05 (PR #86) on path B** — enumerated-options
+sourcing plan, decision deferred. Path A was offered but the platform
+owner picked the keep-moving choice. Below is preserved as the
+original framing.
 
-**But before PR α'**, the answer to Q2 (validation-data sourcing) needs
-a customer or partner conversation. Without sourced reference data we
-can't validate the shim's °C output and the work is unshippable —
-that's exactly what PR γ of the camera-cal arc rejected. Two paths:
+(archived 2026-06-05 — PR α' shipped, history kept for context)
 
-| Path | Description | Pro | Con |
+> PR α' (vendor dispatch + SDK availability + sourcing plan) is the
+> right starting move because it (a) commits zero SDK-vendor code,
+> (b) produces the reference-data sourcing plan that determines
+> whether the rest of the arc is even buildable, and (c) ships the
+> `_dispatch_vendor` / `_sdk_availability` modules that PR β' through
+> ε' all consume. ~1 session.
+>
+> But before PR α', the answer to Q2 (validation-data sourcing) needs
+> a customer or partner conversation. Without sourced reference data
+> we can't validate the shim's °C output and the work is unshippable
+> — that's exactly what PR γ of the camera-cal arc rejected. Two
+> paths:
+>
+> | Path | Description | Pro | Con |
+> |---|---|---|---|
+> | **A** | Have the customer / partner conversation first, then PR α' lands with the sourcing plan documented as decided. | Lowest-risk; PR α' is concrete from day one. | Blocks on external conversation. |
+> | **B** | PR α' lands with the sourcing plan as an enumerated-options doc; the choice gets made post-α' before β' starts. | Unblocks immediate progress. | PR β' may need re-scoping if the chosen data source has different constraints than assumed. |
+>
+> Path A is the conservative choice; path B is the keep-moving choice.
+
+## Next-up after PR α' — Q2 decision then PR β'
+
+The blocking question for any further code is **Q2 from
+`docs/scoping/sdk-shim-validation-data-plan.md`**:
+
+> Which sourcing path (A only / A + C / A + C + B)?
+
+PR β' (`flirpy` integration) can proceed on **Option A alone** —
+`flirpy` ships with its own sample R-JPEGs and the DJI developer
+samples cover the smoke-test posture. **But PR ε' (production-gate
+closeout) cannot ship without Option C** (absolute calibration
+against a metrology-traceable reference). And without **Option B**
+(customer partnership) there's no real-fleet validation, which
+weakens the customer-facing "this is fleet-validated, not
+lab-validated" claim.
+
+So the choice shapes how the rest of the arc behaves:
+
+| Q2 choice | PR β' posture | PR γ' posture | PR ε' production-gate claim |
 |---|---|---|---|
-| **A** | Have the customer / partner conversation first, then PR α' lands with the sourcing plan documented as decided. | Lowest-risk; PR α' is concrete from day one. | Blocks on external conversation. |
-| **B** | PR α' lands with the sourcing plan as an enumerated-options doc; the choice gets made post-α' before β' starts. | Unblocks immediate progress. | PR β' may need re-scoping if the chosen data source has different constraints than assumed. |
+| **A only** | Ships on `flirpy` samples + DJI dev samples; routine-inspection band gate (± 2 °C) | Ships on DJI dev samples; routine-inspection band gate | Limited to "± 2 °C routine"; no absolute or fleet-validated claim |
+| **A + C** | Same as A only | Same as A only | Adds "± 0.5 °C absolute against metrology-traceable reference per camera family" |
+| **A + C + B** | Same as A only | Same as A only | Adds "fleet-validated across N customer flights"; cell-crack-ΔT validation possible if partner has reference targets |
 
-Path A is the conservative choice; path B is the keep-moving choice.
+**Defensible default for an autonomous-loop session: A + C.** Order
+the blackbody rig hardware in parallel; PR β' starts on A samples; PR
+ε' uses C for the absolute claim. Skip B until an external customer
+conversation surfaces it as a natural fit.
+
+If you start PR β' before answering Q2 explicitly, **you're
+implicitly picking A** and PR ε' will need re-scoping for any C/B
+addition later.
 
 ## Total estimated effort
 
