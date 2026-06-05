@@ -274,3 +274,172 @@ def test_generate_auth_code_produces_distinct_values():
 
     codes = {generate_auth_code() for _ in range(20)}
     assert len(codes) > 1
+
+
+# ----------------------------------------------------------------------
+# Calibration section (PR δ of the camera-calibration arc)
+# ----------------------------------------------------------------------
+
+
+def test_submit_persists_calibration_fields(tmp_repo: Path):
+    """Tablet POST writes the seven PR α calibration fields through to
+    the on-disk IntakeDraft TOML. The office side reads the same draft
+    schema so the values surface on the AcquisitionPanel calibration
+    card without any further wiring."""
+    payload = {
+        "short_id": "acme-test-cal-2026-06-05",
+        "pilot": "Martinez, J.",
+        "emissivity": 0.91,
+        "rh_percent": 42.0,
+        "pressure_hpa": 1013.0,
+        "distance_to_target_m": 38.5,
+        "sensor_calibration_id": "FLIR-ITC-2025-1138",
+        "calibration_date_utc": "2025-11-04",
+        "nuc_last_done_utc": "2026-05-31",
+    }
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post("/api/intake-submit", json=payload)
+    assert response.status_code == 200
+
+    loaded = load_draft(tmp_repo, "acme-test-cal-2026-06-05")
+    assert loaded is not None
+    assert loaded.emissivity == pytest.approx(0.91)
+    assert loaded.rh_percent == pytest.approx(42.0)
+    assert loaded.pressure_hpa == pytest.approx(1013.0)
+    assert loaded.distance_to_target_m == pytest.approx(38.5)
+    assert loaded.sensor_calibration_id == "FLIR-ITC-2025-1138"
+    assert loaded.calibration_date_utc == "2025-11-04"
+    assert loaded.nuc_last_done_utc == "2026-05-31"
+
+
+def test_submit_defaults_emissivity_to_iec_pv_glass_when_omitted(tmp_repo: Path):
+    """A tablet form that doesn't send emissivity (e.g. older app.js
+    revision) still produces a draft with PR α's IEC PV-glass default
+    rather than 0.0 — matches the IntakeSubmissionPayload default
+    field value."""
+    payload = {"short_id": "acme-test-cal-default-2026-06-05"}
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post("/api/intake-submit", json=payload)
+    assert response.status_code == 200
+
+    loaded = load_draft(tmp_repo, "acme-test-cal-default-2026-06-05")
+    assert loaded is not None
+    assert loaded.emissivity == pytest.approx(0.88)
+
+
+def test_submit_empty_string_calibration_preserves_office_value(tmp_repo: Path):
+    """The handler's preserve-empty-strings convention applies to the
+    new calibration strings: the pilot leaving the sensor_calibration_id
+    field blank on the tablet shouldn't wipe an office-typed value.
+    Numerics always overwrite (pilot measurement wins) — that's the
+    documented asymmetry."""
+    pre_existing = IntakeDraft(
+        short_id="acme-test-cal-preserve-2026-06-05",
+        sensor_calibration_id="OFFICE-SET-2024-99",
+        calibration_date_utc="2024-12-01",
+        nuc_last_done_utc="2026-04-15",
+    )
+    save_draft(tmp_repo, pre_existing)
+
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={
+                "short_id": "acme-test-cal-preserve-2026-06-05",
+                "pilot": "Smith, A.",
+                # Strings empty — preserve.
+                "sensor_calibration_id": "",
+                "calibration_date_utc": "",
+                "nuc_last_done_utc": "",
+            },
+        )
+    assert response.status_code == 200
+
+    loaded = load_draft(tmp_repo, "acme-test-cal-preserve-2026-06-05")
+    assert loaded is not None
+    assert loaded.sensor_calibration_id == "OFFICE-SET-2024-99"
+    assert loaded.calibration_date_utc == "2024-12-01"
+    assert loaded.nuc_last_done_utc == "2026-04-15"
+
+
+def test_submit_numeric_calibration_always_overwrites(tmp_repo: Path):
+    """Numeric calibration fields follow the existing ambient/wind
+    convention — always overwrite. The pilot's tablet IS authoritative
+    for measured values (RH, pressure, distance); a tablet submit with
+    no measurement still ships the form's default and overrides the
+    office-typed value. Documented contract."""
+    pre_existing = IntakeDraft(
+        short_id="acme-test-cal-overwrite-2026-06-05",
+        emissivity=0.95,
+        rh_percent=99.0,
+        pressure_hpa=900.0,
+        distance_to_target_m=99.0,
+    )
+    save_draft(tmp_repo, pre_existing)
+
+    with TestClient(build_app(tmp_repo)) as client:
+        response = client.post(
+            "/api/intake-submit",
+            json={
+                "short_id": "acme-test-cal-overwrite-2026-06-05",
+                "emissivity": 0.88,
+                "rh_percent": 50.0,
+                "pressure_hpa": 1013.0,
+                "distance_to_target_m": 30.0,
+            },
+        )
+    assert response.status_code == 200
+
+    loaded = load_draft(tmp_repo, "acme-test-cal-overwrite-2026-06-05")
+    assert loaded is not None
+    assert loaded.emissivity == pytest.approx(0.88)
+    assert loaded.rh_percent == pytest.approx(50.0)
+    assert loaded.pressure_hpa == pytest.approx(1013.0)
+    assert loaded.distance_to_target_m == pytest.approx(30.0)
+
+
+def test_index_carries_calibration_section_markup(tmp_repo: Path):
+    """Regression guard on the index template — the seven calibration
+    inputs the JS layer expects must be present. PR #81 used the same
+    HTML-ships-markup-then-JS-expects-it test pattern; mirror it here
+    so a future revert of the HTML (without a matching app.js change)
+    surfaces as a focused test failure."""
+    with TestClient(build_app(tmp_repo)) as client:
+        body = client.get("/").text
+    assert ">Calibration<" in body
+    assert 'name="emissivity"' in body
+    assert 'name="rh_percent"' in body
+    assert 'name="pressure_hpa"' in body
+    assert 'name="distance_to_target_m"' in body
+    assert 'name="sensor_calibration_id"' in body
+    assert 'name="calibration_date_utc"' in body
+    assert 'name="nuc_last_done_utc"' in body
+
+
+def test_index_clamps_emissivity_to_iec_band(tmp_repo: Path):
+    """Mirrors PR α's spin-box clamp to [0.80, 0.95] — the HTML
+    number input MUST carry min/max so the tablet keyboard's
+    numeric-step controls also enforce the band."""
+    with TestClient(build_app(tmp_repo)) as client:
+        body = client.get("/").text
+    # Compact assertion: the emissivity input is present with both
+    # bounds and the IEC PV-glass default.
+    assert 'name="emissivity"' in body
+    assert 'min="0.80"' in body
+    assert 'max="0.95"' in body
+    assert 'value="0.88"' in body
+
+
+def test_app_js_gathers_calibration_fields(tmp_repo: Path):
+    """Belt-and-braces companion to the HTML markup test — confirms the
+    JS gatherPayload writes the seven new field names into the
+    submitted JSON. Same pattern as PR #81's queue-key check."""
+    with TestClient(build_app(tmp_repo)) as client:
+        body = client.get("/static/app.js").text
+    assert "emissivity:" in body
+    assert "rh_percent:" in body
+    assert "pressure_hpa:" in body
+    assert "distance_to_target_m:" in body
+    assert "sensor_calibration_id:" in body
+    assert "calibration_date_utc:" in body
+    assert "nuc_last_done_utc:" in body
