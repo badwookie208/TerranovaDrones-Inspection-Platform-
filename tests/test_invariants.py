@@ -794,7 +794,22 @@ def test_audit_log_known_event_types_documented():
     a field-diff on edits; ``archive_customer`` emits after the rename so the
     record lands inside the permanent archived directory. Closes the long-
     standing operator-side gap of having no audit trail for customer CRUD
-    (git history of ``customers/<slug>/`` remains the companion artefact)."""
+    (git history of ``customers/<slug>/`` remains the companion artefact).
+    The 25th / 26th events are ``calibration.source_resolved`` /
+    ``calibration.iec_validity_warning`` (added 2026-06-05 by PR β of the
+    camera-calibration arc) emitted from :func:`tnv.detect._run_detect_body`
+    once per detect run. ``calibration.source_resolved`` (severity = info)
+    fires unconditionally and records the per-field precedence outcome for
+    emissivity / sensor_calibration_id / calibration_date / nuc_last_done
+    (one of ``acquisition`` / ``detect_legacy`` / ``iec_default`` / ``missing``)
+    plus the resolved emissivity value, so compliance can query intake-driven
+    coverage across the fleet without joining against solar_detections.json.
+    ``calibration.iec_validity_warning`` (severity = warning) fires only when
+    ``emissivity_source == "iec_default"`` AND ``source_type == "rjpeg_frame"``
+    — the per-frame R-JPEG path with an unset operator emissivity, where
+    radiometric accuracy will degrade for non-trivial diagnoses (PID,
+    cell-crack ΔT). Ortho path never trips because Terra / Pix4D bakes
+    radiometrics in at processing time."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -803,6 +818,8 @@ def test_audit_log_known_event_types_documented():
         "detection.emitted",
         "publishability.gate_fired",
         "deliverable.written",
+        "calibration.source_resolved",
+        "calibration.iec_validity_warning",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
