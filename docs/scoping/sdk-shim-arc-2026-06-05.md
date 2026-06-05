@@ -1,7 +1,7 @@
 # Vendor SDK-shim arc — scoping memo
 
-**Status:** in flight. PR α' shipped (PR #86, 2026-06-05). PRs β' / γ' / δ' / ε' open. **Blocker on Q2 (sourcing-plan path) before PR β'.**
-**Date:** 2026-06-05 (memo + PR α' both)
+**Status:** in flight. PRs α' + β' shipped (PRs #86 + #87, both 2026-06-05). PRs γ' / δ' / ε' open. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work).
+**Date:** 2026-06-05 (memo + PR α' + PR β' all)
 **Driver:** PR γ of the camera-calibration arc surfaced (and explicitly
 deferred) the structural fact that `thermography/extract/*` is fully
 scaffold stubs — 105 `NotImplementedError` raise sites across the
@@ -79,16 +79,86 @@ turned out 21 + 12 lines per module.
 - **Reference-data sourcing plan** at `docs/scoping/sdk-shim-validation-data-plan.md`: 166 lines. Three sourcing options enumerated with cost / fidelity / timeline / coverage trade-offs. Option A (DJI developer-portal samples, free, hours, lab-target scenes only); Option C (in-house blackbody rig, ~$2K + ops, weeks, metrology-traceable absolute °C); Option B (customer partnership, weeks-to-months external, real-fleet conditions but DPA work). **Recommend A + C for v1**; B if customer goodwill is available. IEC TS 62446-3 Annex A tolerance bands documented per use case (± 2 °C routine inspection; ± 0.5 °C cell-crack ΔT). DLP / customer-data egress posture documented for Option B per `tnv/delivery/`'s five-class sensitivity model.
 - +33 tests across the tnv shard (21 vendor_dispatch matrix + 12 sdk_availability drift/probe). Suite 1755 green (operator 270, process_worker 16, tnv 1469). **Eleventh consecutive PR with `process_worker` green first-try** since PR #76 — flake holds dead across two arcs now.
 
-### PR β' — `flirpy` integration for FLIR R-JPEGs (lowest-licensing-friction first)
+### PR β' — `flirpy` integration for FLIR R-JPEGs ✅ SHIPPED (PR #87, 2026-06-05)
 
-~200 lines + tests. **First real radiometric inversion.**
+~200 lines + tests. **First real radiometric inversion in the
+platform.** As-shipped: 7 files, +776 / -24 LOC, +17 tests (16
+original + 1 added in the CI fix-up commit).
 
-- Add `flirpy` to `requirements.txt` (MIT-licensed; PyPI; no click-through).
-- Wire `flirpy` into the substation thermal `_invert_radiometric(vendor="flir", ...)` site. The function returns `(data_celsius_float32_HxW, planck_constants_dict, capture_t_utc)`; `flirpy` produces exactly that shape via `flirpy.io.fff.Fff.image` + `flirpy.io.rjpg.split_seqs`.
-- Atmospheric transmittance from `thermography.standards.atmospheric_transmission` plugged in at extraction time.
-- Smoke test against the in-tree fixtures sourced per PR α's data plan. Calibrated absolute-tolerance assertions against vendor reference °C.
-- New audit event `extraction.radiometric_inverted` carrying `vendor` / `planck_constants` (R, B, F, O) / per-pixel min/max/mean °C / formula provenance.
-- No solar wiring in this PR — keep scope tight.
+**Q2 confirmed = A + C** before code started; blackbody rig
+procurement is the parallel external work for PR ε's absolute-
+accuracy claim.
+
+- `flirpy==0.6.2` published in **`requirements-flir.txt`** as an
+  extras install, NOT base `requirements.txt`. Reason: flirpy
+  transitively pulls `opencv-python-headless` which requires
+  `numpy<2.4`, conflicting with the existing `numpy==2.4.5` base
+  pin. The original PR β' push naively pinned flirpy in base
+  `requirements.txt`; CI's pip resolver caught the conflict; the
+  fix-up commit moved flirpy to extras matching the documented
+  arc pattern from PR α'. **Lesson: I had documented the
+  extras-install pattern in PR α' for exactly this reason and
+  didn't apply it the first time.** Operators install via
+  `pip install -r requirements-flir.txt`.
+- `_invert_radiometric` (`substation/thermal.py`) signature
+  expanded per the algorithm-outline comment that's lived at
+  lines 211-223 since the substation scaffold was first written.
+  Now takes operator-supplied `emissivity` / `distance_m` /
+  `ambient_air_temp_c` / `reflected_apparent_temp_c` /
+  `rh_percent` / `pressure_hpa` / `external_optics_transmission`.
+- `_invert_flir_radiometric` (new thin orchestrator) loads the
+  `flirpy.io.fff.Fff` via `_load_flirpy_fff_cls` swap-point helper
+  (same pattern as PR γ-of-camera-cal's `_read_tags` and PR α'-of
+  -this-arc's `_module_is_importable`). When flirpy isn't
+  installed, the helper raises `ImportError` and the orchestrator
+  catches and re-raises as `NotImplementedError` with an install
+  hint pointing at `requirements-flir.txt`. Same posture as the
+  existing dji / workswell not-installed messages.
+- `_build_flir_meta_overrides` (new pure function): merges
+  operator-supplied calibration values into a flirpy `Fff.meta`
+  baseline. **Pressure correction**: scales effective `Object
+  Distance` by `P / 1013.25` — same correction camera-cal arc's
+  `atmospheric_transmittance` applies. Mathematically equivalent
+  for both FLIR ATM two-term and IEC Annex B forms (both compute
+  τ as √d function). Defensible high-altitude posture (Atacama
+  2000 m, Tibet 4000 m) without modifying flirpy's internals.
+  `0.0` / negative / `None` pressure skips the scaling.
+- `_capture_time_from_flir_meta` (new pure helper): best-effort
+  FLIR datetime parsing across four observed tag-name variations
+  (`Date/Time Original` / `DateTimeOriginal` / `Date/Time` /
+  `DateTime`); ISO + EXIF colon-separated forms both accepted; UTC
+  stamped. UTC-now fallback when missing.
+- **Why flirpy doesn't directly call camera-cal's
+  `atmospheric_transmittance`**: flirpy's `raw2temp` computes τ
+  internally via FLIR's per-file embedded ATM coefficients
+  (`ATA1`/`ATA2`/`ATB1`/`ATB2`/`ATX`). PR β' overrides the meta
+  dict with operator-supplied environment values; flirpy then
+  re-computes τ from those + the embedded FLIR coefficients. The
+  camera-cal helper still has value for (1) PR γ' where DJI SDK
+  takes τ as a single param, and (2) provenance drift-detection
+  comparing IEC Annex B τ vs flirpy's per-frame τ.
+- New audit event `extraction.radiometric_inverted` (info,
+  **mission-level**, not per-frame — 50k-frame substation walks
+  would flood the audit log if emitted per frame). Event #28 in
+  test_invariants narrative. Emit lives in
+  `tnv/substation._run_substation_body` AFTER the for-loop;
+  `NotImplementedError`-mid-stream path skips the emit. Payload:
+  `frame_count` / `vendor_counts` (mission-mix dict) /
+  `planck_constants_sample` (first-frame R1/R2/B/F/O — camera-
+  family invariant within a fleet) / `per_pixel_stats` (aggregate
+  min/max + mean-of-frame-means + `frames_with_stats` count) /
+  `formula_version`.
+- Solar's per-frame R-JPEG path intentionally untouched — DJI-only
+  by design today; PR γ' wires the inversion there.
+- +17 tests in the tnv shard. Suite 1772 green (operator 270,
+  process_worker 16, tnv 1486).
+- **CI took 2 attempts** — first push failed at install time on
+  the numpy conflict (not a test failure, a dep resolution
+  failure). Fix-up commit moved flirpy to extras and passed
+  first-try. The eleven-PR `process_worker`-green-first-try streak
+  technically ended at PR α' since this PR's first push didn't
+  reach the test phase, but the flake is still dead; the failure
+  was structural, not flaky.
 
 ### PR γ' — DJI Thermal SDK integration (substation + solar)
 
@@ -154,38 +224,92 @@ original framing.
 >
 > Path A is the conservative choice; path B is the keep-moving choice.
 
-## Next-up after PR α' — Q2 decision then PR β'
+## Next-up after PR β' — PR γ' (DJI Thermal SDK)
 
-The blocking question for any further code is **Q2 from
-`docs/scoping/sdk-shim-validation-data-plan.md`**:
+PR γ' is the natural next step. PR β''s `flirpy` integration
+established the extras-install pattern + the `_invert_radiometric`
+signature + the `extraction.radiometric_inverted` audit event; PR γ'
+mirrors the same pattern for DJI.
 
-> Which sourcing path (A only / A + C / A + C + B)?
+**Concrete shape for PR γ'**:
 
-PR β' (`flirpy` integration) can proceed on **Option A alone** —
-`flirpy` ships with its own sample R-JPEGs and the DJI developer
-samples cover the smoke-test posture. **But PR ε' (production-gate
-closeout) cannot ship without Option C** (absolute calibration
-against a metrology-traceable reference). And without **Option B**
-(customer partnership) there's no real-fleet validation, which
-weakens the customer-facing "this is fleet-validated, not
-lab-validated" claim.
+- Add `dji_thermal_sdk` to a new `requirements-dji.txt`. Mirror
+  PR β's `requirements-flir.txt` posture. DJI EULA acceptance is
+  operator-side; the extras-install pattern keeps that explicit.
+- Wire `_invert_radiometric(vendor="dji", ...)` in
+  `thermography/extract/substation/thermal.py` — replace the current
+  `NotImplementedError` with a `_load_dji_sdk_handle` swap-point
+  helper (matching PR β's `_load_flirpy_fff_cls` pattern) + the
+  thin orchestrator. Algorithm outline already exists at
+  `solar/rjpeg.py:272-294`.
+- **Also wire solar `extract_frame` at `rjpeg.py:288`** — DJI is the
+  solar fleet's only vendor today, so the solar R-JPEG path is the
+  bigger value-add. Reuse the substation `_invert_radiometric` via
+  vendor=dji or duplicate the orchestrator depending on what's
+  cleaner across the two surfaces.
+- New CI matrix tier `dji_sdk_available` per the arc memo. Base CI
+  keeps the existing `NotImplementedError`-still-fires assertion;
+  the SDK-available row installs `dji_thermal_sdk` and exercises
+  the real path.
+- **Closes the `tnv/exif_nuc.py` spike status** by validating the
+  candidate NUC EXIF tag list against real DJI fixtures.
 
-So the choice shapes how the rest of the arc behaves:
+**Load-bearing decisions before PR γ' starts**:
 
-| Q2 choice | PR β' posture | PR γ' posture | PR ε' production-gate claim |
-|---|---|---|---|
-| **A only** | Ships on `flirpy` samples + DJI dev samples; routine-inspection band gate (± 2 °C) | Ships on DJI dev samples; routine-inspection band gate | Limited to "± 2 °C routine"; no absolute or fleet-validated claim |
-| **A + C** | Same as A only | Same as A only | Adds "± 0.5 °C absolute against metrology-traceable reference per camera family" |
-| **A + C + B** | Same as A only | Same as A only | Adds "fleet-validated across N customer flights"; cell-crack-ΔT validation possible if partner has reference targets |
+1. **DJI SDK distribution mechanics.** DJI's Thermal SDK ships
+   Windows + Linux x86 binaries via a click-through download; the
+   `dji_thermal_sdk` PyPI wrapper itself is community-maintained.
+   How does the CI matrix tier get the binaries onto a runner?
+   Self-hosted runner? Vendor-blessed container? Vendored binary
+   blob in a private repo? **Pick before PR γ' starts.**
+2. **EULA acceptance posture.** The operator's
+   `requirements-dji.txt` install is implicit acceptance — do we
+   need an explicit acceptance gate? `cloud_service.enabled`
+   precedent suggests yes (per-tenant explicit consent recorded in
+   audit log).
+3. **Whether to bundle solar wiring.** Solar's `rjpeg.py:288` is
+   the bigger fleet impact. Bundling in PR γ' or splitting to PR
+   γ.5 is a scope-vs-review-blast-radius call.
 
-**Defensible default for an autonomous-loop session: A + C.** Order
-the blackbody rig hardware in parallel; PR β' starts on A samples; PR
-ε' uses C for the absolute claim. Skip B until an external customer
-conversation surfaces it as a natural fit.
+Once those land, PR γ' is mechanical — same shape as PR β' but with
+a different vendor binding behind the swap-point helper.
 
-If you start PR β' before answering Q2 explicitly, **you're
-implicitly picking A** and PR ε' will need re-scoping for any C/B
-addition later.
+PR δ' (FLIR Atlas SDK fallback) and PR ε' (validation closeout +
+production gate) stay scoped per the original 5-PR plan.
+
+(archived 2026-06-05 — pre-PR β' framing kept for context)
+
+> ## Next-up after PR α' — Q2 decision then PR β'
+>
+> The blocking question for any further code is Q2 from
+> `docs/scoping/sdk-shim-validation-data-plan.md`: which sourcing
+> path (A only / A + C / A + C + B)?
+>
+> PR β' (`flirpy` integration) can proceed on Option A alone —
+> `flirpy` ships with its own sample R-JPEGs and the DJI developer
+> samples cover the smoke-test posture. But PR ε' (production-gate
+> closeout) cannot ship without Option C (absolute calibration
+> against a metrology-traceable reference). And without Option B
+> (customer partnership) there's no real-fleet validation, which
+> weakens the customer-facing "this is fleet-validated, not
+> lab-validated" claim.
+>
+> So the choice shapes how the rest of the arc behaves:
+>
+> | Q2 choice | PR β' posture | PR γ' posture | PR ε' production-gate claim |
+> |---|---|---|---|
+> | A only | Ships on `flirpy` samples + DJI dev samples; routine-inspection band gate (± 2 °C) | Ships on DJI dev samples; routine-inspection band gate | Limited to "± 2 °C routine"; no absolute or fleet-validated claim |
+> | A + C | Same as A only | Same as A only | Adds "± 0.5 °C absolute against metrology-traceable reference per camera family" |
+> | A + C + B | Same as A only | Same as A only | Adds "fleet-validated across N customer flights"; cell-crack-ΔT validation possible if partner has reference targets |
+>
+> Defensible default for an autonomous-loop session: A + C. Order
+> the blackbody rig hardware in parallel; PR β' starts on A samples;
+> PR ε' uses C for the absolute claim. Skip B until an external
+> customer conversation surfaces it as a natural fit.
+>
+> If you start PR β' before answering Q2 explicitly, you're
+> implicitly picking A and PR ε' will need re-scoping for any C/B
+> addition later.
 
 ## Total estimated effort
 
