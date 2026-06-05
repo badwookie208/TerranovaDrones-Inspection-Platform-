@@ -52,6 +52,47 @@ logger = logging.getLogger(__name__)
 from .audit_log import emit as _audit_emit  # noqa: E402
 
 # ---------------------------------------------------------------------------
+# IEC threshold defaults
+# ---------------------------------------------------------------------------
+
+# Final emissivity fallback if neither [acquisition].emissivity nor
+# [detect].emissivity is present in site.toml AND iec_thresholds.toml can't
+# be found / is malformed. The IEC TS 62446-3 / ASTM E1933 AR-coated PV-glass
+# value lives in config/iec_thresholds.toml; this literal is the last-resort
+# safety net only.
+_EMISSIVITY_HARD_FALLBACK = 0.88
+
+
+def _load_iec_thresholds(site_dir: Path) -> dict:
+    """Walk up from site_dir looking for config/iec_thresholds.toml.
+
+    Inlined here (also present in tnv.classify, tnv.report — three callers
+    is the sign that a `tnv/iec.py` shared module would pay rent; deferred
+    to keep this PR single-concern). Returns {} if the file cannot be
+    located rather than raising — the caller falls back to
+    `_EMISSIVITY_HARD_FALLBACK` and the calibration audit event records
+    `iec_default` so the gap is queryable.
+    """
+    here = Path(__file__).resolve()
+    candidates = [site_dir.resolve(), *here.parents]
+    for p in candidates:
+        cfg_path = p / "config" / "iec_thresholds.toml"
+        if cfg_path.is_file():
+            try:
+                with open(cfg_path, "rb") as f:
+                    return tomllib.load(f)
+            except (OSError, tomllib.TOMLDecodeError) as exc:
+                logger.warning(
+                    "Could not read %s: %s — falling back to %.2f",
+                    cfg_path,
+                    exc,
+                    _EMISSIVITY_HARD_FALLBACK,
+                )
+                return {}
+    return {}
+
+
+# ---------------------------------------------------------------------------
 # Publishability allow-lists — deny by default; be explicit when promoting.
 # ---------------------------------------------------------------------------
 
@@ -176,42 +217,147 @@ def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
     )
 
 
+def _coerce_iso_datetime(raw) -> datetime:
+    """Accept either a datetime (from a TOML datetime literal) or an ISO
+    string (date-only or full timestamp). Naive results are stamped UTC."""
+    if isinstance(raw, datetime):
+        out = raw
+    else:
+        out = datetime.fromisoformat(str(raw))
+    if out.tzinfo is None:
+        out = out.replace(tzinfo=timezone.utc)
+    return out
+
+
+def _resolve_calibration_sources(cfg: dict, dcfg: dict, site_dir: Path) -> dict:
+    """Walk the precedence chain for each calibration field and return a
+    source-attribution map. Independent of _build_calibration so the
+    detect-side audit emit can record where every value came from without
+    re-deriving it. Keys end in ``_source`` and carry one of:
+
+      emissivity_source           : "acquisition" | "detect_legacy" | "iec_default"
+      sensor_calibration_id_source: "acquisition" | "detect_legacy" | "missing"
+      calibration_date_source     : "acquisition" | "detect_legacy" | "missing"
+      nuc_last_done_source        : "acquisition" | "missing"
+
+    Plus the resolved emissivity value (so the audit event records both
+    where the number came from AND what the number was — gives compliance
+    a one-stop record without joining against solar_detections.json).
+    """
+    acq = cfg.get("acquisition", {})
+
+    # emissivity precedence
+    if "emissivity" in acq:
+        emissivity_source = "acquisition"
+        emissivity_value = float(acq["emissivity"])
+    elif "emissivity" in dcfg:
+        emissivity_source = "detect_legacy"
+        emissivity_value = float(dcfg["emissivity"])
+    else:
+        iec = _load_iec_thresholds(site_dir)
+        emissivity_source = "iec_default"
+        emissivity_value = float(iec.get("emissivity_pv_glass", _EMISSIVITY_HARD_FALLBACK))
+
+    # sensor_calibration_id precedence (empty string in [acquisition] from PR α's
+    # "operator left it blank" path is treated as missing — fall through)
+    if acq.get("sensor_calibration_id"):
+        sensor_calibration_id_source = "acquisition"
+    elif dcfg.get("sensor_calibration_id"):
+        sensor_calibration_id_source = "detect_legacy"
+    else:
+        sensor_calibration_id_source = "missing"
+
+    # calibration_date precedence (same empty-string handling)
+    if acq.get("calibration_date_utc"):
+        calibration_date_source = "acquisition"
+    elif dcfg.get("calibration_date_utc"):
+        calibration_date_source = "detect_legacy"
+    else:
+        calibration_date_source = "missing"
+
+    # nuc_last_done_utc — intake-only for now. EXIF preference is a follow-up
+    # (DJI thermal NUC EXIF tag needs a spike; the contract docstring on
+    # SolarCalibration.nuc_last_done_utc says R-JPEG only, ortho is None).
+    if acq.get("nuc_last_done_utc"):
+        nuc_last_done_source = "acquisition"
+    else:
+        nuc_last_done_source = "missing"
+
+    return {
+        "emissivity_source": emissivity_source,
+        "emissivity_value": emissivity_value,
+        "sensor_calibration_id_source": sensor_calibration_id_source,
+        "calibration_date_source": calibration_date_source,
+        "nuc_last_done_source": nuc_last_done_source,
+    }
+
+
+def _should_emit_iec_validity_warning(sources: dict, source_type: str) -> bool:
+    """Soft IEC validity gate. Fires only for the per-frame R-JPEG path
+    when emissivity fell all the way back to the IEC default — that's the
+    combination where degraded radiometric accuracy is operationally
+    consequential. Ortho path doesn't trigger because Terra / Pix4D
+    radiometrics are baked in at processing time."""
+    return (
+        sources.get("emissivity_source") == "iec_default"
+        and source_type == "rjpeg_frame"
+    )
+
+
 def _build_calibration(cfg: dict, dcfg: dict, site_dir: Path) -> SolarCalibration:
     """
-    Build a SolarCalibration from [detect] overrides and [acquisition] fallbacks.
+    Build a SolarCalibration with source precedence:
+
+      emissivity:             [acquisition] -> [detect] -> iec_thresholds.toml
+      sensor_calibration_id:  [acquisition] -> [detect] -> "unknown"
+      calibration_date_utc:   [acquisition] -> [detect] -> 2000-01-01 placeholder
+      nuc_last_done_utc:      [acquisition] -> None (EXIF preference deferred)
+      reflected_apparent_temp_c: [acquisition].reflected_temp_c
+      camera_model:           [detect] -> [flight].aircraft -> "unknown"
+
+    Source attribution for the four calibration fields is computed
+    independently via _resolve_calibration_sources so the audit emit in
+    _run_detect_body can record provenance without re-deriving values.
     """
-    # emissivity: [detect].emissivity > IEC default 0.85
-    emissivity = float(dcfg.get("emissivity", 0.85))
+    acq = cfg.get("acquisition", {})
+
+    # emissivity
+    if "emissivity" in acq:
+        emissivity = float(acq["emissivity"])
+    elif "emissivity" in dcfg:
+        emissivity = float(dcfg["emissivity"])
+    else:
+        iec = _load_iec_thresholds(site_dir)
+        emissivity = float(iec.get("emissivity_pv_glass", _EMISSIVITY_HARD_FALLBACK))
 
     # reflected_apparent_temp_c: from [acquisition].reflected_temp_c
-    acq = cfg.get("acquisition", {})
     reflected_apparent_temp_c = float(acq.get("reflected_temp_c", 0.0))
 
-    # sensor_calibration_id
-    sensor_calibration_id = dcfg.get("sensor_calibration_id", "unknown")
+    # sensor_calibration_id — empty string in [acquisition] falls through to
+    # [detect] (PR α writes empty strings as omitted keys in promote-merge,
+    # but a hand-edited site.toml might still carry "").
+    sensor_calibration_id = (
+        acq.get("sensor_calibration_id")
+        or dcfg.get("sensor_calibration_id")
+        or "unknown"
+    )
 
-    # calibration_date_utc: ISO string from [detect] or placeholder with warning
-    cal_date_raw = dcfg.get("calibration_date_utc")
-    if cal_date_raw is None:
+    # calibration_date_utc
+    cal_date_raw = acq.get("calibration_date_utc") or dcfg.get("calibration_date_utc")
+    if cal_date_raw:
+        calibration_date_utc = _coerce_iso_datetime(cal_date_raw)
+    else:
         logger.warning(
-            "[detect].calibration_date_utc is not set in site.toml; "
-            "using placeholder 2000-01-01T00:00:00+00:00. "
+            "calibration_date_utc is not set in [acquisition] or [detect] of "
+            "site.toml; using placeholder 2000-01-01T00:00:00+00:00. "
             "Set this to the actual sensor calibration date for IEC traceability."
         )
         calibration_date_utc = datetime(2000, 1, 1, tzinfo=timezone.utc)
-    else:
-        if isinstance(cal_date_raw, datetime):
-            calibration_date_utc = cal_date_raw
-            if calibration_date_utc.tzinfo is None:
-                calibration_date_utc = calibration_date_utc.replace(
-                    tzinfo=timezone.utc
-                )
-        else:
-            calibration_date_utc = datetime.fromisoformat(str(cal_date_raw))
-            if calibration_date_utc.tzinfo is None:
-                calibration_date_utc = calibration_date_utc.replace(
-                    tzinfo=timezone.utc
-                )
+
+    # nuc_last_done_utc — intake-only for now (PR α captures from pilot;
+    # EXIF preference is a deferred follow-up).
+    nuc_last_done_raw = acq.get("nuc_last_done_utc")
+    nuc_last_done_utc = _coerce_iso_datetime(nuc_last_done_raw) if nuc_last_done_raw else None
 
     # camera_model: [detect].camera_model > [flight].aircraft > "unknown"
     camera_model = dcfg.get("camera_model")
@@ -224,6 +370,7 @@ def _build_calibration(cfg: dict, dcfg: dict, site_dir: Path) -> SolarCalibratio
         sensor_calibration_id=str(sensor_calibration_id),
         calibration_date_utc=calibration_date_utc,
         camera_model=str(camera_model),
+        nuc_last_done_utc=nuc_last_done_utc,
     )
 
 
@@ -474,6 +621,52 @@ def _run_detect_body(
 
     ambient = _build_ambient(cfg, dcfg)
     calibration = _build_calibration(cfg, dcfg, site_dir)
+    calibration_sources = _resolve_calibration_sources(cfg, dcfg, site_dir)
+
+    # Record where each calibration field's value came from before any
+    # extraction work. Always emit, even when every source is "acquisition"
+    # — compliance queries the source map to assert intake-driven coverage
+    # across the fleet, so the negative case (everything captured) is
+    # signal too.
+    _audit_emit(
+        **_audit_common,
+        event_type="calibration.source_resolved",
+        severity="info",
+        details=dict(calibration_sources),
+    )
+
+    # Soft IEC validity gate. Per-frame R-JPEG detection with a default
+    # emissivity will degrade radiometric accuracy enough to affect
+    # PID / cell-crack ΔT diagnoses; ortho path is bound to whatever Terra /
+    # Pix4D used at processing time so the gate is irrelevant there.
+    if _should_emit_iec_validity_warning(calibration_sources, source_type):
+        logger.warning(
+            "calibration.iec_validity_warning: emissivity fell back to IEC "
+            "default for R-JPEG run; non-trivial radiometric diagnoses will "
+            "degrade. Set [acquisition].emissivity on intake.",
+            extra={
+                "emissivity": calibration.emissivity,
+                "source_type": source_type,
+                "tenant_id": tenant_id,
+                "site_id": site_id,
+                "mission_id": mission_id,
+            },
+        )
+        _audit_emit(
+            **_audit_common,
+            event_type="calibration.iec_validity_warning",
+            severity="warning",
+            details={
+                "field": "emissivity",
+                "fell_back_to": "iec_default",
+                "value": calibration.emissivity,
+                "source_type": source_type,
+                "reason": (
+                    "Per-frame R-JPEG detection with no operator-provided "
+                    "emissivity will degrade radiometric accuracy."
+                ),
+            },
+        )
 
     # ------------------------------------------------------------------
     # Step 3: Build the extraction generator  (body of _run_detect_body)

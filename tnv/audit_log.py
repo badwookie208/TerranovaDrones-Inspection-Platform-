@@ -265,6 +265,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "detection.emitted",
         "publishability.gate_fired",
         "deliverable.written",
+        "calibration.source_resolved",
+        "calibration.iec_validity_warning",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",

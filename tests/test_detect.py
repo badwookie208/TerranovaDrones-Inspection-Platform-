@@ -36,7 +36,9 @@ from tnv.detect import (
     _is_publishable_extractor_version,
     _is_publishable_model_version,
     _require_detect_cfg,
+    _resolve_calibration_sources,
     _resolve_path,
+    _should_emit_iec_validity_warning,
     cli,
 )
 
@@ -379,24 +381,58 @@ def test_build_ambient_missing_acquisition_yields_none() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_build_calibration_defaults_emissivity_to_iec(tmp_path) -> None:
+def test_build_calibration_defaults_emissivity_to_iec_pv_glass(tmp_path) -> None:
+    """With no [acquisition].emissivity and no [detect].emissivity,
+    _build_calibration reads emissivity_pv_glass from iec_thresholds.toml.
+    The repo's config/iec_thresholds.toml ships 0.88 (AR-coated PV glass,
+    ASTM E1933) — this is the post-arc default that supersedes the old
+    0.85 literal."""
     cal = _build_calibration({"acquisition": {}}, {}, tmp_path)
-    assert cal.emissivity == 0.85
+    assert cal.emissivity == 0.88
 
 
-def test_build_calibration_detect_override_for_emissivity(tmp_path) -> None:
+def test_build_calibration_acquisition_emissivity_wins_over_detect(tmp_path) -> None:
+    """[acquisition].emissivity has top precedence — operators capturing
+    on the new intake panel should never be overridden by a legacy
+    [detect].emissivity value left in site.toml from before the arc."""
+    cal = _build_calibration(
+        {"acquisition": {"emissivity": 0.91}},
+        {"emissivity": 0.85},
+        tmp_path,
+    )
+    assert cal.emissivity == 0.91
+
+
+def test_build_calibration_detect_emissivity_wins_when_acquisition_missing(
+    tmp_path,
+) -> None:
+    """Legacy [detect].emissivity still works for pre-arc sites that
+    haven't been re-intaked through the new panel."""
     cal = _build_calibration({"acquisition": {}}, {"emissivity": 0.92}, tmp_path)
     assert cal.emissivity == 0.92
 
 
-def test_build_calibration_parses_iso_calibration_date(tmp_path) -> None:
+def test_build_calibration_parses_iso_calibration_date_from_acquisition(
+    tmp_path,
+) -> None:
     cal = _build_calibration(
-        {"acquisition": {}},
-        {"calibration_date_utc": "2026-03-15T00:00:00+00:00"},
+        {"acquisition": {"calibration_date_utc": "2026-03-15T00:00:00+00:00"}},
+        {},
         tmp_path,
     )
     assert cal.calibration_date_utc == dt.datetime(
         2026, 3, 15, tzinfo=dt.timezone.utc
+    )
+
+
+def test_build_calibration_acquisition_date_only_string_is_accepted(tmp_path) -> None:
+    """PR α's intake writes 'YYYY-MM-DD' strings (not full ISO timestamps).
+    fromisoformat must accept the date-only form."""
+    cal = _build_calibration(
+        {"acquisition": {"calibration_date_utc": "2025-11-04"}}, {}, tmp_path
+    )
+    assert cal.calibration_date_utc == dt.datetime(
+        2025, 11, 4, tzinfo=dt.timezone.utc
     )
 
 
@@ -418,6 +454,165 @@ def test_build_calibration_naive_datetime_is_made_utc(tmp_path) -> None:
         tmp_path,
     )
     assert cal.calibration_date_utc.tzinfo == dt.timezone.utc
+
+
+def test_build_calibration_passes_nuc_from_acquisition(tmp_path) -> None:
+    """PR α captures nuc_last_done_utc on intake; _build_calibration
+    must plumb it through to SolarCalibration.nuc_last_done_utc.
+    EXIF-preference is a deferred follow-up — intake is the only
+    source path that lights up in PR β."""
+    cal = _build_calibration(
+        {"acquisition": {"nuc_last_done_utc": "2026-05-31"}}, {}, tmp_path
+    )
+    assert cal.nuc_last_done_utc == dt.datetime(
+        2026, 5, 31, tzinfo=dt.timezone.utc
+    )
+
+
+def test_build_calibration_nuc_missing_when_no_acquisition_value(tmp_path) -> None:
+    cal = _build_calibration({"acquisition": {}}, {}, tmp_path)
+    assert cal.nuc_last_done_utc is None
+
+
+def test_build_calibration_sensor_calibration_id_acquisition_wins(tmp_path) -> None:
+    cal = _build_calibration(
+        {"acquisition": {"sensor_calibration_id": "FLIR-2025-01"}},
+        {"sensor_calibration_id": "FLIR-2020-OLD"},
+        tmp_path,
+    )
+    assert cal.sensor_calibration_id == "FLIR-2025-01"
+
+
+def test_build_calibration_sensor_calibration_id_falls_to_unknown(tmp_path) -> None:
+    cal = _build_calibration({"acquisition": {}}, {}, tmp_path)
+    assert cal.sensor_calibration_id == "unknown"
+
+
+# --------------------------------------------------------------------------- #
+# _resolve_calibration_sources                                                 #
+# --------------------------------------------------------------------------- #
+
+
+def test_sources_emissivity_acquisition_when_present(tmp_path) -> None:
+    src = _resolve_calibration_sources(
+        {"acquisition": {"emissivity": 0.88}}, {}, tmp_path
+    )
+    assert src["emissivity_source"] == "acquisition"
+    assert src["emissivity_value"] == 0.88
+
+
+def test_sources_emissivity_detect_legacy_when_acquisition_missing(tmp_path) -> None:
+    src = _resolve_calibration_sources(
+        {"acquisition": {}}, {"emissivity": 0.92}, tmp_path
+    )
+    assert src["emissivity_source"] == "detect_legacy"
+    assert src["emissivity_value"] == 0.92
+
+
+def test_sources_emissivity_iec_default_when_neither_set(tmp_path) -> None:
+    """No emissivity anywhere → falls back to the IEC PV-glass threshold
+    (config/iec_thresholds.toml ships 0.88). This is the source PR β's
+    soft IEC validity gate fires on for R-JPEG runs."""
+    src = _resolve_calibration_sources({"acquisition": {}}, {}, tmp_path)
+    assert src["emissivity_source"] == "iec_default"
+    assert src["emissivity_value"] == 0.88
+
+
+def test_sources_sensor_calibration_id_precedence(tmp_path) -> None:
+    """acquisition wins; detect_legacy fills in; missing when neither set.
+    Empty string in [acquisition] is treated as 'not entered' and falls
+    through — that's PR α's promote-merge contract for empty strings."""
+    assert _resolve_calibration_sources(
+        {"acquisition": {"sensor_calibration_id": "ID-A"}},
+        {"sensor_calibration_id": "ID-B"},
+        tmp_path,
+    )["sensor_calibration_id_source"] == "acquisition"
+    assert _resolve_calibration_sources(
+        {"acquisition": {}}, {"sensor_calibration_id": "ID-B"}, tmp_path
+    )["sensor_calibration_id_source"] == "detect_legacy"
+    assert _resolve_calibration_sources(
+        {"acquisition": {"sensor_calibration_id": ""}}, {}, tmp_path
+    )["sensor_calibration_id_source"] == "missing"
+    assert _resolve_calibration_sources(
+        {"acquisition": {}}, {}, tmp_path
+    )["sensor_calibration_id_source"] == "missing"
+
+
+def test_sources_calibration_date_precedence(tmp_path) -> None:
+    assert _resolve_calibration_sources(
+        {"acquisition": {"calibration_date_utc": "2025-11-04"}},
+        {"calibration_date_utc": "2020-01-01T00:00:00+00:00"},
+        tmp_path,
+    )["calibration_date_source"] == "acquisition"
+    assert _resolve_calibration_sources(
+        {"acquisition": {}},
+        {"calibration_date_utc": "2020-01-01T00:00:00+00:00"},
+        tmp_path,
+    )["calibration_date_source"] == "detect_legacy"
+    assert _resolve_calibration_sources(
+        {"acquisition": {}}, {}, tmp_path
+    )["calibration_date_source"] == "missing"
+
+
+def test_sources_nuc_acquisition_or_missing_only(tmp_path) -> None:
+    """nuc_last_done_utc has no detect_legacy precedence — it's intake-only
+    in PR β (EXIF preference is a deferred follow-up)."""
+    assert _resolve_calibration_sources(
+        {"acquisition": {"nuc_last_done_utc": "2026-05-31"}}, {}, tmp_path
+    )["nuc_last_done_source"] == "acquisition"
+    assert _resolve_calibration_sources(
+        {"acquisition": {}}, {}, tmp_path
+    )["nuc_last_done_source"] == "missing"
+
+
+# --------------------------------------------------------------------------- #
+# _should_emit_iec_validity_warning — soft IEC validity gate                   #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "source,source_type,expected",
+    [
+        # Only this combination trips the gate: default emissivity + R-JPEG path.
+        ("iec_default", "rjpeg_frame", True),
+        # Ortho path never trips — Terra / Pix4D bakes radiometrics in.
+        ("iec_default", "validated_ortho", False),
+        # Acquisition or detect_legacy sources never trip the gate even on R-JPEG.
+        ("acquisition", "rjpeg_frame", False),
+        ("detect_legacy", "rjpeg_frame", False),
+        ("acquisition", "validated_ortho", False),
+        ("detect_legacy", "validated_ortho", False),
+    ],
+)
+def test_iec_validity_gate_matrix(source, source_type, expected) -> None:
+    assert (
+        _should_emit_iec_validity_warning(
+            {"emissivity_source": source}, source_type
+        )
+        is expected
+    )
+
+
+def test_iec_validity_gate_handles_missing_source_key() -> None:
+    """Defensive: a sources dict that's missing the key (shouldn't happen in
+    real code, but the helper shouldn't KeyError if it does) returns False
+    rather than raising — same posture as the audit-emit best-effort path."""
+    assert _should_emit_iec_validity_warning({}, "rjpeg_frame") is False
+
+
+# --------------------------------------------------------------------------- #
+# Drift guards on new audit event types                                        #
+# --------------------------------------------------------------------------- #
+
+
+def test_new_calibration_event_types_are_registered() -> None:
+    """PR β adds two event types; KNOWN_EVENT_TYPES validation in
+    audit_log.emit will warn (and skip the audit log write) if either name
+    drifts. Drift guard here so a rename caught at review time, not from
+    a missed audit event in prod."""
+    from tnv.audit_log import KNOWN_EVENT_TYPES
+    assert "calibration.source_resolved" in KNOWN_EVENT_TYPES
+    assert "calibration.iec_validity_warning" in KNOWN_EVENT_TYPES
 
 
 def test_build_calibration_camera_model_from_detect(tmp_path) -> None:
