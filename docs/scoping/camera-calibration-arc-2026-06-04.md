@@ -1,7 +1,7 @@
 # Camera-calibration arc — scoping memo
 
-**Status:** open. Not started.
-**Date:** 2026-06-04
+**Status:** in flight. PR α shipped (PR #82, 2026-06-05). PR β / γ / δ open.
+**Date:** 2026-06-04 (memo); 2026-06-05 (PR α shipped, scope questions resolved)
 **Driver:** technician role-play assessment (2026-06-04 conversation),
 flagged as the biggest unaddressed gap after the 24-PR session that
 closed the customer-PDF / delivery / field-tablet arcs.
@@ -49,19 +49,30 @@ library.
 
 ## Proposed phased plan (4 PRs, ~1–2 sessions)
 
-### PR α — Capture calibration fields in intake schema + acquisition panel
+### PR α — Capture calibration fields in intake schema + acquisition panel ✅ SHIPPED (PR #82, 2026-06-05)
 
 ~150 lines + tests. **No change to detect** — just captures.
 
 - `IntakeDraft` gains: `emissivity`, `rh_percent`, `pressure_hpa`,
-  `sensor_calibration_id`, `calibration_date_utc`, `nuc_last_done_utc`.
-- Defaults: `emissivity=0.85`, others empty/0.
+  `sensor_calibration_id`, `calibration_date_utc`, `nuc_last_done_utc`,
+  `distance_to_target_m` (added late per Q2 decision below).
+- Defaults: `emissivity=0.88` (IEC PV-glass; superseded the memo's
+  `0.85` after Q5's "align defaults" sub-decision), others empty/0.
 - Round-trip through draft TOML + promote to `site.toml [acquisition]`.
-- `AcquisitionPanel` gets a new "Calibration" section under the existing
-  irradiance / ambient / wind rows.
-- Validation: emissivity in `[0.80, 0.95]`; cal_date within 2y (warning).
-- Backward-compat: read missing fields as defaults (mirrors PR #79's
-  `review_state` handling).
+- `AcquisitionPanel` got a new "Calibration (camera + atmosphere)" card
+  under the existing acquisition card.
+- Validation: emissivity range-clamped at the spin box to `[0.80, 0.95]`;
+  stale calibration date (> 2 years) drives a non-blocking warning label.
+- Backward-compat: `_toml_dict_to_draft` reads missing fields as defaults
+  (mirrors PR #79's `review_state` `from_dict` handling). Pre-arc draft
+  TOML + `site.toml` files round-trip cleanly — covered by tests.
+- **As-shipped delta from memo:** 7 fields not 6 (distance-to-target was
+  promoted from PR γ scope per Q2). `_apply_draft_to_site_dict` omits
+  empty string-typed calibration keys to keep `site.toml` diffs clean;
+  numeric fields always write (the `0.0` sentinel is real content PR β
+  reads to gate its `"default" vs "captured"` audit-log marker).
+- +12 tests across the operator shard. Suite 1654 green
+  (operator 263 / process_worker 16 / tnv 1375).
 
 ### PR β — Wire intake → site.toml → detect
 
@@ -93,23 +104,44 @@ library.
   gets the new fields.
 - Office-side `IntakeDraft` reflects what the pilot typed.
 
-## Open scope questions to decide before coding
+## Open scope questions — decided 2026-06-05
 
 1. **Per-flight vs per-section emissivity** — fleets with mixed AR-coated and
    non-AR modules need different emissivity per bay. Recommend single
    per-flight in v1; per-section override as a follow-up if a customer asks.
+   → **Decided: per-flight only in v1.** Per-section override is a clean
+   additive change later (`emissivity_overrides: dict[str, float]` keyed by
+   section_id) — not designed for in PR α, will land if/when a fleet asks.
 2. **Distance-to-target for solar orthos** — substation has it; solar derives
    from flight altitude × cos(gimbal pitch). Add explicitly or compute from
    telemetry?
+   → **Decided: single explicit `distance_to_target_m` field uniform across
+   verticals.** Field shipped in PR α (operator enters nominal AGL). Per-frame
+   override from EXIF `GPSAltitude` lands in PR γ for the per-frame R-JPEG
+   path; ortho path stays unchanged (Terra / Pix4D bake atmospheric effects in).
 3. **NUC source** — pilot-entered (subjective; easy to forget) vs read from
    M3T EXIF metadata (cleaner but adds per-frame processing). EXIF is the
    IEC-aligned answer.
+   → **Decided: both.** PR α ships pilot-entered `nuc_last_done_utc` on the
+   intake. PR β prefers M3T EXIF NUC when available, falls back to the intake
+   value, audit-logs the source (`exif` / `intake` / `missing`).
 4. **Validation strictness** — fail submit if emissivity is missing, or
    warn-and-allow with audit-log marker? Recommend warn-and-allow (mirrors
    PR #79's `review_state` `PENDING` default — old data stays submittable).
+   → **Decided: warn-and-allow.** Emissivity is spin-box-clamped to
+   `[0.80, 0.95]` in PR α so out-of-band entry is impossible at the UI layer
+   (no submit-time validator needed). Stale cal date (> 2 y) drives a
+   non-blocking warning label on the Acquisition card itself. Submit-time
+   audit-log marker (`emissivity_source: "captured" | "default"`) lands in PR β.
 5. **Backward compatibility** — sites with `site.toml` written before this arc
    have no emissivity field. Read-with-default in promote-merge (same as PR
    #79's `from_dict` handling)? Recommend yes.
+   → **Decided: yes.** PR α's `_toml_dict_to_draft` reads missing keys as
+   defaults; backward-compat fixture test covers pre-arc draft TOML.
+   **Sub-decision: emissivity default 0.88 not 0.85.** `tnv.detect`'s `0.85`
+   literal stays inconsistent in PR α (out of scope); PR β reconciles by
+   making `detect.py` read the IEC threshold from `iec_thresholds.toml`
+   directly rather than carrying its own literal.
 
 ## Recommended starting move
 
@@ -123,6 +155,27 @@ unblocks the others:
 
 Total estimated effort: 1–2 sessions, depending on whether γ ships in the
 same session as β.
+
+## Next-up after PR α
+
+PR β is the natural next step — schema is live in `IntakeDraft` and
+`site.toml [acquisition]`, so wiring detect to prefer the captured value is
+mechanical. Concrete shape PR β should ship:
+
+- `tnv.detect` precedence: `[acquisition].emissivity` → `[detect].emissivity`
+  (legacy) → `iec_thresholds.emissivity_pv_glass` (no more `0.85` literal).
+- Audit-log emit on every detect run carrying `emissivity_source ∈
+  {"captured", "site_toml_legacy", "default"}` so compliance has a queryable
+  signal even when operators leave the field at default.
+- Same precedence pattern for `nuc_last_done_utc`: M3T EXIF → intake →
+  `"missing"`. EXIF read uses the same `exifread` infrastructure
+  `tnv.customer_pdf.exif_reader` shipped in PR #59; tags will differ
+  (DJI thermal NUC date), need to spike during PR β.
+- Soft IEC validity gate: if emissivity ended up at `"default"` AND the
+  ortho is per-frame R-JPEG, surface a warning in the report / dashboard.
+
+PR γ + PR δ stay scoped as the memo originally described and can land in
+either order once β is in.
 
 ## Related work / references
 
