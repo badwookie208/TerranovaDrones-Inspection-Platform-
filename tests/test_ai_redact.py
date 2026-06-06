@@ -170,3 +170,144 @@ def test_output_key_order_matches_policy():
     assert list(redacted[0].keys()) == [
         k for k in policy.allowed_keys if k in redacted[0]
     ]
+
+
+# --------------------------------------------------------------------------- #
+# customer_assistant surface — solar ClassifiedAnomaly shape (PR γ'')          #
+# --------------------------------------------------------------------------- #
+
+
+def _solar_anomaly(**overrides) -> dict:
+    """Solar ClassifiedAnomaly.to_dict() shape (tnv.classify)."""
+    base = {
+        "id": "A-001",
+        "lat": 32.105498765,
+        "lon": -102.589123456,
+        "delta_t_c": -11.2,
+        "class_slug": "string_outage",
+        "class_name": "String / combiner outage",
+        "severity": "High",
+        "confidence": 0.9,
+        "recommended_action": "Inspect inverter INV-03 string STR-12 contactors.",
+        "production_derate": 0.5,
+        "address": "INV-03 / STR-12",
+        "rgb_thumbnail": "data:image/png;base64,SECRET_RGB_BLOB",
+        "thermal_thumbnail": "data:image/png;base64,SECRET_IR_BLOB",
+        "kw_affected": 12.3,
+        "annual_loss_usd": 524.71,
+        "priority": "P1",
+        "prior_run_match": {
+            "prior_short_id": "acme-block-a-2025-05-18",
+            "prior_anomaly_id": "P-1",
+            "prior_severity": "Medium",
+            "delta_direction": "worsening",
+            "match_method": "address",
+        },
+    }
+    base.update(overrides)
+    return base
+
+
+def test_customer_assistant_public_passes_full_anomaly_shape():
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant", sensitivity_class="public",
+    )
+    # Everything in the public allow-list flows.
+    for key in (
+        "id", "lat", "lon", "delta_t_c", "class_slug", "class_name",
+        "severity", "confidence", "recommended_action",
+        "production_derate", "address", "kw_affected",
+        "annual_loss_usd", "priority", "prior_run_match",
+    ):
+        assert key in redacted[0], f"key {key!r} should be allowed for public"
+    # Thumbnails are still filtered (huge base64 blobs that bloat the
+    # prompt for no marginal value).
+    assert "rgb_thumbnail" not in redacted[0]
+    assert "thermal_thumbnail" not in redacted[0]
+
+
+def test_customer_assistant_farmer_confidential_filters_production_derate():
+    """production_derate is an internal modelling input; customers
+    don't see it. Thumbnails filtered by absence from the allow-list."""
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant",
+        sensitivity_class="farmer_confidential",
+    )
+    assert "production_derate" not in redacted[0]
+    assert "rgb_thumbnail" not in redacted[0]
+    assert "thermal_thumbnail" not in redacted[0]
+    # Operational fields survive.
+    assert redacted[0]["recommended_action"] == "Inspect inverter INV-03 string STR-12 contactors."
+    assert redacted[0]["annual_loss_usd"] == 524.71
+
+
+def test_customer_assistant_farmer_confidential_rounds_coords_to_5dp():
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant",
+        sensitivity_class="farmer_confidential",
+    )
+    assert redacted[0]["lat"] == round(32.105498765, 5)
+    assert redacted[0]["lon"] == round(-102.589123456, 5)
+
+
+def test_customer_assistant_farmer_confidential_passes_partial_prior_run_match():
+    """Dotted allow-list keeps only delta_direction + prior_short_id
+    inside prior_run_match — prior_anomaly_id / prior_severity /
+    match_method (BCSI-adjacent internal identifiers) are filtered."""
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant",
+        sensitivity_class="farmer_confidential",
+    )
+    assert redacted[0]["prior_run_match"] == {
+        "prior_short_id": "acme-block-a-2025-05-18",
+        "delta_direction": "worsening",
+    }
+
+
+def test_customer_assistant_bcsi_filters_coords_and_address():
+    """BCSI route ALREADY goes to UnavailableClient by routing, but
+    the redact policy is belt-and-braces: even if the routing layer
+    had a bug, no network topology data leaks."""
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant", sensitivity_class="BCSI",
+    )
+    assert "lat" not in redacted[0]
+    assert "lon" not in redacted[0]
+    assert "address" not in redacted[0]
+    assert "recommended_action" not in redacted[0]
+    assert "prior_run_match" not in redacted[0]
+    # Severity + priority + the loss figure survive (compliance signal).
+    assert redacted[0]["severity"] == "High"
+    assert redacted[0]["priority"] == "P1"
+    assert redacted[0]["annual_loss_usd"] == 524.71
+
+
+def test_customer_assistant_ceii_filters_loss_figure():
+    """CEII is the tightest customer-side policy — even the loss
+    number is off-limits (substation/methane loss figures are
+    CEII-adjacent)."""
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant", sensitivity_class="CEII",
+    )
+    assert set(redacted[0].keys()) == {"id", "class_name", "severity", "priority"}
+
+
+def test_customer_assistant_pseudonymised_rounds_coords_to_2dp():
+    redacted = redact_for_egress(
+        [_solar_anomaly()], surface="customer_assistant",
+        sensitivity_class="pseudonymised",
+    )
+    assert redacted[0]["lat"] == round(32.105498765, 2)
+    assert redacted[0]["lon"] == round(-102.589123456, 2)
+    # Address (re-identification field) is filtered.
+    assert "address" not in redacted[0]
+
+
+def test_customer_assistant_does_not_mutate_input():
+    findings = [_solar_anomaly()]
+    import copy
+    snapshot = copy.deepcopy(findings)
+    redact_for_egress(
+        findings, surface="customer_assistant", sensitivity_class="BCSI",
+    )
+    assert findings == snapshot

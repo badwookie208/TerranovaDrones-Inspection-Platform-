@@ -107,6 +107,77 @@ _POLICIES: dict[tuple[str, str], RedactionPolicy] = {
         ),
         coordinate_precision_dp=2,  # ~1km — re-identification-resistant.
     ),
+
+    # ---------------------------------------------------------------------
+    # customer_assistant surface (PR γ'' of the adaptive-assistant arc)
+    # ---------------------------------------------------------------------
+    # The customer-portal assistant operates on solar ClassifiedAnomaly
+    # records (tnv.classify shape: id / lat / lon / class_slug /
+    # class_name / severity / confidence / delta_t_c / kw_affected /
+    # annual_loss_usd / priority / address / etc.).
+    #
+    # Customer surfaces by-construction do not see BCSI / CEII content —
+    # the backend router (tnv.ai.get_client_for) sends those to
+    # UnavailableClient — but allow-list policies still exist for them
+    # so the routing-bug + redact-bug "both have to fire" defence-in-
+    # depth is real.
+
+    ("customer_assistant", "public"): RedactionPolicy(
+        surface="customer_assistant",
+        allowed_keys=(
+            "id", "lat", "lon", "delta_t_c",
+            "class_slug", "class_name", "severity", "confidence",
+            "recommended_action", "production_derate",
+            "address", "kw_affected", "annual_loss_usd", "priority",
+            "prior_run_match",
+        ),
+    ),
+    ("customer_assistant", "farmer_confidential"): RedactionPolicy(
+        surface="customer_assistant",
+        allowed_keys=(
+            "id", "lat", "lon", "delta_t_c",
+            "class_slug", "class_name", "severity", "confidence",
+            "recommended_action",
+            "address", "kw_affected", "annual_loss_usd", "priority",
+            "prior_run_match.delta_direction", "prior_run_match.prior_short_id",
+        ),
+        # production_derate filtered — internal modelling input, not
+        # customer-facing. Thumbnails (rgb_thumbnail / thermal_thumbnail)
+        # filtered by absence from the allow-list — they're base64 data
+        # URIs that bloat the prompt for no marginal value.
+        coordinate_precision_dp=5,  # ~1m precision.
+    ),
+    ("customer_assistant", "BCSI"): RedactionPolicy(
+        surface="customer_assistant",
+        allowed_keys=(
+            "id", "class_name", "severity", "priority",
+            "delta_t_c", "annual_loss_usd",
+        ),
+        # No coords, no address — network topology under NERC CIP must
+        # not reach a third-party LLM. The router gates the call to
+        # UnavailableClient already; this is belt-and-braces.
+        coordinate_precision_dp=None,
+    ),
+    ("customer_assistant", "CEII"): RedactionPolicy(
+        surface="customer_assistant",
+        allowed_keys=(
+            "id", "class_name", "severity", "priority",
+        ),
+        # Tightest customer-side policy: even the loss number is off-
+        # limits (substation/methane loss figures are CEII-adjacent).
+        coordinate_precision_dp=None,
+    ),
+    ("customer_assistant", "pseudonymised"): RedactionPolicy(
+        surface="customer_assistant",
+        allowed_keys=(
+            "id", "lat", "lon", "delta_t_c",
+            "class_slug", "class_name", "severity",
+            "priority", "kw_affected",
+        ),
+        # Address filtered (re-identification field); thumbnails
+        # filtered; production_derate filtered. Coords rounded to 1km.
+        coordinate_precision_dp=2,
+    ),
 }
 
 
