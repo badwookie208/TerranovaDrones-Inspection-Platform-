@@ -286,7 +286,15 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         site_dir, site_cfg, audit_site_dir=site_dir
     )
     yoy_dict, sparkline_svg = yoy_template_payload(yoy_report)
-    decorated_punchlist = attach_repeat_from_iso(anomalies)
+    # Anomaly-clustering item — de-dup the PDF punchlist + anomaly-
+    # detail sections to one row per cluster (the primary). Pre-cluster
+    # anomalies.json files have `cluster_id` absent → treated as
+    # primary by `is_cluster_primary_dict` so existing reports stay
+    # unchanged. The XLSX export is filtered upstream in
+    # ``tnv.analyze.run``; this filter keeps the PDF surface aligned.
+    from tnv.cluster import is_cluster_primary_dict
+    primary_anomalies = [a for a in anomalies if is_cluster_primary_dict(a)]
+    decorated_punchlist = attach_repeat_from_iso(primary_anomalies)
 
     context = ReportContext(
         branding=_terranova_branding(repo_root),

@@ -284,6 +284,18 @@ _SCHEMA_VERSION: int = 1
 #: prior-run match for compliance traceability. Best-effort emit —
 #: failures are caught + logged so an audit-log write error never
 #: breaks PDF / portal generation.
+#: ``analysis.anomalies_clustered`` (added 2026-06-06 by the anomaly-
+#: clustering item) emitted once per analyze invocation that runs the
+#: cluster pass. Severity = info. Details carry ``cluster_count``
+#: (number of resulting clusters), ``total_anomalies`` (input list size),
+#: ``dedupped_anomaly_count`` (= cluster_count; the number of XLSX rows
+#: O&M crews see after de-dup), ``max_cluster_size`` (largest cluster's
+#: constituent count — the "worst" multi-frame defect), ``avg_cluster_size``
+#: (float; total_anomalies / cluster_count), and ``spatial_tolerance_m``
+#: (the tolerance the clusterer ran with). Compliance can spot clustering
+#: coverage drift across runs by querying max_cluster_size + the dedup ratio.
+#: Best-effort emit — failures are caught + logged so an audit-log write
+#: error never breaks analyze.
 #: ``ai_assistance.query`` (added 2026-06-06 by PR α'' of the
 #: adaptive-assistant arc) emitted from :func:`tnv.ai.emit_query_event`
 #: once per AI-assistance call attempted — regardless of outcome
@@ -388,6 +400,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
         "analysis.yoy_panel_rendered",
+        "analysis.anomalies_clustered",
         "ai_assistance.query",
         "ai_assistance.response",
         "ai_assistance.tool_call",

@@ -246,9 +246,11 @@ redact_metadata_keys = ["address"]
     from openpyxl import load_workbook
     ws = load_workbook(result["exports"]["xlsx"]).active
     data_rows = list(ws.iter_rows(values_only=True))[1:]
-    # Address column is at index 4 after PR γ of the YoY trend arc
-    # inserted "Repeat" between ID and Severity.
-    assert all(r[4] == "<redacted>" for r in data_rows)
+    # Address column is at index 5 after the anomaly-clustering
+    # item inserted "Cluster size" at index 2 (was at index 4 after
+    # PR γ of the YoY trend arc inserted "Repeat" between ID and
+    # Severity, and at index 3 before that).
+    assert all(r[5] == "<redacted>" for r in data_rows)
 
 
 def test_run_masking_emits_data_masked_audit_events(tmp_path) -> None:

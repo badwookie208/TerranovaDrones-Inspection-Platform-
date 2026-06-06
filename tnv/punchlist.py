@@ -146,7 +146,8 @@ def export_xlsx(
     ws.title = "Punch List"
 
     headers = [
-        "ID", "Repeat", "Severity", "Class", "Inverter / String / Module",
+        "ID", "Repeat", "Cluster size", "Severity", "Class",
+        "Inverter / String / Module",
         "Latitude", "Longitude", "Delta T (C)", "Confidence",
         "kW affected", "Recommended Action",
     ]
@@ -173,9 +174,17 @@ def export_xlsx(
         # inspection. Empty string for new anomalies + for runs that
         # had no prior to compare against (first-inspection path).
         repeat_marker = "🔁" if getattr(a, "is_repeat", False) else ""
+        # Anomaly-clustering item — "Cluster size" column shows the
+        # number of adjacent-frame observations the primary anomaly
+        # represents (1 = singleton; N = clustered). The XLSX input
+        # is already de-dupped to primaries by tnv.analyze.run; this
+        # column tells O&M crews how many frames consolidated into
+        # the line item.
+        cluster_size = getattr(a, "cluster_size", 1)
         ws.append([
             a.id,
             repeat_marker,
+            cluster_size,
             a.severity,
             a.class_name,
             _masked_field(a, masked, "address"),
@@ -192,8 +201,9 @@ def export_xlsx(
             for col in range(1, len(headers) + 1):
                 ws.cell(row=row_idx, column=col).fill = fill
 
-    # Column widths — Repeat column inserted between ID and Severity.
-    widths = [10, 8, 14, 28, 28, 12, 12, 11, 11, 12, 40]
+    # Column widths — Repeat + Cluster size columns inserted
+    # between ID and Severity (anomaly-clustering item).
+    widths = [10, 8, 10, 14, 28, 28, 12, 12, 11, 11, 12, 40]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
@@ -317,13 +327,15 @@ def export_all(
     *,
     site_toml: dict | None = None,
     site_dir: Path | None = None,
+    xlsx_primary_only: list[ClassifiedAnomaly] | None = None,
 ) -> dict[str, Path]:
     """Export all three formats. Returns ``{format: path}``.
 
     Parameters
     ----------
     anomalies:
-        Classified anomalies to export.
+        Classified anomalies to export. Geojson + kml use the full
+        list (each per-frame observation is a distinct spatial point).
     deliverable_dir:
         Output directory for the three files.
     short_id:
@@ -338,12 +350,22 @@ def export_all(
         Site directory for the audit log. Required for ``data.masked`` audit
         event emission when masking is active. When ``None`` the audit event
         is skipped silently.
+    xlsx_primary_only:
+        Pre-filtered de-dupped list (one anomaly per cluster — the
+        cluster's primary) for the XLSX export. When ``None``
+        defaults to *anomalies* (no de-dup; backward-compat with
+        callers that haven't run :func:`tnv.cluster.cluster_anomalies`
+        beforehand). The anomaly-clustering item routes the
+        primary-only list here so O&M crews see one row per cluster
+        in the punch list.
     """
     policy = MaskingPolicy.from_site_toml(site_toml or {})
     effective = policy if not policy.is_noop else None
 
+    xlsx_input = xlsx_primary_only if xlsx_primary_only is not None else anomalies
+
     paths = {
-        "xlsx":    export_xlsx(anomalies,    deliverable_dir / f"{short_id}-anomalies.xlsx", policy=effective),
+        "xlsx":    export_xlsx(xlsx_input,    deliverable_dir / f"{short_id}-anomalies.xlsx", policy=effective),
         "geojson": export_geojson(anomalies, deliverable_dir / f"{short_id}-anomalies.geojson", policy=effective),
         "kml":     export_kml(anomalies,     deliverable_dir / f"{short_id}-anomalies.kml", site_name, policy=effective),
     }
