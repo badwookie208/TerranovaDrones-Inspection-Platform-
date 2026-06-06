@@ -950,7 +950,27 @@ def test_audit_log_known_event_types_documented():
     record is its own singleton; ``cluster_count = total_anomalies``)
     for compliance traceability across runs. Best-effort emit —
     failures are caught + logged so an audit-log write error
-    never breaks analyze."""
+    never breaks analyze.
+    The 36th event is ``pipeline.preflight_gate_fired`` (added
+    2026-06-06 by the pre-flight gate + DJI Pilot 2 ingest item —
+    fifth unscoped customer-value move from the 2026-06-05 three-
+    perspective evaluation) emitted from :func:`tnv.preflight.run_preflight_gate`
+    on every analyze invocation that hits the gate (both pass + block
+    paths). Severity = ``warning`` on block; ``info`` on pass. Carries
+    ``blocked`` (bool — load-bearing for compliance triage), ``reasons``
+    (list of strings explaining why the gate fired; empty on pass),
+    ``checklist_completed`` / ``bypass`` / ``bypass_reason`` /
+    ``confirmed_by`` / ``confirmed_at_utc`` (the operator-visible state
+    that drove the outcome), ``dji_pilot2_mission_available`` /
+    ``dji_pilot2_parse_error`` (KMZ ingest state when the operator
+    referenced a DJI Pilot 2 mission template), and ``mismatches``
+    (list of altitude / gimbal-pitch drift between the KMZ + site.toml —
+    informational; does NOT block but surfaces transcription accuracy
+    for compliance review). Fires even on the pass path so compliance
+    can query "every analyze run records gate outcome" rather than
+    inferring from absence. Best-effort emit — failures are caught
+    + logged so an audit-log write error never swaps the gate outcome
+    downstream."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -967,6 +987,7 @@ def test_audit_log_known_event_types_documented():
         "analysis.repeat_anomalies_matched",
         "analysis.yoy_panel_rendered",
         "analysis.anomalies_clustered",
+        "pipeline.preflight_gate_fired",
         "ai_assistance.query",
         "ai_assistance.response",
         "ai_assistance.tool_call",

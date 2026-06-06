@@ -29,6 +29,7 @@ from pathlib import Path
 from .audit_log import emit as _audit_emit
 from .classify import RawAnomaly, ClassifiedAnomaly, classify
 from .cluster import ClusteredAnomaly, cluster_anomalies
+from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .punchlist import export_all
 from .site_history import list_runs_for_location, location_id_from_site_toml
@@ -63,6 +64,17 @@ def _load_site_cfg(site_dir: Path) -> dict:
 def run(site_dir: Path) -> dict:
     site_dir = site_dir.resolve()
     cfg = _load_site_cfg(site_dir)
+
+    # Pre-flight gate (unscoped customer-value item from the
+    # 2026-06-05 three-perspective evaluation). Refuses to run when
+    # the operator hasn't recorded a [pre_flight_gate].checklist_completed
+    # confirmation OR an explicit bypass + reason. Emits
+    # pipeline.preflight_gate_fired on both pass + block paths so
+    # compliance can query gate outcome on every analyze run.
+    # Existing fixtures (demo bundle + test sites) carry an explicit
+    # [pre_flight_gate].bypass = true + bypass_reason so they don't
+    # get retro-gated.
+    enforce_preflight_gate(site_dir, cfg, audit_emit=_audit_emit)
 
     raw_path = site_dir / "analysis" / "raw_anomalies.json"
     if not raw_path.exists():

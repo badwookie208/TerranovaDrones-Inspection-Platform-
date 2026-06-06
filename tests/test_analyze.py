@@ -69,6 +69,15 @@ wind_avg_m_per_s        = 3.0
 wind_gust_m_per_s       = 6.0
 reflected_temp_c        = 12
 notes                   = ""
+
+# Pre-flight gate (PR #105 — unscoped customer-value item from the
+# 2026-06-05 three-perspective evaluation). Synthetic fixture predates
+# the gate; explicit bypass + reason so analyze() doesn't refuse to
+# run. Production sites set checklist_completed = true after the
+# operator transcribes the paper PRE-FLIGHT-INTAKE form.
+[pre_flight_gate]
+bypass        = true
+bypass_reason = "synthetic test fixture; no flight conducted"
 """
 
 
