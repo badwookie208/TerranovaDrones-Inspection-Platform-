@@ -64,6 +64,12 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
     "gsd_unknown",
     "partial_module_in_frame",     # rjpeg only — module edge clipped
     "panel_grid_unresolved",       # reserved for cv-ml feedback; not raised by extractor
+    "dem_lookup_skipped",          # off-nadir / hilly-terrain capture where the
+                                   # DEM lookup would refine AGL beyond the EXIF
+                                   # RelativeAltitude tag. Informational; downstream
+                                   # GSD + boresight ray may have additional error.
+                                   # Standard nadir PV inspections at fixed AGL don't
+                                   # raise this — RelativeAltitude IS AGL there.
     # --- Calibration ------------------------------------------------------
     "emissivity_out_of_range",     # < 0.80 or > 0.95
     "reflected_temp_missing",      # Trefl absent or factory-default 25 °C
