@@ -215,9 +215,17 @@ def test_per_frame_distance_m_negative_intake_treated_as_unset():
 
 
 def _seed_exif_module(monkeypatch, *, camera: str = "M3T",
-                       distance_tag_value=None):
+                       distance_tag_value=None,
+                       include_gps: bool = True,
+                       gimbal_pitch: float = -90.0,
+                       rtk_flag: float = 50.0):
     """Patch tnv.ingest helpers so extract_frame's EXIF read returns
-    a synthetic dict + the camera model resolves correctly."""
+    a synthetic dict + the camera model resolves correctly.
+
+    *include_gps* defaults to True now that the post-SDK pipeline
+    requires a pose; tests that exercise the SDK-call-only path
+    still get GPS by default so they don't trip over the pose check.
+    """
     from tnv import ingest
 
     def _fake_read_exif(path):
@@ -226,6 +234,22 @@ def _seed_exif_module(monkeypatch, *, camera: str = "M3T",
             exif["drone-dji:RelativeAltitude"] = _TagStub(
                 [_RatioStub(int(distance_tag_value * 10), 10)]
             )
+        if include_gps:
+            # Standard DJI nadir flight: decimal degrees → ratio tuple.
+            exif["GPS GPSLatitude"] = _TagStub([
+                _RatioStub(32, 1), _RatioStub(6, 1), _RatioStub(1200, 100),
+            ])
+            exif["GPS GPSLatitudeRef"] = "N"
+            exif["GPS GPSLongitude"] = _TagStub([
+                _RatioStub(102, 1), _RatioStub(35, 1), _RatioStub(2100, 100),
+            ])
+            exif["GPS GPSLongitudeRef"] = "W"
+            exif["GPS GPSAltitude"] = _TagStub([_RatioStub(1100, 1)])
+            exif["drone-dji:FlightYawDegree"] = _TagStub("90.0")
+            exif["drone-dji:FlightPitchDegree"] = _TagStub("0.0")
+            exif["drone-dji:FlightRollDegree"] = _TagStub("0.0")
+            exif["drone-dji:GimbalPitchDegree"] = _TagStub(str(gimbal_pitch))
+            exif["drone-dji:RtkFlag"] = _TagStub(str(rtk_flag))
         return exif
 
     def _fake_camera_model_from_exif(exif):
@@ -518,3 +542,310 @@ def test_read_nuc_falls_through_precedence_chain(monkeypatch, tmp_path):
     fake_path.write_bytes(b"\x00")
     out = exif_nuc.read_nuc_last_done_utc(fake_path)
     assert out == datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc)
+
+
+# --------------------------------------------------------------------------- #
+# Post-SDK pipeline — GSD + pose + extract_frame yield                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_compute_gsd_m_per_px_nadir_m3t():
+    """Standard nadir M3T flight at 40m AGL. GSD = 40 * 12µm / 9.1mm
+    ≈ 0.0527 m/px (~5.3 cm/px). No DEM flag since gimbal is at -90°."""
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    exif = {
+        "drone-dji:RelativeAltitude": _TagStub([_RatioStub(400, 10)]),
+        "drone-dji:GimbalPitchDegree": _TagStub("-90.0"),
+    }
+    gsd, flags = _compute_gsd_m_per_px(exif=exif, camera_model="M3T")
+    assert gsd is not None
+    # 40 * 12e-6 / 9.1e-3 = 0.05274...
+    assert abs(gsd - 0.05274) < 0.001
+    assert "dem_lookup_skipped" not in flags
+
+
+def test_compute_gsd_m_per_px_h30t_at_high_altitude():
+    """H30T at 60m AGL. focal=24mm, pitch=12µm → GSD ≈ 0.03 m/px."""
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    exif = {
+        "drone-dji:RelativeAltitude": _TagStub([_RatioStub(600, 10)]),
+        "drone-dji:GimbalPitchDegree": _TagStub("-90.0"),
+    }
+    gsd, flags = _compute_gsd_m_per_px(exif=exif, camera_model="H30T")
+    assert gsd is not None
+    # 60 * 12e-6 / 24e-3 = 0.030
+    assert abs(gsd - 0.030) < 0.001
+
+
+def test_compute_gsd_m_per_px_off_nadir_emits_dem_flag():
+    """Gimbal pitch outside ±5° of -90 → emit dem_lookup_skipped
+    so downstream knows the AGL is unrefined."""
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    exif = {
+        "drone-dji:RelativeAltitude": _TagStub([_RatioStub(400, 10)]),
+        "drone-dji:GimbalPitchDegree": _TagStub("-45.0"),
+    }
+    gsd, flags = _compute_gsd_m_per_px(exif=exif, camera_model="M3T")
+    assert gsd is not None
+    assert "dem_lookup_skipped" in flags
+
+
+def test_compute_gsd_m_per_px_unknown_camera_returns_gsd_unknown():
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    exif = {
+        "drone-dji:RelativeAltitude": _TagStub([_RatioStub(400, 10)]),
+    }
+    gsd, flags = _compute_gsd_m_per_px(exif=exif, camera_model="UNKNOWN")
+    assert gsd is None
+    assert flags == ["gsd_unknown"]
+
+
+def test_compute_gsd_m_per_px_missing_altitude_returns_gsd_unknown():
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    gsd, flags = _compute_gsd_m_per_px(exif={}, camera_model="M3T")
+    assert gsd is None
+    assert flags == ["gsd_unknown"]
+
+
+def test_compute_gsd_m_per_px_exif_focal_override_within_tolerance():
+    """EXIF FocalLength within 5% of the table value → use the EXIF
+    value (operator override semantic)."""
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    exif = {
+        "drone-dji:RelativeAltitude": _TagStub([_RatioStub(400, 10)]),
+        "drone-dji:GimbalPitchDegree": _TagStub("-90.0"),
+        "EXIF FocalLength": _TagStub("9.0"),  # within 5% of 9.1
+    }
+    gsd, _ = _compute_gsd_m_per_px(exif=exif, camera_model="M3T")
+    assert gsd is not None
+    # 40 * 12e-6 / 9.0e-3 = 0.0533
+    assert abs(gsd - 0.0533) < 0.001
+
+
+def test_compute_gsd_m_per_px_exif_focal_override_rejected_when_far():
+    """EXIF FocalLength > 5% off the table → stick with the table
+    value (rejects operator-typed garbage)."""
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+    exif = {
+        "drone-dji:RelativeAltitude": _TagStub([_RatioStub(400, 10)]),
+        "drone-dji:GimbalPitchDegree": _TagStub("-90.0"),
+        "EXIF FocalLength": _TagStub("50.0"),  # way off 9.1
+    }
+    gsd, _ = _compute_gsd_m_per_px(exif=exif, camera_model="M3T")
+    # Should use the M3T table value (9.1mm).
+    assert abs(gsd - 0.05274) < 0.001
+
+
+# --------------------------------------------------------------------------- #
+# _pose_from_exif                                                              #
+# --------------------------------------------------------------------------- #
+
+
+def test_pose_from_exif_returns_pose_for_complete_gps():
+    """Standard DJI capture with GPS + gimbal + RTK fix → fully-
+    populated SolarCapturePose."""
+    from thermography.extract.solar.rjpeg import _pose_from_exif
+    exif = {
+        "GPS GPSLatitude": _TagStub([
+            _RatioStub(32, 1), _RatioStub(6, 1), _RatioStub(1200, 100),
+        ]),
+        "GPS GPSLatitudeRef": "N",
+        "GPS GPSLongitude": _TagStub([
+            _RatioStub(102, 1), _RatioStub(35, 1), _RatioStub(2100, 100),
+        ]),
+        "GPS GPSLongitudeRef": "W",
+        "GPS GPSAltitude": _TagStub([_RatioStub(1100, 1)]),
+        "drone-dji:FlightYawDegree": _TagStub("90.0"),
+        "drone-dji:FlightPitchDegree": _TagStub("0.0"),
+        "drone-dji:FlightRollDegree": _TagStub("0.0"),
+        "drone-dji:GimbalYawDegree": _TagStub("89.5"),
+        "drone-dji:GimbalPitchDegree": _TagStub("-90.0"),
+        "drone-dji:GimbalRollDegree": _TagStub("0.0"),
+        "drone-dji:RtkFlag": _TagStub("50"),
+    }
+    pose = _pose_from_exif(exif)
+    assert pose is not None
+    # 32° 6' 12" N = 32 + 6/60 + 12/3600 = 32.10333...
+    assert abs(pose.lat_deg - 32.10333) < 0.001
+    # 102° 35' 21" W → negated → -102.589...
+    assert abs(pose.lon_deg - (-102.58917)) < 0.001
+    assert pose.alt_m_wgs84 == 1100.0
+    assert pose.yaw_deg == 90.0
+    assert pose.gimbal_pitch_deg == -90.0
+    assert pose.rtk_fix is True
+
+
+def test_pose_from_exif_returns_none_when_gps_missing():
+    """No GPS → no pose → caller skips the frame."""
+    from thermography.extract.solar.rjpeg import _pose_from_exif
+    pose = _pose_from_exif({})
+    assert pose is None
+
+
+def test_pose_from_exif_rtk_lost_when_flag_below_threshold():
+    """drone-dji:RtkFlag < 50 → rtk_fix=False → rtk_lost downstream."""
+    from thermography.extract.solar.rjpeg import _pose_from_exif
+    exif = {
+        "GPS GPSLatitude": _TagStub([
+            _RatioStub(32, 1), _RatioStub(6, 1), _RatioStub(1200, 100),
+        ]),
+        "GPS GPSLatitudeRef": "N",
+        "GPS GPSLongitude": _TagStub([
+            _RatioStub(102, 1), _RatioStub(35, 1), _RatioStub(2100, 100),
+        ]),
+        "GPS GPSLongitudeRef": "W",
+        "drone-dji:RtkFlag": _TagStub("10"),  # float-int / no fix
+    }
+    pose = _pose_from_exif(exif)
+    assert pose is not None
+    assert pose.rtk_fix is False
+
+
+def test_pose_from_exif_southern_hemisphere_negates_lat():
+    """GPS GPSLatitudeRef='S' → latitude is negated."""
+    from thermography.extract.solar.rjpeg import _pose_from_exif
+    exif = {
+        "GPS GPSLatitude": _TagStub([
+            _RatioStub(33, 1), _RatioStub(0, 1), _RatioStub(0, 1),
+        ]),
+        "GPS GPSLatitudeRef": "S",
+        "GPS GPSLongitude": _TagStub([
+            _RatioStub(151, 1), _RatioStub(0, 1), _RatioStub(0, 1),
+        ]),
+        "GPS GPSLongitudeRef": "E",
+    }
+    pose = _pose_from_exif(exif)
+    assert pose is not None
+    assert pose.lat_deg == -33.0
+    assert pose.lon_deg == 151.0
+
+
+# --------------------------------------------------------------------------- #
+# extract_frame end-to-end yield                                               #
+# --------------------------------------------------------------------------- #
+
+
+def test_extract_frame_yields_solar_thermal_extraction(
+    monkeypatch, tmp_path,
+):
+    """Post-SDK pipeline completion: extract_frame now yields a
+    canonical SolarThermalExtraction record per processed frame
+    with the full provenance dict + capture pose + quality flags."""
+    _seed_exif_module(monkeypatch, distance_tag_value=38.0)
+    captured: dict = {"calls": []}
+    _mock_dji_invert(monkeypatch, captured=captured)
+
+    image = tmp_path / "DJI_0100_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    extractions = list(extract_frame(
+        image_paths=[image],
+        ambient=_ambient(),
+        calibration=_calibration(),
+        tenant_id="tnt", site_id="ste", mission_id="msn",
+    ))
+
+    assert len(extractions) == 1
+    rec = extractions[0]
+    assert rec.source_type == "rjpeg_frame"
+    assert rec.gsd_m_per_px > 0
+    assert rec.capture_pose is not None
+    assert rec.capture_pose.rtk_fix is True
+    assert rec.provenance["tenant_id"] == "tnt"
+    assert rec.provenance["site_id"] == "ste"
+    assert rec.provenance["mission_id"] == "msn"
+    assert rec.provenance["extractor_params"]["vendor"] == "dji"
+    assert rec.provenance["extractor_params"]["distance_source"] == "exif"
+    # Standard nadir + clean environment + RTK fix → no quality flags
+    # other than what collect_environment_flags raises for the
+    # synthetic ambient values.
+    assert "rtk_lost" not in rec.quality_flags
+    assert "gsd_unknown" not in rec.quality_flags
+    assert "dem_lookup_skipped" not in rec.quality_flags
+
+
+def test_extract_frame_raises_when_gps_missing(
+    monkeypatch, tmp_path,
+):
+    """Strict mode (skip_bad_exif=False) + missing GPS → raises
+    ValueError so the operator sees the issue immediately."""
+    _seed_exif_module(monkeypatch, include_gps=False, distance_tag_value=38.0)
+    captured: dict = {"calls": []}
+    _mock_dji_invert(monkeypatch, captured=captured)
+
+    image = tmp_path / "DJI_0101_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    with pytest.raises(ValueError, match="GPS coordinates required"):
+        list(extract_frame(
+            image_paths=[image],
+            ambient=_ambient(),
+            calibration=_calibration(),
+            tenant_id="t", site_id="s", mission_id="m",
+        ))
+
+
+def test_extract_frame_skip_bad_exif_drops_frame_without_gps(
+    monkeypatch, tmp_path,
+):
+    """skip_bad_exif=True + missing GPS → frame is silently
+    dropped from the iteration."""
+    _seed_exif_module(monkeypatch, include_gps=False, distance_tag_value=38.0)
+    captured: dict = {"calls": []}
+    _mock_dji_invert(monkeypatch, captured=captured)
+
+    image = tmp_path / "DJI_0102_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    extractions = list(extract_frame(
+        image_paths=[image],
+        ambient=_ambient(),
+        calibration=_calibration(),
+        tenant_id="t", site_id="s", mission_id="m",
+        params=RJPEGExtractionParams(skip_bad_exif=True),
+    ))
+    assert extractions == []
+
+
+def test_extract_frame_yields_off_nadir_flag(monkeypatch, tmp_path):
+    """Off-nadir capture (gimbal pitch -45°) → dem_lookup_skipped
+    quality flag fires on the yielded record."""
+    _seed_exif_module(
+        monkeypatch, distance_tag_value=38.0, gimbal_pitch=-45.0,
+    )
+    captured: dict = {"calls": []}
+    _mock_dji_invert(monkeypatch, captured=captured)
+
+    image = tmp_path / "DJI_0103_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    extractions = list(extract_frame(
+        image_paths=[image],
+        ambient=_ambient(),
+        calibration=_calibration(),
+        tenant_id="t", site_id="s", mission_id="m",
+    ))
+    assert len(extractions) == 1
+    assert "dem_lookup_skipped" in extractions[0].quality_flags
+
+
+def test_extract_frame_yields_rtk_lost_flag(monkeypatch, tmp_path):
+    """No RTK fix (drone-dji:RtkFlag below threshold) → rtk_lost
+    quality flag."""
+    _seed_exif_module(
+        monkeypatch, distance_tag_value=38.0, rtk_flag=10.0,
+    )
+    captured: dict = {"calls": []}
+    _mock_dji_invert(monkeypatch, captured=captured)
+
+    image = tmp_path / "DJI_0104_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    extractions = list(extract_frame(
+        image_paths=[image],
+        ambient=_ambient(),
+        calibration=_calibration(),
+        tenant_id="t", site_id="s", mission_id="m",
+    ))
+    assert len(extractions) == 1
+    assert "rtk_lost" in extractions[0].quality_flags

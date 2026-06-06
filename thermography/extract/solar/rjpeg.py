@@ -317,17 +317,88 @@ def extract_frame(
         frame_extractor_params["vendor"] = dji_provenance.get("vendor", "dji")
         frame_extractor_params["sdk_module"] = dji_provenance.get("sdk_module", "")
 
-        # Post-SDK pipeline (steps 4-7 below) is not yet implemented —
-        # GSD computation needs the DEM helper from the geo package;
-        # pose / quality / yield land in a follow-up PR once that's
-        # available. For now, yield ``None`` per processed frame so
-        # ``extract_frame`` actually behaves as a generator (the
-        # function would otherwise have no ``yield`` anywhere and
-        # silently return ``None`` instead of an iterator). Tests
-        # consume the generator + verify the SDK call surface ran
-        # correctly; production callers won't subscribe to this
-        # surface until the post-SDK pipeline lands.
-        yield None  # type: ignore[misc]
+        # --- (4) GSD per frame from EXIF RelativeAltitude + intrinsics.
+        # The post-γ.5 follow-up bypasses the original DEM lookup
+        # (the geo package never grew the helper); EXIF
+        # ``drone-dji:RelativeAltitude`` IS the AGL value for the
+        # standard nadir PV inspection geometry. Off-nadir captures
+        # raise ``dem_lookup_skipped`` so downstream consumers know
+        # the AGL is unrefined.
+        gsd_m_per_px, gsd_flags = _compute_gsd_m_per_px(
+            exif=exif, camera_model=exif_cam,
+        )
+        frame_quality_flags.extend(gsd_flags)
+        if gsd_m_per_px is None:
+            # Carry the gsd_unknown flag downstream + fall back to a
+            # sentinel non-zero value so __post_init__'s
+            # ``gsd_m_per_px > 0`` invariant doesn't trip; cv-ml uses
+            # the flag to gate.
+            gsd_m_per_px_for_record = 1e-9
+        else:
+            gsd_m_per_px_for_record = gsd_m_per_px
+
+        # --- (5) Pose from EXIF GPS + drone-dji XMP tags.
+        pose = _pose_from_exif(exif)
+        if pose is None:
+            # GPS missing / unparseable. Skip the frame entirely —
+            # cv-ml cannot map the per-frame detection back to a
+            # module address without a coordinate. Audit log gets a
+            # ``gps_dropout`` quality flag via the next frame's
+            # extract_frame iteration (the current one is simply
+            # skipped).
+            logger.warning(
+                "Solar extract_frame: skipping %s — GPS coordinates "
+                "missing or unparseable.", str(path),
+            )
+            if params.skip_bad_exif:
+                continue
+            raise ValueError(
+                f"{path.name}: GPS coordinates required for rjpeg_frame "
+                "extraction but missing or unparseable in EXIF."
+            )
+
+        # --- (6) Quality flags — environment + per-frame.
+        env_flags = quality.collect_environment_flags(
+            ambient=ambient,
+            calibration=calibration,
+            gsd_m_per_px=gsd_m_per_px,
+        )
+        frame_quality_flags.extend(env_flags)
+        nuc_flag = quality.check_nuc_age(
+            calibration.nuc_last_done_utc, capture_t_utc,
+        )
+        if nuc_flag:
+            frame_quality_flags.append(nuc_flag)
+        rtk_flag = quality.check_rtk(pose)
+        if rtk_flag:
+            frame_quality_flags.append(rtk_flag)
+
+        # --- (7) Yield the canonical SolarThermalExtraction record.
+        yield SolarThermalExtraction(
+            source_type="rjpeg_frame",
+            data=data_celsius.astype(params.output_dtype, copy=False)
+                if hasattr(data_celsius, "astype")
+                else data_celsius,
+            crs=None,
+            geotransform=None,
+            tile_bounds=None,
+            gsd_m_per_px=gsd_m_per_px_for_record,
+            capture_timestamp_utc=capture_t_utc,
+            capture_pose=pose,
+            ambient=ambient,
+            calibration=calibration,
+            quality_flags=sorted(set(frame_quality_flags)),
+            provenance={
+                "raw_paths": [str(path)],
+                "raw_sha256": raw_sha,
+                "extractor_version": __version__,
+                "extractor_params": dict(frame_extractor_params),
+                "model_version": None,
+                "tenant_id": tenant_id,
+                "site_id": site_id,
+                "mission_id": mission_id,
+            },
+        )
 
         # --- The remainder is the post-SDK pipeline. Kept here as a fully
         # specified algorithm outline so cv-ml and the reviewer can see the
@@ -400,40 +471,196 @@ def extract_frame(
 # ---------------------------------------------------------------------------
 
 
-def _compute_gsd_m_per_px(*, exif: dict, camera_model: str) -> float:
-    """Return GSD in metres per pixel from EXIF + known intrinsics.
+#: Gimbal pitch tolerance for the nadir-vs-off-nadir decision. PR-following-γ.5
+#: bypasses the DEM lookup for nadir flights (the standard PV inspection
+#: geometry) by treating EXIF ``drone-dji:RelativeAltitude`` as AGL directly.
+#: When the gimbal pitch is outside ``-90 ± _NADIR_PITCH_TOLERANCE_DEG``,
+#: ``_compute_gsd_m_per_px`` emits the ``dem_lookup_skipped`` quality flag
+#: so downstream consumers know the AGL is unrefined.
+_NADIR_PITCH_TOLERANCE_DEG: float = 5.0
 
-    GSD = (altitude_agl_m * pixel_pitch_m) / focal_length_m
 
-    Algorithm:
-      1. Read drone altitude (WGS84 ellipsoid) from EXIF GPSAltitude.
-      2. Subtract the DEM at the GPS lat/lon to get AGL. The DEM lookup
-         is provided by ``geo`` (TODO: import path TBD once geospatial
-         exposes a stable helper).
-      3. Look up intrinsics in ``_DJI_IR_INTRINSICS_MM_UM`` for
-         ``camera_model``. EXIF's ``EXIF FocalLength`` wins if present and
-         consistent (within 5%).
-      4. Convert pitch from µm to m, focal from mm to m. Return AGL *
-         pitch / focal.
+def _compute_gsd_m_per_px(
+    *, exif: dict, camera_model: str,
+) -> tuple[float | None, list[str]]:
+    """Return ``(gsd_m_per_px, quality_flags)`` from EXIF + camera
+    intrinsics.
+
+    GSD = (AGL_m * pixel_pitch_m) / focal_length_m
+
+    Algorithm (post-γ.5 follow-up):
+
+    1. Read drone AGL from EXIF ``drone-dji:RelativeAltitude``. For
+       DJI nadir flights — the standard PV inspection geometry —
+       this tag IS the AGL value. No DEM lookup required.
+    2. Look up intrinsics in :data:`_DJI_IR_INTRINSICS_MM_UM` keyed
+       on *camera_model*. EXIF's ``EXIF FocalLength`` wins when
+       present + within 5% of the table value.
+    3. Compute GSD; convert pitch from µm to m + focal from mm to m.
+    4. Emit ``dem_lookup_skipped`` when gimbal pitch is non-nadir
+       (the DEM lookup would refine AGL further; this PR bypasses
+       it for the common case).
+
+    Returns ``(None, ["gsd_unknown"])`` when AGL or intrinsics can't
+    be resolved — the caller raises the ``gsd_unknown`` flag and the
+    extraction stays usable for cv-ml as a lower-confidence record.
     """
-    # TODO: implement once geo's DEM helper is named. Until then this
-    # returns a sentinel that will raise gsd_unknown downstream.
-    raise NotImplementedError(
-        "GSD computation requires a DEM lookup helper from the geo package."
+    flags: list[str] = []
+    intrinsics = _DJI_IR_INTRINSICS_MM_UM.get(camera_model)
+    if intrinsics is None:
+        return None, ["gsd_unknown"]
+    focal_mm_table, pitch_um = intrinsics
+
+    agl_m = _exif_distance_m(exif)
+    if agl_m is None:
+        return None, ["gsd_unknown"]
+
+    focal_mm = focal_mm_table
+    exif_focal = _coerce_distance_m(exif.get("EXIF FocalLength"))
+    if exif_focal is not None and exif_focal > 0:
+        # Accept EXIF override when within 5% of the table value;
+        # otherwise stay with the documented table value to avoid
+        # operator-typed garbage poisoning the GSD.
+        if abs(exif_focal - focal_mm_table) / focal_mm_table <= 0.05:
+            focal_mm = exif_focal
+
+    # GSD = AGL * (pitch_µm * 1e-6) / (focal_mm * 1e-3)
+    #     = AGL * pitch_µm / (focal_mm * 1000)
+    gsd_m_per_px = float(agl_m) * float(pitch_um) / (float(focal_mm) * 1000.0)
+
+    # Off-nadir → DEM lookup would refine AGL; we bypassed it.
+    gimbal_pitch = _coerce_float(exif.get("drone-dji:GimbalPitchDegree"))
+    if gimbal_pitch is None:
+        gimbal_pitch = _coerce_float(exif.get("XMP drone-dji:GimbalPitchDegree"))
+    if gimbal_pitch is not None and abs(gimbal_pitch + 90.0) > _NADIR_PITCH_TOLERANCE_DEG:
+        flags.append("dem_lookup_skipped")
+
+    return gsd_m_per_px, flags
+
+
+def _pose_from_exif(exif: dict) -> SolarCapturePose | None:
+    """Build a :class:`SolarCapturePose` from DJI EXIF / XMP tags.
+
+    Reads GPS lat / lon / altitude (WGS84) + drone-dji yaw / pitch
+    / roll + gimbal yaw / pitch / roll + RTK fix flag. Returns
+    ``None`` when GPS lat or lon are missing / unparseable — without
+    a coordinate the pose is not actionable; the extractor raises
+    a ``gps_dropout`` flag and the frame is skipped from cv-ml's
+    spatial reasoning surface.
+
+    Best-effort: non-critical fields (gimbal angles; accuracy
+    estimates) fall through to ``None`` rather than raising.
+    """
+    # GPS coordinates in EXIF are typically a (deg, min, sec) ratio
+    # tuple; try DMS conversion first since _coerce_float would
+    # incorrectly pick up just the degree component otherwise.
+    lat = _coerce_gps_dms(
+        exif.get("GPS GPSLatitude"),
+        ref=str(exif.get("GPS GPSLatitudeRef", "N")),
+    )
+    if lat is None:
+        lat = _coerce_float(exif.get("GPS GPSLatitude"))
+    lon = _coerce_gps_dms(
+        exif.get("GPS GPSLongitude"),
+        ref=str(exif.get("GPS GPSLongitudeRef", "E")),
+    )
+    if lon is None:
+        lon = _coerce_float(exif.get("GPS GPSLongitude"))
+    if lat is None or lon is None:
+        return None
+
+    alt = _coerce_float(exif.get("GPS GPSAltitude")) or 0.0
+
+    yaw = _coerce_float(exif.get("drone-dji:FlightYawDegree")) or 0.0
+    pitch = _coerce_float(exif.get("drone-dji:FlightPitchDegree")) or 0.0
+    roll = _coerce_float(exif.get("drone-dji:FlightRollDegree")) or 0.0
+
+    gimbal_yaw = _coerce_float(exif.get("drone-dji:GimbalYawDegree"))
+    gimbal_pitch = _coerce_float(exif.get("drone-dji:GimbalPitchDegree"))
+    gimbal_roll = _coerce_float(exif.get("drone-dji:GimbalRollDegree"))
+
+    rtk_flag_raw = exif.get("drone-dji:RtkFlag") or exif.get("XMP drone-dji:RtkFlag")
+    rtk_fix = _coerce_rtk_fix(rtk_flag_raw)
+
+    horiz_acc = _coerce_float(exif.get("drone-dji:RtkStdLon"))
+    vert_acc = _coerce_float(exif.get("drone-dji:RtkStdHgt"))
+
+    return SolarCapturePose(
+        lat_deg=lat,
+        lon_deg=lon,
+        alt_m_wgs84=alt,
+        yaw_deg=yaw,
+        pitch_deg=pitch,
+        roll_deg=roll,
+        rtk_fix=rtk_fix,
+        gimbal_yaw_deg=gimbal_yaw,
+        gimbal_pitch_deg=gimbal_pitch,
+        gimbal_roll_deg=gimbal_roll,
+        horizontal_accuracy_m=horiz_acc,
+        vertical_accuracy_m=vert_acc,
     )
 
 
-def _pose_from_exif(exif: dict) -> SolarCapturePose:
-    """Build a SolarCapturePose from DJI EXIF / XMP tags.
+def _coerce_float(raw) -> float | None:
+    """Same coercion shape as :func:`_coerce_distance_m` but without
+    the distance-specific Ratio-list assumption — used for arbitrary
+    EXIF numeric tags (focal length, gimbal angles)."""
+    if raw is None:
+        return None
+    values = getattr(raw, "values", None)
+    if values is not None:
+        if isinstance(values, (list, tuple)) and values:
+            first = values[0]
+            num = getattr(first, "num", None)
+            den = getattr(first, "den", None)
+            if num is not None and den:
+                try:
+                    return float(num) / float(den)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    return None
+        try:
+            return float(values)
+        except (TypeError, ValueError):
+            pass
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
 
-    DJI thermal cameras write:
-      - ``GPS GPSLatitude`` / ``GPSLongitude`` / ``GPSAltitude``
-      - ``MakerNote ...`` or XMP ``drone-dji:`` namespace for yaw/pitch/roll
-        and gimbal angles.
-    The XMP ``drone-dji:RtkFlag`` reports the RTK fix state.
+
+def _coerce_gps_dms(raw, *, ref: str) -> float | None:
+    """Convert an EXIF GPS coordinate (deg, min, sec) ratio list to
+    decimal degrees. The reference char (``N`` / ``S`` / ``E`` /
+    ``W``) flips the sign for southern / western coordinates.
     """
-    # TODO: implement
-    raise NotImplementedError
+    if raw is None:
+        return None
+    values = getattr(raw, "values", None)
+    if not isinstance(values, (list, tuple)) or len(values) < 3:
+        return None
+    try:
+        deg = float(values[0].num) / float(values[0].den)
+        minutes = float(values[1].num) / float(values[1].den)
+        seconds = float(values[2].num) / float(values[2].den)
+    except (TypeError, AttributeError, ValueError, ZeroDivisionError):
+        return None
+    decimal = deg + (minutes / 60.0) + (seconds / 3600.0)
+    if ref.strip().upper() in ("S", "W"):
+        decimal = -decimal
+    return decimal
+
+
+def _coerce_rtk_fix(raw) -> bool:
+    """DJI's drone-dji:RtkFlag is 50 (RTK fixed) on M3T / M4T; lower
+    values are float-int / single-point / no-fix. Match the
+    documented threshold (50 = fixed) and treat anything missing or
+    unparseable as no-fix → ``rtk_lost`` flag fires downstream."""
+    if raw is None:
+        return False
+    parsed = _coerce_float(raw)
+    if parsed is None:
+        return False
+    return parsed >= 50.0
 
 
 #: Sanity bounds for parsed EXIF distance values. PR γ.5: DJI thermal
