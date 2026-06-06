@@ -236,21 +236,44 @@ def test_capture_time_defaults_to_now_when_missing(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_invert_dji_branch_still_not_implemented(tmp_path):
-    """PR β' wires only the flir branch; dji is PR γ' work. Locked
-    until that PR lands so the SDK extras-install posture is honest."""
+def test_invert_dji_branch_dispatches_to_dji_orchestrator(tmp_path, monkeypatch):
+    """PR γ' wired the dji branch — it now delegates to
+    `_invert_dji_radiometric` instead of raising directly. The end-
+    to-end DJI suite lives in `test_substation_thermal_dji.py`;
+    this test is a vendor-dispatch regression guard so the flirpy-
+    suite catches a future refactor that accidentally re-routes dji
+    back to the bare NotImplementedError. Confirmed by monkey-
+    patching `_invert_dji_radiometric` to record the call."""
     fake = tmp_path / "frame.JPG"
     fake.write_bytes(b"\xff\xd8placeholder")
-    with pytest.raises(NotImplementedError, match="DJI Thermal SDK"):
-        _invert_radiometric(
-            fake,
-            vendor="dji",
-            emissivity=0.88,
-            distance_m=35.0,
-            ambient_air_temp_c=28.0,
-            reflected_apparent_temp_c=24.0,
-            rh_percent=42.0,
+
+    captured: dict = {}
+
+    def _capture_call(image_file, **kwargs):
+        captured["called"] = True
+        captured["image_file"] = image_file
+        captured["kwargs"] = kwargs
+        # Return a minimal valid tuple matching the orchestrator
+        # contract so the dispatch path completes cleanly.
+        from datetime import datetime, timezone
+        return (
+            np.zeros((2, 2), dtype=np.float32),
+            {"vendor": "dji"},
+            datetime(2026, 6, 5, tzinfo=timezone.utc),
         )
+
+    monkeypatch.setattr(thermal_mod, "_invert_dji_radiometric", _capture_call)
+    _invert_radiometric(
+        fake,
+        vendor="dji",
+        emissivity=0.88,
+        distance_m=35.0,
+        ambient_air_temp_c=28.0,
+        reflected_apparent_temp_c=24.0,
+        rh_percent=42.0,
+    )
+    assert captured.get("called") is True
+    assert captured["kwargs"]["emissivity"] == pytest.approx(0.88)
 
 
 def test_invert_workswell_branch_still_not_implemented(tmp_path):
