@@ -1,7 +1,7 @@
 # Adaptive AI assistant arc — scoping memo
 
-**Status:** in flight. PR α'' shipped (PR #93). PR β'' open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' scope = **Path B** (non-streaming first; streaming follow-up). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure).
-**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B resolved; PR α'' shipped; PR β'' starts)
+**Status:** in flight. PRs α'' + β'' shipped (PRs #93 + #94). PR γ'' open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' scope = **Path B** (non-streaming first; streaming follow-up). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure).
+**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B resolved; PRs α'' + β'' both shipped)
 **Driver:** Platform-owner question 2026-06-05 ("can you build an
 adaptive AI assistant that provides help to operator and customer while
 using this platform"). The platform already has the Anthropic SDK
@@ -104,16 +104,25 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 - **No new dependencies** — `anthropic` was already pinned at `requirements.txt:103` for PR #67. The local LLM backend ships in a later PR; until then BCSI / CEII / pseudonymised classes route to `UnavailableClient(reason="backend_not_yet_wired")` so the surface degrades cleanly per Q8.
 - Suite scoped to `tests/` green: 1556 passed / 22 skipped (excluding pre-existing optional-dep failures from `pdfplumber` / anthropic SDK / `boto3` not installed in dev). CI green on all four shards first-try.
 
-### PR β'' — First operator-side helper (chosen Q2 dictates which)
+### PR β'' — Calibration warning narrator (first user-facing surface) ✅ SHIPPED (PR #94, 2026-06-06)
 
-~300 lines + tests. **First user-facing surface.**
+~300 lines + tests as scoped; **as-shipped: 6 files, +1263 / -2 LOC, +30 new tests** (21 pure-helper + 9 Qt-skipped-locally). Slightly larger than estimate because the Qt smoke tests + the pure-helper coverage matrix (vertical → sensitivity_class mapping × tenant resolution × audit-log read paths) each deserved their own surface. **First user-facing AI surface.** **Path B applied as locked** (non-streaming first; streaming follow-up).
 
-Pick the most-leveraged operator-side helper from the "could help on" list above. **Recommend: calibration warning narrator** — narrowest scope, highest signal-per-LOC, ties directly to the camera-cal arc just shipped. The audit log already has `calibration.iec_validity_warning` events; the helper reads them + the resolved sources + writes a plain-language explanation in a side panel on the Process screen.
-
-- New `terranova_operator/screens/ai_assistant_panel.py` — collapsible right-side panel on the Process screen.
-- Pure-helper boundary (PR β-of-camera-cal pattern): `_build_calibration_explainer_prompt(audit_events, calibration_sources)` is testable without Qt.
-- Streaming response handling via `messages.stream(...)` for snappy UX.
-- Failure mode: assistant down → panel shows "AI assistance unavailable" + a "diagnostic" link to the raw `calibration.source_resolved` event. Operator workflow never blocks on the assistant.
+- **New `terranova_operator/services/calibration_narrator.py`** (~360 LOC) as the pure-helper boundary (PR β-of-camera-cal pattern):
+  - `build_narrator_context(site_dir, *, repo_root, history, user_question) -> NarratorContext`. Reads the most-recent 8 `calibration.iec_validity_warning` + `calibration.source_resolved` events from the site's audit log via `tnv.audit_log.read_events`; reads the site's vertical from `site.toml`'s `[identity]` section to resolve sensitivity_class; resolves tenant_id + tenant_dir from `[customer].slug` + the repo's `customers/<slug>/` directory.
+  - **Vertical → sensitivity_class mapping**: solar / agriculture → `farmer_confidential` (cloud-eligible); substation → `BCSI` (routes to `UnavailableClient` until local backend ships); methane → `CEII` (same). Explicit `[security].sensitivity_class` field in `site.toml` overrides — forward-compat for a future site-level override.
+  - **Best-effort throughout**: missing `site.toml` / unreadable audit log / malformed TOML / non-existent path all fall through to a defensible empty `NarratorContext` with default sensitivity_class. The panel renders an enablement label rather than crashing the Process screen.
+  - **Pure-Python; Qt-free.** The Qt panel does only widget wiring on top of this layer.
+- **New `terranova_operator/screens/ai_assistant_panel.py`** (~340 LOC) — collapsible Qt card on the Process screen.
+  - **Default collapsed** so the existing Process-panel tests + the operator's primary workflow are unchanged. Expands on click for a plain-language explanation.
+  - **Failure-mode posture per Q8**: every backend failure renders `"AI assistance unavailable: <reason>"` + a Diagnostic block showing the raw events (capped at 3 per type) so the operator can still inspect the data themselves. Operator workflow MUST NOT block on the assistant.
+  - **Audit events #32 + #33** fire on every explain click with `surface="operator_calibration_narrator"` + `role="operator"`. When there are no calibration events to explain, the panel short-circuits before `get_client_for` so no events are emitted (the panel shows "No calibration warnings on this run" without burning a backend call or an audit row).
+  - `explainFinished` signal — emitted with the response (or `None`) so the Process screen / parent can log or refresh related widgets if desired.
+- **Wired into `terranova_operator/screens/pipeline_panels/process.py`** via a single `layout.addWidget(self._ai_panel)`. `set_site` rebinds the AI panel; `_on_finished` also rebinds so the operator sees the explain button activate immediately after a pipeline run.
+- **Memo deviation documented**: the original memo said "right-side panel"; PR β'' implements as a bottom-collapsible panel instead. Less invasive than reorganising the Process screen layout into a horizontal split; same UX outcome (operator can hide the panel; default-hidden means the Process workflow is unchanged for operators not yet trying the AI surface).
+- **Streak-break documented**: PR #94's first CI push failed on `test_panel_toggle_shows_card` — `qtbot.addWidget()` doesn't `show()` the parent, so `isVisible()` returns False in headless CI regardless of the explicit `setVisible(True)` flag. Fixed by switching to `isHidden()` + `is_collapsed()` assertions. **Sixth consecutive clean-first-try PR streak broken** at the YoY arc + α'' (six PRs); restored on PR β'' second push. Discipline lesson captured in commit `8cfa0f2e` so future Qt tests don't re-learn it.
+- **No new dependencies.** Operator side already depends on PySide6 + pytestqt for its existing Qt panels.
+- CI green on all four shards after the fix (operator shard 4m 2s).
 
 ### PR γ'' — Customer-side broadening (extend PR #67's surface)
 
@@ -154,65 +163,96 @@ Pick the most-leveraged operator-side helper from the "could help on" list above
 7. **Tool-use vs JSON-context-in-system-prompt** — PR #67 used JSON-in-system-prompt (simple, works for <100 findings). Tool-use lets the model query the audit log + classify outputs directly (cleaner, scales better). Recommend JSON-in-prompt for PR α''-γ'', tool-use lands in PR δ'' where it actually pays rent.
 8. **Failure-mode posture** — assistant down (Anthropic API outage, local model crash, env-var missing) means what? Recommend: assistant degrades silently to "AI assistance unavailable" + the surface still works without it. Operator workflows MUST NOT block on the assistant. Same posture as PR #67's `is_available()` gate.
 
-## Next-up after PR α'' — PR β'' (calibration warning narrator)
+## Next-up after PR β'' — PR γ'' (customer-side broadening)
 
-PR β'' is the first user-facing surface and the most-leveraged
-operator-side helper per the memo. **No load-bearing decisions
-remaining** for β'' — Q2 (operator-first) resolved at α''; the
-chosen surface (calibration narrator) is the recommendation from
-the original memo; the per-surface rules block already pre-staged
-in `tnv/ai/prompts.py` under `operator_calibration_narrator`.
+PR γ'' broadens the AI assistance surface to the customer side.
+The `frontend/customer_pdf_chat.py` surface already exists (PR #67,
+refactored to route through `tnv/ai/` at PR α''); γ'' extends that
+shape across the customer portal + delivery surfaces and adds the
+"explain this finding" inline button on the findings table.
+
+**No load-bearing decisions remaining** — Q1 hybrid routing is
+already in place; Q3 / Q5 / Q7 / Q8 carry forward from α''. The
+working-agreement #2 tenant-isolation gate at
+`frontend/customer_view.py:51-91` is the load-bearing structural
+filter; γ'' applies it identically to the assistant context.
 
 Concrete shape:
 
-- **New `terranova_operator/screens/ai_assistant_panel.py`** —
-  collapsible right-side panel on the Process screen. Renders the
-  assistant reply + a "diagnostic" link to the raw
-  `calibration.source_resolved` event for the operator who'd
-  rather read the data themselves. Pure-Qt; the heavy lifting is
-  in a pure-helper module.
-- **Pure-helper boundary**:
-  `terranova_operator/services/calibration_narrator.py` exposes
-  `build_calibration_explainer_request(site_dir, audit_events,
-  calibration_sources, *, role="operator") -> AskRequest` —
-  testable without Qt. Reads the most recent
-  `calibration.iec_validity_warning` + `calibration.source_resolved`
-  events from the site's audit log (via `tnv.audit_log.read_events`)
-  + the resolved-source dict + builds the system prompt via
-  `tnv.ai.build_system_prompt(role="operator", sensitivity_class
-  =site_sensitivity, surface="operator_calibration_narrator",
-  structured_context=...)`. Sensitivity class read from the site's
-  metadata (solar default `farmer_confidential`).
-- **Call routing** — `tnv.ai.get_client_for(sensitivity_class,
-  tenant_dir=customer_dir)` returns either `ClaudeAPIClient` (when
-  the tenant opted in via `cloud_service.enabled`) or
-  `UnavailableClient` (the panel renders "AI assistance
-  unavailable: <reason>" + the diagnostic link). Operator workflow
-  never blocks on the assistant.
-- **Streaming response handling** — extend `ClaudeAPIClient` (or
-  add a sibling method `ask_stream`) to use `messages.stream(...)`
-  for snappy UX. The audit emit fires once at the end with the
-  final token counts.
-- **Audit emit** — both `ai_assistance.query` (#32) +
-  `ai_assistance.response` (#33) fire per call with
-  `surface="operator_calibration_narrator"`,
-  `role="operator"`. Reuses the helpers PR α'' established.
-- **~300 LOC + tests.** Qt-free unit tests for the pure helper
-  (mock the audit_log.read_events + the ClaudeAPIClient.ask boundary
-  per the pattern PR α'' tests established); Qt smoke tests for the
-  panel rendering follow the existing operator-screen test posture.
+- **New `frontend/customer_assistant.py`** — generalises PR #67's
+  customer_pdf_chat surface to handle the customer-portal +
+  delivery contexts. Same `ask` API; same `tnv.ai` client routing.
+  Pre-staged `customer_assistant` rules block already lives in
+  `tnv/ai/prompts.py::_SURFACE_RULES` since PR α''.
+- **Per-row "Explain this finding" button** on the findings table
+  in `frontend/customer_pdf_review.py` (or the equivalent surface
+  for the customer portal). One AI call per finding; uses the
+  existing `tnv.ai.redact.redact_for_egress` policy keyed on the
+  surface + sensitivity_class.
+- **ROI / annual_loss_usd rollup query support** — the assistant
+  pulls from the structured findings exactly as PR #67 does today;
+  the prompt builder embeds the rollup numbers as part of the JSON
+  context.
+- **Tenant-scope gate**: `frontend/customer_view.py:51-91`'s
+  working-agreement #2 `tenant_id` filter applies to the assistant
+  context-scope. Tenant A's customer can never see tenant B's data
+  even by prompting for it — structural filter at the
+  `customer_view.py` layer (already in place) + redact pre-flight
+  via `tnv.ai.redact.redact_for_egress` (already in place since
+  α''). Belt-and-braces.
+- **Audit events #32 + #33** fire with
+  `surface="customer_assistant"` + `role="customer"`. Per-tenant
+  cloud opt-in via the existing `cloud_service.enabled` event still
+  applies; customers without opt-in see "AI assistance
+  unavailable: tenant_not_opted_in".
+- **~250 LOC + tests.** Reuses the Path B (non-streaming first)
+  decision from β''; streaming for the customer surface follows
+  the same trajectory.
 
-Two paths from there:
+(archived 2026-06-06 — pre-PR β'' "Next-up after PR α''" framing kept for context)
 
-| Path | Description | Pro | Con |
-|---|---|---|---|
-| **A** | Implement streaming + the Process-screen panel together. | First operator surface is fully-featured on land. | Heavier PR (~400 LOC); two test surfaces (pure-helper + Qt smoke). |
-| **B** | Land the non-streaming version first (one shot at end of call); follow-up PR for streaming. | Smaller PR; faster to merge; operator validation arrives sooner. | Two PRs to ship one user-experience. |
+> ## Next-up after PR α'' — PR β'' (calibration warning narrator)
+>
+> PR β'' is the first user-facing surface and the most-leveraged
+> operator-side helper per the memo. **No load-bearing decisions
+> remaining** for β'' — Q2 (operator-first) resolved at α''; the
+> chosen surface (calibration narrator) is the recommendation from
+> the original memo; the per-surface rules block already pre-staged
+> in `tnv/ai/prompts.py` under `operator_calibration_narrator`.
 
-Path A is the conservative choice; Path B keeps moving and matches
-the discipline that's worked across the camera-cal / SDK-shim / YoY
-arcs (small PRs land first-try; complexity accreted per-PR). PR
-γ' of SDK-shim + PR γ of YoY arc both took path B and worked well.
+> Concrete shape:
+>
+> - **New `terranova_operator/screens/ai_assistant_panel.py`** —
+>   collapsible right-side panel on the Process screen. Renders the
+>   assistant reply + a "diagnostic" link to the raw
+>   `calibration.source_resolved` event for the operator who'd
+>   rather read the data themselves. Pure-Qt; the heavy lifting is
+>   in a pure-helper module.
+> - **Pure-helper boundary**:
+>   `terranova_operator/services/calibration_narrator.py` exposes
+>   `build_calibration_explainer_request(site_dir, audit_events,
+>   calibration_sources, *, role="operator") -> AskRequest` —
+>   testable without Qt.
+> - **Call routing** — `tnv.ai.get_client_for(sensitivity_class,
+>   tenant_dir=customer_dir)` returns either `ClaudeAPIClient` (when
+>   the tenant opted in via `cloud_service.enabled`) or
+>   `UnavailableClient`.
+> - **Streaming response handling** — extend `ClaudeAPIClient` to
+>   use `messages.stream(...)` for snappy UX.
+> - **Audit emit** — both `ai_assistance.query` (#32) +
+>   `ai_assistance.response` (#33) fire per call with
+>   `surface="operator_calibration_narrator"`,
+>   `role="operator"`. Reuses the helpers PR α'' established.
+> - **~300 LOC + tests.**
+>
+> Two paths from there:
+>
+> | Path | Description | Pro | Con |
+> |---|---|---|---|
+> | **A** | Implement streaming + the Process-screen panel together. | First operator surface is fully-featured on land. | Heavier PR (~400 LOC); two test surfaces (pure-helper + Qt smoke). |
+> | **B** | Land the non-streaming version first (one shot at end of call); follow-up PR for streaming. | Smaller PR; faster to merge; operator validation arrives sooner. | Two PRs to ship one user-experience. |
+>
+> (As-shipped: Path B applied as locked via AskUserQuestion before code; PR β'' green on the second push after CI caught a headless-Qt `isVisible()` vs `isHidden()` mismatch.)
 
 (archived 2026-06-06 — pre-PR α'' "Recommended starting move" framing kept for context)
 
@@ -222,15 +262,15 @@ arcs (small PRs land first-try; complexity accreted per-PR). PR
 > architecture) + Q2 (operator vs customer first)** as platform-owner
 > decisions. Until those land, PR α''s `tnv/ai/client.py` backend seam
 > can't be made concrete.
-
-Two paths from there:
-
-| Path | Description | Pro | Con |
-|---|---|---|---|
-| **A** | Decide Q1 + Q2 explicitly (1-day platform-owner pass); then PR α'' lands with concrete backend wired. | PR α'' is unambiguous; the seam is shaped by the real answer. | 1 day of explicit thinking before any code. |
-| **B** | PR α'' lands with cloud-only backend (matches PR #67); local-LLM seam left as a `TODO` + abstract base class. Q1 deferred until BCSI / CEII surface need surfaces. | Keeps moving; honours existing precedent. | Re-scope risk on PR β''+ if Q1 lands differently than assumed. | 
-
-Path A is the conservative choice; Path B is the keep-moving choice.
+>
+> Two paths from there:
+>
+> | Path | Description | Pro | Con |
+> |---|---|---|---|
+> | **A** | Decide Q1 + Q2 explicitly (1-day platform-owner pass); then PR α'' lands with concrete backend wired. | PR α'' is unambiguous; the seam is shaped by the real answer. | 1 day of explicit thinking before any code. |
+> | **B** | PR α'' lands with cloud-only backend (matches PR #67); local-LLM seam left as a `TODO` + abstract base class. Q1 deferred until BCSI / CEII surface need surfaces. | Keeps moving; honours existing precedent. | Re-scope risk on PR β''+ if Q1 lands differently than assumed. |
+>
+> (As-shipped: Path A applied — Q1 + Q2 + Path B locked via AskUserQuestion before any code; PR α'' green first-try.)
 
 ## Total estimated effort
 
