@@ -350,6 +350,11 @@ def _seed_site(
             "specific_yield_kwh_per_kw": 2000,
             "tariff_usd_per_kwh": 0.08,
         },
+        # PR #105: pre-flight gate bypass for synthetic test fixtures.
+        "pre_flight_gate": {
+            "bypass": True,
+            "bypass_reason": "synthetic test fixture; no flight conducted",
+        },
     }
     with open(site_dir / "site.toml", "wb") as f:
         tomli_w.dump(site_toml, f)

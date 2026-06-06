@@ -478,6 +478,11 @@ def _seed_full_site_for_render(
             "wind_gust_m_per_s": 5.1,
             "reflected_temp_c": -25,
         },
+        # PR #105: pre-flight gate bypass for synthetic test fixtures.
+        "pre_flight_gate": {
+            "bypass": True,
+            "bypass_reason": "synthetic test fixture; no flight conducted",
+        },
     }
     with open(site_dir / "site.toml", "wb") as f:
         tomli_w.dump(site_toml, f)
