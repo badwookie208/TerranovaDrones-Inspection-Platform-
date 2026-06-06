@@ -1,7 +1,7 @@
 # YoY trend panel arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #89, 2026-06-05). PRs β / γ / δ open. Q1 resolved 2026-06-05 = **Option A** (explicit `[site].location_id` field; AskUserQuestion-confirmed before code).
-**Date:** 2026-06-05 (memo + PR α both)
+**Status:** in flight. PRs α + β shipped (PRs #89 + #90, both 2026-06-05). PRs γ / δ open. Q1 resolved = **Option A** (explicit `[site].location_id` field; AskUserQuestion-confirmed before code). Q2 applied at PR β as recommended (exact-address primary + 5m haversine spatial fallback).
+**Date:** 2026-06-05 (memo + PRs α + β all)
 **Driver:** Three-perspective evaluation 2026-06-05 (solar tech / drone
 pilot / asset manager) flagged **no fleet baseline / year-over-year
 trend** as the single biggest customer-value gap: "47 anomalies"
@@ -68,21 +68,19 @@ doesn't gate YoY trending against historical Terra-processed runs.
 - **Q1 confirmed via AskUserQuestion before code** — Option A selected; recommendation stuck. Same discipline-pattern PR γ' of SDK-shim established (load-bearing decision → check → confirm → apply).
 - Suite 1811 green (operator 270, process_worker 16, tnv 1525). **First-try green on every CI shard** — second consecutive clean-first-try PR after PR γ' of SDK-shim.
 
-### PR β — YoY computation module
+### PR β — YoY computation module ✅ SHIPPED (PR #90, 2026-06-05)
 
-~250 lines + tests. **Pure Python; no HMI; no report change.**
+~250 lines + tests as scoped; **as-shipped: 5 files, +1407 / -0 LOC, +36 tests**. Slightly larger because the package was split into four focused modules instead of a single file and the test coverage came in heavier than estimate (drift guards across normalize_address idempotency, haversine sanity, address-preempts-spatial semantic, partition-completeness). **Pure-Python; no HMI; no report change.** First-try green on every CI shard.
 
-- New `tnv.yoy` package: `yoy.py` (mission-level delta computation), `anomaly_matcher.py` (address-based matching with optional spatial fallback), `schema.py` (`YoYReport` / `RepeatAnomaly` / `ClassMixShift` dataclasses).
-- `compute_yoy(current_run, prior_runs) -> YoYReport` — pure function. Returns:
-  - `anomaly_count_delta` (count + percent vs prior run, vs N-run trailing average)
-  - `affected_kw_delta`
-  - `annual_loss_recoverable_delta`
-  - `class_mix_shift` (which anomaly classes grew / shrunk vs prior run)
-  - `repeat_anomalies` — list of `(address, prior_severity, current_severity, severity_delta_direction)` for modules that appeared in both runs
-  - `new_anomalies` — addresses present in current that weren't in prior
-  - `resolved_anomalies` — addresses present in prior that aren't in current (operator fixed them; the platform should celebrate this)
-- `match_anomalies(current, prior)` — exact address match by default; optional `spatial_tolerance_m` parameter for fallback fuzzy match within N meters (handles cases where modules were re-addressed during inverter swaps; addressed in Q2 below).
-- Tests cover: exact-address match across runs, fuzzy spatial fallback, degrading-severity classification, all-resolved happy path (great signal), all-new-anomalies catastrophe path, no-prior-runs first-inspection fallback.
+- **New `tnv/yoy/` package** with four modules: `schema.py` (frozen + JSON-serializable dataclasses); `anomaly_matcher.py` (two-pass matcher); `yoy.py` (top-level `compute_yoy` + `load_run_anomalies` / `load_run_summary` best-effort readers); `__init__.py` (re-exports stable public surface).
+- **`compute_yoy(current_run, prior_runs) -> YoYReport`** — pure function. Returns `anomaly_count_delta` / `affected_kw_delta` / `annual_loss_recoverable_delta` via `DeltaMetric.from_pair` (current/prior/delta/pct_delta/direction; pct_delta is `None` when prior is 0 so the renderer can show "—" instead of "+inf%"); `class_mix_shift` sorted by absolute delta with growing classes ahead of shrinking at equal magnitude; `repeat_anomalies` / `new_anomalies` / `resolved_anomalies` partition-complete; `sparkline_history` capped at 6 most-recent points.
+- **`match_anomalies(current, prior, spatial_tolerance_m=5.0)`** — two-pass: (1) exact normalized-address primary match via `normalize_address` (whitespace-collapsed + uppercase + idempotent; drift-guarded); (2) haversine spatial fallback within 5m default — catches re-cabled modules per the memo's Q2 case. **Address match preempts spatial** when both succeed (explicit semantic: address > distance). **Partition-complete** output: every current is in repeats or new; every prior is in repeats or resolved.
+- **First-inspection path**: `is_first_inspection=True` flag + single-point sparkline + `pct_delta=None` on counts. The renderer will surface a "first inspection of this location" placeholder rather than fabricating zero-trend data.
+- **Load-bearing severity-direction signal** on `RepeatAnomaly`: `worsening` / `improving` / `same` derived from `SEVERITY_RANK` (mirrors `tnv.punchlist._sort_for_om`'s rank so both surfaces agree on direction). `YoYReport.worsening_repeat_count` + `improving_repeat_count` convenience properties drive PR δ's red/green callouts.
+- **Forward-compatible with PR γ**: `MatchResult` is the public shape PR γ consumes to tag `anomalies.json` writes; `YoYReport` is the public shape PR δ consumes for rendering.
+- Forward-compatible with a future `tnv.fleet_baseline` (per the memo's Q6 deferral) — `ClassMixShift` shape carries the same per-class +/- count semantics fleet-baseline computation would need.
+- **One dev-time trap caught + documented**: `test_match_anomalies_partition_completeness` initially used the `_anom` helper's default lat/lon for every anomaly, so spatial fallback accidentally collapsed same-position different-address anomalies. Test fixed to use distinct coords per anomaly + a comment added so the trap doesn't repeat in PR γ tests.
+- Suite 1847 green. **Third consecutive clean-first-try PR** after PR γ' of SDK-shim + PR α of YoY.
 
 ### PR γ — Repeat-anomaly tagging in `anomalies.json`
 
@@ -136,17 +134,36 @@ doesn't gate YoY trending against historical Terra-processed runs.
 6. **Fleet baseline integration — separate arc?** Recommend yes. **Fleet baseline** is "this site's anomaly density vs the operator's fleet median" — a cross-site computation. **YoY** is per-site across time. Distinct dataset shape; bundle into one arc would muddy the scope. Fleet baseline can be its own arc later; the `tnv.yoy.YoYReport` schema this arc establishes is consumable by a future `tnv.fleet_baseline` module.
 7. **Repeat-anomaly UX in the XLSX punchlist.** Recommend a new "Repeat" column with a 🔁 marker on repeat rows + a freeze-pane on it so field crews can sort. The PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
 
-## Next-up after PR α — PR β (`tnv.yoy` compute module)
+## Next-up after PR β — PR γ (repeat-anomaly tagging in `anomalies.json`)
 
-PR β is the natural next step. PR α's `list_runs_for_location` is the input; PR β computes deltas across those runs. **No load-bearing decisions remaining for β** — Q2 (anomaly-matching tolerance) was recommended at exact-address + 5m spatial fallback in the original memo; that recommendation stands unless something surprising surfaces during code.
+PR γ is the natural next step. PR β's `match_anomalies` returns the `MatchResult` PR γ consumes; PR γ tags `anomalies.json` writes from `tnv.analyze` with a `prior_run_match` field per anomaly + adds a `🔁` marker column to the XLSX punchlist. **No load-bearing decisions remaining** — Q7 already recommended the column placement in the original memo.
 
 Concrete shape:
 
-- New `tnv/yoy/` package (or `tnv/yoy.py` if it stays small): `YoYReport` dataclass + `RepeatAnomaly` / `NewAnomaly` / `ResolvedAnomaly` classifications + `ClassMixShift` per-class delta records.
-- `compute_yoy(current_run, prior_runs) -> YoYReport` — pure function. Reads each run's `analysis/anomalies.json` + `analysis/summary.json` via `SiteRun.site_dir`. Returns count / kW / $/yr deltas + per-class mix shift + the three anomaly classifications.
-- `match_anomalies(current, prior, spatial_tolerance_m=5.0)` — primary match by exact `(inverter_id, string_id, module_id)` address; fallback fuzzy match within `spatial_tolerance_m` for re-cabled modules. Documented inline.
-- Tests cover: address-exact match across runs; spatial fallback when address changes; degrading severity classification; all-resolved happy path (rewards O&M follow-through); all-new catastrophe path; no-prior-runs first-inspection fallback.
-- ~250 LOC + tests. Pure-Python; no HMI; no report change.
+- `tnv.analyze` (or wherever `anomalies.json` is written) gains a `prior_run_match: dict | None` field per anomaly. When a prior run exists at the same `location_id` (via PR α's `list_runs_for_location`), match against it via PR β's `match_anomalies` and stamp:
+  - `{"prior_short_id": "...", "prior_severity": "...", "delta_direction": "worsening"}` for repeats
+  - `null` for new anomalies (the default).
+- New `is_repeat: bool` derived attribute surfaces in the XLSX punchlist as a "Repeat" column with `🔁` marker. Freeze pane so field crews can sort. PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
+- Audit event `analysis.repeat_anomalies_matched` (info) — fires once per analyze run with the match count + prior run's short_id. New event registration in `KNOWN_EVENT_TYPES` + `test_invariants` narrative as event #30.
+- Backward-compat: `anomalies.json` files written before this PR have no `prior_run_match` field. PR γ's reader treats missing as `null`. PR δ renders both states cleanly.
+- Tests cover: anomaly with prior match gets the field populated; anomaly without prior match defaults to `null`; XLSX export shows the marker; backward-compat reading of pre-arc `anomalies.json` files; drift guard on new event type.
+- ~150 LOC + tests. No customer-facing visual change yet (PR δ does that). The tagged `anomalies.json` is consumable by PR δ and any third-party tool that reads the file.
+
+(archived 2026-06-05 — pre-PR β "Next-up after PR α" framing kept for context)
+
+> ## Next-up after PR α — PR β (`tnv.yoy` compute module)
+>
+> PR β is the natural next step. PR α's `list_runs_for_location` is the input; PR β computes deltas across those runs. No load-bearing decisions remaining for β — Q2 (anomaly-matching tolerance) was recommended at exact-address + 5m spatial fallback in the original memo; that recommendation stands unless something surprising surfaces during code.
+>
+> Concrete shape:
+>
+> - New `tnv/yoy/` package (or `tnv/yoy.py` if it stays small): `YoYReport` dataclass + `RepeatAnomaly` / `NewAnomaly` / `ResolvedAnomaly` classifications + `ClassMixShift` per-class delta records.
+> - `compute_yoy(current_run, prior_runs) -> YoYReport` — pure function. Reads each run's `analysis/anomalies.json` + `analysis/summary.json` via `SiteRun.site_dir`. Returns count / kW / $/yr deltas + per-class mix shift + the three anomaly classifications.
+> - `match_anomalies(current, prior, spatial_tolerance_m=5.0)` — primary match by exact `(inverter_id, string_id, module_id)` address; fallback fuzzy match within `spatial_tolerance_m` for re-cabled modules. Documented inline.
+> - Tests cover: address-exact match across runs; spatial fallback when address changes; degrading severity classification; all-resolved happy path (rewards O&M follow-through); all-new catastrophe path; no-prior-runs first-inspection fallback.
+> - ~250 LOC + tests. Pure-Python; no HMI; no report change.
+>
+> (As-shipped: Q2 applied as recommended — exact-address primary + 5m haversine spatial fallback; PR β green first-try on every CI shard.)
 
 (archived 2026-06-05 — pre-PR α framing kept for context)
 
