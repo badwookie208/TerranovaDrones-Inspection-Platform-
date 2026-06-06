@@ -30,28 +30,12 @@ from pathlib import Path
 from typing import Iterable
 
 from tnv.ai import AskRequest, ChatMessage, build_system_prompt
+from tnv.delivery.sensitivity import (
+    DEFAULT_SENSITIVITY_CLASS,
+    resolve_sensitivity_class_for_site,
+)
 
 logger = logging.getLogger(__name__)
-
-
-#: The default sensitivity_class used when site metadata doesn't
-#: surface a value. Matches :mod:`tnv.delivery.ship`'s default.
-DEFAULT_SENSITIVITY_CLASS = "farmer_confidential"
-
-#: Mapping from a site's flight vertical (``[identity].vertical`` in
-#: ``site.toml``) to its default sensitivity class. Mirrors the
-#: defaults the platform's DLP framework documents — substation is
-#: BCSI under NERC CIP; methane is CEII; solar/agriculture default
-#: to farmer_confidential. The operator can override at egress time
-#: per :mod:`tnv.delivery.cli`'s ``--sensitivity`` arg; the narrator
-#: uses these defaults only for the *AI-call routing decision*
-#: (cloud-eligible vs not).
-_VERTICAL_SENSITIVITY_DEFAULT = {
-    "solar": "farmer_confidential",
-    "agriculture": "farmer_confidential",
-    "substation": "BCSI",
-    "methane": "CEII",
-}
 
 #: Audit events the narrator reads. ``iec_validity_warning`` carries
 #: the actual fallback signal the operator wants explained;
@@ -252,33 +236,10 @@ def _read_calibration_events(site_dir: Path, *, event_type: str) -> list[dict]:
 
 
 def _resolve_sensitivity_class(cfg: dict) -> str:
-    """Resolve sensitivity_class from site metadata.
-
-    Precedence: explicit ``[security].sensitivity_class`` field if
-    present (forward-compat for a future site-level override) →
-    vertical-based default → :data:`DEFAULT_SENSITIVITY_CLASS`.
-
-    Solar / agriculture default to ``farmer_confidential``;
-    substation to ``BCSI``; methane to ``CEII``. The substation /
-    methane case routes the AI call to :class:`UnavailableClient`
-    per Q1 — the panel renders "AI assistance unavailable: BCSI
-    content not yet supported by the local backend" + the
-    diagnostic link, which is the correct posture until the local
-    LLM seam ships.
-    """
-    security = cfg.get("security")
-    if isinstance(security, dict):
-        explicit = security.get("sensitivity_class")
-        if isinstance(explicit, str) and explicit.strip():
-            return explicit.strip()
-    identity = cfg.get("identity")
-    if isinstance(identity, dict):
-        vertical = identity.get("vertical")
-        if isinstance(vertical, str):
-            mapped = _VERTICAL_SENSITIVITY_DEFAULT.get(vertical.strip().lower())
-            if mapped:
-                return mapped
-    return DEFAULT_SENSITIVITY_CLASS
+    """Thin wrapper around the canonical shared resolver in
+    :mod:`tnv.delivery.sensitivity`. Kept as a module-local name
+    so existing tests + callers don't have to chase the import."""
+    return resolve_sensitivity_class_for_site(cfg)
 
 
 def _resolve_tenant(
