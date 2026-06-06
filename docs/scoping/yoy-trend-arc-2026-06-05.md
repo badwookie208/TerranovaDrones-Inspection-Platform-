@@ -1,0 +1,186 @@
+# YoY trend panel arc — scoping memo
+
+**Status:** open. Not started.
+**Date:** 2026-06-05
+**Driver:** Three-perspective evaluation 2026-06-05 (solar tech / drone
+pilot / asset manager) flagged **no fleet baseline / year-over-year
+trend** as the single biggest customer-value gap: "47 anomalies"
+doesn't sell; "47 anomalies = 1.3× last year and 1.8× the operator's
+fleet median" does. Asset managers running 100-500 MW pay materially
+more for trending than for any single inspection snapshot. **Raptor
+Maps' real moat isn't ML accuracy — it's the fleet rollup.** This arc
+closes that gap on the per-site axis (YoY); a parallel fleet-baseline
+arc closes it on the cross-site axis.
+
+## Honest scope statement — read first
+
+**Medium-scope arc, ~4 PRs / ~4-5 sessions.** Smaller than SDK-shim
+(6 PRs) or camera-cal (4 PRs but each leg was structural). The arc is
+mechanically straightforward — the data already exists in
+`sites/<short_id>/analysis/anomalies.json` for every prior run; the
+work is making "the same physical site across multiple inspections"
+first-class and computing/rendering the deltas.
+
+The **load-bearing decision** is how to make "site identity" stable
+across inspections. Today `short_id` includes the inspection date
+(`permian-demo-block-a-2026-05-18`), so two inspections of the same
+site get two unrelated short_ids. Fixing this is a schema decision
+the platform owner needs to make before PR α' starts — three options
+detailed in Q1 below.
+
+This arc is **independent of the SDK-shim arc**. YoY operates on
+`anomalies.json` outputs that already exist for every shipped
+inspection; the SDK shim's "make per-frame inversion real" work
+doesn't gate YoY trending against historical Terra-processed runs.
+
+## Investigation findings (2026-06-05)
+
+### What's already in place
+
+| Surface | File | What exists |
+|---|---|---|
+| Per-anomaly identity | `tnv/classify.py:82-128` | `inverter_id` + `string_id` + `module_id` form a stable address (e.g. `INV-03/STR-12/MOD-08`). When all three are populated this is defensible-unique across runs. |
+| Per-run output | `sites/<short_id>/analysis/anomalies.json` + `summary.json` | Both files exist for every shipped inspection; they already carry everything YoY needs (anomaly list with addresses, kW affected, severity, $/yr loss). |
+| Report integration | `tnv/report.py` + `templates/report.html.j2` | Jinja2 template; clean injection point for new sections. |
+| Customer portal | `tnv/customer_portal.py` | Single-file standalone HTML; reads the same `analysis/` outputs. |
+| Loss model | `tnv/production_loss.py` | Already computes `p1_recoverable_annual_usd` per run — YoY is a delta of these. |
+| Audit-log events | `tnv/audit_log.py` | Existing `detection.emitted` + `deliverable.written` events are per-run; YoY adds one new event type for trend signal. |
+
+### What's NOT in place (the gap)
+
+- **No stable site identity across runs.** `short_id` includes the inspection date; `permian-demo-block-a-2026-05-18` and (hypothetical) `permian-demo-block-a-2026-09-22` are unrelated dictionary keys today. The customer + name prefix is the closest proxy but it's match-by-convention, not match-by-schema.
+- **No historical-runs catalog.** Each site directory carries one inspection. Multi-inspection sites would either need (a) date-suffixed short_ids that point at the same logical site, or (b) a per-site `runs/<date>/` subdirectory shape. Neither convention exists.
+- **No anomaly matching across runs.** Module address (`INV-03/STR-12/MOD-08`) is the matching key — but no code today walks two runs and computes overlap.
+- **No degradation tracking.** A module at P2 in 2025 → P0 in 2026 is the highest-value signal an asset manager can receive; the platform has no concept.
+
+## Proposed phased plan (4 PRs)
+
+### PR α — Stable site identity + multi-run directory shape
+
+~150 lines + tests + a migration script. **No customer-facing change yet.**
+
+- **`[site].location_id` field** added to `site.toml` schema. Stable identifier for "the same physical site"; persists across inspections. Recommended format: kebab-case slug without date (e.g. `acme-permian-block-a`).
+- **Backward-compat fallback**: when `location_id` is missing, derive from `short_id` by stripping a trailing `-YYYY-MM-DD` if present (best-effort). PR #79's `from_dict` missing-key handling pattern.
+- **Migration script** at `bin/tnv-add-location-id.ps1` walks `sites/*/site.toml`, derives the `location_id` from the existing `short_id`, writes it in place. Operator runs once; idempotent.
+- **New `tnv.site_history`** module: `list_runs_for_location(location_id) -> list[SiteRun]` reads all `sites/*/site.toml` and groups by `location_id`. Returns runs sorted by flight date.
+- **Audit event `site.run_indexed`** (info) emitted by the indexer for compliance traceability.
+- **Backward-compat tests** for sites missing `location_id` AND for the location_id `from_dict`-equivalent default behavior.
+- **Demo fixture migration**: `permian-demo-block-a-2026-05-18` gets `location_id = "permian-demo-block-a"` written into its `site.toml`. Used as the regression fixture for the rest of the arc.
+
+### PR β — YoY computation module
+
+~250 lines + tests. **Pure Python; no HMI; no report change.**
+
+- New `tnv.yoy` package: `yoy.py` (mission-level delta computation), `anomaly_matcher.py` (address-based matching with optional spatial fallback), `schema.py` (`YoYReport` / `RepeatAnomaly` / `ClassMixShift` dataclasses).
+- `compute_yoy(current_run, prior_runs) -> YoYReport` — pure function. Returns:
+  - `anomaly_count_delta` (count + percent vs prior run, vs N-run trailing average)
+  - `affected_kw_delta`
+  - `annual_loss_recoverable_delta`
+  - `class_mix_shift` (which anomaly classes grew / shrunk vs prior run)
+  - `repeat_anomalies` — list of `(address, prior_severity, current_severity, severity_delta_direction)` for modules that appeared in both runs
+  - `new_anomalies` — addresses present in current that weren't in prior
+  - `resolved_anomalies` — addresses present in prior that aren't in current (operator fixed them; the platform should celebrate this)
+- `match_anomalies(current, prior)` — exact address match by default; optional `spatial_tolerance_m` parameter for fallback fuzzy match within N meters (handles cases where modules were re-addressed during inverter swaps; addressed in Q2 below).
+- Tests cover: exact-address match across runs, fuzzy spatial fallback, degrading-severity classification, all-resolved happy path (great signal), all-new-anomalies catastrophe path, no-prior-runs first-inspection fallback.
+
+### PR γ — Repeat-anomaly tagging in `anomalies.json`
+
+~150 lines + tests.
+
+- When `tnv.analyze` writes `anomalies.json`, attach a `prior_run_match` field per anomaly if a prior run exists at the same `location_id`:
+  - `{"prior_short_id": "permian-demo-block-a-2026-05-18", "prior_severity": "Medium", "delta_direction": "worsening"}` — for repeat anomalies
+  - `null` for new anomalies (the default)
+- New anomaly attribute `is_repeat: bool` (derived) surfaces in the punchlist XLSX as a new "Repeat" column with a 🔁 marker. Field crews prioritize known-bad modules.
+- Audit event `analysis.repeat_anomalies_matched` (info) carries the match count + the prior run's short_id for traceability.
+- Tests: anomaly with prior match gets the field; anomaly without prior match doesn't; XLSX export shows the marker; backward-compat with anomalies.json files that have no `prior_run_match` field.
+
+### PR δ — YoY panel in report PDF + customer portal
+
+~200 lines + tests. **Customer-facing surface.**
+
+- New report section "Trend vs Prior Inspection" between the executive summary and the acquisition conditions table:
+  - Headline delta number ("Anomalies: 47 [-12% vs 2025-05]" with red/green coloring)
+  - Three-row mini-table: count / affected_kw / annual_loss_recoverable, current vs prior, delta + percent
+  - Class-mix shift table: top 3 growing classes + top 3 shrinking classes
+  - **Repeat-anomaly callout**: "X anomalies worsened from last inspection — see Repeat column on punch list" (red); "Y anomalies resolved" (green)
+  - Sparkline of `p1_recoverable_annual_usd` across the last 3+ runs if available (Jinja2 + inline SVG; no JS dep)
+- Customer portal mirror: same panel rendered in the standalone HTML (PR #67's customer-PDF chat persists; this is a new tab/section).
+- Single-run fallback: panel shows "First inspection of this location — trends will appear after the next inspection." Doesn't pretend.
+- Two-run vs 3+-run: 2 runs shows the delta only; 3+ adds the sparkline.
+
+## Open scope questions — decide before PR α' lands
+
+1. **Stable site identity — schema choice.** Three options:
+   - **(A, recommended)** Explicit `[site].location_id` field operator types when creating the site (kebab-case slug without date). Backward-compat fallback derives from `short_id` minus a date suffix. Clean; one-time migration.
+   - **(B)** Match by `(customer_slug, site.name)`. No schema change. Fragile to renames; ambiguous when a customer has two sites with similar names.
+   - **(C)** UUID4 added to every new site. Stable but operator-opaque; site directories become harder to find/browse.
+   Recommend (A) — same approach the audit-log `tenant_id` already uses (operator-typed kebab slug + working-agreement #2 isolation).
+2. **Anomaly-matching tolerance.** Modules can be re-addressed during inverter swaps (the physical module at `INV-03/STR-12/MOD-08` last year may now be addressed as `INV-03/STR-15/MOD-08` after a string-recabling). Options:
+   - **(A, recommended)** Exact address match is the default; spatial fallback within 5 m kicks in when address doesn't match but a prior anomaly within 5 m exists. Documented inline.
+   - **(B)** Spatial-only matching (no address). Loses the inverter/string semantics.
+   - **(C)** Address-only matching, no fallback. Misses re-cabling events.
+3. **What metrics surface in the YoY panel.** Recommend:
+   - Anomaly count delta (count + percent)
+   - Affected kW delta (same)
+   - Annual loss recoverable delta (same)
+   - Class mix shift (top growing / shrinking classes)
+   - **Repeat-anomaly count** ← the load-bearing one; asset managers care MOST about "what got worse"
+   - **Resolved-anomaly count** ← the positive signal; rewards O&M follow-through
+   - Sparkline across 3+ runs
+4. **Where the panel appears.** PDF report (primary), customer portal (mirror). Operator HMI dashboard (`bin/launch_dashboard.pyw`) gets a "trend signal" row showing the delta-direction icon per site (deferred follow-up if useful).
+5. **Minimum run count for the trend signal.** Recommend:
+   - 1 run → "first inspection of this location" placeholder (no false trend)
+   - 2 runs → single delta, no sparkline
+   - 3+ runs → delta + sparkline
+6. **Fleet baseline integration — separate arc?** Recommend yes. **Fleet baseline** is "this site's anomaly density vs the operator's fleet median" — a cross-site computation. **YoY** is per-site across time. Distinct dataset shape; bundle into one arc would muddy the scope. Fleet baseline can be its own arc later; the `tnv.yoy.YoYReport` schema this arc establishes is consumable by a future `tnv.fleet_baseline` module.
+7. **Repeat-anomaly UX in the XLSX punchlist.** Recommend a new "Repeat" column with a 🔁 marker on repeat rows + a freeze-pane on it so field crews can sort. The PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
+
+## Recommended starting move
+
+**Start with Q1 (stable site identity).** This is the single load-bearing decision; everything else is mechanical once it's answered. The three options have different implications for migration cost + operator UX + schema cleanliness.
+
+After Q1 lands, **PR α' (stable site identity + multi-run directory
+shape)** is the right starting code — no customer-facing change yet,
+just makes the data model correct. ~1 session.
+
+Two paths from there:
+| Path | Description | Pro | Con |
+|---|---|---|---|
+| **A** | Decide Q1 explicitly (15-minute platform-owner pass); then PR α lands. | PR α is unambiguous from day one. | 15 minutes of explicit thinking before any code. |
+| **B** | PR α lands with Option (A) the `location_id` field as the assumed choice; doc the decision inline; Q1 stays revisable until PR β starts. | Unblocks immediate progress. | Re-scope risk on PR β if Q1 lands differently. |
+
+Path A is the conservative choice; Path B is the keep-moving choice
+(matches the pattern PR α' of the SDK-shim arc took on Q2).
+
+## Total estimated effort
+
+4 PRs × 1 session each = **~4-5 focused sessions**. Substantially
+smaller than the SDK-shim arc (~7-12 sessions) or the camera-cal arc
+(4 PRs / 1 single-session session). The work is **all data-plumbing
++ rendering** — no new external dependencies, no vendor SDKs, no
+load-bearing model decisions.
+
+## Comparison to the other open arcs
+
+The platform now has three open scoping memos. Quick comparison:
+
+| Arc | Sessions | Customer value | Risk |
+|---|---|---|---|
+| **SDK-shim** (3 of 6 shipped) | ~7-12 total | Makes the radiometric pipeline real | Vendor-SDK + reference-data risk; PR ε' depends on Option C blackbody rig procurement |
+| **Adaptive assistant** | ~6-10 | Multiplies operator + customer productivity | Cloud-vs-local LLM architecture decision is load-bearing; commercial-positioning tension |
+| **YoY trend** (this arc) | ~4-5 | Largest single customer-value differentiator vs Raptor Maps | Mechanical; one schema decision (Q1) |
+
+YoY is the smallest arc with the largest customer-LTV impact — most asset managers buy on year-over-year trending, not on snapshot anomaly count. **If picking the next-after-SDK-shim arc, this is the highest-ROI choice.**
+
+## Related work / references
+
+- 2026-06-05 three-perspective platform evaluation (this session's preceding response) — driver for the arc; ranks YoY trending as the #2 highest-impact-per-session move.
+- `tnv/classify.py:82-128` — the module address (`inverter_id`/`string_id`/`module_id`) that PR β's anomaly matcher keys off.
+- `tnv/production_loss.py` — already computes `p1_recoverable_annual_usd` per run; PR β's delta computation reuses these.
+- `templates/report.html.j2` — Jinja2 cover + executive-summary section; PR δ's YoY panel slots between executive summary and acquisition conditions.
+- `tnv/customer_portal.py` — single-file standalone HTML; PR δ mirrors the YoY panel here.
+- `tnv/audit_log.py` `KNOWN_EVENT_TYPES` — three new event types added by this arc (`site.run_indexed`, `analysis.repeat_anomalies_matched`, `analysis.yoy_computed`). Same drift-guard discipline as camera-cal + SDK-shim arcs (event registration + `test_invariants` narrative entry + per-event payload doc).
+- `docs/scoping/camera-calibration-arc-2026-06-04.md` — completed arc. Backward-compat `from_dict` pattern PR α reuses for the `location_id` field migration.
+- `docs/scoping/sdk-shim-arc-2026-06-05.md` — in-flight. **Independent of this arc** — YoY operates on existing `anomalies.json` outputs which are already-Terra-processed; doesn't gate on SDK-shim's "make our own inversion real" work.
+- `docs/scoping/adaptive-assistant-arc-2026-06-05.md` — open. YoY's `YoYReport` schema could feed an assistant panel ("which sites are degrading fastest?") but the arcs are independent and can ship in either order.
+- ADR-0025 — strategic-focus pivot (solar + substation in-focus). YoY is a solar-first feature; substation YoY is a natural follow-up but lower customer demand.
