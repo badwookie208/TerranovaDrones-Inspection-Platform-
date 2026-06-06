@@ -122,8 +122,23 @@ class AskRequest:
 
 
 @dataclass
+class ToolCall:
+    """One tool invocation the model emitted in a tool-use response.
+
+    The model returns these on :meth:`LLMClient.ask_with_tools`; the
+    panel layer runs each via the registered :class:`tnv.ai.tools.ToolDef`
+    callable (with operator approval for side-effect tools) and feeds
+    the results back to the model in a follow-up call.
+    """
+
+    id: str
+    name: str
+    inputs: dict
+
+
+@dataclass
 class AskResponse:
-    """Outcome of :meth:`LLMClient.ask`.
+    """Outcome of :meth:`LLMClient.ask` or :meth:`LLMClient.ask_with_tools`.
 
     On success: ``text`` is the reply, ``unavailable=False``,
     ``model_version`` carries the model the backend used, and
@@ -132,6 +147,12 @@ class AskResponse:
     On failure / unavailable: ``text=""``, ``unavailable=True``,
     ``reason`` names the failure mode the surface should render
     ("AI assistance unavailable: <reason>").
+
+    When :meth:`ask_with_tools` is called, ``tool_calls`` carries any
+    tool invocations the model emitted (may be empty if the model
+    answered without invoking a tool). ``stop_reason`` records why
+    the model stopped (``"end_turn"`` / ``"tool_use"`` / ``"max_tokens"``)
+    so the caller's agent loop can decide whether to continue.
     """
 
     text: str = ""
@@ -142,14 +163,18 @@ class AskResponse:
     latency_ms: float | None = None
     response_token_count: int | None = None
     prompt_token_count: int | None = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    stop_reason: str | None = None
 
 
 class LLMClient:
     """Abstract LLM client. Concrete subclasses override
-    :meth:`ask` to talk to a specific backend.
+    :meth:`ask` (one-shot text response) and optionally
+    :meth:`ask_with_tools` (tool-use mode added at PR δ''.2) to
+    talk to a specific backend.
 
-    The contract: :meth:`ask` returns an :class:`AskResponse`, never
-    raises. Backend-specific errors are caught + surfaced as
+    The contract: both methods return an :class:`AskResponse`, never
+    raise. Backend-specific errors are caught + surfaced as
     ``unavailable=True``. See :class:`UnavailableClient` for the
     "not even going to try" placeholder routed-to from
     :func:`get_client_for` when the tenant hasn't opted in or the
@@ -160,6 +185,14 @@ class LLMClient:
     backend: str = "unknown"
 
     def ask(self, request: AskRequest) -> AskResponse:  # pragma: no cover
+        raise NotImplementedError
+
+    def ask_with_tools(
+        self,
+        request: AskRequest,
+        tools: list,
+        tool_results: list | None = None,
+    ) -> AskResponse:  # pragma: no cover
         raise NotImplementedError
 
 
@@ -258,6 +291,124 @@ class ClaudeAPIClient(LLMClient):
         )
 
 
+    def ask_with_tools(
+        self,
+        request: AskRequest,
+        tools: list,
+        tool_results: list | None = None,
+    ) -> AskResponse:
+        """Tool-use mode (PR δ''.2): send the request with a list of
+        registered :class:`tnv.ai.tools.ToolDef`-shaped tools.
+
+        Returns an :class:`AskResponse` carrying any tool calls the
+        model emitted (``tool_calls``) + the model's final text
+        (``text``) + the ``stop_reason`` ("end_turn" /
+        "tool_use" / "max_tokens"). The caller's agent loop
+        decides whether to run the tool calls + invoke
+        ``ask_with_tools`` again with *tool_results* filled in.
+
+        Each tool in *tools* is passed verbatim to the Anthropic
+        SDK as a tool definition dict (``{"name": ..., "description":
+        ..., "input_schema": ...}``).
+
+        *tool_results* — when non-None, a list of dicts of the
+        shape ``{"tool_use_id": ..., "content": ..., "is_error": ...}``
+        appended to the messages as a ``role="user"`` content block.
+        The first call has *tool_results* = ``None`` (or an empty
+        list); follow-up calls in the agent loop carry the prior
+        round's results.
+        """
+        if not request.user_question.strip() and not tool_results:
+            return AskResponse(
+                unavailable=True, reason="empty_question", backend=self.backend
+            )
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            return AskResponse(
+                unavailable=True, reason="api_key_missing", backend=self.backend
+            )
+        try:
+            import anthropic
+        except ImportError:
+            return AskResponse(
+                unavailable=True, reason="sdk_missing", backend=self.backend
+            )
+
+        messages: list[dict] = [
+            {"role": msg.role, "content": msg.content}
+            for msg in request.history[-HISTORY_TURNS_MAX:]
+        ]
+        if request.user_question.strip():
+            messages.append({"role": "user", "content": request.user_question})
+        if tool_results:
+            messages.append({"role": "user", "content": tool_results})
+
+        tool_defs = [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": tool.input_schema,
+            }
+            for tool in tools
+        ]
+
+        started = time.monotonic()
+        try:
+            client = anthropic.Anthropic()
+            response = client.messages.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                system=request.system_prompt,
+                messages=messages,
+                tools=tool_defs,
+            )
+        except Exception as exc:
+            logger.warning("ClaudeAPIClient.ask_with_tools: API call failed: %s", exc)
+            return AskResponse(
+                unavailable=True,
+                reason="api_call_failed",
+                backend=self.backend,
+                latency_ms=(time.monotonic() - started) * 1000.0,
+                model_version=self.model,
+            )
+
+        latency_ms = (time.monotonic() - started) * 1000.0
+
+        text_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+        for block in (response.content or []):
+            block_type = getattr(block, "type", "")
+            if block_type == "text":
+                txt = getattr(block, "text", "")
+                if txt:
+                    text_parts.append(txt)
+            elif block_type == "tool_use":
+                tool_calls.append(
+                    ToolCall(
+                        id=getattr(block, "id", "") or "",
+                        name=getattr(block, "name", "") or "",
+                        inputs=dict(getattr(block, "input", {}) or {}),
+                    )
+                )
+
+        usage = getattr(response, "usage", None)
+        prompt_tokens = getattr(usage, "input_tokens", None)
+        output_tokens = getattr(usage, "output_tokens", None)
+        if prompt_tokens is None:
+            prompt_tokens = request.structured_context_token_count or None
+
+        return AskResponse(
+            text="".join(text_parts).strip(),
+            unavailable=False,
+            backend=self.backend,
+            model_version=getattr(response, "model", self.model),
+            latency_ms=latency_ms,
+            response_token_count=output_tokens,
+            prompt_token_count=prompt_tokens,
+            tool_calls=tool_calls,
+            stop_reason=getattr(response, "stop_reason", None),
+        )
+
+
 class UnavailableClient(LLMClient):
     """Always-unavailable placeholder client.
 
@@ -281,6 +432,16 @@ class UnavailableClient(LLMClient):
         self.reason = reason
 
     def ask(self, request: AskRequest) -> AskResponse:
+        return AskResponse(
+            unavailable=True, reason=self.reason, backend=self.backend
+        )
+
+    def ask_with_tools(
+        self,
+        request: AskRequest,
+        tools: list,
+        tool_results: list | None = None,
+    ) -> AskResponse:
         return AskResponse(
             unavailable=True, reason=self.reason, backend=self.backend
         )

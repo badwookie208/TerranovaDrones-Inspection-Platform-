@@ -909,7 +909,31 @@ def test_audit_log_known_event_types_documented():
     regulator-audit-trail floor (matching ``cloud_service.enabled``)
     — AI cost accounting + cloud-LLM data egress are the kind of
     artefacts a regulator or per-tenant DPA may request to replay
-    for the life of the engagement."""
+    for the life of the engagement.
+    The 34th event is ``ai_assistance.tool_call`` (added 2026-06-06
+    by PR δ''.2 of the adaptive-assistant arc) emitted from
+    :func:`tnv.ai.tools.emit_tool_call` once per tool invocation
+    by an AI-assistance surface. Severity = info. Details carry:
+    ``tool_name`` (registered identifier like
+    ``audit_log.read_events`` / ``dashboard.compute_rollup`` /
+    ``classify.recategorise``); ``tool_inputs_hash`` (SHA-256 hex
+    digest of canonical-JSON input serialisation — lets compliance
+    verify what the model invoked without storing the inputs);
+    ``tool_outputs_summary`` (small dict of counts + IDs only;
+    NEVER the full tool output payload — matches the existing
+    audit-log metadata-only contract); ``latency_ms`` (tool's
+    Python execution cost); ``surface`` / ``role`` /
+    ``sensitivity_class`` (routing metadata from the parent
+    ai_assistance.query so the compliance trail across query →
+    response → tool_call chains is reconstructable per inspection
+    session); ``side_effects`` (bool flag from the ToolDef
+    registry); ``approved_by_operator`` (bool — records whether
+    the panel's approval modal was traversed for side-effect
+    tools). Retention class: life-of-platform per regulator-
+    audit-trail floor. Tool calls (especially side-effect ones)
+    are the kind of artefact a regulator or per-tenant DPA will
+    replay for the life of the engagement; chain reconstructability
+    is the load-bearing audit invariant."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -927,6 +951,7 @@ def test_audit_log_known_event_types_documented():
         "analysis.yoy_panel_rendered",
         "ai_assistance.query",
         "ai_assistance.response",
+        "ai_assistance.tool_call",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
