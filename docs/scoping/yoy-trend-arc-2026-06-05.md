@@ -1,7 +1,7 @@
 # YoY trend panel arc — scoping memo
 
-**Status:** in flight. PRs α + β + γ shipped (PRs #89 + #90 + #91, all 2026-06-05). PR δ open (final leg). Q1 resolved = **Option A** (explicit `[site].location_id` field). Q2 applied at PR β as recommended (exact-address + 5m haversine spatial fallback). Q7 applied at PR γ as recommended (Repeat column inserted at index 1 in XLSX; 🔁 marker).
-**Date:** 2026-06-05 (memo + PRs α + β + γ all)
+**Status:** ✅ **ARC COMPLETE.** All four PRs shipped (PRs #89 + #90 + #91 + #92). PR δ (#92, 2026-06-06) closed the arc. Q1 resolved = **Option A** (explicit `[site].location_id` field). Q2 applied at PR β as recommended (exact-address + 5m haversine spatial fallback). Q7 applied at PR γ as recommended (Repeat column inserted at index 1 in XLSX; 🔁 marker). Q3 / Q4 / Q5 applied at PR δ as recommended in the original memo (three headline deltas + class mix shift + repeat callouts + sparkline; PDF report primary + customer portal mirror; 1 run → placeholder, 2 runs → delta, 3+ runs → delta + sparkline).
+**Date:** 2026-06-05 (memo + PRs α + β + γ); 2026-06-06 (PR δ)
 **Driver:** Three-perspective evaluation 2026-06-05 (solar tech / drone
 pilot / asset manager) flagged **no fleet baseline / year-over-year
 trend** as the single biggest customer-value gap: "47 anomalies"
@@ -94,19 +94,18 @@ doesn't gate YoY trending against historical Terra-processed runs.
 - **Backward-compat strategy**: same three-layer pattern PR α established for `location_id` — explicit non-null wins; missing key defaults to None; downstream readers (PR δ renderer) handle both states cleanly.
 - Suite 1861 green (operator 270, process_worker 16, tnv 1575). **Fourth consecutive clean-first-try PR** after PR γ' of SDK-shim + PR α/β of YoY.
 
-### PR δ — YoY panel in report PDF + customer portal
+### PR δ — YoY panel in report PDF + customer portal ✅ SHIPPED (PR #92, 2026-06-06)
 
-~200 lines + tests. **Customer-facing surface.**
+~200 lines + tests as scoped; **as-shipped: 9 files, +1692 / -7 LOC, +27 new tests**. Larger than estimate because the end-to-end test file is heavy (672 LOC covering both `render_html` and `render_portal` across first-inspection / with-prior / no-location_id / audit-event paths). **Customer-facing visual surface — closes the arc.** First-try green on every CI shard.
 
-- New report section "Trend vs Prior Inspection" between the executive summary and the acquisition conditions table:
-  - Headline delta number ("Anomalies: 47 [-12% vs 2025-05]" with red/green coloring)
-  - Three-row mini-table: count / affected_kw / annual_loss_recoverable, current vs prior, delta + percent
-  - Class-mix shift table: top 3 growing classes + top 3 shrinking classes
-  - **Repeat-anomaly callout**: "X anomalies worsened from last inspection — see Repeat column on punch list" (red); "Y anomalies resolved" (green)
-  - Sparkline of `p1_recoverable_annual_usd` across the last 3+ runs if available (Jinja2 + inline SVG; no JS dep)
-- Customer portal mirror: same panel rendered in the standalone HTML (PR #67's customer-PDF chat persists; this is a new tab/section).
-- Single-run fallback: panel shows "First inspection of this location — trends will appear after the next inspection." Doesn't pretend.
-- Two-run vs 3+-run: 2 runs shows the delta only; 3+ adds the sparkline.
+- **New `tnv/yoy/panel.py`** module (~500 LOC) as the renderer-glue: `build_yoy_report_for_render` resolves location_id + walks the run history + applies PR γ's self-matching guard + calls `compute_yoy`; `repeat_from_iso` extracts the trailing `YYYY-MM-DD` from a `prior_short_id`; `attach_repeat_from_iso` decorates anomaly dicts without mutating input; `build_sparkline_svg` emits the inline SVG (empty < 3 points; flat-history renders mid-line — zero degradation is itself a signal); `yoy_template_payload` returns the plain-dict shape both templates consume so the two surfaces can't drift apart; `panel_audit_details` flattens the report into the event #31 payload; `emit_panel_rendered` is the best-effort emit helper. **Jinja2-free** — single source of truth for both surfaces.
+- **`templates/report.html.j2`**: new "Trend vs Prior Inspection" section between Executive Summary and Acquisition Conditions. Headline delta with red/green coloring (anomaly count vs prior); three-row mini-table (count / kW / $/yr current vs prior with delta + %); worsening / improving callouts (the load-bearing asset-manager signal); top-5 growing + top-5 shrinking class-mix table when any classes shifted; inline-SVG sparkline at 3+ runs. First-inspection path renders a placeholder per the `is_first_inspection` flag PR β set — does not fabricate zero-trend data. CSS additions (`.yoy-panel`, `.yoy-headline`, `.yoy-callouts`, `.repeat-suffix`) scoped to the new section. Per-anomaly punchlist Action column + anomaly-detail Action line get a `(Repeat from YYYY-MM-DD)` suffix when `prior_run_match` is set.
+- **`templates/customer_portal.html.j2`**: mirror card placed just below the headline CFO-recoverable card so it's prominent on first load. Same `yoy_template_payload` dict feeds it. Detail-pane JS appends the repeat suffix on selection via `appendChild` (innerHTML-safe).
+- **Renderer wiring**: `tnv/report.py` + `tnv/customer_portal.py` both call `build_yoy_report_for_render` with `audit_site_dir=site_dir` (so PR α's `site.run_indexed` emits to the right audit log), pass `yoy` + `sparkline_svg` into the template context, decorate the anomaly list via `attach_repeat_from_iso`, and emit event #31 after a successful render. The customer portal emits with `panel_kind="customer_portal"` so compliance can tally PDF vs portal renders separately.
+- **New audit event `analysis.yoy_panel_rendered`** (info) — event #31 in `test_invariants` narrative. Fires once per panel render (once per PDF generation; once per portal generation) — even on the first-inspection path with `is_first_inspection=true` + null priors — for compliance traceability. Same posture as PR γ's `analysis.repeat_anomalies_matched`. Payload carries `panel_kind` / `is_first_inspection` / current + prior short_id + flight_date_iso / three headline deltas / worsening + improving repeat counts / partition counts (repeat / new / resolved) / class-mix + sparkline cardinality.
+- **Backward-compat**: three-layer pattern PR α established — explicit `[site].location_id` wins; missing falls back to derive from `short_id` via trailing-date regex; anomalies written before PR γ (without `prior_run_match`) render cleanly with no suffix. Sites without a resolvable `location_id` render the report and portal without the panel; existing sections are unaffected.
+- **No new dependencies** — sparkline is inline SVG generated in Python; class-mix is template-side rendering of the already-computed shifts; audit emit lazy-imports `tnv.audit_log`.
+- Suite 1497 green scoped to `tests/` (excluding pre-existing optional-dep failures from pdfplumber / anthropic / boto3 that aren't installed in dev). **Fifth consecutive clean-first-try PR** after PR γ' of SDK-shim + PR α / β / γ of YoY.
 
 ## Open scope questions — decide before PR α' lands
 
@@ -135,25 +134,54 @@ doesn't gate YoY trending against historical Terra-processed runs.
 6. **Fleet baseline integration — separate arc?** Recommend yes. **Fleet baseline** is "this site's anomaly density vs the operator's fleet median" — a cross-site computation. **YoY** is per-site across time. Distinct dataset shape; bundle into one arc would muddy the scope. Fleet baseline can be its own arc later; the `tnv.yoy.YoYReport` schema this arc establishes is consumable by a future `tnv.fleet_baseline` module.
 7. **Repeat-anomaly UX in the XLSX punchlist.** Recommend a new "Repeat" column with a 🔁 marker on repeat rows + a freeze-pane on it so field crews can sort. The PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
 
-## Next-up after PR γ — PR δ (YoY panel in PDF + customer portal — final leg)
+## Arc complete (2026-06-06) — what shipped, what didn't, what's next
 
-PR δ closes the arc. Consumes everything the prior three PRs established:
+The four-PR YoY trend arc closed on 2026-06-06 with PR δ (#92). The arc went **first-try green on every CI shard for every leg** — five consecutive clean-first-try PRs counting PR γ' of SDK-shim, which set the discipline pattern this arc inherited.
 
-- **PR α's `list_runs_for_location`** to find the run history for the sparkline.
-- **PR β's `compute_yoy(current_run, prior_runs)`** for `YoYReport` with delta metrics + class mix shift + repeat anomaly classifications.
-- **PR γ's `ClassifiedAnomaly.prior_run_match` field** for per-anomaly repeat status on the punchlist surface.
+**Total as-shipped**: 30 files touched across the arc, +4766 / -23 LOC, +101 new tests + 5 updated. Pure-Python end-to-end; no new vendor SDKs; no new external dependencies. Backward-compat preserved at every layer (PR α's three-layer fallback for `[site].location_id`; PR γ's `prior_run_match=None` default for pre-arc `anomalies.json`; PR δ's `yoy=None` guard for sites without a resolvable location_id).
 
-**No load-bearing decisions remaining** — Q3 (metrics) / Q4 (where the panel appears) / Q5 (minimum run count) all already recommended in the original memo.
+**Customer-visible surfaces now live**:
 
-Concrete shape:
+- XLSX punchlist "Repeat" column with 🔁 marker (PR γ).
+- PDF report "Trend vs Prior Inspection" section between Executive Summary and Acquisition Conditions (PR δ).
+- Customer portal "Trend vs Prior Inspection" card (PR δ).
+- Per-anomaly `(Repeat from YYYY-MM-DD)` suffix on PDF + portal Action lines (PR δ).
+- First-inspection placeholder when no prior run exists at the same `location_id` (PR δ) — honest about state instead of fabricating zero-trend data.
 
-- New report section "Trend vs Prior Inspection" between executive summary and acquisition conditions. Reads `YoYReport` from `compute_yoy`. Headline delta number with red/green coloring; three-row mini-table (count / kW / $/yr current vs prior); class-mix shift table (top 5 growing + top 5 shrinking); repeat-anomaly callout ("X worsened, Y resolved").
-- **Sparkline** of `p1_recoverable_annual_usd` across the last 3+ runs (inline SVG; no JS dep). Two-run case skips the sparkline (single delta is sufficient signal); one-run case skips the whole panel and shows a "first inspection of this location" placeholder per the `is_first_inspection=True` flag PR β already sets.
-- **Customer portal mirror**: `tnv/customer_portal.py` gets the same panel rendered in the standalone HTML.
-- **PDF Recommended Actions list** gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines (uses `ClassifiedAnomaly.prior_run_match["prior_short_id"]` to derive the date).
-- New audit event `analysis.yoy_panel_rendered` — fires once per report render. Carries the `YoYReport` summary (count_delta / kw_delta / $_delta / repeat counts) for compliance trail.
-- ~200 LOC + tests. **Customer-facing visual change** — closes the arc.
-- Templates: `templates/report.html.j2` gets the new section; `templates/customer_portal.html.j2` (or whatever the portal generator uses) mirrors.
+**Audit-log surface**: three new event types added across the arc — `site.run_indexed` (#29), `analysis.repeat_anomalies_matched` (#30), `analysis.yoy_panel_rendered` (#31). All three drift-guarded in `tests/test_invariants.py` narrative + expected set. All three best-effort emit (never raise on write failure).
+
+**What's NOT in scope of this arc** (deferred to follow-on work):
+
+- **Fleet baseline** (cross-site comparison: "this site vs the operator's fleet median"). Distinct dataset shape; Q6 of the memo recommended a separate arc. `tnv.yoy.YoYReport`'s `ClassMixShift` schema is forward-compatible with a future `tnv.fleet_baseline` per-class delta computation.
+- **Substation YoY**. Lower customer demand per ADR-0025. The arc shipped solar-first; the matcher + render glue would need a substation-specific address scheme (substation anomalies don't have inverter/string/module IDs).
+- **Operator HMI dashboard trend-row** (`bin/launch_dashboard.pyw`). Q4 of the memo flagged this as a deferred follow-up — useful but lower-leverage than the customer-facing panel. Reads the same `YoYReport` schema this arc established.
+- **YoY assistant integration**. The adaptive-assistant arc (`docs/scoping/adaptive-assistant-arc-2026-06-05.md`) is independent and can ship in either order; the `YoYReport` schema is consumable from a future "which sites are degrading fastest?" assistant panel.
+
+**Next obvious arc to pick up** from `docs/handoff-prompts-2026-06-05.md`: SDK-shim PR γ.5 (DJI Thermal SDK for solar R-JPEG path; 3 of 6 of the SDK-shim arc shipped) OR adaptive-assistant PR α'' (foundation; 0 of 5 shipped) OR one of the six unscoped customer-value items from the 2026-06-05 three-perspective evaluation (anomaly clustering remains the highest-ROI single move).
+
+(archived 2026-06-06 — pre-PR δ "Next-up after PR γ" framing kept for context)
+
+> ## Next-up after PR γ — PR δ (YoY panel in PDF + customer portal — final leg)
+>
+> PR δ closes the arc. Consumes everything the prior three PRs established:
+>
+> - **PR α's `list_runs_for_location`** to find the run history for the sparkline.
+> - **PR β's `compute_yoy(current_run, prior_runs)`** for `YoYReport` with delta metrics + class mix shift + repeat anomaly classifications.
+> - **PR γ's `ClassifiedAnomaly.prior_run_match` field** for per-anomaly repeat status on the punchlist surface.
+>
+> **No load-bearing decisions remaining** — Q3 (metrics) / Q4 (where the panel appears) / Q5 (minimum run count) all already recommended in the original memo.
+>
+> Concrete shape:
+>
+> - New report section "Trend vs Prior Inspection" between executive summary and acquisition conditions. Reads `YoYReport` from `compute_yoy`. Headline delta number with red/green coloring; three-row mini-table (count / kW / $/yr current vs prior); class-mix shift table (top 5 growing + top 5 shrinking); repeat-anomaly callout ("X worsened, Y resolved").
+> - **Sparkline** of `p1_recoverable_annual_usd` across the last 3+ runs (inline SVG; no JS dep). Two-run case skips the sparkline (single delta is sufficient signal); one-run case skips the whole panel and shows a "first inspection of this location" placeholder per the `is_first_inspection=True` flag PR β already sets.
+> - **Customer portal mirror**: `tnv/customer_portal.py` gets the same panel rendered in the standalone HTML.
+> - **PDF Recommended Actions list** gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines (uses `ClassifiedAnomaly.prior_run_match["prior_short_id"]` to derive the date).
+> - New audit event `analysis.yoy_panel_rendered` — fires once per report render. Carries the `YoYReport` summary (count_delta / kw_delta / $_delta / repeat counts) for compliance trail.
+> - ~200 LOC + tests. **Customer-facing visual change** — closes the arc.
+> - Templates: `templates/report.html.j2` gets the new section; `templates/customer_portal.html.j2` (or whatever the portal generator uses) mirrors.
+>
+> (As-shipped: Q3 / Q4 / Q5 applied as recommended; 9 files +1692/-7 LOC + 27 new tests; PR δ green first-try on every CI shard.)
 
 (archived 2026-06-05 — pre-PR γ "Next-up after PR β" framing kept for context)
 
