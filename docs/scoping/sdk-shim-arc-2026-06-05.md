@@ -1,6 +1,6 @@
 # Vendor SDK-shim arc — scoping memo
 
-**Status:** in flight. PRs α' + β' + γ' shipped (PRs #86 + #87 + #88, all 2026-06-05 — **substation modality vendor matrix now closed end-to-end via flirpy + DJI**). PRs γ.5 / δ' / ε' open. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only).
+**Status:** in flight. PRs α' + β' + γ' shipped (PRs #86 + #87 + #88, all 2026-06-05 — **substation modality vendor matrix now closed end-to-end via flirpy + DJI**). PR γ.5 open (DJI for solar R-JPEG); δ' / ε' still scoped. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only). PR γ.5 decisions resolved 2026-06-06 via AskUserQuestion: Q1 = **mission-level audit cardinality** (matches substation); Q2 = **three-tier distance precedence** (per-frame EXIF GPSAltitude → mission-level intake → SDK embedded default; the per-frame inversion records `distance_source` in the mission-level audit aggregate); Q3 = **M3T + M4T + H30T NUC EXIF validation** (closes the `tnv/exif_nuc.py` spike across all three camera families).
 **Date:** 2026-06-05 (memo + PRs α' + β' + γ' all)
 **Driver:** PR γ of the camera-calibration arc surfaced (and explicitly
 deferred) the structural fact that `thermography/extract/*` is fully

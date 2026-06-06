@@ -602,6 +602,9 @@ def _invert_flir_radiometric(
 # ---------------------------------------------------------------------------
 # DJI Thermal SDK integration (PR γ' of the SDK-shim arc)
 # ---------------------------------------------------------------------------
+# The helpers below were established for substation at PR γ'; PR γ.5 of the
+# arc reuses them from the solar per-frame R-JPEG path via direct import.
+# See ``thermography/extract/solar/rjpeg.py`` for the cross-package reference.
 
 
 def _build_dji_measurement_params(
@@ -633,6 +636,12 @@ def _build_dji_measurement_params(
     sentinel from intake; in that case we pass 0.0 to the SDK which
     falls back to DJI's embedded default distance from the per-image
     metadata.
+
+    PR γ.5 of the SDK-shim arc reuses this helper from the solar
+    per-frame R-JPEG path — see
+    :mod:`thermography.extract.solar.rjpeg`. The helper is keyed on
+    keyword args; both the substation single-frame call and the solar
+    per-frame call pass the same shape.
     """
     if distance_m is not None and distance_m > 0:
         effective_distance_m = float(distance_m)
@@ -712,6 +721,11 @@ def _invert_dji_radiometric(
     ``dji_thermal_sdk`` isn't importable or the native binary isn't
     configured; preserves the substation extractor's clean error
     surface from the not-installed posture.
+
+    PR γ.5 of the SDK-shim arc reuses this helper from
+    :mod:`thermography.extract.solar.rjpeg` for the per-frame solar
+    R-JPEG path. Same call surface; different caller-side
+    pre/post-call logic (camera-model check, GSD, audit shape).
     """
     try:
         dji_sdk = _load_dji_sdk_handle()
