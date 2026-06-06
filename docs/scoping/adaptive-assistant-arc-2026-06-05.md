@@ -1,7 +1,7 @@
 # Adaptive AI assistant arc — scoping memo
 
-**Status:** open. Not started.
-**Date:** 2026-06-05
+**Status:** in flight. PR α'' open (foundation). Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure).
+**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 resolved + PR α'' starts)
 **Driver:** Platform-owner question 2026-06-05 ("can you build an
 adaptive AI assistant that provides help to operator and customer while
 using this platform"). The platform already has the Anthropic SDK
