@@ -57,14 +57,17 @@ def _clear_is_available_cache(monkeypatch):
 def _stub_anthropic(monkeypatch, *, reply_text: str = "stub reply",
                     response_attrs: dict | None = None,
                     raise_on_create: Exception | None = None):
-    """Install a stub anthropic SDK in sys.modules so is_available()
-    + ClaudeAPIClient.ask see a real-looking module without the real
-    SDK being installed.
-    """
-    if "anthropic" not in sys.modules:
-        sys.modules["anthropic"] = SimpleNamespace()
-    stub_mod = sys.modules["anthropic"]
+    """Install a stub anthropic SDK so is_available() + ClaudeAPIClient.ask
+    see a real-looking module without the real SDK being installed.
 
+    Uses monkeypatch.setitem on sys.modules (not bare assignment) when
+    anthropic isn't already imported, so the SimpleNamespace stub is
+    reverted at test teardown. Without that, the stub leaks into
+    later test files in the same pytest session (e.g.
+    tests/frontend/test_customer_pdf_chat.py would inherit a
+    SimpleNamespace lacking an Anthropic attribute and its
+    monkeypatch.setattr calls would fail with raising=True).
+    """
     captured: dict = {}
 
     class _StubMessages:
@@ -83,7 +86,17 @@ def _stub_anthropic(monkeypatch, *, reply_text: str = "stub reply",
     class _StubClient:
         messages = _StubMessages()
 
-    monkeypatch.setattr(stub_mod, "Anthropic", lambda *a, **kw: _StubClient(), raising=False)
+    if "anthropic" not in sys.modules:
+        stub_mod = SimpleNamespace(
+            Anthropic=lambda *a, **kw: _StubClient(),
+        )
+        monkeypatch.setitem(sys.modules, "anthropic", stub_mod)
+    else:
+        stub_mod = sys.modules["anthropic"]
+        monkeypatch.setattr(
+            stub_mod, "Anthropic", lambda *a, **kw: _StubClient(),
+            raising=False,
+        )
     return captured
 
 
