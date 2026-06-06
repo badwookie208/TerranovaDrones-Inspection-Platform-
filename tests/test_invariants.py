@@ -841,7 +841,19 @@ def test_audit_log_known_event_types_documented():
     stamp. Mission-level rather than per-frame to keep audit-log
     cardinality manageable on 50k-frame substation walks. Not emitted
     on the NotImplementedError-mid-stream path (the orchestrator
-    re-raises, so flow never reaches the emit)."""
+    re-raises, so flow never reaches the emit).
+    The 29th event is ``site.run_indexed`` (added 2026-06-05 by PR α
+    of the YoY trend arc) emitted from :func:`tnv.site_history.
+    list_runs_for_location` when the caller passes an
+    ``audit_site_dir``. Severity = info. Carries ``location_id`` /
+    ``run_count`` / ``short_ids`` (the list of returned inspections).
+    The audit emit fires only when an explicit ``audit_site_dir`` is
+    supplied (so ad-hoc CLI indexer queries without a site context
+    don't flood the audit log); the YoY trend computation in PR β /
+    γ / δ supplies the current inspection's ``site_dir`` so the
+    trail lands in the right audit log for compliance traceability.
+    Best-effort emit — failures are caught + logged so an audit-log
+    write error never breaks the indexer."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -854,6 +866,7 @@ def test_audit_log_known_event_types_documented():
         "calibration.iec_validity_warning",
         "calibration.atmospheric_transmittance_resolved",
         "extraction.radiometric_inverted",
+        "site.run_indexed",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",

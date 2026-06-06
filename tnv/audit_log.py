@@ -269,6 +269,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "calibration.iec_validity_warning",
         "calibration.atmospheric_transmittance_resolved",
         "extraction.radiometric_inverted",
+        "site.run_indexed",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
