@@ -1,7 +1,7 @@
 # Adaptive AI assistant arc — scoping memo
 
-**Status:** in flight. PRs α'' + β'' + γ'' shipped (PRs #93 + #94 + #95). PR δ'' split per **Option B** (three small bites: δ''.1 = AssistantContext pure-helper; δ''.2 = tool-use wiring + tnv/ai/tools/ registry; δ''.3 = suggested-action surfaces). δ''.1 + δ''.2 shipped (PRs #96 + #97); δ''.3 open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure). Q7 flipped to **tool-use** at δ''.2 (as the original memo's Q7 recommendation said it should).
-**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B + Option B all resolved; PRs α'' + β'' + γ'' + δ''.1 + δ''.2 all shipped)
+**Status:** ✅ **ARC EFFECTIVELY COMPLETE.** All six in-scope PRs shipped: α'' + β'' + γ'' (#93 + #94 + #95) + δ'' (split per **Option B** into δ''.1 + δ''.2 + δ''.3, PRs #96 + #97 + #98). PR ε'' (memory + personalization) intentionally deferred until usage data tells us what personalization is worth. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). δ''.3 scope = **Option A** (single ~250 LOC bite — adapter + agent-loop + suggestions + approval modal landing together). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure). Q7 flipped to **tool-use** at δ''.2 (as the original memo's Q7 recommendation said it should).
+**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B + Option B + δ''.3 Option A all resolved; PRs α'' + β'' + γ'' + δ''.1 + δ''.2 + δ''.3 all shipped)
 **Driver:** Platform-owner question 2026-06-05 ("can you build an
 adaptive AI assistant that provides help to operator and customer while
 using this platform"). The platform already has the Anthropic SDK
@@ -191,32 +191,40 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 - **Zero new dependencies.** `anthropic` already pinned for PR #67.
 - Suite 1691 / 23 skipped scoped to `tests/` (excluding pre-existing optional-dep failures). CI green on all four shards first-try.
 
-#### PR δ''.3 — Suggested-action surfaces (next-up; not yet started)
+#### PR δ''.3 — Agent-loop + suggested actions + approval modal ✅ SHIPPED (PR #98, 2026-06-06)
 
-~150 LOC + tests.
+~150 LOC + tests as scoped; **as-shipped: 8 files, +1796 / -0 LOC, +33 new tests** (11 runner + 13 suggestions + 9 panel Qt-gated). Larger than estimate because the agent-loop control flow + the suggested-action generator + the approval modal each deserved their own surface + test file. **User-visible payoff** for everything δ''.1 + δ''.2 built — the panel goes from a single-shot calibration explainer to a context-aware assistant with tool-use + operator-approval gates. **Clean first-try CI green** on every shard (the operator shard ran the 9 new Qt-gated panel tests cleanly — the `isHidden()` vs `isVisible()` lesson from β'' carried forward correctly).
 
-- Generalise PR β''s `AIAssistantPanel` to consume `AssistantContext` (δ''.1) + tool-use (δ''.2). Add a "Suggested actions" section: "your last run had 3 P0 findings — draft the customer email for those?" (operator approves before send).
-- Qt-side MainWindow adapter that plucks current state out + passes a `ContextSnapshot` to `build_assistant_context`. ~50 LOC inside `MainWindow`.
-- Operator-approval modal before any side-effect tool (`classify.recategorise`, email-draft send) runs. Approval flows into the `approved_by_operator` field on event #34.
-- Streamlit equivalent on the customer-PDF review side (or wherever the customer-facing assistant lands traffic) is the optional follow-up — depends on whether δ''.3 wants to keep scope tight to the operator panel or broaden in one bite.
+- **New `terranova_operator/services/assistant_runner.py`** (~265 LOC) — Qt-free agent-loop control flow:
+  - `AssistantRunResult` dataclass + `run_assistant_loop(client, request, tools, *, audit_emit, approval_gate, max_rounds=5) -> AssistantRunResult`. The Qt panel injects the callbacks; tests inject test-doubles.
+  - Loop semantics: round N calls `client.ask_with_tools(request, tools, tool_results)`; for each tool_call, route through approval_gate when side_effects, run the tool's callable, emit event #34, collect tool_results; repeat until `stop_reason=="end_turn"` or no tool_calls or `max_rounds` hit.
+  - Safety: unknown tool (model invented a name not in the registry) → is_error tool_result with no audit emit (no ToolDef to anchor against); tool callable raising → `status="error"` result with audit emit still firing; audit_emit raising → caught + logged + loop continues; max_rounds cap defends against runaway loops.
+- **New `terranova_operator/services/suggested_actions.py`** (~200 LOC) — Qt-free canned-prompt generator:
+  - `SuggestedAction` frozen dataclass (label, prompt, category, rationale) + `build_suggested_actions(AssistantContext) -> list[SuggestedAction]`.
+  - Per-trigger generators: recent calibration validity warnings → "Explain calibration warnings" suggestion; `high_severity_count >= 3` → "Draft customer email" suggestion; selected finding present → per-finding explainer; customer + relevant screen (customers/sites/dashboard) → fleet rollup.
+  - Every suggestion carries a rationale (button tooltip discipline); deterministic ordering; pure function (no input mutation).
+- **New `terranova_operator/screens/approval_dialog.py`** (~150 LOC) — modal Qt approval dialog. `build_approval_gate(parent)` factory returns the closure the runner calls per side-effect tool. **No "trust this tool" / "approve all future calls" toggle** — every side-effect invocation requires a fresh modal traversal so the `approved_by_operator` audit field (#34) only records individually-traversed approvals.
+- **`AIAssistantPanel` extension** — preserves PR β''s `explain_calibration_warnings` + `explainFinished` surface unchanged (existing 9 Qt smoke tests + the regression guards stay green):
+  - New `ask_assistant(question)` entry point: builds `AssistantContext`; builds `AskRequest` with the workflow-context embedded; filters tools via `filter_tools_for_sensitivity`; routes via `get_client_for`; emits `ai_assistance.query` (#32) before the loop runs so the chain has a deterministic anchor; calls `run_assistant_loop` with `build_approval_gate(self)` + an audit-emit closure capturing the routing metadata; emits `ai_assistance.response` (#33) after the loop completes.
+  - New `set_context_snapshot(snapshot)` — MainWindow adapter passes a richer `ContextSnapshot` than what `set_site` auto-synthesises.
+  - New UI: free-text `QLineEdit` + Ask button + dynamically-built suggested-action buttons (each rebuilt per `set_site` / per snapshot).
+- **MainWindow integration** in `terranova_operator/main_window.py` — new `current_context_snapshot() -> ContextSnapshot` helper. Reads active screen index → screen_id via `_stack_index_by_id` reverse-lookup; reads `SitesScreen.selected_customer_slug()`; resolves `<repo>/customers/<slug>/` for tenant_dir; falls back to `[customer].slug` from site.toml when no customer is filter-selected. Best-effort throughout — every "selected X" lookup is wrapped so a future screen-state refactor never breaks the snapshot.
+- **No new audit events** in δ''.3 — events #32 / #33 / #34 from prior PRs all carry forward; the agent loop wires them through with the right routing metadata.
+- **Streamlit per-row "Explain this finding" button wiring** remains a deferred follow-up (called out in PR γ''s ship notes); it's ~30 LOC using γ''s `ask_about_finding` and can ship alongside any future small PR.
+- **Zero new dependencies.**
 
-#### PR δ''.3 — Suggested-action surfaces (after δ''.2)
+### PR ε'' — Memory + personalization + per-tenant fine-tune (deferred)
 
-~150 LOC + tests.
+**Intentionally deferred** until usage data from PR δ''.3 tells us what personalization is actually worth. The arc memo's original Q4 (memory architecture) recommended session-scoped for v1 (matches PR #67) + persistent in PR ε''; PR #67's lru-cached `is_available()` + `ChatMessage`-list session history already provide the session-scoped half. Persistent personalization is a customer-validation-driven feature; landing it before validation risks building the wrong shape.
 
-- Generalise PR β''s `AIAssistantPanel` to consume `AssistantContext` (δ''.1) + tool-use (δ''.2). Add a "Suggested actions" section: "your last run had 3 P0 findings — draft the customer email for those?" (operator approves before send).
-- Streamlit equivalent on the customer-PDF review side (or wherever the customer-facing assistant lands traffic).
-- Qt-side MainWindow adapter that plucks current state out + passes a `ContextSnapshot` to `build_assistant_context`. ~50 LOC inside `MainWindow`.
-- Operator-approval modal before any side-effect tool (`recategorise_tool`, email-draft send) runs.
+When PR ε'' picks up:
 
-### PR ε'' — Memory + personalization + per-tenant fine-tune
-
-~300 lines + tests. **Optional / customer-validation-driven.**
+When PR ε'' picks up:
 
 - Per-user style / verbosity preferences stored under `customers/<slug>/<user_id>/assistant_prefs.toml`.
 - Per-tenant prompt customisation (e.g. tenant's preferred technical depth).
 - Audit-event-mining for proactive suggestions ("your last 5 sites all had the same calibration warning — want to update your default emissivity?").
-- Defer until PR β''-δ'' usage data tells us what personalization is actually worth.
+- ~300 LOC + tests.
 
 ## Open scope questions — decide before PR α'' lands
 
@@ -229,80 +237,73 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 7. **Tool-use vs JSON-context-in-system-prompt** — PR #67 used JSON-in-system-prompt (simple, works for <100 findings). Tool-use lets the model query the audit log + classify outputs directly (cleaner, scales better). Recommend JSON-in-prompt for PR α''-γ'', tool-use lands in PR δ'' where it actually pays rent.
 8. **Failure-mode posture** — assistant down (Anthropic API outage, local model crash, env-var missing) means what? Recommend: assistant degrades silently to "AI assistance unavailable" + the surface still works without it. Operator workflows MUST NOT block on the assistant. Same posture as PR #67's `is_available()` gate.
 
-## Next-up after PR δ''.2 — PR δ''.3 (suggested-action surfaces)
+## Arc complete (2026-06-06) — what shipped, what didn't, what's next
 
-PR δ''.3 is the user-visible payoff for δ''.1 + δ''.2. Wires the
-existing `AIAssistantPanel` (PR β'') to consume the
-`AssistantContext` (δ''.1) and the tool-use surface (δ''.2) —
-turns the Process-screen panel from a single-shot calibration
-explainer into a context-aware assistant that can read recent
-events, compute fleet rollups, and suggest actions (with
-operator-approval before any side-effect tool runs).
+The adaptive-assistant arc closed on 2026-06-06 with PR #98 (δ''.3). **All six in-scope PRs landed across a single session**; the streak was clean-first-try on five of six and recovered on the second push for the two that broke (β'' on the headless-Qt `isVisible()` vs `isHidden()` flag; γ'' on the `sys.modules` test-pollution leak). Both lessons captured in commit messages so future sessions don't re-learn them.
 
-**No load-bearing decisions remaining** — Q1 / Q3 / Q5 / Q8 carry
-forward; Q7 already flipped to tool-use at δ''.2. **One small
-scope decision** to surface via AskUserQuestion before code: how
-much to bite. δ''.3 could land as:
+**Total as-shipped**: ~57 files touched across the arc, **+8782 / -58 LOC**, **+221 new tests**. Three new audit event types added + drift-guarded (`ai_assistance.query` / `.response` / `.tool_call` — events #32 / #33 / #34). Zero new production dependencies (`anthropic==0.105.2` was already pinned at `requirements.txt:103` for PR #67).
 
-| Option | Description |
-|---|---|
-| **A — single bite (~250 LOC)** | Qt MainWindow adapter + agent-loop wiring on `AIAssistantPanel` + suggested-action surfaces + operator-approval modal. All on the operator side; Streamlit customer surface deferred to a separate small PR. |
-| **B — even smaller bite (~150 LOC)** | δ''.3a: agent-loop on the existing `AIAssistantPanel` + Qt MainWindow adapter only. No suggested-action surface, no operator-approval modal yet. δ''.3b lands those after δ''.3a validates the loop works end-to-end. |
+**Customer-visible surfaces now live**:
 
-Recommend **Option A** since the prior small-bite discipline
-(α'' → β'' → γ'' → δ''.1 → δ''.2) means each piece has shipped
-with full test coverage; the agent-loop + suggested-action +
-approval-modal surfaces are well-scoped + interconnected enough
-that splitting them risks more churn than savings.
+- Operator-side: Process-screen `AIAssistantPanel` with single-shot calibration narrator (β'') + context-aware agent loop (δ''.3) + suggested-action surfaces + operator-approval modal for side-effect tools.
+- Customer-side: `frontend/customer_assistant.py` module (γ'') — broader than PR #67's chat. Pure-Python; Streamlit panel wiring stays a deferred follow-up.
+- Tool-use mode: three initial tools registered (`audit_log.read_events` / `dashboard.compute_rollup` / `classify.recategorise`) with per-tool sensitivity-class gates + side-effect approval flags.
 
-Concrete shape (per Option A):
+**Audit-log surface**:
 
-- **Qt-side MainWindow adapter** in
-  `terranova_operator/main_window.py` (~50 LOC). Exposes
-  `current_context_snapshot() -> ContextSnapshot` by reading the
-  current screen index + selected site + selected customer +
-  selected finding. The `AIAssistantPanel` calls this on every
-  user query.
-- **`AIAssistantPanel` extension** in
-  `terranova_operator/screens/ai_assistant_panel.py`:
-  - Replace single-shot `explain_calibration_warnings()` with an
-    agent-loop `ask_assistant(question)` that:
-    - Builds the `AssistantContext` via `build_assistant_context`.
-    - Filters tools via `filter_tools_for_sensitivity` per the
-      context's sensitivity class.
-    - Calls `get_client_for(...).ask_with_tools(request, tools)`.
-    - For each `tool_call` in the response: if `side_effects`,
-      surface an approval modal; if approved, run the tool via
-      its registered callable; emit `ai_assistance.tool_call`
-      (#34); collect results.
-    - Calls `ask_with_tools` again with `tool_results` until
-      `stop_reason == "end_turn"` or a configurable cap (say 5
-      rounds) is hit. Each tool run + each model round emits its
-      own audit event so the compliance chain stays
-      reconstructable.
-  - Suggested-action surface — on panel open, if the context has
-    recent calibration warnings or high-severity findings, the
-    panel renders a "Suggested actions" section with prompts the
-    operator can click to trigger the agent-loop with a canned
-    question.
-- **Operator-approval modal** — new Qt dialog
-  (`terranova_operator/screens/approval_dialog.py` or inlined in
-  the panel) that surfaces the side-effect tool's name + inputs +
-  what will happen. Operator clicks Approve → tool runs;
-  Reject → tool is skipped + `ai_assistance.tool_call` records
-  `approved_by_operator=False`.
-- **Tests** follow the PR β'' Qt smoke pattern:
-  - Pure-helper tests for the agent-loop control flow (mock
-    `ask_with_tools` + tool callables; verify the loop runs the
-    right tools + emits the right events + terminates correctly).
-  - Qt smoke tests (gated on PySide6 / pytestqt) for the panel's
-    button enablement + approval-modal rendering.
+- Three new event types added across the arc: `ai_assistance.query` (#32; every call attempted, regardless of outcome), `ai_assistance.response` (#33; outcome metadata), `ai_assistance.tool_call` (#34; per tool invocation with SHA-256 input hashing + metadata-only output summary). All three drift-guarded in `test_invariants` narrative + expected set.
+- Metadata-only contract: prompt text + response text + structured context + tool inputs + tool outputs all stay OFF the audit-log payload. Compliance reconstructability runs on hashes (`tool_inputs_hash`) + summaries (`tool_outputs_summary` carries counts + IDs only) + routing metadata (`surface` / `role` / `sensitivity_class` / `backend` / `side_effects` / `approved_by_operator`).
+- Retention class: life-of-platform per regulator-audit-trail floor — matches `cloud_service.enabled` + `data.destruction_certificate_issued` + the other regulator-replay artefacts.
 
-Deferred to small follow-ups (not in δ''.3 scope):
-- Streamlit customer surface (per-row "Explain this finding"
-  button using γ''s `ask_about_finding`; ~30 LOC).
-- PR ε'' memory + personalization (deferred until usage data
-  from δ''.3 tells us what personalization is worth).
+**Defense-in-depth**:
+
+- **Two-layer cloud-egress gate** for the tool surface: the `ToolDef.allowed_sensitivity_classes` allow-list at the tools layer (the model can't see tools it couldn't legitimately invoke) + the `get_client_for` routing-side gate at the client layer (BCSI / CEII / pseudonymised route to `UnavailableClient(backend_not_yet_wired)`). A bug in either alone does not produce a leak.
+- **Two-layer customer-data gate** for the surfaces: structural filter via `frontend/customer_view.py::filter_detections_for_customer` (working-agreement #2 tenant isolation; existing surface) + redact pre-flight via `tnv.ai.redact_for_egress` (allow-list per `(surface, sensitivity_class)`; α'' + γ''). Same belt-and-braces posture.
+- **No-bypass operator approval** for side-effect tools: every invocation requires a fresh modal traversal; no "trust this tool" / "approve all future calls" toggle. The `approved_by_operator` audit field (#34) only records individually-traversed approvals; defensive capture of the bypassed-approval case (should never happen in normal operation but the audit captures both states).
+
+**What's NOT in scope of this arc** (deferred to follow-on work):
+
+- **PR ε'' — Memory + personalization + per-tenant fine-tune**. Customer-validation-driven; defer until δ''.3 usage data tells us what personalization is worth. Original memo Q4 (memory architecture) recommended session-scoped for v1 (which PR #67's lru-cached `is_available()` + `ChatMessage`-list session history already provide) + persistent in PR ε''.
+- **Streaming response handling** (`messages.stream(...)`). Path B locked the non-streaming-first discipline at β''; the four assistance surfaces (β'' narrator + δ''.3 agent-loop + γ'' customer module + γ''.1 future Streamlit wiring) all run one-shot today.
+- **Streamlit per-row "Explain this finding" button wiring**. ~30 LOC using γ''s `ask_about_finding`; deferred at γ'' ship time. Can ship alongside ε'' or as a tiny standalone PR.
+- **Local LLM backend** for `BCSI` / `CEII` / `pseudonymised` classes. Today these route to `UnavailableClient(backend_not_yet_wired)`; a future PR α''' lands the local backend (likely `llama.cpp` or `vllm` against Llama 3.x / Mistral / Qwen) and the same `tnv.ai.get_client_for` factory routes to it without callers changing. Whether the local backend lands depends on (a) operator-laptop GPU memory floor and (b) BCSI / CEII customer demand — both flagged as open in the original memo's Q1.
+
+**Next obvious arc to pick up** (from `docs/handoff-prompts-2026-06-05.md`):
+
+- **SDK-shim arc** is still in flight — 3 of 6 PRs shipped (camera-cal substation modality closed via flirpy + DJI); PR γ.5 (DJI for solar R-JPEG) is the next natural step.
+- **Six unscoped customer-value items** from the 2026-06-05 three-perspective evaluation (anomaly clustering remains highest-ROI; per-anomaly QR codes; `tnv.delivery.cmms` webhook; pre-flight gate; radiometric provenance appendix; SDK-shim PR ε').
+
+(archived 2026-06-06 — pre-PR δ''.3 "Next-up after PR δ''.2" framing kept for context)
+
+> ## Next-up after PR δ''.2 — PR δ''.3 (suggested-action surfaces) — superseded
+>
+> PR δ''.3 is the user-visible payoff for δ''.1 + δ''.2. Wires the
+> existing `AIAssistantPanel` (PR β'') to consume the
+> `AssistantContext` (δ''.1) and the tool-use surface (δ''.2) —
+> turns the Process-screen panel from a single-shot calibration
+> explainer into a context-aware assistant that can read recent
+> events, compute fleet rollups, and suggest actions (with
+> operator-approval before any side-effect tool runs).
+>
+> **One small scope decision** to surface via AskUserQuestion
+> before code: Option A (single ~250 LOC bite — adapter + loop +
+> suggestions + modal) vs Option B (smaller split).
+>
+> Concrete shape (per Option A):
+>
+> - Qt MainWindow adapter exposing
+>   `current_context_snapshot() -> ContextSnapshot`.
+> - `AIAssistantPanel` extension with `ask_assistant(question)`
+>   agent loop + suggested-action surface.
+> - Operator-approval modal (`approval_dialog.py`) for
+>   side-effect tools.
+> - Pure-helper tests for the agent-loop control flow + Qt smoke
+>   tests for the panel.
+>
+> (As-shipped: Option A applied via AskUserQuestion before code.
+> 8 files, +1796/-0 LOC, +33 new tests. Clean first-try CI on
+> every shard. The agent-loop + approval-modal + suggestions all
+> landed together as recommended.)
 
 (archived 2026-06-06 — pre-PR δ''.2 "Next-up after PR δ''.1" framing kept for context)
 
