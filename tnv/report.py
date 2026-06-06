@@ -293,8 +293,17 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
     # unchanged. The XLSX export is filtered upstream in
     # ``tnv.analyze.run``; this filter keeps the PDF surface aligned.
     from tnv.cluster import is_cluster_primary_dict
+    from tnv.qr import generate_qr_data_uri_for_anomaly
     primary_anomalies = [a for a in anomalies if is_cluster_primary_dict(a)]
     decorated_punchlist = attach_repeat_from_iso(primary_anomalies)
+    # Per-anomaly QR codes — embed a `geo:` URI data URI per
+    # anomaly so the PDF report's anomaly-detail block can render
+    # a scannable QR next to the thermal/RGB pair. Field crews
+    # scan with a phone camera; system maps app opens with the
+    # location pinned. Empty data URI when QR generation fails
+    # (template guards with `{% if a.qr_data_uri %}`).
+    for a in decorated_punchlist:
+        a["qr_data_uri"] = generate_qr_data_uri_for_anomaly(a)
 
     context = ReportContext(
         branding=_terranova_branding(repo_root),
