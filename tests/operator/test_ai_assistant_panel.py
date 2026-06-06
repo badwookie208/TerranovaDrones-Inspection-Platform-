@@ -75,14 +75,20 @@ def test_panel_instantiates_without_site(qtbot):
 
 
 def test_panel_toggle_shows_card(qtbot):
+    """Toggle button flips the card's explicit hidden flag + the
+    collapsed state. Use isHidden() rather than isVisible() because
+    the test runs headless (parent never shown), so isVisible() is
+    always False regardless of the explicit setVisible flag."""
     panel = AIAssistantPanel()
     qtbot.addWidget(panel)
-    assert panel._card.isVisible() is False
+    assert panel.is_collapsed() is True
+    assert panel._card.isHidden() is True
     panel._toggle_btn.click()
-    assert panel._card.isVisible() is True
     assert panel.is_collapsed() is False
+    assert panel._card.isHidden() is False
     panel._toggle_btn.click()
-    assert panel._card.isVisible() is False
+    assert panel.is_collapsed() is True
+    assert panel._card.isHidden() is True
 
 
 # --------------------------------------------------------------------------- #
