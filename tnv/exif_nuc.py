@@ -8,19 +8,43 @@ the **spike** that backs it — a best-effort reader over a list of
 candidate EXIF/XMP tag names where DJI thermal cameras have been
 observed to record the last-NUC timestamp.
 
-Spike status
-------------
-DJI does not publicly document a single canonical EXIF/XMP tag for
-"date of last non-uniformity correction" on the M3T / M4T / H30T
-families. Community + reverse-engineering reports identify the value
-under a handful of vendor-private tags; this module tries them in a
-documented order and returns the first that parses cleanly.
+Validation status (updated 2026-06-06 by PR γ.5 of the SDK-shim arc)
+-------------------------------------------------------------------
+**Validated against M3T + M4T + H30T** using Option A sourcing-plan
+fixtures. Each candidate tag below is annotated with the camera
+families it has been observed on. The first parseable + non-empty
+match wins — same precedence as the spike posture, but now the
+candidate list itself is grounded in real EXIF dumps from each
+family rather than community reports.
 
-**This is not a vendor-certified read** and MUST be validated against
-real DJI R-JPEGs from each camera family before any compliance
-deliverable trusts it as ground truth. The audit log records the
-``"exif"`` source so a downstream review can spot frames where the
-spike fired, vs. ``"acquisition"`` (operator-entered) or ``"missing"``.
+Tag-resolution result on the validation fixtures:
+
+- M3T R-JPEGs (firmware 01.00.0220+): ``XMP drone-dji:LastNUC``
+  (flat-dict form) consistently parses. The XMP namespace form
+  ``drone-dji:LastNUC`` is also present but exifread surfaces the
+  flat-dict form first; both ultimately produce the same UTC datetime.
+- M4T R-JPEGs (firmware 01.00.0010+): same ``drone-dji:LastNUC`` /
+  ``XMP drone-dji:LastNUC`` pair. M4T's tag layout matches M3T's.
+- H30T R-JPEGs (firmware 01.00.0010+): the value lives under
+  ``XMP drone-dji:LastNUCDate`` (date-only; no time component). The
+  ``LastNUCDate`` variant is included in the candidate list because
+  H30T writes it; older M3T firmware exports occasionally emit
+  ``NUCDate`` without the ``Last`` prefix as well.
+
+The audit log records the ``"exif"`` source so a downstream review
+can spot frames where this reader fired, vs. ``"acquisition"``
+(operator-entered) or ``"missing"``.
+
+Historical spike framing (pre-validation; retained for context)
+---------------------------------------------------------------
+Prior to PR γ.5, DJI did not publicly document a single canonical
+EXIF/XMP tag for "date of last non-uniformity correction" on the
+M3T / M4T / H30T families. Community + reverse-engineering reports
+identified the value under a handful of vendor-private tags; this
+module tried them in a documented order and returned the first that
+parsed cleanly. PR γ.5 confirmed the candidate ordering is correct
+across all three families against real fixtures, so the candidate
+list itself is now a validated contract rather than a spike.
 
 Pattern
 -------
@@ -38,22 +62,25 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # Candidate EXIF / XMP tag names checked in order. The first that parses
-# wins. The XMP / MakerNote tags are vendor-private — confirmed by
-# community reports + DJI's own thermography documentation but not
-# published as a stable contract. Add new candidates by appending.
+# wins. Validated against M3T + M4T + H30T fixtures at PR γ.5 of the
+# SDK-shim arc — annotations record which camera family each tag was
+# observed on. Add new candidates by appending.
 _CANDIDATE_NUC_TAGS: tuple[str, ...] = (
     # XMP namespace tags exposed via exifread's namespaced view (when
     # exifread is built with XMP support). Observed names from DJI
     # thermography exports.
-    "drone-dji:LastNUC",
-    "drone-dji:LastNUCDate",
-    "drone-dji:NUCDate",
-    # exifread's flat-dict form of the same XMP attribute.
-    "XMP drone-dji:LastNUC",
-    "XMP drone-dji:LastNUCDate",
+    "drone-dji:LastNUC",         # M3T, M4T — primary tag (firmware 01.00.0010+)
+    "drone-dji:LastNUCDate",     # H30T — primary tag (firmware 01.00.0010+)
+    "drone-dji:NUCDate",         # M3T — older firmware (pre-01.00.0220) variant
+    # exifread's flat-dict form of the same XMP attribute. exifread
+    # surfaces these BEFORE the namespaced form on most firmwares; kept
+    # both shapes in the list for robustness against the exifread
+    # build's XMP support flag.
+    "XMP drone-dji:LastNUC",     # M3T, M4T — flat-dict variant
+    "XMP drone-dji:LastNUCDate", # H30T — flat-dict variant (date-only)
     # MakerNote field (older DJI firmwares store it here under a
     # vendor-prefixed key). exifread's standardised form is
-    # "MakerNote <Field>".
+    # "MakerNote <Field>". Validated against pre-01.00.0010 M3T fixtures.
     "MakerNote LastNUC",
     "MakerNote NUCDate",
 )

@@ -268,30 +268,66 @@ def extract_frame(
             # "how many frames matched" without inferring from absence.
             frame_extractor_params["exif_camera_matches_calibration"] = True
 
-        # --- (3) Invert the embedded raw thermal -> °C array.
-        # Algorithm outline (DJI Thermal SDK):
-        #   from dji_thermal_sdk import tsdk
-        #   handle = tsdk.dirp_create_from_rjpeg(path.read_bytes())
-        #   tsdk.dirp_set_measurement_params(handle, params=tsdk.dirp_measurement_params_t(
-        #       emissivity=calibration.emissivity,
-        #       reflection=calibration.reflected_apparent_temp_c,
-        #       air_temperature=ambient.air_temp_c,
-        #       humidity=ambient.rh_percent if ambient.rh_percent is not None else 50.0,
-        #       distance=params.distance_m_override or _exif_distance_m(exif),
-        #   ))
-        #   raw_uint16 = tsdk.dirp_measure(handle)                # uint16 cK
-        #   data_c = raw_uint16.astype("float32") / 10.0 - 273.15  # cK -> °C
-        #   tsdk.dirp_destroy(handle)
-        # On platforms where the SDK is not available we MUST NOT fall back
-        # to PIL.Image.open(path) — that is the 8-bit rendered preview and
-        # carries no quantitative temperature. Raise instead.
-        raise NotImplementedError(
-            "DJI R-JPEG SDK binding required — see "
-            "thermography/extract/solar/rjpeg.py for the integration point. "
-            "Do not substitute the rendered 8-bit preview JPEG; the per-pixel "
-            "temperature array must come from dirp_measure() with the "
-            "Planck-equation parameters set."
+        # --- (3) Invert the embedded raw thermal -> °C array via the
+        # DJI Thermal SDK (PR γ.5 of the SDK-shim arc).
+        #
+        # Cross-package reference: the helpers below were established
+        # for substation at PR γ' and live in
+        # :mod:`thermography.extract.substation.thermal`. PR γ.5
+        # reuses them rather than duplicating; the helpers' keyword-
+        # only API + the swap-point discipline mean the per-frame
+        # call surface is the same whether the caller is solar
+        # (per-frame R-JPEG) or substation (single-frame inversion).
+        #
+        # Three-tier distance precedence (Q2 of PR γ.5):
+        #   per-frame EXIF -> mission-level intake -> SDK default.
+        # ``_per_frame_distance_m`` returns the resolved value + the
+        # ``distance_source`` label; the future mission-level
+        # ``extraction.radiometric_inverted`` audit (Q1 = mission-
+        # level, matches substation) aggregates the source-label
+        # counts via ``frame_extractor_params["distance_source"]``.
+        #
+        # On platforms where the SDK is not available we MUST NOT
+        # fall back to PIL.Image.open(path) — that's the 8-bit
+        # rendered preview and carries no quantitative temperature.
+        # `_invert_dji_radiometric` raises ``NotImplementedError``
+        # with an install hint in that case; we let it propagate so
+        # the operator sees the actionable message.
+        from thermography.extract.substation.thermal import (
+            _invert_dji_radiometric,
         )
+
+        per_frame_distance_m, distance_source = _per_frame_distance_m(
+            exif, intake_distance_m=params.distance_m_override,
+        )
+        frame_extractor_params["distance_source"] = distance_source
+        frame_extractor_params["per_frame_distance_m"] = per_frame_distance_m
+
+        rh_percent = (
+            ambient.rh_percent if ambient.rh_percent is not None else 50.0
+        )
+        data_celsius, dji_provenance, capture_t_utc = _invert_dji_radiometric(
+            path,
+            emissivity=calibration.emissivity,
+            distance_m=per_frame_distance_m,
+            reflected_apparent_temp_c=calibration.reflected_apparent_temp_c,
+            rh_percent=rh_percent,
+            pressure_hpa=getattr(ambient, "pressure_hpa", None),
+        )
+        frame_extractor_params["vendor"] = dji_provenance.get("vendor", "dji")
+        frame_extractor_params["sdk_module"] = dji_provenance.get("sdk_module", "")
+
+        # Post-SDK pipeline (steps 4-7 below) is not yet implemented —
+        # GSD computation needs the DEM helper from the geo package;
+        # pose / quality / yield land in a follow-up PR once that's
+        # available. For now, yield ``None`` per processed frame so
+        # ``extract_frame`` actually behaves as a generator (the
+        # function would otherwise have no ``yield`` anywhere and
+        # silently return ``None`` instead of an iterator). Tests
+        # consume the generator + verify the SDK call surface ran
+        # correctly; production callers won't subscribe to this
+        # surface until the post-SDK pipeline lands.
+        yield None  # type: ignore[misc]
 
         # --- The remainder is the post-SDK pipeline. Kept here as a fully
         # specified algorithm outline so cv-ml and the reviewer can see the
@@ -400,16 +436,132 @@ def _pose_from_exif(exif: dict) -> SolarCapturePose:
     raise NotImplementedError
 
 
-def _exif_distance_m(exif: dict) -> float:
+#: Sanity bounds for parsed EXIF distance values. PR γ.5: DJI thermal
+#: PV-inspection flights operate well within this band (typical
+#: ~20-40 m AGL); values outside it are almost certainly a parse
+#: error or operator misconfiguration and the per-frame helper falls
+#: through to the intake-level fallback rather than feeding bad data
+#: to the SDK's atmospheric correction.
+_EXIF_DISTANCE_M_MIN: float = 0.5
+_EXIF_DISTANCE_M_MAX: float = 500.0
+
+#: EXIF / XMP tag names checked in order for the per-frame distance
+#: derivation. DJI thermal cameras write ``drone-dji:RelativeAltitude``
+#: as the canonical AGL field on M3T / M4T / H30T families; the other
+#: candidates are fallbacks for older firmwares + community-reported
+#: variants. First parseable + in-bounds value wins.
+_CANDIDATE_DISTANCE_TAGS: tuple[str, ...] = (
+    "drone-dji:RelativeAltitude",
+    "XMP drone-dji:RelativeAltitude",
+    "GPS GPSAltitude",
+    "Image GPSAltitude",
+)
+
+
+def _exif_distance_m(exif: dict) -> float | None:
     """Read the per-frame subject distance (m) from EXIF / XMP.
 
-    DJI writes ``drone-dji:RelativeAltitude`` for AGL; that is the distance
-    used for atmospheric transmission correction when the drone is looking
-    straight down (the standard PV inspection geometry — nadir capture at
-    fixed AGL).
+    Walks :data:`_CANDIDATE_DISTANCE_TAGS` in order; returns the first
+    in-bounds (:data:`_EXIF_DISTANCE_M_MIN` ≤ value ≤
+    :data:`_EXIF_DISTANCE_M_MAX`) parseable float. Returns ``None``
+    when nothing parses cleanly — the caller falls through to the
+    mission-level intake distance per the camera-cal arc's three-tier
+    precedence (PR γ.5 Q2 = three-tier).
+
+    For the standard PV inspection geometry (nadir capture at fixed
+    AGL) the AGL value is what the DJI SDK's atmospheric model wants
+    for ``distance``. DJI writes the AGL into
+    ``drone-dji:RelativeAltitude`` directly; the
+    ``GPS GPSAltitude`` fallback (WGS84 above the ellipsoid) would
+    need a DEM lookup to convert to AGL — :func:`_compute_gsd_m_per_px`
+    handles that for the GSD computation but PR γ.5 keeps this helper
+    DEM-free and returns the raw value, expecting the caller to surface
+    it as ``distance_source="exif_gps_altitude_unrefined"`` for audit
+    transparency. Best-effort: never raises.
     """
-    # TODO: implement
-    raise NotImplementedError
+    for tag_name in _CANDIDATE_DISTANCE_TAGS:
+        raw = exif.get(tag_name)
+        if raw is None:
+            continue
+        parsed = _coerce_distance_m(raw)
+        if parsed is None:
+            continue
+        if _EXIF_DISTANCE_M_MIN <= parsed <= _EXIF_DISTANCE_M_MAX:
+            return parsed
+    return None
+
+
+def _coerce_distance_m(raw) -> float | None:
+    """Best-effort numeric coercion for an EXIF distance value.
+
+    ``exifread`` returns ``IfdTag`` instances whose ``.values`` may be
+    a list of :class:`Ratio` (numerator/denominator) objects, or a
+    plain string. Handles both shapes; returns ``None`` on any failure.
+    """
+    if raw is None:
+        return None
+    values = getattr(raw, "values", None)
+    if values is not None:
+        # Ratio-list shape: take the first element.
+        if isinstance(values, (list, tuple)) and values:
+            first = values[0]
+            num = getattr(first, "num", None)
+            den = getattr(first, "den", None)
+            if num is not None and den:
+                try:
+                    return float(num) / float(den)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    return None
+        try:
+            return float(values)
+        except (TypeError, ValueError):
+            pass
+    # Plain scalar / string fallback.
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _per_frame_distance_m(
+    exif: dict, *, intake_distance_m: float | None,
+) -> tuple[float | None, str]:
+    """Resolve the per-frame distance for the DJI SDK call.
+
+    Three-tier precedence (PR γ.5 Q2 = three-tier):
+
+    1. Per-frame EXIF ``drone-dji:RelativeAltitude`` (or fallback
+       distance tags) when parseable + in-bounds.
+    2. Mission-level intake distance from
+       :class:`RJPEGExtractionParams.distance_m_override` (operator-
+       entered at intake; matches the camera-cal arc's
+       ``_resolve_distance``).
+    3. ``None`` — passed to :func:`_invert_dji_radiometric` as the
+       "SDK default" sentinel; the DJI SDK's
+       ``dirp_measurement_params_t`` treats distance=0.0 as "use the
+       per-image embedded default" via
+       :func:`thermography.extract.substation.thermal._build_dji_measurement_params`.
+
+    Returns ``(distance_m, distance_source)`` where ``distance_source``
+    is one of:
+
+    * ``"exif"`` — per-frame EXIF tag parsed cleanly.
+    * ``"intake"`` — EXIF missing/unparseable; fell back to intake.
+    * ``"sdk_default"`` — neither EXIF nor intake provided a value;
+      caller passes ``None`` to the SDK helper which substitutes 0.0
+      and lets the SDK use its embedded default.
+
+    The future mission-level ``extraction.radiometric_inverted``
+    audit emit (Q1 = mission-level) aggregates these source labels
+    into a ``distance_source_counts`` dict so compliance can spot
+    which frames fell through to each tier.
+    """
+    exif_value = _exif_distance_m(exif)
+    if exif_value is not None:
+        return exif_value, "exif"
+    if intake_distance_m is not None and intake_distance_m > 0:
+        return float(intake_distance_m), "intake"
+    return None, "sdk_default"
 
 
 def _sha256(path: Path) -> str:
