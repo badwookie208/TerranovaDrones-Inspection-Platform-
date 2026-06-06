@@ -853,7 +853,19 @@ def test_audit_log_known_event_types_documented():
     γ / δ supplies the current inspection's ``site_dir`` so the
     trail lands in the right audit log for compliance traceability.
     Best-effort emit — failures are caught + logged so an audit-log
-    write error never breaks the indexer."""
+    write error never breaks the indexer.
+    The 30th event is ``analysis.repeat_anomalies_matched`` (added
+    2026-06-05 by PR γ of the YoY trend arc) emitted from
+    :func:`tnv.analyze.run` once per analyze invocation that finds a
+    prior inspection at the same ``location_id``. Severity = info.
+    Carries ``prior_short_id`` / ``prior_flight_date_iso`` /
+    ``match_count`` / ``worsening_count`` / ``improving_count`` /
+    ``same_count`` / ``new_count`` / ``resolved_count``. Fires even on
+    the first-inspection path (no prior runs) with ``prior_short_id =
+    None`` + ``match_count = 0`` so compliance queries can count
+    "ran the matcher, no priors yet" runs directly without inferring
+    from absence. Best-effort emit — failures are caught + logged so
+    an audit-log write error never breaks analyze."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -867,6 +879,7 @@ def test_audit_log_known_event_types_documented():
         "calibration.atmospheric_transmittance_resolved",
         "extraction.radiometric_inverted",
         "site.run_indexed",
+        "analysis.repeat_anomalies_matched",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",

@@ -106,9 +106,26 @@ class ClassifiedAnomaly:
     kw_affected: float = 0.0           # Filled in by production_loss module
     annual_loss_usd: float = 0.0       # Filled in by production_loss module (per-anomaly $ loss)
     priority: str = "P3"               # Derived from severity via SEVERITY_TO_PRIORITY
+    # PR γ of the YoY trend arc — stamped by tnv.yoy.tag_repeat_anomalies
+    # when the analyze pipeline finds a prior inspection at the same
+    # location_id. None = either no prior run exists OR no match found.
+    # JSON-serialises directly via asdict; backward-compat with
+    # anomalies.json files written before this PR (deserialiser treats
+    # missing key as None — same posture as PR #79's review_state).
+    prior_run_match: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @property
+    def is_repeat(self) -> bool:
+        """Derived: ``True`` when ``prior_run_match`` is set.
+
+        Surfaces as the 🔁 marker column in the punchlist XLSX so field
+        crews can sort + prioritize known-bad modules. Renderers prefer
+        this property over reading the dict directly so a future schema
+        change to ``prior_run_match`` only updates one place."""
+        return self.prior_run_match is not None
 
 
 def _load_thresholds(repo_root: Optional[Path] = None) -> dict:

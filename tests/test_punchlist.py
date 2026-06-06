@@ -158,12 +158,15 @@ def test_export_xlsx_no_policy_writes_raw_values(tmp_path, sample_anomalies) -> 
     ws = wb.active
     rows = list(ws.iter_rows(values_only=True))
     assert rows[0][0] == "ID"
+    # PR γ of the YoY trend arc inserted "Repeat" between ID and
+    # Severity; column indices shifted by +1 from index 1 onward.
+    assert rows[0][1] == "Repeat"
     # Data rows are sorted high -> low.
     assert rows[1][0] == "a-high"
-    assert rows[1][1] == "High"
-    # Raw lat/lon preserved.
-    assert rows[1][4] == 31.97582
-    assert rows[1][5] == -102.07731
+    assert rows[1][2] == "High"
+    # Raw lat/lon preserved at the shifted indices.
+    assert rows[1][5] == 31.97582
+    assert rows[1][6] == -102.07731
 
 
 def test_export_xlsx_noop_policy_unchanged(tmp_path, sample_anomalies) -> None:
@@ -171,7 +174,7 @@ def test_export_xlsx_noop_policy_unchanged(tmp_path, sample_anomalies) -> None:
     out = export_xlsx(sample_anomalies, tmp_path / "noop.xlsx", policy=MaskingPolicy())
     ws = load_workbook(out).active
     rows = list(ws.iter_rows(values_only=True))
-    assert rows[1][4] == 31.97582  # raw lat untouched
+    assert rows[1][5] == 31.97582  # raw lat untouched (shifted +1 by PR γ)
 
 
 def test_export_xlsx_coord_precision_rounds_lat_lon(tmp_path, sample_anomalies) -> None:
@@ -181,7 +184,7 @@ def test_export_xlsx_coord_precision_rounds_lat_lon(tmp_path, sample_anomalies) 
     rows = list(ws.iter_rows(values_only=True))
     # Coordinates should be rounded — equality with raw is the failure case.
     for row in rows[1:]:
-        assert row[4] != 31.97582 or row[4] != row[5]
+        assert row[5] != 31.97582 or row[5] != row[6]
 
 
 def test_export_xlsx_redact_metadata_keys_masks_address(
@@ -191,9 +194,10 @@ def test_export_xlsx_redact_metadata_keys_masks_address(
     out = export_xlsx(sample_anomalies, tmp_path / "redact.xlsx", policy=policy)
     ws = load_workbook(out).active
     rows = list(ws.iter_rows(values_only=True))
-    # Column 4 (index 3) is "Inverter / String / Module" = address.
+    # "Inverter / String / Module" = address is at index 4 after the
+    # PR γ Repeat column insert (was 3 before).
     for row in rows[1:]:
-        assert row[3] == "<redacted>"
+        assert row[4] == "<redacted>"
 
 
 def test_export_xlsx_redact_path_segments_masks_substrings(
@@ -204,7 +208,7 @@ def test_export_xlsx_redact_path_segments_masks_substrings(
     ws = load_workbook(out).active
     rows = list(ws.iter_rows(values_only=True))
     # INV-03 anomalies have their address segment redacted; INV-02 untouched.
-    addresses = [r[3] for r in rows[1:]]
+    addresses = [r[4] for r in rows[1:]]
     assert all("INV-03" not in addr for addr in addresses)
     assert any("INV-02" in addr for addr in addresses)
 

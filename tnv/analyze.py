@@ -26,9 +26,12 @@ import sys
 import tomllib
 from pathlib import Path
 
+from .audit_log import emit as _audit_emit
 from .classify import RawAnomaly, ClassifiedAnomaly, classify
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .punchlist import export_all
+from .site_history import list_runs_for_location, location_id_from_site_toml
+from .yoy import TaggingStats, tag_repeat_anomalies
 
 
 def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
@@ -82,6 +85,12 @@ def run(site_dir: Path) -> dict:
     classified = compute_per_anomaly_loss(classified, lm)
     summary = summarize(classified, lm)
 
+    # 2b. YoY repeat-anomaly tagging (PR γ of the YoY trend arc).
+    # Best-effort — failures fall back to "no tagging applied" so a
+    # missing prior run / unparseable site.toml / audit-log write
+    # failure never breaks the analyze pipeline.
+    tagging_stats = _apply_repeat_tagging(site_dir, cfg, classified)
+
     # 3. Write JSON for report.py
     analysis_dir = site_dir / "analysis"
     analysis_dir.mkdir(parents=True, exist_ok=True)
@@ -112,6 +121,89 @@ def run(site_dir: Path) -> dict:
         "anomaly_count": summary["anomaly_count"],
         "annual_loss_usd": summary["annual_revenue_loss_usd"],
     }
+
+
+def _apply_repeat_tagging(
+    site_dir: Path,
+    cfg: dict,
+    classified: list[ClassifiedAnomaly],
+) -> TaggingStats:
+    """Tag repeat anomalies in *classified* against the most-recent
+    prior inspection at the same ``location_id``.
+
+    Best-effort throughout — every failure path falls through to "no
+    tagging applied + empty stats" so the analyze pipeline never
+    breaks on missing prior runs / unparseable site.toml / audit-log
+    write errors. Emits ``analysis.repeat_anomalies_matched`` per
+    invocation (even on the no-prior-runs path) for compliance
+    traceability.
+
+    Repo-root lookup walks up from *site_dir* until it finds a
+    ``sites/`` sibling — same convention the rest of ``tnv.*`` uses.
+    """
+    repo_root = _find_repo_root(site_dir)
+    location_id: str | None = None
+    if repo_root is not None:
+        location_id = location_id_from_site_toml(
+            site_dir / "site.toml",
+            short_id=cfg.get("site", {}).get("short_id"),
+        )
+
+    prior_run = None
+    if repo_root is not None and location_id:
+        try:
+            runs = list_runs_for_location(repo_root, location_id)
+        except Exception:  # pragma: no cover — best-effort
+            runs = []
+        # Filter out the current run (matches by short_id) so the
+        # tagger doesn't compare current against itself.
+        current_short_id = cfg.get("site", {}).get("short_id", "")
+        prior_runs = [r for r in runs if r.short_id != current_short_id]
+        if prior_runs:
+            prior_run = prior_runs[-1]
+
+    stats = tag_repeat_anomalies(classified, prior_run)
+    _emit_repeat_matched(site_dir, cfg, stats)
+    return stats
+
+
+def _find_repo_root(site_dir: Path) -> Path | None:
+    """Walk up from *site_dir* until a ``sites/`` sibling appears."""
+    for parent in [site_dir.parent, *site_dir.parents]:
+        if (parent / "sites").is_dir():
+            return parent
+    return None
+
+
+def _emit_repeat_matched(
+    site_dir: Path, cfg: dict, stats: TaggingStats
+) -> None:
+    """Best-effort audit emit. Catches all exceptions so an audit-log
+    write failure never breaks the analyze pipeline."""
+    try:
+        detect_cfg = cfg.get("detect", {}) if isinstance(cfg.get("detect"), dict) else {}
+        _audit_emit(
+            site_dir=site_dir,
+            tenant_id=str(detect_cfg.get("tenant_id", "")),
+            site_id=str(detect_cfg.get("site_id", "")),
+            mission_id=str(detect_cfg.get("mission_id", "")),
+            domain="solar",
+            actor="tnv.analyze.run",
+            event_type="analysis.repeat_anomalies_matched",
+            severity="info",
+            details={
+                "prior_short_id": stats.prior_short_id,
+                "prior_flight_date_iso": stats.prior_flight_date_iso,
+                "match_count": stats.match_count,
+                "worsening_count": stats.worsening_count,
+                "improving_count": stats.improving_count,
+                "same_count": stats.same_count,
+                "new_count": stats.new_count,
+                "resolved_count": stats.resolved_count,
+            },
+        )
+    except Exception:  # pragma: no cover — best-effort
+        pass
 
 
 def cli() -> int:
