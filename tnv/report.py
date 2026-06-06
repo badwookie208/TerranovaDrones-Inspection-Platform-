@@ -69,6 +69,7 @@ class ReportContext:
     report: dict
     yoy: dict | None
     sparkline_svg: str
+    provenance: dict
 
 
 def _load_toml(path: Path) -> dict:
@@ -286,6 +287,18 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         site_dir, site_cfg, audit_site_dir=site_dir
     )
     yoy_dict, sparkline_svg = yoy_template_payload(yoy_report)
+    # Radiometric provenance appendix — reads the three calibration /
+    # extraction events out of analysis/audit_log.jsonl and surfaces
+    # them as a regulator-replayable appendix. Best-effort: an absent
+    # audit log produces an "available=False" payload + the template
+    # renders the "not on file" sentinel rather than a partial section.
+    from tnv.provenance import (
+        build_provenance_report,
+        provenance_template_payload,
+    )
+    provenance_dict = provenance_template_payload(
+        build_provenance_report(site_dir)
+    )
     # Anomaly-clustering item — de-dup the PDF punchlist + anomaly-
     # detail sections to one row per cluster (the primary). Pre-cluster
     # anomalies.json files have `cluster_id` absent → treated as
@@ -325,6 +338,7 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         },
         yoy=yoy_dict,
         sparkline_svg=sparkline_svg,
+        provenance=provenance_dict,
     )
 
     if yoy_report is not None:
