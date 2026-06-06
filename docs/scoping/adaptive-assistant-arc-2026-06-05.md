@@ -1,7 +1,7 @@
 # Adaptive AI assistant arc — scoping memo
 
-**Status:** in flight. PRs α'' + β'' shipped (PRs #93 + #94). PR γ'' open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' scope = **Path B** (non-streaming first; streaming follow-up). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure).
-**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B resolved; PRs α'' + β'' both shipped)
+**Status:** in flight. PRs α'' + β'' + γ'' shipped (PRs #93 + #94 + #95). PR δ'' open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure).
+**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B resolved; PRs α'' + β'' + γ'' all shipped)
 **Driver:** Platform-owner question 2026-06-05 ("can you build an
 adaptive AI assistant that provides help to operator and customer while
 using this platform"). The platform already has the Anthropic SDK
@@ -124,14 +124,29 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 - **No new dependencies.** Operator side already depends on PySide6 + pytestqt for its existing Qt panels.
 - CI green on all four shards after the fix (operator shard 4m 2s).
 
-### PR γ'' — Customer-side broadening (extend PR #67's surface)
+### PR γ'' — Customer-side broadening ✅ SHIPPED (PR #95, 2026-06-06)
 
-~200 lines + tests.
+~200 LOC + tests as scoped; **as-shipped: 5 files, +856 / -8 LOC, +25 new tests** (17 customer_assistant + 8 redact policy). Heavier than estimate because the test coverage came in larger than expected — the five-class redact policy matrix × the audit-emit drift guards × the tenant-gate routing assertions each deserved their own surface. **Streamlit per-row "Explain this finding" inline button wiring deferred** to a small follow-up PR (same Path B discipline that worked for β''; the pure-Python testable surface lands first, the UI wiring is trivial once it exists).
 
-- Extend `frontend/customer_pdf_chat.py` to a broader `frontend/customer_assistant.py` covering the customer-portal + delivery surfaces, not just the customer-PDF review view.
-- New "explain this finding" inline button on every row of `review_data.py`'s findings table.
-- ROI / annual_loss_usd rollup query support — assistant pulls from the structured findings exactly as PR #67 does today.
-- Customer auth-tenant filter — assistant context-scope honours `frontend/customer_view.py:51-91`'s working-agreement #2 tenant gate. Tenant A's customer can never see tenant B's data even by prompting for it; redact pre-flight + structural filter.
+- **New `frontend/customer_assistant.py`** (~280 LOC) — broader customer surface than PR #67's `customer_pdf_chat`:
+  - `ask_about_findings(findings, user_question, *, history, site_dir, tenant_id, tenant_dir, sensitivity_class) -> str` — full-findings rollup queries (ROI / annual_loss_usd; "show me only P0+P1"; "compare to prior inspections").
+  - `ask_about_finding(finding, user_question, *, ...) -> str` — thin wrapper for the per-row "Explain this finding" use case. Canonical "Explain this finding in plain language, including its impact on annual revenue, and what action to take." question when `user_question` is blank.
+  - `is_available()` — lru-cached env-var + SDK probe (matches PR #67 / PR α'' shape).
+  - Pure-Python; no Streamlit imports. Streamlit panels can swap to it incrementally.
+- **`tnv/ai/redact.py`** — 5 new `(customer_assistant, sensitivity_class)` policies for the solar `ClassifiedAnomaly` shape (id / lat / lon / class_slug / class_name / severity / confidence / delta_t_c / kw_affected / annual_loss_usd / priority / address / recommended_action / production_derate / rgb_thumbnail / thermal_thumbnail / prior_run_match):
+  - `public` — full operational shape; thumbnails always filtered (base64 blobs).
+  - `farmer_confidential` — drops `production_derate` (internal modelling input); coords rounded to 5dp (~1m); dotted-key drill-in on `prior_run_match` keeps only `delta_direction` + `prior_short_id` (filters `prior_anomaly_id` / `prior_severity` / `match_method` which are BCSI-adjacent identifiers).
+  - `BCSI` — tightest customer-portal egress: id / class_name / severity / priority / delta_t_c / annual_loss_usd. No coords, no address, no recommended_action. Belt-and-braces over the router's `UnavailableClient` gate.
+  - `CEII` — even tighter; drops the loss figure (substation / methane loss figures are CEII-adjacent).
+  - `pseudonymised` — drops address (re-identification field); coords rounded to 2dp (~1km grid).
+- **Tenant-scoping discipline locked**:
+  - **Structural filter** — callers pass already-tenant-filtered findings via `frontend/customer_view.py::filter_detections_for_customer` (working-agreement #2; existing surface).
+  - **Redact pre-flight** — `redact_for_egress` is the belt-and-braces layer; a bug in either alone does not produce a leak.
+  - **Per-tenant cloud opt-in** — honoured via the existing `cloud_service.enabled` event keyed on `use_anthropic_api`; `tenant_dir` parameter threads through.
+- **Audit events #32 + #33** fire on every call attempted with `surface="customer_assistant"` + `role="customer"`. Compliance trail: an attempted call against `BCSI` content records `unavailable_reason="backend_not_yet_wired"` on the response event even though the customer just sees "AI assistance unavailable" — the audit log captures every attempt regardless of routing outcome (matches the contract PR α'' established for cost accounting + cloud-LLM egress review).
+- **Second streak break documented**: PR #95's first CI push failed the tnv shard on 4 tests in `tests/frontend/test_customer_pdf_chat.py` (PR #67's existing tests). Root cause: my `_stub_anthropic` helper used bare `sys.modules["anthropic"] = SimpleNamespace()` assignment, which `monkeypatch.setattr` doesn't revert. The SimpleNamespace stub leaked into subsequent test files — when `test_customer_pdf_chat.py` ran later in the same pytest session and tried `monkeypatch.setattr(_anthropic_mod, "Anthropic", stub)`, it failed with `AttributeError: namespace() has no attribute 'Anthropic'`. The bug existed latently in `test_ai_client.py` since PR α''; PR α'' was lucky on file ordering, PR γ''s new `test_customer_assistant.py` shifted ordering and exposed the leak. Fixed in commit `f8190ed` by using `monkeypatch.setitem(sys.modules, "anthropic", ...)` so the stub is reverted at teardown; same fix applied retroactively to `test_ai_client.py`. **Two streak-breaks in this arc** (β''s headless-Qt visibility flag; γ''s sys.modules leak); both CI-environment-only issues; both discipline lessons captured in commit messages.
+- **Zero new dependencies.** `anthropic` already pinned for PR #67.
+- CI green on all four shards after the fix.
 
 ### PR δ'' — Workflow-context-aware operator helper
 
@@ -163,51 +178,103 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 7. **Tool-use vs JSON-context-in-system-prompt** — PR #67 used JSON-in-system-prompt (simple, works for <100 findings). Tool-use lets the model query the audit log + classify outputs directly (cleaner, scales better). Recommend JSON-in-prompt for PR α''-γ'', tool-use lands in PR δ'' where it actually pays rent.
 8. **Failure-mode posture** — assistant down (Anthropic API outage, local model crash, env-var missing) means what? Recommend: assistant degrades silently to "AI assistance unavailable" + the surface still works without it. Operator workflows MUST NOT block on the assistant. Same posture as PR #67's `is_available()` gate.
 
-## Next-up after PR β'' — PR γ'' (customer-side broadening)
+## Next-up after PR γ'' — PR δ'' (workflow-context-aware operator helper)
 
-PR γ'' broadens the AI assistance surface to the customer side.
-The `frontend/customer_pdf_chat.py` surface already exists (PR #67,
-refactored to route through `tnv/ai/` at PR α''); γ'' extends that
-shape across the customer portal + delivery surfaces and adds the
-"explain this finding" inline button on the findings table.
+PR δ'' is the **heaviest leg of the arc** per the original plan
+(~400 LOC + tests; 2-3 sessions on its own and could be split into
+multiple PRs). Generalises PR β''s narrow calibration narrator
+into a context-aware operator assistant that knows the operator's
+current screen + site + customer + finding + open audit events,
+and adds tool-use mode so the assistant can execute platform
+operations (audit-log query, `tnv.dashboard` rollup,
+`tnv.classify` re-categorise) with operator approval.
 
-**No load-bearing decisions remaining** — Q1 hybrid routing is
-already in place; Q3 / Q5 / Q7 / Q8 carry forward from α''. The
-working-agreement #2 tenant-isolation gate at
-`frontend/customer_view.py:51-91` is the load-bearing structural
-filter; γ'' applies it identically to the assistant context.
+**No load-bearing decisions remaining** — Q1 hybrid routing,
+Q3 per-tenant opt-in, Q5 allow-list redaction, Q7 (now flipping to
+tool-use for δ''), Q8 silent degradation all carry forward.
 
-Concrete shape:
+**One small decision to surface via AskUserQuestion before code**:
+the PR's scope-bite. Δ'' could land as a single big PR (~400 LOC)
+or split into 3 smaller PRs:
 
-- **New `frontend/customer_assistant.py`** — generalises PR #67's
-  customer_pdf_chat surface to handle the customer-portal +
-  delivery contexts. Same `ask` API; same `tnv.ai` client routing.
-  Pre-staged `customer_assistant` rules block already lives in
-  `tnv/ai/prompts.py::_SURFACE_RULES` since PR α''.
-- **Per-row "Explain this finding" button** on the findings table
-  in `frontend/customer_pdf_review.py` (or the equivalent surface
-  for the customer portal). One AI call per finding; uses the
-  existing `tnv.ai.redact.redact_for_egress` policy keyed on the
-  surface + sensitivity_class.
-- **ROI / annual_loss_usd rollup query support** — the assistant
-  pulls from the structured findings exactly as PR #67 does today;
-  the prompt builder embeds the rollup numbers as part of the JSON
-  context.
-- **Tenant-scope gate**: `frontend/customer_view.py:51-91`'s
-  working-agreement #2 `tenant_id` filter applies to the assistant
-  context-scope. Tenant A's customer can never see tenant B's data
-  even by prompting for it — structural filter at the
-  `customer_view.py` layer (already in place) + redact pre-flight
-  via `tnv.ai.redact.redact_for_egress` (already in place since
-  α''). Belt-and-braces.
-- **Audit events #32 + #33** fire with
-  `surface="customer_assistant"` + `role="customer"`. Per-tenant
-  cloud opt-in via the existing `cloud_service.enabled` event still
-  applies; customers without opt-in see "AI assistance
-  unavailable: tenant_not_opted_in".
-- **~250 LOC + tests.** Reuses the Path B (non-streaming first)
-  decision from β''; streaming for the customer surface follows
-  the same trajectory.
+| Option | Description |
+|---|---|
+| **A — single bite** | Land δ'' as a single PR covering: AssistantContext + workflow-context binding + tool-use mode + suggested-action surfaces. ~400 LOC + tests. |
+| **B — three small bites** | δ''.1 = `terranova_operator/services/assistant_context.py` (pure-helper); δ''.2 = tool-use mode wiring to `ClaudeAPIClient.ask_with_tools` + tool registry; δ''.3 = suggested-action surfaces in the existing `AIAssistantPanel` + the Streamlit `customer_pdf_review`. |
+| **C — defer** | Skip δ'' for now; land the small Streamlit wiring PR (per-row "Explain this finding" button using PR γ''s `ask_about_finding`) as the next adaptive-assistant work; come back to δ'' once that ships. |
+
+Concrete shape (per Option B which the discipline pattern
+recommends):
+
+- **`terranova_operator/services/assistant_context.py`** —
+  `build_assistant_context(main_window_state) -> AssistantContext`.
+  Pure-Python; reads the operator's current screen identifier +
+  selected site + customer + finding + recent audit events; emits
+  an `AssistantContext` dataclass the panel + tool-use surface
+  consume. Qt-free for test surface; the `MainWindow` adapter sits
+  in the Qt layer.
+- **Tool-use mode** — extend `tnv.ai.ClaudeAPIClient` with an
+  `ask_with_tools(request, tools)` method that uses the Anthropic
+  SDK's `messages.create(... tools=[...])` shape. Tool registry in
+  a new `tnv/ai/tools/` package: `tools/audit_log.py` (read events
+  by site / event_type / since); `tools/dashboard.py` (compute a
+  fleet rollup); `tools/classify.py` (re-categorise an anomaly).
+  Each tool call is audit-logged separately as
+  `ai_assistance.tool_call` (a new event type #34).
+- **Suggested-action surfaces** — `AIAssistantPanel` gains a
+  "Suggested actions" section: "your last run had 3 P0 findings —
+  draft the customer email for those?" (operator approves before
+  send). One-shot calls; no streaming yet (defer to a later PR per
+  Path B).
+- **Audit events** — events #32 + #33 carry forward;
+  `ai_assistance.tool_call` (#34) NEW. Drift-guarded in
+  `test_invariants` narrative + expected set per the established
+  pattern.
+
+Deferred to a small follow-up PR (already implicit at PR γ''
+ship): the per-row "Explain this finding" Streamlit button wiring
+in `frontend/customer_pdf_review.py` (or the customer portal's
+findings table). The pure module `ask_about_finding` already ships;
+the wiring is ~30 LOC of Streamlit code.
+
+(archived 2026-06-06 — pre-PR γ'' "Next-up after PR β''" framing kept for context)
+
+> ## Next-up after PR β'' — PR γ'' (customer-side broadening)
+>
+> PR γ'' broadens the AI assistance surface to the customer side.
+> The `frontend/customer_pdf_chat.py` surface already exists (PR #67,
+> refactored to route through `tnv/ai/` at PR α''); γ'' extends that
+> shape across the customer portal + delivery surfaces and adds the
+> "explain this finding" inline button on the findings table.
+>
+> **No load-bearing decisions remaining** — Q1 hybrid routing is
+> already in place; Q3 / Q5 / Q7 / Q8 carry forward from α''. The
+> working-agreement #2 tenant-isolation gate at
+> `frontend/customer_view.py:51-91` is the load-bearing structural
+> filter; γ'' applies it identically to the assistant context.
+>
+> Concrete shape:
+>
+> - **New `frontend/customer_assistant.py`** — generalises PR #67's
+>   customer_pdf_chat surface to handle the customer-portal +
+>   delivery contexts. Same `ask` API; same `tnv.ai` client routing.
+>   Pre-staged `customer_assistant` rules block already lives in
+>   `tnv/ai/prompts.py::_SURFACE_RULES` since PR α''.
+> - **Per-row "Explain this finding" button** on the findings table
+>   in `frontend/customer_pdf_review.py` (or the equivalent surface
+>   for the customer portal).
+> - **ROI / annual_loss_usd rollup query support**.
+> - **Tenant-scope gate**: structural filter (already in place) +
+>   redact pre-flight (already in place since α''). Belt-and-braces.
+> - **Audit events #32 + #33** fire with
+>   `surface="customer_assistant"` + `role="customer"`.
+> - **~250 LOC + tests.**
+>
+> (As-shipped: pure module + redact policies landed in PR γ''; the
+> per-row Streamlit button wiring deferred to a small follow-up.
+> Second streak break of the arc — `sys.modules` test-pollution from
+> a `_stub_anthropic` helper leaked into PR #67's tests on a
+> different file-ordering than PR α''. Fix in commit `f8190ed`.)
 
 (archived 2026-06-06 — pre-PR β'' "Next-up after PR α''" framing kept for context)
 
