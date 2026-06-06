@@ -933,7 +933,24 @@ def test_audit_log_known_event_types_documented():
     audit-trail floor. Tool calls (especially side-effect ones)
     are the kind of artefact a regulator or per-tenant DPA will
     replay for the life of the engagement; chain reconstructability
-    is the load-bearing audit invariant."""
+    is the load-bearing audit invariant.
+    The 35th event is ``analysis.anomalies_clustered`` (added
+    2026-06-06 by the anomaly-clustering item — the highest-ROI
+    unscoped customer-value move from the 2026-06-05 three-
+    perspective evaluation) emitted from :func:`tnv.analyze.run`
+    once per analyze invocation that runs the cluster pass.
+    Severity = info. Carries ``cluster_count`` (number of resulting
+    clusters), ``total_anomalies`` (input list size),
+    ``dedupped_anomaly_count`` (= cluster_count; what O&M crews
+    see in the XLSX punchlist after de-dup), ``max_cluster_size``
+    (largest cluster's constituent count — the "worst" multi-frame
+    defect), ``avg_cluster_size`` (float), and
+    ``spatial_tolerance_m`` (the tolerance the clusterer ran with;
+    default 2.0 m). Fires even when no anomalies clustered (every
+    record is its own singleton; ``cluster_count = total_anomalies``)
+    for compliance traceability across runs. Best-effort emit —
+    failures are caught + logged so an audit-log write error
+    never breaks analyze."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -949,6 +966,7 @@ def test_audit_log_known_event_types_documented():
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
         "analysis.yoy_panel_rendered",
+        "analysis.anomalies_clustered",
         "ai_assistance.query",
         "ai_assistance.response",
         "ai_assistance.tool_call",

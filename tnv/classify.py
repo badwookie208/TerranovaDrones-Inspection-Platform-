@@ -113,6 +113,17 @@ class ClassifiedAnomaly:
     # anomalies.json files written before this PR (deserialiser treats
     # missing key as None — same posture as PR #79's review_state).
     prior_run_match: Optional[dict] = None
+    # Anomaly clustering (highest-ROI item from the 2026-06-05
+    # three-perspective evaluation) — stamped by tnv.cluster.cluster_anomalies
+    # when the analyze pipeline groups co-located same-class anomalies.
+    # cluster_id == this anomaly's id when this anomaly IS the primary
+    # of its cluster; cluster_id == primary's id when this anomaly is a
+    # constituent. cluster_size = 1 for singletons (default). Backward-
+    # compat with pre-cluster anomalies.json files: missing key defaults
+    # to None / 1 (the dataclass defaults) — same three-layer pattern PR
+    # α of YoY established for the location_id field.
+    cluster_id: Optional[str] = None
+    cluster_size: int = 1
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -126,6 +137,20 @@ class ClassifiedAnomaly:
         this property over reading the dict directly so a future schema
         change to ``prior_run_match`` only updates one place."""
         return self.prior_run_match is not None
+
+    @property
+    def is_cluster_primary(self) -> bool:
+        """Derived: ``True`` when this anomaly is the primary of its
+        cluster (or a pre-cluster singleton).
+
+        Surfaces as the de-dup gate in the XLSX export + the PDF
+        report punchlist: only primaries are rendered. Pre-cluster
+        records (``cluster_id is None``) are treated as their own
+        cluster's primary so existing exports keep working unchanged.
+        """
+        if self.cluster_id is None:
+            return True
+        return self.cluster_id == self.id
 
 
 def _load_thresholds(repo_root: Optional[Path] = None) -> dict:

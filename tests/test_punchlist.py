@@ -159,14 +159,19 @@ def test_export_xlsx_no_policy_writes_raw_values(tmp_path, sample_anomalies) -> 
     rows = list(ws.iter_rows(values_only=True))
     assert rows[0][0] == "ID"
     # PR γ of the YoY trend arc inserted "Repeat" between ID and
-    # Severity; column indices shifted by +1 from index 1 onward.
+    # Severity (column indices shifted +1 from index 1). The
+    # anomaly-clustering item then inserted "Cluster size" at
+    # index 2 (another +1 shift from index 2 onward).
     assert rows[0][1] == "Repeat"
+    assert rows[0][2] == "Cluster size"
     # Data rows are sorted high -> low.
     assert rows[1][0] == "a-high"
-    assert rows[1][2] == "High"
-    # Raw lat/lon preserved at the shifted indices.
-    assert rows[1][5] == 31.97582
-    assert rows[1][6] == -102.07731
+    assert rows[1][3] == "High"  # severity shifted from 2 -> 3
+    # Raw lat/lon preserved at the shifted indices (PR γ Repeat
+    # +1, anomaly-clustering Cluster size another +1 = total +2
+    # from the pre-PR-γ layout, +1 from the pre-cluster layout).
+    assert rows[1][6] == 31.97582
+    assert rows[1][7] == -102.07731
 
 
 def test_export_xlsx_noop_policy_unchanged(tmp_path, sample_anomalies) -> None:
@@ -174,7 +179,7 @@ def test_export_xlsx_noop_policy_unchanged(tmp_path, sample_anomalies) -> None:
     out = export_xlsx(sample_anomalies, tmp_path / "noop.xlsx", policy=MaskingPolicy())
     ws = load_workbook(out).active
     rows = list(ws.iter_rows(values_only=True))
-    assert rows[1][5] == 31.97582  # raw lat untouched (shifted +1 by PR γ)
+    assert rows[1][6] == 31.97582  # raw lat untouched (shifted +1 by PR γ then +1 by cluster)
 
 
 def test_export_xlsx_coord_precision_rounds_lat_lon(tmp_path, sample_anomalies) -> None:
@@ -184,7 +189,7 @@ def test_export_xlsx_coord_precision_rounds_lat_lon(tmp_path, sample_anomalies) 
     rows = list(ws.iter_rows(values_only=True))
     # Coordinates should be rounded — equality with raw is the failure case.
     for row in rows[1:]:
-        assert row[5] != 31.97582 or row[5] != row[6]
+        assert row[6] != 31.97582 or row[6] != row[7]
 
 
 def test_export_xlsx_redact_metadata_keys_masks_address(
@@ -194,10 +199,11 @@ def test_export_xlsx_redact_metadata_keys_masks_address(
     out = export_xlsx(sample_anomalies, tmp_path / "redact.xlsx", policy=policy)
     ws = load_workbook(out).active
     rows = list(ws.iter_rows(values_only=True))
-    # "Inverter / String / Module" = address is at index 4 after the
-    # PR γ Repeat column insert (was 3 before).
+    # "Inverter / String / Module" = address is at index 5 after the
+    # anomaly-clustering Cluster size insert (was 4 after the PR γ
+    # Repeat column insert, 3 before that).
     for row in rows[1:]:
-        assert row[4] == "<redacted>"
+        assert row[5] == "<redacted>"
 
 
 def test_export_xlsx_redact_path_segments_masks_substrings(
@@ -208,7 +214,7 @@ def test_export_xlsx_redact_path_segments_masks_substrings(
     ws = load_workbook(out).active
     rows = list(ws.iter_rows(values_only=True))
     # INV-03 anomalies have their address segment redacted; INV-02 untouched.
-    addresses = [r[4] for r in rows[1:]]
+    addresses = [r[5] for r in rows[1:]]
     assert all("INV-03" not in addr for addr in addresses)
     assert any("INV-02" in addr for addr in addresses)
 

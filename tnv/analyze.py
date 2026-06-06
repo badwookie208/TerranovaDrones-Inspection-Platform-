@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .audit_log import emit as _audit_emit
 from .classify import RawAnomaly, ClassifiedAnomaly, classify
+from .cluster import ClusteredAnomaly, cluster_anomalies
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .punchlist import export_all
 from .site_history import list_runs_for_location, location_id_from_site_toml
@@ -91,6 +92,15 @@ def run(site_dir: Path) -> dict:
     # failure never breaks the analyze pipeline.
     tagging_stats = _apply_repeat_tagging(site_dir, cfg, classified)
 
+    # 2c. Anomaly clustering (highest-ROI item from the 2026-06-05
+    # three-perspective evaluation). Stamps cluster_id + cluster_size
+    # on each ClassifiedAnomaly so the XLSX export + PDF report can
+    # de-dup to one row per cluster — O&M crews dispatched against
+    # the punchlist see one defect per cluster instead of N adjacent-
+    # frame observations. Best-effort — failures fall back to "no
+    # clustering applied" so per-frame records flow through unchanged.
+    clusters = _apply_clustering(site_dir, cfg, classified)
+
     # 3. Write JSON for report.py
     analysis_dir = site_dir / "analysis"
     analysis_dir.mkdir(parents=True, exist_ok=True)
@@ -102,9 +112,14 @@ def run(site_dir: Path) -> dict:
     )
     summary_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    # 4. Export punchlist formats
+    # 4. Export punchlist formats. XLSX de-dups to primary-only per
+    # cluster (the per-row "Cluster size" column tells O&M how many
+    # adjacent-frame observations the primary represents); geojson +
+    # kml keep all records since they're per-coordinate spatial files
+    # and a cluster's constituents represent distinct frame positions.
     deliverable_dir = site_dir / "deliverable"
     deliverable_dir.mkdir(parents=True, exist_ok=True)
+    primary_only = [a for a in classified if a.is_cluster_primary]
     exports = export_all(
         classified,
         deliverable_dir,
@@ -112,6 +127,7 @@ def run(site_dir: Path) -> dict:
         site_name=cfg["site"]["name"],
         site_toml=cfg,
         site_dir=site_dir,
+        xlsx_primary_only=primary_only,
     )
 
     return {
@@ -121,6 +137,71 @@ def run(site_dir: Path) -> dict:
         "anomaly_count": summary["anomaly_count"],
         "annual_loss_usd": summary["annual_revenue_loss_usd"],
     }
+
+
+def _apply_clustering(
+    site_dir: Path,
+    cfg: dict,
+    classified: list[ClassifiedAnomaly],
+) -> list[ClusteredAnomaly]:
+    """Cluster *classified* in place + emit
+    ``analysis.anomalies_clustered`` (event #35).
+
+    Best-effort throughout. Cluster computation is pure-Python; the
+    only failure path is the audit emit which is caught + logged.
+    The cluster pass itself mutates anomalies in place via
+    :func:`tnv.cluster.cluster_anomalies` (stamps cluster_id +
+    cluster_size on every record) so the JSON write picks up the
+    stamps automatically.
+    """
+    try:
+        clusters = cluster_anomalies(classified)
+    except Exception:  # pragma: no cover — clusterer is pure-Python
+        return []
+
+    _emit_clustered(site_dir, cfg, classified, clusters)
+    return clusters
+
+
+def _emit_clustered(
+    site_dir: Path,
+    cfg: dict,
+    classified: list[ClassifiedAnomaly],
+    clusters: list[ClusteredAnomaly],
+) -> None:
+    """Best-effort audit emit for ``analysis.anomalies_clustered``."""
+    if not clusters:
+        return
+    cluster_count = len(clusters)
+    total_anomalies = len(classified)
+    max_cluster_size = max((c.cluster_size for c in clusters), default=0)
+    avg_cluster_size = (
+        total_anomalies / cluster_count if cluster_count else 0.0
+    )
+    from .cluster import DEFAULT_SPATIAL_TOLERANCE_M
+
+    try:
+        detect_cfg = cfg.get("detect", {}) if isinstance(cfg.get("detect"), dict) else {}
+        _audit_emit(
+            site_dir=site_dir,
+            tenant_id=str(detect_cfg.get("tenant_id", "")),
+            site_id=str(detect_cfg.get("site_id", "")),
+            mission_id=str(detect_cfg.get("mission_id", "")),
+            domain="solar",
+            actor="tnv.analyze.run",
+            event_type="analysis.anomalies_clustered",
+            severity="info",
+            details={
+                "cluster_count": cluster_count,
+                "total_anomalies": total_anomalies,
+                "dedupped_anomaly_count": cluster_count,
+                "max_cluster_size": max_cluster_size,
+                "avg_cluster_size": avg_cluster_size,
+                "spatial_tolerance_m": DEFAULT_SPATIAL_TOLERANCE_M,
+            },
+        )
+    except Exception:  # pragma: no cover — best-effort
+        pass
 
 
 def _apply_repeat_tagging(
