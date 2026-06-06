@@ -1,7 +1,7 @@
 # YoY trend panel arc — scoping memo
 
-**Status:** open. Not started.
-**Date:** 2026-06-05
+**Status:** in flight. PR α shipped (PR #89, 2026-06-05). PRs β / γ / δ open. Q1 resolved 2026-06-05 = **Option A** (explicit `[site].location_id` field; AskUserQuestion-confirmed before code).
+**Date:** 2026-06-05 (memo + PR α both)
 **Driver:** Three-perspective evaluation 2026-06-05 (solar tech / drone
 pilot / asset manager) flagged **no fleet baseline / year-over-year
 trend** as the single biggest customer-value gap: "47 anomalies"
@@ -55,17 +55,18 @@ doesn't gate YoY trending against historical Terra-processed runs.
 
 ## Proposed phased plan (4 PRs)
 
-### PR α — Stable site identity + multi-run directory shape
+### PR α — Stable site identity + multi-run directory shape ✅ SHIPPED (PR #89, 2026-06-05)
 
-~150 lines + tests + a migration script. **No customer-facing change yet.**
+~150 lines + tests + a migration script as scoped; **as-shipped: 6 files, +863 / -1 LOC, +24 tests**. Slightly larger than estimate because the migration script + audit-event narrative + demo fixture migration each deserved their own surface. **No customer-facing change yet.** First-try green on every CI shard.
 
-- **`[site].location_id` field** added to `site.toml` schema. Stable identifier for "the same physical site"; persists across inspections. Recommended format: kebab-case slug without date (e.g. `acme-permian-block-a`).
-- **Backward-compat fallback**: when `location_id` is missing, derive from `short_id` by stripping a trailing `-YYYY-MM-DD` if present (best-effort). PR #79's `from_dict` missing-key handling pattern.
-- **Migration script** at `bin/tnv-add-location-id.ps1` walks `sites/*/site.toml`, derives the `location_id` from the existing `short_id`, writes it in place. Operator runs once; idempotent.
-- **New `tnv.site_history`** module: `list_runs_for_location(location_id) -> list[SiteRun]` reads all `sites/*/site.toml` and groups by `location_id`. Returns runs sorted by flight date.
-- **Audit event `site.run_indexed`** (info) emitted by the indexer for compliance traceability.
-- **Backward-compat tests** for sites missing `location_id` AND for the location_id `from_dict`-equivalent default behavior.
-- **Demo fixture migration**: `permian-demo-block-a-2026-05-18` gets `location_id = "permian-demo-block-a"` written into its `site.toml`. Used as the regression fixture for the rest of the arc.
+- **`[site].location_id` field** added to `site.toml` schema. Stable identifier for "the same physical site"; persists across inspections. Kebab-case slug without date suffix matching `tenant_id`'s working-agreement-#2 convention.
+- **Backward-compat by design** — three layers of fallback in `location_id_from_site_toml`: explicit field wins when non-empty; empty-string explicit field treated as missing (operator hand-edits can leave `""`); missing field derives `location_id` from `short_id` via anchored trailing-date regex `-(\d{4})-(\d{2})-(\d{2})$`. Drift-guarded: single-digit months and US-style dates are NOT stripped.
+- **Migration script** at `bin/tnv-add-location-id.ps1` uses **focused string-edit** (not `tomli_w` round-trip) so operator's hand-written comments + formatting survive. Idempotent. Supports `-WhatIf`. Same shape as existing `bin/tnv-*.ps1` operator-fix-up scripts.
+- **New `tnv.site_history`** module with `SiteRun` dataclass (location_id / short_id / site_dir / flight_date / customer_slug / site_name); `derive_location_id_from_short_id` pure helper; `location_id_from_site_toml` (best-effort, never raises); `list_runs_for_location(repo_root, location_id, audit_site_dir=None) -> list[SiteRun]` indexer that walks `sites/*/site.toml`, groups, sorts ascending by flight date.
+- **Audit event `site.run_indexed`** (info) — event #29 in `test_invariants` narrative. Fires only when `list_runs_for_location` is called with an explicit `audit_site_dir` parameter — so ad-hoc CLI indexer queries don't flood the audit log. PR β / γ / δ supply the current inspection's `site_dir` for the compliance trail. Best-effort emit; lazy import of `audit_log`; failures caught + logged.
+- **Demo fixture migrated** — `location_id = "permian-demo-block-a"` written into `sites/permian-demo-block-a-2026-05-18/site.toml`. Used as the regression fixture for PR β/γ/δ. Drift guard test asserts this so a future repo change doesn't silently revert.
+- **Q1 confirmed via AskUserQuestion before code** — Option A selected; recommendation stuck. Same discipline-pattern PR γ' of SDK-shim established (load-bearing decision → check → confirm → apply).
+- Suite 1811 green (operator 270, process_worker 16, tnv 1525). **First-try green on every CI shard** — second consecutive clean-first-try PR after PR γ' of SDK-shim.
 
 ### PR β — YoY computation module
 
@@ -135,22 +136,36 @@ doesn't gate YoY trending against historical Terra-processed runs.
 6. **Fleet baseline integration — separate arc?** Recommend yes. **Fleet baseline** is "this site's anomaly density vs the operator's fleet median" — a cross-site computation. **YoY** is per-site across time. Distinct dataset shape; bundle into one arc would muddy the scope. Fleet baseline can be its own arc later; the `tnv.yoy.YoYReport` schema this arc establishes is consumable by a future `tnv.fleet_baseline` module.
 7. **Repeat-anomaly UX in the XLSX punchlist.** Recommend a new "Repeat" column with a 🔁 marker on repeat rows + a freeze-pane on it so field crews can sort. The PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
 
-## Recommended starting move
+## Next-up after PR α — PR β (`tnv.yoy` compute module)
 
-**Start with Q1 (stable site identity).** This is the single load-bearing decision; everything else is mechanical once it's answered. The three options have different implications for migration cost + operator UX + schema cleanliness.
+PR β is the natural next step. PR α's `list_runs_for_location` is the input; PR β computes deltas across those runs. **No load-bearing decisions remaining for β** — Q2 (anomaly-matching tolerance) was recommended at exact-address + 5m spatial fallback in the original memo; that recommendation stands unless something surprising surfaces during code.
 
-After Q1 lands, **PR α' (stable site identity + multi-run directory
-shape)** is the right starting code — no customer-facing change yet,
-just makes the data model correct. ~1 session.
+Concrete shape:
 
-Two paths from there:
-| Path | Description | Pro | Con |
-|---|---|---|---|
-| **A** | Decide Q1 explicitly (15-minute platform-owner pass); then PR α lands. | PR α is unambiguous from day one. | 15 minutes of explicit thinking before any code. |
-| **B** | PR α lands with Option (A) the `location_id` field as the assumed choice; doc the decision inline; Q1 stays revisable until PR β starts. | Unblocks immediate progress. | Re-scope risk on PR β if Q1 lands differently. |
+- New `tnv/yoy/` package (or `tnv/yoy.py` if it stays small): `YoYReport` dataclass + `RepeatAnomaly` / `NewAnomaly` / `ResolvedAnomaly` classifications + `ClassMixShift` per-class delta records.
+- `compute_yoy(current_run, prior_runs) -> YoYReport` — pure function. Reads each run's `analysis/anomalies.json` + `analysis/summary.json` via `SiteRun.site_dir`. Returns count / kW / $/yr deltas + per-class mix shift + the three anomaly classifications.
+- `match_anomalies(current, prior, spatial_tolerance_m=5.0)` — primary match by exact `(inverter_id, string_id, module_id)` address; fallback fuzzy match within `spatial_tolerance_m` for re-cabled modules. Documented inline.
+- Tests cover: address-exact match across runs; spatial fallback when address changes; degrading severity classification; all-resolved happy path (rewards O&M follow-through); all-new catastrophe path; no-prior-runs first-inspection fallback.
+- ~250 LOC + tests. Pure-Python; no HMI; no report change.
 
-Path A is the conservative choice; Path B is the keep-moving choice
-(matches the pattern PR α' of the SDK-shim arc took on Q2).
+(archived 2026-06-05 — pre-PR α framing kept for context)
+
+> ## Recommended starting move
+>
+> Start with Q1 (stable site identity). This is the single load-bearing decision; everything else is mechanical once it's answered. The three options have different implications for migration cost + operator UX + schema cleanliness.
+>
+> After Q1 lands, PR α (stable site identity + multi-run directory shape) is the right starting code — no customer-facing change yet, just makes the data model correct. ~1 session.
+>
+> Two paths from there:
+>
+> | Path | Description | Pro | Con |
+> |---|---|---|---|
+> | A | Decide Q1 explicitly (15-minute platform-owner pass); then PR α lands. | PR α is unambiguous from day one. | 15 minutes of explicit thinking before any code. |
+> | B | PR α lands with Option (A) the `location_id` field as the assumed choice; doc the decision inline; Q1 stays revisable until PR β starts. | Unblocks immediate progress. | Re-scope risk on PR β if Q1 lands differently. |
+>
+> Path A is the conservative choice; Path B is the keep-moving choice (matches the pattern PR α' of the SDK-shim arc took on Q2).
+>
+> (As-shipped: path A — Q1 confirmed via AskUserQuestion → Option A → PR α applied the choice cleanly on the first push.)
 
 ## Total estimated effort
 
