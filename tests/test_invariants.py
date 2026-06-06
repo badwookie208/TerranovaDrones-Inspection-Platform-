@@ -885,7 +885,31 @@ def test_audit_log_known_event_types_documented():
     even on the first-inspection path so compliance queries can
     count "panel rendered, no prior to delta against" surfaces
     directly. Best-effort emit — failures are caught + logged so an
-    audit-log write error never breaks PDF / portal generation."""
+    audit-log write error never breaks PDF / portal generation.
+    The 32nd / 33rd events are ``ai_assistance.query`` /
+    ``ai_assistance.response`` (added 2026-06-06 by PR α'' of the
+    adaptive-assistant arc) emitted from :func:`tnv.ai.emit_query_event`
+    / :func:`tnv.ai.emit_response_event` once per AI-assistance call
+    attempted (query) and once per outcome (response). Severity =
+    info. Query fires regardless of outcome — a failed call
+    (unavailable backend, API timeout, tenant not opted in) still
+    needs a query event so compliance has a complete trail of
+    attempted assistance use for per-tenant cost accounting + cloud-
+    LLM egress review. Response carries the outcome metadata —
+    ``response_token_count`` / ``latency_ms`` / ``model_version`` on
+    success; ``unavailable_reason`` (one of ``sdk_missing`` /
+    ``api_key_missing`` / ``tenant_not_opted_in`` /
+    ``backend_not_yet_wired`` / ``empty_question`` /
+    ``api_call_failed``) on failure. Both carry the routing metadata
+    (``surface`` / ``role`` / ``sensitivity_class`` / ``backend``).
+    NEVER carries the prompt text, response text, structured
+    context, or any per-finding payload — metadata only, matching
+    the existing audit-log contract for cloud-service governance.
+    Best-effort emit. Retention class: life-of-platform per
+    regulator-audit-trail floor (matching ``cloud_service.enabled``)
+    — AI cost accounting + cloud-LLM data egress are the kind of
+    artefacts a regulator or per-tenant DPA may request to replay
+    for the life of the engagement."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -901,6 +925,8 @@ def test_audit_log_known_event_types_documented():
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
         "analysis.yoy_panel_rendered",
+        "ai_assistance.query",
+        "ai_assistance.response",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",

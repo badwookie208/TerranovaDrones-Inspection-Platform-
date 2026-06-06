@@ -284,6 +284,54 @@ _SCHEMA_VERSION: int = 1
 #: prior-run match for compliance traceability. Best-effort emit —
 #: failures are caught + logged so an audit-log write error never
 #: breaks PDF / portal generation.
+#: ``ai_assistance.query`` (added 2026-06-06 by PR α'' of the
+#: adaptive-assistant arc) emitted from :func:`tnv.ai.emit_query_event`
+#: once per AI-assistance call attempted — regardless of outcome
+#: (failed / unavailable / succeeded). Severity = info. Details
+#: carry:
+#:   ``surface`` — surface identifier (one of
+#:     ``customer_pdf_chat`` / ``operator_calibration_narrator`` /
+#:     ``operator_audit_summariser`` / ``customer_assistant``; new
+#:     surfaces added in later PRs append).
+#:   ``role`` — ``operator`` or ``customer``; drives the prompt
+#:     persona block.
+#:   ``sensitivity_class`` — one of ``public`` /
+#:     ``farmer_confidential`` / ``BCSI`` / ``CEII`` /
+#:     ``pseudonymised`` (the five-class vocabulary from
+#:     :mod:`tnv.delivery.ship`).
+#:   ``backend`` — the :class:`tnv.ai.LLMClient` that handled the
+#:     call: ``claude_api`` for cloud or ``unavailable`` for the
+#:     placeholder (tenant not opted in / backend not yet wired /
+#:     local LLM not yet shipped).
+#:   ``prompt_token_count`` — caller's estimate of input tokens
+#:     (the SDK's usage block when available; the surface's
+#:     pre-call estimate otherwise; ``None`` when neither).
+#:   ``history_turn_count`` — count of prior conversation turns
+#:     attached to the call (capped to PR #67's
+#:     :data:`tnv.ai.client.HISTORY_TURNS_MAX`).
+#: NEVER carries the prompt text, the response text, the structured
+#: context, or any per-finding payload — only metadata. Retention
+#: class: same as ``cloud_service.enabled`` (life-of-platform per
+#: regulator-audit-trail floor); ai_assistance.query is the
+#: audit anchor for per-tenant AI cost accounting + compliance
+#: review of cloud-LLM data egress.
+#: ``ai_assistance.response`` (added 2026-06-06 by the same PR)
+#: emitted from :func:`tnv.ai.emit_response_event` once per AI-
+#: assistance call outcome. Fires for both successful and
+#: unavailable outcomes; the ``unavailable_reason`` field in
+#: details distinguishes them (one of ``sdk_missing`` /
+#: ``api_key_missing`` / ``tenant_not_opted_in`` /
+#: ``backend_not_yet_wired`` / ``empty_question`` /
+#: ``api_call_failed``; ``None`` for successful calls). Severity =
+#: info. Details carry ``surface`` / ``role`` /
+#: ``sensitivity_class`` / ``backend`` from the query event plus:
+#:   ``response_token_count`` — output tokens; ``None`` when the
+#:     SDK didn't return a usage block.
+#:   ``latency_ms`` — wall-clock cost of the call in milliseconds.
+#:   ``model_version`` — exact model the backend used (e.g.
+#:     ``claude-sonnet-4-6``); ``None`` for unavailable outcomes.
+#:   ``unavailable_reason`` — see above.
+#: Retention class: same as ``ai_assistance.query``.
 KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "pipeline.run_started",
@@ -300,6 +348,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
         "analysis.yoy_panel_rendered",
+        "ai_assistance.query",
+        "ai_assistance.response",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
