@@ -1,7 +1,7 @@
 # YoY trend panel arc — scoping memo
 
-**Status:** in flight. PRs α + β shipped (PRs #89 + #90, both 2026-06-05). PRs γ / δ open. Q1 resolved = **Option A** (explicit `[site].location_id` field; AskUserQuestion-confirmed before code). Q2 applied at PR β as recommended (exact-address primary + 5m haversine spatial fallback).
-**Date:** 2026-06-05 (memo + PRs α + β all)
+**Status:** in flight. PRs α + β + γ shipped (PRs #89 + #90 + #91, all 2026-06-05). PR δ open (final leg). Q1 resolved = **Option A** (explicit `[site].location_id` field). Q2 applied at PR β as recommended (exact-address + 5m haversine spatial fallback). Q7 applied at PR γ as recommended (Repeat column inserted at index 1 in XLSX; 🔁 marker).
+**Date:** 2026-06-05 (memo + PRs α + β + γ all)
 **Driver:** Three-perspective evaluation 2026-06-05 (solar tech / drone
 pilot / asset manager) flagged **no fleet baseline / year-over-year
 trend** as the single biggest customer-value gap: "47 anomalies"
@@ -82,16 +82,17 @@ doesn't gate YoY trending against historical Terra-processed runs.
 - **One dev-time trap caught + documented**: `test_match_anomalies_partition_completeness` initially used the `_anom` helper's default lat/lon for every anomaly, so spatial fallback accidentally collapsed same-position different-address anomalies. Test fixed to use distinct coords per anomaly + a comment added so the trap doesn't repeat in PR γ tests.
 - Suite 1847 green. **Third consecutive clean-first-try PR** after PR γ' of SDK-shim + PR α of YoY.
 
-### PR γ — Repeat-anomaly tagging in `anomalies.json`
+### PR γ — Repeat-anomaly tagging in `anomalies.json` ✅ SHIPPED (PR #91, 2026-06-05)
 
-~150 lines + tests.
+~150 lines + tests as scoped; **as-shipped: 10 files, +804 / -15 LOC, +14 new tests + 5 updated**. Larger than estimate because the XLSX column-shift fanned out (5 existing punchlist + analyze tests' indices needed updating). **Self-matching guard caught + documented during dev** as the load-bearing safety. First-try green on every CI shard.
 
-- When `tnv.analyze` writes `anomalies.json`, attach a `prior_run_match` field per anomaly if a prior run exists at the same `location_id`:
-  - `{"prior_short_id": "permian-demo-block-a-2026-05-18", "prior_severity": "Medium", "delta_direction": "worsening"}` — for repeat anomalies
-  - `null` for new anomalies (the default)
-- New anomaly attribute `is_repeat: bool` (derived) surfaces in the punchlist XLSX as a new "Repeat" column with a 🔁 marker. Field crews prioritize known-bad modules.
-- Audit event `analysis.repeat_anomalies_matched` (info) carries the match count + the prior run's short_id for traceability.
-- Tests: anomaly with prior match gets the field; anomaly without prior match doesn't; XLSX export shows the marker; backward-compat with anomalies.json files that have no `prior_run_match` field.
+- **`ClassifiedAnomaly` schema extended** with `prior_run_match: Optional[dict] = None` field + derived `is_repeat: bool` property. PR #79's `review_state` `from_dict` missing-key default pattern reused so `anomalies.json` files written before this PR round-trip cleanly with `prior_run_match=None`.
+- **New `tnv/yoy/tagger.py`**: `tag_repeat_anomalies(current_anomalies, prior_run, *, spatial_tolerance_m=5.0) → TaggingStats` mutates the `ClassifiedAnomaly` instances in place via PR β's `match_anomalies`. Returns payload (`prior_short_id` / `prior_flight_date_iso` / `match_count` / `worsening_count` / `improving_count` / `same_count` / `new_count` / `resolved_count`) for the audit emit.
+- **`tnv.analyze.run` wired** via a new `_apply_repeat_tagging` helper between `summarize()` and the JSON write. Best-effort throughout — every failure path (no `sites/` ancestor; missing `location_id`; missing prior runs; audit-log write error) falls through to "no tagging applied" + empty stats. **Self-matching guard**: filters out the current run from the prior pool by `short_id` so a stale `anomalies.json` from a prior `analyze` invocation can't be picked as a "prior" (which would silently mark every anomaly as repeat). Tested as `test_analyze_run_skips_current_run_from_prior_pool`.
+- **XLSX "Repeat" column inserted at index 1** between ID and Severity. Empty cell for non-repeats; "🔁" for repeats. Column widths array extended; existing punchlist + analyze tests' column indices shifted by +1 from index 1 onward, **annotated inline** with the PR γ cause so future readers don't have to grep.
+- **New audit event `analysis.repeat_anomalies_matched`** (info) — event #30 in `test_invariants` narrative. Fires once per `analyze` invocation **even on the first-inspection path** (with `match_count=0` + `prior_short_id=null`) for compliance traceability. Same posture as PR γ-of-camera-cal's `calibration.atmospheric_transmittance_resolved` skipped-inputs handling.
+- **Backward-compat strategy**: same three-layer pattern PR α established for `location_id` — explicit non-null wins; missing key defaults to None; downstream readers (PR δ renderer) handle both states cleanly.
+- Suite 1861 green (operator 270, process_worker 16, tnv 1575). **Fourth consecutive clean-first-try PR** after PR γ' of SDK-shim + PR α/β of YoY.
 
 ### PR δ — YoY panel in report PDF + customer portal
 
@@ -134,20 +135,44 @@ doesn't gate YoY trending against historical Terra-processed runs.
 6. **Fleet baseline integration — separate arc?** Recommend yes. **Fleet baseline** is "this site's anomaly density vs the operator's fleet median" — a cross-site computation. **YoY** is per-site across time. Distinct dataset shape; bundle into one arc would muddy the scope. Fleet baseline can be its own arc later; the `tnv.yoy.YoYReport` schema this arc establishes is consumable by a future `tnv.fleet_baseline` module.
 7. **Repeat-anomaly UX in the XLSX punchlist.** Recommend a new "Repeat" column with a 🔁 marker on repeat rows + a freeze-pane on it so field crews can sort. The PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
 
-## Next-up after PR β — PR γ (repeat-anomaly tagging in `anomalies.json`)
+## Next-up after PR γ — PR δ (YoY panel in PDF + customer portal — final leg)
 
-PR γ is the natural next step. PR β's `match_anomalies` returns the `MatchResult` PR γ consumes; PR γ tags `anomalies.json` writes from `tnv.analyze` with a `prior_run_match` field per anomaly + adds a `🔁` marker column to the XLSX punchlist. **No load-bearing decisions remaining** — Q7 already recommended the column placement in the original memo.
+PR δ closes the arc. Consumes everything the prior three PRs established:
+
+- **PR α's `list_runs_for_location`** to find the run history for the sparkline.
+- **PR β's `compute_yoy(current_run, prior_runs)`** for `YoYReport` with delta metrics + class mix shift + repeat anomaly classifications.
+- **PR γ's `ClassifiedAnomaly.prior_run_match` field** for per-anomaly repeat status on the punchlist surface.
+
+**No load-bearing decisions remaining** — Q3 (metrics) / Q4 (where the panel appears) / Q5 (minimum run count) all already recommended in the original memo.
 
 Concrete shape:
 
-- `tnv.analyze` (or wherever `anomalies.json` is written) gains a `prior_run_match: dict | None` field per anomaly. When a prior run exists at the same `location_id` (via PR α's `list_runs_for_location`), match against it via PR β's `match_anomalies` and stamp:
-  - `{"prior_short_id": "...", "prior_severity": "...", "delta_direction": "worsening"}` for repeats
-  - `null` for new anomalies (the default).
-- New `is_repeat: bool` derived attribute surfaces in the XLSX punchlist as a "Repeat" column with `🔁` marker. Freeze pane so field crews can sort. PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
-- Audit event `analysis.repeat_anomalies_matched` (info) — fires once per analyze run with the match count + prior run's short_id. New event registration in `KNOWN_EVENT_TYPES` + `test_invariants` narrative as event #30.
-- Backward-compat: `anomalies.json` files written before this PR have no `prior_run_match` field. PR γ's reader treats missing as `null`. PR δ renders both states cleanly.
-- Tests cover: anomaly with prior match gets the field populated; anomaly without prior match defaults to `null`; XLSX export shows the marker; backward-compat reading of pre-arc `anomalies.json` files; drift guard on new event type.
-- ~150 LOC + tests. No customer-facing visual change yet (PR δ does that). The tagged `anomalies.json` is consumable by PR δ and any third-party tool that reads the file.
+- New report section "Trend vs Prior Inspection" between executive summary and acquisition conditions. Reads `YoYReport` from `compute_yoy`. Headline delta number with red/green coloring; three-row mini-table (count / kW / $/yr current vs prior); class-mix shift table (top 5 growing + top 5 shrinking); repeat-anomaly callout ("X worsened, Y resolved").
+- **Sparkline** of `p1_recoverable_annual_usd` across the last 3+ runs (inline SVG; no JS dep). Two-run case skips the sparkline (single delta is sufficient signal); one-run case skips the whole panel and shows a "first inspection of this location" placeholder per the `is_first_inspection=True` flag PR β already sets.
+- **Customer portal mirror**: `tnv/customer_portal.py` gets the same panel rendered in the standalone HTML.
+- **PDF Recommended Actions list** gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines (uses `ClassifiedAnomaly.prior_run_match["prior_short_id"]` to derive the date).
+- New audit event `analysis.yoy_panel_rendered` — fires once per report render. Carries the `YoYReport` summary (count_delta / kw_delta / $_delta / repeat counts) for compliance trail.
+- ~200 LOC + tests. **Customer-facing visual change** — closes the arc.
+- Templates: `templates/report.html.j2` gets the new section; `templates/customer_portal.html.j2` (or whatever the portal generator uses) mirrors.
+
+(archived 2026-06-05 — pre-PR γ "Next-up after PR β" framing kept for context)
+
+> ## Next-up after PR β — PR γ (repeat-anomaly tagging in `anomalies.json`)
+>
+> PR γ is the natural next step. PR β's `match_anomalies` returns the `MatchResult` PR γ consumes; PR γ tags `anomalies.json` writes from `tnv.analyze` with a `prior_run_match` field per anomaly + adds a `🔁` marker column to the XLSX punchlist. **No load-bearing decisions remaining** — Q7 already recommended the column placement in the original memo.
+>
+> Concrete shape:
+>
+> - `tnv.analyze` (or wherever `anomalies.json` is written) gains a `prior_run_match: dict | None` field per anomaly. When a prior run exists at the same `location_id` (via PR α's `list_runs_for_location`), match against it via PR β's `match_anomalies` and stamp:
+>   - `{"prior_short_id": "...", "prior_severity": "...", "delta_direction": "worsening"}` for repeats
+>   - `null` for new anomalies (the default).
+> - New `is_repeat: bool` derived attribute surfaces in the XLSX punchlist as a "Repeat" column with `🔁` marker. Freeze pane so field crews can sort. PDF report's Recommended Actions list gets a "(Repeat from YYYY-MM-DD)" suffix on repeat-anomaly lines.
+> - Audit event `analysis.repeat_anomalies_matched` (info) — fires once per analyze run with the match count + prior run's short_id. New event registration in `KNOWN_EVENT_TYPES` + `test_invariants` narrative as event #30.
+> - Backward-compat: `anomalies.json` files written before this PR have no `prior_run_match` field. PR γ's reader treats missing as `null`. PR δ renders both states cleanly.
+> - Tests cover: anomaly with prior match gets the field populated; anomaly without prior match defaults to `null`; XLSX export shows the marker; backward-compat reading of pre-arc `anomalies.json` files; drift guard on new event type.
+> - ~150 LOC + tests. No customer-facing visual change yet (PR δ does that). The tagged `anomalies.json` is consumable by PR δ and any third-party tool that reads the file.
+>
+> (As-shipped: Q7 applied as recommended — Repeat column inserted at index 1 in XLSX with 🔁 marker; self-matching guard added during dev to prevent stale anomalies.json files from being picked as priors. PR γ green first-try on every CI shard. Existing tests with hardcoded column indices fanned out by +1 from index 1 onward; annotated inline.)
 
 (archived 2026-06-05 — pre-PR β "Next-up after PR α" framing kept for context)
 
