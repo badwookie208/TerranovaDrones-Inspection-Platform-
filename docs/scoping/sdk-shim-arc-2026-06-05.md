@@ -325,19 +325,14 @@ closed end-to-end. **Two follow-ups remain on the arc's plan**:
   parse error δ' stays scoped + dormant.
 
 **Other small follow-ups surfaced by γ.5** (not on the original
-plan; ship as small standalone PRs when convenient):
+plan; shipped as small standalone PRs):
 
-- **Solar `extract_frame` post-SDK pipeline** — γ.5 yields `None`
-  per processed frame because the gsd / pose / quality / yield
-  steps depend on a DEM lookup helper from the `geo` package
-  that isn't named yet. When the geo helper lands, a small PR
-  completes the function (estimated ~150 LOC).
-- **Mission-level `extraction.radiometric_inverted` emit for solar**
-  — γ.5 sets up the per-frame `distance_source` data in
-  `frame_extractor_params`; a future PR aggregates it into the
-  mission-level audit event when the solar detect pipeline that
-  calls `extract_frame` end-to-end is wired. Could land alongside
-  the post-SDK pipeline completion or ε'.
+- **Solar `extract_frame` post-SDK pipeline** ✅ SHIPPED (PR #100, 2026-06-06). The geo package never grew the DEM helper the original TODO assumed, so the platform-owner resolution via AskUserQuestion picked **Option A = bypass the DEM lookup**: DJI's `drone-dji:RelativeAltitude` IS the AGL value for the standard nadir PV inspection geometry. Off-nadir captures raise a new `dem_lookup_skipped` quality flag. **As-shipped**: 3 files, +603 / -39 LOC, +16 new tests. Clean first-try CI green on every shard.
+  - New `_compute_gsd_m_per_px(exif, camera_model) -> (gsd, flags)` helper: AGL from EXIF + intrinsics from `_DJI_IR_INTRINSICS_MM_UM`; EXIF FocalLength override accepted within 5% of the table value; emits `dem_lookup_skipped` when gimbal pitch is outside ±5° of -90° (the nadir tolerance).
+  - New `_pose_from_exif(exif) -> SolarCapturePose | None` helper: GPS DMS-aware (N/S/E/W ref); drone-dji flight + gimbal angles; RTK fix via `drone-dji:RtkFlag ≥ 50` threshold; returns `None` when GPS lat or lon are missing/unparseable (the caller skips the frame; without coords the per-frame detection can't map to a module address).
+  - `extract_frame` replaces the `yield None` placeholder with the canonical `SolarThermalExtraction` yield (steps 4-7 of the original algorithm outline now live). `skip_bad_exif=True` extended symmetrically to drop frames with missing GPS.
+  - New `dem_lookup_skipped` quality flag added to `QUALITY_FLAGS` (non-breaking per the file's own discipline note; informational + non-blocking).
+- **Mission-level `extraction.radiometric_inverted` emit for solar** (still open) — γ.5 sets up the per-frame `distance_source` data in `frame_extractor_params`; a future PR aggregates it into the mission-level audit event when the solar detect pipeline that calls `extract_frame` end-to-end is wired. Could land alongside PR ε' or as a small standalone PR when `tnv.detect` adds the solar dispatch.
 
 **Concrete shape for PR ε'** (when blackbody rig procurement lands):
 
