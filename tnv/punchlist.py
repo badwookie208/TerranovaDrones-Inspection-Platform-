@@ -34,9 +34,14 @@ from pathlib import Path
 import json
 
 import simplekml
+from io import BytesIO
+
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as OpenpyxlImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+
+from .qr import generate_qr_png, geo_uri_for_anomaly
 
 from .classify import ClassifiedAnomaly
 from .masking import MaskingPolicy, apply_to, pseudonymise
@@ -149,7 +154,7 @@ def export_xlsx(
         "ID", "Repeat", "Cluster size", "Severity", "Class",
         "Inverter / String / Module",
         "Latitude", "Longitude", "Delta T (C)", "Confidence",
-        "kW affected", "Recommended Action",
+        "kW affected", "Recommended Action", "QR",
     ]
     ws.append(headers)
     for col in range(1, len(headers) + 1):
@@ -194,16 +199,42 @@ def export_xlsx(
             a.confidence,
             a.kw_affected,
             _masked_field(a, masked, "recommended_action"),
+            "",  # QR column — image anchored below.
         ])
+        row_idx = ws.max_row
         fill = SEVERITY_FILL.get(a.severity)
         if fill is not None:
-            row_idx = ws.max_row
             for col in range(1, len(headers) + 1):
                 ws.cell(row=row_idx, column=col).fill = fill
 
+        # Per-anomaly QR (unscoped customer-value item) — encodes a
+        # `geo:` URI with coords + label. O&M crews scan the QR
+        # with a phone camera; system maps app opens with the
+        # location pinned and the anomaly metadata as the pin
+        # label. Coordinate-precision masking (handled upstream)
+        # flows through `lat`/`lon` here so a masked anomaly's
+        # QR points at the masked location, not the raw one.
+        masked_anomaly_for_qr = {
+            "lat": lat,
+            "lon": lon,
+            "id": a.id,
+            "class_slug": a.class_slug,
+            "severity": a.severity,
+        }
+        png_bytes = generate_qr_png(geo_uri_for_anomaly(masked_anomaly_for_qr))
+        if png_bytes:
+            qr_image = OpenpyxlImage(BytesIO(png_bytes))
+            qr_image.width = 60
+            qr_image.height = 60
+            qr_cell = f"{get_column_letter(len(headers))}{row_idx}"
+            ws.add_image(qr_image, qr_cell)
+            ws.row_dimensions[row_idx].height = 48
+
     # Column widths — Repeat + Cluster size columns inserted
-    # between ID and Severity (anomaly-clustering item).
-    widths = [10, 8, 10, 14, 28, 28, 12, 12, 11, 11, 12, 40]
+    # between ID and Severity (anomaly-clustering item); QR
+    # column appended at the rightmost edge (per-anomaly QR
+    # codes item; widened to fit ~60px embedded image).
+    widths = [10, 8, 10, 14, 28, 28, 12, 12, 11, 11, 12, 40, 10]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
