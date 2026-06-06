@@ -3,6 +3,7 @@
 [site]
 name        = "Permian Demo Block A"
 short_id    = "permian-demo-block-a-2026-05-18"
+location_id = "permian-demo-block-a"
 capacity_mw = 75.0
 location    = "Permian Basin, Reeves County, TX, USA"
 crs_local   = "EPSG:32613"
