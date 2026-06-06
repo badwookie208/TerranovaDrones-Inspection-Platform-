@@ -44,7 +44,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ship_cmd.add_argument(
         "--channel",
         required=True,
-        choices=("signed_link", "email"),
+        choices=("signed_link", "email", "cmms_webhook"),
         help="Delivery channel.",
     )
     ship_cmd.add_argument(

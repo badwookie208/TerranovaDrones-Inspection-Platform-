@@ -30,6 +30,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tnv.audit_log import emit as audit_emit
+from tnv.delivery.cmms import (
+    DEFAULT_TIMEOUT_SECONDS,
+    WebhookResult,
+    build_tir_payload,
+    make_idempotency_key,
+    post_to_webhook,
+)
 from tnv.delivery.email import EmailResult, send_email
 from tnv.delivery.s3_link import UploadResult, upload_and_sign
 
@@ -73,6 +80,13 @@ class ShipResult:
     customer_slug: str
     sensitivity_class: str
     egress_timestamp_utc: str
+    webhook: WebhookResult | None = None
+    """Populated for ``cmms_webhook`` runs; ``None`` for the
+    file-based channels. The CMMS webhook delivery channel
+    (unscoped customer-value item) POSTs a canonical Terra
+    Inspection Result envelope to the customer's CMMS endpoint —
+    the webhook result carries the status code + body excerpt for
+    operator diagnostics + audit trail."""
 
 
 def ship(
@@ -147,6 +161,7 @@ def ship(
 
     upload: UploadResult | None = None
     email_result: EmailResult | None = None
+    webhook_result: WebhookResult | None = None
 
     if channel == "signed_link":
         if not bucket:
@@ -193,14 +208,75 @@ def ship(
                 ),
                 attachments=artifacts,
             )
+    elif channel == "cmms_webhook":
+        # CMMS webhook delivery (unscoped customer-value item).
+        # POSTs a canonical Terra Inspection Result envelope to the
+        # customer's CMMS endpoint with an HMAC signature. The
+        # on-disk artifacts (PDF + XLSX + GeoJSON + KML) remain
+        # available for replay; the webhook is the wire-side
+        # surface that drives customer-CMMS work-order creation.
+        webhook_cfg = delivery.get("cmms_webhook") if isinstance(
+            delivery.get("cmms_webhook"), dict
+        ) else {}
+        webhook_url = (webhook_cfg.get("url") or "").strip()
+        if not webhook_url:
+            raise ValueError(
+                "ship: cmms_webhook channel requires "
+                "[delivery.cmms_webhook].url in customer.toml"
+            )
+        webhook_secret = str(webhook_cfg.get("secret") or "")
+        webhook_timeout = float(
+            webhook_cfg.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS
+        )
+        webhook_extra_headers = webhook_cfg.get("extra_headers")
+        if not isinstance(webhook_extra_headers, dict):
+            webhook_extra_headers = None
+        webhook_summary = _load_cmms_summary(site_dir)
+        webhook_anomalies = _load_cmms_anomalies(site_dir)
+        idempotency_key = make_idempotency_key(site_id, timestamp)
+        payload = build_tir_payload(
+            site_cfg=site,
+            summary=webhook_summary,
+            anomalies=webhook_anomalies,
+            idempotency_key=idempotency_key,
+            shipped_at_utc=timestamp,
+        )
+        webhook_result = post_to_webhook(
+            webhook_url,
+            payload,
+            secret=webhook_secret,
+            timeout_seconds=webhook_timeout,
+            extra_headers=webhook_extra_headers,
+            idempotency_key=idempotency_key,
+        )
+        if not webhook_result.success:
+            raise RuntimeError(
+                f"ship: cmms_webhook POST to {webhook_url} failed "
+                f"(status={webhook_result.status_code}, "
+                f"error={webhook_result.error!r}); "
+                f"body excerpt: {webhook_result.body_excerpt[:160]!r}"
+            )
     else:
         raise ValueError(
             f"ship: unknown channel {channel!r} "
-            "(supported: 'signed_link', 'email')"
+            "(supported: 'signed_link', 'email', 'cmms_webhook')"
         )
 
     # Audit log — write through the existing DLP-framework event type.
+    # Channel mapping per DLP-framework Section 2 enumeration:
+    #   signed_link    → customer_portal
+    #   email          → email
+    #   cmms_webhook   → api_webhook
     primary_artifact = artifacts[0]
+    if channel == "signed_link":
+        audit_channel = "customer_portal"
+        recipient_id = upload.bucket if upload else ""
+    elif channel == "cmms_webhook":
+        audit_channel = "api_webhook"
+        recipient_id = webhook_result.url if webhook_result else ""
+    else:
+        audit_channel = channel
+        recipient_id = email_result.recipient if email_result else ""
     audit_emit(
         site_dir,
         event_type="deliverable.egressed",
@@ -212,12 +288,9 @@ def ship(
         actor=actor,
         details={
             "deliverable_path": str(primary_artifact),
-            "channel": "customer_portal" if channel == "signed_link" else channel,
+            "channel": audit_channel,
             "sensitivity_class": sensitivity_class,
-            "recipient_id": (
-                upload.bucket if channel == "signed_link"
-                else (email_result.recipient if email_result else "")
-            ),
+            "recipient_id": recipient_id,
             "masking_policy_summary": (
                 "platform default — customer-supplied + own-inspection "
                 "findings labelled by source field"
@@ -227,6 +300,12 @@ def ship(
             "signed_url_expires_at_utc": upload.expires_at_utc if upload else "",
             "s3_bucket": upload.bucket if upload else "",
             "s3_region": upload.region if upload else "",
+            "webhook_status_code": (
+                webhook_result.status_code if webhook_result else None
+            ),
+            "webhook_idempotency_key": (
+                webhook_result.idempotency_key if webhook_result else ""
+            ),
         },
     )
 
@@ -238,6 +317,7 @@ def ship(
         customer_slug=customer_slug,
         sensitivity_class=sensitivity_class,
         egress_timestamp_utc=timestamp,
+        webhook=webhook_result,
     )
 
 
@@ -296,3 +376,37 @@ def _extract_recipient(customer: dict) -> str:
             "the email channel"
         )
     return email
+
+
+def _load_cmms_summary(site_dir: Path) -> dict:
+    """Best-effort summary.json read for the CMMS webhook payload.
+
+    Empty dict on any failure — the webhook still POSTs with
+    zero-valued summary metrics so the customer's CMMS work order
+    is created (and the operator sees a clear "no findings on this
+    inspection" payload, which is itself a useful signal).
+    """
+    import json
+    path = site_dir / "analysis" / "summary.json"
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
+    """Best-effort anomalies.json read. Empty list on any failure
+    so an empty-inspection webhook still POSTs cleanly."""
+    import json
+    path = site_dir / "analysis" / "anomalies.json"
+    if not path.is_file():
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return []
+    return data if isinstance(data, list) else []
