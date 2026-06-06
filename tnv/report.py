@@ -67,6 +67,8 @@ class ReportContext:
     punchlist: list
     loss_model: dict
     report: dict
+    yoy: dict | None
+    sparkline_svg: str
 
 
 def _load_toml(path: Path) -> dict:
@@ -267,6 +269,25 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         "photogrammetry": flight.get("photogrammetry", "DJI Terra (radiometric)"),
     }
 
+    # PR δ of the YoY trend arc: build the YoY report (if a prior
+    # inspection exists at the same location_id) + decorate anomalies
+    # with the "(Repeat from YYYY-MM-DD)" date string the punchlist
+    # + anomaly-detail sections suffix the Action with. Best-effort
+    # throughout: a YoY computation failure falls back to "no panel"
+    # without breaking report generation.
+    from tnv.yoy import (
+        attach_repeat_from_iso,
+        build_yoy_report_for_render,
+        emit_panel_rendered,
+        yoy_template_payload,
+    )
+
+    yoy_report = build_yoy_report_for_render(
+        site_dir, site_cfg, audit_site_dir=site_dir
+    )
+    yoy_dict, sparkline_svg = yoy_template_payload(yoy_report)
+    decorated_punchlist = attach_repeat_from_iso(anomalies)
+
     context = ReportContext(
         branding=_terranova_branding(repo_root),
         customer=customer,
@@ -275,7 +296,7 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         equipment=equipment,
         conditions=_build_conditions_table(site_cfg, repo_root),
         summary=summary,
-        punchlist=anomalies,
+        punchlist=decorated_punchlist,
         loss_model=loss_model,
         report={
             "id": short_id.upper(),
@@ -285,7 +306,14 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
                 else datetime.now().strftime("%Y-%m-%d %H:%M")
             ),
         },
+        yoy=yoy_dict,
+        sparkline_svg=sparkline_svg,
     )
+
+    if yoy_report is not None:
+        emit_panel_rendered(
+            site_dir, site_cfg, yoy_report, panel_kind="pdf_report"
+        )
 
     env = Environment(
         loader=FileSystemLoader(str(repo_root / "templates")),

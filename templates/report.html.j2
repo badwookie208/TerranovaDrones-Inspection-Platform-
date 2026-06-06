@@ -103,6 +103,71 @@
     margin: 4pt 0 0 0;
     color: #374151;
   }
+
+  /* PR δ of the YoY trend arc — "Trend vs Prior Inspection" panel.
+     Slots between Executive Summary and Acquisition Conditions.
+     Headline delta uses red/green coloring to match the
+     anomaly-count vs prior-inspection direction at a glance.
+     Inline-SVG sparkline keeps the report self-contained (no JS,
+     no external image deps — Edge headless rasterizes the SVG at
+     print resolution). */
+  .yoy-panel {
+    page-break-inside: avoid;
+    margin-top: 8pt;
+  }
+  .yoy-headline {
+    border: 1px solid var(--tnv-border);
+    border-left: 4pt solid var(--tnv-accent);
+    background: var(--tnv-bg);
+    padding: 10pt 14pt;
+    margin: 6pt 0 10pt 0;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 18pt;
+  }
+  .yoy-headline.up    { border-left-color: var(--tnv-danger); }
+  .yoy-headline.down  { border-left-color: var(--tnv-ok); }
+  .yoy-headline.flat  { border-left-color: var(--tnv-grey); }
+  .yoy-headline.first { border-left-color: var(--tnv-accent); }
+  .yoy-headline .label {
+    font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--tnv-grey);
+  }
+  .yoy-headline .value {
+    font-size: 18pt; font-weight: 700; color: var(--tnv-primary);
+    line-height: 1.1; margin-top: 2pt;
+  }
+  .yoy-headline .delta-up   { color: var(--tnv-danger); }
+  .yoy-headline .delta-down { color: var(--tnv-ok); }
+  .yoy-headline .delta-flat { color: var(--tnv-grey); }
+  .yoy-headline .note { font-size: 8.5pt; color: var(--tnv-grey); margin-top: 4pt; }
+  .yoy-headline .spark { flex-shrink: 0; padding-top: 4pt; }
+  .yoy-callouts {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8pt;
+    margin: 4pt 0 10pt 0;
+  }
+  .yoy-callout {
+    padding: 6pt 10pt; border-radius: 3pt; font-size: 9.5pt;
+    border-left: 3pt solid var(--tnv-grey);
+  }
+  .yoy-callout.worsening {
+    background: #fef2f2; border-left-color: var(--tnv-danger); color: #7f1d1d;
+  }
+  .yoy-callout.improving {
+    background: #f0fdf4; border-left-color: var(--tnv-ok); color: #14532d;
+  }
+  .yoy-callout .num { font-weight: 700; font-size: 11pt; }
+  table.data.yoy-mix th, table.data.yoy-mix td { padding: 3pt 6pt; }
+  table.data.yoy-mix td.delta-up   { color: var(--tnv-danger); font-weight: 600; }
+  table.data.yoy-mix td.delta-down { color: var(--tnv-ok);     font-weight: 600; }
+  .yoy-first-inspection {
+    padding: 10pt 14pt; background: var(--tnv-bg);
+    border: 1px dashed var(--tnv-border); border-radius: 3pt;
+    font-size: 9.5pt; color: var(--tnv-grey); font-style: italic;
+  }
+  .repeat-suffix {
+    color: var(--tnv-warn); font-weight: 600; font-style: italic;
+    margin-left: 4pt;
+  }
 </style>
 </head>
 <body>
@@ -208,6 +273,149 @@
 </ol>
 </section>
 
+<!-- ============ TREND vs PRIOR INSPECTION (PR δ of YoY trend arc) ============ -->
+{# Renders only when the YoY context is present. `yoy` is None for
+   site_dirs that can't resolve a location_id (no repo root, missing
+   site.toml field, etc.) — the report still ships with the rest of
+   the sections intact. The first-inspection path renders a "first
+   inspection of this location" placeholder per the arc memo Q5:
+   1 run → placeholder; 2 runs → delta only; 3+ runs → delta + spark. #}
+{% if yoy %}
+<section class="page">
+<h1>Trend vs Prior Inspection</h1>
+
+{% if yoy.is_first_inspection %}
+<div class="yoy-first-inspection">
+  This is the <strong>first inspection of this location</strong>.
+  Year-over-year trend signals (anomaly count delta, repeat anomalies,
+  class-mix shift) will appear after the next inspection of
+  {{ site.name }} flies.
+</div>
+{% else %}
+
+{# Headline delta — anomaly count is the load-bearing number an asset
+   manager sees first. "47 [-12% vs 2025-05]" beats "47 anomalies". #}
+{% set acd = yoy.anomaly_count_delta %}
+<div class="yoy-headline {{ acd.direction }}">
+  <div>
+    <div class="label">Anomaly count vs prior inspection</div>
+    <div class="value">
+      {{ acd.current|int }}
+      <span class="delta-{{ acd.direction }}">
+        {% if acd.direction == "up" %}+{% elif acd.direction == "down" %}{% endif %}{{ acd.delta|int }}
+        {% if acd.pct_delta is not none %}
+          ({{ "%+.0f"|format(acd.pct_delta) }}%)
+        {% else %}
+          (vs 0)
+        {% endif %}
+      </span>
+    </div>
+    <div class="note">
+      Prior inspection {{ yoy.prior_flight_date_iso or yoy.prior_short_id }};
+      prior count {{ acd.prior|int }}.
+    </div>
+  </div>
+  {% if sparkline_svg %}
+  <div class="spark" title="P1-recoverable annual USD across {{ yoy.sparkline_point_count }} inspections">
+    {{ sparkline_svg | safe }}
+  </div>
+  {% endif %}
+</div>
+
+{# Three-row mini-table: count / affected kW / annual $ loss
+   recoverable. Mirrors the executive-summary KPIs but cast as a
+   current-vs-prior comparison. #}
+<table class="data">
+<thead><tr><th>Metric</th><th>Current</th><th>Prior</th><th>Δ</th><th>% Δ</th></tr></thead>
+<tbody>
+  <tr>
+    <td>Anomaly count</td>
+    <td>{{ acd.current|int }}</td>
+    <td>{{ acd.prior|int }}</td>
+    <td class="delta-{{ acd.direction }}">{% if acd.direction == "up" %}+{% endif %}{{ acd.delta|int }}</td>
+    <td>{% if acd.pct_delta is not none %}{{ "%+.1f"|format(acd.pct_delta) }}%{% else %}—{% endif %}</td>
+  </tr>
+  {% set kwd = yoy.affected_kw_delta %}
+  <tr>
+    <td>Affected capacity (kW)</td>
+    <td>{{ "%.1f"|format(kwd.current) }}</td>
+    <td>{{ "%.1f"|format(kwd.prior) }}</td>
+    <td class="delta-{{ kwd.direction }}">{% if kwd.direction == "up" %}+{% endif %}{{ "%.1f"|format(kwd.delta) }}</td>
+    <td>{% if kwd.pct_delta is not none %}{{ "%+.1f"|format(kwd.pct_delta) }}%{% else %}—{% endif %}</td>
+  </tr>
+  {% set lossd = yoy.annual_loss_recoverable_delta %}
+  <tr>
+    <td>Annual loss recoverable ($)</td>
+    <td>${{ "{:,.0f}".format(lossd.current) }}</td>
+    <td>${{ "{:,.0f}".format(lossd.prior) }}</td>
+    <td class="delta-{{ lossd.direction }}">{% if lossd.direction == "up" %}+{% endif %}${{ "{:,.0f}".format(lossd.delta) }}</td>
+    <td>{% if lossd.pct_delta is not none %}{{ "%+.1f"|format(lossd.pct_delta) }}%{% else %}—{% endif %}</td>
+  </tr>
+</tbody>
+</table>
+
+{# Repeat-anomaly callouts: worsening (red) + improving (green).
+   Asset managers care MOST about worsening: a module at P2 last year
+   and P0 this year is the actively-degrading-defect signal that
+   drives remediation budget. Resolved (positive) rewards O&M
+   follow-through. #}
+<div class="yoy-callouts">
+  <div class="yoy-callout worsening">
+    <span class="num">{{ yoy.worsening_repeat_count }}</span>
+    anomal{% if yoy.worsening_repeat_count == 1 %}y{% else %}ies{% endif %}
+    worsened from the prior inspection
+    {% if yoy.worsening_repeat_count > 0 %}— see the 🔁 column on the punch list{% endif %}.
+  </div>
+  <div class="yoy-callout improving">
+    <span class="num">{{ yoy.improving_repeat_count }}</span>
+    improved
+    {%- if yoy.resolved_anomaly_count -%}
+      , <span class="num">{{ yoy.resolved_anomaly_count }}</span>
+      resolved since last inspection
+    {%- endif %}
+    (O&M follow-through).
+  </div>
+</div>
+
+{# Class-mix shift: top 5 growing + top 5 shrinking. A growing class
+   points to a new failure mode emerging; a shrinking class rewards
+   O&M follow-through on a targeted class. Both signal. #}
+{% if yoy.class_mix_growing or yoy.class_mix_shrinking %}
+<h2>Class mix shift</h2>
+<table class="data yoy-mix">
+<thead><tr><th>Class</th><th>Current</th><th>Prior</th><th>Δ</th></tr></thead>
+<tbody>
+{% for s in yoy.class_mix_growing %}
+  <tr>
+    <td>{{ s.class_name }}</td>
+    <td>{{ s.current_count }}</td>
+    <td>{{ s.prior_count }}</td>
+    <td class="delta-up">+{{ s.delta }}</td>
+  </tr>
+{% endfor %}
+{% for s in yoy.class_mix_shrinking %}
+  <tr>
+    <td>{{ s.class_name }}</td>
+    <td>{{ s.current_count }}</td>
+    <td>{{ s.prior_count }}</td>
+    <td class="delta-down">{{ s.delta }}</td>
+  </tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+
+<p class="footnote">
+  Trend signal computed against the previous inspection of the same
+  physical site (location ID matches across inspections per the
+  ``[site].location_id`` field in <code>site.toml</code>). Repeat
+  anomalies are matched primarily by module address (inverter / string /
+  module ID); a 5 m spatial fallback catches re-cabled modules.
+</p>
+{% endif %}
+</section>
+{% endif %}
+
 <!-- ============ ACQUISITION CONDITIONS ============ -->
 <section class="page">
 <h1>Acquisition Conditions</h1>
@@ -267,7 +475,11 @@
   <td>{{ "%.2f"|format(a.kw_affected) }}</td>
   <td>${{ "{:,.0f}".format(a.annual_loss_usd) }}</td>
   <td><span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span> <span class="sev-{{ a.severity|lower }}">{{ a.severity }}</span></td>
-  <td>{{ a.recommended_action }}</td>
+  <td>
+    {{ a.recommended_action }}
+    {% if a.repeat_from_iso %}<span class="repeat-suffix">(Repeat from {{ a.repeat_from_iso }})</span>
+    {% elif a.prior_run_match %}<span class="repeat-suffix">(Repeat from prior inspection)</span>{% endif %}
+  </td>
 </tr>
 {% endfor %}
 </tbody>
@@ -312,7 +524,10 @@
       </div>
       {% endif %}
     </div>
-    <p class="action"><strong>Action:</strong> {{ a.recommended_action }}</p>
+    <p class="action"><strong>Action:</strong> {{ a.recommended_action }}
+      {% if a.repeat_from_iso %}<span class="repeat-suffix">(Repeat from {{ a.repeat_from_iso }})</span>
+      {% elif a.prior_run_match %}<span class="repeat-suffix">(Repeat from prior inspection)</span>{% endif %}
+    </p>
   </div>
   {% endif %}
 {% endfor %}

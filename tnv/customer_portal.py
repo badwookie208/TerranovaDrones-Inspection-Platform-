@@ -126,6 +126,23 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
     short_id = site_cfg["site"]["short_id"]
     anomalies = _prepare_anomalies_for_embed(raw_anomalies, site_dir=site_dir)
 
+    # PR δ of the YoY trend arc: mirror the PDF report's YoY panel
+    # in the standalone portal. Reuses the same `panel` helper module
+    # so the structure / payload / audit-emit semantics stay in
+    # lockstep with `tnv.report` — single source of truth.
+    from tnv.yoy import (
+        attach_repeat_from_iso,
+        build_yoy_report_for_render,
+        emit_panel_rendered,
+        yoy_template_payload,
+    )
+
+    yoy_report = build_yoy_report_for_render(
+        site_dir, site_cfg, audit_site_dir=site_dir
+    )
+    yoy_dict, sparkline_svg = yoy_template_payload(yoy_report)
+    anomalies_with_repeat = attach_repeat_from_iso(anomalies)
+
     env = Environment(
         loader=FileSystemLoader(str(repo_root / "templates")),
         autoescape=select_autoescape(["html", "xml"]),
@@ -142,19 +159,26 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
         flight=site_cfg.get("flight", {}),
         loss_model=site_cfg.get("loss_model", {}),
         summary=summary,
-        anomalies=anomalies,
+        anomalies=anomalies_with_repeat,
         # sort_keys forces a stable JSON serialisation even when the
         # input list of dicts has inconsistent insertion order, so the
         # inline <script> block is byte-identical for byte-identical
         # input data — the other half of the determinism story.
         anomalies_json=json.dumps(
-            anomalies, separators=(",", ":"), sort_keys=True
+            anomalies_with_repeat, separators=(",", ":"), sort_keys=True
         ),
         report={
             "id": short_id.upper(),
             "generated_on": timestamp,
         },
+        yoy=yoy_dict,
+        sparkline_svg=sparkline_svg,
     )
+
+    if yoy_report is not None:
+        emit_panel_rendered(
+            site_dir, site_cfg, yoy_report, panel_kind="customer_portal"
+        )
 
     deliverable = site_dir / "deliverable"
     deliverable.mkdir(parents=True, exist_ok=True)

@@ -256,6 +256,34 @@ _SCHEMA_VERSION: int = 1
 #: regulator-audit-trail floor. Customer-lifecycle records are evidence a
 #: tenant auditor may request to replay the platform's customer-onboarding
 #: + offboarding posture for the life of the engagement.
+#: ``analysis.yoy_panel_rendered`` (added 2026-06-06 by PR δ of the
+#: YoY trend arc) emitted by :func:`tnv.yoy.panel.emit_panel_rendered`
+#: once per panel render — once per PDF report generation, once per
+#: customer-portal generation. Severity = info. Details carry:
+#:   ``panel_kind`` — one of ``pdf_report`` / ``customer_portal``; the
+#:     two emit sites are distinguished so compliance can tally panel
+#:     renders per surface.
+#:   ``is_first_inspection`` — bool; ``True`` when no prior run exists
+#:     at the same ``location_id``.
+#:   ``current_short_id`` / ``current_flight_date_iso`` — the inspection
+#:     the panel was rendered for.
+#:   ``prior_short_id`` / ``prior_flight_date_iso`` — the inspection
+#:     the panel deltas against; ``None`` on the first-inspection path.
+#:   ``anomaly_count_delta`` / ``affected_kw_delta`` /
+#:     ``annual_loss_recoverable_delta`` — numeric deltas (current - prior).
+#:   ``worsening_repeat_count`` / ``improving_repeat_count`` — the two
+#:     load-bearing repeat-anomaly callouts.
+#:   ``repeat_match_count`` / ``new_anomaly_count`` /
+#:     ``resolved_anomaly_count`` — partition-complete counts (current ⊂
+#:     repeats ∪ new; prior ⊂ repeats ∪ resolved).
+#:   ``class_mix_shift_count`` / ``sparkline_point_count`` —
+#:     cardinality of the panel's class-mix table + sparkline.
+#: Retention class: same as the upstream YoY events (``site.run_indexed``,
+#: ``analysis.repeat_anomalies_matched``) — info-class panel-render
+#: telemetry that ties customer-deliverable panel content to a specific
+#: prior-run match for compliance traceability. Best-effort emit —
+#: failures are caught + logged so an audit-log write error never
+#: breaks PDF / portal generation.
 KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "pipeline.run_started",
@@ -271,6 +299,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "extraction.radiometric_inverted",
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
+        "analysis.yoy_panel_rendered",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",

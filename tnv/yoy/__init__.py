@@ -22,6 +22,15 @@ from .schema import (
     YoYReport,
 )
 from .anomaly_matcher import MatchResult, match_anomalies, normalize_address
+from .panel import (
+    attach_repeat_from_iso,
+    build_sparkline_svg,
+    build_yoy_report_for_render,
+    emit_panel_rendered,
+    panel_audit_details,
+    repeat_from_iso,
+    yoy_template_payload,
+)
 from .tagger import TaggingStats, tag_repeat_anomalies
 from .yoy import compute_yoy, load_run_anomalies, load_run_summary
 
@@ -35,10 +44,17 @@ __all__ = [
     "SparklinePoint",
     "TaggingStats",
     "YoYReport",
+    "attach_repeat_from_iso",
+    "build_sparkline_svg",
+    "build_yoy_report_for_render",
     "compute_yoy",
+    "emit_panel_rendered",
     "load_run_anomalies",
     "load_run_summary",
     "match_anomalies",
     "normalize_address",
+    "panel_audit_details",
+    "repeat_from_iso",
     "tag_repeat_anomalies",
+    "yoy_template_payload",
 ]
