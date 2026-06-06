@@ -1,7 +1,7 @@
 # Adaptive AI assistant arc — scoping memo
 
-**Status:** in flight. PRs α'' + β'' + γ'' shipped (PRs #93 + #94 + #95). PR δ'' split per **Option B** (three small bites: δ''.1 = AssistantContext pure-helper; δ''.2 = tool-use wiring + tnv/ai/tools/ registry; δ''.3 = suggested-action surfaces). δ''.1 shipped (PR #96); δ''.2 open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure). Q7 flips to **tool-use** at δ''.2 where it pays rent.
-**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B + Option B all resolved; PRs α'' + β'' + γ'' + δ''.1 all shipped)
+**Status:** in flight. PRs α'' + β'' + γ'' shipped (PRs #93 + #94 + #95). PR δ'' split per **Option B** (three small bites: δ''.1 = AssistantContext pure-helper; δ''.2 = tool-use wiring + tnv/ai/tools/ registry; δ''.3 = suggested-action surfaces). δ''.1 + δ''.2 shipped (PRs #96 + #97); δ''.3 open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure). Q7 flipped to **tool-use** at δ''.2 (as the original memo's Q7 recommendation said it should).
+**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B + Option B all resolved; PRs α'' + β'' + γ'' + δ''.1 + δ''.2 all shipped)
 **Driver:** Platform-owner question 2026-06-05 ("can you build an
 adaptive AI assistant that provides help to operator and customer while
 using this platform"). The platform already has the Anthropic SDK
@@ -168,18 +168,37 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 - **No new audit events** in δ''.1 — `ai_assistance.tool_call` (#34) lands in δ''.2 when tool-use wires through.
 - **Zero new dependencies.**
 
-#### PR δ''.2 — Tool-use wiring (next-up; not yet started)
+#### PR δ''.2 — Tool-use wiring ✅ SHIPPED (PR #97, 2026-06-06)
 
-~250 LOC + tests. **No user-facing surface** — adds the backend capability the panel will use in δ''.3.
+~250 LOC + tests as scoped; **as-shipped: 13 files, +2020 / -5 LOC, +50 new tests** (24 tools + 10 audit + 16 ask_with_tools). Heavier than estimate because the per-tool coverage matrix (input schema drift guards × per-tool status codes × cross-site rollup aggregation × metadata-only contract verification) each deserved its own surface. **No user-facing change.** Backend capability for δ''.3. **Clean first-try CI green** on every shard.
 
-- Extend `tnv.ai.ClaudeAPIClient` with an `ask_with_tools(request, tools)` method that uses the Anthropic SDK's `messages.create(..., tools=[...])` shape.
-- New `tnv/ai/tools/` package with three initial tool definitions:
-  - `tools/audit_log.py` — `read_events_tool(site_dir, *, event_type, severity_min, since_minutes)`. Wraps `tnv.audit_log.read_events`.
-  - `tools/dashboard.py` — `compute_rollup_tool(repo_root, *, customer_slug)`. Wraps the existing `tnv.dashboard` query helpers (or fetches from the audit screen's data if cleaner).
-  - `tools/classify.py` — `recategorise_tool(site_dir, finding_id, *, new_class_slug)`. Wraps `tnv.classify` re-categorisation. **Operator-approval required** at the panel layer before this is permitted to execute.
-- New audit event `ai_assistance.tool_call` (#34). Severity = info. Details carry `tool_name` / `tool_inputs_hash` / `tool_outputs_summary` / `latency_ms` / `surface` / `role`. Drift-guarded in `test_invariants` narrative + expected set.
-- Per-tool sensitivity-class gate: `recategorise_tool` only runs against `public` + `farmer_confidential` (mirrors the cloud-egress gate); `read_events_tool` runs across all classes (read-only).
-- Tests follow the boundary-mock pattern PR α'' established — no real Anthropic API calls.
+- **New `tnv/ai/tools/` package** (~900 LOC across 6 files):
+  - `_types.py` — `ToolDef` frozen dataclass kept in a separate module so tool implementations can import it without triggering a circular import through `tools/__init__.py` (which itself imports the tool implementations).
+  - `__init__.py` — `TOOLS_BY_NAME: dict[str, ToolDef]` registry + `filter_tools_for_sensitivity(class) -> list[ToolDef]` helper. Three initial tools registered.
+  - `audit.py` — `emit_tool_call` helper for event #34. `hash_tool_inputs()` returns SHA-256 hex digest of canonical-JSON input serialisation (so compliance can verify what the model invoked without storing the inputs). `default_summary()` returns metadata-only output summary (keys + counts; never values).
+  - `audit_log.py` — `READ_EVENTS_TOOL` (`audit_log.read_events`). Wraps `tnv.audit_log.read_events`. **Read-only across all five sensitivity classes** — the audit log itself never carries classified content (metadata-only contract), so surfacing recent events adds no new cloud-egress risk beyond what the parent `ai_assistance.query` already passed.
+  - `dashboard.py` — `COMPUTE_ROLLUP_TOOL` (`dashboard.compute_rollup`). Walks `<repo>/sites/*/site.toml` filtering by customer slug; aggregates `analysis/summary.json` totals + per-site mini-records. Cross-site aggregation; gated to `public` + `farmer_confidential` only.
+  - `classify.py` — `RECATEGORISE_TOOL` (`classify.recategorise`). **Side-effect** — rewrites `analysis/anomalies.json` to change one anomaly's `class_slug` (+ optional `class_name` / `severity`). Cloud-egress gate: `public` + `farmer_confidential` only. Status codes: `ok` / `not_found` / `file_missing` / `read_failed` / `write_failed` / `malformed_anomalies_json`. **Operator-approval required at the panel layer** (δ''.3) before this runs.
+- **`tnv.ai.client` extension**:
+  - `AskResponse` gains `tool_calls: list[ToolCall]` + `stop_reason: str | None` fields. `ToolCall(id, name, inputs)` maps the Anthropic SDK's `tool_use` response blocks.
+  - `LLMClient.ask_with_tools(request, tools, tool_results=None) -> AskResponse` abstract method. `ClaudeAPIClient` implementation passes tools verbatim as `{name, description, input_schema}` to `messages.create(tools=[...])`. Tool-use response blocks parse into `AskResponse.tool_calls`; text blocks flow into `AskResponse.text` alongside the tool calls; `stop_reason` flows through.
+  - `tool_results` param wires the second-round user message for the agent loop the panel will run in δ''.3.
+  - `UnavailableClient.ask_with_tools` returns unavailable with the constructor reason (no SDK call) — same posture as `.ask`.
+- **New audit event `ai_assistance.tool_call` (#34)** — added to `KNOWN_EVENT_TYPES` + docstring + `test_invariants` narrative + expected-set drift-guard. **Metadata-only contract**: payload carries `tool_name` / `tool_inputs_hash` (SHA-256; not the inputs) / `tool_outputs_summary` (counts + IDs only; not the full output) / `latency_ms` / `surface` / `role` / `sensitivity_class` / `side_effects` (from the `ToolDef`) / `approved_by_operator` (records the panel's approval-modal traversal for side-effect tools; defensive capture of the bypassed-approval case for compliance review). Retention class: life-of-platform per regulator-audit-trail floor (chain reconstructability across query → response → tool_call is the load-bearing audit invariant).
+- **Two-layer cloud-egress defense-in-depth**:
+  - Sensitivity-class gate at the `ToolDef.allowed_sensitivity_classes` level — the model can't even see tools it couldn't legitimately invoke (`filter_tools_for_sensitivity` is the consumer-side helper).
+  - Routing-side gate at `get_client_for` (from α'') — BCSI / CEII / pseudonymised already route to `UnavailableClient(backend_not_yet_wired)`, so even if a tool's allow-list expanded by mistake, the call never reaches the cloud.
+- **Zero new dependencies.** `anthropic` already pinned for PR #67.
+- Suite 1691 / 23 skipped scoped to `tests/` (excluding pre-existing optional-dep failures). CI green on all four shards first-try.
+
+#### PR δ''.3 — Suggested-action surfaces (next-up; not yet started)
+
+~150 LOC + tests.
+
+- Generalise PR β''s `AIAssistantPanel` to consume `AssistantContext` (δ''.1) + tool-use (δ''.2). Add a "Suggested actions" section: "your last run had 3 P0 findings — draft the customer email for those?" (operator approves before send).
+- Qt-side MainWindow adapter that plucks current state out + passes a `ContextSnapshot` to `build_assistant_context`. ~50 LOC inside `MainWindow`.
+- Operator-approval modal before any side-effect tool (`classify.recategorise`, email-draft send) runs. Approval flows into the `approved_by_operator` field on event #34.
+- Streamlit equivalent on the customer-PDF review side (or wherever the customer-facing assistant lands traffic) is the optional follow-up — depends on whether δ''.3 wants to keep scope tight to the operator panel or broaden in one bite.
 
 #### PR δ''.3 — Suggested-action surfaces (after δ''.2)
 
@@ -210,69 +229,109 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 7. **Tool-use vs JSON-context-in-system-prompt** — PR #67 used JSON-in-system-prompt (simple, works for <100 findings). Tool-use lets the model query the audit log + classify outputs directly (cleaner, scales better). Recommend JSON-in-prompt for PR α''-γ'', tool-use lands in PR δ'' where it actually pays rent.
 8. **Failure-mode posture** — assistant down (Anthropic API outage, local model crash, env-var missing) means what? Recommend: assistant degrades silently to "AI assistance unavailable" + the surface still works without it. Operator workflows MUST NOT block on the assistant. Same posture as PR #67's `is_available()` gate.
 
-## Next-up after PR δ''.1 — PR δ''.2 (tool-use wiring)
+## Next-up after PR δ''.2 — PR δ''.3 (suggested-action surfaces)
 
-PR δ''.2 wires tool-use into `tnv.ai.ClaudeAPIClient`. **No
-user-facing change yet** — δ''.2 adds the backend capability the
-panel will consume in δ''.3. **No load-bearing decisions
-remaining** — Q1 / Q3 / Q5 / Q8 carry forward; Q7 flips from
-"JSON-in-system-prompt" to "tool-use" at this PR (the memo's
-original Q7 recommendation: tool-use lands at δ'' where it pays
-rent).
+PR δ''.3 is the user-visible payoff for δ''.1 + δ''.2. Wires the
+existing `AIAssistantPanel` (PR β'') to consume the
+`AssistantContext` (δ''.1) and the tool-use surface (δ''.2) —
+turns the Process-screen panel from a single-shot calibration
+explainer into a context-aware assistant that can read recent
+events, compute fleet rollups, and suggest actions (with
+operator-approval before any side-effect tool runs).
 
-Concrete shape:
+**No load-bearing decisions remaining** — Q1 / Q3 / Q5 / Q8 carry
+forward; Q7 already flipped to tool-use at δ''.2. **One small
+scope decision** to surface via AskUserQuestion before code: how
+much to bite. δ''.3 could land as:
 
-- **Extend `tnv.ai.ClaudeAPIClient`** with `ask_with_tools(request,
-  tools) -> AskResponse`. Uses the Anthropic SDK's
-  `messages.create(..., tools=[...])` shape. Returns an AskResponse
-  with an additional `tool_calls: list[ToolCall]` field carrying
-  the tool calls the model invoked (name + inputs); the panel runs
-  each tool with operator approval (δ''.3) and returns results in
-  a follow-up `ask_with_tools` call.
-- **New `tnv/ai/tools/` package** with three initial tool
-  definitions:
-  - `tools/audit_log.py` — `read_events_tool(site_dir, *,
-    event_type, severity_min, since_minutes) -> list[dict]`. Wraps
-    `tnv.audit_log.read_events`. Read-only; available across all
-    sensitivity classes (no cloud-egress concern — we already pass
-    the prompt context).
-  - `tools/dashboard.py` — `compute_rollup_tool(repo_root, *,
-    customer_slug) -> dict`. Wraps the existing dashboard rollup
-    helpers; returns a per-customer fleet summary.
-  - `tools/classify.py` — `recategorise_tool(site_dir, finding_id,
-    *, new_class_slug) -> dict`. **Side-effect tool** — operator-
-    approval required at the panel layer (δ''.3) before this runs.
-    Cloud-egress gate: only available against `public` +
-    `farmer_confidential` (mirrors the redact policy posture).
-- **Tool registry** — `tnv/ai/tools/__init__.py` exposes a
-  `TOOLS_BY_NAME: dict[str, ToolDef]` registry the client + panel
-  consume. Each `ToolDef` carries the Anthropic tool schema +
-  the Python callable + the `allowed_sensitivity_classes` gate +
-  the `side_effects: bool` flag.
-- **New audit event `ai_assistance.tool_call` (#34)**. Severity =
-  info. Fires once per tool invocation. Details carry `tool_name`
-  / `tool_inputs_hash` (SHA-256 of canonical JSON; no PII) /
-  `tool_outputs_summary` (counts / IDs only; no full records per
-  the audit-log contract) / `latency_ms` / `surface` / `role` /
-  `sensitivity_class` / `approved_by_operator: bool` for
-  side-effect tools. Added to `KNOWN_EVENT_TYPES` + docstring in
-  `tnv/audit_log.py`; narrative entry + expected-set drift-guard
-  in `tests/test_invariants.py`. Retention class: same as
-  `ai_assistance.query` / `ai_assistance.response` —
-  life-of-platform per regulator-audit-trail floor.
-- **Tests** follow the PR α'' boundary-mock pattern (no real
-  Anthropic API calls in CI). Coverage: each tool's input/output
-  shape; the sensitivity-class gate; the side-effect approval
-  flag; the audit emit per call; tool registry drift-guard.
+| Option | Description |
+|---|---|
+| **A — single bite (~250 LOC)** | Qt MainWindow adapter + agent-loop wiring on `AIAssistantPanel` + suggested-action surfaces + operator-approval modal. All on the operator side; Streamlit customer surface deferred to a separate small PR. |
+| **B — even smaller bite (~150 LOC)** | δ''.3a: agent-loop on the existing `AIAssistantPanel` + Qt MainWindow adapter only. No suggested-action surface, no operator-approval modal yet. δ''.3b lands those after δ''.3a validates the loop works end-to-end. |
 
-Deferred to δ''.3 (and the small per-row Streamlit follow-up):
-- Suggested-action surfaces in `AIAssistantPanel`.
-- Qt-side MainWindow adapter passing `ContextSnapshot` to
-  `build_assistant_context`.
-- Operator-approval modal for side-effect tools.
-- The per-row "Explain this finding" Streamlit button wiring
-  (uses γ''s `ask_about_finding`; ~30 LOC of Streamlit code; can
-  ship alongside δ''.3 or as a separate small PR).
+Recommend **Option A** since the prior small-bite discipline
+(α'' → β'' → γ'' → δ''.1 → δ''.2) means each piece has shipped
+with full test coverage; the agent-loop + suggested-action +
+approval-modal surfaces are well-scoped + interconnected enough
+that splitting them risks more churn than savings.
+
+Concrete shape (per Option A):
+
+- **Qt-side MainWindow adapter** in
+  `terranova_operator/main_window.py` (~50 LOC). Exposes
+  `current_context_snapshot() -> ContextSnapshot` by reading the
+  current screen index + selected site + selected customer +
+  selected finding. The `AIAssistantPanel` calls this on every
+  user query.
+- **`AIAssistantPanel` extension** in
+  `terranova_operator/screens/ai_assistant_panel.py`:
+  - Replace single-shot `explain_calibration_warnings()` with an
+    agent-loop `ask_assistant(question)` that:
+    - Builds the `AssistantContext` via `build_assistant_context`.
+    - Filters tools via `filter_tools_for_sensitivity` per the
+      context's sensitivity class.
+    - Calls `get_client_for(...).ask_with_tools(request, tools)`.
+    - For each `tool_call` in the response: if `side_effects`,
+      surface an approval modal; if approved, run the tool via
+      its registered callable; emit `ai_assistance.tool_call`
+      (#34); collect results.
+    - Calls `ask_with_tools` again with `tool_results` until
+      `stop_reason == "end_turn"` or a configurable cap (say 5
+      rounds) is hit. Each tool run + each model round emits its
+      own audit event so the compliance chain stays
+      reconstructable.
+  - Suggested-action surface — on panel open, if the context has
+    recent calibration warnings or high-severity findings, the
+    panel renders a "Suggested actions" section with prompts the
+    operator can click to trigger the agent-loop with a canned
+    question.
+- **Operator-approval modal** — new Qt dialog
+  (`terranova_operator/screens/approval_dialog.py` or inlined in
+  the panel) that surfaces the side-effect tool's name + inputs +
+  what will happen. Operator clicks Approve → tool runs;
+  Reject → tool is skipped + `ai_assistance.tool_call` records
+  `approved_by_operator=False`.
+- **Tests** follow the PR β'' Qt smoke pattern:
+  - Pure-helper tests for the agent-loop control flow (mock
+    `ask_with_tools` + tool callables; verify the loop runs the
+    right tools + emits the right events + terminates correctly).
+  - Qt smoke tests (gated on PySide6 / pytestqt) for the panel's
+    button enablement + approval-modal rendering.
+
+Deferred to small follow-ups (not in δ''.3 scope):
+- Streamlit customer surface (per-row "Explain this finding"
+  button using γ''s `ask_about_finding`; ~30 LOC).
+- PR ε'' memory + personalization (deferred until usage data
+  from δ''.3 tells us what personalization is worth).
+
+(archived 2026-06-06 — pre-PR δ''.2 "Next-up after PR δ''.1" framing kept for context)
+
+> ## Next-up after PR δ''.1 — PR δ''.2 (tool-use wiring)
+>
+> PR δ''.2 wires tool-use into `tnv.ai.ClaudeAPIClient`. **No
+> user-facing change yet** — δ''.2 adds the backend capability the
+> panel will consume in δ''.3. **No load-bearing decisions
+> remaining** — Q7 flips from "JSON-in-system-prompt" to "tool-use"
+> at this PR (the memo's original Q7 recommendation: tool-use lands
+> at δ'' where it pays rent).
+>
+> Concrete shape:
+>
+> - `tnv.ai.ClaudeAPIClient.ask_with_tools(request, tools) -> AskResponse`
+>   using the Anthropic SDK's `messages.create(..., tools=[...])`
+>   shape. AskResponse gains `tool_calls: list[ToolCall]` +
+>   `stop_reason`.
+> - New `tnv/ai/tools/` package with three initial tool defs:
+>   `audit_log.read_events` (read-only; all classes),
+>   `dashboard.compute_rollup` (read-only; cloud-eligible classes),
+>   `classify.recategorise` (side-effect; cloud-eligible only;
+>   operator-approval at panel layer).
+> - Tool registry: `TOOLS_BY_NAME` + `filter_tools_for_sensitivity`.
+> - New audit event `ai_assistance.tool_call` (#34) with SHA-256
+>   input hashing + metadata-only output summary.
+>
+> (As-shipped: 13 files, +2020/-5 LOC, +50 new tests. Clean
+> first-try CI on every shard.)
 
 (archived 2026-06-06 — pre-PR δ''.1 "Next-up after PR γ''" framing kept for context)
 
