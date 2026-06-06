@@ -1,7 +1,7 @@
 # Adaptive AI assistant arc — scoping memo
 
-**Status:** in flight. PRs α'' + β'' + γ'' shipped (PRs #93 + #94 + #95). PR δ'' open + split per **Option B** (three small bites: δ''.1 = AssistantContext pure-helper; δ''.2 = tool-use wiring + tnv/ai/tools/ registry; δ''.3 = suggested-action surfaces). δ''.1 open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure).
-**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B resolved; PRs α'' + β'' + γ'' all shipped)
+**Status:** in flight. PRs α'' + β'' + γ'' shipped (PRs #93 + #94 + #95). PR δ'' split per **Option B** (three small bites: δ''.1 = AssistantContext pure-helper; δ''.2 = tool-use wiring + tnv/ai/tools/ registry; δ''.3 = suggested-action surfaces). δ''.1 shipped (PR #96); δ''.2 open. Q1 resolved = **Option C** (hybrid: cloud for `public` + `farmer_confidential`; local LLM for `BCSI` + `CEII` + `pseudonymised`). Q2 resolved = **Option A** (operator-first launch: PR β'' = calibration narrator). PR β'' + γ'' scope = **Path B** (small PRs; streaming + per-row Streamlit wiring both deferred to small follow-ups). Q3 / Q4 / Q5 / Q7 / Q8 applied at PR α'' as recommended in the original memo (per-tenant opt-in via `cloud_service.enabled` event; session-scoped memory matching PR #67; allow-list redaction per surface; JSON-in-system-prompt for α''–γ''; silent degradation to "AI assistance unavailable" on any backend failure). Q7 flips to **tool-use** at δ''.2 where it pays rent.
+**Date:** 2026-06-05 (memo); 2026-06-06 (Q1 + Q2 + Path B + Option B all resolved; PRs α'' + β'' + γ'' + δ''.1 all shipped)
 **Driver:** Platform-owner question 2026-06-05 ("can you build an
 adaptive AI assistant that provides help to operator and customer while
 using this platform"). The platform already has the Anthropic SDK
@@ -148,15 +148,47 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 - **Zero new dependencies.** `anthropic` already pinned for PR #67.
 - CI green on all four shards after the fix.
 
-### PR δ'' — Workflow-context-aware operator helper
+### PR δ'' — Workflow-context-aware operator helper (split per Option B)
 
-~400 lines + tests. **Heaviest leg.**
+~400 lines + tests originally as a single leg; **split into three bites** per Option B locked via AskUserQuestion before δ''.1 code started. Path B discipline carries forward — the two streak breaks at β'' + γ'' taught the cost of larger surface area on the first push, so δ'' lands as small testable bites.
 
-- Generalise PR β''s narrow narrator to a context-aware assistant that knows the operator's current screen / site / customer / finding / open audit events.
-- New `terranova_operator/services/assistant_context.py` — builds the per-query context payload from the current `MainWindow` state.
-- Suggested-action surfaces: "your last run had 3 P0 findings — draft the customer email for those?" (operator approves before send).
-- Streamlit equivalent on the operator-Streamlit side if that surface still gets traffic.
-- Tool-use mode (`messages.create(... tools=[...])`) for the operations the assistant should be able to execute — `tnv.dashboard` query, audit-log read, `tnv.classify` re-categorise. Each tool call is audit-logged separately.
+#### PR δ''.1 — AssistantContext pure-helper ✅ SHIPPED (PR #96, 2026-06-06)
+
+~150 LOC + tests as scoped; **as-shipped: 6 files, +1068 / -48 LOC, +37 new tests** (29 assistant_context + 8 delivery_sensitivity). Larger than estimate because the shared-resolver extraction (β'' refactor) + the IO best-effort coverage matrix (missing/malformed/non-existent paths across site.toml / summary.json / customer.toml / audit log) each deserved their own surface. **No user-facing change.** Foundation only. **Clean first-try CI green** on every shard.
+
+- **New `tnv/delivery/sensitivity.py`** — shared resolver extracted from PR β''s `calibration_narrator._resolve_sensitivity_class`. `resolve_sensitivity_class_for_site(site_cfg) -> str` is the single source of truth for vertical → DLP-class default mapping (solar / agriculture = `farmer_confidential`; substation = `BCSI`; methane = `CEII`). Explicit `[security].sensitivity_class` field overrides the vertical default; empty-string explicit field treated as missing per the three-layer pattern PR α of YoY established. `VERTICAL_SENSITIVITY_DEFAULT` constant exposed for parametric tests + future audit doc generation.
+- **PR β'' refactored** to a one-line wrapper around the shared helper; the module-local `_resolve_sensitivity_class` name preserved so existing tests + callers don't have to chase the import. β''s 21 tests stay green.
+- **New `terranova_operator/services/assistant_context.py`** (~450 LOC) — pure-Python; Qt-free:
+  - `ContextSnapshot` (caller-supplied state the Qt-side adapter passes from MainWindow: screen_id / site_dir / customer_dir / repo_root / selected_finding). Dataclass rather than kwargs so future fields can land without breaking existing callers.
+  - `SiteContext` / `CustomerContext` / `FindingContext` (all frozen). `SiteContext` carries identity (short_id / name / location_id / vertical / capacity / location / customer_slug) plus per-run rollup metrics from `analysis/summary.json` (anomaly_count / high_severity_count / affected_kw / p1_recoverable_annual_usd). Mirrors the canonical fields the report cover-page + customer-portal CFO headline consume so the future prompt-builder (δ''.2) gets the same numbers without re-reading.
+  - `AssistantContext` (frozen) — top-level payload with site / customer / selected_finding / recent_audit_events / sensitivity_class / tenant_dir / tenant_id. `has_site` + `has_finding` + `event_count` derived properties for the Qt panel's enablement logic (δ''.3).
+  - `build_assistant_context(snapshot, *, recent_window_minutes, max_recent_events) -> AssistantContext`. Reads site.toml + summary.json + customer.toml + the audit log (via `tnv.audit_log.read_events` with `since=window`). Recent events most-recent-first; capped at `max_recent_events` (default 12) so the prompt size + assistant latency stay bounded on a heavily-instrumented site.
+  - Best-effort throughout — missing files / malformed TOML / non-existent paths all return a defensible partial context. Robustness floor: `build_assistant_context(snapshot)` on a non-existent path returns `AssistantContext` without raising.
+  - Frozen dataclasses enforce audit integrity — callers can't mutate the context post-build.
+- **No new audit events** in δ''.1 — `ai_assistance.tool_call` (#34) lands in δ''.2 when tool-use wires through.
+- **Zero new dependencies.**
+
+#### PR δ''.2 — Tool-use wiring (next-up; not yet started)
+
+~250 LOC + tests. **No user-facing surface** — adds the backend capability the panel will use in δ''.3.
+
+- Extend `tnv.ai.ClaudeAPIClient` with an `ask_with_tools(request, tools)` method that uses the Anthropic SDK's `messages.create(..., tools=[...])` shape.
+- New `tnv/ai/tools/` package with three initial tool definitions:
+  - `tools/audit_log.py` — `read_events_tool(site_dir, *, event_type, severity_min, since_minutes)`. Wraps `tnv.audit_log.read_events`.
+  - `tools/dashboard.py` — `compute_rollup_tool(repo_root, *, customer_slug)`. Wraps the existing `tnv.dashboard` query helpers (or fetches from the audit screen's data if cleaner).
+  - `tools/classify.py` — `recategorise_tool(site_dir, finding_id, *, new_class_slug)`. Wraps `tnv.classify` re-categorisation. **Operator-approval required** at the panel layer before this is permitted to execute.
+- New audit event `ai_assistance.tool_call` (#34). Severity = info. Details carry `tool_name` / `tool_inputs_hash` / `tool_outputs_summary` / `latency_ms` / `surface` / `role`. Drift-guarded in `test_invariants` narrative + expected set.
+- Per-tool sensitivity-class gate: `recategorise_tool` only runs against `public` + `farmer_confidential` (mirrors the cloud-egress gate); `read_events_tool` runs across all classes (read-only).
+- Tests follow the boundary-mock pattern PR α'' established — no real Anthropic API calls.
+
+#### PR δ''.3 — Suggested-action surfaces (after δ''.2)
+
+~150 LOC + tests.
+
+- Generalise PR β''s `AIAssistantPanel` to consume `AssistantContext` (δ''.1) + tool-use (δ''.2). Add a "Suggested actions" section: "your last run had 3 P0 findings — draft the customer email for those?" (operator approves before send).
+- Streamlit equivalent on the customer-PDF review side (or wherever the customer-facing assistant lands traffic).
+- Qt-side MainWindow adapter that plucks current state out + passes a `ContextSnapshot` to `build_assistant_context`. ~50 LOC inside `MainWindow`.
+- Operator-approval modal before any side-effect tool (`recategorise_tool`, email-draft send) runs.
 
 ### PR ε'' — Memory + personalization + per-tenant fine-tune
 
@@ -178,64 +210,94 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 7. **Tool-use vs JSON-context-in-system-prompt** — PR #67 used JSON-in-system-prompt (simple, works for <100 findings). Tool-use lets the model query the audit log + classify outputs directly (cleaner, scales better). Recommend JSON-in-prompt for PR α''-γ'', tool-use lands in PR δ'' where it actually pays rent.
 8. **Failure-mode posture** — assistant down (Anthropic API outage, local model crash, env-var missing) means what? Recommend: assistant degrades silently to "AI assistance unavailable" + the surface still works without it. Operator workflows MUST NOT block on the assistant. Same posture as PR #67's `is_available()` gate.
 
-## Next-up after PR γ'' — PR δ'' (workflow-context-aware operator helper)
+## Next-up after PR δ''.1 — PR δ''.2 (tool-use wiring)
 
-PR δ'' is the **heaviest leg of the arc** per the original plan
-(~400 LOC + tests; 2-3 sessions on its own and could be split into
-multiple PRs). Generalises PR β''s narrow calibration narrator
-into a context-aware operator assistant that knows the operator's
-current screen + site + customer + finding + open audit events,
-and adds tool-use mode so the assistant can execute platform
-operations (audit-log query, `tnv.dashboard` rollup,
-`tnv.classify` re-categorise) with operator approval.
+PR δ''.2 wires tool-use into `tnv.ai.ClaudeAPIClient`. **No
+user-facing change yet** — δ''.2 adds the backend capability the
+panel will consume in δ''.3. **No load-bearing decisions
+remaining** — Q1 / Q3 / Q5 / Q8 carry forward; Q7 flips from
+"JSON-in-system-prompt" to "tool-use" at this PR (the memo's
+original Q7 recommendation: tool-use lands at δ'' where it pays
+rent).
 
-**No load-bearing decisions remaining** — Q1 hybrid routing,
-Q3 per-tenant opt-in, Q5 allow-list redaction, Q7 (now flipping to
-tool-use for δ''), Q8 silent degradation all carry forward.
+Concrete shape:
 
-**One small decision to surface via AskUserQuestion before code**:
-the PR's scope-bite. Δ'' could land as a single big PR (~400 LOC)
-or split into 3 smaller PRs:
+- **Extend `tnv.ai.ClaudeAPIClient`** with `ask_with_tools(request,
+  tools) -> AskResponse`. Uses the Anthropic SDK's
+  `messages.create(..., tools=[...])` shape. Returns an AskResponse
+  with an additional `tool_calls: list[ToolCall]` field carrying
+  the tool calls the model invoked (name + inputs); the panel runs
+  each tool with operator approval (δ''.3) and returns results in
+  a follow-up `ask_with_tools` call.
+- **New `tnv/ai/tools/` package** with three initial tool
+  definitions:
+  - `tools/audit_log.py` — `read_events_tool(site_dir, *,
+    event_type, severity_min, since_minutes) -> list[dict]`. Wraps
+    `tnv.audit_log.read_events`. Read-only; available across all
+    sensitivity classes (no cloud-egress concern — we already pass
+    the prompt context).
+  - `tools/dashboard.py` — `compute_rollup_tool(repo_root, *,
+    customer_slug) -> dict`. Wraps the existing dashboard rollup
+    helpers; returns a per-customer fleet summary.
+  - `tools/classify.py` — `recategorise_tool(site_dir, finding_id,
+    *, new_class_slug) -> dict`. **Side-effect tool** — operator-
+    approval required at the panel layer (δ''.3) before this runs.
+    Cloud-egress gate: only available against `public` +
+    `farmer_confidential` (mirrors the redact policy posture).
+- **Tool registry** — `tnv/ai/tools/__init__.py` exposes a
+  `TOOLS_BY_NAME: dict[str, ToolDef]` registry the client + panel
+  consume. Each `ToolDef` carries the Anthropic tool schema +
+  the Python callable + the `allowed_sensitivity_classes` gate +
+  the `side_effects: bool` flag.
+- **New audit event `ai_assistance.tool_call` (#34)**. Severity =
+  info. Fires once per tool invocation. Details carry `tool_name`
+  / `tool_inputs_hash` (SHA-256 of canonical JSON; no PII) /
+  `tool_outputs_summary` (counts / IDs only; no full records per
+  the audit-log contract) / `latency_ms` / `surface` / `role` /
+  `sensitivity_class` / `approved_by_operator: bool` for
+  side-effect tools. Added to `KNOWN_EVENT_TYPES` + docstring in
+  `tnv/audit_log.py`; narrative entry + expected-set drift-guard
+  in `tests/test_invariants.py`. Retention class: same as
+  `ai_assistance.query` / `ai_assistance.response` —
+  life-of-platform per regulator-audit-trail floor.
+- **Tests** follow the PR α'' boundary-mock pattern (no real
+  Anthropic API calls in CI). Coverage: each tool's input/output
+  shape; the sensitivity-class gate; the side-effect approval
+  flag; the audit emit per call; tool registry drift-guard.
 
-| Option | Description |
-|---|---|
-| **A — single bite** | Land δ'' as a single PR covering: AssistantContext + workflow-context binding + tool-use mode + suggested-action surfaces. ~400 LOC + tests. |
-| **B — three small bites** | δ''.1 = `terranova_operator/services/assistant_context.py` (pure-helper); δ''.2 = tool-use mode wiring to `ClaudeAPIClient.ask_with_tools` + tool registry; δ''.3 = suggested-action surfaces in the existing `AIAssistantPanel` + the Streamlit `customer_pdf_review`. |
-| **C — defer** | Skip δ'' for now; land the small Streamlit wiring PR (per-row "Explain this finding" button using PR γ''s `ask_about_finding`) as the next adaptive-assistant work; come back to δ'' once that ships. |
+Deferred to δ''.3 (and the small per-row Streamlit follow-up):
+- Suggested-action surfaces in `AIAssistantPanel`.
+- Qt-side MainWindow adapter passing `ContextSnapshot` to
+  `build_assistant_context`.
+- Operator-approval modal for side-effect tools.
+- The per-row "Explain this finding" Streamlit button wiring
+  (uses γ''s `ask_about_finding`; ~30 LOC of Streamlit code; can
+  ship alongside δ''.3 or as a separate small PR).
 
-Concrete shape (per Option B which the discipline pattern
-recommends):
+(archived 2026-06-06 — pre-PR δ''.1 "Next-up after PR γ''" framing kept for context)
 
-- **`terranova_operator/services/assistant_context.py`** —
-  `build_assistant_context(main_window_state) -> AssistantContext`.
-  Pure-Python; reads the operator's current screen identifier +
-  selected site + customer + finding + recent audit events; emits
-  an `AssistantContext` dataclass the panel + tool-use surface
-  consume. Qt-free for test surface; the `MainWindow` adapter sits
-  in the Qt layer.
-- **Tool-use mode** — extend `tnv.ai.ClaudeAPIClient` with an
-  `ask_with_tools(request, tools)` method that uses the Anthropic
-  SDK's `messages.create(... tools=[...])` shape. Tool registry in
-  a new `tnv/ai/tools/` package: `tools/audit_log.py` (read events
-  by site / event_type / since); `tools/dashboard.py` (compute a
-  fleet rollup); `tools/classify.py` (re-categorise an anomaly).
-  Each tool call is audit-logged separately as
-  `ai_assistance.tool_call` (a new event type #34).
-- **Suggested-action surfaces** — `AIAssistantPanel` gains a
-  "Suggested actions" section: "your last run had 3 P0 findings —
-  draft the customer email for those?" (operator approves before
-  send). One-shot calls; no streaming yet (defer to a later PR per
-  Path B).
-- **Audit events** — events #32 + #33 carry forward;
-  `ai_assistance.tool_call` (#34) NEW. Drift-guarded in
-  `test_invariants` narrative + expected set per the established
-  pattern.
-
-Deferred to a small follow-up PR (already implicit at PR γ''
-ship): the per-row "Explain this finding" Streamlit button wiring
-in `frontend/customer_pdf_review.py` (or the customer portal's
-findings table). The pure module `ask_about_finding` already ships;
-the wiring is ~30 LOC of Streamlit code.
+> ## Next-up after PR γ'' — PR δ'' (workflow-context-aware operator helper)
+>
+> PR δ'' is the **heaviest leg of the arc** per the original plan
+> (~400 LOC + tests; 2-3 sessions on its own and could be split
+> into multiple PRs). Generalises PR β''s narrow calibration
+> narrator into a context-aware operator assistant that knows the
+> operator's current screen + site + customer + finding + open
+> audit events, and adds tool-use mode so the assistant can
+> execute platform operations (audit-log query, `tnv.dashboard`
+> rollup, `tnv.classify` re-categorise) with operator approval.
+>
+> **One small decision to surface via AskUserQuestion before code**:
+> the PR's scope-bite. Δ'' could land as a single big PR (~400
+> LOC) or split into 3 smaller PRs:
+>
+> | Option | Description |
+> |---|---|
+> | **A — single bite** | Land δ'' as a single PR covering all of the above. |
+> | **B — three small bites** | δ''.1 = AssistantContext pure-helper; δ''.2 = tool-use wiring; δ''.3 = suggested-action surfaces. |
+> | **C — defer** | Skip δ'' for now; land the per-row Streamlit wiring PR first. |
+>
+> (As-shipped: Option B applied. δ''.1 shipped at PR #96 clean-first-try; δ''.2 (tool-use) is the next-up.)
 
 (archived 2026-06-06 — pre-PR γ'' "Next-up after PR β''" framing kept for context)
 
