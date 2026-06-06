@@ -1,7 +1,7 @@
 # Vendor SDK-shim arc — scoping memo
 
-**Status:** in flight. PRs α' + β' shipped (PRs #86 + #87, both 2026-06-05). PRs γ' / δ' / ε' open. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work).
-**Date:** 2026-06-05 (memo + PR α' + PR β' all)
+**Status:** in flight. PRs α' + β' + γ' shipped (PRs #86 + #87 + #88, all 2026-06-05 — **substation modality vendor matrix now closed end-to-end via flirpy + DJI**). PRs γ.5 / δ' / ε' open. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only).
+**Date:** 2026-06-05 (memo + PRs α' + β' + γ' all)
 **Driver:** PR γ of the camera-calibration arc surfaced (and explicitly
 deferred) the structural fact that `thermography/extract/*` is fully
 scaffold stubs — 105 `NotImplementedError` raise sites across the
@@ -160,19 +160,74 @@ accuracy claim.
   reach the test phase, but the flake is still dead; the failure
   was structural, not flaky.
 
-### PR γ' — DJI Thermal SDK integration (substation only — solar splits to γ.5)
+### PR γ' — DJI Thermal SDK integration (substation only — solar splits to γ.5) ✅ SHIPPED (PR #88, 2026-06-05)
 
-~250 lines + tests. **No CI matrix change.** Scope split per the
-2026-06-05 decision recorded in "Load-bearing decisions for PR γ'"
-above. Original plan bundled solar; revised plan splits to keep
-each PR a focused review.
+~250 lines + tests **as scoped**; **as-shipped: 4 files, +679 / -16 LOC, +15 new tests + 1 updated**. Slightly heavier than estimate
+because the `_run_dji_inversion` helper + algorithm-outline comment
++ `_capture_time_from_image_exif` were each load-bearing enough to
+deserve their own surface.
 
-- Add `dji_thermal_sdk` Python wrapper to a new `requirements-dji.txt` (extras install; **NOT** base `requirements.txt`). DJI EULA acceptance is operator-side — the install gesture IS the acceptance gate per the resolved EULA posture decision. `requirements-dji.txt` header documents this.
-- Wire `_invert_radiometric(vendor="dji", ...)` in `thermography/extract/substation/thermal.py` — replace the current `NotImplementedError` with the `_load_dji_sdk_handle` swap-point helper + `_invert_dji_radiometric` thin orchestrator (mirroring PR β''s `_load_flirpy_fff_cls` + `_invert_flir_radiometric` pattern). When `dji_thermal_sdk` isn't installed, the helper raises `ImportError` and the orchestrator re-raises as `NotImplementedError` with an install hint pointing at `requirements-dji.txt`.
-- **No new CI matrix tier.** Base CI keeps the existing `NotImplementedError`-still-fires assertion which extends to cover the new dji branch automatically (same posture as PR β''s flirpy). Real SDK-call validation lands in PR ε' against Option C blackbody rig + Option A samples.
-- The `extraction.radiometric_inverted` audit event's `vendor_counts` dict naturally extends — no schema change.
-- Solar's per-frame R-JPEG path NOT wired in this PR. PR γ.5 picks it up.
-- Tests follow PR β''s mock-Handle pattern (hand-rolled mock DJI SDK class injected via the swap-point helper).
+- `dji_thermal_sdk==0.0.2` pinned in **`requirements-dji.txt`**
+  (extras install, NOT base — applied PR β''s lesson correctly on
+  the first push this time). File header documents the **two-step
+  install discipline**: pip step + native DJI Thermal SDK binary
+  download from DJI's developer portal + configuration via
+  `set_dirp_dll(...)`. The pip command IS the implicit EULA
+  acceptance gesture per the resolved decision; the binary
+  download step is per-customer DJI-portal click-through.
+- `_invert_radiometric(vendor="dji", ...)` in
+  `substation/thermal.py` now delegates to `_invert_dji_radiometric`
+  — replaces the previous `NotImplementedError` stub. When
+  `dji_thermal_sdk` isn't importable, `_load_dji_sdk_handle` raises
+  `ImportError` and the orchestrator re-raises as
+  `NotImplementedError` with an install hint mentioning **both**
+  steps (pip + developer portal) so operators don't think
+  `pip install` alone activates the SDK.
+- New helpers: `_build_dji_measurement_params` (pure function;
+  maps to the **four-field** `dirp_measurement_params_t` struct:
+  `distance` / `humidity` / `emissivity` / `reflection` — DJI uses
+  a different internal four-parameter atmospheric model from
+  FLIR's six-parameter ATM that flirpy exposes), `_load_dji_sdk_handle`
+  (swap-point helper, same pattern as PR β''s
+  `_load_flirpy_fff_cls`), `_invert_dji_radiometric` (thin
+  orchestrator), `_run_dji_inversion` (per-image SDK call sequence
+  helper, currently stubbed because the native libdirp binary
+  isn't bundled — algorithm outline preserved as a comment for PR
+  ε'), `_capture_time_from_image_exif` (best-effort EXIF
+  DateTimeOriginal read since the DJI SDK doesn't expose
+  timestamps the way flirpy's `Fff.meta` does; UTC-now fallback).
+- **Pressure correction reused from PR β / camera-cal arc** —
+  P/1013.25 distance scaling. Mathematically equivalent for both
+  DJI and FLIR atmospheric models since both compute τ as a
+  function of √d. Same high-altitude posture (Atacama 2000m,
+  Tibet 4000m).
+- No new CI matrix tier per the resolved decision — base CI's
+  existing `NotImplementedError`-still-fires assertion automatically
+  extends to cover the new dji branch.
+- The `extraction.radiometric_inverted` audit event's `vendor_counts`
+  dict naturally extends — no schema change, no
+  `KNOWN_EVENT_TYPES` change, no `test_invariants` narrative
+  update. Mission-level cardinality decision from PR β' carries
+  forward unchanged.
+- Solar's per-frame R-JPEG path intentionally untouched (γ.5 work).
+- Tests follow PR β''s mock-Handle pattern: hand-rolled mock DJI
+  SDK module injected via the swap-point helper; pure helpers
+  exercised directly. Real-data tests deferred to PR ε'.
+- **Process discipline observation worth noting in the arc
+  memory**: PR β' learned the extras-install pattern on a CI
+  failure; PR γ' applied it correctly on the first push without
+  re-prompting. The architectural lesson stuck — no CI fix-up
+  cycle. This is the first PR of the arc that ran clean on the
+  first push since PR α' (#86).
+- +15 tests in `tests/test_substation_thermal_dji.py` + 1 updated
+  in `tests/test_substation_thermal_flirpy.py` (the previous
+  "dji branch still NotImplementedError" stub-locked test
+  rewritten as a regression guard that asserts the dji branch
+  dispatches to `_invert_dji_radiometric`).
+- Suite 1787 green (operator 270, process_worker 16, tnv 1501).
+  Verified locally with `dji_thermal_sdk` uninstalled from the
+  venv to mirror the CI base tier — confirms the not-installed
+  posture works end-to-end.
 
 ### PR γ.5 — DJI Thermal SDK for solar R-JPEG path (follow-up)
 
@@ -238,12 +293,37 @@ original framing.
 >
 > Path A is the conservative choice; path B is the keep-moving choice.
 
-## Next-up after PR β' — PR γ' (DJI Thermal SDK)
+## Next-up after PR γ' — PR γ.5 (DJI for solar R-JPEG)
 
-PR γ' is the natural next step. PR β''s `flirpy` integration
-established the extras-install pattern + the `_invert_radiometric`
-signature + the `extraction.radiometric_inverted` audit event; PR γ'
-mirrors the same pattern for DJI.
+PR γ.5 is the natural next step. PR γ''s substation integration
+established the DJI binding + `_load_dji_sdk_handle` swap-point +
+`_build_dji_measurement_params` pure helper + `_run_dji_inversion`
+stub; PR γ.5 reuses all of them for solar's per-frame R-JPEG path
+and adds the per-frame work the camera-cal arc deferred.
+
+**Concrete shape for PR γ.5**:
+
+- Wire the DJI binding (already loadable via PR γ''s `_load_dji_sdk_handle`) into `thermography/extract/solar/rjpeg.py:288`. Algorithm outline at `rjpeg.py:272-294` is the spec — same shape as the substation integration, but the per-frame call surface is the `extract_frame` generator, not a single-frame helper.
+- **Per-frame distance derivation from EXIF `GPSAltitude`** minus panel terrain altitude (or `[acquisition].distance_to_target_m` fallback per PR α's intake field). This is the per-frame work the camera-cal arc's `_resolve_distance` deferred to "when the SDK shim is real." The camera-cal arc's `RJPEGExtractionParams.distance_m_override` carries the mission-level value through; PR γ.5 adds the per-frame override for atmospheric correction.
+- **Closes the `tnv/exif_nuc.py` spike status** by validating the candidate NUC EXIF tag list against real DJI fixtures (Option A DJI dev samples). Currently the file's docstring marks the tag list as "spike: no vendor-certified tag contract from DJI." PR γ.5 demotes that to "validated against M3T / M4T / H30T" with the verified tags annotated inline.
+- Audit event `extraction.radiometric_inverted` cardinality question for solar: per-frame or mission-level? Substation was mission-level (50k-frame walks would flood); solar's R-JPEG flights are typically smaller (~5-15k frames per inspection) but the customer-side review surface may want per-frame data. Decide before PR γ.5 starts.
+
+**Load-bearing decisions** (smaller than γ''s set):
+
+1. **Per-frame vs mission-level `extraction.radiometric_inverted` for solar.** Substation chose mission-level; solar might be different. Recommend mission-level for consistency unless customer-side review actually needs per-frame stats. Decide at the AskUserQuestion check before γ.5 starts.
+2. **Per-frame distance vs mission-level intake distance precedence.** Camera-cal arc's `_resolve_distance` returns mission-level from intake. PR γ.5 adds per-frame EXIF; precedence is "per-frame EXIF (if parseable) → mission-level intake → SDK embedded default." Document the new precedence in the audit event payload.
+3. **NUC EXIF validation scope.** Validate the candidate tag list against just M3T (the most common fleet camera), or M3T + M4T + H30T? Recommend all three since the spike documented all three as candidates and we have Option A samples for each.
+
+Once γ.5 ships, the substation + solar vendor matrices are both closed. PR δ' (FLIR Atlas SDK fallback) and PR ε' (validation closeout) stay scoped per the original plan.
+
+(archived 2026-06-05 — pre-PR γ' "Next-up after PR β'" framing kept for context)
+
+> ## Next-up after PR β' — PR γ' (DJI Thermal SDK)
+>
+> PR γ' is the natural next step. PR β''s `flirpy` integration
+> established the extras-install pattern + the `_invert_radiometric`
+> signature + the `extraction.radiometric_inverted` audit event; PR γ'
+> mirrors the same pattern for DJI.
 
 **Concrete shape for PR γ'**:
 
