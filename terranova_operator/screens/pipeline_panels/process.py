@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from terranova_operator.screens.ai_assistant_panel import AIAssistantPanel
 from terranova_operator.screens.intake_panels._base import (
     make_card,
     make_section_header,
@@ -102,6 +103,16 @@ class ProcessPipelinePanel(PipelinePanelBase):
         card_layout.addWidget(self._log)
 
         layout.addWidget(card)
+
+        # PR β'' of the adaptive-assistant arc — collapsible AI
+        # assistant panel renders below the Process card. Default
+        # collapsed so the operator's primary workflow isn't
+        # disrupted; expands on click for a plain-language
+        # explanation of calibration warnings from the most-recent
+        # pipeline run.
+        self._ai_panel = AIAssistantPanel(self)
+        layout.addWidget(self._ai_panel)
+
         layout.addStretch(1)
 
     # ------------------------------------------------------------------
@@ -119,6 +130,12 @@ class ProcessPipelinePanel(PipelinePanelBase):
         stages = stages_for_vertical(vertical)
         self._reset_stages(stages)
         self._run_btn.setEnabled(bool(stages) and bool(short_id))
+
+        # Bind the AI assistant panel to the new site. The panel
+        # walks the audit log + site.toml internally; rebuilding on
+        # set_site means the panel reflects the most-recent run's
+        # calibration events when the operator expands it.
+        self._ai_panel.set_site(site_dir, repo_root=self._repo_root)
 
     # ------------------------------------------------------------------
     # public test affordances
@@ -200,6 +217,12 @@ class ProcessPipelinePanel(PipelinePanelBase):
         self._run_btn.setEnabled(True)
         self._status_label.setText("Pipeline complete.")
         self._result = result if isinstance(result, dict) else {}
+        # The run just wrote new calibration audit events; refresh
+        # the assistant panel's enablement so the operator sees the
+        # explain button activate without having to re-select the site.
+        site_dir = self._resolved_site_dir()
+        if site_dir is not None:
+            self._ai_panel.set_site(site_dir, repo_root=self._repo_root)
 
     def _on_failed(self, exc_type: str, traceback_text: str) -> None:
         self._busy = False
