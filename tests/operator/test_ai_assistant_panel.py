@@ -202,3 +202,120 @@ def test_explain_emits_finished_signal(qtbot, tmp_path):
     response = blocker.args[0]
     assert response is not None
     assert response.unavailable is True
+
+
+# --------------------------------------------------------------------------- #
+# PR δ''.3 — agent-loop + suggested-action surface                             #
+# --------------------------------------------------------------------------- #
+
+
+def test_set_site_auto_synthesises_snapshot(qtbot, tmp_path):
+    """set_site builds a minimal ContextSnapshot so the agent loop +
+    suggestions work without an explicit snapshot injection from
+    MainWindow."""
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path)
+    panel.set_site(site_dir, repo_root=tmp_path)
+    ctx = panel.last_assistant_context()
+    assert ctx is not None
+    assert ctx.screen_id == "process"
+    assert ctx.site is not None
+    assert ctx.site.short_id == site_dir.name
+
+
+def test_set_site_clear_resets_snapshot(qtbot):
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    panel.set_site(None)
+    assert panel.last_assistant_context() is None
+    assert panel.suggestion_count() == 0
+
+
+def test_set_context_snapshot_overrides_site(qtbot, tmp_path):
+    from terranova_operator.services.assistant_context import ContextSnapshot
+
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path)
+    panel.set_context_snapshot(ContextSnapshot(
+        screen_id="dashboard", site_dir=site_dir, repo_root=tmp_path,
+    ))
+    ctx = panel.last_assistant_context()
+    assert ctx is not None
+    assert ctx.screen_id == "dashboard"
+
+
+def test_set_site_with_iec_warning_surfaces_calibration_suggestion(
+    qtbot, tmp_path,
+):
+    """Recent calibration warnings should produce one suggested-
+    action button."""
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path)
+    _seed_iec_warning(site_dir)
+    panel.set_site(site_dir, repo_root=tmp_path)
+    assert panel.suggestion_count() == 1
+
+
+def test_ask_assistant_empty_question_returns_none(qtbot, tmp_path):
+    """Blank question short-circuits; no backend call attempted."""
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path)
+    panel.set_site(site_dir, repo_root=tmp_path)
+    result = panel.ask_assistant("   ")
+    assert result is None
+
+
+def test_ask_assistant_no_site_returns_none(qtbot):
+    """No site selected → no context → no call attempted."""
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    result = panel.ask_assistant("what is going on?")
+    assert result is None
+
+
+def test_ask_assistant_substation_route_to_unavailable(
+    qtbot, tmp_path, monkeypatch,
+):
+    """Substation site → BCSI sensitivity → UnavailableClient. The
+    agent-loop returns unavailable immediately without burning a
+    backend call."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path, vertical="substation")
+    panel.set_site(site_dir, repo_root=tmp_path)
+    result = panel.ask_assistant("what is going on?")
+    assert result is not None
+    assert result.unavailable is True
+    assert result.reason == "backend_not_yet_wired"
+
+
+def test_ask_assistant_solar_no_api_key_routes_to_unavailable(
+    qtbot, tmp_path, monkeypatch,
+):
+    """Solar site (farmer_confidential) + tenant_dir present but no
+    cloud_service.enabled → tenant_not_opted_in."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path)
+    panel.set_site(site_dir, repo_root=tmp_path)
+    result = panel.ask_assistant("what is going on?")
+    assert result is not None
+    assert result.unavailable is True
+    assert result.reason == "tenant_not_opted_in"
+
+
+def test_on_ask_clicked_clears_input(qtbot, tmp_path):
+    panel = AIAssistantPanel()
+    qtbot.addWidget(panel)
+    site_dir = _seed_site(tmp_path, vertical="substation")
+    panel.set_site(site_dir, repo_root=tmp_path)
+    panel._question_input.setText("what is going on?")
+    panel._on_ask_clicked()
+    # Input is cleared after sending so the operator can ask again.
+    assert panel._question_input.text() == ""

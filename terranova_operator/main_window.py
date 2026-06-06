@@ -30,6 +30,7 @@ from terranova_operator.screens.customers import CustomersScreen
 from terranova_operator.screens.dashboard import DashboardScreen
 from terranova_operator.screens.inspection_intake import InspectionIntakeScreen
 from terranova_operator.screens.sites import SitesScreen
+from terranova_operator.services.assistant_context import ContextSnapshot
 from terranova_operator.services.config import locate_assets_dir, locate_repo_root
 
 
@@ -191,3 +192,102 @@ class MainWindow(QMainWindow):
 
     def screen_id_at(self, index: int) -> str:
         return NAV_ENTRIES[index].screen_id
+
+    # ------------------------------------------------------------------
+    # PR δ''.3 — AssistantContext snapshot for the AI assistant panel
+    # ------------------------------------------------------------------
+
+    def current_context_snapshot(self) -> ContextSnapshot:
+        """Snapshot the operator's current workflow state for the
+        AI assistant.
+
+        Reads the active screen ID + the SitesScreen's selected
+        site directory (when any) and resolves the corresponding
+        customer directory via :func:`locate_repo_root`. The
+        :class:`AIAssistantPanel`'s ``ask_assistant`` consumes this
+        snapshot so the model sees what site / customer / screen
+        the operator is on without the panel having to read
+        MainWindow state directly.
+
+        Best-effort: every "selected X" lookup is wrapped so a
+        future screen-state refactor never breaks the snapshot.
+        """
+        screen_id = self._current_screen_id()
+        repo_root = locate_repo_root()
+        site_dir = self._resolve_selected_site_dir(repo_root)
+        customer_dir = self._resolve_selected_customer_dir(repo_root, site_dir)
+        return ContextSnapshot(
+            screen_id=screen_id,
+            site_dir=site_dir,
+            customer_dir=customer_dir,
+            repo_root=repo_root,
+        )
+
+    def _current_screen_id(self) -> str:
+        """Map the active QStackedWidget index back to a screen_id.
+
+        Inverts the ``_stack_index_by_id`` dict. Returns ``""`` when
+        no screen is active (shouldn't happen in practice but the
+        snapshot helper stays defensive)."""
+        active_index = self._stack.currentIndex()
+        for screen_id, idx in self._stack_index_by_id.items():
+            if idx == active_index:
+                return screen_id
+        return ""
+
+    def _resolve_selected_site_dir(self, repo_root):
+        """Best-effort selected-site lookup against the SitesScreen.
+
+        The SitesScreen exposes the current short_id via its
+        screen-specific API. When no site is selected (or the
+        screen doesn't expose the helper for any reason), returns
+        ``None``."""
+        try:
+            getter = getattr(self.sites_screen, "selected_short_id", None)
+            if getter is None:
+                return None
+            short_id = getter() if callable(getter) else getter
+        except Exception:  # pragma: no cover — defensive
+            return None
+        if not isinstance(short_id, str) or not short_id.strip():
+            return None
+        try:
+            candidate = repo_root / "sites" / short_id.strip()
+        except Exception:  # pragma: no cover — defensive
+            return None
+        return candidate if candidate.is_dir() else None
+
+    def _resolve_selected_customer_dir(self, repo_root, site_dir):
+        """Resolve the customer dir from the SitesScreen's selected
+        customer (when filtering by customer) or from the selected
+        site's `[customer].slug` field."""
+        slug = ""
+        try:
+            getter = getattr(self.sites_screen, "selected_customer_slug", None)
+            if getter is not None:
+                slug = getter() if callable(getter) else getter
+        except Exception:  # pragma: no cover — defensive
+            slug = ""
+        if not slug and site_dir is not None:
+            slug = self._read_site_customer_slug(site_dir)
+        if not isinstance(slug, str) or not slug.strip():
+            return None
+        candidate = repo_root / "customers" / slug.strip()
+        return candidate if candidate.is_dir() else None
+
+    @staticmethod
+    def _read_site_customer_slug(site_dir) -> str:
+        """Best-effort read of `[customer].slug` from site.toml.
+        Returns ``""`` on any failure."""
+        import tomllib
+        path = site_dir / "site.toml"
+        if not path.is_file():
+            return ""
+        try:
+            with open(path, "rb") as f:
+                cfg = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            return ""
+        customer = cfg.get("customer") if isinstance(cfg.get("customer"), dict) else {}
+        slug = customer.get("slug", "")
+        return slug.strip() if isinstance(slug, str) else ""

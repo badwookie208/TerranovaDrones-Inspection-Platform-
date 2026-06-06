@@ -32,22 +32,45 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from terranova_operator.screens.approval_dialog import build_approval_gate
 from terranova_operator.screens.intake_panels._base import make_card, make_section_header
+from terranova_operator.services.assistant_context import (
+    AssistantContext,
+    ContextSnapshot,
+    build_assistant_context,
+)
+from terranova_operator.services.assistant_runner import (
+    AssistantRunResult,
+    run_assistant_loop,
+)
 from terranova_operator.services.calibration_narrator import (
     NarratorContext,
     build_narrator_context,
 )
+from terranova_operator.services.suggested_actions import (
+    SuggestedAction,
+    build_suggested_actions,
+)
 from tnv.ai import (
+    AskRequest,
     AskResponse,
+    ToolCall,
+    build_system_prompt,
     emit_query_event,
     emit_response_event,
     get_client_for,
+)
+from tnv.ai.tools import (
+    ToolDef,
+    emit_tool_call,
+    filter_tools_for_sensitivity,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,6 +113,16 @@ class AIAssistantPanel(QWidget):
         self._collapsed: bool = True
         self._last_response: AskResponse | None = None
         self._last_context: NarratorContext | None = None
+        # PR δ''.3 — assistant-loop state. Caller injects a context
+        # snapshot via :meth:`set_context_snapshot` (typically from
+        # the MainWindow adapter); the agent loop builds a
+        # :class:`AssistantContext` from it on each ask.
+        self._snapshot: ContextSnapshot | None = None
+        self._last_assistant_result: AssistantRunResult | None = None
+        self._last_assistant_context: AssistantContext | None = None
+        # Suggested-action buttons rebuilt per set_site / per snapshot.
+        # Tracked in a list so the rebuilder can tear them down cleanly.
+        self._suggestion_buttons: list[QPushButton] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 0, 24, 24)
@@ -129,6 +162,38 @@ class AIAssistantPanel(QWidget):
         action_row.addStretch(1)
         card_layout.addLayout(action_row)
 
+        # PR δ''.3 — suggested-action surface. Re-populated by
+        # :meth:`_refresh_suggestions` on every set_site /
+        # set_context_snapshot. The container exists in the layout
+        # even when empty so reflows are cheap.
+        self._suggestions_label = QLabel("Suggestions:", self._card)
+        self._suggestions_label.setObjectName("aiAssistantSuggestionsLabel")
+        self._suggestions_label.setVisible(False)
+        card_layout.addWidget(self._suggestions_label)
+        self._suggestions_container = QWidget(self._card)
+        self._suggestions_container.setObjectName("aiAssistantSuggestionsContainer")
+        self._suggestions_layout = QVBoxLayout(self._suggestions_container)
+        self._suggestions_layout.setContentsMargins(0, 0, 0, 0)
+        self._suggestions_layout.setSpacing(4)
+        card_layout.addWidget(self._suggestions_container)
+
+        # PR δ''.3 — free-text question input + Ask button. The
+        # agent-loop call site that lights up the tool-use surface
+        # δ''.2 wired.
+        ask_row = QHBoxLayout()
+        self._question_input = QLineEdit(self._card)
+        self._question_input.setObjectName("aiAssistantQuestionInput")
+        self._question_input.setPlaceholderText(
+            "Ask the assistant about this site, finding, or run…"
+        )
+        self._question_input.returnPressed.connect(self._on_ask_clicked)
+        ask_row.addWidget(self._question_input, stretch=1)
+        self._ask_btn = QPushButton("Ask", self._card)
+        self._ask_btn.setObjectName("aiAssistantAskBtn")
+        self._ask_btn.clicked.connect(self._on_ask_clicked)
+        ask_row.addWidget(self._ask_btn)
+        card_layout.addLayout(ask_row)
+
         self._reply_box = QTextEdit(self._card)
         self._reply_box.setObjectName("aiAssistantReplyBox")
         self._reply_box.setReadOnly(True)
@@ -165,10 +230,141 @@ class AIAssistantPanel(QWidget):
         self._site_dir = Path(site_dir) if site_dir is not None else None
         self._repo_root = Path(repo_root) if repo_root is not None else None
         self._last_response = None
+        self._last_assistant_result = None
         self._reply_box.clear()
         self._diagnostic_label.clear()
         self._last_context = self._rebuild_context()
+        # Auto-synthesise a minimal ContextSnapshot from the site so
+        # the suggested-action surface + the agent-loop ask have a
+        # workable context even when no explicit snapshot has been
+        # injected. The MainWindow adapter overrides this with a
+        # richer snapshot when the panel is hosted there.
+        if self._site_dir is not None:
+            self._snapshot = ContextSnapshot(
+                screen_id="process",
+                site_dir=self._site_dir,
+                repo_root=self._repo_root,
+            )
+        else:
+            self._snapshot = None
+        self._last_assistant_context = self._build_assistant_context()
         self._refresh_enablement()
+        self._refresh_suggestions()
+
+    def set_context_snapshot(self, snapshot: ContextSnapshot | None) -> None:
+        """Inject a richer :class:`ContextSnapshot` than what
+        :meth:`set_site` auto-synthesises.
+
+        Typically called by the MainWindow adapter (see
+        :meth:`terranova_operator.main_window.MainWindow.
+        current_context_snapshot`) so the agent loop knows which
+        screen / customer / finding the operator is on. The
+        snapshot's ``site_dir`` overrides any prior :meth:`set_site`
+        binding; pass ``None`` to clear.
+        """
+        if snapshot is not None:
+            self._snapshot = snapshot
+            self._site_dir = (
+                Path(snapshot.site_dir) if snapshot.site_dir is not None else None
+            )
+            self._repo_root = (
+                Path(snapshot.repo_root) if snapshot.repo_root is not None else None
+            )
+        else:
+            self._snapshot = None
+        self._last_assistant_context = self._build_assistant_context()
+        self._last_context = self._rebuild_context()
+        self._refresh_enablement()
+        self._refresh_suggestions()
+
+    def ask_assistant(self, question: str) -> AssistantRunResult | None:
+        """Run the context-aware assistant loop with *question*.
+
+        Wires :class:`AssistantContext` (δ''.1) + the tool registry
+        (δ''.2) into the agent loop in
+        :mod:`terranova_operator.services.assistant_runner`. Each
+        tool call the model invokes is audited via
+        :func:`tnv.ai.tools.emit_tool_call` (event #34). Side-
+        effect tools surface the :class:`ApprovalDialog` modal
+        before they execute; read-only tools run without prompting.
+
+        Returns the :class:`AssistantRunResult` so callers (tests,
+        the parent screen) can introspect the outcome.
+        """
+        question_clean = (question or "").strip()
+        if not question_clean:
+            return None
+        ctx = self._build_assistant_context()
+        self._last_assistant_context = ctx
+        if ctx is None:
+            self._status_label.setText("Select a site first.")
+            return None
+
+        request = AskRequest(
+            user_question=question_clean,
+            system_prompt=build_system_prompt(
+                role="operator",
+                sensitivity_class=ctx.sensitivity_class,
+                surface="operator_calibration_narrator",
+                structured_context=self._compact_context_dict(ctx),
+                context_label="Workflow context",
+            ),
+            sensitivity_class=ctx.sensitivity_class,
+            role="operator",
+            surface="operator_calibration_narrator",
+            tenant_id=ctx.tenant_id,
+        )
+        tools = filter_tools_for_sensitivity(ctx.sensitivity_class)
+        client = get_client_for(ctx.sensitivity_class, tenant_dir=ctx.tenant_dir)
+
+        # Emit the parent ai_assistance.query event before the loop
+        # runs so the compliance chain query → response → tool_call
+        # has a deterministic top-level anchor.
+        if self._site_dir is not None:
+            emit_query_event(
+                site_dir=self._site_dir,
+                tenant_id=ctx.tenant_id,
+                site_id=self._site_short_id(),
+                mission_id="",
+                domain="solar",
+                actor="terranova_operator.screens.ai_assistant_panel",
+                surface="operator_calibration_narrator",
+                role="operator",
+                sensitivity_class=ctx.sensitivity_class,
+                backend=client.backend,
+                prompt_token_count=None,
+                history_turn_count=0,
+            )
+
+        result = run_assistant_loop(
+            client=client,
+            request=request,
+            tools=tools,
+            audit_emit=self._build_audit_emit(ctx),
+            approval_gate=build_approval_gate(self),
+        )
+        self._last_assistant_result = result
+
+        if self._site_dir is not None and result.last_response is not None:
+            emit_response_event(
+                site_dir=self._site_dir,
+                tenant_id=ctx.tenant_id,
+                site_id=self._site_short_id(),
+                mission_id="",
+                domain="solar",
+                actor="terranova_operator.screens.ai_assistant_panel",
+                surface="operator_calibration_narrator",
+                role="operator",
+                sensitivity_class=ctx.sensitivity_class,
+                backend=result.last_response.backend,
+                response_token_count=result.last_response.response_token_count,
+                latency_ms=result.last_response.latency_ms,
+                model_version=result.last_response.model_version,
+                unavailable_reason=result.reason,
+            )
+
+        self._render_assistant_result(result, ctx)
+        return result
 
     def explain_calibration_warnings(self) -> None:
         """Trigger an AI assistance call. Idempotent; safe to click
@@ -242,6 +438,15 @@ class AIAssistantPanel(QWidget):
 
     def last_context(self) -> NarratorContext | None:
         return self._last_context
+
+    def last_assistant_result(self) -> AssistantRunResult | None:
+        return self._last_assistant_result
+
+    def last_assistant_context(self) -> AssistantContext | None:
+        return self._last_assistant_context
+
+    def suggestion_count(self) -> int:
+        return len(self._suggestion_buttons)
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -340,3 +545,158 @@ class AIAssistantPanel(QWidget):
         if self._site_dir is None:
             return ""
         return self._site_dir.name
+
+    # ------------------------------------------------------------------
+    # PR δ''.3 — agent-loop + suggested-action internals
+    # ------------------------------------------------------------------
+
+    def _build_assistant_context(self) -> AssistantContext | None:
+        """Build an :class:`AssistantContext` from the current
+        snapshot. Returns ``None`` when no snapshot is bound (panel
+        renders an empty suggestion list + disabled Ask)."""
+        if self._snapshot is None:
+            return None
+        try:
+            return build_assistant_context(self._snapshot)
+        except Exception:  # pragma: no cover — best-effort
+            logger.exception(
+                "ai_assistant_panel: build_assistant_context raised"
+            )
+            return None
+
+    def _compact_context_dict(self, ctx: AssistantContext) -> dict:
+        """Render the :class:`AssistantContext` into the JSON shape
+        the system prompt embeds. Metadata-only — no full audit
+        event payloads (capped + summarised; the model can call
+        ``audit_log.read_events`` if it wants the full data)."""
+        out: dict = {"screen_id": ctx.screen_id}
+        if ctx.site is not None:
+            out["site"] = {
+                "short_id": ctx.site.short_id,
+                "name": ctx.site.name,
+                "vertical": ctx.site.vertical,
+                "capacity_mw": ctx.site.capacity_mw,
+                "anomaly_count": ctx.site.anomaly_count,
+                "high_severity_count": ctx.site.high_severity_count,
+                "p1_recoverable_annual_usd": ctx.site.p1_recoverable_annual_usd,
+            }
+        if ctx.customer is not None:
+            out["customer"] = {
+                "slug": ctx.customer.slug,
+                "legal_name": ctx.customer.legal_name,
+                "trade_name": ctx.customer.trade_name,
+            }
+        if ctx.selected_finding is not None:
+            out["selected_finding"] = ctx.selected_finding.payload
+        if ctx.recent_audit_events:
+            out["recent_audit_event_summary"] = [
+                {"event_type": ev.get("event_type", ""),
+                 "severity": ev.get("severity", "")}
+                for ev in ctx.recent_audit_events[:8]
+                if isinstance(ev, dict)
+            ]
+        return out
+
+    def _build_audit_emit(self, ctx: AssistantContext):
+        """Closure that emits ``ai_assistance.tool_call`` (#34)
+        with the right routing metadata + site / tenant context
+        attached. The agent-loop runner calls this per tool."""
+        site_dir = self._site_dir
+
+        def _emit(
+            tool_call: ToolCall,
+            tool_def: ToolDef,
+            tool_output: dict,
+            latency_ms: float,
+            approved: bool,
+        ) -> None:
+            if site_dir is None:
+                return
+            summariser = tool_def.summarise_output
+            try:
+                summary = summariser(tool_output) if summariser is not None else {
+                    "keys": sorted(tool_output.keys()),
+                }
+            except Exception:  # pragma: no cover — best-effort
+                summary = {"summary_failed": True}
+            emit_tool_call(
+                site_dir=site_dir,
+                tenant_id=ctx.tenant_id,
+                site_id=self._site_short_id(),
+                mission_id="",
+                domain="solar",
+                actor="terranova_operator.screens.ai_assistant_panel",
+                tool_name=tool_call.name,
+                tool_inputs=tool_call.inputs,
+                tool_outputs_summary=summary,
+                latency_ms=latency_ms,
+                surface="operator_calibration_narrator",
+                role="operator",
+                sensitivity_class=ctx.sensitivity_class,
+                side_effects=tool_def.side_effects,
+                approved_by_operator=approved,
+            )
+
+        return _emit
+
+    def _refresh_suggestions(self) -> None:
+        """Tear down + rebuild the suggested-action buttons against
+        the current :class:`AssistantContext`."""
+        # Drop the existing buttons.
+        while self._suggestion_buttons:
+            btn = self._suggestion_buttons.pop()
+            self._suggestions_layout.removeWidget(btn)
+            btn.deleteLater()
+
+        ctx = self._last_assistant_context
+        suggestions: list[SuggestedAction] = (
+            build_suggested_actions(ctx) if ctx is not None else []
+        )
+
+        for action in suggestions:
+            btn = QPushButton(action.label, self._suggestions_container)
+            btn.setObjectName(f"aiAssistantSuggestionBtn:{action.category}")
+            if action.rationale:
+                btn.setToolTip(action.rationale)
+            btn.clicked.connect(
+                # Capture the prompt in the default argument so each
+                # button fires its own canned prompt at click time.
+                lambda _checked=False, prompt=action.prompt: self.ask_assistant(prompt)
+            )
+            self._suggestions_layout.addWidget(btn)
+            self._suggestion_buttons.append(btn)
+
+        self._suggestions_label.setVisible(bool(suggestions))
+
+    def _render_assistant_result(
+        self, result: AssistantRunResult, ctx: AssistantContext,
+    ) -> None:
+        """Render the agent-loop outcome into the reply box +
+        status label."""
+        if result.unavailable:
+            reason = result.reason or "unknown"
+            self._reply_box.clear()
+            self._status_label.setText(
+                f"AI assistance unavailable: {reason}. "
+                f"The operator workflow is unaffected."
+            )
+            self._diagnostic_label.clear()
+            return
+        self._reply_box.setPlainText(result.final_text)
+        rounds_part = (
+            f"{result.rounds_used} round(s); "
+            f"{result.tool_calls_made} tool call(s)"
+        )
+        halt_part = " (round cap)" if result.halted_at_round_cap else ""
+        self._status_label.setText(
+            f"Assistant ran {rounds_part}{halt_part}."
+        )
+        self._diagnostic_label.clear()
+
+    def _on_ask_clicked(self) -> None:
+        question = self._question_input.text().strip()
+        if not question:
+            return
+        # Clear the input so the operator can ask again quickly.
+        self._question_input.clear()
+        self.ask_assistant(question)
