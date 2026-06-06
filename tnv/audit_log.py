@@ -332,6 +332,46 @@ _SCHEMA_VERSION: int = 1
 #:     ``claude-sonnet-4-6``); ``None`` for unavailable outcomes.
 #:   ``unavailable_reason`` — see above.
 #: Retention class: same as ``ai_assistance.query``.
+#: ``ai_assistance.tool_call`` (added 2026-06-06 by PR δ''.2 of the
+#: adaptive-assistant arc) emitted from
+#: :func:`tnv.ai.tools.emit_tool_call` once per tool invocation by
+#: an AI-assistance surface. Severity = info. Details carry:
+#:   ``tool_name`` — registered tool identifier (e.g.
+#:     ``audit_log.read_events`` / ``dashboard.compute_rollup`` /
+#:     ``classify.recategorise``).
+#:   ``tool_inputs_hash`` — SHA-256 hex digest of the canonical
+#:     JSON serialisation of the tool's input arguments (sort_keys=True).
+#:     The hash lets compliance verify what the model invoked without
+#:     storing the inputs themselves — matches the audit-log
+#:     metadata-only contract (no PII / no full records).
+#:   ``tool_outputs_summary`` — small dict of counts + IDs only
+#:     (e.g. ``{"event_count": N, "event_types": [...]}``). NEVER
+#:     carries full audit records, full anomaly payloads, or any
+#:     content the underlying tool returns — only cardinality +
+#:     identifier metadata so compliance can correlate calls.
+#:   ``latency_ms`` — wall-clock cost of the tool's Python
+#:     execution (not the model's overall round-trip; that lands on
+#:     ``ai_assistance.response``).
+#:   ``surface`` / ``role`` / ``sensitivity_class`` — routing metadata
+#:     carried from the parent ``ai_assistance.query`` call so the
+#:     compliance trail across query → response → tool_call → ...
+#:     chains is reconstructable per inspection session.
+#:   ``side_effects`` — bool flag from the :class:`ToolDef` registry.
+#:     ``True`` for tools that mutate platform state (e.g.
+#:     ``classify.recategorise``); ``False`` for read-only tools.
+#:   ``approved_by_operator`` — bool. For side-effect tools the
+#:     panel must surface an approval modal before the tool runs;
+#:     this flag records whether the operator approved or whether
+#:     the run bypassed approval (the latter should never happen in
+#:     normal operation but the audit captures both states for
+#:     compliance review).
+#: Retention class: same as ``ai_assistance.query`` /
+#: ``ai_assistance.response`` — life-of-platform per regulator-
+#: audit-trail floor. Tool calls (especially side-effect tool calls)
+#: are the kind of artefact a regulator or per-tenant DPA will
+#: replay for the life of the engagement; chain reconstructability
+#: (which model invocation triggered which tool call against which
+#: site) is the load-bearing audit invariant.
 KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "pipeline.run_started",
@@ -350,6 +390,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "analysis.yoy_panel_rendered",
         "ai_assistance.query",
         "ai_assistance.response",
+        "ai_assistance.tool_call",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
