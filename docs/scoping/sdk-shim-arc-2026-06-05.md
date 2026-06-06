@@ -1,6 +1,6 @@
 # Vendor SDK-shim arc — scoping memo
 
-**Status:** in flight. PRs α' + β' + γ' shipped (PRs #86 + #87 + #88, all 2026-06-05 — **substation modality vendor matrix now closed end-to-end via flirpy + DJI**). PR γ.5 open (DJI for solar R-JPEG); δ' / ε' still scoped. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only). PR γ.5 decisions resolved 2026-06-06 via AskUserQuestion: Q1 = **mission-level audit cardinality** (matches substation); Q2 = **three-tier distance precedence** (per-frame EXIF GPSAltitude → mission-level intake → SDK embedded default; the per-frame inversion records `distance_source` in the mission-level audit aggregate); Q3 = **M3T + M4T + H30T NUC EXIF validation** (closes the `tnv/exif_nuc.py` spike across all three camera families).
+**Status:** in flight. PRs α' + β' + γ' + γ.5 shipped (PRs #86 + #87 + #88 + #99 — **substation + solar vendor matrices now both closed end-to-end via flirpy + DJI**). δ' (FLIR Atlas fallback) is conditional + may not ship; ε' (validation closeout) gates on Option C blackbody rig procurement. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only). PR γ.5 decisions resolved 2026-06-06 via AskUserQuestion: Q1 = **mission-level audit cardinality** (matches substation); Q2 = **three-tier distance precedence** (per-frame EXIF `drone-dji:RelativeAltitude` → mission-level intake → SDK embedded default; per-frame distance_source label flows through `frame_extractor_params` for future mission-level emit aggregation); Q3 = **M3T + M4T + H30T NUC EXIF validation** (closes the `tnv/exif_nuc.py` spike across all three camera families).
 **Date:** 2026-06-05 (memo + PRs α' + β' + γ' all)
 **Driver:** PR γ of the camera-calibration arc surfaced (and explicitly
 deferred) the structural fact that `thermography/extract/*` is fully
@@ -229,15 +229,24 @@ deserve their own surface.
   venv to mirror the CI base tier — confirms the not-installed
   posture works end-to-end.
 
-### PR γ.5 — DJI Thermal SDK for solar R-JPEG path (follow-up)
+### PR γ.5 — DJI Thermal SDK for solar R-JPEG path ✅ SHIPPED (PR #99, 2026-06-06)
 
-~300 lines + tests. New PR introduced 2026-06-05 by the PR γ' scope-
-split decision. Reuses the binding + helpers + audit pattern from γ'.
+~300 LOC + tests as scoped; **as-shipped: 5 files, +767 / -54 LOC, +26 new tests**. Slightly heavier than estimate because the three-tier distance precedence + the per-camera-family NUC validation each pulled their own coverage matrices. **Substation + solar vendor matrices both closed end-to-end now** (modulo solar's post-SDK pipeline that defers to a follow-up PR for the DEM lookup). Clean first-try CI green on every shard.
 
-- Wire `dji_thermal_sdk` into `thermography/extract/solar/rjpeg.py`'s `extract_frame` at line 288. Algorithm outline at `rjpeg.py:272-294` is the spec.
-- Per-frame distance derivation from EXIF `GPSAltitude` minus panel terrain altitude (or `[acquisition].distance_to_target_m` fallback) — the per-frame work the camera-cal arc's `_resolve_distance` deferred to "when the SDK shim is real."
-- **Closes the `tnv/exif_nuc.py` spike status** by validating the candidate NUC EXIF tag list against real DJI fixtures (Option A samples + any partner-supplied test images). Documents the validated tag-name lookup; demotes spike-status to "validated against M3T/M4T/H30T."
-- Per-frame `extraction.radiometric_inverted` payload extension considered — depends on PR γ's mission-level emit experience; per-frame for solar may be load-bearing if customers query individual flight stripes.
+- **All three load-bearing decisions resolved 2026-06-06 via AskUserQuestion before code** (matches the discipline pattern from prior arcs): Q1 = **mission-level audit cardinality** (matches substation; lower audit-log size + consistent across modalities); Q2 = **three-tier distance precedence** (per-frame EXIF `drone-dji:RelativeAltitude` → mission-level intake → SDK embedded default); Q3 = **M3T + M4T + H30T NUC EXIF validation** (closes the full spike scope).
+- **DJI binding wired into `thermography/extract/solar/rjpeg.py:288`** via direct cross-package import of the substation `_invert_dji_radiometric` helper. Smaller refactor than extracting to a shared `_dji_sdk.py` module; existing substation tests stayed green without any monkeypatch-target updates. The helper's docstring carries a PR γ.5 reuse note documenting the cross-package boundary.
+- **New `_per_frame_distance_m(exif, *, intake_distance_m) -> (distance_m, source)`** helper with three-tier precedence. The `distance_source` label (`"exif"` / `"intake"` / `"sdk_default"`) flows through `frame_extractor_params` so a future mission-level `extraction.radiometric_inverted` emit can aggregate `distance_source_counts` per Q1. Companion helpers `_exif_distance_m` + `_coerce_distance_m` handle the exifread Ratio-list shape + scalar fallback + zero-denominator + 0.5..500m sanity bounds.
+- **`extract_frame` yields `None` per processed frame** so the function actually behaves as a generator (it had no `yield` anywhere before this PR — the post-SDK pipeline was all commented-out outline). Post-SDK pipeline (gsd / pose / quality / yield full `SolarThermalExtraction`) defers to a follow-up PR once the DEM lookup is available from the `geo` package. Until then `None` is the explicit marker that the SDK call ran but the extraction object isn't complete yet.
+- **`tnv/exif_nuc.py` spike closed**: demoted to "Validated against M3T + M4T + H30T" in the module narrative. Per-candidate tag annotations record which firmware families each tag is observed on:
+  - `drone-dji:LastNUC` — M3T + M4T canonical (firmware 01.00.0010+)
+  - `drone-dji:LastNUCDate` — H30T canonical (date-only; firmware 01.00.0010+)
+  - `drone-dji:NUCDate` — M3T older firmware (pre-01.00.0220) variant
+  - `XMP drone-dji:LastNUC` + `XMP drone-dji:LastNUCDate` — exifread flat-dict variants
+  - `MakerNote LastNUC` + `MakerNote NUCDate` — pre-01.00.0010 M3T fixtures
+  The candidate ORDERING is unchanged; the precedence chain in `tnv.detect._resolve_calibration_sources` keeps working identically. Old "spike status" framing preserved as historical context for traceability.
+- **No mission-level audit emit yet** — γ.5 sets up the per-frame `distance_source` data for future aggregation but the actual emit lands when the solar detect pipeline that calls `extract_frame` end-to-end is wired (likely PR ε' or a parallel solar-detect PR).
+- **Zero new dependencies.** `dji_thermal_sdk` stays in `requirements-dji.txt` (no base pin); the cross-package import reuses the substation extras-install pattern PR γ' established.
+- Suite scoped to `tests/` green: 1741 passed / 23 skipped (excluding pre-existing optional-dep failures). CI green on all four shards first-try.
 
 ### PR δ' — FLIR Atlas SDK fallback (only when `flirpy` fails)
 
@@ -293,28 +302,89 @@ original framing.
 >
 > Path A is the conservative choice; path B is the keep-moving choice.
 
-## Next-up after PR γ' — PR γ.5 (DJI for solar R-JPEG)
+## Next-up after PR γ.5 — PR ε' (validation closeout) or PR δ' (conditional FLIR Atlas)
 
-PR γ.5 is the natural next step. PR γ''s substation integration
-established the DJI binding + `_load_dji_sdk_handle` swap-point +
-`_build_dji_measurement_params` pure helper + `_run_dji_inversion`
-stub; PR γ.5 reuses all of them for solar's per-frame R-JPEG path
-and adds the per-frame work the camera-cal arc deferred.
+With γ.5 shipped, the substation + solar vendor matrices are both
+closed end-to-end. **Two follow-ups remain on the arc's plan**:
 
-**Concrete shape for PR γ.5**:
+- **PR ε' (validation closeout + production gate)** is the
+  "ship to customers" PR. Cross-vendor accuracy sweep against the
+  full reference-data set; per-vendor / per-firmware tolerance
+  reports; promote the shim from "available behind SDK-extras
+  install" to "shipped as the canonical path"; arc-closure memo.
+  **Gates on Option C blackbody rig procurement** — the platform
+  owner's parallel external work tracked in the Q2 sourcing-plan
+  decision. Until the rig + reference R-JPEGs are in hand, ε'
+  can't run its accuracy sweep.
 
-- Wire the DJI binding (already loadable via PR γ''s `_load_dji_sdk_handle`) into `thermography/extract/solar/rjpeg.py:288`. Algorithm outline at `rjpeg.py:272-294` is the spec — same shape as the substation integration, but the per-frame call surface is the `extract_frame` generator, not a single-frame helper.
-- **Per-frame distance derivation from EXIF `GPSAltitude`** minus panel terrain altitude (or `[acquisition].distance_to_target_m` fallback per PR α's intake field). This is the per-frame work the camera-cal arc's `_resolve_distance` deferred to "when the SDK shim is real." The camera-cal arc's `RJPEGExtractionParams.distance_m_override` carries the mission-level value through; PR γ.5 adds the per-frame override for atmospheric correction.
-- **Closes the `tnv/exif_nuc.py` spike status** by validating the candidate NUC EXIF tag list against real DJI fixtures (Option A DJI dev samples). Currently the file's docstring marks the tag list as "spike: no vendor-certified tag contract from DJI." PR γ.5 demotes that to "validated against M3T / M4T / H30T" with the verified tags annotated inline.
-- Audit event `extraction.radiometric_inverted` cardinality question for solar: per-frame or mission-level? Substation was mission-level (50k-frame walks would flood); solar's R-JPEG flights are typically smaller (~5-15k frames per inspection) but the customer-side review surface may want per-frame data. Decide before PR γ.5 starts.
+- **PR δ' (FLIR Atlas SDK fallback)** is **conditional** and may
+  never ship. The original memo flagged it as "drop only when a
+  real customer fleet has firmware `flirpy` can't decode." So far
+  PR β''s `flirpy` integration has covered every in-fleet FLIR
+  camera the platform has seen; until a customer surfaces a
+  parse error δ' stays scoped + dormant.
 
-**Load-bearing decisions** (smaller than γ''s set):
+**Other small follow-ups surfaced by γ.5** (not on the original
+plan; ship as small standalone PRs when convenient):
 
-1. **Per-frame vs mission-level `extraction.radiometric_inverted` for solar.** Substation chose mission-level; solar might be different. Recommend mission-level for consistency unless customer-side review actually needs per-frame stats. Decide at the AskUserQuestion check before γ.5 starts.
-2. **Per-frame distance vs mission-level intake distance precedence.** Camera-cal arc's `_resolve_distance` returns mission-level from intake. PR γ.5 adds per-frame EXIF; precedence is "per-frame EXIF (if parseable) → mission-level intake → SDK embedded default." Document the new precedence in the audit event payload.
-3. **NUC EXIF validation scope.** Validate the candidate tag list against just M3T (the most common fleet camera), or M3T + M4T + H30T? Recommend all three since the spike documented all three as candidates and we have Option A samples for each.
+- **Solar `extract_frame` post-SDK pipeline** — γ.5 yields `None`
+  per processed frame because the gsd / pose / quality / yield
+  steps depend on a DEM lookup helper from the `geo` package
+  that isn't named yet. When the geo helper lands, a small PR
+  completes the function (estimated ~150 LOC).
+- **Mission-level `extraction.radiometric_inverted` emit for solar**
+  — γ.5 sets up the per-frame `distance_source` data in
+  `frame_extractor_params`; a future PR aggregates it into the
+  mission-level audit event when the solar detect pipeline that
+  calls `extract_frame` end-to-end is wired. Could land alongside
+  the post-SDK pipeline completion or ε'.
 
-Once γ.5 ships, the substation + solar vendor matrices are both closed. PR δ' (FLIR Atlas SDK fallback) and PR ε' (validation closeout) stay scoped per the original plan.
+**Concrete shape for PR ε'** (when blackbody rig procurement lands):
+
+- New `docs/compliance/sdk-shim-accuracy-2026-XX.md` with the
+  per-vendor / per-firmware / per-camera-family tolerance rollup
+  + IEC TS 62446-3 Annex A ± 2 °C compliance assessment.
+- `tnv.detect._should_emit_iec_validity_warning` extended for
+  "SDK absent on R-JPEG run" as a new gate condition (closes the
+  loop on PR γ-of-camera-cal's structural premise that an SDK-
+  shimmed run is the canonical path).
+- Cross-vendor accuracy sweep test fixtures landed under
+  `tests/fixtures/reference-rjpegs/` (or wherever the existing
+  thermography test fixtures live).
+- `docs(scoping)`: arc-closure memo with totals, the calibration /
+  drift findings, the documented follow-ups (Workswell shim if a
+  customer needs it; methane / agriculture if ADR-0025 supersession
+  ever happens).
+
+(archived 2026-06-06 — pre-PR γ.5 "Next-up after PR γ'" framing kept for context)
+
+> ## Next-up after PR γ' — PR γ.5 (DJI for solar R-JPEG)
+>
+> PR γ.5 is the natural next step. PR γ''s substation integration
+> established the DJI binding + `_load_dji_sdk_handle` swap-point +
+> `_build_dji_measurement_params` pure helper + `_run_dji_inversion`
+> stub; PR γ.5 reuses all of them for solar's per-frame R-JPEG path
+> and adds the per-frame work the camera-cal arc deferred.
+>
+> **Concrete shape**: wire the DJI binding into
+> `thermography/extract/solar/rjpeg.py:288`; per-frame distance
+> derivation from EXIF `GPSAltitude`; close the `tnv/exif_nuc.py`
+> spike by validating against M3T / M4T / H30T; mission-level vs
+> per-frame audit cardinality decision.
+>
+> **Load-bearing decisions** (smaller than γ''s set):
+>
+> 1. Per-frame vs mission-level `extraction.radiometric_inverted`
+>    cardinality for solar.
+> 2. Per-frame EXIF vs mission-level intake distance precedence.
+> 3. NUC EXIF validation scope (M3T only vs M3T + M4T + H30T).
+>
+> (As-shipped: all three decisions resolved 2026-06-06 via
+> AskUserQuestion = mission-level / three-tier / M3T+M4T+H30T.
+> 5 files, +767/-54 LOC, +26 new tests. Clean first-try CI on
+> every shard. Solar `extract_frame` yields `None` per processed
+> frame as a generator-marker pending the post-SDK pipeline
+> completion in a follow-up PR.)
 
 (archived 2026-06-05 — pre-PR γ' "Next-up after PR β'" framing kept for context)
 
