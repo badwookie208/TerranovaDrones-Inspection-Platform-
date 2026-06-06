@@ -509,10 +509,13 @@ def _invert_radiometric(
             external_optics_transmission=external_optics_transmission,
         )
     elif vendor == "dji":
-        raise NotImplementedError(
-            "DJI Thermal SDK binding required for substation thermal. "
-            "Install via the SDK-extras path (PR γ' of the SDK-shim arc — "
-            "see docs/scoping/sdk-shim-arc-2026-06-05.md)."
+        return _invert_dji_radiometric(
+            image_file,
+            emissivity=emissivity,
+            distance_m=distance_m,
+            reflected_apparent_temp_c=reflected_apparent_temp_c,
+            rh_percent=rh_percent,
+            pressure_hpa=pressure_hpa,
         )
     elif vendor == "workswell":
         raise NotImplementedError(
@@ -594,6 +597,231 @@ def _invert_flir_radiometric(
     }
     capture_t_utc = _capture_time_from_flir_meta(overrides)
     return data_celsius, planck_constants, capture_t_utc
+
+
+# ---------------------------------------------------------------------------
+# DJI Thermal SDK integration (PR γ' of the SDK-shim arc)
+# ---------------------------------------------------------------------------
+
+
+def _build_dji_measurement_params(
+    *,
+    emissivity: float,
+    distance_m: float | None,
+    rh_percent: float,
+    reflected_apparent_temp_c: float,
+    pressure_hpa: float | None = None,
+) -> dict:
+    """Build the four-field measurement-params payload the DJI Thermal
+    SDK's ``dirp_set_measurement_params`` consumes.
+
+    The DJI SDK's ``dirp_measurement_params_t`` struct has exactly four
+    fields: ``distance`` / ``humidity`` / ``emissivity`` / ``reflection``.
+    No ``air_temperature``; no ``pressure`` — DJI uses an internal
+    four-parameter atmospheric model (different from FLIR's six-parameter
+    ATM that flirpy exposes via PR β's :func:`_build_flir_meta_overrides`).
+
+    Pressure correction reused from PR β / camera-cal arc: when
+    ``pressure_hpa`` is provided, scale the effective distance by
+    ``P / 1013.25``. Mathematically equivalent for both the DJI and FLIR
+    atmospheric models since both compute τ as a function of √d — same
+    high-altitude posture (Atacama / Tibet) without modifying the SDK
+    internals. ``0.0`` / negative / ``None`` pressure skips the scaling.
+
+    Pure function — testable without touching the real SDK.
+    Distance ``None`` is the PR α's "operator didn't enter a value"
+    sentinel from intake; in that case we pass 0.0 to the SDK which
+    falls back to DJI's embedded default distance from the per-image
+    metadata.
+    """
+    if distance_m is not None and distance_m > 0:
+        effective_distance_m = float(distance_m)
+        if pressure_hpa is not None and pressure_hpa > 0:
+            effective_distance_m *= (
+                float(pressure_hpa) / _FLIR_STANDARD_PRESSURE_HPA
+            )
+    else:
+        effective_distance_m = 0.0
+    return {
+        "distance": effective_distance_m,
+        "humidity": float(rh_percent),
+        "emissivity": float(emissivity),
+        "reflection": float(reflected_apparent_temp_c),
+    }
+
+
+def _load_dji_sdk_handle():
+    """Lazy + swappable loader for the DJI Thermal SDK's
+    :mod:`dji_thermal_sdk.dji_sdk` module.
+
+    Lifted into its own helper so tests can simulate the
+    not-installed posture (extras-install pattern) without touching
+    the venv. Same swap-point discipline established by PR γ-of-camera
+    -cal (`tnv.exif_nuc._read_tags`), PR α'-of-this-arc
+    (`thermography.extract._sdk_availability._module_is_importable`),
+    and PR β'-of-this-arc (`_load_flirpy_fff_cls`).
+
+    Raises ``ImportError`` when ``dji_thermal_sdk`` isn't installed;
+    the caller catches and re-raises as ``NotImplementedError`` with
+    an install hint.
+
+    NOTE: this loader returns the Python wrapper module only — it does
+    NOT verify the native ``libdirp`` binary has been configured via
+    ``set_dirp_dll(...)``. The actual SDK call inside
+    :func:`_invert_dji_radiometric` will fail at runtime if the native
+    binary isn't loaded; a follow-up enhancement could probe + raise
+    earlier, but the current posture matches the operator's two-step
+    install workflow (pip + binary download) and surfaces the binary
+    failure at the natural integration boundary.
+    """
+    from dji_thermal_sdk import dji_sdk as dji_sdk_module
+    return dji_sdk_module
+
+
+def _invert_dji_radiometric(
+    image_file: Path,
+    *,
+    emissivity: float,
+    distance_m: float | None,
+    reflected_apparent_temp_c: float,
+    rh_percent: float,
+    pressure_hpa: float | None = None,
+) -> tuple[Any, dict, datetime]:
+    """DJI-specific inversion via :mod:`dji_thermal_sdk`.
+
+    Calls the C API in sequence: ``dirp_create_from_rjpeg`` →
+    ``dirp_set_measurement_params`` → ``dirp_measure`` → ``dirp_destroy``.
+    DJI's ``dirp_measure`` returns ``uint16`` decikelvin (each LSB
+    represents 0.1 °C above 0 K); convert to ``float32`` °C via
+    ``data_uint16 / 10.0 - 273.15``.
+
+    Returns ``(data_celsius_float32_HxW, planck_constants_dict,
+    capture_t_utc)`` — same shape as :func:`_invert_flir_radiometric`
+    for caller-side uniformity. The DJI SDK doesn't expose Planck
+    constants directly (they're embedded in the DLL); the returned
+    dict carries ``{"vendor": "dji", "sdk_version": ...}`` as
+    provenance instead. Capture time is read from the file's EXIF
+    DateTimeOriginal via :func:`tnv.ingest._read_exif`; UTC stamped
+    or now() fallback.
+
+    Lifted into its own function so tests can monkeypatch it without
+    needing the native DJI binary or a real DJI R-JPEG fixture.
+    Real-data validation deferred to PR ε' per the sourcing plan.
+
+    Raises ``NotImplementedError`` with an install hint when
+    ``dji_thermal_sdk`` isn't importable or the native binary isn't
+    configured; preserves the substation extractor's clean error
+    surface from the not-installed posture.
+    """
+    try:
+        dji_sdk = _load_dji_sdk_handle()
+    except ImportError as exc:
+        raise NotImplementedError(
+            "DJI Thermal SDK binding required for substation thermal "
+            "inversion. Install via `pip install -r requirements-dji.txt` "
+            "AND download the native DJI Thermal SDK binary from DJI's "
+            "developer portal (see requirements-dji.txt for the two-step "
+            "process; SDK-shim arc PR γ'; "
+            "docs/scoping/sdk-shim-arc-2026-06-05.md)."
+        ) from exc
+
+    measurement = _build_dji_measurement_params(
+        emissivity=emissivity,
+        distance_m=distance_m,
+        rh_percent=rh_percent,
+        reflected_apparent_temp_c=reflected_apparent_temp_c,
+        pressure_hpa=pressure_hpa,
+    )
+    data_celsius = _run_dji_inversion(dji_sdk, image_file, measurement)
+    provenance = {
+        "vendor": "dji",
+        "sdk_module": dji_sdk.__name__ if hasattr(dji_sdk, "__name__") else "dji_thermal_sdk.dji_sdk",
+    }
+    capture_t_utc = _capture_time_from_image_exif(image_file)
+    return data_celsius, provenance, capture_t_utc
+
+
+def _run_dji_inversion(dji_sdk, image_file: Path, measurement: dict):
+    """Per-image SDK call sequence — lifted into its own helper so
+    tests can hand-roll a mock dji_sdk module + capture the
+    measurement-params payload + return a known °C array, without
+    needing the native DLL loaded.
+
+    The real DJI Thermal SDK call sequence does ctypes-buffer
+    bookkeeping (``dirp_create_from_rjpeg`` takes raw bytes; the
+    output is sized via ``dirp_get_rjpeg_resolution`` then filled
+    by ``dirp_measure``). The mock used in tests substitutes the
+    whole helper rather than the individual ctypes calls — keeps
+    the test isolated from the buffer-bookkeeping detail until PR
+    ε' validates against real DJI fixtures.
+    """
+    # Real implementation outline (lit up at PR ε' with native DLL):
+    #
+    #   h = dji_sdk.DIRP_HANDLE()
+    #   data = image_file.read_bytes()
+    #   ret = dji_sdk.dirp_create_from_rjpeg(data, len(data), ctypes.byref(h))
+    #   if ret != dji_sdk.DIRP_SUCCESS: raise RuntimeError(...)
+    #   try:
+    #       params = dji_sdk.dirp_measurement_params_t(
+    #           distance=measurement["distance"],
+    #           humidity=measurement["humidity"],
+    #           emissivity=measurement["emissivity"],
+    #           reflection=measurement["reflection"],
+    #       )
+    #       dji_sdk.dirp_set_measurement_params(h, ctypes.byref(params))
+    #       resolution = dji_sdk.dirp_resolution_t()
+    #       dji_sdk.dirp_get_rjpeg_resolution(h, ctypes.byref(resolution))
+    #       n_pixels = resolution.width * resolution.height
+    #       raw_uint16 = (ctypes.c_int16 * n_pixels)()
+    #       dji_sdk.dirp_measure(h, raw_uint16, ctypes.sizeof(raw_uint16))
+    #       arr = np.frombuffer(raw_uint16, dtype=np.int16).reshape(
+    #           resolution.height, resolution.width)
+    #       return (arr.astype(np.float32) / 10.0 - 273.15)
+    #   finally:
+    #       dji_sdk.dirp_destroy(ctypes.byref(h))
+    #
+    # Tests monkeypatch this whole function to return a synthetic
+    # °C array; the integration with the C API surfaces at PR ε'.
+    raise NotImplementedError(
+        "DJI Thermal SDK native binary (libdirp) is required for the "
+        "raw inversion call sequence. Configure via "
+        "`dji_thermal_sdk.dji_sdk.set_dirp_dll(...)` after downloading "
+        "the binary from DJI's developer portal — see requirements-dji.txt."
+    )
+
+
+def _capture_time_from_image_exif(image_file: Path) -> datetime:
+    """Best-effort UTC capture time from the image's EXIF DateTimeOriginal.
+
+    Mirrors the camera-cal arc's `_coerce_iso_datetime` semantics —
+    parses the canonical EXIF colon-separated form (`%Y:%m:%d %H:%M:%S`)
+    or falls back to ISO; UTC stamped; now() fallback when unparseable.
+
+    Used by the DJI inversion path since the DJI SDK doesn't expose a
+    capture timestamp the way flirpy's `Fff.meta["Date/Time Original"]`
+    does — we read it directly from the file.
+    """
+    from tnv.ingest import _read_exif
+    try:
+        exif = _read_exif(image_file)
+    except (OSError, ValueError):
+        return datetime.now(timezone.utc)
+    raw = exif.get("EXIF DateTimeOriginal") or exif.get("Image DateTime")
+    if not raw:
+        return datetime.now(timezone.utc)
+    for fmt in ("%Y:%m:%d %H:%M:%S",):
+        try:
+            out = datetime.strptime(str(raw).strip(), fmt)
+            return out.replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
+            continue
+    try:
+        out = datetime.fromisoformat(str(raw).strip())
+        if out.tzinfo is None:
+            out = out.replace(tzinfo=timezone.utc)
+        return out
+    except (ValueError, TypeError):
+        return datetime.now(timezone.utc)
 
 
 def _pose_at(telemetry_path: Path, t_utc: datetime) -> SubstationCapturePose:

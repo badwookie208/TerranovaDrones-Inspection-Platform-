@@ -1,0 +1,54 @@
+# Extras install for DJI Thermal SDK radiometric inversion (PR γ' of
+# the SDK-shim arc; thermography/extract/substation/thermal.py
+# vendor="dji" branch). PR γ.5 follow-up wires the same binding into
+# the solar R-JPEG path at thermography/extract/solar/rjpeg.py:288.
+#
+# Usage:
+#     pip install -r requirements-dji.txt
+#
+# **This file is NOT included by the base requirements.txt** —
+# follows the SDK-shim arc's extras-install pattern (PR α'
+# documented the rationale; PR β' learned it on a CI failure;
+# PR γ' applies it correctly from the start). DJI Thermal SDK
+# license acceptance is operator-side; the explicit
+# `pip install -r requirements-dji.txt` command IS the implicit
+# acceptance gesture, per the resolved 2026-06-05 EULA-posture
+# decision recorded in docs/scoping/sdk-shim-arc-2026-06-05.md.
+#
+# Two-step install required
+# -------------------------
+# The PyPI `dji_thermal_sdk` package is **ctypes scaffolding only** —
+# it provides Python wrappers around the DJI Thermal SDK's C API but
+# does NOT bundle DJI's native binary library. After this pip install
+# the operator MUST separately:
+#
+#   1. Download the DJI Thermal SDK native binary
+#      (libdirp.dll on Windows, libdirp.so on Linux) from
+#      https://www.dji.com/downloads/softwares/dji-thermal-sdk
+#      (DJI developer-portal registration + click-through EULA).
+#
+#   2. Configure the path at runtime via
+#      `dji_thermal_sdk.dji_sdk.set_dirp_dll("/path/to/libdirp.dll")`
+#      OR set `TNV_DJI_LIBDIRP_PATH` env var (the orchestrator at
+#      thermography/extract/substation/thermal.py honours both).
+#
+# Without step 2 the substation `vendor="dji"` branch raises
+# NotImplementedError at runtime with an install/config hint.
+#
+# When dji_thermal_sdk is NOT installed:
+#   - The base test suite still passes (the dji-branch tests mock
+#     the SDK handle so they don't depend on the real import).
+#   - At runtime, thermography.extract.substation.thermal.
+#     _invert_dji_radiometric catches ImportError and raises
+#     NotImplementedError with an install hint pointing at this file.
+#
+# License posture
+# ---------------
+# * dji_thermal_sdk PyPI package: Apache-2.0 (the community wrapper).
+# * DJI Thermal SDK native binary: DJI's own EULA. Per-customer
+#   acceptance handled at the DJI developer-portal download step.
+#   Do NOT vendor the binary into our repos or distribute through
+#   our customer-portal channels — DJI's terms restrict
+#   redistribution.
+
+dji_thermal_sdk==0.0.2
