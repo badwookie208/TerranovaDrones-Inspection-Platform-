@@ -172,6 +172,34 @@
     color: var(--tnv-warn); font-weight: 600; font-style: italic;
     margin-left: 4pt;
   }
+  /* Radiometric provenance appendix (unscoped customer-value item).
+     Compliance section closing the regulator-replayability loop.
+     Quiet styling — informational + dense; not meant to compete with
+     the operational findings sections above. */
+  .provenance-appendix {
+    margin-top: 0;
+  }
+  .provenance-summary {
+    background: var(--tnv-bg);
+    border: 1px solid var(--tnv-border);
+    border-radius: 3pt;
+    padding: 10pt 14pt;
+    margin: 8pt 0 12pt;
+    font-size: 9.5pt;
+  }
+  .provenance-summary .label {
+    display: inline-block;
+    min-width: 180pt;
+    color: var(--tnv-grey);
+    font-weight: 600;
+  }
+  table.data.provenance th, table.data.provenance td { padding: 3pt 6pt; }
+  table.data.provenance td.source-missing { color: var(--tnv-grey); font-style: italic; }
+  .provenance-unavailable {
+    padding: 10pt 14pt; background: var(--tnv-bg);
+    border: 1px dashed var(--tnv-border); border-radius: 3pt;
+    font-size: 9.5pt; color: var(--tnv-grey); font-style: italic;
+  }
 </style>
 </head>
 <body>
@@ -597,6 +625,80 @@ this estimate against site SCADA &mdash; contact us for details.</p>
 </tbody>
 </table>
 </section>
+
+{# Radiometric provenance appendix — unscoped customer-value item.
+   Records which SDK shimmed the °C inversion, which IEC formula
+   version computed atmospheric transmittance, and where every
+   calibration value came from. Closes the regulator-replayability
+   loop the camera-calibration + SDK-shim arcs built toward.
+   Renders even when partial: a pre-SDK-shim site shows only the
+   calibration source table; an ortho-only site skips the
+   atmospheric-correction row. #}
+<section class="page provenance-appendix">
+<h2>Appendix A — Radiometric provenance</h2>
+{% if not provenance.available %}
+  <div class="provenance-unavailable">
+    No audit-log provenance recorded for this inspection. The
+    provenance appendix populates from <code>analysis/audit_log.jsonl</code>
+    when the detect pipeline has run; this site's audit log is either
+    absent or carries none of the calibration / extraction events the
+    appendix surfaces.
+  </div>
+</section>
+{% else %}
+  <p style="font-size: 9.5pt; color: var(--tnv-grey); margin-bottom: 10pt;">
+    This appendix records the radiometric provenance for the
+    inspection — which SDK performed each frame's &deg;C inversion,
+    which IEC formula version computed atmospheric transmittance, and
+    the source of each calibration parameter. The data is read from
+    <code>analysis/audit_log.jsonl</code>; replay against the audit
+    log reproduces the inputs to every &deg;C reading in this report.
+  </p>
+  <div class="provenance-summary">
+    <div><span class="label">Radiometric SDK / model:</span> {{ provenance.sdk_shim_label }}</div>
+    {% if provenance.frame_count %}
+      <div><span class="label">Frames inverted:</span> {{ provenance.frame_count }}</div>
+    {% endif %}
+    {% if provenance.vendor_counts %}
+      <div><span class="label">Per-vendor frame counts:</span>
+        {% for vendor, count in provenance.vendor_counts.items() %}{{ vendor }}: {{ count }}{% if not loop.last %} &middot; {% endif %}{% endfor %}
+      </div>
+    {% endif %}
+    {% if provenance.formula_label %}
+      <div><span class="label">Atmospheric transmittance formula:</span> {{ provenance.formula_label }}</div>
+    {% endif %}
+    {% if provenance.formula_version %}
+      <div><span class="label">Formula version:</span> <code>{{ provenance.formula_version }}</code></div>
+    {% endif %}
+    {% if provenance.transmittance_pct %}
+      <div><span class="label">Resolved transmittance &tau;:</span> {{ provenance.transmittance_pct }}</div>
+    {% endif %}
+  </div>
+  {% if provenance.calibration_fields %}
+    <h3 style="font-size: 10.5pt; margin-top: 12pt;">Calibration source attribution</h3>
+    <table class="data provenance">
+      <thead><tr><th>Parameter</th><th>Resolved value</th><th>Source</th></tr></thead>
+      <tbody>
+        {% for f in provenance.calibration_fields %}
+          <tr>
+            <td>{{ f.field_name }}</td>
+            <td>{{ f.value }}</td>
+            <td{% if f.source == "missing" %} class="source-missing"{% endif %}>{{ f.source_label }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p style="font-size: 8.5pt; color: var(--tnv-grey); margin-top: 6pt;">
+      &ldquo;Operator-supplied&rdquo; values were captured at intake and
+      persisted to <code>site.toml</code>. &ldquo;EXIF-derived&rdquo; values
+      were read from per-frame DJI metadata at detect time.
+      &ldquo;IEC default&rdquo; / &ldquo;SDK default&rdquo; values fell back
+      because no operator or EXIF value was on file; treat these as
+      conservative engineering estimates rather than measured inputs.
+    </p>
+  {% endif %}
+</section>
+{% endif %}
 
 </body>
 </html>

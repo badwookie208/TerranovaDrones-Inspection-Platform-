@@ -142,6 +142,16 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
     )
     yoy_dict, sparkline_svg = yoy_template_payload(yoy_report)
     anomalies_with_repeat = attach_repeat_from_iso(anomalies)
+    # Radiometric provenance appendix — mirrors the PDF surface so the
+    # regulator-replayable compliance record is identical across both
+    # deliverable formats (same data source = analysis/audit_log.jsonl).
+    from tnv.provenance import (
+        build_provenance_report,
+        provenance_template_payload,
+    )
+    provenance_dict = provenance_template_payload(
+        build_provenance_report(site_dir)
+    )
 
     env = Environment(
         loader=FileSystemLoader(str(repo_root / "templates")),
@@ -173,6 +183,7 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
         },
         yoy=yoy_dict,
         sparkline_svg=sparkline_svg,
+        provenance=provenance_dict,
     )
 
     if yoy_report is not None:

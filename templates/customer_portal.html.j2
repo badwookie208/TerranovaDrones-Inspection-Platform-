@@ -173,6 +173,42 @@
   .repeat-suffix {
     color: #b45309; font-weight: 600; font-style: italic; margin-left: 4px;
   }
+  /* Radiometric provenance appendix — mirrors the PDF report's
+     appendix surface; compliance section closing the
+     regulator-replayability loop. */
+  .provenance-card {
+    background: white; border-radius: 6px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    padding: 18px 22px; margin: 18px 0;
+  }
+  .provenance-card h2 { margin: 0 0 12px; font-size: 18px; color: #111827; }
+  .provenance-card .lede {
+    font-size: 13px; color: #6b7280; margin-bottom: 12px;
+  }
+  .provenance-card .summary {
+    background: #f9fafb; border: 1px solid #e5e7eb;
+    border-radius: 4px; padding: 12px 14px; margin-bottom: 12px;
+    font-size: 13px;
+  }
+  .provenance-card .summary .label {
+    display: inline-block; min-width: 220px;
+    color: #6b7280; font-weight: 600;
+  }
+  .provenance-card table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .provenance-card thead th {
+    background: #f3f4f6; padding: 8px 10px; text-align: left;
+    border-bottom: 1px solid #e5e7eb; font-weight: 600;
+  }
+  .provenance-card tbody td { padding: 8px 10px; border-bottom: 1px solid #f3f4f6; }
+  .provenance-card td.source-missing { color: #6b7280; font-style: italic; }
+  .provenance-card .note {
+    font-size: 12px; color: #6b7280; margin-top: 8px;
+  }
+  .provenance-card .unavailable {
+    padding: 12px 14px; background: #f9fafb;
+    border: 1px dashed #d1d5db; border-radius: 4px;
+    font-size: 13px; color: #6b7280; font-style: italic;
+  }
 </style>
 </head>
 <body>
@@ -377,6 +413,73 @@
     <div class="action" id="detail-action"></div>
   </div>
 </div>
+
+{# Radiometric provenance appendix — mirrors the PDF report's
+   compliance appendix. Same audit-log source of truth, same
+   graceful-degrade posture (renders an "unavailable" sentinel
+   when the audit log carries none of the three provenance events). #}
+<section class="provenance-card" id="provenance-appendix">
+  <h2>Appendix A — Radiometric provenance</h2>
+  {% if not provenance.available %}
+    <div class="unavailable">
+      No audit-log provenance recorded for this inspection. The
+      provenance appendix populates from <code>analysis/audit_log.jsonl</code>
+      when the detect pipeline has run; this site's audit log is either
+      absent or carries none of the calibration / extraction events the
+      appendix surfaces.
+    </div>
+  {% else %}
+    <div class="lede">
+      Which SDK performed each frame's &deg;C inversion, which IEC
+      formula version computed atmospheric transmittance, and the source
+      of each calibration parameter. Read from
+      <code>analysis/audit_log.jsonl</code>; replay against the audit
+      log reproduces the inputs to every &deg;C reading in this report.
+    </div>
+    <div class="summary">
+      <div><span class="label">Radiometric SDK / model:</span> {{ provenance.sdk_shim_label }}</div>
+      {% if provenance.frame_count %}
+        <div><span class="label">Frames inverted:</span> {{ provenance.frame_count }}</div>
+      {% endif %}
+      {% if provenance.vendor_counts %}
+        <div><span class="label">Per-vendor frame counts:</span>
+          {% for vendor, count in provenance.vendor_counts.items() %}{{ vendor }}: {{ count }}{% if not loop.last %} &middot; {% endif %}{% endfor %}
+        </div>
+      {% endif %}
+      {% if provenance.formula_label %}
+        <div><span class="label">Atmospheric transmittance formula:</span> {{ provenance.formula_label }}</div>
+      {% endif %}
+      {% if provenance.formula_version %}
+        <div><span class="label">Formula version:</span> <code>{{ provenance.formula_version }}</code></div>
+      {% endif %}
+      {% if provenance.transmittance_pct %}
+        <div><span class="label">Resolved transmittance &tau;:</span> {{ provenance.transmittance_pct }}</div>
+      {% endif %}
+    </div>
+    {% if provenance.calibration_fields %}
+      <h3 style="font-size: 14px; margin-top: 12px; margin-bottom: 8px;">Calibration source attribution</h3>
+      <table>
+        <thead><tr><th>Parameter</th><th>Resolved value</th><th>Source</th></tr></thead>
+        <tbody>
+          {% for f in provenance.calibration_fields %}
+            <tr>
+              <td>{{ f.field_name }}</td>
+              <td>{{ f.value }}</td>
+              <td{% if f.source == "missing" %} class="source-missing"{% endif %}>{{ f.source_label }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="note">
+        &ldquo;Operator-supplied&rdquo; values were captured at intake.
+        &ldquo;EXIF-derived&rdquo; values were read from per-frame DJI
+        metadata at detect time. &ldquo;IEC default&rdquo; /
+        &ldquo;SDK default&rdquo; values fell back because no operator
+        or EXIF value was on file.
+      </div>
+    {% endif %}
+  {% endif %}
+</section>
 
 </main>
 

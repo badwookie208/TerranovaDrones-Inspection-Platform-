@@ -12,18 +12,31 @@ complete arcs and three in-flight arcs.
 ## State at this checkpoint
 
 - **Camera-calibration arc** ✅ COMPLETE (#82-85, all four legs).
-- **SDK-shim arc** in flight: 3 of 6 PRs shipped (#86-88; substation
-  modality vendor matrix closed end-to-end via flirpy + DJI). PR γ.5
-  / δ' / ε' open.
-- **YoY trend arc** in flight: 3 of 4 PRs shipped (#89-91; per-anomaly
-  repeat persistence live in `anomalies.json` + XLSX 🔁 column).
-  PR δ open (final leg = PDF + customer portal panel).
-- **Adaptive-assistant arc**: scoped, 0 of 5 PRs shipped.
-- **Six unscoped customer-value suggestions** on the bench from the
-  2026-06-05 three-perspective evaluation (anomaly clustering,
-  per-anomaly QR codes in XLSX/PDF, `tnv.delivery.cmms` webhook channel,
-  pre-flight gate + DJI Pilot 2 ingest, radiometric provenance
-  appendix, SDK-shim PR ε').
+- **SDK-shim arc** in flight: 4 of 6 PRs shipped (#86-88 + #99;
+  substation **+ solar** modality vendor matrices both closed
+  end-to-end via flirpy + DJI). PR δ' (conditional FLIR Atlas
+  fallback) and PR ε' (validation closeout — gates on Option C
+  blackbody rig procurement) open.
+- **YoY trend arc** ✅ COMPLETE (#89-91 + #93; per-anomaly repeat
+  persistence + XLSX 🔁 column + PDF/portal "Trend vs Prior
+  Inspection" section all live).
+- **Adaptive-assistant arc** ✅ COMPLETE (#94-98; PRs β'' / γ'' /
+  δ'' / δ''.2 / δ''.3 — collapsible findings panel, lazy SDK
+  loader, in-panel Q&A, history persistence + clear-history,
+  per-anomaly deep-link).
+- **Six unscoped customer-value suggestions** from the 2026-06-05
+  three-perspective evaluation:
+  - ✅ anomaly clustering (PR #101)
+  - ✅ per-anomaly QR codes in XLSX/PDF (PR #102)
+  - ✅ `tnv.delivery.cmms` webhook channel (PR #103 — canonical TIR
+    envelope + HMAC + idempotency)
+  - ⏳ pre-flight gate + DJI Pilot 2 ingest (open)
+  - ⏳ radiometric provenance appendix (open)
+  - ⏳ SDK-shim PR ε' (blocked on Option C blackbody rig
+    procurement — external work)
+- **Solar post-SDK pipeline completion** ✅ SHIPPED (PR #100; gsd +
+  pose + quality flags wired into `extract_frame`, DEM lookup
+  bypassed via `drone-dji:RelativeAltitude` for nadir captures).
 
 ## How to use
 
