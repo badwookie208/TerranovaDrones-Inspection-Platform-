@@ -865,7 +865,27 @@ def test_audit_log_known_event_types_documented():
     None`` + ``match_count = 0`` so compliance queries can count
     "ran the matcher, no priors yet" runs directly without inferring
     from absence. Best-effort emit — failures are caught + logged so
-    an audit-log write error never breaks analyze."""
+    an audit-log write error never breaks analyze.
+    The 31st event is ``analysis.yoy_panel_rendered`` (added
+    2026-06-06 by PR δ of the YoY trend arc) emitted from
+    :func:`tnv.yoy.panel.emit_panel_rendered` once per panel render
+    — once per PDF report generation (``tnv.report.render_html``),
+    once per customer-portal generation
+    (``tnv.customer_portal.render_portal``). Severity = info. Details
+    carry ``panel_kind`` (``pdf_report`` / ``customer_portal``),
+    ``is_first_inspection``, ``current_short_id`` /
+    ``current_flight_date_iso``, ``prior_short_id`` /
+    ``prior_flight_date_iso``, the three headline deltas
+    (``anomaly_count_delta`` / ``affected_kw_delta`` /
+    ``annual_loss_recoverable_delta``), ``worsening_repeat_count`` /
+    ``improving_repeat_count``, ``repeat_match_count`` /
+    ``new_anomaly_count`` / ``resolved_anomaly_count``, and the
+    cardinality of the class-mix shift table + sparkline
+    (``class_mix_shift_count`` / ``sparkline_point_count``). Fires
+    even on the first-inspection path so compliance queries can
+    count "panel rendered, no prior to delta against" surfaces
+    directly. Best-effort emit — failures are caught + logged so an
+    audit-log write error never breaks PDF / portal generation."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -880,6 +900,7 @@ def test_audit_log_known_event_types_documented():
         "extraction.radiometric_inverted",
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
+        "analysis.yoy_panel_rendered",
         "review.state_changed",
         "nerc_cip.classification_change",
         "data_classification.default_applied",
