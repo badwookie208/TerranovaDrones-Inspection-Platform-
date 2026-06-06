@@ -22,6 +22,7 @@ from .schema import (
     YoYReport,
 )
 from .anomaly_matcher import MatchResult, match_anomalies, normalize_address
+from .tagger import TaggingStats, tag_repeat_anomalies
 from .yoy import compute_yoy, load_run_anomalies, load_run_summary
 
 __all__ = [
@@ -32,10 +33,12 @@ __all__ = [
     "RepeatAnomaly",
     "ResolvedAnomaly",
     "SparklinePoint",
+    "TaggingStats",
     "YoYReport",
     "compute_yoy",
     "load_run_anomalies",
     "load_run_summary",
     "match_anomalies",
     "normalize_address",
+    "tag_repeat_anomalies",
 ]

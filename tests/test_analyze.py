@@ -246,8 +246,9 @@ redact_metadata_keys = ["address"]
     from openpyxl import load_workbook
     ws = load_workbook(result["exports"]["xlsx"]).active
     data_rows = list(ws.iter_rows(values_only=True))[1:]
-    # Address column (index 3) should be <redacted> on every row.
-    assert all(r[3] == "<redacted>" for r in data_rows)
+    # Address column is at index 4 after PR γ of the YoY trend arc
+    # inserted "Repeat" between ID and Severity.
+    assert all(r[4] == "<redacted>" for r in data_rows)
 
 
 def test_run_masking_emits_data_masked_audit_events(tmp_path) -> None:

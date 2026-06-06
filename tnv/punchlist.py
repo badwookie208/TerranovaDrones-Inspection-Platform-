@@ -146,7 +146,7 @@ def export_xlsx(
     ws.title = "Punch List"
 
     headers = [
-        "ID", "Severity", "Class", "Inverter / String / Module",
+        "ID", "Repeat", "Severity", "Class", "Inverter / String / Module",
         "Latitude", "Longitude", "Delta T (C)", "Confidence",
         "kW affected", "Recommended Action",
     ]
@@ -168,8 +168,14 @@ def export_xlsx(
 
     for a, masked in rows:
         lat, lon = _masked_lat_lon(a, masked)
+        # PR γ of the YoY trend arc — 🔁 marker when the anomaly was
+        # tagged by the analyze pipeline as a repeat from a prior
+        # inspection. Empty string for new anomalies + for runs that
+        # had no prior to compare against (first-inspection path).
+        repeat_marker = "🔁" if getattr(a, "is_repeat", False) else ""
         ws.append([
             a.id,
+            repeat_marker,
             a.severity,
             a.class_name,
             _masked_field(a, masked, "address"),
@@ -186,8 +192,8 @@ def export_xlsx(
             for col in range(1, len(headers) + 1):
                 ws.cell(row=row_idx, column=col).fill = fill
 
-    # Column widths
-    widths = [10, 14, 28, 28, 12, 12, 11, 11, 12, 40]
+    # Column widths — Repeat column inserted between ID and Severity.
+    widths = [10, 8, 14, 28, 28, 12, 12, 11, 11, 12, 40]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
