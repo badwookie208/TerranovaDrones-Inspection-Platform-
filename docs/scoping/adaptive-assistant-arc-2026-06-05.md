@@ -85,15 +85,24 @@ The hybrid option is probably right long-term, but it's the heaviest scope. PR �
 
 ## Proposed phased plan (5 PRs, multi-session)
 
-### PR α'' — Shared assistance infrastructure (no new user-facing surface)
+### PR α'' — Shared assistance infrastructure ✅ SHIPPED (PR #93, 2026-06-06)
 
-~250 lines + tests. **No user-facing change.** Foundation only.
+~250 lines + tests as scoped; **as-shipped: 13 files, +2233 / -45 LOC, +59 new tests**. Larger than estimate because the test coverage came in heavier (23 client routing + 16 prompt branches + 11 redact policies + 9 audit-emit assertions — drift guards across the hybrid routing matrix turned out to want full coverage of every (class × tenant_dir × env_var) combination). **No user-facing change.** Foundation only. **Sixth consecutive clean-first-try PR** after PR γ' of SDK-shim + PR α/β/γ/δ of YoY.
 
-- New `tnv/ai/` package: `client.py` (shared `ask` API matching PR #67's signature; swappable cloud / local backend keyed off `sensitivity_class`); `prompts.py` (role + classification system-prompt builders); `redact.py` (pre-flight PII / classified-content masking — same vocabulary as `tnv/delivery/ship.py`); `audit.py` (event-emit helpers).
-- Refactor `frontend/customer_pdf_chat.py` to use `tnv/ai/`. Drop-in — same public surface, same tests pass.
-- Two new audit events: `ai_assistance.query` (info, every call) carries `surface` / `role` / `sensitivity_class` / `prompt_token_count` / `backend` (`"claude_api"` / `"local_llm"`); `ai_assistance.response` (info, every successful call) carries `response_token_count` / `latency_ms` / `model_version`. Both added to `KNOWN_EVENT_TYPES` + `test_invariants` narrative per the drift-guard discipline.
-- Per-tenant `cloud_service.enabled` integration — calls fail fast (with a "tenant has not enabled cloud AI" message) when the tenant hasn't opted in.
-- Tests follow PR β-of-camera-cal's pattern (small pure helpers + boundary mocks; no real Anthropic API calls in CI).
+- **New `tnv/ai/` package** (~1100 LOC) with four focused modules:
+  - `client.py` — abstract `LLMClient` + `ClaudeAPIClient` (cloud impl, refactor of PR #67's Anthropic SDK wrapping) + `UnavailableClient` (always-unavailable placeholder for backend-not-yet-wired + tenant-not-opted-in failure modes). `get_client_for(sensitivity_class, tenant_dir=None)` factory does the Q1 routing; `is_cloud_ai_enabled_for_tenant(tenant_dir)` walks the tenant's customer audit log for the most-recent `cloud_service.enabled` / `cloud_service.disabled` event keyed on `cfg_flag_name="use_anthropic_api"` (matches `use_wandb` / `use_mlflow` naming convention). `AskRequest` / `AskResponse` dataclasses carry the per-call payload; `AskResponse` never raises — backends catch every exception and surface as `unavailable=True` with one of six reasons (`sdk_missing` / `api_key_missing` / `tenant_not_opted_in` / `backend_not_yet_wired` / `empty_question` / `api_call_failed`).
+  - `prompts.py` — `build_system_prompt(role, sensitivity_class, surface, structured_context, context_label)` composes the prompt from a role persona block (operator = terse + technical; customer = plain-language + ROI-framed), a classification block (per-Q5 the surface-side redactor is the load-bearing gate; the prompt block is belt-and-braces system-prompt reminder for BCSI / CEII / pseudonymised refusal), a per-surface rules block (PR #67's `customer_pdf_chat` rules preserved verbatim; `operator_calibration_narrator` rules block pre-staged for PR β''), and the structured context as JSON. PR β''+ surfaces use this; PR #67's `customer_pdf_chat` keeps its own template byte-identical for backward-compat.
+  - `redact.py` — `redact_for_egress(records, surface, sensitivity_class)` → new list of new dicts with only the allow-listed fields. Per-(surface, sensitivity_class) policies declare exactly which JSON keys go to the LLM; everything else is filtered before the call. **BCSI / CEII tightest** (component_id, notes, coordinates all filtered for the `customer_pdf_chat` surface); `farmer_confidential` rounds coords to ~1m (5dp); `pseudonymised` rounds to ~1km (2dp) — re-identification-resistant. Default policy passes only per-record IDs (fail-closed for unknown surfaces). Dotted-key paths (`readings.delta_t_c`) drill into nested dicts without exposing siblings. **Input never mutated.**
+  - `audit.py` — `emit_query_event` + `emit_response_event` best-effort helpers (lazy-import `tnv.audit_log`; catch all exceptions; never raise). Same posture as the YoY arc's `emit_panel_rendered`.
+- **`frontend/customer_pdf_chat.py` refactor** — internals route through `ClaudeAPIClient` while preserving the public surface byte-identical. `is_available` / `build_system_prompt` / `ChatMessage` / `ask` signature + return type all unchanged; existing test mocks against `anthropic.Anthropic` still work without changes (CI validated this — the `tests/frontend/test_customer_pdf_chat.py` tests run in CI's installed-anthropic env and stayed green). Optional `site_dir` / `tenant_id` / `sensitivity_class` kwargs on `ask()` enable the new audit events. PR #67 callers without those kwargs see identical behaviour.
+- **Audit-log surface (events #32 + #33)**:
+  - `ai_assistance.query` (#32) — fires regardless of outcome (a failed call still needs a query event so compliance has a complete trail for per-tenant cost accounting + cloud-LLM data egress review). Payload: surface / role / sensitivity_class / backend / prompt_token_count / history_turn_count.
+  - `ai_assistance.response` (#33) — fires for both successful and unavailable outcomes; `unavailable_reason` distinguishes them. Payload: response_token_count / latency_ms / model_version on success; `unavailable_reason` on failure.
+  - **NEVER carries prompt text, response text, structured context, or per-finding payloads** — metadata only, matching the existing audit-log contract for cloud-service governance. Retention class: life-of-platform per regulator-audit-trail floor (matching `cloud_service.enabled`).
+  - Both registered in `KNOWN_EVENT_TYPES` + drift-guarded in `test_invariants` narrative + expected set.
+- **Decisions locked via AskUserQuestion before code** (same discipline pattern as PR α of YoY): Q1 = Option C (hybrid: cloud for `public` + `farmer_confidential`; local for `BCSI` + `CEII` + `pseudonymised`); Q2 = Option A (operator-first). Q3 / Q4 / Q5 / Q7 / Q8 applied as recommended in the memo without re-asking.
+- **No new dependencies** — `anthropic` was already pinned at `requirements.txt:103` for PR #67. The local LLM backend ships in a later PR; until then BCSI / CEII / pseudonymised classes route to `UnavailableClient(reason="backend_not_yet_wired")` so the surface degrades cleanly per Q8.
+- Suite scoped to `tests/` green: 1556 passed / 22 skipped (excluding pre-existing optional-dep failures from `pdfplumber` / anthropic SDK / `boto3` not installed in dev). CI green on all four shards first-try.
 
 ### PR β'' — First operator-side helper (chosen Q2 dictates which)
 
@@ -145,12 +154,74 @@ Pick the most-leveraged operator-side helper from the "could help on" list above
 7. **Tool-use vs JSON-context-in-system-prompt** — PR #67 used JSON-in-system-prompt (simple, works for <100 findings). Tool-use lets the model query the audit log + classify outputs directly (cleaner, scales better). Recommend JSON-in-prompt for PR α''-γ'', tool-use lands in PR δ'' where it actually pays rent.
 8. **Failure-mode posture** — assistant down (Anthropic API outage, local model crash, env-var missing) means what? Recommend: assistant degrades silently to "AI assistance unavailable" + the surface still works without it. Operator workflows MUST NOT block on the assistant. Same posture as PR #67's `is_available()` gate.
 
-## Recommended starting move
+## Next-up after PR α'' — PR β'' (calibration warning narrator)
 
-**Don't start with PR α''.** Start with **Q1 (cloud vs local LLM
-architecture) + Q2 (operator vs customer first)** as platform-owner
-decisions. Until those land, PR α''s `tnv/ai/client.py` backend seam
-can't be made concrete.
+PR β'' is the first user-facing surface and the most-leveraged
+operator-side helper per the memo. **No load-bearing decisions
+remaining** for β'' — Q2 (operator-first) resolved at α''; the
+chosen surface (calibration narrator) is the recommendation from
+the original memo; the per-surface rules block already pre-staged
+in `tnv/ai/prompts.py` under `operator_calibration_narrator`.
+
+Concrete shape:
+
+- **New `terranova_operator/screens/ai_assistant_panel.py`** —
+  collapsible right-side panel on the Process screen. Renders the
+  assistant reply + a "diagnostic" link to the raw
+  `calibration.source_resolved` event for the operator who'd
+  rather read the data themselves. Pure-Qt; the heavy lifting is
+  in a pure-helper module.
+- **Pure-helper boundary**:
+  `terranova_operator/services/calibration_narrator.py` exposes
+  `build_calibration_explainer_request(site_dir, audit_events,
+  calibration_sources, *, role="operator") -> AskRequest` —
+  testable without Qt. Reads the most recent
+  `calibration.iec_validity_warning` + `calibration.source_resolved`
+  events from the site's audit log (via `tnv.audit_log.read_events`)
+  + the resolved-source dict + builds the system prompt via
+  `tnv.ai.build_system_prompt(role="operator", sensitivity_class
+  =site_sensitivity, surface="operator_calibration_narrator",
+  structured_context=...)`. Sensitivity class read from the site's
+  metadata (solar default `farmer_confidential`).
+- **Call routing** — `tnv.ai.get_client_for(sensitivity_class,
+  tenant_dir=customer_dir)` returns either `ClaudeAPIClient` (when
+  the tenant opted in via `cloud_service.enabled`) or
+  `UnavailableClient` (the panel renders "AI assistance
+  unavailable: <reason>" + the diagnostic link). Operator workflow
+  never blocks on the assistant.
+- **Streaming response handling** — extend `ClaudeAPIClient` (or
+  add a sibling method `ask_stream`) to use `messages.stream(...)`
+  for snappy UX. The audit emit fires once at the end with the
+  final token counts.
+- **Audit emit** — both `ai_assistance.query` (#32) +
+  `ai_assistance.response` (#33) fire per call with
+  `surface="operator_calibration_narrator"`,
+  `role="operator"`. Reuses the helpers PR α'' established.
+- **~300 LOC + tests.** Qt-free unit tests for the pure helper
+  (mock the audit_log.read_events + the ClaudeAPIClient.ask boundary
+  per the pattern PR α'' tests established); Qt smoke tests for the
+  panel rendering follow the existing operator-screen test posture.
+
+Two paths from there:
+
+| Path | Description | Pro | Con |
+|---|---|---|---|
+| **A** | Implement streaming + the Process-screen panel together. | First operator surface is fully-featured on land. | Heavier PR (~400 LOC); two test surfaces (pure-helper + Qt smoke). |
+| **B** | Land the non-streaming version first (one shot at end of call); follow-up PR for streaming. | Smaller PR; faster to merge; operator validation arrives sooner. | Two PRs to ship one user-experience. |
+
+Path A is the conservative choice; Path B keeps moving and matches
+the discipline that's worked across the camera-cal / SDK-shim / YoY
+arcs (small PRs land first-try; complexity accreted per-PR). PR
+γ' of SDK-shim + PR γ of YoY arc both took path B and worked well.
+
+(archived 2026-06-06 — pre-PR α'' "Recommended starting move" framing kept for context)
+
+> ## Recommended starting move
+>
+> **Don't start with PR α''.** Start with **Q1 (cloud vs local LLM
+> architecture) + Q2 (operator vs customer first)** as platform-owner
+> decisions. Until those land, PR α''s `tnv/ai/client.py` backend seam
+> can't be made concrete.
 
 Two paths from there:
 
