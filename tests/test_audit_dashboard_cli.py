@@ -262,3 +262,193 @@ def test_cli_unknown_subcommand_errors():
     with pytest.raises(SystemExit) as excinfo:
         cli(["nope"])
     assert excinfo.value.code == 2
+
+
+# --------------------------------------------------------------------------- #
+# --format csv                                                                 #
+# --------------------------------------------------------------------------- #
+
+
+def test_cli_csv_format_writes_csv_to_stdout(tmp_path, capsys):
+    """End-to-end CSV path: walk the fixture, filter, write CSV
+    rows. The JSON envelope is intentionally absent in CSV mode."""
+    _make_site(tmp_path, short_id="acme-2026-06-01",
+               tenant_id="acme",
+               events=[
+                   _evt(event_type="a", details={"k": "v1"}),
+                   _evt(event_type="b", details={"k": "v2"}),
+               ])
+    rc = cli([
+        "query", "--repo-root", str(tmp_path),
+        "--tenant", "acme", "--format", "csv",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    # CSV does not carry the JSON {query, metadata, events} envelope.
+    assert "result_count" not in out
+    assert "metadata" not in out
+    assert "timestamp_utc,event_type" in out.splitlines()[0]
+
+
+def test_cli_csv_format_with_out_writes_disk(tmp_path):
+    _make_site(tmp_path, short_id="acme-2026-06-01",
+               tenant_id="acme", events=[_evt()])
+    out = tmp_path / "result.csv"
+    rc = cli([
+        "query", "--repo-root", str(tmp_path),
+        "--tenant", "acme", "--format", "csv",
+        "--out", str(out),
+    ])
+    assert rc == 0
+    assert out.is_file()
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2  # header + 1 data row
+
+
+# --------------------------------------------------------------------------- #
+# `run` saved-query subcommand                                                 #
+# --------------------------------------------------------------------------- #
+
+
+def _seed_platform_config(repo_root: Path, body: str) -> None:
+    (repo_root / "config").mkdir(parents=True, exist_ok=True)
+    (repo_root / "config" / "audit_queries.toml").write_text(
+        body, encoding="utf-8",
+    )
+
+
+def test_cli_run_executes_saved_query(tmp_path, capsys):
+    _make_site(tmp_path, short_id="acme-2026-06-01",
+               tenant_id="acme",
+               events=[
+                   _evt(event_type="detection.emitted"),
+                   _evt(event_type="pipeline.run_completed"),
+               ])
+    _seed_platform_config(tmp_path, (
+        '[queries.detect-sweep]\n'
+        'event_type = "detection.emitted"\n'
+    ))
+    rc = cli([
+        "run", "detect-sweep",
+        "--repo-root", str(tmp_path), "--tenant", "acme",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    payload = json.loads(out)
+    assert payload["result_count"] == 1
+    assert payload["query"]["name"] == "detect-sweep"
+    assert payload["query"]["event_type"] == "detection.emitted"
+
+
+def test_cli_run_unknown_query_returns_2(tmp_path, capsys):
+    _seed_platform_config(tmp_path, '[queries.x]\nevent_type = "y"\n')
+    rc = cli([
+        "run", "missing",
+        "--repo-root", str(tmp_path), "--tenant", "acme",
+    ])
+    assert rc == 2
+    assert "not found" in capsys.readouterr().err
+
+
+def test_cli_run_customer_shadow_uses_customer_definition(tmp_path, capsys):
+    """Platform + customer both define `sweep`; --customer slug selects
+    the customer's stricter filter, then runs it."""
+    _make_site(tmp_path, short_id="acme-2026-06-01",
+               tenant_id="acme",
+               events=[
+                   _evt(severity="warning"),
+                   _evt(severity="error"),
+                   _evt(severity="info"),
+               ])
+    _seed_platform_config(tmp_path, (
+        '[queries.sweep]\nseverity_min = "warning"\n'
+    ))
+    cust = tmp_path / "customers" / "acme"
+    cust.mkdir(parents=True, exist_ok=True)
+    (cust / "audit_queries.toml").write_text(
+        '[queries.sweep]\nseverity_min = "error"\n', encoding="utf-8",
+    )
+    rc = cli([
+        "run", "sweep",
+        "--repo-root", str(tmp_path), "--tenant", "acme",
+        "--customer", "acme",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    payload = json.loads(out)
+    # Customer's stricter severity filter applied → only the error event.
+    assert payload["result_count"] == 1
+    assert payload["events"][0]["severity"] == "error"
+
+
+def test_cli_run_with_csv_format(tmp_path, capsys):
+    _make_site(tmp_path, short_id="acme-2026-06-01",
+               tenant_id="acme",
+               events=[_evt(event_type="detection.emitted")])
+    _seed_platform_config(tmp_path, (
+        '[queries.detect-sweep]\n'
+        'event_type = "detection.emitted"\n'
+    ))
+    rc = cli([
+        "run", "detect-sweep",
+        "--repo-root", str(tmp_path), "--tenant", "acme",
+        "--format", "csv",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "timestamp_utc,event_type" in out.splitlines()[0]
+
+
+def test_cli_run_requires_tenant_or_cross_tenant(tmp_path, capsys):
+    _seed_platform_config(tmp_path, '[queries.x]\nevent_type = "y"\n')
+    rc = cli([
+        "run", "x", "--repo-root", str(tmp_path),
+    ])
+    assert rc == 2
+
+
+# --------------------------------------------------------------------------- #
+# `list-queries` subcommand                                                    #
+# --------------------------------------------------------------------------- #
+
+
+def test_cli_list_queries_empty_catalog(tmp_path, capsys):
+    rc = cli(["list-queries", "--repo-root", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "no saved queries found" in out
+
+
+def test_cli_list_queries_prints_catalog(tmp_path, capsys):
+    _seed_platform_config(tmp_path, (
+        '[queries.a]\n'
+        'description = "first"\n'
+        'event_type = "detection.emitted"\n'
+        '[queries.b]\n'
+        'description = "second"\n'
+        'severity_min = "warning"\n'
+    ))
+    rc = cli(["list-queries", "--repo-root", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    # Sorted output: `a` then `b`.
+    assert out.index("a  [platform]") < out.index("b  [platform]")
+    assert "event_type     detection.emitted" in out
+    assert "severity_min   warning" in out
+
+
+def test_cli_list_queries_shows_customer_shadow_marker(tmp_path, capsys):
+    _seed_platform_config(tmp_path, (
+        '[queries.shared]\nevent_type = "x"\n'
+    ))
+    cust = tmp_path / "customers" / "acme"
+    cust.mkdir(parents=True, exist_ok=True)
+    (cust / "audit_queries.toml").write_text(
+        '[queries.shared]\nevent_type = "y"\n', encoding="utf-8",
+    )
+    rc = cli([
+        "list-queries", "--repo-root", str(tmp_path), "--customer", "acme",
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "shared  [customer:acme]" in out

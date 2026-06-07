@@ -1,0 +1,63 @@
+# Saved-query catalog for the audit-log dashboard
+# (`python -m tnv.audit_dashboard run <name>`).
+#
+# This file ships with the platform; customer-specific queries belong
+# at `customers/<slug>/audit_queries.toml` and shadow platform-level
+# entries on name collision (resolved 2026-06-07 via AskUserQuestion —
+# customer-level wins; logger.warning records the shadow).
+#
+# Schema (validated by `tnv/audit_dashboard/saved_queries.py`):
+#
+#   [queries.<name>]
+#   description    = "..."                          # optional, str
+#   event_type     = "calibration.iec_validity_warning"  # optional
+#   domain         = "solar"                        # optional
+#   severity_min   = "warning"                      # optional
+#   since          = "2026-01-01"                   # optional ISO 8601
+#
+#   [queries.<name>.details]
+#   # PR γ — nested-field filters; ignored in v1.
+#   field = "emissivity"
+#
+# v1 only filters on the top-level event fields. `since` is an
+# absolute ISO 8601 timestamp; relative dates like "30 days ago"
+# are deferred to a follow-up (see the memo's PR β open questions).
+#
+# Operators run a saved query via:
+#
+#   python -m tnv.audit_dashboard run <name> \
+#       --tenant <slug>           # or --cross-tenant --operator <slug>
+#       [--format csv|json]       # default json
+#       [--out path]              # default stdout
+
+[queries.iec-validity-sweep]
+description = """
+Surface every calibration.iec_validity_warning event so compliance can
+spot sites where the IEC TS 62446-3 emissivity / distance defaults
+fell back at detect time. The warning fires only for the R-JPEG path
+(ortho radiometrics are baked in by Terra / Pix4D) so the result is
+a clean fleet view of which solar sites need intake remediation.
+"""
+event_type = "calibration.iec_validity_warning"
+severity_min = "warning"
+
+[queries.preflight-gate-fires]
+description = """
+Pre-flight gate fires across the fleet. Closes the audit-trail loop
+introduced at PR #105 — every analyze run records whether the
+[pre_flight_gate].checklist_completed value was honoured (pass) or
+bypassed (still recorded, with the bypass_reason). Filter to
+severity_min=warning to see only the gate-blocked attempts.
+"""
+event_type = "pipeline.preflight_gate_fired"
+
+[queries.recent-warnings]
+description = """
+All events at warning+ severity since 2026-01-01. Generic fleet
+sweep for compliance review; pair with --format csv for an Excel-
+ready table. Update the since value when reviewing a different
+window — relative dates (e.g. "30 days ago") are a deferred
+follow-up.
+"""
+severity_min = "warning"
+since = "2026-01-01"

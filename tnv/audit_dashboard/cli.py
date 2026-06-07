@@ -12,8 +12,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tnv.audit_dashboard.outputs import write_json
+from tnv.audit_dashboard.outputs import write_csv, write_json
 from tnv.audit_dashboard.query import run_query
+from tnv.audit_dashboard.saved_queries import SavedQuery, load_queries
 from tnv.audit_dashboard.walker import WalkMetadata, walk_sites
 
 
@@ -31,13 +32,10 @@ def cli(argv: list[str] | None = None) -> int:
             "structured result to stdout (or --out)."
         ),
         epilog=(
-            "Planned future subcommands (not yet shipped):\n"
-            "  run           Execute a saved query from\n"
-            "                config/audit_queries.toml (PR beta).\n"
-            "  list-queries  Print the saved-query catalog (PR beta).\n"
-            "\n"
             "See docs/scoping/audit-dashboard-arc-2026-06-07.md for the\n"
-            "arc's roadmap."
+            "arc's roadmap. Planned future surfaces (not yet shipped):\n"
+            "  --details.<path>   Nested-field filters (PR gamma).\n"
+            "  audit_dashboard.query_run meta-audit event (PR delta)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -65,16 +63,71 @@ def cli(argv: list[str] | None = None) -> int:
     )
     _add_query_args(query_parser)
 
+    run_parser = subparsers.add_parser(
+        "run",
+        help=(
+            "Execute a saved query from config/audit_queries.toml "
+            "(or customers/<slug>/audit_queries.toml)."
+        ),
+        description=(
+            "Load the saved-query catalog, look up <name>, and run "
+            "with the persisted filter values. Pass --customer <slug> "
+            "to layer the customer-level catalog on top of the "
+            "platform-level one (customer entries shadow platform "
+            "entries on name collision)."
+        ),
+    )
+    run_parser.add_argument(
+        "name", type=str,
+        help="Name of the saved query to run.",
+    )
+    run_parser.add_argument(
+        "--customer", type=str, default=None,
+        help=(
+            "Customer slug; layers customers/<slug>/audit_queries.toml "
+            "on top of the platform catalog."
+        ),
+    )
+    _add_query_args(run_parser, include_filter_args=False)
+
+    list_parser = subparsers.add_parser(
+        "list-queries",
+        help="Print the saved-query catalog.",
+        description=(
+            "Walks config/audit_queries.toml + (when --customer is "
+            "set) customers/<slug>/audit_queries.toml and prints the "
+            "catalog. Customer-level shadows platform-level on name "
+            "collision."
+        ),
+    )
+    list_parser.add_argument(
+        "--repo-root", type=Path, default=Path.cwd(),
+        help="Repository root containing the config/ directory.",
+    )
+    list_parser.add_argument(
+        "--customer", type=str, default=None,
+        help="Customer slug; layers the customer catalog on top.",
+    )
+
     args = parser.parse_args(argv)
 
     if args.subcommand == "query":
         return _run_query_subcommand(args)
+    if args.subcommand == "run":
+        return _run_saved_query_subcommand(args)
+    if args.subcommand == "list-queries":
+        return _list_queries_subcommand(args)
 
     parser.error(f"unknown subcommand: {args.subcommand}")
     return 2
 
 
-def _add_query_args(p: argparse.ArgumentParser) -> None:
+def _add_query_args(
+    p: argparse.ArgumentParser, *, include_filter_args: bool = True,
+) -> None:
+    """Add the tenant + output args (always) and the filter args
+    (default; ``run`` subcommand sets ``include_filter_args=False``
+    since filters come from the saved query)."""
     p.add_argument(
         "--repo-root", type=Path, default=Path.cwd(),
         help=(
@@ -104,6 +157,24 @@ def _add_query_args(p: argparse.ArgumentParser) -> None:
         ),
     )
     p.add_argument(
+        "--format", type=str, default="json", choices=("json", "csv"),
+        help=(
+            "Output format. JSON is self-describing (carries query + "
+            "metadata envelope); CSV is one row per result event with "
+            "a stable, alphabetically-sorted column ordering for "
+            "diff-clean Excel exports."
+        ),
+    )
+    p.add_argument(
+        "--out", type=Path, default=None,
+        help=(
+            "Write the result to this path instead of stdout. "
+            "Parent directories are created."
+        ),
+    )
+    if not include_filter_args:
+        return
+    p.add_argument(
         "--event-type", type=str, default=None,
         help="Filter to events with this exact event_type.",
     )
@@ -128,16 +199,107 @@ def _add_query_args(p: argparse.ArgumentParser) -> None:
             "midnight UTC)."
         ),
     )
-    p.add_argument(
-        "--out", type=Path, default=None,
-        help=(
-            "Write the JSON result to this path instead of stdout. "
-            "Parent directories are created."
-        ),
-    )
 
 
 def _run_query_subcommand(args) -> int:
+    rc = _validate_tenant_args(args)
+    if rc != 0:
+        return rc
+
+    since_dt = _resolve_since(args.since)
+    if args.since and since_dt is None:
+        return 2
+
+    return _execute_and_write(
+        repo_root=args.repo_root,
+        tenant=args.tenant,
+        cross_tenant=args.cross_tenant,
+        event_type=args.event_type,
+        domain=args.domain,
+        severity_min=args.severity_min,
+        since_dt=since_dt,
+        since_raw=args.since,
+        output_format=args.format,
+        out_path=args.out,
+        query_name=None,
+    )
+
+
+def _run_saved_query_subcommand(args) -> int:
+    rc = _validate_tenant_args(args)
+    if rc != 0:
+        return rc
+
+    catalog = load_queries(args.repo_root, customer_slug=args.customer)
+    if args.name not in catalog:
+        print(
+            f"error: saved query {args.name!r} not found. Run "
+            "`python -m tnv.audit_dashboard list-queries` to see the "
+            "catalog.",
+            file=sys.stderr,
+        )
+        return 2
+
+    saved = catalog[args.name]
+    since_dt = _resolve_since(saved.since)
+    if saved.since and since_dt is None:
+        print(
+            f"error: saved query {args.name!r} has unparseable "
+            f"since={saved.since!r}.",
+            file=sys.stderr,
+        )
+        return 2
+
+    return _execute_and_write(
+        repo_root=args.repo_root,
+        tenant=args.tenant,
+        cross_tenant=args.cross_tenant,
+        event_type=saved.event_type,
+        domain=saved.domain,
+        severity_min=saved.severity_min,
+        since_dt=since_dt,
+        since_raw=saved.since,
+        output_format=args.format,
+        out_path=args.out,
+        query_name=saved.name,
+    )
+
+
+def _list_queries_subcommand(args) -> int:
+    catalog = load_queries(args.repo_root, customer_slug=args.customer)
+    if not catalog:
+        print(
+            "no saved queries found. Define them in "
+            "config/audit_queries.toml (or "
+            "customers/<slug>/audit_queries.toml when --customer is "
+            "set).",
+        )
+        return 0
+
+    # Sort for diff-clean output across runs.
+    for name in sorted(catalog):
+        q = catalog[name]
+        print(f"{name}  [{q.source}]")
+        if q.description:
+            print(f"  description    {q.description}")
+        if q.event_type:
+            print(f"  event_type     {q.event_type}")
+        if q.domain:
+            print(f"  domain         {q.domain}")
+        if q.severity_min:
+            print(f"  severity_min   {q.severity_min}")
+        if q.since:
+            print(f"  since          {q.since}")
+        if q.details:
+            print(
+                "  details        "
+                + ", ".join(f"{k}={v}" for k, v in sorted(q.details.items()))
+                + "  (PR gamma — ignored in v1)"
+            )
+    return 0
+
+
+def _validate_tenant_args(args) -> int:
     if not args.cross_tenant and not args.tenant:
         print(
             "error: pass --tenant <slug> or --cross-tenant. The v1 CLI "
@@ -145,7 +307,6 @@ def _run_query_subcommand(args) -> int:
             file=sys.stderr,
         )
         return 2
-
     if args.cross_tenant and not args.operator.strip():
         print(
             "error: --cross-tenant requires --operator <slug> so the "
@@ -153,48 +314,71 @@ def _run_query_subcommand(args) -> int:
             file=sys.stderr,
         )
         return 2
+    return 0
 
-    since_dt: datetime | None = None
-    if args.since:
-        since_dt = _parse_since(args.since)
-        if since_dt is None:
-            print(
-                f"error: --since {args.since!r} is not a parseable ISO "
-                "8601 date/datetime.",
-                file=sys.stderr,
-            )
-            return 2
 
+def _resolve_since(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    parsed = _parse_since(raw)
+    if parsed is None:
+        print(
+            f"error: --since {raw!r} is not a parseable ISO 8601 "
+            "date/datetime.",
+            file=sys.stderr,
+        )
+    return parsed
+
+
+def _execute_and_write(
+    *,
+    repo_root: Path,
+    tenant: str | None,
+    cross_tenant: bool,
+    event_type: str | None,
+    domain: str | None,
+    severity_min: str | None,
+    since_dt: datetime | None,
+    since_raw: str | None,
+    output_format: str,
+    out_path: Path | None,
+    query_name: str | None,
+) -> int:
     metadata = WalkMetadata()
     aggregated: list[dict] = []
     for walk_result in walk_sites(
-        args.repo_root,
-        tenant=args.tenant,
-        cross_tenant=args.cross_tenant,
+        repo_root,
+        tenant=tenant,
+        cross_tenant=cross_tenant,
         metadata=metadata,
     ):
         aggregated.extend(walk_result.events)
 
     filtered = run_query(
         aggregated,
-        event_type=args.event_type,
-        domain=args.domain,
-        severity_min=args.severity_min,
+        event_type=event_type,
+        domain=domain,
+        severity_min=severity_min,
         since=since_dt,
     )
+
+    if output_format == "csv":
+        write_csv(events=filtered, out=out_path)
+        return 0
 
     write_json(
         events=filtered,
         query={
-            "event_type": args.event_type,
-            "domain": args.domain,
-            "severity_min": args.severity_min,
-            "since": args.since,
+            "name": query_name,
+            "event_type": event_type,
+            "domain": domain,
+            "severity_min": severity_min,
+            "since": since_raw,
         },
         metadata=metadata,
-        cross_tenant=args.cross_tenant,
-        tenant=args.tenant,
-        out=args.out,
+        cross_tenant=cross_tenant,
+        tenant=tenant,
+        out=out_path,
     )
     return 0
 
