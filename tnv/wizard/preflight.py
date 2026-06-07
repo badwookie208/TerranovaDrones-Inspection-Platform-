@@ -63,6 +63,12 @@ class WizardAnswers:
     operator passed ``--allow-noncompliant`` and supplied a reason;
     the wizard otherwise refuses to mark the checklist complete when
     any IEC threshold fails.
+
+    The ``flight_*`` fields populate from the DJI Pilot 2 KMZ
+    mission template when the operator supplies a parseable path —
+    closes the "wizard knows 12 of 25 site.toml fields" gap from the
+    2026-06-06 new-hire critique. Operator can override any
+    auto-populated default per field.
     """
     confirmed_by: str = ""
     confirmed_at_utc: str = ""
@@ -76,6 +82,22 @@ class WizardAnswers:
     post_flight_notes: str = ""
     noncompliant_override: bool = False
     bypass_reason: str = ""
+    # [flight] block fields auto-populated from the KMZ when present.
+    # ``None`` means "the wizard didn't capture this field"; the TOML
+    # projection skips ``None`` so existing [flight] values round-trip
+    # untouched.
+    flight_altitude_m_agl: float | None = None
+    flight_gimbal_pitch_deg: float | None = None
+    flight_photo_interval_s: float | None = None
+    flight_speed_m_s: float | None = None
+    flight_course_angle_deg: float | None = None
+    flight_side_overlap_pct: float | None = None
+    flight_front_overlap_pct: float | None = None
+    # Names of [flight] fields whose final value matched the KMZ
+    # value (the operator accepted the KMZ default). Audit-event
+    # payload surfaces this so compliance can tell which [flight]
+    # values came from the controller vs the operator's keyboard.
+    flight_fields_from_kmz: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,7 +116,15 @@ class IECValidation:
 class WizardResult:
     """Outcome of one wizard run. The CLI surface keys on
     ``written`` for the exit code; ``fields_written`` populates the
-    audit event."""
+    audit event.
+
+    ``aborted_reason`` distinguishes the two not-written paths:
+
+    * ``"iec_stop"`` — IEC §6.2 thresholds failed + no override.
+    * ``"confirm_declined"`` — operator answered no at the
+      confirm-before-write prompt.
+    * ``""`` (default) — wizard wrote successfully OR not-yet-evaluated.
+    """
     site_toml_path: Path
     written: bool
     fields_written: tuple[str, ...] = ()
@@ -102,7 +132,9 @@ class WizardResult:
         default_factory=lambda: IECValidation(ok=True),
     )
     kmz_ingested: bool = False
+    kmz_parsed: bool = False
     answers: WizardAnswers = field(default_factory=WizardAnswers)
+    aborted_reason: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -151,10 +183,12 @@ def run_wizard(
     site_toml_path = site_dir / "site.toml"
     existing = _read_existing_toml(site_toml_path)
 
-    answers = _collect_answers(
-        prompt, existing, allow_noncompliant, bypass_reason,
+    answers, mission = _collect_answers(
+        prompt, existing, site_dir, allow_noncompliant, bypass_reason,
     )
     iec = _validate_iec(answers)
+    kmz_ingested = bool(answers.dji_pilot2_mission_path)
+    kmz_parsed = mission.available
 
     if not iec.ok and not answers.noncompliant_override:
         # STOP: do not fly. Wizard writes nothing; operator must
@@ -165,19 +199,37 @@ def run_wizard(
             written=False,
             iec_validation=iec,
             answers=answers,
+            kmz_ingested=kmz_ingested,
+            kmz_parsed=kmz_parsed,
+            aborted_reason="iec_stop",
         )
 
-    kmz_ingested = bool(answers.dji_pilot2_mission_path)
     new_doc = _project_to_toml(existing, answers, iec)
     fields = _fields_written(new_doc, existing)
-    _atomic_write(site_toml_path, new_doc)
 
+    # Confirm-before-write step (#3 priority from the 2026-06-06
+    # new-hire critique). Display the projected blocks + the field
+    # list so the operator can catch a typo on irradiance / wind
+    # before it lands on disk. Y proceeds; n aborts cleanly.
+    if not _confirm_write(prompt, fields, answers, iec):
+        return WizardResult(
+            site_toml_path=site_toml_path,
+            written=False,
+            iec_validation=iec,
+            answers=answers,
+            kmz_ingested=kmz_ingested,
+            kmz_parsed=kmz_parsed,
+            aborted_reason="confirm_declined",
+        )
+
+    _atomic_write(site_toml_path, new_doc)
     result = WizardResult(
         site_toml_path=site_toml_path,
         written=True,
         fields_written=fields,
         iec_validation=iec,
         kmz_ingested=kmz_ingested,
+        kmz_parsed=kmz_parsed,
         answers=answers,
     )
     _emit_wizard_event(site_dir, existing, result, audit_emit)
@@ -207,16 +259,26 @@ _PROMPT_INTRO = (
 def _collect_answers(
     prompt: Callable[[str], str],
     existing: dict,
+    site_dir: Path,
     allow_noncompliant: bool,
     bypass_reason: str,
-) -> WizardAnswers:
+) -> tuple[WizardAnswers, "DjiMissionTemplate"]:
     """Run the question loop. Pure on top of the prompt callable —
     every prompt + every default is captured here so tests can drive
-    the full flow via an ``io.StringIO``-backed prompt."""
+    the full flow via an ``io.StringIO``-backed prompt.
+
+    Returns the answers + the parsed KMZ mission template (or an
+    empty :class:`DjiMissionTemplate` when no path was supplied or
+    the parse failed). The caller (:func:`run_wizard`) keys on
+    ``mission.available`` to decide whether the KMZ values flowed
+    into the flight block."""
+    from tnv.preflight import DjiMissionTemplate, parse_dji_pilot2_mission
+
     _emit(prompt, _PROMPT_INTRO)
 
     existing_gate = existing.get("pre_flight_gate") or {}
     existing_acq = existing.get("acquisition") or {}
+    existing_flight = existing.get("flight") or {}
 
     confirmed_by = _ask_string(
         prompt, "A.1 Pilot in command (confirmed_by)",
@@ -231,6 +293,50 @@ def _collect_answers(
         "A.2 DJI Pilot 2 KMZ mission path (relative to site dir; blank to skip)",
         default=str(existing_gate.get("dji_pilot2_mission") or ""),
     )
+
+    # KMZ ingest — parse early so its values are available as
+    # defaults for the [flight] block prompts below. The PR α
+    # version surfaced the KMZ values only as informational
+    # mismatches on the audit event; this version proposes them as
+    # the operator's per-field defaults so they aren't typed twice.
+    mission = DjiMissionTemplate()
+    flight_from_kmz: list[str] = []
+    flight_values: dict[str, float | None] = {
+        "altitude_m_agl": _coerce_float(existing_flight.get("altitude_m_agl")),
+        "gimbal_pitch_deg": _coerce_float(existing_flight.get("gimbal_pitch_deg")),
+        "photo_interval_s": _coerce_float(existing_flight.get("photo_interval_s")),
+        "speed_m_s": _coerce_float(existing_flight.get("flight_speed_m_s")),
+        "course_angle_deg": _coerce_float(existing_flight.get("course_angle_deg")),
+        "side_overlap_pct": _coerce_float(existing_flight.get("side_overlap_pct")),
+        "front_overlap_pct": _coerce_float(existing_flight.get("front_overlap_pct")),
+    }
+    if dji_path:
+        kmz_full_path = Path(dji_path)
+        if not kmz_full_path.is_absolute():
+            kmz_full_path = site_dir / dji_path
+        mission = parse_dji_pilot2_mission(kmz_full_path)
+        if mission.available:
+            _emit(
+                prompt,
+                f"\nKMZ parsed: {mission.waypoint_count} waypoint(s), "
+                f"{mission.payload_image_format or 'unknown payload'}.",
+            )
+            use_kmz = _ask_yes_no(
+                prompt,
+                "Use KMZ values as defaults for the [flight] block?",
+                default_yes=True,
+            )
+            if use_kmz:
+                flight_values, flight_from_kmz = _collect_flight_from_kmz(
+                    prompt, mission, flight_values,
+                )
+        else:
+            _emit(
+                prompt,
+                f"\nKMZ supplied but could not be parsed "
+                f"({mission.parse_error}); skipping [flight] auto-populate.",
+            )
+
     emissivity = _ask_float(
         prompt, "A.4 Emissivity (PV glass typical 0.88)",
         default=_coerce_float(existing_acq.get("emissivity")) or 0.88,
@@ -268,7 +374,7 @@ def _collect_answers(
         default="",
     )
 
-    return WizardAnswers(
+    answers = WizardAnswers(
         confirmed_by=confirmed_by,
         confirmed_at_utc=confirmed_at_utc,
         dji_pilot2_mission_path=dji_path,
@@ -281,7 +387,167 @@ def _collect_answers(
         post_flight_notes=notes,
         noncompliant_override=bool(allow_noncompliant and bypass_reason.strip()),
         bypass_reason=bypass_reason.strip(),
+        flight_altitude_m_agl=flight_values["altitude_m_agl"],
+        flight_gimbal_pitch_deg=flight_values["gimbal_pitch_deg"],
+        flight_photo_interval_s=flight_values["photo_interval_s"],
+        flight_speed_m_s=flight_values["speed_m_s"],
+        flight_course_angle_deg=flight_values["course_angle_deg"],
+        flight_side_overlap_pct=flight_values["side_overlap_pct"],
+        flight_front_overlap_pct=flight_values["front_overlap_pct"],
+        flight_fields_from_kmz=tuple(flight_from_kmz),
     )
+    return answers, mission
+
+
+# ---------------------------------------------------------------------------
+# KMZ-driven [flight] block collection
+# ---------------------------------------------------------------------------
+
+
+#: Per-field labels for the KMZ-driven [flight] prompts. Tuple order
+#: drives the prompt order; the audit event records the same names
+#: (without the "flight_" prefix the WizardAnswers dataclass uses
+#: internally) so compliance + tests query a stable surface.
+_FLIGHT_FIELD_SPECS: tuple[tuple[str, str, str, float, float], ...] = (
+    ("altitude_m_agl", "Altitude AGL", "m", 0.0, 500.0),
+    ("gimbal_pitch_deg", "Gimbal pitch", "°", -90.0, 90.0),
+    ("photo_interval_s", "Photo interval", "s", 0.0, 60.0),
+    ("speed_m_s", "Flight speed", "m/s", 0.0, 30.0),
+    ("course_angle_deg", "Course angle", "°", 0.0, 360.0),
+    ("side_overlap_pct", "Side overlap", "%", 0.0, 100.0),
+    ("front_overlap_pct", "Front overlap", "%", 0.0, 100.0),
+)
+
+
+def _collect_flight_from_kmz(
+    prompt: Callable[[str], str],
+    mission: "DjiMissionTemplate",
+    existing_values: dict[str, float | None],
+) -> tuple[dict[str, float | None], list[str]]:
+    """Walk the KMZ-known [flight] fields. Each prompt shows the KMZ
+    value as the bracketed default; press Enter to accept; type a
+    number to override.
+
+    Returns the updated values dict + the list of field names whose
+    final value matched the KMZ value (operator accepted the
+    default). The override-typed case drops the field from
+    ``from_kmz`` even when the typed value happens to equal the KMZ
+    value — the field is auditable as "operator confirmed via
+    keyboard" rather than "accepted the controller's value
+    silently"."""
+    values = dict(existing_values)
+    from_kmz: list[str] = []
+    kmz_value_map: dict[str, float | None] = {
+        "altitude_m_agl": mission.altitude_m_agl,
+        "gimbal_pitch_deg": mission.gimbal_pitch_deg,
+        "photo_interval_s": mission.photo_interval_s,
+        "speed_m_s": mission.auto_flight_speed_m_s,
+        "course_angle_deg": mission.course_angle_deg,
+        "side_overlap_pct": mission.side_overlap_pct,
+        "front_overlap_pct": mission.front_overlap_pct,
+    }
+    for key, label, unit, min_val, max_val in _FLIGHT_FIELD_SPECS:
+        kmz_value = kmz_value_map.get(key)
+        if kmz_value is None:
+            # KMZ didn't carry this field — fall through to the
+            # existing [flight] value as the default if present.
+            default = values.get(key)
+            kmz_origin = False
+        else:
+            default = kmz_value
+            kmz_origin = True
+        typed, accepted_default = _ask_float_with_default_tag(
+            prompt, f"  [flight] {label} [{unit}]",
+            default=default, min_value=min_val, max_value=max_val,
+        )
+        values[key] = typed
+        if kmz_origin and accepted_default:
+            from_kmz.append(key)
+    return values, from_kmz
+
+
+def _ask_float_with_default_tag(
+    prompt: Callable[[str], str],
+    label: str,
+    *,
+    default: float | None = None,
+    min_value: float = float("-inf"),
+    max_value: float = float("inf"),
+) -> tuple[float | None, bool]:
+    """Like :func:`_ask_float` but also returns whether the operator
+    accepted the default (pressed Enter) vs typed a value. Used by
+    :func:`_collect_flight_from_kmz` to track which fields came from
+    the KMZ vs. the operator's keyboard."""
+    suffix = f" [{default}]" if default is not None else ""
+    while True:
+        raw = prompt(f"{label}{suffix}: ").strip()
+        if not raw:
+            return default, True
+        try:
+            value = float(raw)
+        except ValueError:
+            print(f"    not a number: {raw!r}; try again")
+            continue
+        if value < min_value or value > max_value:
+            print(
+                f"    out of range [{min_value}, {max_value}]; "
+                "try again"
+            )
+            continue
+        return value, False
+
+
+def _ask_yes_no(
+    prompt: Callable[[str], str],
+    label: str,
+    *,
+    default_yes: bool = True,
+) -> bool:
+    """Y/n prompt with a default. Press Enter to accept the default."""
+    suffix = " [Y/n]" if default_yes else " [y/N]"
+    while True:
+        raw = prompt(f"  {label}{suffix}: ").strip().lower()
+        if not raw:
+            return default_yes
+        if raw in ("y", "yes"):
+            return True
+        if raw in ("n", "no"):
+            return False
+        print("    please answer y or n")
+
+
+# ---------------------------------------------------------------------------
+# Confirm-before-write
+# ---------------------------------------------------------------------------
+
+
+def _confirm_write(
+    prompt: Callable[[str], str],
+    fields: tuple[str, ...],
+    answers: WizardAnswers,
+    iec: IECValidation,
+) -> bool:
+    """Display the projected fields + ask for write confirmation.
+
+    Closes the new-hire critique's confirm-before-destructive-action
+    ask. Operator sees a numbered list of every TOML field about to
+    land + the IEC override status, then chooses Y / n."""
+    print("\nAbout to write the following fields to site.toml:")
+    for f in fields:
+        print(f"  - {f}")
+    if iec.ok:
+        print("IEC §6.2 status: PASS")
+    elif answers.noncompliant_override:
+        print(
+            "IEC §6.2 status: NON-COMPLIANT (override authorized; "
+            f"reason: {answers.bypass_reason!r})"
+        )
+    if answers.flight_fields_from_kmz:
+        print(
+            "[flight] fields accepted from KMZ: "
+            + ", ".join(answers.flight_fields_from_kmz)
+        )
+    return _ask_yes_no(prompt, "Write to site.toml?", default_yes=True)
 
 
 # ---------------------------------------------------------------------------
@@ -325,8 +591,11 @@ def _project_to_toml(
     """Merge the wizard answers into a fresh TOML document.
 
     Unrelated existing blocks (``[customer]``, ``[site]``,
-    ``[flight]``, ``[loss_model]``, etc.) round-trip untouched —
-    the wizard only touches ``[pre_flight_gate]`` + ``[acquisition]``.
+    ``[loss_model]``, etc.) round-trip untouched — the wizard
+    touches ``[pre_flight_gate]`` + ``[acquisition]`` + optionally
+    ``[flight]`` (PR α.1 — when KMZ values were captured, the
+    flight block fields populate; otherwise pre-existing
+    ``[flight]`` values round-trip untouched too).
     """
     doc = _deep_copy_dict(existing)
 
@@ -364,6 +633,28 @@ def _project_to_toml(
         acq_block["notes"] = answers.post_flight_notes
     doc["acquisition"] = acq_block
 
+    # [flight] block — only touched when KMZ values populated the
+    # answers OR the operator typed an override on top of an
+    # existing-fixture default. Each field guards on `is not None`
+    # so untouched fields keep their pre-existing value.
+    flight_block: dict[str, Any] = dict(doc.get("flight") or {})
+    if answers.flight_altitude_m_agl is not None:
+        flight_block["altitude_m_agl"] = float(answers.flight_altitude_m_agl)
+    if answers.flight_gimbal_pitch_deg is not None:
+        flight_block["gimbal_pitch_deg"] = float(answers.flight_gimbal_pitch_deg)
+    if answers.flight_photo_interval_s is not None:
+        flight_block["photo_interval_s"] = float(answers.flight_photo_interval_s)
+    if answers.flight_speed_m_s is not None:
+        flight_block["flight_speed_m_s"] = float(answers.flight_speed_m_s)
+    if answers.flight_course_angle_deg is not None:
+        flight_block["course_angle_deg"] = float(answers.flight_course_angle_deg)
+    if answers.flight_side_overlap_pct is not None:
+        flight_block["side_overlap_pct"] = float(answers.flight_side_overlap_pct)
+    if answers.flight_front_overlap_pct is not None:
+        flight_block["front_overlap_pct"] = float(answers.flight_front_overlap_pct)
+    if flight_block:
+        doc["flight"] = flight_block
+
     return doc
 
 
@@ -372,7 +663,7 @@ def _fields_written(new_doc: dict, existing: dict) -> tuple[str, ...]:
     changed. Audit-event payload uses this so compliance can tell
     which fields the wizard touched on this run."""
     written: list[str] = []
-    for block_name in ("pre_flight_gate", "acquisition"):
+    for block_name in ("pre_flight_gate", "acquisition", "flight"):
         new_block = new_doc.get(block_name) or {}
         old_block = existing.get(block_name) or {}
         for key, value in new_block.items():
@@ -509,6 +800,10 @@ def _emit_wizard_event(
                 "wizard_kind": "preflight",
                 "fields_written": list(result.fields_written),
                 "kmz_ingested": result.kmz_ingested,
+                "kmz_parsed": result.kmz_parsed,
+                "flight_fields_from_kmz": list(
+                    result.answers.flight_fields_from_kmz
+                ),
                 "noncompliant_override": (
                     result.answers.noncompliant_override
                 ),
