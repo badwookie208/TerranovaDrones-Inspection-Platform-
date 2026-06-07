@@ -84,10 +84,9 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**No active arc.** Audit-log dashboard arc closed at #116;
-SDK-shim arc still has δ' (conditional) + ε' (external blocker)
-outstanding. The roadmap is quiet again — see the menu below for
-what the next session could pick up.
+**Active arc**: site-bootstrap wizard. Memo at #117; PR α (the
+`python -m tnv.wizard site` interactive wizard) is the natural
+next session — see prompt 1 below.
 
 ## How to use
 
@@ -100,35 +99,64 @@ prompt) first.
 
 ---
 
-## 1. Site-bootstrap wizard arc (operator-wizard arc expansion — scoping memo)
+## 1. Site-bootstrap wizard arc — PR α (interactive wizard)
 
 ```
-Expand the operator-wizard arc with a site-bootstrap wizard. The
-arc's PR α / α.1 / β (PRs #106 / #107 / #110) validated the wizard
-pattern; the natural next arc is `python -m tnv.wizard site` —
-a wizard that replaces bin/tnv-new-site.ps1 as the canonical
-site-creation path + writes the full site.toml.
+Pick up PR α of the site-bootstrap wizard arc. The scoping memo
+at docs/scoping/operator-wizard-site-arc-2026-06-07.md (PR #117)
+shipped all 4 load-bearing decisions: coexist+deprecate PS1,
+interactive prompt for v1, solar only, auto-generated short_id
+with override.
 
-Don't write code yet. First write the scoping memo at
-docs/scoping/operator-wizard-site-arc-2026-06-08.md following the
-established arc-memo template. The investigation half:
+Read the memo's PR α section first (~lines 240-280) for the
+concrete shape:
 
-- What does bin/tnv-new-site.ps1 do today? Read it + identify the
-  fields it asks for.
-- What fields in site.toml does a fresh site need? Read
-  customers/_template/CUSTOMER-INTAKE.md + cross-reference with
-  the test fixture schemas in tests/test_analyze.py + sites/*.
-- How does the customer slug get resolved? Walk through
-  customers/<slug>/customer.toml + the customer-onboarding flow
-  documented in docs/customer-onboarding-process.md.
+  tnv/wizard/site.py             (~250-350 LOC; SiteAnswers +
+                                   _project_to_toml + run_wizard
+                                   matching preflight.py shape)
+  tnv/wizard/site_defaults.py    (~50-80 LOC; per-aircraft
+                                   altitude/GSD/overlap defaults
+                                   + mission_id placeholder
+                                   generator + legacy-fixture
+                                   bypass seed)
+  tnv/wizard/cli.py edit         (subcommand wiring; --customer-slug
+                                   / --customer-name / --site-name
+                                   / --capacity-mw / --flight-date
+                                   / --legacy-fixture flags
+                                   mirroring PS1's parameter shape)
 
-Surface load-bearing decisions via AskUserQuestion: (1) replace
-bin/tnv-new-site.ps1 or coexist? (2) interactive prompt or
-form-driven config file? (3) per-vertical scope — solar only first,
-or substation + solar in v1? (4) site short_id generation —
-operator-typed vs auto-generated from customer+date?
+Question flow: [site] (name confirm, location, CRS) → [customer]
+cascade summary (read-only when slug supplied) → [flight] (date,
+pilot+credential, aircraft, AGL, GSD, overlap, photogrammetry) →
+[detect] (source_type, sensor_calibration_id, calibration_date_utc,
+ortho_path or frames_dir) → confirm-before-write displays
+projected fields + auto-generated short_id + location_id.
 
-Branch: scoping/operator-wizard-site-arc. Open as PR #117. Memo only.
+Surface PR α's two open scope questions via AskUserQuestion before
+code:
+
+  Q1 — short_id collision posture when the operator's site-name
+    derivation produces an existing sites/<short_id>/ directory:
+      (a) refuse + suggest unique suffix (recommended)
+      (b) overwrite scaffolding (PS1's behaviour) with Y/N prompt
+      (c) refuse + offer to mark as re-flight
+
+  Q2 — [detect].source_type default: ask the operator at bootstrap
+    (recommend; matches preflight wizard's 'ask, don't assume'
+    pattern), or default to validated_ortho without asking?
+
+Audit-event extension: operator.wizard_completed (event #37)
+gains wizard_kind=site — already supported per the preflight
+arc's reserved-string list; no KNOWN_EVENT_TYPES update + no
+test_invariants narrative update needed.
+
+Tests: ~20-25 in tests/test_wizard_site.py. Unit tests for the
+question→TOML projection (every field); stdin-driven E2E with
+io.StringIO; customer-slug-missing (ad-hoc) path; legacy-fixture
+path; short_id collision; confirm-decline path; audit-event emit.
+
+Branch: feat/terranova-wizard-site-bootstrap. Open as PR #118.
+~400-500 LOC + ~25 tests.
 ```
 
 ---
