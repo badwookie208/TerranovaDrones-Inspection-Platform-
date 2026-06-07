@@ -941,6 +941,21 @@ def _run_detect_body(
     total_extractions: int = 0
     any_blocking_gate_fired: bool = False
 
+    # Mission-level radiometric-inversion accumulators (γ.5 follow-up of
+    # the SDK-shim arc). Solar mirrors substation's emit shape from
+    # `tnv.substation._run_substation_body` and adds
+    # `distance_source_counts` aggregated from the per-frame plumb-through
+    # γ.5 wired into `frame_extractor_params["distance_source"]`. R-JPEG
+    # only — ortho radiometrics are baked in by Terra / Pix4D at
+    # processing time so emitting our own inversion event would mislead.
+    radiometric_vendor_counts: dict[str, int] = {}
+    radiometric_distance_source_counts: dict[str, int] = {}
+    radiometric_planck_sample: dict | None = None
+    radiometric_min_c: float = float("inf")
+    radiometric_max_c: float = float("-inf")
+    radiometric_mean_c_sum: float = 0.0
+    radiometric_frames_with_stats: int = 0
+
     try:
         for extraction in extraction_iter:
             # Tenant/site/mission cross-check per yield — hard raise
@@ -986,6 +1001,39 @@ def _run_detect_body(
 
             total_extractions += 1
 
+            # Radiometric per-frame stats accumulation (γ.5 follow-up).
+            # R-JPEG only — ortho path skips this branch because Terra /
+            # Pix4D bake the radiometric inversion in at processing time.
+            if source_type == "rjpeg_frame":
+                _extractor_params = extraction.provenance.get(
+                    "extractor_params", {}
+                )
+                _vendor = _extractor_params.get("vendor", "unknown")
+                radiometric_vendor_counts[_vendor] = (
+                    radiometric_vendor_counts.get(_vendor, 0) + 1
+                )
+                _dsrc = _extractor_params.get("distance_source", "unknown")
+                radiometric_distance_source_counts[_dsrc] = (
+                    radiometric_distance_source_counts.get(_dsrc, 0) + 1
+                )
+                if radiometric_planck_sample is None:
+                    radiometric_planck_sample = dict(
+                        _extractor_params.get("planck_constants") or {}
+                    )
+                _arr = getattr(extraction, "data", None)
+                if _arr is not None and hasattr(_arr, "min"):
+                    try:
+                        radiometric_min_c = min(
+                            radiometric_min_c, float(_arr.min())
+                        )
+                        radiometric_max_c = max(
+                            radiometric_max_c, float(_arr.max())
+                        )
+                        radiometric_mean_c_sum += float(_arr.mean())
+                        radiometric_frames_with_stats += 1
+                    except (ValueError, TypeError):
+                        pass
+
             # Run inference — do NOT wrap in try/except.
             # ValueError from missing provenance is a programming error and
             # MUST surface to the operator.
@@ -1004,6 +1052,58 @@ def _run_detect_body(
             "The vendor SDK integration is not yet implemented in this scaffold. "
             f"Original error: {exc}"
         ) from exc
+
+    # Mission-level `extraction.radiometric_inverted` emit (γ.5
+    # follow-up of the SDK-shim arc). Mirrors substation's payload
+    # shape + adds the solar-specific `distance_source_counts` aggregated
+    # from the per-frame plumb-through γ.5 wired into
+    # `frame_extractor_params['distance_source']`. R-JPEG only. Skipped on
+    # the NotImplementedError-mid-stream path (the except above re-raises,
+    # so flow never reaches here) — only complete runs are logged.
+    # Best-effort: an audit-write failure must not break a successful
+    # detect run; substation's emit is unwrapped, but solar's call site
+    # also writes deliverable outputs after this point and we'd rather
+    # ship those than abort on a transient audit-log error.
+    if source_type == "rjpeg_frame" and total_extractions > 0:
+        try:
+            _audit_emit(
+                **_audit_common,
+                event_type="extraction.radiometric_inverted",
+                severity="info",
+                details={
+                    "frame_count": total_extractions,
+                    "vendor_counts": dict(radiometric_vendor_counts),
+                    "distance_source_counts": dict(
+                        radiometric_distance_source_counts
+                    ),
+                    "planck_constants_sample": dict(
+                        radiometric_planck_sample or {}
+                    ),
+                    "per_pixel_stats": {
+                        "min_c": (
+                            radiometric_min_c
+                            if radiometric_frames_with_stats else None
+                        ),
+                        "max_c": (
+                            radiometric_max_c
+                            if radiometric_frames_with_stats else None
+                        ),
+                        "mean_c": (
+                            radiometric_mean_c_sum
+                            / radiometric_frames_with_stats
+                            if radiometric_frames_with_stats else None
+                        ),
+                        "frames_with_stats": radiometric_frames_with_stats,
+                    },
+                    "formula_version": "dji-dirp-via-dji-thermal-sdk-0.0.2",
+                },
+            )
+        except Exception:
+            logger.warning(
+                "Best-effort emit of extraction.radiometric_inverted failed; "
+                "detect run continues.",
+                exc_info=True,
+            )
 
     # ------------------------------------------------------------------
     # Step 5: Publishability
