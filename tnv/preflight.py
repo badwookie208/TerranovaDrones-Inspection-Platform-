@@ -148,7 +148,15 @@ class PreflightGateError(RuntimeError):
     def __init__(self, result: PreflightGateResult) -> None:
         self.result = result
         message = "; ".join(result.reasons) if result.reasons else "pre-flight gate blocked"
-        super().__init__(f"pre-flight gate blocked: {message}")
+        super().__init__(
+            f"pre-flight gate blocked: {message}. "
+            "Fix path: run `python -m tnv.wizard preflight <site_dir>` to fill "
+            "the checklist in interactively, or transcribe the paper "
+            "PRE-FLIGHT-INTAKE form into the [pre_flight_gate] block of "
+            "site.toml by hand "
+            "(see customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example "
+            "for the field layout)."
+        )
 
 
 # ---------------------------------------------------------------------------

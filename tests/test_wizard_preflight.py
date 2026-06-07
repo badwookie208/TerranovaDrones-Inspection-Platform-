@@ -662,3 +662,33 @@ def test_wizard_iec_stop_path_records_aborted_reason(site_dir) -> None:
     )
     assert result.written is False
     assert result.aborted_reason == "iec_stop"
+
+
+# ---------------------------------------------------------------------------
+# PR β polish — PRE-FLIGHT-INTAKE-COMPLETED.toml.example drift guard
+# ---------------------------------------------------------------------------
+
+
+def test_preflight_intake_completed_example_parses_as_toml() -> None:
+    """The hand-edit reference at
+    customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example must
+    parse as valid TOML so an operator copy-pasting from it can't
+    introduce a syntax error. Drift guard against a future edit that
+    breaks the example."""
+    import tomllib
+    from pathlib import Path
+
+    example = (
+        Path(__file__).resolve().parent.parent
+        / "customers" / "_template"
+        / "PRE-FLIGHT-INTAKE-COMPLETED.toml.example"
+    )
+    assert example.is_file(), f"example file missing: {example}"
+    doc = tomllib.loads(example.read_text(encoding="utf-8"))
+
+    # The three blocks the wizard would write.
+    assert "pre_flight_gate" in doc
+    assert "acquisition" in doc
+    assert "flight" in doc
+    # Load-bearing checklist field that unlocks tnv.analyze.
+    assert doc["pre_flight_gate"].get("checklist_completed") is True
