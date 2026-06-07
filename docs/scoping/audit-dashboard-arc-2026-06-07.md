@@ -1,8 +1,8 @@
 # Audit-log dashboard arc — scoping memo
 
-**Status:** in flight. PR α + PR β shipped (PRs #113 + #114,
-2026-06-07). All five load-bearing decisions resolved 2026-06-07
-via AskUserQuestion before any code:
+**Status:** in flight. PR α + PR β + PR γ shipped (PRs #113 + #114
++ #115, 2026-06-07). All five load-bearing decisions resolved
+2026-06-07 via AskUserQuestion before any code:
 **Q1 surface = CLI-first** (Qt panel deferred to a follow-up arc);
 **Q2 access = operator self-serve, single-tenant by default**
 (cross-tenant gated behind an explicit `--cross-tenant` flag +
@@ -268,12 +268,24 @@ repeat-query loop the handoff prompt called out.
   the "details payload changes between runs" drift case.
 - No new audit event yet (PR δ). No new dependencies.
 
-### PR γ — Nested-field (`details.*`) filters (~100-150 LOC + tests)
+### PR γ — Nested-field (`details.*`) filters ✅ SHIPPED (PR #115, 2026-06-07)
 
-**The filter-expressivity layer.** Extends the query engine to
+~100-150 LOC + tests as scoped; **as-shipped: 4 files, +574 / -20
+LOC, +34 new tests**. Clean first-try CI green on every shard. One
+PR-γ-specific decision confirmed via AskUserQuestion before code:
+**type coercion = case-insensitive string compare** on both sides
+(`str(value).lower() == str(filter_value).lower()`). Fixes the
+boolean problem (Python's `str(True)` is `"True"` while operators
+naturally type `true`) with one `.lower()` call per side; numeric
+values work natively; strings match modulo case. Operators wanting
+case-sensitive or range queries graduate to JMESPath in v2.
+
+**The filter-expressivity layer** is in. Extends the query engine to
 support `--details.<dotted-path> <value>` filters. Closes the queries
 the handoff prompt called out directly (`details.blocked == true`,
-`details.emissivity_source == "iec_default"`).
+`details.emissivity_source == "iec_default"`). Two new saved-query
+examples in `config/audit_queries.toml` (`blocked-preflight-gates` +
+`iec-default-emissivity`) exercise the new surface.
 
 - Extends `tnv/audit_dashboard/query.py:run_query` with a
   `details_filters: dict[str, str] | None` parameter. Each filter

@@ -42,14 +42,17 @@ in v1 (JMESPath deferred to v2), **TOML persistence** at
 `config/audit_queries.toml` + `customers/<slug>/audit_queries.toml`,
 **CSV + JSON** export (PDF deferred).
 
-**Phase 4** (capping the session): **PR #113 + #114** — audit-
-dashboard PR α + PR β. PR α (wedge) shipped `tnv.audit_dashboard`
-with cross-site walker + JSON output + `query` subcommand (10 files,
-+1341 LOC, +38 tests). PR β (ergonomic layer) added saved-query TOML
-persistence + CSV writer + `run` / `list-queries` subcommands +
-starter `config/audit_queries.toml` (9 files, +1236 LOC, +38 tests).
-Both shards clean first-try CI green; four per-PR load-bearing
-decisions resolved via AskUserQuestion before any code.
+**Phase 4** (capping the session): **PR #113 + #114 + #115** — audit-
+dashboard PR α + PR β + PR γ. PR α (wedge, 10 files +1341 LOC +38
+tests) shipped `tnv.audit_dashboard` with cross-site walker + JSON
++ `query`. PR β (ergonomic layer, 9 files +1236 LOC +38 tests)
+added saved-query TOML + CSV writer + `run`/`list-queries` +
+starter `config/audit_queries.toml`. PR γ (filter-expressivity
+layer, 4 files +574 LOC +34 tests) wired `--details.<path>
+<value>` nested-field filters with case-insensitive coercion + the
+saved-query/CLI merge-override path. All three shipped clean
+first-try CI green; five per-PR load-bearing decisions resolved
+via AskUserQuestion before any code.
 
 ## State at this checkpoint
 
@@ -73,9 +76,10 @@ decisions resolved via AskUserQuestion before any code.
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: audit-log dashboard, 2/4 PRs in (PR α at #113;
-PR β at #114). PR γ (`--details.<dotted-path> <value>` nested-field
-filters) is the natural next session — see prompt 1 below.
+**Active arc**: audit-log dashboard, 3/4 PRs in (PR α #113;
+PR β #114; PR γ #115). PR δ (closes the arc — `audit_dashboard.
+query_run` meta-audit event #38 + operator docs) is the natural
+next session — see prompt 1 below.
 
 ## How to use
 
@@ -88,55 +92,57 @@ prompt) first.
 
 ---
 
-## 1. Audit-log dashboard arc — PR γ (nested `--details.<path>` filters)
+## 1. Audit-log dashboard arc — PR δ (closes the arc)
 
 ```
-Pick up PR γ of the audit-log dashboard arc. PR α (#113) + PR β
-(#114) shipped the wedge + the ergonomic layer; the `details`
-field on `SavedQuery` already persists as forward-compat. PR γ
-wires nested-field filters through the engine + extends the
-argparse surface so operators can write:
+Pick up PR δ of the audit-log dashboard arc — the arc-closure PR.
+PR α / β / γ (#113 / #114 / #115) shipped the wedge + ergonomic
+layer + filter-expressivity layer. PR δ adds:
 
-  python -m tnv.audit_dashboard query --tenant acme \
-      --event-type pipeline.preflight_gate_fired \
-      --details.blocked true
+1. `audit_dashboard.query_run` meta-audit event (#38 in the
+   test_invariants narrative). Closes the loop that reading the
+   audit log is itself a compliance-relevant action.
+2. Stale-tenant warning: when an operator queries a tenant whose
+   audit log hasn't been touched in > 90 days, surface a CLI
+   warning. Helps spot abandoned sites in fleet review.
+3. Operator docs page: docs/operator/audit-dashboard.md modeled
+   on docs/operator/how-to-run.md. Example transcripts for the
+   five canonical queries shipped in config/audit_queries.toml.
+4. Arc-closure memo update.
 
-Read the memo's PR γ section (docs/scoping/audit-dashboard-arc-
-2026-06-07.md, ~lines 305-330) for the concrete shape. The key
-changes:
+Read the memo's PR δ section (docs/scoping/audit-dashboard-arc-
+2026-06-07.md) for the concrete shape. The two open scope
+questions for AskUserQuestion before code:
 
-  tnv/audit_dashboard/query.py
-    Extend run_query() with a `details_filters: dict[str, str]`
-    parameter; walk the dotted path against `event["details"]`;
-    AND across multiple keys.
+Q1 — Where does the `audit_dashboard.query_run` event land?
+  (a) New fleet-scope path `<repo_root>/.audit/audit_dashboard.jsonl`
+  (b) Most-recently-modified site for the queried tenant
+  (c) Every site the query touched (duplicates)
+  Memo recommends (a). Surface explicitly.
 
-  tnv/audit_dashboard/cli.py
-    Custom argparse action that consumes any `--details.<path>
-    <value>` token pair into a flat dict. argparse doesn't
-    support arbitrary `--<x>` prefixes natively; parse the
-    sys.argv tail in a pre-pass before the standard parser
-    runs.
+Q2 — `--no-audit` opt-out posture?
+  PR δ's whole point is closing the "who's reading the audit log"
+  loop, so a --no-audit flag undermines the intent. Memo
+  recommends no opt-out. Surface explicitly.
 
-Surface PR γ's one open scope question via AskUserQuestion before
-code: "Type coercion for details filters — should
-`--details.blocked true` match boolean `True` in the payload, or
-only the string `"true"`?" Recommend stringify both sides
-(`str(value) == str(filter_value)`) — preserves the v1-simplicity
-decision from Q3 of the memo + matches the audit log's
-JSON-serialisation behaviour (json.dumps already stringifies
-booleans + numbers at line-write time via default=str).
+The emit payload (per the memo): query_name (str | "_adhoc"),
+event_type_filter / domain_filter / severity_min_filter /
+since_filter / details_filters, cross_tenant (bool), tenant_filter
+(str | "_all"), operator (str; required with --cross-tenant),
+result_count, sites_walked, tenant_mismatch_skipped.
 
-The `details` field on SavedQuery already loads from TOML in PR β;
-PR γ wires it through the `run` subcommand's dispatch (currently
-ignored). Update `config/audit_queries.toml` with at least one
-example using `--details.*` so operators have a working template.
+Best-effort emit posture (matches tnv.detect's solar emit at #108):
+catch + log warnings on emit failure; never abort the dashboard
+run. Always emits — no --no-audit override.
 
-Tests: ~8-10 in tests/test_audit_dashboard_details_filter.py
-covering single-key / multi-key AND / missing intermediate key /
-type coercion / dotted-path traversal / argparse edge cases.
+Tests: ~10-12 in tests/test_audit_dashboard_meta_audit.py +
+tests/test_invariants.py (narrative + frozenset update). Coverage:
+emit fires on every query; payload shape; cross-tenant
+required-`--operator` enforcement; 90-day stale-tenant warning;
+KNOWN_EVENT_TYPES drift-guard; emit-failure-doesn't-abort.
 
-Branch: feat/terranova-audit-dashboard-details-filters. Open as
-PR #115. ~100-150 LOC + tests.
+Branch: feat/terranova-audit-dashboard-meta-audit. Open as
+PR #116. ~150 LOC + tests + docs.
 ```
 
 ---
