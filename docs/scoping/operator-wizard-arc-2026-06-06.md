@@ -1,7 +1,13 @@
 # Operator wizard arc — scoping memo
 
-**Status:** scoped. 0 of 2 PRs shipped. All four load-bearing
-decisions resolved 2026-06-06 via AskUserQuestion before code.
+**Status:** in flight. PR α shipped (PR #106) + PR α.1 shipped (PR
+#107 — KMZ auto-populate of the `[flight]` block + confirm-before-
+write, driven by the 2026-06-06 new-hire critique re-asked
+mid-session). PR β polish remains open (docs page update; `.toml.
+example` file; `--help` summary). All four original load-bearing
+decisions resolved 2026-06-06 via AskUserQuestion before code; PR
+α.1's two extra decisions (KMZ drift posture + confirm-step scope)
+resolved 2026-06-06 same-day.
 **Date:** 2026-06-06 (memo + opening branch)
 **Driver:** New-hire usability review at the close of the 2026-06-06
 session flagged the **#1 friction point** for junior operators: the
@@ -82,7 +88,7 @@ The wizard closes all four of these in one interactive session.
 
 ## Proposed phased plan (2 PRs)
 
-### PR α — Pre-flight gate wizard (CLI, stdlib-only)
+### PR α — Pre-flight gate wizard (CLI, stdlib-only) ✅ SHIPPED (PR #106, 2026-06-06)
 
 ~300-400 LOC + tests. **The wedge.**
 
@@ -131,6 +137,49 @@ The wizard closes all four of these in one interactive session.
 - Updates `customers/_template/PRE-FLIGHT-INTAKE.md` section D to
   document the wizard as the canonical transcription path (paper
   form → wizard prompts → site.toml).
+
+### PR α.1 — KMZ → `[flight]` auto-populate + confirm-before-write ✅ SHIPPED (PR #107, 2026-06-06)
+
+Unplanned follow-up to PR α driven by the same-day new-hire critique
+re-ask. Closed the top two friction points the critique surfaced:
+
+- **KMZ → `[flight]` auto-populate**. When the operator supplies a
+  parseable DJI Pilot 2 KMZ, the wizard asks "Use KMZ values as
+  defaults for the [flight] block?" + walks the operator through
+  seven per-field prompts (altitude AGL, gimbal pitch, photo
+  interval, flight speed, course angle, side/front overlap) with
+  the KMZ value as the bracketed default. Closes the "wizard knows
+  12 of 25 fields" gap by ~7 more fields with zero new input UX
+  primitives — extends the existing default-in-brackets convention.
+- **Confirm-before-write step**. After the question loop + IEC §6.2
+  check, displays the projected field list + IEC status + KMZ
+  provenance + asks "Write to site.toml? [Y/n]". `n` aborts
+  cleanly (no TOML written, no audit event emitted).
+
+Two PR α.1 decisions resolved via AskUserQuestion before code:
+
+1. **Drift posture**: KMZ proposes as default; operator types to
+   override (matches the existing question UX). Other options
+   considered: KMZ wins silently; operator-typed wins (informational
+   KMZ-only display).
+2. **Confirm scope**: always (every wizard run). Other options:
+   only on noncompliant override; never (defer).
+
+Audit-event extension: `operator.wizard_completed` (event #37)
+gains two new detail fields without registering a new event type:
+
+- `kmz_parsed` (bool) — distinguishes "supplied + parsed" from
+  "supplied but missing on disk" (the existing `kmz_ingested`
+  field).
+- `flight_fields_from_kmz` (list) — per-field provenance for the
+  `[flight]` values; operator-typed overrides drop from this list
+  even when the typed value equals the KMZ value.
+
+New `WizardResult.aborted_reason` field distinguishes the two
+not-written paths: `"iec_stop"` vs `"confirm_declined"`.
+
+5 new tests; full suite 1873 passed. No drift-guard update
+required (no new event type).
 
 ### PR β — Wizard discoverability + new-hire ergonomics
 
