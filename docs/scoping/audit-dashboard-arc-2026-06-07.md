@@ -1,7 +1,8 @@
 # Audit-log dashboard arc — scoping memo
 
-**Status:** memo-only. All five load-bearing decisions resolved
-2026-06-07 via AskUserQuestion before any code:
+**Status:** in flight. PR α shipped (PR #113, 2026-06-07). All five
+load-bearing decisions resolved 2026-06-07 via AskUserQuestion before
+any code:
 **Q1 surface = CLI-first** (Qt panel deferred to a follow-up arc);
 **Q2 access = operator self-serve, single-tenant by default**
 (cross-tenant gated behind an explicit `--cross-tenant` flag +
@@ -162,13 +163,21 @@ All five locked before any code per [[feedback-ask-before-code]].
 
 ## Proposed phased plan (4 PRs)
 
-### PR α — `tnv.audit_dashboard` package + cross-site walk + JSON output (~250-350 LOC + tests)
+### PR α — `tnv.audit_dashboard` package + cross-site walk + JSON output ✅ SHIPPED (PR #113, 2026-06-07)
 
-**The wedge.** No customer-facing change yet; the CLI exists but
-covers only the cross-site walk + JSON output + the top-level
-`event-type` / `domain` / `severity-min` / `since` / `tenant`
-filters that `read_events` already supports per-site. Sets the
-package shape so PR β / γ / δ all extend rather than restructure.
+~250-350 LOC + tests as scoped; **as-shipped: 10 files, +1341 / -0
+LOC, +38 new tests**. Clean first-try CI green on every shard. Two
+PR-α-specific decisions confirmed via AskUserQuestion before code:
+**cross-tenant role enforcement = `--operator <slug>` only** (no role
+list; meta-audit is the compliance backstop); **`--tenant` default
+behavior = require `--tenant` OR `--cross-tenant` explicitly** (no
+auto-discovery; explicit choice is the compliance-friendly default).
+
+**The wedge** is in. The CLI ships but covers only the cross-site
+walk + JSON output + the top-level `event-type` / `domain` /
+`severity-min` / `since` / `tenant` filters that `read_events`
+already supports per-site. Sets the package shape so PR β / γ / δ
+all extend rather than restructure.
 
 - New `tnv/audit_dashboard/__init__.py` (package marker) +
   `tnv/audit_dashboard/cli.py` (argparse dispatcher with subcommand

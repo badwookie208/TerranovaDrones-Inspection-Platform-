@@ -35,15 +35,20 @@ spike framing" heading I'd renamed.
 
 **Phase 3** (late-late session): **PR #112** — audit-log dashboard
 arc scoping memo (`docs/scoping/audit-dashboard-arc-2026-06-07.md`).
-Memo-only; 4 PRs planned (α cross-site walker + JSON; β saved-query
-TOML + CSV; γ `details.*` nested filters; δ `audit_dashboard.
-query_run` meta-audit event #38). All 5 load-bearing decisions
-resolved via AskUserQuestion before any code: **CLI-first** surface,
-**operator self-serve + single-tenant default** access, **key=value
-CLI args** in v1 (JMESPath deferred to v2), **TOML persistence** at
+Memo-only; 4 PRs planned. All 5 load-bearing decisions resolved via
+AskUserQuestion before any code: **CLI-first** surface, **operator
+self-serve + single-tenant default** access, **key=value CLI args**
+in v1 (JMESPath deferred to v2), **TOML persistence** at
 `config/audit_queries.toml` + `customers/<slug>/audit_queries.toml`,
-**CSV + JSON** export (PDF deferred). PR α is the natural next
-session.
+**CSV + JSON** export (PDF deferred).
+
+**Phase 4** (capping the session): **PR #113** — audit-dashboard
+PR α (the wedge). `tnv.audit_dashboard` package with cross-site
+walker + JSON output + `query` subcommand. 10 files, +1341 LOC,
++38 tests. Clean first-try CI green on every shard. Two PR-α-specific
+decisions confirmed via AskUserQuestion: cross-tenant role
+enforcement = `--operator <slug>` only; `--tenant` default = require
+explicit choice (no auto-discovery).
 
 ## State at this checkpoint
 
@@ -67,8 +72,9 @@ session.
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: audit-log dashboard. Memo at #112; PR α not yet
-started. PR α is the natural next session — see prompt 1 below.
+**Active arc**: audit-log dashboard, 1/4 PRs in (PR α at #113). PR β
+(saved-query TOML persistence + CSV writer) is the natural next
+session — see prompt 1 below.
 
 ## How to use
 
@@ -81,39 +87,44 @@ prompt) first.
 
 ---
 
-## 1. Audit-log dashboard arc — PR α (cross-site walker + JSON output)
+## 1. Audit-log dashboard arc — PR β (saved-query TOML + CSV)
 
 ```
-Pick up PR α of the audit-log dashboard arc. The scoping memo at
-docs/scoping/audit-dashboard-arc-2026-06-07.md (PR #112) shipped
-all 5 load-bearing decisions: CLI-first surface, operator self-
-serve + single-tenant default, key=value CLI args in v1, TOML
-persistence, CSV + JSON export. PR α is the wedge — the cross-site
-walker + the v1 CLI subcommand surface + the JSON output writer.
+Pick up PR β of the audit-log dashboard arc. PR α (PR #113)
+shipped the wedge — `tnv.audit_dashboard` package + cross-site
+walker + JSON output + `query` subcommand. PR β extends with:
 
-Read the memo's PR α section first (~lines 254-285) for the
-concrete file layout + test surface. The package shape:
+1. Saved-query TOML persistence
+2. CSV output writer
+3. `run <query-name>` + `list-queries` subcommands
 
-  tnv/audit_dashboard/__init__.py        (package marker)
-  tnv/audit_dashboard/cli.py             (argparse dispatcher)
-  tnv/audit_dashboard/walker.py          (cross-site walk_sites())
-  tnv/audit_dashboard/query.py           (run_query() filter engine)
-  tnv/audit_dashboard/outputs/json.py    (JSON writer)
+Read the memo's PR β section (docs/scoping/audit-dashboard-arc-
+2026-06-07.md) for the concrete shape. Files to add:
 
-Reuse tnv.audit_log.read_events per-site so the dashboard inherits
-its filter behaviour for free. Tenant-isolation gate applied at the
-walker level: when --cross-tenant is false, sites whose
-[detect].tenant_id doesn't match --tenant are skipped silently +
-counted in the output's `tenant_mismatch_skipped` field.
+  tnv/audit_dashboard/saved_queries.py
+  tnv/audit_dashboard/outputs/csv.py
+  config/audit_queries.toml  (starter with 4 canonical compliance
+                              queries from the handoff prompts)
 
-Surface PR α's one open scope question via AskUserQuestion before
-code: "Cross-tenant role enforcement — `--operator <slug>` only,
-or also require a configured fleet-compliance role list?"
-Recommend `--operator` only; defer the role list until RBAC lands
-platform-wide.
+Surface PR β's one open scope question via AskUserQuestion before
+code: "Saved-query collision policy when the same name exists in
+both `config/audit_queries.toml` and
+`customers/<slug>/audit_queries.toml`?" Recommend customer-level
+shadows platform-level (most-specific wins) + logger.warning on
+collision.
 
-Branch: feat/terranova-audit-dashboard-wedge. Open as PR #113.
-~250-350 LOC + ~20-25 tests.
+The CSV writer's column ordering must be stable + diff-clean: one
+row per result event; fixed columns `timestamp_utc` / `event_type`
+/ `severity` / `tenant_id` / `site_id` / `mission_id` / `domain`
+/ `actor` + one column per top-level `details` key seen across the
+result set (sparse-fill empty string for events missing that key).
+
+Tests: ~12-15 in tests/test_audit_dashboard_saved_queries.py +
+tests/test_audit_dashboard_csv.py. Walker / query / cli tests from
+PR α are reusable — extend rather than restructure.
+
+Branch: feat/terranova-audit-dashboard-saved-queries. Open as
+PR #114. ~150-200 LOC + tests.
 ```
 
 ---
