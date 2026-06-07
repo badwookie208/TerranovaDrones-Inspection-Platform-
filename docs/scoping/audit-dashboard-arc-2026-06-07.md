@@ -1,8 +1,10 @@
 # Audit-log dashboard arc — scoping memo
 
-**Status:** in flight. PR α + PR β + PR γ shipped (PRs #113 + #114
-+ #115, 2026-06-07). All five load-bearing decisions resolved
-2026-06-07 via AskUserQuestion before any code:
+**Status:** ✅ **ARC COMPLETE.** All four PRs shipped (PRs #113 +
+#114 + #115 + #116, 2026-06-07). PR δ (#116) closed the arc. All
+five arc-level + four per-PR load-bearing decisions resolved
+2026-06-07 via AskUserQuestion before any code (arc-level five
+below; per-PR resolutions recorded in each PR's section):
 **Q1 surface = CLI-first** (Qt panel deferred to a follow-up arc);
 **Q2 access = operator self-serve, single-tenant by default**
 (cross-tenant gated behind an explicit `--cross-tenant` flag +
@@ -314,11 +316,22 @@ examples in `config/audit_queries.toml` (`blocked-preflight-gates` +
   (`--details.` with no value, repeated keys → last wins).
 - No new audit event yet (PR δ). No new dependencies.
 
-### PR δ — `audit_dashboard.query_run` meta-audit event + production close-out (~150 LOC + tests)
+### PR δ — `audit_dashboard.query_run` meta-audit event + arc closeout ✅ SHIPPED (PR #116, 2026-06-07)
 
-**The meta-audit + production-gate layer.** Closes the loop that
-reading the audit log is itself a compliance-relevant action. After
-PR δ the arc ships as the canonical compliance-review surface.
+~150 LOC + tests + docs as scoped; **as-shipped: 5 files, +899 / -17
+LOC, +16 new tests + docs/operator/audit-dashboard.md (243 lines)**.
+Clean first-try CI green on every shard. Two PR-δ-specific decisions
+confirmed via AskUserQuestion before code: **Q1 emit landing path =
+`<repo_root>/.audit/audit_log.jsonl`** (new fleet-scope path; third
+audit-log family alongside per-site + per-customer); **Q2
+`--no-audit` opt-out = no opt-out** (a flag would undermine the
+very compliance posture this event exists to establish; best-effort
+wrap stays in place so an emit failure never aborts the dashboard
+run).
+
+**The meta-audit + production-gate layer** is in. Closes the loop
+that reading the audit log is itself a compliance-relevant action.
+After PR δ the arc ships as the canonical compliance-review surface.
 
 - New audit event `audit_dashboard.query_run` (event #38 in the
   `test_invariants` narrative; severity = info). Emits once per

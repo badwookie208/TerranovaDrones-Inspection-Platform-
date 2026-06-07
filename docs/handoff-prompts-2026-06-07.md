@@ -42,17 +42,25 @@ in v1 (JMESPath deferred to v2), **TOML persistence** at
 `config/audit_queries.toml` + `customers/<slug>/audit_queries.toml`,
 **CSV + JSON** export (PDF deferred).
 
-**Phase 4** (capping the session): **PR #113 + #114 + #115** — audit-
-dashboard PR α + PR β + PR γ. PR α (wedge, 10 files +1341 LOC +38
-tests) shipped `tnv.audit_dashboard` with cross-site walker + JSON
-+ `query`. PR β (ergonomic layer, 9 files +1236 LOC +38 tests)
-added saved-query TOML + CSV writer + `run`/`list-queries` +
-starter `config/audit_queries.toml`. PR γ (filter-expressivity
-layer, 4 files +574 LOC +34 tests) wired `--details.<path>
-<value>` nested-field filters with case-insensitive coercion + the
-saved-query/CLI merge-override path. All three shipped clean
-first-try CI green; five per-PR load-bearing decisions resolved
-via AskUserQuestion before any code.
+**Phase 4** (capping the session): **PR #113 → #116** — audit-log
+dashboard arc **CLOSED**. Five PRs total (memo at #112 + α/β/γ/δ
+at #113/#114/#115/#116):
+- PR α (wedge): cross-site walker + JSON + `query` (+38 tests).
+- PR β (ergonomic layer): saved-query TOML + CSV writer +
+  `run`/`list-queries` + starter `config/audit_queries.toml`
+  (+38 tests).
+- PR γ (filter-expressivity): `--details.<path> <value>` nested-
+  field filters with case-insensitive coercion + saved-query/CLI
+  merge-override path (+34 tests).
+- PR δ (arc closeout): `audit_dashboard.query_run` meta-audit
+  event #38 at the new `<repo_root>/.audit/audit_log.jsonl`
+  fleet-scope path + 90-day stale-tenant warning + operator docs
+  page (+16 tests).
+
+All five arc-level + seven per-PR load-bearing decisions resolved
+via AskUserQuestion before any code; all four PRs clean first-try
+CI green. **Cumulative dashboard surface: 126 tests across
+walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 
 ## State at this checkpoint
 
@@ -76,10 +84,10 @@ via AskUserQuestion before any code.
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: audit-log dashboard, 3/4 PRs in (PR α #113;
-PR β #114; PR γ #115). PR δ (closes the arc — `audit_dashboard.
-query_run` meta-audit event #38 + operator docs) is the natural
-next session — see prompt 1 below.
+**No active arc.** Audit-log dashboard arc closed at #116;
+SDK-shim arc still has δ' (conditional) + ε' (external blocker)
+outstanding. The roadmap is quiet again — see the menu below for
+what the next session could pick up.
 
 ## How to use
 
@@ -92,57 +100,35 @@ prompt) first.
 
 ---
 
-## 1. Audit-log dashboard arc — PR δ (closes the arc)
+## 1. Site-bootstrap wizard arc (operator-wizard arc expansion — scoping memo)
 
 ```
-Pick up PR δ of the audit-log dashboard arc — the arc-closure PR.
-PR α / β / γ (#113 / #114 / #115) shipped the wedge + ergonomic
-layer + filter-expressivity layer. PR δ adds:
+Expand the operator-wizard arc with a site-bootstrap wizard. The
+arc's PR α / α.1 / β (PRs #106 / #107 / #110) validated the wizard
+pattern; the natural next arc is `python -m tnv.wizard site` —
+a wizard that replaces bin/tnv-new-site.ps1 as the canonical
+site-creation path + writes the full site.toml.
 
-1. `audit_dashboard.query_run` meta-audit event (#38 in the
-   test_invariants narrative). Closes the loop that reading the
-   audit log is itself a compliance-relevant action.
-2. Stale-tenant warning: when an operator queries a tenant whose
-   audit log hasn't been touched in > 90 days, surface a CLI
-   warning. Helps spot abandoned sites in fleet review.
-3. Operator docs page: docs/operator/audit-dashboard.md modeled
-   on docs/operator/how-to-run.md. Example transcripts for the
-   five canonical queries shipped in config/audit_queries.toml.
-4. Arc-closure memo update.
+Don't write code yet. First write the scoping memo at
+docs/scoping/operator-wizard-site-arc-2026-06-08.md following the
+established arc-memo template. The investigation half:
 
-Read the memo's PR δ section (docs/scoping/audit-dashboard-arc-
-2026-06-07.md) for the concrete shape. The two open scope
-questions for AskUserQuestion before code:
+- What does bin/tnv-new-site.ps1 do today? Read it + identify the
+  fields it asks for.
+- What fields in site.toml does a fresh site need? Read
+  customers/_template/CUSTOMER-INTAKE.md + cross-reference with
+  the test fixture schemas in tests/test_analyze.py + sites/*.
+- How does the customer slug get resolved? Walk through
+  customers/<slug>/customer.toml + the customer-onboarding flow
+  documented in docs/customer-onboarding-process.md.
 
-Q1 — Where does the `audit_dashboard.query_run` event land?
-  (a) New fleet-scope path `<repo_root>/.audit/audit_dashboard.jsonl`
-  (b) Most-recently-modified site for the queried tenant
-  (c) Every site the query touched (duplicates)
-  Memo recommends (a). Surface explicitly.
+Surface load-bearing decisions via AskUserQuestion: (1) replace
+bin/tnv-new-site.ps1 or coexist? (2) interactive prompt or
+form-driven config file? (3) per-vertical scope — solar only first,
+or substation + solar in v1? (4) site short_id generation —
+operator-typed vs auto-generated from customer+date?
 
-Q2 — `--no-audit` opt-out posture?
-  PR δ's whole point is closing the "who's reading the audit log"
-  loop, so a --no-audit flag undermines the intent. Memo
-  recommends no opt-out. Surface explicitly.
-
-The emit payload (per the memo): query_name (str | "_adhoc"),
-event_type_filter / domain_filter / severity_min_filter /
-since_filter / details_filters, cross_tenant (bool), tenant_filter
-(str | "_all"), operator (str; required with --cross-tenant),
-result_count, sites_walked, tenant_mismatch_skipped.
-
-Best-effort emit posture (matches tnv.detect's solar emit at #108):
-catch + log warnings on emit failure; never abort the dashboard
-run. Always emits — no --no-audit override.
-
-Tests: ~10-12 in tests/test_audit_dashboard_meta_audit.py +
-tests/test_invariants.py (narrative + frozenset update). Coverage:
-emit fires on every query; payload shape; cross-tenant
-required-`--operator` enforcement; 90-day stale-tenant warning;
-KNOWN_EVENT_TYPES drift-guard; emit-failure-doesn't-abort.
-
-Branch: feat/terranova-audit-dashboard-meta-audit. Open as
-PR #116. ~150 LOC + tests + docs.
+Branch: scoping/operator-wizard-site-arc. Open as PR #117. Memo only.
 ```
 
 ---
