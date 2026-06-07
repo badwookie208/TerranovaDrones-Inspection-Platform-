@@ -402,6 +402,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "analysis.yoy_panel_rendered",
         "analysis.anomalies_clustered",
         "pipeline.preflight_gate_fired",
+        "operator.wizard_completed",
         "ai_assistance.query",
         "ai_assistance.response",
         "ai_assistance.tool_call",
