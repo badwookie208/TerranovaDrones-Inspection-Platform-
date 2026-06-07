@@ -195,6 +195,52 @@ The Ingest worker runs `tnv.ingest.audit_folder`:
 If Ingest passes you can move forward. If it fails, fix the input
 folder and re-audit — Next stays disabled until the report passes.
 
+### Transcribe the pre-flight checklist
+
+The platform refuses to run `tnv.analyze` on a site whose operator
+hasn't transcribed the paper `PRE-FLIGHT-INTAKE.md` form into the
+`[pre_flight_gate]` block of `site.toml`. Closes the audit gap where
+a forgotten paper form left no platform-side trace.
+
+**Recommended path — interactive wizard:**
+
+```
+python -m tnv.wizard preflight sites\<site-id>
+```
+
+Walks you through ~12 questions mirroring the paper form: who confirmed,
+when, the IEC §6.2 acquisition values (irradiance / wind / sun
+elevation), and the optional DJI Pilot 2 KMZ path. The wizard
+auto-populates `[flight]` block fields when you supply a parseable
+KMZ, refuses to mark the checklist complete when an IEC threshold
+fails (use `--allow-noncompliant "<reason>"` to override and record
+the *why* in the audit log), and confirms before writing.
+
+Example transcript with KMZ auto-populate:
+
+```
+$ python -m tnv.wizard preflight sites\acme-east-2026-06-07
+PRE-FLIGHT-INTAKE wizard for sites\acme-east-2026-06-07
+Confirmed by (pilot name): A. Operator
+DJI Pilot 2 KMZ path (or blank to skip): missions\acme-east.kmz
+  KMZ parsed: 18 waypoints, altitude 40m AGL, gimbal -90°.
+Irradiance at array plane (W/m²): 820
+Wind avg (m/s): 2.4
+...
+Confirm: write 14 field(s) to site.toml? [Y/n] y
+wrote 14 field(s) to sites\acme-east-2026-06-07\site.toml
+```
+
+**Advanced — hand-edit `site.toml`:**
+
+For operators who prefer copy-paste over the interactive prompts, see
+[`customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example`](../../customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example)
+for a fully-filled `[pre_flight_gate]` + `[acquisition]` + `[flight]`
+block layout. The wizard is the canonical transcription path because
+it enforces the IEC §6.2 gate, parses the KMZ, and emits the
+`operator.wizard_completed` audit event — the hand-edit path skips
+all three.
+
 ### Reconstruction (external — DJI Terra)
 
 The wizard pauses here. Run Terra outside the GUI:

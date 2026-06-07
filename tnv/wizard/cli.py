@@ -14,17 +14,48 @@ from pathlib import Path
 def cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m tnv.wizard",
-        description="Operator wizards for guided TOML editing.",
+        description=(
+            "Operator wizards for guided TOML editing. Each subcommand "
+            "walks the operator through a paper-form transcription and "
+            "writes the corresponding block back to site.toml atomically. "
+            "Closes the audit gap where a forgotten paper form left no "
+            "platform-side trace."
+        ),
+        epilog=(
+            "Planned future subcommands (not yet shipped):\n"
+            "  site      Bootstrap a new sites/<id>/site.toml — currently\n"
+            "            handled by bin/tnv-new-site.ps1.\n"
+            "  customer  Bootstrap a new customers/<slug>/customer.toml —\n"
+            "            currently handled by bin/tnv-new-customer.ps1.\n"
+            "\n"
+            "See docs/scoping/operator-wizard-arc-2026-06-06.md for the "
+            "arc's roadmap."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     subparsers = parser.add_subparsers(
         dest="subcommand", required=True,
         title="subcommands",
+        description=(
+            "Run `python -m tnv.wizard <subcommand> --help` for the "
+            "per-subcommand options."
+        ),
     )
 
     preflight_parser = subparsers.add_parser(
         "preflight",
         help="Pre-flight gate wizard — fill the [pre_flight_gate] + "
-             "[acquisition] blocks from the paper PRE-FLIGHT-INTAKE form.",
+             "[acquisition] + [flight] blocks from the paper "
+             "PRE-FLIGHT-INTAKE form.",
+        description=(
+            "Walk the operator through the IEC §6.2 acquisition-condition "
+            "checklist and write a complete [pre_flight_gate] + "
+            "[acquisition] block (plus [flight] when a DJI Pilot 2 KMZ is "
+            "supplied) to <site_dir>/site.toml. Refuses to mark the "
+            "checklist complete when any IEC threshold fails unless "
+            "--allow-noncompliant is passed with a reason. Emits the "
+            "`operator.wizard_completed` audit event on a successful run."
+        ),
     )
     preflight_parser.add_argument(
         "site_dir", type=Path,

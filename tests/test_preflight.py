@@ -293,6 +293,18 @@ def test_enforce_raises_when_blocked(tmp_path) -> None:
     assert excinfo.value.result.blocked is True
 
 
+def test_gate_error_message_includes_wizard_fix_path(tmp_path) -> None:
+    """PR β of the operator-wizard arc points the operator at the
+    interactive wizard from the gate-error message; the new-hire
+    review's #1 friction point was 'the gate fires but I don't know
+    how to satisfy it'."""
+    with pytest.raises(PreflightGateError) as excinfo:
+        enforce_preflight_gate(tmp_path, {})
+    msg = str(excinfo.value)
+    assert "python -m tnv.wizard preflight" in msg
+    assert "PRE-FLIGHT-INTAKE-COMPLETED.toml.example" in msg
+
+
 def test_enforce_returns_result_when_passing(tmp_path) -> None:
     cfg = {"pre_flight_gate": {"checklist_completed": True}}
     result = enforce_preflight_gate(tmp_path, cfg)

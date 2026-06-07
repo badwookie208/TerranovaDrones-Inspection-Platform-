@@ -1,0 +1,138 @@
+# Fully-filled [pre_flight_gate] + [acquisition] + [flight] blocks.
+#
+# This file is the reference layout for operators who prefer to
+# hand-edit site.toml instead of running the interactive wizard
+# (`python -m tnv.wizard preflight <site_dir>`). The wizard is the
+# canonical path because it enforces the IEC §6.2 gate, parses the
+# DJI Pilot 2 KMZ to auto-populate the [flight] block, and emits
+# the `operator.wizard_completed` audit event — none of which fire
+# on the hand-edit path.
+#
+# Copy the three blocks below into your site.toml after `[customer]`
+# / `[site]` and edit values to match the day-of-flight conditions
+# from the paper PRE-FLIGHT-INTAKE form.
+#
+# Schema source: tnv/wizard/preflight.py:WizardAnswers +
+# tnv/wizard/preflight.py:_project_to_toml. Any drift between this
+# example and those references is a doc bug — file an issue.
+
+# ---------------------------------------------------------------------------
+# [pre_flight_gate] — the load-bearing block tnv.analyze gates on.
+# ---------------------------------------------------------------------------
+
+[pre_flight_gate]
+# REQUIRED — `checklist_completed = true` is what unlocks tnv.analyze.
+# The hand-edit path SHOULD only set this true after the paper form
+# has been physically checked off on site; lying here defeats the
+# audit gap the gate exists to close.
+checklist_completed = true
+
+# REQUIRED — pilot name as it appears on the paper form. Recorded
+# verbatim in audit_log.jsonl so compliance reviews can attribute
+# the confirmation to a named operator.
+confirmed_by = "A. Operator"
+
+# REQUIRED — ISO 8601 UTC timestamp the checklist was confirmed.
+# Use the `Z` or `+00:00` suffix; tz-naive values are TOML-valid but
+# read inconsistently across audit-log queries.
+confirmed_at_utc = "2026-06-07T14:23:00Z"
+
+# OPTIONAL — relative path (from site_dir) to the DJI Pilot 2 KMZ
+# mission template flown on the day. When present, tnv.analyze
+# parses `wpmz/waylines.wpml` and compares against the [flight]
+# values below; mismatches surface as warnings.
+dji_pilot2_mission = "missions/acme-east.kmz"
+
+# OPTIONAL — bypass path. Set `bypass = true` only when running
+# against legacy fixtures or capacity-check flights that fail the
+# IEC §6.2 thresholds. Both fields are required when bypassing —
+# the gate refuses to pass on bypass without a reason.
+# bypass = true
+# bypass_reason = "winter capacity check; irradiance fail expected"
+
+# OPTIONAL — set automatically when the wizard's --allow-noncompliant
+# path was used. Records the specific IEC failures so the audit
+# appendix can surface the *why* without re-running the gate.
+# iec_noncompliant = true
+# iec_failures = [
+#     "irradiance 420 W/m² is below IEC TS 62446-3 §6.2 minimum 600",
+# ]
+
+
+# ---------------------------------------------------------------------------
+# [acquisition] — IEC §6.2 acquisition conditions + sensor calibration.
+# tnv.detect's calibration provenance + the radiometric provenance
+# appendix (PR #104) both key on these fields.
+# ---------------------------------------------------------------------------
+
+[acquisition]
+# REQUIRED for IEC TS 62446-3 quantitative inspections. Plane-of-array
+# irradiance ≥ 600 W/m² is the gate threshold; below this, string
+# current is low enough that fault signatures aren't reliably
+# detectable. Recorded in W/m².
+irradiance_w_per_m2 = 820
+
+# REQUIRED. Mean wind speed over the inspection leg, m/s. IEC §6.2
+# upper bound is 4 m/s sustained; above this, convective cooling
+# washes out the hotspot signal.
+wind_avg_m_per_s = 2.4
+
+# OPTIONAL. Peak gust over the inspection leg. Records the worst-case
+# for the audit appendix; the gate keys on the average.
+wind_gust_m_per_s = 5.1
+
+# REQUIRED for solar PV. IEC §6.2 minimum 30°; below this, atmospheric
+# path length pushes thermal noise floor up enough to mask real
+# anomalies.
+sun_elevation_deg = 47.0
+
+# REQUIRED for R-JPEG radiometric inversion. Per-IEC TS 62446-3
+# Annex A, 0.85 is the conservative default for AR-coated PV glass;
+# some manufacturers spec 0.88-0.90.
+emissivity = 0.88
+
+# REQUIRED for R-JPEG radiometric inversion. The "Trefl" parameter.
+# For outdoor PV under clear sky at solar elevation > 30°, set this
+# to the ambient air temperature. Crumpled-foil reference reading
+# preferred for very-clear, very-cold conditions. The DJI factory
+# default of 25 °C is almost always wrong.
+reflected_temp_c = 22.0
+
+# OPTIONAL but recommended. Free-form post-flight notes from the
+# paper form (any anomalies the pilot wants the analyst to know
+# about: airspace events, sensor warnings, weather drift, etc.).
+notes = "Slight haze over the east half; no payload warnings."
+
+
+# ---------------------------------------------------------------------------
+# [flight] — flight execution parameters. Auto-populated by the
+# wizard when a parseable DJI Pilot 2 KMZ is supplied; hand-fill
+# from the controller's resolved mission summary when not using
+# the wizard.
+# ---------------------------------------------------------------------------
+
+[flight]
+# Altitude above ground level, metres. Standard PV inspection
+# geometry is 30-50 m AGL for cell-resolution thermography.
+altitude_m_agl = 40.0
+
+# Gimbal pitch, degrees. Nadir is -90°; ±5° of nadir is the
+# wizard's tolerance for the standard inspection geometry (off-
+# nadir raises the `dem_lookup_skipped` quality flag downstream).
+gimbal_pitch_deg = -90.0
+
+# Photo cadence, seconds between captures. Together with
+# `flight_speed_m_s` + `front_overlap_pct` determines the actual
+# overlap achieved.
+photo_interval_s = 2.0
+
+# Cruise speed during the inspection legs, m/s.
+flight_speed_m_s = 4.5
+
+# Heading angle for the leg lines, degrees from true north.
+course_angle_deg = 90.0
+
+# IEC TS 62446-3 §6.4 recommends ≥ 70% / 70% for cell-resolution
+# inspections; the platform's mission templates default to 80% / 80%.
+side_overlap_pct = 80.0
+front_overlap_pct = 80.0
