@@ -466,9 +466,12 @@ def test_nuc_module_source_demoted_from_spike():
     source = inspect.getsource(mod)
     # Validation status section is present.
     assert "Validated against M3T + M4T + H30T" in source
-    # Old "spike status" framing is preserved as historical context
-    # for traceability but no longer at the top of the narrative.
-    assert "Historical spike framing" in source
+    # Spike origin is preserved as historical context for
+    # traceability — the post-PR-#109 framing renames the section
+    # heading to "Historical context" but the narrative still records
+    # that the module was "originally introduced as a spike."
+    assert "Historical context" in source
+    assert "originally introduced as a spike" in source
 
 
 def test_read_nuc_resolves_m3t_canonical_tag(monkeypatch, tmp_path):
