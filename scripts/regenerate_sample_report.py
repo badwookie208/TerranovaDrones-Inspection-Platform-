@@ -253,13 +253,22 @@ def main() -> int:
     print(f"Wrote: {anomalies_json}")
     print(f"Wrote: {summary_json}")
 
-    # Render HTML + PDF.
-    pdf_path = generate(SAMPLE_SITE)
-    print(f"PDF: {pdf_path}")
+    # Render HTML + PDF with a deterministic generated_at stamp so
+    # successive regenerations diff cleanly on real content changes
+    # rather than the embedded timestamp. The stamp is overridable via
+    # the TNV_GENERATED_AT env var for ad-hoc renders (e.g. customer-
+    # facing one-offs that need a real "rendered today" date).
+    import os
+    generated_at = os.environ.get(
+        "TNV_GENERATED_AT", "2026-06-07 12:00",
+    )
+
+    pdf_path = generate(SAMPLE_SITE, generated_at=generated_at)
+    print(f"PDF: {pdf_path}  (generated_at={generated_at})")
 
     # Render standalone offline customer portal (single-file HTML with
     # embedded thumbnails as base64 data URIs).
-    portal_path = render_portal(SAMPLE_SITE)
+    portal_path = render_portal(SAMPLE_SITE, generated_at=generated_at)
     portal_size_kb = portal_path.stat().st_size // 1024
     print(f"Portal: {portal_path} ({portal_size_kb} KB)")
     return 0
