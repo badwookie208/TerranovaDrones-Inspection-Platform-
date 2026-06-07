@@ -42,13 +42,14 @@ in v1 (JMESPath deferred to v2), **TOML persistence** at
 `config/audit_queries.toml` + `customers/<slug>/audit_queries.toml`,
 **CSV + JSON** export (PDF deferred).
 
-**Phase 4** (capping the session): **PR #113** — audit-dashboard
-PR α (the wedge). `tnv.audit_dashboard` package with cross-site
-walker + JSON output + `query` subcommand. 10 files, +1341 LOC,
-+38 tests. Clean first-try CI green on every shard. Two PR-α-specific
-decisions confirmed via AskUserQuestion: cross-tenant role
-enforcement = `--operator <slug>` only; `--tenant` default = require
-explicit choice (no auto-discovery).
+**Phase 4** (capping the session): **PR #113 + #114** — audit-
+dashboard PR α + PR β. PR α (wedge) shipped `tnv.audit_dashboard`
+with cross-site walker + JSON output + `query` subcommand (10 files,
++1341 LOC, +38 tests). PR β (ergonomic layer) added saved-query TOML
+persistence + CSV writer + `run` / `list-queries` subcommands +
+starter `config/audit_queries.toml` (9 files, +1236 LOC, +38 tests).
+Both shards clean first-try CI green; four per-PR load-bearing
+decisions resolved via AskUserQuestion before any code.
 
 ## State at this checkpoint
 
@@ -72,9 +73,9 @@ explicit choice (no auto-discovery).
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: audit-log dashboard, 1/4 PRs in (PR α at #113). PR β
-(saved-query TOML persistence + CSV writer) is the natural next
-session — see prompt 1 below.
+**Active arc**: audit-log dashboard, 2/4 PRs in (PR α at #113;
+PR β at #114). PR γ (`--details.<dotted-path> <value>` nested-field
+filters) is the natural next session — see prompt 1 below.
 
 ## How to use
 
@@ -87,44 +88,55 @@ prompt) first.
 
 ---
 
-## 1. Audit-log dashboard arc — PR β (saved-query TOML + CSV)
+## 1. Audit-log dashboard arc — PR γ (nested `--details.<path>` filters)
 
 ```
-Pick up PR β of the audit-log dashboard arc. PR α (PR #113)
-shipped the wedge — `tnv.audit_dashboard` package + cross-site
-walker + JSON output + `query` subcommand. PR β extends with:
+Pick up PR γ of the audit-log dashboard arc. PR α (#113) + PR β
+(#114) shipped the wedge + the ergonomic layer; the `details`
+field on `SavedQuery` already persists as forward-compat. PR γ
+wires nested-field filters through the engine + extends the
+argparse surface so operators can write:
 
-1. Saved-query TOML persistence
-2. CSV output writer
-3. `run <query-name>` + `list-queries` subcommands
+  python -m tnv.audit_dashboard query --tenant acme \
+      --event-type pipeline.preflight_gate_fired \
+      --details.blocked true
 
-Read the memo's PR β section (docs/scoping/audit-dashboard-arc-
-2026-06-07.md) for the concrete shape. Files to add:
+Read the memo's PR γ section (docs/scoping/audit-dashboard-arc-
+2026-06-07.md, ~lines 305-330) for the concrete shape. The key
+changes:
 
-  tnv/audit_dashboard/saved_queries.py
-  tnv/audit_dashboard/outputs/csv.py
-  config/audit_queries.toml  (starter with 4 canonical compliance
-                              queries from the handoff prompts)
+  tnv/audit_dashboard/query.py
+    Extend run_query() with a `details_filters: dict[str, str]`
+    parameter; walk the dotted path against `event["details"]`;
+    AND across multiple keys.
 
-Surface PR β's one open scope question via AskUserQuestion before
-code: "Saved-query collision policy when the same name exists in
-both `config/audit_queries.toml` and
-`customers/<slug>/audit_queries.toml`?" Recommend customer-level
-shadows platform-level (most-specific wins) + logger.warning on
-collision.
+  tnv/audit_dashboard/cli.py
+    Custom argparse action that consumes any `--details.<path>
+    <value>` token pair into a flat dict. argparse doesn't
+    support arbitrary `--<x>` prefixes natively; parse the
+    sys.argv tail in a pre-pass before the standard parser
+    runs.
 
-The CSV writer's column ordering must be stable + diff-clean: one
-row per result event; fixed columns `timestamp_utc` / `event_type`
-/ `severity` / `tenant_id` / `site_id` / `mission_id` / `domain`
-/ `actor` + one column per top-level `details` key seen across the
-result set (sparse-fill empty string for events missing that key).
+Surface PR γ's one open scope question via AskUserQuestion before
+code: "Type coercion for details filters — should
+`--details.blocked true` match boolean `True` in the payload, or
+only the string `"true"`?" Recommend stringify both sides
+(`str(value) == str(filter_value)`) — preserves the v1-simplicity
+decision from Q3 of the memo + matches the audit log's
+JSON-serialisation behaviour (json.dumps already stringifies
+booleans + numbers at line-write time via default=str).
 
-Tests: ~12-15 in tests/test_audit_dashboard_saved_queries.py +
-tests/test_audit_dashboard_csv.py. Walker / query / cli tests from
-PR α are reusable — extend rather than restructure.
+The `details` field on SavedQuery already loads from TOML in PR β;
+PR γ wires it through the `run` subcommand's dispatch (currently
+ignored). Update `config/audit_queries.toml` with at least one
+example using `--details.*` so operators have a working template.
 
-Branch: feat/terranova-audit-dashboard-saved-queries. Open as
-PR #114. ~150-200 LOC + tests.
+Tests: ~8-10 in tests/test_audit_dashboard_details_filter.py
+covering single-key / multi-key AND / missing intermediate key /
+type coercion / dotted-path traversal / argparse edge cases.
+
+Branch: feat/terranova-audit-dashboard-details-filters. Open as
+PR #115. ~100-150 LOC + tests.
 ```
 
 ---

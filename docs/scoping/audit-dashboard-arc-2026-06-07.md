@@ -1,8 +1,8 @@
 # Audit-log dashboard arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #113, 2026-06-07). All five
-load-bearing decisions resolved 2026-06-07 via AskUserQuestion before
-any code:
+**Status:** in flight. PR α + PR β shipped (PRs #113 + #114,
+2026-06-07). All five load-bearing decisions resolved 2026-06-07
+via AskUserQuestion before any code:
 **Q1 surface = CLI-first** (Qt panel deferred to a follow-up arc);
 **Q2 access = operator self-serve, single-tenant by default**
 (cross-tenant gated behind an explicit `--cross-tenant` flag +
@@ -216,9 +216,18 @@ all extend rather than restructure.
 - No new audit event (PR δ adds the meta-audit emit). No new
   dependencies. No `KNOWN_EVENT_TYPES` update.
 
-### PR β — Saved-query persistence + CSV output (~150-200 LOC + tests)
+### PR β — Saved-query persistence + CSV output ✅ SHIPPED (PR #114, 2026-06-07)
 
-**The ergonomic layer.** Adds the TOML config file surface + the
+~150-200 LOC + tests as scoped; **as-shipped: 9 files, +1236 / -40
+LOC, +38 new tests**. Clean first-try CI green on every shard. Two
+PR-β-specific decisions confirmed via AskUserQuestion before code:
+**saved-query collision policy = customer shadows platform** (most-
+specific wins; `logger.warning` records the shadow); **starter
+config content = 3 example queries using v1 top-level filters**
+(`details.*` queries deferred to avoid silently-ignored filters
+until PR γ).
+
+The ergonomic layer is in. Adds the TOML config file surface + the
 `run` / `list-queries` subcommands + the CSV writer. Closes the
 repeat-query loop the handoff prompt called out.
 
