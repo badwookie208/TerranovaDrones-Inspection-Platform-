@@ -4,18 +4,18 @@ from __future__ import annotations
 
 PR γ of the camera-calibration arc made the EXIF-prefers-intake
 precedence live on the operator HMI's NUC handling. This module is
-the **spike** that backs it — a best-effort reader over a list of
+the reader that backs it — a best-effort lookup over a list of
 candidate EXIF/XMP tag names where DJI thermal cameras have been
 observed to record the last-NUC timestamp.
 
-Validation status (updated 2026-06-06 by PR γ.5 of the SDK-shim arc)
+Validation status (closed 2026-06-06 by PR γ.5 of the SDK-shim arc)
 -------------------------------------------------------------------
 **Validated against M3T + M4T + H30T** using Option A sourcing-plan
 fixtures. Each candidate tag below is annotated with the camera
 families it has been observed on. The first parseable + non-empty
-match wins — same precedence as the spike posture, but now the
-candidate list itself is grounded in real EXIF dumps from each
-family rather than community reports.
+match wins, and the candidate list itself is a validated contract
+grounded in real EXIF dumps from each family rather than community
+reports.
 
 Tag-resolution result on the validation fixtures:
 
@@ -35,24 +35,25 @@ The audit log records the ``"exif"`` source so a downstream review
 can spot frames where this reader fired, vs. ``"acquisition"``
 (operator-entered) or ``"missing"``.
 
-Historical spike framing (pre-validation; retained for context)
----------------------------------------------------------------
+Historical context (pre-validation; retained for traceability)
+--------------------------------------------------------------
 Prior to PR γ.5, DJI did not publicly document a single canonical
 EXIF/XMP tag for "date of last non-uniformity correction" on the
 M3T / M4T / H30T families. Community + reverse-engineering reports
 identified the value under a handful of vendor-private tags; this
-module tried them in a documented order and returned the first that
-parsed cleanly. PR γ.5 confirmed the candidate ordering is correct
-across all three families against real fixtures, so the candidate
-list itself is now a validated contract rather than a spike.
+module was originally introduced as a spike that tried them in a
+documented order and returned the first that parsed cleanly. PR γ.5
+confirmed the candidate ordering is correct across all three
+families against real fixtures.
 
 Pattern
 -------
 Mirrors :mod:`tnv.customer_pdf.exif_reader`'s shape: lazy ``exifread``
 import (so this module is importable without the dep installed),
 never raises (returns ``None`` on any unreadable / missing /
-malformed path), and emits debug logs not warnings since the
-spike-level miss is the expected case until validated.
+malformed path), and emits debug logs not warnings — a miss is the
+expected case on a non-DJI fixture and the precedence chain falls
+through to the intake-supplied value cleanly.
 """
 
 import logging
