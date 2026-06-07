@@ -970,7 +970,27 @@ def test_audit_log_known_event_types_documented():
     can query "every analyze run records gate outcome" rather than
     inferring from absence. Best-effort emit — failures are caught
     + logged so an audit-log write error never swaps the gate outcome
-    downstream."""
+    downstream.
+    The 37th event is ``operator.wizard_completed`` (added 2026-06-06
+    by the operator-wizard arc PR α — closes the gate-fired-but-no-
+    wizard-to-satisfy-it loop PR #105 introduced) emitted from
+    :func:`tnv.wizard.preflight.run_wizard` once per successful wizard
+    completion. Severity = ``info``. Carries ``wizard_kind``
+    (``"preflight"`` for now; ``"site"`` / ``"customer"`` reserved
+    for future arcs), ``fields_written`` (list of dotted TOML paths
+    the wizard touched — e.g. ``["pre_flight_gate.checklist_completed",
+    "acquisition.irradiance_w_per_m2"]``), ``kmz_ingested`` (bool —
+    whether the operator supplied a DJI Pilot 2 KMZ mission path),
+    ``noncompliant_override`` (bool — whether the operator passed
+    ``--allow-noncompliant`` + a ``bypass_reason`` to override IEC §6.2
+    threshold failures), ``iec_failures`` (list of the specific
+    thresholds that failed when an override applied; empty list on
+    the clean-pass path), and the operator's ``confirmed_by`` /
+    ``confirmed_at_utc`` for compliance traceability. Fires on
+    successful wizard runs only — the STOP-do-not-fly path writes
+    nothing + does NOT emit. Best-effort emit — failures are caught
+    + logged so an audit-log write error never corrupts the operator-
+    visible wizard outcome."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -988,6 +1008,7 @@ def test_audit_log_known_event_types_documented():
         "analysis.yoy_panel_rendered",
         "analysis.anomalies_clustered",
         "pipeline.preflight_gate_fired",
+        "operator.wizard_completed",
         "ai_assistance.query",
         "ai_assistance.response",
         "ai_assistance.tool_call",

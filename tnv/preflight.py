@@ -269,9 +269,11 @@ def run_preflight_gate(
             )
         else:
             reasons.append(
-                "no pre-flight checklist confirmation on file — set "
-                "[pre_flight_gate].checklist_completed = true after "
-                "transcribing the paper PRE-FLIGHT-INTAKE form"
+                "no pre-flight checklist confirmation on file. Run "
+                "`python -m tnv.wizard preflight <site_dir>` to fill it "
+                "in interactively, or transcribe the paper "
+                "PRE-FLIGHT-INTAKE form by hand into "
+                "[pre_flight_gate].checklist_completed = true"
             )
 
     mismatches = _detect_mismatches(site_cfg, mission)
