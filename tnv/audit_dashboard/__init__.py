@@ -15,10 +15,13 @@ per working-agreement #2 — see :func:`walker.walk_sites`.
 from __future__ import annotations
 
 from tnv.audit_dashboard.query import run_query
+from tnv.audit_dashboard.saved_queries import SavedQuery, load_queries
 from tnv.audit_dashboard.walker import WalkResult, walk_sites
 
 __all__ = [
+    "SavedQuery",
     "WalkResult",
+    "load_queries",
     "run_query",
     "walk_sites",
 ]
