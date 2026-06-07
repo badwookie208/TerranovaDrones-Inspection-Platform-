@@ -316,6 +316,14 @@ def extract_frame(
         )
         frame_extractor_params["vendor"] = dji_provenance.get("vendor", "dji")
         frame_extractor_params["sdk_module"] = dji_provenance.get("sdk_module", "")
+        # Substation symmetry: the mission-level
+        # ``extraction.radiometric_inverted`` aggregator reads
+        # ``extractor_params['planck_constants']`` for its
+        # ``planck_constants_sample`` payload. DJI doesn't expose Planck
+        # constants (they're embedded in the DLL), so we mirror
+        # substation's DJI branch which stores the SDK provenance dict in
+        # the same slot — caller-side uniformity over semantic purity.
+        frame_extractor_params["planck_constants"] = dict(dji_provenance)
 
         # --- (4) GSD per frame from EXIF RelativeAltitude + intrinsics.
         # The post-γ.5 follow-up bypasses the original DEM lookup

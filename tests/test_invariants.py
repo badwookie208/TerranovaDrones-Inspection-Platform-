@@ -825,23 +825,38 @@ def test_audit_log_known_event_types_documented():
     count "skipped because distance was missing" runs directly without
     inferring from absence.
     The 28th event is ``extraction.radiometric_inverted`` (added 2026-06-05
-    by PR β' of the SDK-shim arc) emitted from :func:`tnv.substation.
-    _run_substation_body` once per successful thermal-radiometric run
-    (R-JPEG via :mod:`flirpy`; DJI / Workswell still raise
-    NotImplementedError until PR γ' lands). Severity = info. Carries
-    ``frame_count`` / ``vendor_counts`` (mission-level vendor-mix dict, e.g.
+    by PR β' of the SDK-shim arc; extended 2026-06-07 by the γ.5 follow-up
+    to also fire from :func:`tnv.detect._run_detect_body` for solar R-JPEG
+    runs) emitted once per successful thermal-radiometric run from either
+    :func:`tnv.substation._run_substation_body` (substation modality;
+    R-JPEG via :mod:`flirpy` + DJI via the DJI Thermal SDK) or
+    :func:`tnv.detect._run_detect_body` (solar ``rjpeg_frame`` source_type;
+    DJI-only today). Severity = info. Carries ``frame_count`` /
+    ``vendor_counts`` (mission-level vendor-mix dict, e.g.
     ``{"flir": 4823, "dji": 117}``) / ``planck_constants_sample`` (first
-    frame's R1/R2/B/F/O snapshot — the constants are camera-family
-    invariant within a fleet so one sample is representative) /
+    frame's R1/R2/B/F/O snapshot for FLIR — the constants are camera-family
+    invariant within a fleet so one sample is representative; for DJI the
+    SDK doesn't expose Planck constants so the same slot carries the DJI
+    SDK provenance dict ``{"vendor", "sdk_module"}`` instead) /
     ``per_pixel_stats`` (mission-aggregate min/max °C plus mean-of-frame-
     means; ``frames_with_stats`` counts how many frames yielded usable
     arrays — when the SDK shim is uninstalled this stays 0 and the
     stats are emitted as ``None`` per the same posture as
     `calibration.atmospheric_transmittance_resolved`) / ``formula_version``
-    stamp. Mission-level rather than per-frame to keep audit-log
-    cardinality manageable on 50k-frame substation walks. Not emitted
-    on the NotImplementedError-mid-stream path (the orchestrator
-    re-raises, so flow never reaches the emit).
+    stamp (substation: ``"flir-atm-via-flirpy-0.6"``; solar:
+    ``"dji-dirp-via-dji-thermal-sdk-0.0.2"`` since the solar path is
+    DJI-only today). Solar emits an additional ``distance_source_counts``
+    field aggregated from the per-frame plumb-through γ.5 wired into
+    ``extractor_params['distance_source']`` (e.g.
+    ``{"exif": 4710, "intake": 113, "sdk_default": 0}``); substation does
+    not carry this key because substation's distance is a mission-level
+    intake value rather than a per-frame EXIF read. Mission-level rather
+    than per-frame to keep audit-log cardinality manageable on 50k-frame
+    walks. Not emitted on the NotImplementedError-mid-stream path (the
+    orchestrator re-raises, so flow never reaches the emit). On the solar
+    call site the emit is wrapped best-effort so an audit-write failure
+    never aborts a successful detect run before the deliverable outputs
+    are written.
     The 29th event is ``site.run_indexed`` (added 2026-06-05 by PR α
     of the YoY trend arc) emitted from :func:`tnv.site_history.
     list_runs_for_location` when the caller passes an
