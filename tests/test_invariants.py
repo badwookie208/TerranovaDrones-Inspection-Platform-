@@ -1005,7 +1005,38 @@ def test_audit_log_known_event_types_documented():
     successful wizard runs only — the STOP-do-not-fly path writes
     nothing + does NOT emit. Best-effort emit — failures are caught
     + logged so an audit-log write error never corrupts the operator-
-    visible wizard outcome."""
+    visible wizard outcome.
+    The 38th event is ``audit_dashboard.query_run`` (added 2026-06-07
+    by PR δ of the audit-log dashboard arc — closes the loop that
+    reading the audit log is itself a compliance-relevant action).
+    Emitted from :func:`tnv.audit_dashboard.cli._execute_and_write`
+    once per successful CLI invocation that produced output (both
+    ad-hoc `query` and saved `run` paths). Severity = ``info``.
+    Lands at the new **fleet-scope** audit log path
+    ``<repo_root>/.audit/audit_log.jsonl`` via
+    :func:`tnv.audit_log.emit_platform_event` — the third audit-log
+    path family alongside per-site
+    (``<site_dir>/analysis/audit_log.jsonl``) and per-customer
+    (``<customer_dir>/audit_log.jsonl``). ``domain`` is fixed at
+    ``"platform"``; ``site_id`` and ``mission_id`` are empty
+    strings; ``tenant_id`` is either the ``--tenant <slug>`` value
+    or the sentinel ``"_all"`` for cross-tenant runs (resolved
+    2026-06-07 via AskUserQuestion — option (a) of three landing
+    paths considered). Payload: ``query_name`` (saved query name or
+    sentinel ``"_adhoc"``), ``event_type_filter`` /
+    ``domain_filter`` / ``severity_min_filter`` / ``since_filter`` /
+    ``details_filters`` (the filter args), ``cross_tenant`` (bool),
+    ``tenant_filter`` (str | ``"_all"``), ``operator`` (str;
+    required with ``--cross-tenant``; empty string otherwise),
+    ``output_format`` (``"json"`` / ``"csv"``), ``result_count``,
+    ``sites_walked``, ``sites_with_audit_log``,
+    ``tenant_mismatch_skipped``. **Always emits — no `--no-audit`
+    opt-out** (resolved 2026-06-07 via AskUserQuestion; a flag
+    would undermine the very compliance posture this event exists
+    to establish). Best-effort wrap on top of
+    :func:`emit_platform_event`'s own defensive write — emit
+    failure logs a warning + the dashboard run continues so the
+    operator's output is never lost behind an audit-write error."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -1044,6 +1075,7 @@ def test_audit_log_known_event_types_documented():
         "customer.created",
         "customer.edited",
         "customer.archived",
+        "audit_dashboard.query_run",
     }
     assert KNOWN_EVENT_TYPES == expected, (
         f"KNOWN_EVENT_TYPES mismatch.\n"

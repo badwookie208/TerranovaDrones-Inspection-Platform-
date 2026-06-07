@@ -21,6 +21,13 @@ from tnv.audit_dashboard.outputs import write_csv, write_json
 from tnv.audit_dashboard.query import run_query
 from tnv.audit_dashboard.saved_queries import SavedQuery, load_queries
 from tnv.audit_dashboard.walker import WalkMetadata, walk_sites
+from tnv.audit_log import emit_platform_event
+
+
+#: Stale-tenant warning threshold. Single-tenant queries against a
+#: tenant whose audit log hasn't been touched in this many days raise
+#: a CLI warning so operators spot abandoned sites in fleet review.
+_STALE_TENANT_DAYS = 90
 
 
 def cli(argv: list[str] | None = None) -> int:
@@ -275,6 +282,7 @@ def _run_query_subcommand(args) -> int:
         repo_root=args.repo_root,
         tenant=args.tenant,
         cross_tenant=args.cross_tenant,
+        operator=args.operator,
         event_type=args.event_type,
         domain=args.domain,
         severity_min=args.severity_min,
@@ -322,6 +330,7 @@ def _run_saved_query_subcommand(args) -> int:
         repo_root=args.repo_root,
         tenant=args.tenant,
         cross_tenant=args.cross_tenant,
+        operator=args.operator,
         event_type=saved.event_type,
         domain=saved.domain,
         severity_min=saved.severity_min,
@@ -403,6 +412,7 @@ def _execute_and_write(
     repo_root: Path,
     tenant: str | None,
     cross_tenant: bool,
+    operator: str,
     event_type: str | None,
     domain: str | None,
     severity_min: str | None,
@@ -423,6 +433,11 @@ def _execute_and_write(
     ):
         aggregated.extend(walk_result.events)
 
+    # Stale-tenant warning (single-tenant queries only — cross-tenant
+    # staleness is per-tenant + would over-flag).
+    if not cross_tenant and tenant:
+        _maybe_warn_stale_tenant(tenant, aggregated)
+
     filtered = run_query(
         aggregated,
         event_type=event_type,
@@ -434,24 +449,100 @@ def _execute_and_write(
 
     if output_format == "csv":
         write_csv(events=filtered, out=out_path)
-        return 0
+    else:
+        write_json(
+            events=filtered,
+            query={
+                "name": query_name,
+                "event_type": event_type,
+                "domain": domain,
+                "severity_min": severity_min,
+                "since": since_raw,
+                "details": dict(details_filters or {}),
+            },
+            metadata=metadata,
+            cross_tenant=cross_tenant,
+            tenant=tenant,
+            out=out_path,
+        )
 
-    write_json(
-        events=filtered,
-        query={
-            "name": query_name,
-            "event_type": event_type,
-            "domain": domain,
-            "severity_min": severity_min,
-            "since": since_raw,
-            "details": dict(details_filters or {}),
-        },
-        metadata=metadata,
-        cross_tenant=cross_tenant,
-        tenant=tenant,
-        out=out_path,
-    )
+    # Meta-audit emit — PR δ. Closes the loop that reading the audit
+    # log is itself a compliance-relevant action. Always emits (no
+    # `--no-audit` opt-out per Q2 resolution); best-effort wrap so
+    # an emit failure never aborts the dashboard run after the
+    # operator-facing output has already landed.
+    try:
+        emit_platform_event(
+            repo_root,
+            event_type="audit_dashboard.query_run",
+            severity="info",
+            actor="tnv.audit_dashboard.cli",
+            tenant_id=tenant if tenant else "_all",
+            details={
+                "query_name": query_name or "_adhoc",
+                "event_type_filter": event_type,
+                "domain_filter": domain,
+                "severity_min_filter": severity_min,
+                "since_filter": since_raw,
+                "details_filters": dict(details_filters or {}),
+                "cross_tenant": cross_tenant,
+                "tenant_filter": tenant if tenant else "_all",
+                "operator": operator,
+                "output_format": output_format,
+                "result_count": len(filtered),
+                "sites_walked": metadata.sites_walked,
+                "sites_with_audit_log": metadata.sites_with_audit_log,
+                "tenant_mismatch_skipped": metadata.tenant_mismatch_skipped,
+            },
+        )
+    except Exception:  # pragma: no cover — emit is itself defensive
+        # emit_platform_event is best-effort by docstring contract;
+        # this except is defence-in-depth in case a future refactor
+        # ever lets an exception through. Log + continue.
+        sys.stderr.write(
+            "warning: audit_dashboard.query_run meta-audit emit failed; "
+            "dashboard run continues.\n"
+        )
+
     return 0
+
+
+def _maybe_warn_stale_tenant(tenant: str, events: list[dict]) -> None:
+    """Print a CLI warning when the queried tenant's audit log hasn't
+    been touched in > _STALE_TENANT_DAYS.
+
+    Empty event list means either a brand-new tenant or one whose
+    sites have no audit logs yet — both are non-stale (we'd be
+    warning about a noop). Unparseable timestamps are skipped per
+    the rest of the engine's best-effort posture.
+    """
+    if not events:
+        return
+    latest: datetime | None = None
+    for event in events:
+        ts_raw = event.get("timestamp_utc")
+        if not ts_raw:
+            continue
+        try:
+            ev_ts = datetime.fromisoformat(str(ts_raw))
+        except (ValueError, TypeError):
+            continue
+        if ev_ts.tzinfo is None:
+            ev_ts = ev_ts.replace(tzinfo=timezone.utc)
+        if latest is None or ev_ts > latest:
+            latest = ev_ts
+    if latest is None:
+        return
+
+    now = datetime.now(timezone.utc)
+    age_days = (now - latest).days
+    if age_days > _STALE_TENANT_DAYS:
+        sys.stderr.write(
+            f"warning: tenant {tenant!r} has no audit-log activity in "
+            f"the last {age_days} days (last event {latest.isoformat()}). "
+            "Sites may be abandoned; verify with the platform owner "
+            "before relying on this query for compliance review.\n"
+        )
 
 
 def _parse_since(raw: str) -> datetime | None:

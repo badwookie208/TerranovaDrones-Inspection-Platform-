@@ -423,6 +423,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "customer.created",
         "customer.edited",
         "customer.archived",
+        "audit_dashboard.query_run",
     }
 )
 
@@ -835,5 +836,172 @@ def read_customer_events(
             "audit_log.read_customer_events: could not open %s: %s",
             audit_log_path,
             exc,
+        )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Platform-scope (fleet-wide) audit log (added 2026-06-07 by PR δ of the
+# audit-log dashboard arc)
+# ---------------------------------------------------------------------------
+#
+# The audit-log dashboard runs at fleet scope; meta-audit emits ("operator X
+# queried the audit log with filters Y") don't fit either the per-site or
+# per-customer landing convention. PR δ introduces a third audit-log path
+# family at ``<repo_root>/.audit/audit_log.jsonl`` — same JSONL schema, no
+# ``analysis/`` indirection. The ``.audit/`` dot-prefix matches the
+# ``.git`` / ``.github`` Unix convention for tool-managed dirs.
+
+
+def emit_platform_event(
+    repo_root: Path,
+    *,
+    event_type: str,
+    severity: Literal["info", "notice", "warning", "error", "critical"],
+    actor: str,
+    tenant_id: str = "",
+    details: dict | None = None,
+) -> None:
+    """Append one platform-scope event to ``<repo_root>/.audit/audit_log.jsonl``.
+
+    Same atomic / append-only / best-effort contract as :func:`emit` — this
+    function NEVER raises. ``site_id`` and ``mission_id`` are written as
+    empty strings (fleet-scope events don't bind to a single site / mission);
+    ``domain`` is fixed at ``"platform"``. ``tenant_id`` is whatever the
+    caller passes — for the audit-dashboard meta-audit it's either the
+    queried tenant slug or ``"_all"`` for cross-tenant runs.
+
+    Parameters
+    ----------
+    repo_root:
+        Repository root; the audit log is written to
+        ``<repo_root>/.audit/audit_log.jsonl``. The ``.audit/`` directory
+        is created if it does not exist.
+    event_type:
+        Dotted event name. Soft validation against :data:`KNOWN_EVENT_TYPES`.
+    severity:
+        One of ``info``, ``notice``, ``warning``, ``error``, ``critical``.
+    actor:
+        Who or what triggered the event (e.g.
+        ``"tnv.audit_dashboard.cli"``).
+    tenant_id:
+        Tenant slug or sentinel (``"_all"`` for cross-tenant audit-dashboard
+        runs). Empty string is permitted for genuinely tenant-agnostic
+        platform events.
+    details:
+        Optional event-specific payload dict.
+    """
+    if event_type not in KNOWN_EVENT_TYPES:
+        logger.warning(
+            "audit_log.emit_platform_event: unknown event_type %r — writing anyway",
+            event_type,
+        )
+    if severity not in _VALID_SEVERITIES:
+        logger.warning(
+            "audit_log.emit_platform_event: unknown severity %r — writing anyway",
+            severity,
+        )
+
+    event: dict = {
+        "schema_version": _SCHEMA_VERSION,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "event_type": event_type,
+        "severity": severity,
+        "tenant_id": tenant_id,
+        "site_id": "",
+        "mission_id": "",
+        "domain": "platform",
+        "actor": actor,
+        "details": details if details is not None else {},
+    }
+
+    try:
+        line: str = json.dumps(event, default=str) + "\n"
+    except Exception as exc:  # pragma: no cover
+        logger.error(
+            "audit_log.emit_platform_event: JSON serialisation failed for "
+            "event_type=%r: %s",
+            event_type, exc,
+        )
+        return
+
+    try:
+        audit_dir = Path(repo_root) / ".audit"
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        audit_log_path = audit_dir / "audit_log.jsonl"
+    except Exception as exc:
+        logger.error(
+            "audit_log.emit_platform_event: could not create %s: %s",
+            Path(repo_root) / ".audit", exc,
+        )
+        return
+
+    try:
+        with open(audit_log_path, "a", encoding="utf-8") as f:
+            f.write(line)
+            f.flush()
+    except Exception as exc:
+        logger.error(
+            "audit_log.emit_platform_event: write failed to %s: %s — "
+            "event_type=%r was NOT recorded",
+            audit_log_path, exc, event_type,
+        )
+
+
+def read_platform_events(
+    repo_root: Path,
+    *,
+    event_type: str | None = None,
+    since: datetime | None = None,
+) -> list[dict]:
+    """Read events from ``<repo_root>/.audit/audit_log.jsonl``, applying
+    optional filters.
+
+    Same best-effort contract as :func:`read_events` / :func:`read_customer_events`
+    — missing log returns ``[]``; malformed lines log + skip.
+    """
+    audit_log_path = Path(repo_root) / ".audit" / "audit_log.jsonl"
+    if not audit_log_path.exists():
+        return []
+
+    results: list[dict] = []
+    try:
+        with open(audit_log_path, encoding="utf-8") as f:
+            for lineno, raw_line in enumerate(f, start=1):
+                raw_line = raw_line.rstrip("\n")
+                if not raw_line:
+                    continue
+                try:
+                    event = json.loads(raw_line)
+                except json.JSONDecodeError as exc:
+                    logger.warning(
+                        "audit_log.read_platform_events: skipping malformed "
+                        "line %d in %s: %s",
+                        lineno, audit_log_path, exc,
+                    )
+                    continue
+
+                if event_type is not None and event.get("event_type") != event_type:
+                    continue
+
+                if since is not None:
+                    ts_raw = event.get("timestamp_utc", "")
+                    try:
+                        ev_ts = datetime.fromisoformat(ts_raw)
+                        cmp_since = since
+                        if ev_ts.tzinfo is not None and since.tzinfo is None:
+                            cmp_since = since.replace(tzinfo=timezone.utc)
+                        elif ev_ts.tzinfo is None and since.tzinfo is not None:
+                            ev_ts = ev_ts.replace(tzinfo=timezone.utc)
+                        if ev_ts < cmp_since:
+                            continue
+                    except (ValueError, AttributeError):
+                        pass
+
+                results.append(event)
+    except OSError as exc:
+        logger.warning(
+            "audit_log.read_platform_events: could not open %s: %s",
+            audit_log_path, exc,
         )
     return results
