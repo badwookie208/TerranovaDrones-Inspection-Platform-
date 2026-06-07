@@ -19,9 +19,14 @@
 #   # PR γ — nested-field filters; ignored in v1.
 #   field = "emissivity"
 #
-# v1 only filters on the top-level event fields. `since` is an
-# absolute ISO 8601 timestamp; relative dates like "30 days ago"
-# are deferred to a follow-up (see the memo's PR β open questions).
+# Top-level filters land in v1; nested `details.*` filters land in
+# PR γ (`--details.<dotted-path> <value>`). `since` is an absolute
+# ISO 8601 timestamp; relative dates like "30 days ago" are
+# deferred to a follow-up (see the memo's PR β open questions).
+#
+# Filter coercion (PR γ, resolved 2026-06-07 via AskUserQuestion):
+# case-insensitive string comparison on both sides. `blocked = "true"`
+# matches Python `True` / `true` / `TRUE` in the event payload.
 #
 # Operators run a saved query via:
 #
@@ -61,3 +66,30 @@ follow-up.
 """
 severity_min = "warning"
 since = "2026-01-01"
+
+[queries.blocked-preflight-gates]
+description = """
+Pre-flight gate fires that actually BLOCKED an analyze run (vs.
+informational fires where the gate passed). The details.blocked
+filter narrows pipeline.preflight_gate_fired events to the subset
+where the gate stopped the pipeline. Useful for spotting fleets
+running without operator-confirmed pre-flight checklists.
+"""
+event_type = "pipeline.preflight_gate_fired"
+
+[queries.blocked-preflight-gates.details]
+blocked = "true"
+
+[queries.iec-default-emissivity]
+description = """
+calibration.source_resolved events where the resolved emissivity
+fell back to the IEC TS 62446-3 default — the operator left the
+intake field blank. Pair with --details.source_type rjpeg_frame
+on the CLI to filter to the path where the default actually
+degrades radiometric accuracy (ortho radiometrics are baked in by
+Terra / Pix4D so the warning doesn't fire for that path).
+"""
+event_type = "calibration.source_resolved"
+
+[queries.iec-default-emissivity.details]
+emissivity_source = "iec_default"

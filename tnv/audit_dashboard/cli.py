@@ -1,9 +1,14 @@
 """``python -m tnv.audit_dashboard`` CLI dispatcher.
 
 PR α ships one subcommand: ``query``. PR β adds ``run`` +
-``list-queries``; PR γ extends ``query`` with ``--details.<path>``
-filters; PR δ adds the meta-audit emit. The dispatcher is already
-plural so future subcommands are purely additive.
+``list-queries``. PR γ extends ``query`` + ``run`` with
+``--details.<path> <value>`` nested-field filters; PR δ adds the
+meta-audit emit. The dispatcher is already plural so future
+subcommands are purely additive.
+
+``--details.<path>`` is parsed via a sys.argv pre-pass because
+argparse doesn't natively support arbitrary ``--<prefix>.*`` flag
+names; see :func:`_extract_details_filters` for the splice.
 """
 from __future__ import annotations
 
@@ -31,10 +36,9 @@ def cli(argv: list[str] | None = None) -> int:
             "tenant isolation + the supplied filters, and writes a "
             "structured result to stdout (or --out)."
         ),
-        epilog=(
+            epilog=(
             "See docs/scoping/audit-dashboard-arc-2026-06-07.md for the\n"
             "arc's roadmap. Planned future surfaces (not yet shipped):\n"
-            "  --details.<path>   Nested-field filters (PR gamma).\n"
             "  audit_dashboard.query_run meta-audit event (PR delta)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -109,17 +113,74 @@ def cli(argv: list[str] | None = None) -> int:
         help="Customer slug; layers the customer catalog on top.",
     )
 
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    details_filters, residual = _extract_details_filters(raw_argv)
+
+    try:
+        args = parser.parse_args(residual)
+    except SystemExit as exc:
+        # argparse calls parser.error → SystemExit; let it bubble up
+        # for the standard CLI behaviour. We catch only so an embedding
+        # caller passing argv= can observe the exit code rather than
+        # having the process die mid-test.
+        raise exc
+
+    args.details_filters = details_filters
 
     if args.subcommand == "query":
         return _run_query_subcommand(args)
     if args.subcommand == "run":
         return _run_saved_query_subcommand(args)
     if args.subcommand == "list-queries":
+        if details_filters:
+            print(
+                "error: --details.<path> not valid on list-queries.",
+                file=sys.stderr,
+            )
+            return 2
         return _list_queries_subcommand(args)
 
     parser.error(f"unknown subcommand: {args.subcommand}")
     return 2
+
+
+def _extract_details_filters(
+    argv: list[str],
+) -> tuple[dict[str, str], list[str]]:
+    """Pre-pass extraction of ``--details.<path> <value>`` flag pairs.
+
+    argparse doesn't support arbitrary ``--<prefix>.*`` flag names
+    natively (the action namespace is bound at add_argument time +
+    every flag is a fixed string). Scan the raw argv for tokens
+    starting with ``--details.`` + take the next token as the value;
+    splice both out before handing the residual to argparse.
+
+    Returns ``(filters_dict, residual_argv)``. On repeated paths, the
+    last one wins (matches argparse's last-flag-wins convention for
+    optional flags).
+    """
+    filters: dict[str, str] = {}
+    residual: list[str] = []
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token.startswith("--details."):
+            path = token[len("--details."):]
+            if not path:
+                raise SystemExit(
+                    "error: --details. requires a dotted path "
+                    "(e.g. --details.blocked true)."
+                )
+            if i + 1 >= len(argv):
+                raise SystemExit(
+                    f"error: {token} requires a value."
+                )
+            filters[path] = argv[i + 1]
+            i += 2
+            continue
+        residual.append(token)
+        i += 1
+    return filters, residual
 
 
 def _add_query_args(
@@ -219,6 +280,7 @@ def _run_query_subcommand(args) -> int:
         severity_min=args.severity_min,
         since_dt=since_dt,
         since_raw=args.since,
+        details_filters=args.details_filters,
         output_format=args.format,
         out_path=args.out,
         query_name=None,
@@ -250,6 +312,12 @@ def _run_saved_query_subcommand(args) -> int:
         )
         return 2
 
+    # CLI --details.<path> flags overlay the saved query's details
+    # (last-flag-wins; the operator can tighten a saved query at run
+    # time without editing the TOML).
+    merged_details: dict[str, str] = dict(saved.details)
+    merged_details.update(args.details_filters)
+
     return _execute_and_write(
         repo_root=args.repo_root,
         tenant=args.tenant,
@@ -259,6 +327,7 @@ def _run_saved_query_subcommand(args) -> int:
         severity_min=saved.severity_min,
         since_dt=since_dt,
         since_raw=saved.since,
+        details_filters=merged_details,
         output_format=args.format,
         out_path=args.out,
         query_name=saved.name,
@@ -294,7 +363,6 @@ def _list_queries_subcommand(args) -> int:
             print(
                 "  details        "
                 + ", ".join(f"{k}={v}" for k, v in sorted(q.details.items()))
-                + "  (PR gamma — ignored in v1)"
             )
     return 0
 
@@ -340,6 +408,7 @@ def _execute_and_write(
     severity_min: str | None,
     since_dt: datetime | None,
     since_raw: str | None,
+    details_filters: dict[str, str] | None,
     output_format: str,
     out_path: Path | None,
     query_name: str | None,
@@ -360,6 +429,7 @@ def _execute_and_write(
         domain=domain,
         severity_min=severity_min,
         since=since_dt,
+        details_filters=details_filters,
     )
 
     if output_format == "csv":
@@ -374,6 +444,7 @@ def _execute_and_write(
             "domain": domain,
             "severity_min": severity_min,
             "since": since_raw,
+            "details": dict(details_filters or {}),
         },
         metadata=metadata,
         cross_tenant=cross_tenant,
