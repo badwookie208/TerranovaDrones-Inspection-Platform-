@@ -83,7 +83,11 @@
   }
   .anomaly-detail .images {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    /* Per-anomaly QR codes (unscoped customer-value item) added a
+       third tile to this row. auto-fit accommodates 1-3 tiles
+       (thermal + RGB always present; QR optional when generation
+       succeeds) without the row collapsing visually. */
+    grid-template-columns: repeat(auto-fit, minmax(120pt, 1fr));
     gap: 8pt;
     margin: 6pt 0;
   }
@@ -102,6 +106,99 @@
     font-size: 9pt;
     margin: 4pt 0 0 0;
     color: #374151;
+  }
+
+  /* PR δ of the YoY trend arc — "Trend vs Prior Inspection" panel.
+     Slots between Executive Summary and Acquisition Conditions.
+     Headline delta uses red/green coloring to match the
+     anomaly-count vs prior-inspection direction at a glance.
+     Inline-SVG sparkline keeps the report self-contained (no JS,
+     no external image deps — Edge headless rasterizes the SVG at
+     print resolution). */
+  .yoy-panel {
+    page-break-inside: avoid;
+    margin-top: 8pt;
+  }
+  .yoy-headline {
+    border: 1px solid var(--tnv-border);
+    border-left: 4pt solid var(--tnv-accent);
+    background: var(--tnv-bg);
+    padding: 10pt 14pt;
+    margin: 6pt 0 10pt 0;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 18pt;
+  }
+  .yoy-headline.up    { border-left-color: var(--tnv-danger); }
+  .yoy-headline.down  { border-left-color: var(--tnv-ok); }
+  .yoy-headline.flat  { border-left-color: var(--tnv-grey); }
+  .yoy-headline.first { border-left-color: var(--tnv-accent); }
+  .yoy-headline .label {
+    font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--tnv-grey);
+  }
+  .yoy-headline .value {
+    font-size: 18pt; font-weight: 700; color: var(--tnv-primary);
+    line-height: 1.1; margin-top: 2pt;
+  }
+  .yoy-headline .delta-up   { color: var(--tnv-danger); }
+  .yoy-headline .delta-down { color: var(--tnv-ok); }
+  .yoy-headline .delta-flat { color: var(--tnv-grey); }
+  .yoy-headline .note { font-size: 8.5pt; color: var(--tnv-grey); margin-top: 4pt; }
+  .yoy-headline .spark { flex-shrink: 0; padding-top: 4pt; }
+  .yoy-callouts {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8pt;
+    margin: 4pt 0 10pt 0;
+  }
+  .yoy-callout {
+    padding: 6pt 10pt; border-radius: 3pt; font-size: 9.5pt;
+    border-left: 3pt solid var(--tnv-grey);
+  }
+  .yoy-callout.worsening {
+    background: #fef2f2; border-left-color: var(--tnv-danger); color: #7f1d1d;
+  }
+  .yoy-callout.improving {
+    background: #f0fdf4; border-left-color: var(--tnv-ok); color: #14532d;
+  }
+  .yoy-callout .num { font-weight: 700; font-size: 11pt; }
+  table.data.yoy-mix th, table.data.yoy-mix td { padding: 3pt 6pt; }
+  table.data.yoy-mix td.delta-up   { color: var(--tnv-danger); font-weight: 600; }
+  table.data.yoy-mix td.delta-down { color: var(--tnv-ok);     font-weight: 600; }
+  .yoy-first-inspection {
+    padding: 10pt 14pt; background: var(--tnv-bg);
+    border: 1px dashed var(--tnv-border); border-radius: 3pt;
+    font-size: 9.5pt; color: var(--tnv-grey); font-style: italic;
+  }
+  .repeat-suffix {
+    color: var(--tnv-warn); font-weight: 600; font-style: italic;
+    margin-left: 4pt;
+  }
+  /* Radiometric provenance appendix (unscoped customer-value item).
+     Compliance section closing the regulator-replayability loop.
+     Quiet styling — informational + dense; not meant to compete with
+     the operational findings sections above. */
+  .provenance-appendix {
+    margin-top: 0;
+  }
+  .provenance-summary {
+    background: var(--tnv-bg);
+    border: 1px solid var(--tnv-border);
+    border-radius: 3pt;
+    padding: 10pt 14pt;
+    margin: 8pt 0 12pt;
+    font-size: 9.5pt;
+  }
+  .provenance-summary .label {
+    display: inline-block;
+    min-width: 180pt;
+    color: var(--tnv-grey);
+    font-weight: 600;
+  }
+  table.data.provenance th, table.data.provenance td { padding: 3pt 6pt; }
+  table.data.provenance td.source-missing { color: var(--tnv-grey); font-style: italic; }
+  .provenance-unavailable {
+    padding: 10pt 14pt; background: var(--tnv-bg);
+    border: 1px dashed var(--tnv-border); border-radius: 3pt;
+    font-size: 9.5pt; color: var(--tnv-grey); font-style: italic;
   }
 </style>
 </head>
@@ -126,7 +223,7 @@
       <div><span class="k">Site capacity</span><span class="v">75.0 MW DC</span></div>
       <div><span class="k">Location</span><span class="v">Permian Basin, Reeves County, TX, USA</span></div>
       <div><span class="k">Flight date</span><span class="v">2026-05-18</span></div>
-      <div><span class="k">Report date</span><span class="v">2026-05-26 18:44</span></div>
+      <div><span class="k">Report date</span><span class="v">2026-06-07 12:00</span></div>
       <div><span class="k">Report ID</span><span class="v">PERMIAN-DEMO-BLOCK-A-2026-05-18</span></div>
       <div><span class="k">Inspector</span><span class="v">J. Martinez (ITC Level II, Part 107 sUAS)</span></div>
       <div><span class="k">Standard</span><span class="v">IEC TS 62446-3 &middot; IEA PVPS T13-10</span></div>
@@ -289,6 +386,23 @@
 </ol>
 </section>
 
+<!-- ============ TREND vs PRIOR INSPECTION (PR δ of YoY trend arc) ============ -->
+
+
+<section class="page">
+<h1>Trend vs Prior Inspection</h1>
+
+
+<div class="yoy-first-inspection">
+  This is the <strong>first inspection of this location</strong>.
+  Year-over-year trend signals (anomaly count delta, repeat anomalies,
+  class-mix shift) will appear after the next inspection of
+  Permian Demo Block A flies.
+</div>
+
+</section>
+
+
 <!-- ============ ACQUISITION CONDITIONS ============ -->
 <section class="page">
 <h1>Acquisition Conditions</h1>
@@ -307,14 +421,14 @@
 
   <tr>
     <td>Wind speed (average)</td>
-    <td><= 4 m/s</td>
+    <td><= 4.0 m/s</td>
     <td>2.4 m/s</td>
     <td class="pass">PASS</td>
   </tr>
 
   <tr>
     <td>Wind gust</td>
-    <td><= 8 m/s</td>
+    <td><= 8.0 m/s</td>
     <td>5.1 m/s</td>
     <td class="pass">PASS</td>
   </tr>
@@ -383,7 +497,10 @@
   <td>15.40</td>
   <td>$1,210</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
-  <td>Inverter / combiner electrical check; trace open circuit</td>
+  <td>
+    Inverter / combiner electrical check; trace open circuit
+    
+  </td>
 </tr>
 
 <tr>
@@ -394,7 +511,10 @@
   <td>0.55</td>
   <td>$43</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
-  <td>Check MC4 connectors and module junction box</td>
+  <td>
+    Check MC4 connectors and module junction box
+    
+  </td>
 </tr>
 
 <tr>
@@ -405,7 +525,10 @@
   <td>0.18</td>
   <td>$14</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
-  <td>Replace module; check for shorted diode and substring damage</td>
+  <td>
+    Replace module; check for shorted diode and substring damage
+    
+  </td>
 </tr>
 
 <tr>
@@ -416,7 +539,10 @@
   <td>0.18</td>
   <td>$14</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
-  <td>Replace module; check for shorted diode and substring damage</td>
+  <td>
+    Replace module; check for shorted diode and substring damage
+    
+  </td>
 </tr>
 
 <tr>
@@ -427,7 +553,10 @@
   <td>0.03</td>
   <td>$2</td>
   <td><span class="priority-pill priority-P1">P1</span> <span class="sev-medium-high">Medium-High</span></td>
-  <td>Schedule module replacement; possible cell crack or soldering defect</td>
+  <td>
+    Schedule module replacement; possible cell crack or soldering defect
+    
+  </td>
 </tr>
 
 <tr>
@@ -438,7 +567,10 @@
   <td>0.03</td>
   <td>$2</td>
   <td><span class="priority-pill priority-P1">P1</span> <span class="sev-medium-high">Medium-High</span></td>
-  <td>Schedule module replacement; possible cell crack or soldering defect</td>
+  <td>
+    Schedule module replacement; possible cell crack or soldering defect
+    
+  </td>
 </tr>
 
 <tr>
@@ -449,7 +581,10 @@
   <td>0.06</td>
   <td>$4</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>Replace module within next O&M window</td>
+  <td>
+    Replace module within next O&M window
+    
+  </td>
 </tr>
 
 <tr>
@@ -460,7 +595,10 @@
   <td>0.06</td>
   <td>$4</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>Replace module within next O&M window</td>
+  <td>
+    Replace module within next O&M window
+    
+  </td>
 </tr>
 
 <tr>
@@ -471,7 +609,10 @@
   <td>0.08</td>
   <td>$7</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>PID-mitigation device (PV-Offset); review grounding</td>
+  <td>
+    PID-mitigation device (PV-Offset); review grounding
+    
+  </td>
 </tr>
 
 <tr>
@@ -482,7 +623,10 @@
   <td>0.08</td>
   <td>$7</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>PID-mitigation device (PV-Offset); review grounding</td>
+  <td>
+    PID-mitigation device (PV-Offset); review grounding
+    
+  </td>
 </tr>
 
 <tr>
@@ -493,7 +637,10 @@
   <td>0.08</td>
   <td>$7</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>PID-mitigation device (PV-Offset); review grounding</td>
+  <td>
+    PID-mitigation device (PV-Offset); review grounding
+    
+  </td>
 </tr>
 
 <tr>
@@ -504,7 +651,10 @@
   <td>0.08</td>
   <td>$7</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>PID-mitigation device (PV-Offset); review grounding</td>
+  <td>
+    PID-mitigation device (PV-Offset); review grounding
+    
+  </td>
 </tr>
 
 <tr>
@@ -515,7 +665,10 @@
   <td>0.03</td>
   <td>$2</td>
   <td><span class="priority-pill priority-P1">P1</span> <span class="sev-medium-high">Medium-High</span></td>
-  <td>Inspect j-box; replace if connector damaged</td>
+  <td>
+    Inspect j-box; replace if connector damaged
+    
+  </td>
 </tr>
 
 <tr>
@@ -526,7 +679,10 @@
   <td>0.01</td>
   <td>$1</td>
   <td><span class="priority-pill priority-P3">P3</span> <span class="sev-low">Low</span></td>
-  <td>Schedule cleaning</td>
+  <td>
+    Schedule cleaning
+    
+  </td>
 </tr>
 
 <tr>
@@ -537,7 +693,10 @@
   <td>0.02</td>
   <td>$1</td>
   <td><span class="priority-pill priority-P3">P3</span> <span class="sev-low">Low</span></td>
-  <td>Vegetation management</td>
+  <td>
+    Vegetation management
+    
+  </td>
 </tr>
 
 <tr>
@@ -548,7 +707,10 @@
   <td>0.03</td>
   <td>$2</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
-  <td>Replace module; document for warranty claim</td>
+  <td>
+    Replace module; document for warranty claim
+    
+  </td>
 </tr>
 
 <tr>
@@ -559,7 +721,10 @@
   <td>0.00</td>
   <td>$0</td>
   <td><span class="priority-pill priority-P3">P3</span> <span class="sev-reject">Reject</span></td>
-  <td>Discard from punch-list; cross-check with RGB</td>
+  <td>
+    Discard from punch-list; cross-check with RGB
+    
+  </td>
 </tr>
 
 </tbody>
@@ -600,8 +765,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABjklEQVR4nK1WwW1dMQyjitzpDf7+Y70N6AlYUEmbFEEPgWQY78E+EBQpySrj27q/vt8BP7i8VYWDU1UHF32cYsLWRYkULivHOeYt8BJ4eAHmOMV8y+cShRdcgf0hpf9d8nno5wKPdzBpXFDn5RJOjlPM0gH05eIAmmK6fxfEuYpJ8/yE/mzLpklyyvMNAhkVzw10JJ3qiY49gtJUZ76mPNHxgoJF2fY8dgiUTDCIbG3nmEpG9geQGbpjTMcYGxTt6LvA0xE0SvY3+s4xKcniXz21gGkYQfMn6XEuuc1vXL+HvhC7O5GipbI3eJJSapMNpwi85DvjO5jDhkdU5IywUmiP+yfsOC8i20wH3dATKfnkJwlF0R3f7VBF67qiJ5i8TDYJnVLzmeExwH6QAJ06HPd5xZu0ukTNfpoWfHdaZluPdJMNPRFNnfKkrKY998gp864jNt2F2tTHTlfie+PfmMFgZgY7eCi9FmbarFMo4op4hep4DqEzy95MX8dPu7biexdo3qNYvzXX/bOmc91vd5JNAD9ZAYMAAAAASUVORK5CYII=" alt="QR navigation to A-001">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Inverter / combiner electrical check; trace open circuit</p>
+    <p class="action"><strong>Action:</strong> Inverter / combiner electrical check; trace open circuit
+      
+    </p>
   </div>
   
 
@@ -630,8 +804,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABoUlEQVR4nK1WwY3jQAyjgvypDtJ/We6AqoAHjhf7yX0WsoDYkIEIHIpDqYyvmNf3N+APH6eqBpgpAN1J//J3/CfeMAYo2K0ZnXSLEwHYcvXVH/dJ1zgTg+KFi82TrnECICCAn1D6QE3IVli0IdEnXdYs9QH5Gw1sa8IJUYJI3dlan51OX4QbQqMf0CcHHqIITxEY97pHhtMb5PQ8feKeT55WK8rkUcC677AsmDajJCm//dnFACQskAzaPU6KDAXhM3ifqAmLtKJ8y95r/j1QARqGgcFEU+v7rrTcSvcRPr0/u1IL9umRA/YJPhUuZTg9OrJf44TS8TgIKSg3al+T5I914qhq7UtviPNxgeVMjmF56yFldAbRD+hy7bX0mtb1mev2+lFsbz+PEDUdr1PIBdd8IuqkfRuomPpP1OQxkJxezlh+QEs+1zOO53uAPjI3FYC39B12n5jvzgIidIwJ4Dyzh5Dnfir0rvl8nUWOV+CxoWpwr0+FzEgpD+e5x5kYGH01Vbme+12Rxngm25fgT957feb8jCPH7k6696Wv2GrpH17HUaFIt2JAAAAAAElFTkSuQmCC" alt="QR navigation to A-002">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Check MC4 connectors and module junction box</p>
+    <p class="action"><strong>Action:</strong> Check MC4 connectors and module junction box
+      
+    </p>
   </div>
   
 
@@ -660,8 +843,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABj0lEQVR4nLVXwY3kMAyjrgG6g/Rf1nRAVcAFnc8Bu587aY0gExsYhqYoWSnj2+g/39eAf1jsqkL3adRB406nmLDVoJ4SmpXpHLMLZDfMBpjpHBMIztGBz+n/+fuPiyRdKuDjHUwajSqWS+dkOsUsHUB/LRxAQ0w4AxRtyMpsjKlcJBA8miTnPBUJRTMvsL2BSUGhSFEhCW1g8iVovveNvSv5SBA2r7wLmCZhOoZSfuc8BUqAw1LOw4aeTmwEha4v4zFPEo6VmPhAMf5G3B1/3hc44At6WlfIayRk6xt55MszWe8w3eAJhBvjeCqxmmMKNzypzGD03IiRg/ZuXBd5ztOicsVIDtcFTDHkUpYdjlF0ztPW6yi85X4hj8Sb7rfOC9ep83MTj9VE3+ONRWJDTydKN98Vw66cm8r9lnulnIz33mnkVDj85BRJZ7fS1xHpvx48fZJLC3oifk/gjfc8nsc943zK6oMPpWdh73cQh2gRT6iOezAiTecjFOAGz2eu5ythjHn7heTSlOcvfHd8AQ0WVJeCUIxnAAAAAElFTkSuQmCC" alt="QR navigation to A-003">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Replace module; check for shorted diode and substring damage</p>
+    <p class="action"><strong>Action:</strong> Replace module; check for shorted diode and substring damage
+      
+    </p>
   </div>
   
 
@@ -690,8 +882,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABkElEQVR4nLVX220DMQyjsgC9QfYf6zagJmBB+6dA+tNaNYI7yEBoWqIeV8bH6tfnHvCLza4qdK9GLTS2eYsJWw3qXUKzYt5jdoHshtkAY95jAsFZWvBa/Ze//7hJ0qUCHs9g0mhUsVxaK+YtZmkB+raxAF1iwlmgaENWrGtM5UcCwaNJ8p4nTEI0c4DtCUwTPFBUSEL3d6e9723zPCd4QoYIbspx7z1PyUFzBKW8R2IEMS/HC7FuMV/tJh42OqXOSdTbPIKlBNzcwYci/Ht/Ii5MmmP7cyLu3BIKHqIqeiDuPsHeynSYDvBUEl7adClhQktSFHQCzvhzIEZMYsIpxtJGHshNcV86QnK4TmBySwjciIpH7+MOJjQWccr9gD+tUDx1XjnimucLvQw00bu9rRrId2mXdp181xbrRN/UfjAHRAX3ta6qsAqLDxUP9PVch0TmFKbd4CZ4InrUnmgyOhwhTMxg8FNWLzyU3gMzbVYTi2gR71Cd8KdOlz9FigM1+fTjCHPPC8ml21nxH747vgDTcWwjPgWx3QAAAABJRU5ErkJggg==" alt="QR navigation to A-004">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Replace module; check for shorted diode and substring damage</p>
+    <p class="action"><strong>Action:</strong> Replace module; check for shorted diode and substring damage
+      
+    </p>
   </div>
   
 
@@ -720,8 +921,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABl0lEQVR4nK1WQWoEMQxTlt7lH8z/nzU/kF+gogyFlqWHxRmWBecgFFmxtYy3r1/vZ8AHh73WAhpYq9DY5RQTtrrZZaG5Us4xe4FsoKsBppxifuWvC+zLWMH+kNJ/hyRu3wu4fQaTRkNV9BIq5RRzqQD9OihAU0w/yCBWsHnAn1B+hGDaNElOecKGqeA9lU9ggqFIUFQAoTGmwtAUbMpHeC6xbgDXlrZahfHbhEkjesZQMq0DenIrKiJ6Rt+5ngbTnXiJ2ibwAZ58mh9EQtABTMEK0R89OddTsZLEmF/P1aeYr4y6dWHTBNCqa+wlKRKCcTzTqzNeomwpk5mpDvQIUTMjKc7cNjjQd29jMq4399yb68lnfm49seUdY5J56hsYe5DO9VRMqe18OxbwmOcLLGfSufd6wyrO/ekwfdaGubfTgX1kb00zS/SIcCbXqS/csVOD41yHdCZU43aGJA/sOOXGBvKQ+Ah8IoNhVUJo5fq6zuQ6WF1Ci7iScU7kOlQzma5w3zHTgbwEZSXtQcKY6Uyu+/tNc903BFJK9uk8m0IAAAAASUVORK5CYII=" alt="QR navigation to A-005">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Schedule module replacement; possible cell crack or soldering defect</p>
+    <p class="action"><strong>Action:</strong> Schedule module replacement; possible cell crack or soldering defect
+      
+    </p>
   </div>
   
 
@@ -750,8 +960,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABmUlEQVR4nK1WwY0cMQyjF/nTHUz/ZU0HVAUMaF+ABIc8DtJg17v2g0NLFKVlfHvq8/0M+MFhrbWAAtbaKJxtFxO2qljbQnFl28esBbKA2gUw2y7mryy1wXqMFewfUvrfIYnX7wJez2DSKGhvegk72y7m0gb018EG1MX0RQaxgs0BfUL5EIJp0yTZ5QkdlOBlY3sCUw5FgqJEChrgqZATsmiIpyndCNiJ6wBPC8lMyhx5gTUSTxH5JlGAJ3hSJzswCZ989XkCcrSeXBGC2pjL9eT3vVXJrY23H0/KSEj9JdUBfeKo3bm5nMxP6BNIPIPIK9UJfTo0FWdmqrSfd/uPJUWZR1FdzE/Vw51/tdNEKh1poMeVa6mel2nw6R8DWrIMxphxjHSgjhQBJahnVcLa75uLGW1cp5Cetdm/u++14WvNqfi+lnwsVOQ1vn48P2eQs+rBS50otOc6hNehmjasmPOAh+jIKRXvE9e+f34u8M4QunN9PTNzHUq1hRLxcCieusYUkzqtecCT4/LH8GKgqaWRue7fpzvX/QYJFFbW/GAM8QAAAABJRU5ErkJggg==" alt="QR navigation to A-006">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Schedule module replacement; possible cell crack or soldering defect</p>
+    <p class="action"><strong>Action:</strong> Schedule module replacement; possible cell crack or soldering defect
+      
+    </p>
   </div>
   
 
@@ -780,8 +999,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABoElEQVR4nK1XQY4bMQyjg71TP8j/nzU/oF7Agsoeim4vrWwEM7GBELJIUcoxfqx+/TwD/uGwzznobpxTaMx2iwlbDdaR0TzZ7jH7gGyB3QCz3WMCg0PAVf0/P//rIUmqCnh8B5NG41TBR6hst5hHBei3gwK0xISzQNGCrOzWmMqHJEibntRu7+7wPiKqRJ3LP+s4DVEW50UKunF3BscW8wzsHtOQRFA2J717TDolJEdQMhPuHhMwQVi0w9I6zhckHnFk3+Gd3NYRLCPEcPSJEf4FLZmWxj00qt/XpkJ9SmiAB/+Clhy1j/gdvi7EyZS79NGnlHJax6k40gcZTD73HDmiDN/25JZc++cLdciHUBeajEet9Sl/c+O4Ukp/7/Map4/ZMQ7FKz5vSyn28K6ofh3nF/oNuJGECqob9a5EmS+5Nac7XembitNlElFsdJ3P1wxycpceKlLyeq5DmJker3ThceYLtYl0o8kn8tYFn8+KkroLD6X3mveveZZQRIt4C2evT7ozc7cPys9U1oWZYXr8xz8zkaz1OfPSH2v7v+MXxZlYdQnbd4EAAAAASUVORK5CYII=" alt="QR navigation to A-007">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Replace module within next O&M window</p>
+    <p class="action"><strong>Action:</strong> Replace module within next O&M window
+      
+    </p>
   </div>
   
 
@@ -810,8 +1038,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABnUlEQVR4nLVXwY0cMQyjDvenOrj+y5oOqAoY0HOPAJdPImewwK4NLEFTFOUp48czHz/3gL/YnKrCzKCqMTjLLSZsDdglY1hZ7jGnQI7AGYBZ7jGBg0PA3fMvf//jJkmqG3h8B5PGoLrhEjrLLWapAf220YCWmHAeULQgK6s1pvIhCdKmj7RrnoIpxZZAaN7BhGURYggL2p+dDGSI8qh5gydTHBFB5JF3z1Nv0b/1ZOju604xrWnRBnxFT1migwn7aLHE/CQ6p242hB6V1r0Jy8c/jgw6rr9QI53+TBfpPfreS2Ba3OGo1OiGPwGE2+tPKUW70Ed8NU2ORM99LjnMjIiK85vr/PzIYJsiNI0hkYm09SfAIaaNhxnwmR97L5FSwi4dmv68kPOKjoE8uaxk034Wj4uTLmpAXwXuz+7485jUcVQ69MbcVJIuNxGdybn3UlXh8bSeBGnudxfO7lQpZEmdZN7yLCU/O3oK37W6cgdDZvBM46H0ta775/slNDEivoRazw7QA2PGhfZz8C/cl04wvfmZgbf2Z/2H945fOQRVDrTNdxgAAAAASUVORK5CYII=" alt="QR navigation to A-008">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Replace module within next O&M window</p>
+    <p class="action"><strong>Action:</strong> Replace module within next O&M window
+      
+    </p>
   </div>
   
 
@@ -840,8 +1077,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABm0lEQVR4nLVXwY3cQAyjDvlTHWz/ZbkDTgUMKCevQx6JJgMYsAZYQhIpylvGt3O+vt8Bf3F5qgrV1X3yTLjE/AHjwOU+8OGZcJsnTgHF8wgFfCZcYwI4Aj4NdOlffv6Hy6fhj/FCbjEhW4YhWYITaolZavxOb07CbZ7OoWhJSdj2GlM0CImBox30NUcCn0FtVOT09J4jCZ6aRZkU1hwhBRMMsJXizT2mwnq0JDFd5Z53UZanfkEMY3t9IqJ0geqMvEsXOOLLzAgUM097jgBG7hlLpv4LmBqdm2mCOG9bTz6fePJpAmATZ+/JGN7FX8UrDdjP5ulCg6zDmFKdC/5JR5pDPYauGxwxPI0AJIA35sgIaPxDirB8wZPh5EYOWUTMeZ0nYp5xOwqB3HsyoqSpeLYd8r7HFFN3kJXhTA8u+LxmEc0+UppxZW8qIgqgYtEX+ok8jDvh3U5r3r8QZvh0Vh3DvD8XPBnjHTOifFO98g3WBAoneMaN/Y5ZcRhxMov5guatd9bD+huuv70LUKuy2HnQmajtLv4P/zt+AtwHdTIGUg51AAAAAElFTkSuQmCC" alt="QR navigation to A-009">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding</p>
+    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding
+      
+    </p>
   </div>
   
 
@@ -870,8 +1116,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABmUlEQVR4nLVXy20rQQyjjHenOtj+y9oOqAoUUHMJELxDoMnCXmDmQFMU9XE0fjz1+XkH/OKyIgIJBDJRmOMWE90qBDpeFMPHPWYFWKwSCqCPW8x/fhXByu5g/ZrS/zD5ItgpvAd0HTsb5ZhLoUwft5ihBPTtIgEtMdHziJSg1hy2mDof0ehsktzzxKE6Asi4FzAJcUiKAinoQuxtVKl7Xld4ttBgz5dH2zWm1HDUblBqWoJ17HR6GmBTTtgNnhTHnz0OgJle8DxGAPudGOOvY++Toj7+5JW8Q+NPq9An9Bt69iTeldlmuub5mf7u6KOEFOJd9zrY8hZzFKD1vJB3AceYVhYg1/3zY7D3KU43Jj3o1rFLTpIZOj2QW/OF2qTbkZoWYZx6g6emNZuuS+CGnnpAFjXjjUHe0BNuSj3zSG7SV+amJmj6B9xJ9nUUEQjiqZeylWq91+E0Oc2kozCTfr2HIGcNeQTMDqYbnodc8sJwdcoueAkAA9koEQ9v7Ips77Lles9+Z+KveUakmTLVnQ/w5npX/IP/HV8LzloM4IagnAAAAABJRU5ErkJggg==" alt="QR navigation to A-010">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding</p>
+    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding
+      
+    </p>
   </div>
   
 
@@ -900,8 +1155,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABjklEQVR4nLVXwY3kMAyjFvunO5j+y0oHVAU8UDOPAxb3WMgXGE7sByGJpOWU8ePpr597wC82u6pwgMI5aMxyiwlbjYLrQbOy3GN2gc1uoQFmucX8ztQE+9jF/nVI/8Lkg6KP8LxB17nT6OTcKp2T5RazdAD9tXEALTHheURKkDWLLabeQww6TZJbzG8YBwZaFXQl+XXuADhBigIpaJ+7bIB5MZP3uSNeNGmDNt+1vZC7LY0uITMluKAlDSCdYOEb9XSKqMkeNhLpGpOcGjrYjJr2mOaHb33qeYF3DdZQxU/qF+ppInIPoBPpOs4vVDVfoKuNI9Sz96aINzUiR09XeIfe5Ywyx/t3fORPtGba3B5T8XsiDD1QjuYbvDORToyazxv69IxYCcrHWkswW2zOCa9XkXstKUYaC9lj/Tt9U+kYqafmlLrRN5H2QYmybvGu0afShTGdfn0PwZnxEjB3MF3wu0LTyIg5nzLvtQTgVThGi3jxxl2RbnSSPjh+hrUrvGtaxtwXUoQtR//hv+MPs89kE+pRvF4AAAAASUVORK5CYII=" alt="QR navigation to A-011">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding</p>
+    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding
+      
+    </p>
   </div>
   
 
@@ -930,8 +1194,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABlUlEQVR4nLVXQY4bMQyjFr1TP8j/nzU/oF7AgkoKFFj0sLBrTJKRDxxR5FhKGd/WfH3fA36wOVWFBgrdGGx4iglbg4LrwbASnmNOgcMZYQAmPMX8la8hOG0X58cp/QuTD4pu4XmDHnOnMeE8KnUnPMUsNaC/NhrQISa8S6QEWRucYup9iUGnSfI8T4qmvQVQcC9gmsgV/gIp6EqeECWbW80beUrSkmdS3tpewDSt9SX29jxPhXcAGe6Ar9QTDHDYOx+e+9Nhj0gUlbDGP+buCBQrfep5RXdKQirpD/UbGjkmjfntZHqc5xehYVSvEVqo5/isgwyuNCLjp1u6w1tOSNgHHPdiN1Gh3ws4N/pRqTx4usTGKNjnumvtLkcpxasXvOQcRl73631z3Dcx7EwN2vamIi94yXIobz9SutOVvqk9OriFyDOuzHUmXvOkiwzO5zp8VE9PYt76dPrjOQS9Y8hLwM5gujAv7SKfmsZD6XXs+a/3T6GNEfHijXeTHnRIN9rPTjsX5qU/LWPnhRjrVKP/8L/jN/0KW+kWbb8UAAAAAElFTkSuQmCC" alt="QR navigation to A-012">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding</p>
+    <p class="action"><strong>Action:</strong> PID-mitigation device (PV-Offset); review grounding
+      
+    </p>
   </div>
   
 
@@ -960,8 +1233,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABkklEQVR4nLVXQWoEMQxTlr0rP5j/P2t+IL9ARd5dKJQeitMwBJyDUGzJ8Szjx6rHzzPgD4e11sIGCmuj0OEUE7YKqzaE4ko4x6wFFoG6CmDCKeYzWxHbW1isP1P6DZM3uLCM+wU6vjuNyu3lJeyEU8ylDejbwQY0xIR7yeEnq4Mppj4fadMkeQCTjdV+ku0TmHZYBooKSegAJghTtrId4emY0QSCyM7tAUyQkt75ZOjOa+Qgp1S0Ac95PoCyYsl7VxBB4kQ+qTdNQhH+GJMRehT6zuchfSISZYSEFGnOE6JbSI5WW/wH7o42UOtTwgktWQREKODt/BM9BKJjeTgsOe6fT/DmQiE9vsgNjvs84koiAlVSq2R0jMlPm+8+0tEBfaol1e0OaVFzv1ddMWUnFMLC3O8yI6Z+jsx+mo68m7Lic6Rg0dWBdxN6WYhyyn4gn46RqoALV20e0OcStnr6gF8zmA7MS1lXT6EbN6VrXPdH76W1iRJxEeM5+Qm64MBtbN9dtSN1/ww2aaJzfa5/+O/4Ams6R8ATUIu6AAAAAElFTkSuQmCC" alt="QR navigation to A-013">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Inspect j-box; replace if connector damaged</p>
+    <p class="action"><strong>Action:</strong> Inspect j-box; replace if connector damaged
+      
+    </p>
   </div>
   
 
@@ -990,8 +1272,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABmUlEQVR4nLVXUU5EQQgrxv9yg73/sfYG5QSY8p5fanTDOD/rTNYGSilsNL6cevv6BrzwWBFRVZERiYKvr/w7vjvqVgMU1ZR81TZOVKDQwjOhB3zdxvl+fRQeIIKpV0P68bETTyFb/O2bf+dTNFg3jvAZSmASvk8CW0y0j9SgRM11jSmDCQQag4x17pCaF/JFbpP73EkHSVeHmnrtMWUwUzoRm9Mt5ntZ6igwJntUaq15VlBKpIHF0dW+7i2AbEHNpmlY8wlOrYfMbjRP6LOnH6fsmCY90EfgpaAR6oj+SJz0BGncqR/QPD5V345VJzDlvvT0cGvSFrrPvV0Wm6jDtZoOaEnXYHPicJQnvK7d7reP0uVfe0h0IeGWDDFRAvKEz9PzyLVp2+mBGjVhRu31GEIP+KdG5bKJ0H/ghM+rPTmmPXG/nJibuthsC9Us7Psd5tR2R/flgRq9WeMjIQ8NWFXc70sVgDIlxgOIzDM7WFEFPFn1kFBn9rpMFvmcCac+stfp3plIzt6wjnP2+Crz6EoJ630+/uF3xwd51nEIVfMTRwAAAABJRU5ErkJggg==" alt="QR navigation to A-014">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Schedule cleaning</p>
+    <p class="action"><strong>Action:</strong> Schedule cleaning
+      
+    </p>
   </div>
   
 
@@ -1020,8 +1311,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABmElEQVR4nK1WQWoEMQyTl96VH8z/nzU/kF+gosxCS0sPxQnLsMlByLLkpIxfq1+/z4B/HHZVYaGByndvp5iw1ahVEJqV7RyzC2wqHAFmO8X8yKcJ8JKL/W9Kf2HyBtVl3A/ouHYaDa4FldbKdopZWoC+HSxAQ0x4Lyn8ZO3NFFPPj6BtmiTnmCQVvARKwR1jvmIlqHpBFNbqvqc9wqMgFUmV/wdqdxDNt56ItnM9JYrSnk8yw3mOCVhhaKZPPsHTpCHDSPkI07Ge9O4P0yFCMf4YU+HoLz15oO+wSDjDQ0/pB3IEcgvwhp3z/ACcmdkXbmMJpWueI4kpX9i+35RP+FPJUgoXgnzAn7afuCNtxwFMJ0XWthMZKQ7w1PYnYyg8k/QAJpVcIjlSeI95voA7Iu6BDIhFHpjJCskEyOa+naY8K2XvhwJXQ3nmjN91CMsIytxH3gk44U8FCrmGtQfKiRxJQcpA5h4qJ+5i5GF3dy/clK4+8q7D1S6hRVzRd4zJzLq0e2H53h070vfYc99Haf0Zf/5YU39+AkeNXcYuHAZtAAAAAElFTkSuQmCC" alt="QR navigation to A-015">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Vegetation management</p>
+    <p class="action"><strong>Action:</strong> Vegetation management
+      
+    </p>
   </div>
   
 
@@ -1050,8 +1350,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABl0lEQVR4nK1Wy23FMAyjit7pDd7+Y3kDagIWdN6hRdFDITtBEvvASCL1KePX6o/fZ8A/DruqsIBGLTTOdooJW43qVUKzsp1jdoFNwq8GmO0U8zOPJorYLPa/TfrrkHtzrwVs38Gk0aAWVMLKdopZWoC+HSxAU0yfV2MZpZA01yf0vk3bNElO7USwjigTAAV3jikTBkSYipHQFPOTnfyJwf2Qxdee+y4x1JA2T2zn8ZQcrx0ByLRucCRQFvHg+oKdkmhJjjjt6OAC71ZwA+jEU3NM03yse8fzhuZ1yHbs8wM+xzSjdeVDQb5hJyDhuGxSwg0t2UT0KYanXBcwdTT0KBMmx/XzowtWNe2V/Kx0pHGPM4ruvbC50Eqln9dk+qjo1BFF+TdyE9Hlk1HI9zie4GIXWz7tjbU4911H6KlITo1Kxl/Qp5U0Es8PotQrcx0y3GyKZ7Kb++6wflocH3Mv9E09N8M4z0/mvGedCtKRvfS6MNNmZVQutIgXL811EBtaWNg7YrowLyWaTx4lBHN9vue6H2s6130B2FZHfvAsreIAAAAASUVORK5CYII=" alt="QR navigation to A-016">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Replace module; document for warranty claim</p>
+    <p class="action"><strong>Action:</strong> Replace module; document for warranty claim
+      
+    </p>
   </div>
   
 
@@ -1080,8 +1389,17 @@
         <div class="caption">RGB orthomosaic crop</div>
       </div>
       
+      
+      
+      <div>
+        <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJwAAACcAQAAAACiw//gAAABlklEQVR4nK1WwW3kQAzjBPlTHWz/ZW0HVAUMKN8BdwjyCDTGro3xg6BISeYxvl398f0d8IuXfc5BBekUGnPcYsJW43TRaJ4c95h9wGaINsAct5ifuTXx6oIP+9eUfsLkG2AX8H5A17XTaLCqfFSV4xbzqAD986IAbTE9jwZxgj1mLTGh5yfQNk2SW56fcTtcjRN0pfg1TzG+EBZlUtCWJxygB4py6l/XDlO5kaMnRtsLPA3MDZAZCdaYCLNHTDnnCzwBgxJSuI0w3ftuccyPWemmG5i0YOmvnrygp6lUD1p6Sr+BacxgGnaY7nkqfyJtb8erC70kzuhkiRCMnhc8ctDsDL2y7Ljen7DoGXqlPyncwGRWUiR4+jOK7vtTaVCJBBh1b/Q8FKzxXRMZbnjE7KbnqRh2AdOpfrx3dukFno6AM5H8s1DWen5MkIO68E47NXAn1zE5jK+Eppi/zyGojHy5hMlguvEtxmO2M0jZzns9kYvC66BFvJJx1jmETj5Uwlj5Pdvvyv6c9JX9GQlu5br/rm2u+wKJQUy3/6/3yQAAAABJRU5ErkJggg==" alt="QR navigation to A-017">
+        <div class="caption">Scan to navigate &middot; geo: URI</div>
+      </div>
+      
     </div>
-    <p class="action"><strong>Action:</strong> Discard from punch-list; cross-check with RGB</p>
+    <p class="action"><strong>Action:</strong> Discard from punch-list; cross-check with RGB
+      
+    </p>
   </div>
   
 
@@ -1138,6 +1456,20 @@ this estimate against site SCADA &mdash; contact us for details.</p>
 </tbody>
 </table>
 </section>
+
+
+<section class="page provenance-appendix">
+<h2>Appendix A — Radiometric provenance</h2>
+
+  <div class="provenance-unavailable">
+    No audit-log provenance recorded for this inspection. The
+    provenance appendix populates from <code>analysis/audit_log.jsonl</code>
+    when the detect pipeline has run; this site's audit log is either
+    absent or carries none of the calibration / extraction events the
+    appendix surfaces.
+  </div>
+</section>
+
 
 </body>
 </html>
