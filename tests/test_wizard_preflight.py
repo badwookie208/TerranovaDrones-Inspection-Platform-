@@ -169,7 +169,10 @@ def _scripted_prompt(*lines: str):
 
 
 def _clean_pass_script() -> tuple[str, ...]:
-    """Standard happy-path responses: all IEC thresholds satisfied."""
+    """Standard happy-path responses: all IEC thresholds satisfied.
+
+    PR α.1 added a confirm-before-write prompt at the end; existing
+    tests append "y" to accept the write."""
     return (
         "J. Martinez",                # A.1 confirmed_by
         "2026-06-06T14:00:00Z",       # D confirmed_at_utc
@@ -181,6 +184,7 @@ def _clean_pass_script() -> tuple[str, ...]:
         "6.0",                        # B wind_gust
         "45",                         # B sun_elevation
         "Clear sky; no soiling.",     # C notes
+        "y",                          # confirm-before-write (PR α.1)
     )
 
 
@@ -269,7 +273,13 @@ def test_wizard_emits_audit_event_on_pass(site_dir) -> None:
 
 
 def _stop_script() -> tuple[str, ...]:
-    """Irradiance below threshold → STOP unless overridden."""
+    """Irradiance below threshold → STOP unless overridden.
+
+    No confirm-before-write entry needed: when the IEC gate trips
+    the wizard returns before reaching the confirm prompt. When
+    callers pass ``allow_noncompliant=True`` the override path
+    continues to the confirm prompt; tests for that case append
+    "y" themselves."""
     return (
         "J. Martinez",
         "2026-06-06T14:00:00Z",
@@ -314,7 +324,7 @@ def test_wizard_stop_path_does_not_emit_audit_event(site_dir) -> None:
 def test_wizard_override_path_writes_bypass_block(site_dir) -> None:
     result = run_wizard(
         site_dir,
-        prompt=_scripted_prompt(*_stop_script()),
+        prompt=_scripted_prompt(*_stop_script(), "y"),  # confirm-write
         allow_noncompliant=True,
         bypass_reason="winter capacity check; irradiance fail expected",
         audit_emit=audit_emit,
@@ -338,7 +348,7 @@ def test_wizard_override_path_writes_bypass_block(site_dir) -> None:
 def test_wizard_override_records_noncompliant_in_audit(site_dir) -> None:
     run_wizard(
         site_dir,
-        prompt=_scripted_prompt(*_stop_script()),
+        prompt=_scripted_prompt(*_stop_script(), "y"),  # confirm-write
         allow_noncompliant=True,
         bypass_reason="winter capacity check",
         audit_emit=audit_emit,
@@ -357,13 +367,19 @@ def test_wizard_override_records_noncompliant_in_audit(site_dir) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_wizard_captures_kmz_path(site_dir) -> None:
+def test_wizard_captures_kmz_path_when_file_missing(site_dir) -> None:
+    """When the KMZ path is supplied but the file isn't on disk, the
+    wizard still captures the path on the gate block + records the
+    parse failure on the audit event. The [flight] auto-populate flow
+    is skipped (no values to propose), so the script shape is the
+    same as the clean-pass case + a final confirm."""
     script = (
         "J. Martinez", "2026-06-06T14:00:00Z",
-        "logs/mission.kmz",      # KMZ path supplied
+        "logs/mission.kmz",      # path supplied but file doesn't exist
         "0.88", "10.0",
         "750", "3.0", "6.0", "45",
         "",
+        "y",                     # confirm-before-write
     )
     result = run_wizard(
         site_dir, prompt=_scripted_prompt(*script),
@@ -371,6 +387,7 @@ def test_wizard_captures_kmz_path(site_dir) -> None:
     )
     assert result.written is True
     assert result.kmz_ingested is True
+    assert result.kmz_parsed is False
 
     import tomllib
     with open(site_dir / "site.toml", "rb") as f:
@@ -381,6 +398,8 @@ def test_wizard_captures_kmz_path(site_dir) -> None:
         site_dir, event_type="operator.wizard_completed",
     )
     assert events[0]["details"]["kmz_ingested"] is True
+    assert events[0]["details"]["kmz_parsed"] is False
+    assert events[0]["details"]["flight_fields_from_kmz"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -437,3 +456,209 @@ def test_cli_runs_preflight_subcommand(site_dir, capsys, monkeypatch) -> None:
     assert rc == 0
     assert "wrote" in captured.out
     assert "pre_flight_gate.checklist_completed" in captured.out
+
+
+# ---------------------------------------------------------------------------
+# PR α.1 — KMZ auto-populate of the [flight] block
+# ---------------------------------------------------------------------------
+
+
+_WAYLINES_XML_FOR_WIZARD = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"
+     xmlns:wpml="http://www.dji.com/wpmz/1.0.2">
+  <Document>
+    <wpml:missionConfig>
+      <wpml:globalHeight>42.0</wpml:globalHeight>
+      <wpml:autoFlightSpeed>5.5</wpml:autoFlightSpeed>
+      <wpml:globalWaypointHeadingAngle>120.0</wpml:globalWaypointHeadingAngle>
+      <wpml:gimbalPitchAngle>-90.0</wpml:gimbalPitchAngle>
+      <wpml:imageInterval>2.5</wpml:imageInterval>
+      <wpml:overlap>
+        <wpml:orthoLidarOverlapW>80.0</wpml:orthoLidarOverlapW>
+        <wpml:orthoLidarOverlapH>75.0</wpml:orthoLidarOverlapH>
+      </wpml:overlap>
+    </wpml:missionConfig>
+    <wpml:Placemark><wpml:index>0</wpml:index></wpml:Placemark>
+  </Document>
+</kml>
+"""
+
+
+def _write_kmz_in_site(site_dir: Path, relpath: str = "logs/mission.kmz") -> str:
+    import zipfile
+    kmz_path = site_dir / relpath
+    kmz_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(kmz_path, "w") as zf:
+        zf.writestr("wpmz/waylines.wpml", _WAYLINES_XML_FOR_WIZARD)
+    return relpath
+
+
+def test_wizard_auto_populates_flight_block_from_parseable_kmz(site_dir) -> None:
+    """Real KMZ on disk + operator accepts the [flight] auto-populate
+    prompt + presses Enter on every per-field default → [flight] block
+    in site.toml carries the KMZ values + audit event lists every
+    field in flight_fields_from_kmz."""
+    relpath = _write_kmz_in_site(site_dir)
+    script = (
+        "J. Martinez",                # confirmed_by
+        "2026-06-06T14:00:00Z",       # confirmed_at_utc
+        relpath,                      # KMZ path (exists on disk)
+        "y",                          # use KMZ values for [flight]?
+        "",                           # altitude default
+        "",                           # gimbal pitch default
+        "",                           # photo interval default
+        "",                           # speed default
+        "",                           # course angle default
+        "",                           # side overlap default
+        "",                           # front overlap default
+        "0.88", "10.0",
+        "750", "3.0", "6.0", "45",
+        "",
+        "y",                          # confirm-before-write
+    )
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*script),
+        audit_emit=audit_emit,
+    )
+    assert result.written is True
+    assert result.kmz_ingested is True
+    assert result.kmz_parsed is True
+    # All seven KMZ-known fields accepted from the controller's
+    # values.
+    assert set(result.answers.flight_fields_from_kmz) == {
+        "altitude_m_agl", "gimbal_pitch_deg", "photo_interval_s",
+        "speed_m_s", "course_angle_deg", "side_overlap_pct",
+        "front_overlap_pct",
+    }
+
+    import tomllib
+    with open(site_dir / "site.toml", "rb") as f:
+        doc = tomllib.load(f)
+    flight = doc["flight"]
+    assert flight["altitude_m_agl"] == 42.0
+    assert flight["gimbal_pitch_deg"] == -90.0
+    assert flight["photo_interval_s"] == 2.5
+    assert flight["flight_speed_m_s"] == 5.5
+    assert flight["course_angle_deg"] == 120.0
+    assert flight["side_overlap_pct"] == 80.0
+    assert flight["front_overlap_pct"] == 75.0
+    # Pre-existing [flight] fields round-trip untouched.
+    assert flight["aircraft"] == "M3T"
+    assert flight["pilot"] == "T. Tester"
+    assert flight["date"] == "2026-06-06"
+
+    # Audit event records the per-field KMZ provenance.
+    events = read_events(
+        site_dir, event_type="operator.wizard_completed",
+    )
+    assert events[0]["details"]["kmz_parsed"] is True
+    assert set(events[0]["details"]["flight_fields_from_kmz"]) == {
+        "altitude_m_agl", "gimbal_pitch_deg", "photo_interval_s",
+        "speed_m_s", "course_angle_deg", "side_overlap_pct",
+        "front_overlap_pct",
+    }
+
+
+def test_wizard_operator_overrides_kmz_altitude(site_dir) -> None:
+    """Operator types a new altitude value instead of accepting the
+    KMZ default → [flight].altitude_m_agl = the typed value + the
+    audit event omits altitude_m_agl from flight_fields_from_kmz
+    (the field is auditable as 'operator confirmed via keyboard')."""
+    relpath = _write_kmz_in_site(site_dir)
+    script = (
+        "J. Martinez", "2026-06-06T14:00:00Z",
+        relpath,
+        "y",                          # use KMZ values
+        "45",                         # override altitude (KMZ says 42)
+        "", "", "", "", "", "",       # accept remaining KMZ defaults
+        "0.88", "10.0",
+        "750", "3.0", "6.0", "45",
+        "",
+        "y",
+    )
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*script),
+        audit_emit=audit_emit,
+    )
+    assert result.written is True
+    assert "altitude_m_agl" not in result.answers.flight_fields_from_kmz
+    assert "gimbal_pitch_deg" in result.answers.flight_fields_from_kmz
+
+    import tomllib
+    with open(site_dir / "site.toml", "rb") as f:
+        doc = tomllib.load(f)
+    assert doc["flight"]["altitude_m_agl"] == 45.0
+
+
+def test_wizard_operator_declines_kmz_block(site_dir) -> None:
+    """Operator answers 'n' to 'use KMZ values?' → [flight] block
+    KMZ-known fields stay at the existing site.toml values + the
+    flight_fields_from_kmz list is empty."""
+    relpath = _write_kmz_in_site(site_dir)
+    script = (
+        "J. Martinez", "2026-06-06T14:00:00Z",
+        relpath,
+        "n",                          # decline KMZ values
+        "0.88", "10.0",
+        "750", "3.0", "6.0", "45",
+        "",
+        "y",
+    )
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*script),
+        audit_emit=audit_emit,
+    )
+    assert result.written is True
+    assert result.answers.flight_fields_from_kmz == ()
+
+    import tomllib
+    with open(site_dir / "site.toml", "rb") as f:
+        doc = tomllib.load(f)
+    # site_dir fixture sets altitude_m_agl = 40; KMZ would have
+    # overwritten to 42 if accepted.
+    assert doc["flight"]["altitude_m_agl"] == 40
+
+
+# ---------------------------------------------------------------------------
+# Confirm-before-write
+# ---------------------------------------------------------------------------
+
+
+def test_wizard_confirm_declined_writes_nothing(site_dir) -> None:
+    """Operator answers 'n' at the confirm-before-write prompt →
+    no TOML written, no audit event emitted, aborted_reason set."""
+    script = (
+        "J. Martinez", "2026-06-06T14:00:00Z",
+        "",
+        "0.88", "10.0",
+        "750", "3.0", "6.0", "45",
+        "",
+        "n",                          # decline write
+    )
+    before = (site_dir / "site.toml").read_bytes()
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*script),
+        audit_emit=audit_emit,
+    )
+    assert result.written is False
+    assert result.aborted_reason == "confirm_declined"
+    # File on disk unchanged.
+    after = (site_dir / "site.toml").read_bytes()
+    assert before == after
+    # No audit event emitted on the abort path.
+    events = read_events(
+        site_dir, event_type="operator.wizard_completed",
+    )
+    assert events == []
+
+
+def test_wizard_iec_stop_path_records_aborted_reason(site_dir) -> None:
+    """Existing STOP path (IEC threshold failure, no override) now
+    populates aborted_reason='iec_stop' so the operator-visible
+    surface can distinguish it from confirm_declined."""
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*_stop_script()),
+        audit_emit=audit_emit,
+    )
+    assert result.written is False
+    assert result.aborted_reason == "iec_stop"
