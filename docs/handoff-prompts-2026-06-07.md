@@ -33,6 +33,18 @@ shipped green first-try on #108, #110, #111; #109 needed one fix-up
 commit when a docstring drift-guard test keyed on the old "Historical
 spike framing" heading I'd renamed.
 
+**Phase 3** (late-late session): **PR #112** — audit-log dashboard
+arc scoping memo (`docs/scoping/audit-dashboard-arc-2026-06-07.md`).
+Memo-only; 4 PRs planned (α cross-site walker + JSON; β saved-query
+TOML + CSV; γ `details.*` nested filters; δ `audit_dashboard.
+query_run` meta-audit event #38). All 5 load-bearing decisions
+resolved via AskUserQuestion before any code: **CLI-first** surface,
+**operator self-serve + single-tenant default** access, **key=value
+CLI args** in v1 (JMESPath deferred to v2), **TOML persistence** at
+`config/audit_queries.toml` + `customers/<slug>/audit_queries.toml`,
+**CSV + JSON** export (PDF deferred). PR α is the natural next
+session.
+
 ## State at this checkpoint
 
 - **Camera-calibration arc** ✅ COMPLETE (#82-85).
@@ -55,9 +67,8 @@ spike framing" heading I'd renamed.
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**There is no in-flight work**. The next session is genuinely
-opening on a quiet roadmap; the menu below is "what could you pick
-up" rather than "what's next on an existing arc".
+**Active arc**: audit-log dashboard. Memo at #112; PR α not yet
+started. PR α is the natural next session — see prompt 1 below.
 
 ## How to use
 
@@ -70,7 +81,44 @@ prompt) first.
 
 ---
 
-## 1. Site-bootstrap wizard arc (operator-wizard arc expansion)
+## 1. Audit-log dashboard arc — PR α (cross-site walker + JSON output)
+
+```
+Pick up PR α of the audit-log dashboard arc. The scoping memo at
+docs/scoping/audit-dashboard-arc-2026-06-07.md (PR #112) shipped
+all 5 load-bearing decisions: CLI-first surface, operator self-
+serve + single-tenant default, key=value CLI args in v1, TOML
+persistence, CSV + JSON export. PR α is the wedge — the cross-site
+walker + the v1 CLI subcommand surface + the JSON output writer.
+
+Read the memo's PR α section first (~lines 254-285) for the
+concrete file layout + test surface. The package shape:
+
+  tnv/audit_dashboard/__init__.py        (package marker)
+  tnv/audit_dashboard/cli.py             (argparse dispatcher)
+  tnv/audit_dashboard/walker.py          (cross-site walk_sites())
+  tnv/audit_dashboard/query.py           (run_query() filter engine)
+  tnv/audit_dashboard/outputs/json.py    (JSON writer)
+
+Reuse tnv.audit_log.read_events per-site so the dashboard inherits
+its filter behaviour for free. Tenant-isolation gate applied at the
+walker level: when --cross-tenant is false, sites whose
+[detect].tenant_id doesn't match --tenant are skipped silently +
+counted in the output's `tenant_mismatch_skipped` field.
+
+Surface PR α's one open scope question via AskUserQuestion before
+code: "Cross-tenant role enforcement — `--operator <slug>` only,
+or also require a configured fleet-compliance role list?"
+Recommend `--operator` only; defer the role list until RBAC lands
+platform-wide.
+
+Branch: feat/terranova-audit-dashboard-wedge. Open as PR #113.
+~250-350 LOC + ~20-25 tests.
+```
+
+---
+
+## 2. Site-bootstrap wizard arc (alternative — operator-wizard arc expansion)
 
 ```
 Expand the operator-wizard arc with a site-bootstrap wizard. The
@@ -99,39 +147,7 @@ form-driven config file? (3) per-vertical scope — solar only first,
 or substation + solar in v1? (4) site short_id generation —
 operator-typed vs auto-generated from customer+date?
 
-Branch: scoping/operator-wizard-site-arc. Open as PR #112. Memo only.
-```
-
----
-
-## 2. Audit-log dashboard / queryability surface
-
-```
-Pick up an audit-log read surface. tnv.audit_log has emit +
-read_events today but no operator-facing way to query "show me every
-pipeline.preflight_gate_fired event in the last 30 days where
-blocked=true" or "list all calibration.source_resolved events where
-emissivity_source=iec_default" or "show every solar mission's
-distance_source_counts to spot fleets running without intake-supplied
-distance" (PR #108's payload). The dashboard is the natural
-generalization of tnv/provenance.py (PR #104's audit-log → report
-pattern).
-
-Read tnv/audit_log.py end-to-end first. Read tnv/provenance.py to see
-the current "build report from audit log" pattern.
-
-Read docs/scoping/ to confirm no existing memo scopes this. If not,
-write a scoping memo at docs/scoping/audit-dashboard-arc-2026-06-08.md
-before starting code — this is multi-PR scope (CLI surface + Qt panel
-+ saved-query persistence likely).
-
-Surface load-bearing decisions: (1) CLI-first vs panel-first;
-(2) operator-self-serve vs compliance-engineer-only access; (3) export
-formats (CSV / JSON / PDF); (4) saved-query persistence vs
-fire-and-forget; (5) the canonical query language (key=value filters,
-JMESPath, SQLite-via-tnv-audit-log, etc.).
-
-Branch: scoping/audit-dashboard. Open as PR #112 (memo only, no code).
+Branch: scoping/operator-wizard-site-arc. Open as PR #113. Memo only.
 ```
 
 ---
