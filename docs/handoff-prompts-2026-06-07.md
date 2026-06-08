@@ -84,9 +84,10 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: substation site-wizard. Memo at #120; PR α (the
-`python -m tnv.wizard substation` interactive wizard) is the
-natural next session — see prompt 1 below.
+**Active arc**: substation site-wizard, 1/2 PRs in (memo #120,
+PR α at #121). PR β (PS1 banner extension + operator docs page +
+Phase 4.1 substation callout) is the natural next session — see
+prompt 1 below.
 
 ## How to use
 
@@ -99,93 +100,62 @@ prompt) first.
 
 ---
 
-## 1. Substation site-wizard arc — PR α (interactive wizard)
+## 1. Substation site-wizard arc — PR β (PS1 banner + docs)
 
 ```
-Pick up PR α of the substation site-wizard arc. The scoping memo
-at docs/scoping/operator-wizard-substation-arc-2026-06-07.md
-(PR #120) shipped all 3 load-bearing decisions: separate
-`tnv.wizard substation` subcommand, always-ask NERC CIP with
-customer.toml default in brackets, single canonical defaults
-for v1.
+Pick up PR β of the substation site-wizard arc. PR α (#121)
+shipped `tnv.wizard substation` + the new `ask_exact()` strict
+helper + the two-stage NERC CIP safety prompt. PR β closes the
+docs loop per Q1 of the arc memo (coexist + deprecate in docs).
 
-Read the memo's PR α section first (~lines 200-260) for the
-concrete shape:
+Three deliverables:
 
-  tnv/wizard/_common.py            (~50-80 LOC — extract
-                                    derive_short_id /
-                                    derive_location_id /
-                                    _slugify / _ask_* helpers
-                                    from site_defaults.py +
-                                    site.py; solar wizard's
-                                    imports update accordingly)
-  tnv/wizard/substation.py         (~350-450 LOC; SubstationAnswers
-                                    dataclass + _project_to_toml
-                                    + run_wizard mirroring site.py
-                                    shape but covering 5 blocks +
-                                    per-modality dispatch)
-  tnv/wizard/substation_defaults.py (~80-120 LOC; single canonical
-                                    defaults per Q3 + the NERC CIP
-                                    safety-prompt text + enum
-                                    validation)
-  tnv/wizard/cli.py edit           (~50 LOC; `substation`
-                                    subcommand with --customer-slug
-                                    / --bay-id / --voltage-level-kv
-                                    / --modality flags)
+1. bin/tnv-new-site.ps1 — extend the existing Write-Warning
+   deprecation banner from solar PR β to mention substation
+   operators specifically. Today the banner says 'Use
+   `python -m tnv.wizard site`'; add a substation-flow line.
 
-Question flow: [site] (name, location, CRS; capacity_mw=0) →
-[customer] cascade summary → [flight] (date, pilot, pilot_credential,
-aircraft; no altitude/GSD/overlap — substation flights are bay-
-level ground inspection) → [substation] (voltage_level_kv,
-bay_id, modality, NERC CIP classification WITH SAFETY PROMPT) →
-[substation.ambient] (6 environmental fields) →
-[substation.load_context] (5 SCADA fields) →
-[substation.calibration] (4 base + 2 thermal-only) →
-[substation.<modality>] (per-modality paths) →
-confirm-before-write.
+2. docs/operator/substation-bootstrap.md (NEW) — operator
+   walkthrough modeled on docs/operator/site-bootstrap.md
+   (the solar PR β shipped this pattern). Substation analogue
+   is richer (NERC CIP + per-modality + load_context); a
+   faithful walkthrough is likely ~400-450 lines. Sections:
+   Quick start (with --modality + --bay-id + --voltage-level-kv
+   flags), Customer profile cascade (+ the new
+   [substation_defaults].nerc_cip_default reference), Modality
+   dispatch table (thermal_radiometric / uv_corona / visual_rgb
+   with per-modality required fields), Question flow, NERC CIP
+   classification explanation (LOAD-BEARING SAFETY SECTION —
+   longer than solar's analogues; mirror NERC_CIP_SAFETY_TEXT
+   from substation_defaults.py), short_id collision posture,
+   Example transcript, Audit-event emit (wizard_kind=substation,
+   domain=substation), Migrating from PS1, Troubleshooting.
 
-Surface PR α's two open scope questions via AskUserQuestion
+3. docs/customer-onboarding-process.md Phase 4.1 — extend the
+   solar PR β rewrite with a substation-flow callout pointing
+   at `python -m tnv.wizard substation` + the substation
+   walkthrough page.
+
+Surface PR β's one open scope question via AskUserQuestion
 before code:
 
-  Q1 — NERC CIP safety-prompt verbosity:
-    (a) full ~6-line verbatim text including 'DO NOT FLIP TO
-        public WITHOUT...'
-    (b) abbreviated 2-line summary + --show-nerc-help flag
-    (c) two-stage prompt: ask modality+bay first; separate
-        confirmation step requires operator to type the full
-        four-letter classification (recommended — friction at
-        the safety gate is the right tradeoff)
+  Q1 — substation walkthrough page length: solar's
+    docs/operator/site-bootstrap.md is 324 lines. Substation's
+    analogue is richer (NERC CIP + per-modality + load_context);
+    a faithful walkthrough is likely ~400-450 lines. Acceptable
+    as a single page, or should PR β split the NERC CIP
+    explanation into a separate compliance page? Memo
+    recommends keeping it together — operators reading the
+    substation walkthrough want NERC CIP context inline.
 
-  Q2 — modality default behavior:
-    (a) default to thermal_radiometric without asking; offer
-        --modality flag for the others
-    (b) always ask with thermal_radiometric as the prompt
-        default (recommended — operators bootstrap UV+thermal
-        sorties back-to-back; asking surfaces dispatch without
-        meaningful friction)
+Tests: ~5 in tests/test_substation_bootstrap_docs.py — drift-
+guard that the new operator docs page exists + carries the
+`python -m tnv.wizard substation` command string + lists all 4
+NERC CIP classifications + the 3 modalities + the load-bearing
+'BES CYBER ASSET' safety warning.
 
-Audit-event extension: operator.wizard_completed (event #37)
-gains wizard_kind=substation — same reserved-string list as
-'site' from the solar arc; no KNOWN_EVENT_TYPES update + no
-test_invariants narrative update needed. The audit emit's
-domain field is 'substation' (not solar's 'solar').
-
-New customer.toml field: [substation_defaults].nerc_cip_default
-(optional; one of BCSI / CEII / public / unknown; defaults to
-unknown). Wizard surfaces this as the bracketed prompt default
-per Q2 of the arc memo.
-
-Tests: ~30-35 in tests/test_wizard_substation.py covering
-question→TOML projection (every field; both thermal and
-uv_corona/visual_rgb sub-table shapes); stdin-driven E2E with
-customer profile fixture with + without [substation_defaults];
-NERC CIP validation (all 4 values + invalid rejection);
-short_id collision (refuse + suggest); confirm-decline; audit
-emit; legacy-fixture path; common-helpers drift-guard (solar
-wizard's imports still resolve through _common.py).
-
-Branch: feat/terranova-wizard-substation-bootstrap. Open as
-PR #121. ~500-650 LOC + ~30-35 tests.
+Branch: docs/terranova-wizard-substation-bootstrap-deprecation.
+Open as PR #122. ~30-50 LOC docs + ~5 tests.
 ```
 
 ---

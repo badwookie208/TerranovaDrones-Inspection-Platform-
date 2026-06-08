@@ -1,7 +1,8 @@
 # Operator-wizard substation-arc — scoping memo
 
-**Status:** memo-only. All three load-bearing decisions resolved
-2026-06-07 via AskUserQuestion before any code:
+**Status:** in flight. PR α shipped (PR #121, 2026-06-07). All
+three arc-level + two PR-α-specific load-bearing decisions
+resolved 2026-06-07 via AskUserQuestion before any code:
 **Q1 surface = separate `tnv.wizard substation` subcommand**
 (matches the per-vertical orchestrator pattern: `tnv.detect` for
 solar, `tnv.substation` for substation; `tnv.wizard site` stays
@@ -198,13 +199,20 @@ All three locked before any code per [[feedback-ask-before-code]].
 
 ## Proposed phased plan (2 PRs)
 
-### PR α — `python -m tnv.wizard substation` interactive wizard (~500-650 LOC + tests)
+### PR α — `python -m tnv.wizard substation` interactive wizard ✅ SHIPPED (PR #121, 2026-06-07)
 
-**The wedge.** Ships the full v1 wizard for substation site
-bootstrap. Coexist posture preserved — `bin/tnv-new-site.ps1`
-stays untouched (its deprecation banner from solar PR β covers
-substation operators too; the wizard's existence is the new
-recommendation).
+~500-650 LOC + tests as scoped; **as-shipped: 7 files, +2048 / -73
+LOC, +30 new tests**. Clean first-try CI green on every shard. Two
+PR-α-specific decisions confirmed via AskUserQuestion before code:
+**Q1 NERC CIP safety-prompt verbosity = two-stage prompt** with
+strict-no-default typed confirmation (via the new
+`ask_exact()` helper); **Q2 modality default = always ask with
+thermal_radiometric as the prompt default**.
+
+**The wedge** is in. Full v1 wizard for substation site bootstrap.
+Coexist posture preserved — `bin/tnv-new-site.ps1` stays untouched
+(its deprecation banner from solar PR β covers substation
+operators too).
 
 - New `tnv/wizard/substation.py` (~350-450 LOC). `SubstationAnswers`
   frozen dataclass with the ~25 required fields broken into
