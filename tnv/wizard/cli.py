@@ -1,7 +1,8 @@
 """``python -m tnv.wizard`` CLI dispatcher.
 
-Ships two subcommands: ``preflight`` (PR α of the operator-wizard
-arc, #106) + ``site`` (PR α of the operator-wizard site-arc, this
+Ships three subcommands: ``preflight`` (PR α of the operator-wizard
+arc, #106), ``site`` (PR α of the operator-wizard site-arc, #118),
+and ``substation`` (PR α of the operator-wizard substation-arc, this
 PR). The dispatcher is plural so future arcs add ``customer`` /
 ``etc.`` without restructuring.
 """
@@ -143,12 +144,94 @@ def cli(argv: list[str] | None = None) -> int:
         ),
     )
 
+    substation_parser = subparsers.add_parser(
+        "substation",
+        help=(
+            "Substation site-bootstrap wizard — scaffold a new "
+            "sites/<id>/ directory + write the substation-flavored "
+            "site.toml with the [substation] block + per-modality "
+            "dispatch + NERC CIP classification."
+        ),
+        description=(
+            "Walk the operator through the substation site.toml "
+            "schema (10 blocks vs solar's 7) and create sites/"
+            "<short_id>/ + the subdirs the substation orchestrator "
+            "expects. NERC CIP classification field has NO default "
+            "in the prompt — operators must type the four-letter "
+            "classification verbatim per the platform's 'never "
+            "silently classify' intent. Emits the "
+            "`operator.wizard_completed` audit event with "
+            "wizard_kind=substation on a successful run."
+        ),
+    )
+    substation_parser.add_argument(
+        "--repo-root", type=Path, default=Path.cwd(),
+        help=(
+            "Repository root containing the sites/ + customers/ "
+            "directories."
+        ),
+    )
+    substation_parser.add_argument(
+        "--customer-slug", default="",
+        help=(
+            "Customer slug under customers/<slug>/. Reads the "
+            "optional [substation_defaults] block for the NERC CIP "
+            "default surfaced in the prompt."
+        ),
+    )
+    substation_parser.add_argument(
+        "--customer-name", default="",
+        help=(
+            "Customer organization name. Required when "
+            "--customer-slug is empty."
+        ),
+    )
+    substation_parser.add_argument(
+        "--site-name", default="",
+        help=(
+            "Site name (e.g. 'Acme Substation Bay 4'). Prompted "
+            "if omitted."
+        ),
+    )
+    substation_parser.add_argument(
+        "--bay-id", default="",
+        help=(
+            "Bay identifier (e.g. 'Bay 4 / 138kV / Breaker 4-3'). "
+            "Prompted if omitted."
+        ),
+    )
+    substation_parser.add_argument(
+        "--voltage-level-kv", type=float, default=0.0,
+        help="Voltage level in kV. Prompted if omitted.",
+    )
+    substation_parser.add_argument(
+        "--modality", default="",
+        help=(
+            "Substation modality (thermal_radiometric / uv_corona "
+            "/ visual_rgb). Prompted with thermal_radiometric as "
+            "the default if omitted."
+        ),
+    )
+    substation_parser.add_argument(
+        "--flight-date", default="",
+        help="Flight date (YYYY-MM-DD). Defaults to today.",
+    )
+    substation_parser.add_argument(
+        "--legacy-fixture", action="store_true",
+        help=(
+            "Seed the [pre_flight_gate] block with bypass=true + a "
+            "reason. Use for demo / inherited substation sites."
+        ),
+    )
+
     args = parser.parse_args(argv)
 
     if args.subcommand == "preflight":
         return _run_preflight(args)
     if args.subcommand == "site":
         return _run_site(args)
+    if args.subcommand == "substation":
+        return _run_substation(args)
 
     parser.error(f"unknown subcommand: {args.subcommand}")
     return 2
@@ -268,6 +351,74 @@ def _run_site(args) -> int:
     print(f"  short_id    = {result.short_id}")
     print(f"  location_id = {result.location_id}")
     print(f"  subdirs     = {len(result.subdirs_created)} created")
+    return 0
+
+
+def _run_substation(args) -> int:
+    from tnv.audit_log import emit as audit_emit
+    from tnv.wizard.substation import run_wizard
+
+    if not args.customer_slug and not args.customer_name.strip():
+        print(
+            "error: pass --customer-slug <slug> (with a customer "
+            "profile under customers/<slug>/) OR --customer-name "
+            "<name> for an ad-hoc substation site.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if not args.repo_root.is_dir():
+        print(
+            f"error: repo-root is not a directory: {args.repo_root}",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        result = run_wizard(
+            repo_root=args.repo_root,
+            customer_slug=args.customer_slug,
+            customer_name=args.customer_name,
+            site_name=args.site_name,
+            bay_id=args.bay_id,
+            voltage_level_kv=args.voltage_level_kv,
+            modality=args.modality,
+            flight_date=args.flight_date,
+            legacy_fixture=args.legacy_fixture,
+            audit_emit=audit_emit,
+        )
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nwizard aborted; nothing written.", file=sys.stderr)
+        return 130
+
+    if not result.written:
+        if result.aborted_reason.startswith("short_id_collision"):
+            print(
+                f"\nerror: {result.aborted_reason[len('short_id_collision: '):]}",
+                file=sys.stderr,
+            )
+            return 2
+        if result.aborted_reason == "confirm_declined":
+            print(
+                "\nwizard aborted at confirm prompt; nothing written.",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"\nwizard exited without writing: {result.aborted_reason}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"\nwrote {result.site_toml_path}")
+    print(f"  short_id     = {result.short_id}")
+    print(f"  location_id  = {result.location_id}")
+    print(f"  modality     = {result.answers.modality}")
+    print(f"  NERC CIP     = {result.answers.nerc_cip_classification}")
+    print(f"  subdirs      = {len(result.subdirs_created)} created")
     return 0
 
 
