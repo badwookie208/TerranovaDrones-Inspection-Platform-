@@ -101,6 +101,33 @@ This creates `customers/acme-energy/` with:
 ### 4.1 Scaffold the site profile (3 min)
 
 ```powershell
+python -m tnv.wizard site `
+    --customer-slug acme-energy `
+    --site-name "Permian Block 3" `
+    --capacity-mw 75 `
+    --flight-date 2026-06-15
+```
+
+`--customer-slug` cascades defaults from
+`customers/acme-energy/customer.toml`: tariff, specific yield,
+performance ratio, branding, delivery preferences, and contact roles all
+flow through. The operator only has to fill in site-specific overrides.
+
+The wizard writes the full `site.toml` schema including the `[detect]`
+block (required by `tnv.detect` + the audit-log dashboard's tenant-
+isolation gate) and the explicit `[site].location_id` field (the YoY
+trend arc's cross-inspection identity). See
+[`docs/operator/site-bootstrap.md`](operator/site-bootstrap.md) for the
+question-by-question reference, the per-aircraft defaults table, and
+the troubleshooting list.
+
+#### Legacy / migration: `bin/tnv-new-site.ps1`
+
+The PS1 scaffolder still works under the coexist+deprecate posture
+([arc memo Q1](scoping/operator-wizard-site-arc-2026-06-07.md)):
+
+```powershell
+# Deprecated — same parameter shape, missing the [detect] block.
 .\bin\tnv-new-site.ps1 `
     -CustomerSlug "acme-energy" `
     -SiteName "Permian Block 3" `
@@ -108,10 +135,10 @@ This creates `customers/acme-energy/` with:
     -FlightDate "2026-06-15"
 ```
 
-The `-CustomerSlug` parameter is the new one — it tells the scaffolder to
-inherit defaults from `customers/acme-energy/customer.toml`. Tariff, specific
-yield, performance ratio, branding, delivery preferences, and contact roles all
-flow through. The operator only has to fill in site-specific overrides.
+The PS1 prints a `Write-Warning` deprecation banner on every run.
+Sites it creates need a hand-edited `[detect]` block before
+`tnv.detect` will run + before they show up in fleet-compliance
+queries via `python -m tnv.audit_dashboard`.
 
 ### 4.2 Pre-flight (1 day before flight)
 
