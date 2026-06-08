@@ -1,8 +1,10 @@
 # Operator-wizard substation-arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #121, 2026-06-07). All
-three arc-level + two PR-α-specific load-bearing decisions
-resolved 2026-06-07 via AskUserQuestion before any code:
+**Status:** ✅ **ARC COMPLETE.** Both PRs shipped (PRs #121 + #122,
+2026-06-07). PR β (#122) closed the arc. All three arc-level +
+three per-PR load-bearing decisions resolved 2026-06-07 via
+AskUserQuestion before any code (arc-level three below; per-PR
+resolutions recorded in each PR's section):
 **Q1 surface = separate `tnv.wizard substation` subcommand**
 (matches the per-vertical orchestrator pattern: `tnv.detect` for
 solar, `tnv.substation` for substation; `tnv.wizard site` stays
@@ -276,9 +278,18 @@ operators too).
   legacy fixtures exist too — `sites/example-substation-2026-05-22/`
   is one).
 
-### PR β — operator docs page + PS1 / customer-onboarding doc update (~30-50 LOC docs + ~5 tests)
+### PR β — operator docs page + PS1 / customer-onboarding doc update ✅ SHIPPED (PR #122, 2026-06-07)
 
-**The cleanup layer.** Closes the docs loop for substation
+~30-50 LOC docs + ~5 tests as scoped; **as-shipped: 4 files,
++655 / -6 LOC, +20 drift-guards + 474-line operator walkthrough**.
+Clean first-try CI green on every shard. One PR-β-specific
+decision confirmed via AskUserQuestion before code: **Q1
+walkthrough page length = single unified page** (operators
+reading the substation walkthrough want the NERC CIP context
+inline; splitting would demote a load-bearing safety section
+to a cross-reference).
+
+**The cleanup layer** is in. Closes the docs loop for substation
 operators.
 
 - `docs/operator/substation-bootstrap.md` (NEW) — operator-facing

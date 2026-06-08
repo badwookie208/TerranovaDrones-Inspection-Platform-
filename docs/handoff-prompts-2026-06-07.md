@@ -84,10 +84,15 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: substation site-wizard, 1/2 PRs in (memo #120,
-PR α at #121). PR β (PS1 banner extension + operator docs page +
-Phase 4.1 substation callout) is the natural next session — see
-prompt 1 below.
+**No active arc.** Substation site-wizard arc closed at #122
+(memo #120 + PR α #121 + PR β #122); solar site-wizard closed at
+#119; audit-log dashboard closed at #116. Both PV + substation
+vertical-bootstrap surfaces are now closed under the
+operator-wizard family. SDK-shim arc still has δ' (conditional)
++ ε' (external blocker) outstanding.
+
+The roadmap is quiet again — see the menu below for what the
+next session could pick up.
 
 ## How to use
 
@@ -100,62 +105,45 @@ prompt) first.
 
 ---
 
-## 1. Substation site-wizard arc — PR β (PS1 banner + docs)
+## 1. Customer-onboarding wizard arc (scoping memo)
 
 ```
-Pick up PR β of the substation site-wizard arc. PR α (#121)
-shipped `tnv.wizard substation` + the new `ask_exact()` strict
-helper + the two-stage NERC CIP safety prompt. PR β closes the
-docs loop per Q1 of the arc memo (coexist + deprecate in docs).
+The third + final wizard candidate — `python -m tnv.wizard
+customer`. Solar + substation site-bootstrap arcs both closed
+(#119 + #122); the wizard family now covers two of three
+operator-facing scaffolders. bin/tnv-new-customer.ps1 is the
+remaining legacy script + the customer.toml schema is
+substantially richer than site.toml (~116 lines, 10 tables) —
+hand-edit failure modes are correspondingly worse.
 
-Three deliverables:
+Don't write code yet. First write the scoping memo at
+docs/scoping/operator-wizard-customer-arc-2026-06-08.md
+following the established arc-memo template. The investigation
+half:
 
-1. bin/tnv-new-site.ps1 — extend the existing Write-Warning
-   deprecation banner from solar PR β to mention substation
-   operators specifically. Today the banner says 'Use
-   `python -m tnv.wizard site`'; add a substation-flow line.
+- What does bin/tnv-new-customer.ps1 do today? Read it +
+  identify the cascade source for the site-wizards.
+- What's the full intake schema in customer.toml +
+  customers/_template/CUSTOMER-INTAKE.md (paper form)?
+- How does the wizard hand off to the site-bootstrap wizards
+  for the first inspection?
+- Does the wizard need to surface NERC CIP defaults at
+  customer-creation time for substation customers? (PR α of
+  substation-arc added [substation_defaults].nerc_cip_default
+  to customer.toml as an optional field.)
 
-2. docs/operator/substation-bootstrap.md (NEW) — operator
-   walkthrough modeled on docs/operator/site-bootstrap.md
-   (the solar PR β shipped this pattern). Substation analogue
-   is richer (NERC CIP + per-modality + load_context); a
-   faithful walkthrough is likely ~400-450 lines. Sections:
-   Quick start (with --modality + --bay-id + --voltage-level-kv
-   flags), Customer profile cascade (+ the new
-   [substation_defaults].nerc_cip_default reference), Modality
-   dispatch table (thermal_radiometric / uv_corona / visual_rgb
-   with per-modality required fields), Question flow, NERC CIP
-   classification explanation (LOAD-BEARING SAFETY SECTION —
-   longer than solar's analogues; mirror NERC_CIP_SAFETY_TEXT
-   from substation_defaults.py), short_id collision posture,
-   Example transcript, Audit-event emit (wizard_kind=substation,
-   domain=substation), Migrating from PS1, Troubleshooting.
+Surface load-bearing decisions via AskUserQuestion:
+  (1) single-session wizard or multi-session (pause + resume
+      the 30-45 min intake call documented in
+      docs/customer-onboarding-process.md Phase 3.2)?
+  (2) salesperson-facing UX vs operator-facing UX?
+  (3) integration with the existing CUSTOMER-INTAKE.md markdown
+      form (companion or replacement)?
+  (4) auto-derive customer slug from legal_name, or always
+      operator-typed (slug is immutable; collision risk)?
 
-3. docs/customer-onboarding-process.md Phase 4.1 — extend the
-   solar PR β rewrite with a substation-flow callout pointing
-   at `python -m tnv.wizard substation` + the substation
-   walkthrough page.
-
-Surface PR β's one open scope question via AskUserQuestion
-before code:
-
-  Q1 — substation walkthrough page length: solar's
-    docs/operator/site-bootstrap.md is 324 lines. Substation's
-    analogue is richer (NERC CIP + per-modality + load_context);
-    a faithful walkthrough is likely ~400-450 lines. Acceptable
-    as a single page, or should PR β split the NERC CIP
-    explanation into a separate compliance page? Memo
-    recommends keeping it together — operators reading the
-    substation walkthrough want NERC CIP context inline.
-
-Tests: ~5 in tests/test_substation_bootstrap_docs.py — drift-
-guard that the new operator docs page exists + carries the
-`python -m tnv.wizard substation` command string + lists all 4
-NERC CIP classifications + the 3 modalities + the load-bearing
-'BES CYBER ASSET' safety warning.
-
-Branch: docs/terranova-wizard-substation-bootstrap-deprecation.
-Open as PR #122. ~30-50 LOC docs + ~5 tests.
+Branch: scoping/operator-wizard-customer-arc. Open as PR #123.
+Memo only.
 ```
 
 ---
