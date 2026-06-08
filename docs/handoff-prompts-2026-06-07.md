@@ -84,9 +84,10 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: site-bootstrap wizard. Memo at #117; PR α (the
-`python -m tnv.wizard site` interactive wizard) is the natural
-next session — see prompt 1 below.
+**Active arc**: site-bootstrap wizard, 1/2 PRs in (memo #117,
+PR α at #118). PR β (PS1 deprecation banner + operator docs page
++ customer-onboarding SOP rewrite) is the natural next session —
+see prompt 1 below.
 
 ## How to use
 
@@ -99,64 +100,52 @@ prompt) first.
 
 ---
 
-## 1. Site-bootstrap wizard arc — PR α (interactive wizard)
+## 1. Site-bootstrap wizard arc — PR β (PS1 deprecation + docs)
 
 ```
-Pick up PR α of the site-bootstrap wizard arc. The scoping memo
-at docs/scoping/operator-wizard-site-arc-2026-06-07.md (PR #117)
-shipped all 4 load-bearing decisions: coexist+deprecate PS1,
-interactive prompt for v1, solar only, auto-generated short_id
-with override.
+Pick up PR β of the site-bootstrap wizard arc — the docs-and-
+deprecation polish layer. PR α (#118) shipped the
+`python -m tnv.wizard site` interactive wizard with the full
+question flow + the [detect] tenant_id fix. PR β closes the
+coexist-and-deprecate loop per Q1 of the arc memo.
 
-Read the memo's PR α section first (~lines 240-280) for the
-concrete shape:
+Three deliverables:
 
-  tnv/wizard/site.py             (~250-350 LOC; SiteAnswers +
-                                   _project_to_toml + run_wizard
-                                   matching preflight.py shape)
-  tnv/wizard/site_defaults.py    (~50-80 LOC; per-aircraft
-                                   altitude/GSD/overlap defaults
-                                   + mission_id placeholder
-                                   generator + legacy-fixture
-                                   bypass seed)
-  tnv/wizard/cli.py edit         (subcommand wiring; --customer-slug
-                                   / --customer-name / --site-name
-                                   / --capacity-mw / --flight-date
-                                   / --legacy-fixture flags
-                                   mirroring PS1's parameter shape)
+1. bin/tnv-new-site.ps1 — add a 6-line Write-Warning banner at
+   the top of the script execution path pointing operators at
+   `python -m tnv.wizard site`. PS1 continues to function; the
+   banner is informational.
 
-Question flow: [site] (name confirm, location, CRS) → [customer]
-cascade summary (read-only when slug supplied) → [flight] (date,
-pilot+credential, aircraft, AGL, GSD, overlap, photogrammetry) →
-[detect] (source_type, sensor_calibration_id, calibration_date_utc,
-ortho_path or frames_dir) → confirm-before-write displays
-projected fields + auto-generated short_id + location_id.
+2. docs/operator/site-bootstrap.md — new operator-facing
+   walkthrough modeled on docs/operator/audit-dashboard.md (the
+   PR δ of the dashboard arc shipped this pattern). Sections:
+   quick-start, customer profile cascade explanation, per-
+   aircraft defaults table, question-by-question reference,
+   example transcript, troubleshooting table, what PR β doesn't
+   yet cover.
 
-Surface PR α's two open scope questions via AskUserQuestion before
+3. docs/customer-onboarding-process.md Phase 4.1 — rewrite to
+   recommend the wizard; demote the PS1 example to a 'legacy /
+   migration' subsection. ~20-30 lines of doc churn.
+
+Surface PR β's one open scope question via AskUserQuestion before
 code:
 
-  Q1 — short_id collision posture when the operator's site-name
-    derivation produces an existing sites/<short_id>/ directory:
-      (a) refuse + suggest unique suffix (recommended)
-      (b) overwrite scaffolding (PS1's behaviour) with Y/N prompt
-      (c) refuse + offer to mark as re-flight
+  Q1 — PS1 deprecation banner severity: Write-Warning (visible
+    but non-blocking; recommended) vs Write-Host (info-only,
+    doesn't fire $WarningPreference) vs interactive ('Press
+    Enter to continue using PS1; Ctrl+C to switch to wizard').
+    Memo recommends Write-Warning — visible enough that
+    automated runbooks surface it in logs without breaking exit
+    codes or hanging.
 
-  Q2 — [detect].source_type default: ask the operator at bootstrap
-    (recommend; matches preflight wizard's 'ask, don't assume'
-    pattern), or default to validated_ortho without asking?
+Tests: ~3-5 in tests/test_site_bootstrap_docs.py — drift-guard
+that the new operator docs page exists + carries the
+`python -m tnv.wizard site` command string + lists every aircraft
+in the per-aircraft defaults table.
 
-Audit-event extension: operator.wizard_completed (event #37)
-gains wizard_kind=site — already supported per the preflight
-arc's reserved-string list; no KNOWN_EVENT_TYPES update + no
-test_invariants narrative update needed.
-
-Tests: ~20-25 in tests/test_wizard_site.py. Unit tests for the
-question→TOML projection (every field); stdin-driven E2E with
-io.StringIO; customer-slug-missing (ad-hoc) path; legacy-fixture
-path; short_id collision; confirm-decline path; audit-event emit.
-
-Branch: feat/terranova-wizard-site-bootstrap. Open as PR #118.
-~400-500 LOC + ~25 tests.
+Branch: docs/terranova-wizard-site-bootstrap-deprecation. Open as
+PR #119. ~50 LOC + ~30-50 LOC docs + ~5 tests.
 ```
 
 ---

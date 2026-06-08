@@ -1,6 +1,7 @@
 # Operator-wizard site-bootstrap arc — scoping memo
 
-**Status:** memo-only. All four load-bearing decisions resolved
+**Status:** in flight. PR α shipped (PR #118, 2026-06-07). All
+four arc-level + two PR-α-specific load-bearing decisions resolved
 2026-06-07 via AskUserQuestion before any code:
 **Q1 PS1 disposition = coexist + deprecate in docs** (`bin/tnv-new-
 site.ps1` stays working but is marked deprecated in the script
@@ -191,11 +192,17 @@ All four locked before any code per [[feedback-ask-before-code]].
 
 ## Proposed phased plan (2 PRs)
 
-### PR α — `python -m tnv.wizard site` interactive wizard (~400-500 LOC + tests)
+### PR α — `python -m tnv.wizard site` interactive wizard ✅ SHIPPED (PR #118, 2026-06-07)
 
-**The wedge.** Ships the full v1 wizard for solar PV site
-bootstrap. No PS1 changes yet; coexist posture means the PS1 stays
-working as-is + the wizard is the recommended new path.
+~400-500 LOC + tests as scoped; **as-shipped: 4 files, +1655 / -7
+LOC, +24 new tests**. Clean first-try CI green on every shard. Two
+PR-α-specific decisions confirmed via AskUserQuestion before code:
+**Q1 short_id collision = refuse + suggest unique suffix**;
+**Q2 [detect].source_type default = ask the operator at
+bootstrap**.
+
+**The wedge** is in. Full v1 wizard for solar PV site bootstrap.
+No PS1 changes — coexist posture preserved.
 
 - New `tnv/wizard/site.py` (~250-350 LOC). `SiteAnswers` frozen
   dataclass mirroring `WizardAnswers` from `preflight.py`. Pure
