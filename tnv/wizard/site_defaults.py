@@ -1,10 +1,12 @@
-"""Per-aircraft + mission-id defaults for the site-bootstrap wizard
-(PR α of the operator-wizard site-arc).
-
-Kept in a dedicated module so the question-flow code in ``site.py``
-stays focused on the prompt orchestration + TOML projection. Tests
-exercise these as pure functions without driving the interactive
+"""Per-aircraft + mission-id defaults for the solar site-bootstrap
 wizard.
+
+Shared identity-derivation helpers (``derive_short_id`` /
+``derive_location_id`` / ``derive_mission_id`` / ``today_iso_date``)
+were extracted to :mod:`tnv.wizard._common` at PR α of the
+substation site-wizard arc (#121) so both wizards can reuse them.
+They re-export from this module so the existing solar-wizard
+imports keep working — see the trailing aliases below.
 
 The aircraft defaults match ``templates/mission_templates/``'s
 recommended geometries (40 m AGL @ 80/80 for M3T PV inspection;
@@ -16,7 +18,15 @@ mission templates the platform ships.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+
+# Re-export shared helpers so existing imports keep resolving.
+from tnv.wizard._common import (  # noqa: F401
+    derive_location_id,
+    derive_mission_id,
+    derive_short_id,
+    slugify as _slugify,
+    today_iso_date,
+)
 
 
 @dataclass(frozen=True)
@@ -101,67 +111,9 @@ def defaults_for_aircraft(aircraft: str) -> AircraftDefaults:
     return _AIRCRAFT_DEFAULTS.get(key, _AIRCRAFT_DEFAULTS["unknown"])
 
 
-def derive_short_id(
-    customer_slug: str, site_name: str, flight_date: str,
-) -> str:
-    """Derive the canonical short_id from the wizard inputs.
-
-    Mirrors :file:`bin/tnv-new-site.ps1`'s slug logic exactly so a
-    site bootstrapped via either path lands at the same directory.
-    Ad-hoc sites (no customer slug) drop the customer prefix.
-    """
-    site_slug = _slugify(site_name)
-    if customer_slug:
-        return f"{customer_slug}-{site_slug}-{flight_date}"
-    return f"{site_slug}-{flight_date}"
-
-
-def derive_location_id(customer_slug: str, site_name: str) -> str:
-    """Derive the YoY-stable ``location_id`` (no date suffix).
-
-    PR α of the YoY trend arc (#89) introduced ``location_id`` as the
-    stable cross-inspection identity field; this wizard writes it
-    directly at bootstrap so re-flights work by design rather than
-    via the trailing-date regex fallback in
-    :func:`tnv.site_history.derive_location_id_from_short_id`.
-    """
-    site_slug = _slugify(site_name)
-    if customer_slug:
-        return f"{customer_slug}-{site_slug}"
-    return site_slug
-
-
-def _slugify(value: str) -> str:
-    """Slug-shape a free-form string for short_id / location_id use.
-
-    Lowercases, replaces non-alphanumeric runs with single hyphens,
-    strips leading + trailing hyphens. Matches the PowerShell
-    ``-replace`` chain at :file:`bin/tnv-new-site.ps1:106`.
-    """
-    out_chars: list[str] = []
-    last_was_sep = True
-    for ch in value:
-        if ch.isalnum():
-            out_chars.append(ch.lower())
-            last_was_sep = False
-        elif not last_was_sep:
-            out_chars.append("-")
-            last_was_sep = True
-    return "".join(out_chars).strip("-")
-
-
-def derive_mission_id(flight_date: str) -> str:
-    """Generate a placeholder mission_id for the ``[detect]`` block.
-
-    Wizard writes ``<flight-date>-am-01`` to mirror the existing
-    convention from :file:`sites/acme-energy-bighorn-2-2026-05-15/site.toml`
-    + similar fixtures. Operators wanting a different sortie / leg
-    label can hand-edit + the value flows through the audit-event +
-    cross-site queries automatically.
-    """
-    return f"{flight_date}-am-01"
-
-
-def today_iso_date() -> str:
-    """UTC ``YYYY-MM-DD`` for the ``--flight-date`` default."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+# ``derive_short_id`` / ``derive_location_id`` / ``derive_mission_id``
+# / ``today_iso_date`` / ``_slugify`` are re-exported from
+# :mod:`tnv.wizard._common` at the top of this module (see the import
+# block). The aliases preserve the solar wizard's existing public
+# surface — drift-guards in :file:`tests/test_wizard_site.py` key on
+# the symbols being importable from this module by name.

@@ -113,3 +113,12 @@ retention_period_years    = 7       # How long we keep their data after delivery
 onboarding_summary = ""
 known_pain_points  = ""              # What did they complain about with their prior inspection vendor?
 buying_decision_driver = ""          # Why did they pick us? Speed? Price? Data ownership? Service?
+
+# [substation_defaults]
+# Optional block read by `python -m tnv.wizard substation` (PR α of the
+# operator-wizard substation-arc, #121). Surfaces this customer's
+# fleet-wide NERC CIP classification convention as the bracketed default
+# context in the wizard's safety prompt — operators still type the
+# classification verbatim per the platform's "never silently classify"
+# intent.
+# nerc_cip_default = "BCSI"    # one of "BCSI" / "CEII" / "public" / "unknown"
