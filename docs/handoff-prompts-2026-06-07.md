@@ -84,15 +84,9 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**No active arc.** Substation site-wizard arc closed at #122
-(memo #120 + PR α #121 + PR β #122); solar site-wizard closed at
-#119; audit-log dashboard closed at #116. Both PV + substation
-vertical-bootstrap surfaces are now closed under the
-operator-wizard family. SDK-shim arc still has δ' (conditional)
-+ ε' (external blocker) outstanding.
-
-The roadmap is quiet again — see the menu below for what the
-next session could pick up.
+**Active arc**: customer-onboarding wizard (memo #123, 2026-06-08).
+PR α (the `python -m tnv.wizard customer` interactive wizard) is
+the natural next session — see prompt 1 below.
 
 ## How to use
 
@@ -105,45 +99,89 @@ prompt) first.
 
 ---
 
-## 1. Customer-onboarding wizard arc (scoping memo)
+## 1. Customer-onboarding wizard arc — PR α (interactive wizard)
 
 ```
-The third + final wizard candidate — `python -m tnv.wizard
-customer`. Solar + substation site-bootstrap arcs both closed
-(#119 + #122); the wizard family now covers two of three
-operator-facing scaffolders. bin/tnv-new-customer.ps1 is the
-remaining legacy script + the customer.toml schema is
-substantially richer than site.toml (~116 lines, 10 tables) —
-hand-edit failure modes are correspondingly worse.
+Pick up PR α of the customer-onboarding wizard arc. The scoping
+memo at docs/scoping/operator-wizard-customer-arc-2026-06-08.md
+(PR #123) shipped all 4 load-bearing decisions: single-session
+for v1, operator-facing UX with inline CUSTOMER-INTAKE.md
+framing, both companion paper form + wizard-generated
+transcript record (Q3 — note the divergence; the wizard auto-
+generates customers/<slug>/onboarding-transcript-<date>.md
+alongside customer.toml), auto-derived slug with preview +
+override.
 
-Don't write code yet. First write the scoping memo at
-docs/scoping/operator-wizard-customer-arc-2026-06-08.md
-following the established arc-memo template. The investigation
-half:
+Read the memo's PR α section first for the concrete shape:
 
-- What does bin/tnv-new-customer.ps1 do today? Read it +
-  identify the cascade source for the site-wizards.
-- What's the full intake schema in customer.toml +
-  customers/_template/CUSTOMER-INTAKE.md (paper form)?
-- How does the wizard hand off to the site-bootstrap wizards
-  for the first inspection?
-- Does the wizard need to surface NERC CIP defaults at
-  customer-creation time for substation customers? (PR α of
-  substation-arc added [substation_defaults].nerc_cip_default
-  to customer.toml as an optional field.)
+  tnv/wizard/customer.py             (~450-550 LOC;
+                                      CustomerAnswers dataclass +
+                                      _project_to_toml +
+                                      _project_to_transcript pure
+                                      function + run_wizard
+                                      mirroring site.py shape but
+                                      covering all 14 customer.toml
+                                      blocks + the transcript-record
+                                      dual-write path)
+  tnv/wizard/customer_defaults.py    (~80-100 LOC; canonical
+                                      defaults per field per the
+                                      template + per-field intake-
+                                      form-section question text
+                                      inlined as _PROMPT_CONTEXT
+                                      map per Q2)
+  tnv/wizard/cli.py edit             (~50 LOC; `customer`
+                                      subcommand with
+                                      --customer-name / --slug-
+                                      override / --force /
+                                      --repo-root flags)
 
-Surface load-bearing decisions via AskUserQuestion:
-  (1) single-session wizard or multi-session (pause + resume
-      the 30-45 min intake call documented in
-      docs/customer-onboarding-process.md Phase 3.2)?
-  (2) salesperson-facing UX vs operator-facing UX?
-  (3) integration with the existing CUSTOMER-INTAKE.md markdown
-      form (companion or replacement)?
-  (4) auto-derive customer slug from legal_name, or always
-      operator-typed (slug is immutable; collision risk)?
+Question flow walks the 11 CUSTOMER-INTAKE.md sections in
+order so the operator transcribing post-call can navigate the
+form sequentially. Sections 0 + 11 are paper-only (intake meta
++ sign-off); the wizard skips them. Section 10 (free-form
+context) maps to [notes]'s three fields with the full paper-
+form text surfaced as prompt context.
 
-Branch: scoping/operator-wizard-customer-arc. Open as PR #123.
-Memo only.
+Surface PR α's three open scope questions via AskUserQuestion
+before code:
+
+  Q1 — slug-override syntax at confirm:
+    (a) single prompt: "[a]ccept / [type new slug] / [c]ancel"
+    (b) two-step: "accept derived? [Y/n/c]" then if 'n' ask
+        for override (recommended — cleaner UX + matches
+        existing wizards' shape)
+
+  Q2 — transcript markdown format:
+    (a) one section per intake-form section, Q/A table
+        (recommended — paper form parity + sign-off review)
+    (b) one section per TOML block, dotted-path field/value
+        list
+
+  Q3 — force-overwrite behavior (PS1's -Force deletes
+    recursively):
+    (a) match PS1: --force deletes recursively + re-scaffolds
+    (b) refuse to delete; require operator to archive
+        customers/<slug>/ manually first (recommended —
+        clobbering active notes/contracts is the wrong
+        accident to allow)
+
+Audit-event extension: operator.wizard_completed (event #37)
+gains wizard_kind=customer; domain="platform" (no per-site
+context; customer creation is platform-level). No
+KNOWN_EVENT_TYPES update needed.
+
+Tests: ~35-40 in tests/test_wizard_customer.py covering
+_project_to_toml across every field; _project_to_transcript
+markdown shape; stdin-driven E2E with tmp_path-rooted repo
+fixture; slug-collision-refuses + suggests-override path;
+slug-derivation-override path; confirm-decline; force-
+overwrite behavior per Q3; transcript-markdown-write +
+content drift-guard; audit-event emit with
+wizard_kind=customer; missing template directory raises
+FileNotFoundError.
+
+Branch: feat/terranova-wizard-customer-onboarding. Open as
+PR #124. ~600-750 LOC + ~35-40 tests.
 ```
 
 ---
