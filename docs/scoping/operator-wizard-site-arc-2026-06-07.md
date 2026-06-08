@@ -1,8 +1,10 @@
 # Operator-wizard site-bootstrap arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #118, 2026-06-07). All
-four arc-level + two PR-α-specific load-bearing decisions resolved
-2026-06-07 via AskUserQuestion before any code:
+**Status:** ✅ **ARC COMPLETE.** Both PRs shipped (PRs #118 + #119,
+2026-06-07). PR β (#119) closed the arc. All four arc-level + three
+per-PR load-bearing decisions resolved 2026-06-07 via AskUserQuestion
+before any code (arc-level four below; per-PR resolutions recorded
+in each PR's section):
 **Q1 PS1 disposition = coexist + deprecate in docs** (`bin/tnv-new-
 site.ps1` stays working but is marked deprecated in the script
 header + `docs/customer-onboarding-process.md` Phase 4.1; matches the
@@ -245,10 +247,18 @@ No PS1 changes — coexist posture preserved.
 - Updates `customers/_template/customer.toml` schema docstring to
   mention the wizard. No PS1 changes.
 
-### PR β — PS1 deprecation banner + docs update (~50 LOC + docs)
+### PR β — PS1 deprecation banner + docs update ✅ SHIPPED (PR #119, 2026-06-07)
 
-**The cleanup layer.** Closes the loop on Q1's "coexist + deprecate
-in docs" decision.
+~50 LOC + ~30-50 LOC docs + ~5 tests as scoped; **as-shipped: 4
+files, +494 / -4 LOC, +16 new drift-guards + 324-line operator
+walkthrough**. Clean first-try CI green on every shard. One
+PR-β-specific decision confirmed via AskUserQuestion before code:
+**PS1 deprecation-banner severity = Write-Warning** (visible in
+shells + surfaces in runbook logs without breaking exit codes
+or hanging on stdin; standard PowerShell deprecation pattern).
+
+**The cleanup layer** is in. Closes the loop on Q1's "coexist +
+deprecate in docs" decision.
 
 - `bin/tnv-new-site.ps1`: 6-line `Write-Warning` banner at the top
   of the script execution path pointing at

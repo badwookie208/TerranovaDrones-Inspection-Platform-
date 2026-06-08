@@ -84,10 +84,11 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: site-bootstrap wizard, 1/2 PRs in (memo #117,
-PR α at #118). PR β (PS1 deprecation banner + operator docs page
-+ customer-onboarding SOP rewrite) is the natural next session —
-see prompt 1 below.
+**No active arc.** Site-bootstrap wizard arc closed at #119
+(memo #117 + PR α #118 + PR β #119); audit-log dashboard closed
+at #116; SDK-shim arc still has δ' (conditional) + ε' (external
+blocker) outstanding. The roadmap is quiet again — see the menu
+below for what the next session could pick up.
 
 ## How to use
 
@@ -100,52 +101,70 @@ prompt) first.
 
 ---
 
-## 1. Site-bootstrap wizard arc — PR β (PS1 deprecation + docs)
+## 1. Substation-variant site-bootstrap wizard (scoping memo)
 
 ```
-Pick up PR β of the site-bootstrap wizard arc — the docs-and-
-deprecation polish layer. PR α (#118) shipped the
-`python -m tnv.wizard site` interactive wizard with the full
-question flow + the [detect] tenant_id fix. PR β closes the
-coexist-and-deprecate loop per Q1 of the arc memo.
+Extend the site-bootstrap wizard to the substation modality.
+Memo at docs/scoping/operator-wizard-site-arc-2026-06-07.md
+Q3 explicitly deferred substation to a follow-up PR if operator
+feedback justified it; the audit-dashboard arc closure introduced
+fleet-compliance queries against substation as well as solar, so
+substation sites also need [detect].tenant_id at bootstrap.
 
-Three deliverables:
+Don't write code yet. First write the scoping memo at
+docs/scoping/operator-wizard-substation-arc-2026-06-08.md
+following the established arc-memo template. The investigation
+half:
 
-1. bin/tnv-new-site.ps1 — add a 6-line Write-Warning banner at
-   the top of the script execution path pointing operators at
-   `python -m tnv.wizard site`. PS1 continues to function; the
-   banner is informational.
+- What's the substation [detect] schema (modality =
+  thermal_radiometric vs solar's source_type)? Read
+  tnv/substation.py + tests/test_substation*.py.
+- NERC CIP classification field (substation-only). Read the
+  compliance framework that drives it.
+- Mission-template defaults — substation flights have different
+  altitude/GSD/overlap than solar PV. Read
+  templates/mission_templates/ or compliance/ for the canonical
+  substation-grade geometries.
+- The substation [loss_model] doesn't exist; substation reports
+  surface different economics. What replaces it?
 
-2. docs/operator/site-bootstrap.md — new operator-facing
-   walkthrough modeled on docs/operator/audit-dashboard.md (the
-   PR δ of the dashboard arc shipped this pattern). Sections:
-   quick-start, customer profile cascade explanation, per-
-   aircraft defaults table, question-by-question reference,
-   example transcript, troubleshooting table, what PR β doesn't
-   yet cover.
+Surface load-bearing decisions via AskUserQuestion: (1) one
+wizard with --vertical solar|substation vs separate
+`tnv.wizard site` + `tnv.wizard substation`? (2) NERC CIP
+classification: ask the operator vs inherit from customer
+profile? (3) substation flight defaults — single canonical set
+or per-customer (substation grids vary heavily)?
 
-3. docs/customer-onboarding-process.md Phase 4.1 — rewrite to
-   recommend the wizard; demote the PS1 example to a 'legacy /
-   migration' subsection. ~20-30 lines of doc churn.
+Branch: scoping/operator-wizard-substation-arc. Open as PR #120.
+Memo only.
+```
 
-Surface PR β's one open scope question via AskUserQuestion before
-code:
+---
 
-  Q1 — PS1 deprecation banner severity: Write-Warning (visible
-    but non-blocking; recommended) vs Write-Host (info-only,
-    doesn't fire $WarningPreference) vs interactive ('Press
-    Enter to continue using PS1; Ctrl+C to switch to wizard').
-    Memo recommends Write-Warning — visible enough that
-    automated runbooks surface it in logs without breaking exit
-    codes or hanging.
+## 2. Customer-onboarding wizard arc (scoping memo)
 
-Tests: ~3-5 in tests/test_site_bootstrap_docs.py — drift-guard
-that the new operator docs page exists + carries the
-`python -m tnv.wizard site` command string + lists every aircraft
-in the per-aircraft defaults table.
+```
+The third + final wizard candidate — `python -m tnv.wizard
+customer`. The site-bootstrap arc closure left bin/tnv-new-
+customer.ps1 still as the canonical path; the same audit-trail
+and schema-completeness concerns apply (the customer profile
+schema at customers/_template/customer.toml is 116 lines, 10
+tables — far more than site.toml's 7 blocks).
 
-Branch: docs/terranova-wizard-site-bootstrap-deprecation. Open as
-PR #119. ~50 LOC + ~30-50 LOC docs + ~5 tests.
+Don't write code yet. First write the scoping memo at
+docs/scoping/operator-wizard-customer-arc-2026-06-08.md.
+Investigation: what does bin/tnv-new-customer.ps1 do today?
+What's the full intake schema in customer.toml + CUSTOMER-
+INTAKE.md? How does the wizard hand off to the site-bootstrap
+wizard for the first inspection?
+
+Surface load-bearing decisions: (1) single-session wizard or
+multi-session (pause + resume the 30-45 min intake call)?
+(2) salesperson-facing UX vs operator-facing? (3) integration
+with the existing CUSTOMER-INTAKE.md markdown form?
+
+Branch: scoping/operator-wizard-customer-arc. Open as PR #120.
+Memo only.
 ```
 
 ---
