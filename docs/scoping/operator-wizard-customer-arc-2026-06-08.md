@@ -1,7 +1,8 @@
 # Operator-wizard customer-onboarding arc — scoping memo
 
-**Status:** memo-only. All four load-bearing decisions resolved
-2026-06-08 via AskUserQuestion before any code:
+**Status:** in flight. PR α shipped (PR #124, 2026-06-08). All
+four arc-level + three PR-α-specific load-bearing decisions
+resolved 2026-06-08 via AskUserQuestion before any code:
 **Q1 session shape = single-session for v1**
 (matches existing wizards' shape; operators run during Phase 3.4
 post-call transcription like PS1 today; pause/resume is a
@@ -243,12 +244,20 @@ All four locked before any code per [[feedback-ask-before-code]].
 
 ## Proposed phased plan (2 PRs)
 
-### PR α — `python -m tnv.wizard customer` interactive wizard (~600-750 LOC + tests)
+### PR α — `python -m tnv.wizard customer` interactive wizard ✅ SHIPPED (PR #124, 2026-06-08)
 
-**The wedge.** Ships the full v1 wizard for customer-profile
-bootstrap. Coexist posture preserved — `bin/tnv-new-customer.
-ps1` stays untouched (its deprecation banner ships in PR β
-matching the solar / substation pattern).
+~600-750 LOC + tests as scoped; **as-shipped: 4 files, +2137 / -11
+LOC, +31 new tests**. Clean first-try CI green on every shard.
+Three PR-α-specific decisions confirmed via AskUserQuestion
+before code: **Q1 slug override = two-step prompt** (`Accept?
+[Y/n/c]` + override prompt on `n`); **Q2 transcript format = one
+section per intake-form section, Q/A table**; **Q3 force-overwrite
+= refuse + require manual archive** (`--force` accepted but
+rejected).
+
+**The wedge** is in. Full v1 wizard for customer-profile bootstrap.
+Coexist posture preserved — `bin/tnv-new-customer.ps1` stays
+untouched.
 
 - New `tnv/wizard/customer.py` (~450-550 LOC). `CustomerAnswers`
   frozen dataclass with the ~50 fields grouped by intake-form

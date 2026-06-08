@@ -84,9 +84,10 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: customer-onboarding wizard (memo #123, 2026-06-08).
-PR α (the `python -m tnv.wizard customer` interactive wizard) is
-the natural next session — see prompt 1 below.
+**Active arc**: customer-onboarding wizard, 1/2 PRs in (memo
+#123, PR α at #124). PR β (PS1 deprecation banner + operator
+docs page + Phase 3.3/3.4 SOP rewrite) is the natural next
+session — see prompt 1 below.
 
 ## How to use
 
@@ -99,89 +100,68 @@ prompt) first.
 
 ---
 
-## 1. Customer-onboarding wizard arc — PR α (interactive wizard)
+## 1. Customer-onboarding wizard arc — PR β (PS1 banner + docs)
 
 ```
-Pick up PR α of the customer-onboarding wizard arc. The scoping
-memo at docs/scoping/operator-wizard-customer-arc-2026-06-08.md
-(PR #123) shipped all 4 load-bearing decisions: single-session
-for v1, operator-facing UX with inline CUSTOMER-INTAKE.md
-framing, both companion paper form + wizard-generated
-transcript record (Q3 — note the divergence; the wizard auto-
-generates customers/<slug>/onboarding-transcript-<date>.md
-alongside customer.toml), auto-derived slug with preview +
-override.
+Pick up PR β of the customer-onboarding wizard arc. PR α (#124)
+shipped `tnv.wizard customer` with all 14 customer.toml blocks
++ the transcript-record dual-write + the two-step slug confirm
++ the refuse-to-overwrite posture. PR β closes the docs loop
+per Q1 of the arc memo (coexist + deprecate in docs).
 
-Read the memo's PR α section first for the concrete shape:
+Three deliverables:
 
-  tnv/wizard/customer.py             (~450-550 LOC;
-                                      CustomerAnswers dataclass +
-                                      _project_to_toml +
-                                      _project_to_transcript pure
-                                      function + run_wizard
-                                      mirroring site.py shape but
-                                      covering all 14 customer.toml
-                                      blocks + the transcript-record
-                                      dual-write path)
-  tnv/wizard/customer_defaults.py    (~80-100 LOC; canonical
-                                      defaults per field per the
-                                      template + per-field intake-
-                                      form-section question text
-                                      inlined as _PROMPT_CONTEXT
-                                      map per Q2)
-  tnv/wizard/cli.py edit             (~50 LOC; `customer`
-                                      subcommand with
-                                      --customer-name / --slug-
-                                      override / --force /
-                                      --repo-root flags)
+1. bin/tnv-new-customer.ps1 — add a 6-line Write-Warning
+   deprecation banner at the top of the script execution path
+   pointing operators at `python -m tnv.wizard customer` +
+   docs/operator/customer-onboarding.md. Matches the solar +
+   substation PR β banner pattern. PS1 continues to function;
+   the banner is informational.
 
-Question flow walks the 11 CUSTOMER-INTAKE.md sections in
-order so the operator transcribing post-call can navigate the
-form sequentially. Sections 0 + 11 are paper-only (intake meta
-+ sign-off); the wizard skips them. Section 10 (free-form
-context) maps to [notes]'s three fields with the full paper-
-form text surfaced as prompt context.
+2. docs/operator/customer-onboarding.md (NEW) — operator
+   walkthrough modeled on docs/operator/site-bootstrap.md +
+   docs/operator/substation-bootstrap.md. Sections: Quick
+   start (with --customer-name + --slug-override flags),
+   When to use this vs site/substation wizards (customer-vs-
+   inspection differentiation), Customer profile schema +
+   the 14-block cascade map, Intake form section ↔ TOML field
+   mapping (the table from the arc memo's Investigation
+   section), Question flow, Slug derivation + collision
+   posture (Q1 two-step), Transcript record format (Q2 — one
+   section per form section, Q/A tables), Refuse-to-overwrite
+   posture (Q3 + --force ineffective), Example transcript,
+   Subdirectory scaffold (notes/ + contracts/), Audit-event
+   emit (wizard_kind=customer + domain=platform), Migrating
+   from PS1, Troubleshooting.
 
-Surface PR α's three open scope questions via AskUserQuestion
+3. docs/customer-onboarding-process.md Phase 3.3 + 3.4 — the
+   SOP today has two steps: 3.3 'Scaffold the customer profile'
+   (PS1 invocation) + 3.4 'Transcribe + commit' (manual
+   transcription from CUSTOMER-INTAKE.md). The wizard
+   consolidates both. PR β's rewrite collapses to a single
+   Phase 3.3 step ('Run the wizard') + demotes PS1 to a
+   Legacy / migration subsection.
+
+Surface PR β's one open scope question via AskUserQuestion
 before code:
 
-  Q1 — slug-override syntax at confirm:
-    (a) single prompt: "[a]ccept / [type new slug] / [c]ancel"
-    (b) two-step: "accept derived? [Y/n/c]" then if 'n' ask
-        for override (recommended — cleaner UX + matches
-        existing wizards' shape)
+  Q1 — Phase 3.3/3.4 consolidation: collapse to a single
+    Phase 3.3 (recommended; the wizard's audit emit +
+    transcript record cover the 'what was transcribed when'
+    forensic question that motivated the two-step split), or
+    keep the two-step structure for legibility?
 
-  Q2 — transcript markdown format:
-    (a) one section per intake-form section, Q/A table
-        (recommended — paper form parity + sign-off review)
-    (b) one section per TOML block, dotted-path field/value
-        list
+Tests: ~5 in tests/test_customer_onboarding_docs.py — drift-
+guard that the new operator docs page exists + carries the
+`python -m tnv.wizard customer` command string + lists every
+PROMPT_CONTEXT key (drift-guard against schema additions);
+PS1 banner mentions the wizard + the operator docs page;
+Phase 3.3/3.4 rewrite recommends the wizard before the PS1
+reference + the PS1 reference lives under a 'Legacy /
+migration' subsection (same shape as solar PR β).
 
-  Q3 — force-overwrite behavior (PS1's -Force deletes
-    recursively):
-    (a) match PS1: --force deletes recursively + re-scaffolds
-    (b) refuse to delete; require operator to archive
-        customers/<slug>/ manually first (recommended —
-        clobbering active notes/contracts is the wrong
-        accident to allow)
-
-Audit-event extension: operator.wizard_completed (event #37)
-gains wizard_kind=customer; domain="platform" (no per-site
-context; customer creation is platform-level). No
-KNOWN_EVENT_TYPES update needed.
-
-Tests: ~35-40 in tests/test_wizard_customer.py covering
-_project_to_toml across every field; _project_to_transcript
-markdown shape; stdin-driven E2E with tmp_path-rooted repo
-fixture; slug-collision-refuses + suggests-override path;
-slug-derivation-override path; confirm-decline; force-
-overwrite behavior per Q3; transcript-markdown-write +
-content drift-guard; audit-event emit with
-wizard_kind=customer; missing template directory raises
-FileNotFoundError.
-
-Branch: feat/terranova-wizard-customer-onboarding. Open as
-PR #124. ~600-750 LOC + ~35-40 tests.
+Branch: docs/terranova-wizard-customer-onboarding-deprecation.
+Open as PR #125. ~30-50 LOC docs + ~5 tests.
 ```
 
 ---
