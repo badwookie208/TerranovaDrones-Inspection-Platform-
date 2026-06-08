@@ -121,6 +121,31 @@ trend arc's cross-inspection identity). See
 question-by-question reference, the per-aircraft defaults table, and
 the troubleshooting list.
 
+#### Substation inspections — use `python -m tnv.wizard substation`
+
+For substation inspections, use the sibling `substation` subcommand
+instead of `site`:
+
+```powershell
+python -m tnv.wizard substation `
+    --customer-slug utility-co `
+    --site-name "Acme Substation Bay 4" `
+    --bay-id "Bay 4 / 138kV / Breaker 4-3" `
+    --voltage-level-kv 138 `
+    --modality thermal_radiometric `
+    --flight-date 2026-06-15
+```
+
+The substation wizard writes a materially different schema:
+`[substation]` + three sub-tables (`ambient` / `load_context` /
+`calibration`) + per-modality dispatch (thermal_radiometric /
+uv_corona / visual_rgb) + the **NERC CIP classification gate** (load-
+bearing safety field; operator must type the four-letter
+classification verbatim — no Enter-to-accept-default). See
+[`docs/operator/substation-bootstrap.md`](operator/substation-bootstrap.md)
+for the full walkthrough including the NERC CIP safety section and
+the per-modality field requirements.
+
 #### Legacy / migration: `bin/tnv-new-site.ps1`
 
 The PS1 scaffolder still works under the coexist+deprecate posture
