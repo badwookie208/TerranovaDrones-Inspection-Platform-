@@ -37,12 +37,13 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-# Deprecation banner (PR β of the operator-wizard site-arc, 2026-06-07).
-# This script still works under the coexist+deprecate posture from Q1 of the
-# arc memo; new operators should use `python -m tnv.wizard site` which writes
-# the [detect] block + the canonical location_id + emits the
-# operator.wizard_completed audit event. See docs/operator/site-bootstrap.md.
-Write-Warning "bin/tnv-new-site.ps1 is deprecated. Use ``python -m tnv.wizard site`` instead - it writes the [detect] block (required by the audit-log dashboard) + the YoY location_id + emits the audit event. See docs/operator/site-bootstrap.md. This script will continue working but is no longer the recommended path."
+# Deprecation banner (PR β of the operator-wizard site-arc, 2026-06-07;
+# extended PR β of the operator-wizard substation-arc to mention the
+# substation flow). This script still works under the coexist+deprecate
+# posture; new operators should use the appropriate wizard subcommand
+# which writes the [detect] / [substation] block + the canonical
+# location_id + emits the operator.wizard_completed audit event.
+Write-Warning "bin/tnv-new-site.ps1 is deprecated. Solar inspections: use ``python -m tnv.wizard site``. Substation inspections: use ``python -m tnv.wizard substation`` (writes the [substation] block + NERC CIP classification + per-modality dispatch). Both wizards write the audit-dashboard tenant-isolation gate field + the YoY location_id + emit the audit event. See docs/operator/site-bootstrap.md (solar) or docs/operator/substation-bootstrap.md (substation). This script will continue working but is no longer the recommended path."
 
 # Find install root by walking up from this script's location
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
