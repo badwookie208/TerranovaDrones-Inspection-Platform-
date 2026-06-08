@@ -1,10 +1,11 @@
 """``python -m tnv.wizard`` CLI dispatcher.
 
-Ships three subcommands: ``preflight`` (PR α of the operator-wizard
+Ships four subcommands: ``preflight`` (PR α of the operator-wizard
 arc, #106), ``site`` (PR α of the operator-wizard site-arc, #118),
-and ``substation`` (PR α of the operator-wizard substation-arc, this
-PR). The dispatcher is plural so future arcs add ``customer`` /
-``etc.`` without restructuring.
+``substation`` (PR α of the operator-wizard substation-arc, #121),
+and ``customer`` (PR α of the operator-wizard customer-arc, this
+PR). The dispatcher is plural so future arcs add new subcommands
+without restructuring.
 """
 from __future__ import annotations
 
@@ -28,13 +29,11 @@ def cli(argv: list[str] | None = None) -> int:
             "platform-side trace."
         ),
         epilog=(
-            "Planned future subcommands (not yet shipped):\n"
-            "  customer  Bootstrap a new customers/<slug>/customer.toml —\n"
-            "            currently handled by bin/tnv-new-customer.ps1.\n"
-            "\n"
-            "See docs/scoping/operator-wizard-arc-2026-06-06.md +\n"
-            "docs/scoping/operator-wizard-site-arc-2026-06-07.md for the\n"
-            "wizard arcs' roadmaps."
+            "See docs/scoping/operator-wizard-*.md for the wizard\n"
+            "arcs' roadmaps. The wizard family now covers all three\n"
+            "operator-facing scaffolders (site / substation /\n"
+            "customer); bin/tnv-new-*.ps1 scripts stay working under\n"
+            "the coexist+deprecate posture."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -224,6 +223,59 @@ def cli(argv: list[str] | None = None) -> int:
         ),
     )
 
+    customer_parser = subparsers.add_parser(
+        "customer",
+        help=(
+            "Customer-onboarding wizard — scaffold a new "
+            "customers/<slug>/ directory + write the canonical "
+            "customer.toml + auto-generated transcript record from "
+            "the paper CUSTOMER-INTAKE.md form."
+        ),
+        description=(
+            "Walk the operator through the ~50 customer.toml fields "
+            "(14 blocks) in CUSTOMER-INTAKE.md section order. The "
+            "paper form stays canonical (section 10 free-form "
+            "context + sign-off + the site-list table don't fit "
+            "customer.toml); the wizard writes an auto-generated "
+            "transcript record next to customer.toml so the audit "
+            "trail for structured-field writes lives alongside the "
+            "file. Refuses to overwrite an existing customer dir — "
+            "archive manually first. Emits "
+            "`operator.wizard_completed` audit event with "
+            "wizard_kind=customer on a successful run."
+        ),
+    )
+    customer_parser.add_argument(
+        "--repo-root", type=Path, default=Path.cwd(),
+        help=(
+            "Repository root containing customers/ + "
+            "customers/_template/. Defaults to the current working "
+            "directory."
+        ),
+    )
+    customer_parser.add_argument(
+        "--customer-name", required=True,
+        help=(
+            "Customer organization name. Used as the legal_name "
+            "default + as the source of the auto-derived slug."
+        ),
+    )
+    customer_parser.add_argument(
+        "--slug-override", default="",
+        help=(
+            "Explicit slug; bypasses the auto-derive + confirm "
+            "step. Must match ^[a-z0-9-]+$."
+        ),
+    )
+    customer_parser.add_argument(
+        "--force", action="store_true",
+        help=(
+            "PS1 parity flag. The wizard refuses to overwrite an "
+            "existing customer dir regardless — archive manually "
+            "first."
+        ),
+    )
+
     args = parser.parse_args(argv)
 
     if args.subcommand == "preflight":
@@ -232,6 +284,8 @@ def cli(argv: list[str] | None = None) -> int:
         return _run_site(args)
     if args.subcommand == "substation":
         return _run_substation(args)
+    if args.subcommand == "customer":
+        return _run_customer(args)
 
     parser.error(f"unknown subcommand: {args.subcommand}")
     return 2
@@ -419,6 +473,74 @@ def _run_substation(args) -> int:
     print(f"  modality     = {result.answers.modality}")
     print(f"  NERC CIP     = {result.answers.nerc_cip_classification}")
     print(f"  subdirs      = {len(result.subdirs_created)} created")
+    return 0
+
+
+def _run_customer(args) -> int:
+    from tnv.audit_log import emit as audit_emit
+    from tnv.wizard.customer import run_wizard
+
+    if not args.customer_name.strip():
+        print(
+            "error: --customer-name is required + must be non-blank.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if not args.repo_root.is_dir():
+        print(
+            f"error: repo-root is not a directory: {args.repo_root}",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        result = run_wizard(
+            repo_root=args.repo_root,
+            customer_name=args.customer_name,
+            slug_override=args.slug_override,
+            force=args.force,
+            audit_emit=audit_emit,
+        )
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nwizard aborted; nothing written.", file=sys.stderr)
+        return 130
+
+    if not result.written:
+        if result.aborted_reason.startswith("customer_dir_exists"):
+            print(
+                f"\nerror: {result.aborted_reason[len('customer_dir_exists: '):]}",
+                file=sys.stderr,
+            )
+            return 2
+        if result.aborted_reason == "slug_confirm_cancelled":
+            print(
+                "\nslug confirm cancelled; nothing written.",
+                file=sys.stderr,
+            )
+            return 1
+        if result.aborted_reason == "confirm_declined":
+            print(
+                "\nwizard aborted at confirm prompt; nothing written.",
+                file=sys.stderr,
+            )
+            return 1
+        print(
+            f"\nwizard exited without writing: {result.aborted_reason}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"\nwrote {result.customer_toml_path}")
+    print(f"  slug        = {result.slug}")
+    print(f"  transcript  = {result.transcript_path.name}")
+    print(f"  subdirs     = {len(result.subdirs_created)} created")
     return 0
 
 
