@@ -84,11 +84,9 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**No active arc.** Site-bootstrap wizard arc closed at #119
-(memo #117 + PR α #118 + PR β #119); audit-log dashboard closed
-at #116; SDK-shim arc still has δ' (conditional) + ε' (external
-blocker) outstanding. The roadmap is quiet again — see the menu
-below for what the next session could pick up.
+**Active arc**: substation site-wizard. Memo at #120; PR α (the
+`python -m tnv.wizard substation` interactive wizard) is the
+natural next session — see prompt 1 below.
 
 ## How to use
 
@@ -101,42 +99,93 @@ prompt) first.
 
 ---
 
-## 1. Substation-variant site-bootstrap wizard (scoping memo)
+## 1. Substation site-wizard arc — PR α (interactive wizard)
 
 ```
-Extend the site-bootstrap wizard to the substation modality.
-Memo at docs/scoping/operator-wizard-site-arc-2026-06-07.md
-Q3 explicitly deferred substation to a follow-up PR if operator
-feedback justified it; the audit-dashboard arc closure introduced
-fleet-compliance queries against substation as well as solar, so
-substation sites also need [detect].tenant_id at bootstrap.
+Pick up PR α of the substation site-wizard arc. The scoping memo
+at docs/scoping/operator-wizard-substation-arc-2026-06-07.md
+(PR #120) shipped all 3 load-bearing decisions: separate
+`tnv.wizard substation` subcommand, always-ask NERC CIP with
+customer.toml default in brackets, single canonical defaults
+for v1.
 
-Don't write code yet. First write the scoping memo at
-docs/scoping/operator-wizard-substation-arc-2026-06-08.md
-following the established arc-memo template. The investigation
-half:
+Read the memo's PR α section first (~lines 200-260) for the
+concrete shape:
 
-- What's the substation [detect] schema (modality =
-  thermal_radiometric vs solar's source_type)? Read
-  tnv/substation.py + tests/test_substation*.py.
-- NERC CIP classification field (substation-only). Read the
-  compliance framework that drives it.
-- Mission-template defaults — substation flights have different
-  altitude/GSD/overlap than solar PV. Read
-  templates/mission_templates/ or compliance/ for the canonical
-  substation-grade geometries.
-- The substation [loss_model] doesn't exist; substation reports
-  surface different economics. What replaces it?
+  tnv/wizard/_common.py            (~50-80 LOC — extract
+                                    derive_short_id /
+                                    derive_location_id /
+                                    _slugify / _ask_* helpers
+                                    from site_defaults.py +
+                                    site.py; solar wizard's
+                                    imports update accordingly)
+  tnv/wizard/substation.py         (~350-450 LOC; SubstationAnswers
+                                    dataclass + _project_to_toml
+                                    + run_wizard mirroring site.py
+                                    shape but covering 5 blocks +
+                                    per-modality dispatch)
+  tnv/wizard/substation_defaults.py (~80-120 LOC; single canonical
+                                    defaults per Q3 + the NERC CIP
+                                    safety-prompt text + enum
+                                    validation)
+  tnv/wizard/cli.py edit           (~50 LOC; `substation`
+                                    subcommand with --customer-slug
+                                    / --bay-id / --voltage-level-kv
+                                    / --modality flags)
 
-Surface load-bearing decisions via AskUserQuestion: (1) one
-wizard with --vertical solar|substation vs separate
-`tnv.wizard site` + `tnv.wizard substation`? (2) NERC CIP
-classification: ask the operator vs inherit from customer
-profile? (3) substation flight defaults — single canonical set
-or per-customer (substation grids vary heavily)?
+Question flow: [site] (name, location, CRS; capacity_mw=0) →
+[customer] cascade summary → [flight] (date, pilot, pilot_credential,
+aircraft; no altitude/GSD/overlap — substation flights are bay-
+level ground inspection) → [substation] (voltage_level_kv,
+bay_id, modality, NERC CIP classification WITH SAFETY PROMPT) →
+[substation.ambient] (6 environmental fields) →
+[substation.load_context] (5 SCADA fields) →
+[substation.calibration] (4 base + 2 thermal-only) →
+[substation.<modality>] (per-modality paths) →
+confirm-before-write.
 
-Branch: scoping/operator-wizard-substation-arc. Open as PR #120.
-Memo only.
+Surface PR α's two open scope questions via AskUserQuestion
+before code:
+
+  Q1 — NERC CIP safety-prompt verbosity:
+    (a) full ~6-line verbatim text including 'DO NOT FLIP TO
+        public WITHOUT...'
+    (b) abbreviated 2-line summary + --show-nerc-help flag
+    (c) two-stage prompt: ask modality+bay first; separate
+        confirmation step requires operator to type the full
+        four-letter classification (recommended — friction at
+        the safety gate is the right tradeoff)
+
+  Q2 — modality default behavior:
+    (a) default to thermal_radiometric without asking; offer
+        --modality flag for the others
+    (b) always ask with thermal_radiometric as the prompt
+        default (recommended — operators bootstrap UV+thermal
+        sorties back-to-back; asking surfaces dispatch without
+        meaningful friction)
+
+Audit-event extension: operator.wizard_completed (event #37)
+gains wizard_kind=substation — same reserved-string list as
+'site' from the solar arc; no KNOWN_EVENT_TYPES update + no
+test_invariants narrative update needed. The audit emit's
+domain field is 'substation' (not solar's 'solar').
+
+New customer.toml field: [substation_defaults].nerc_cip_default
+(optional; one of BCSI / CEII / public / unknown; defaults to
+unknown). Wizard surfaces this as the bracketed prompt default
+per Q2 of the arc memo.
+
+Tests: ~30-35 in tests/test_wizard_substation.py covering
+question→TOML projection (every field; both thermal and
+uv_corona/visual_rgb sub-table shapes); stdin-driven E2E with
+customer profile fixture with + without [substation_defaults];
+NERC CIP validation (all 4 values + invalid rejection);
+short_id collision (refuse + suggest); confirm-decline; audit
+emit; legacy-fixture path; common-helpers drift-guard (solar
+wizard's imports still resolve through _common.py).
+
+Branch: feat/terranova-wizard-substation-bootstrap. Open as
+PR #121. ~500-650 LOC + ~30-35 tests.
 ```
 
 ---
