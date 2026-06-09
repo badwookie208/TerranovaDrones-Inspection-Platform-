@@ -1,5 +1,10 @@
 # Site-bootstrap wizard
 
+> **See also**: [`wizard-family.md`](wizard-family.md) — landing
+> page for all four operator wizards (preflight / customer /
+> site / substation) with a quick decision table for "which
+> wizard do I run?".
+
 Operator-facing walkthrough for `python -m tnv.wizard site` — the
 interactive scaffolder that creates `sites/<short_id>/` + the
 canonical `site.toml` for a new inspection.
