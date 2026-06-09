@@ -1,5 +1,10 @@
 # Customer-onboarding wizard
 
+> **See also**: [`wizard-family.md`](wizard-family.md) — landing
+> page for all four operator wizards (preflight / customer /
+> site / substation) with a quick decision table for "which
+> wizard do I run?".
+
 Operator-facing walkthrough for `python -m tnv.wizard customer` —
 the interactive scaffolder that creates `customers/<slug>/` + the
 canonical `customer.toml` + an auto-generated transcription record

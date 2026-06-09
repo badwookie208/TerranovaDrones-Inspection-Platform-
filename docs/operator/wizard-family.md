@@ -1,0 +1,230 @@
+# Wizard family rollup
+
+The platform ships four operator-facing wizards under
+`python -m tnv.wizard <subcommand>`. This page is the landing
+spot for "which wizard do I run?" + the cross-wizard cascade
+story + the consistent UX patterns that hold across all four.
+
+The individual walkthroughs are the source of truth for any one
+wizard's prompts + flags + troubleshooting. This rollup is the
+map.
+
+| Wizard | What it bootstraps | When to run | Walkthrough |
+|---|---|---|---|
+| `python -m tnv.wizard customer` | New `customers/<slug>/` profile | Phase 3.3 of customer onboarding (post-intake call) | [customer-onboarding.md](customer-onboarding.md) |
+| `python -m tnv.wizard site` | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
+| `python -m tnv.wizard substation` | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
+| `python -m tnv.wizard preflight` | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
+
+---
+
+## Quick decision table
+
+| I want to... | Run |
+|---|---|
+| Onboard a new customer | `tnv.wizard customer` |
+| Start a new solar PV inspection | `tnv.wizard site` |
+| Start a new substation inspection | `tnv.wizard substation` |
+| Transcribe the field-side pre-flight checklist | `tnv.wizard preflight <site_dir>` |
+| Bootstrap a site for a customer we haven't onboarded yet | `tnv.wizard customer` first, **then** the matching site wizard |
+| Re-flight an existing solar PV site at a new date | `tnv.wizard site` (the new `short_id` lands at `<customer>-<site>-<new-date>`; same `location_id` enables YoY trending) |
+
+If you're scaffolding a substation inspection for a utility
+customer, the order is **always** customer → substation: the
+substation wizard cascades `[substation_defaults].nerc_cip_default`
+out of `customer.toml`, so the customer profile has to land first.
+
+---
+
+## The cascade
+
+The four wizards form a small dependency graph:
+
+```
+                    tnv.wizard customer
+                            │
+                            │  cascades to ↓
+                            │  customer.toml [identity / branding /
+                            │  technical_defaults / economics_defaults /
+                            │  substation_defaults / ...]
+                            │
+                ┌───────────┴───────────┐
+                │                       │
+                ▼                       ▼
+        tnv.wizard site          tnv.wizard substation
+        (writes site.toml         (writes site.toml
+         for solar PV)             for substation)
+                │                       │
+                └───────────┬───────────┘
+                            │
+                            │  consumes ↓
+                            │  site.toml [detect / substation]
+                            │
+                            ▼
+                    tnv.wizard preflight
+                    (fills [pre_flight_gate] +
+                     [acquisition] on existing
+                     site.toml)
+```
+
+- **`customer`** is the root. It writes the cascade source
+  (`customer.toml`) the two site wizards read.
+- **`site`** and **`substation`** are siblings; pick the one
+  matching the inspection modality. Both consume `customer.toml`
+  + write their respective `[detect]` / `[substation]` blocks
+  that the audit-log dashboard's tenant-isolation gate keys on.
+- **`preflight`** runs against an *existing* `site.toml` —
+  later in the day, in the field with the paper intake form
+  filled in. It never creates a directory; it fills
+  `[pre_flight_gate]` + `[acquisition]` so `tnv.analyze` can
+  run.
+
+---
+
+## Consistent UX patterns across the family
+
+All four wizards share the same operator-facing conventions.
+Once you've used one, the others should feel familiar.
+
+### Prompt shape
+
+- **Inline form-section framing.** Each prompt shows the
+  corresponding paper-form question text above the actual
+  prompt, so operators transcribing post-call can match
+  visually.
+- **Defaults in brackets.** Press Enter to accept; type a value
+  to override.
+- **Enum choices inline.** Enum-typed fields list allowed
+  values inline (`(option1 / option2) [default]`) — no need to
+  remember the controlled vocabulary.
+- **Strict typed-input for safety-gate fields.** The substation
+  wizard's NERC CIP classification has **no** Enter-to-accept
+  default; operators type the four-letter classification
+  verbatim. Same `ask_exact()` helper (in
+  `tnv/wizard/_common.py`) is available to any future
+  safety-gate field.
+
+### Confirm-before-write
+
+Every wizard shows a summary of the projected fields + a
+`Write to disk? [Y/n]` prompt before any file lands. `n` aborts
+cleanly without touching the filesystem; `Ctrl-C` does the same.
+
+### Refuse-to-overwrite
+
+The site, substation, and customer wizards all refuse to
+overwrite an existing directory:
+
+- Site / substation wizards print a `short_id` collision error
+  + suggest a unique-suffix re-run.
+- Customer wizard prints a customer-dir-exists error + suggests
+  manual archive (`git mv customers/<slug> customers/<slug>-
+  archived-<date>`).
+- `--force` is accepted by the customer wizard for PS1 parity
+  but rejected with the same error.
+
+The preflight wizard is the exception — it writes against an
+*existing* `site.toml` by design; collision doesn't apply.
+
+### Audit-event emission
+
+All four wizards emit `operator.wizard_completed` (event #37)
+on successful write. The payload carries:
+
+- `wizard_kind`: `"preflight"` / `"site"` / `"substation"` /
+  `"customer"`.
+- `fields_written` or equivalent list of dotted TOML paths the
+  wizard touched.
+- Per-wizard identity context (e.g. `short_id` + `location_id`
+  for site/substation; `slug` + `legal_name` for customer;
+  `confirmed_by` + `confirmed_at_utc` for preflight).
+
+The event lands at the matching audit-log path:
+
+| Wizard | Audit-log path |
+|---|---|
+| preflight, site, substation | `<site_dir>/analysis/audit_log.jsonl` |
+| customer | `<customer_dir>/audit_log.jsonl` (customer-scope) |
+
+### Query the wizard history
+
+See [`audit-dashboard.md`](audit-dashboard.md) for the operator-
+facing query surface. Common queries operators run against
+wizard events:
+
+```powershell
+# Every wizard run by Acme over the last 30 days, any kind.
+python -m tnv.wizard.audit_dashboard query `
+    --tenant acme `
+    --event-type operator.wizard_completed `
+    --since 2026-05-09
+
+# Every substation wizard run across the fleet — useful for
+# audit-trail review of NERC CIP classifications written.
+python -m tnv.wizard.audit_dashboard query `
+    --cross-tenant --operator compliance-alice `
+    --event-type operator.wizard_completed `
+    --details.wizard_kind substation
+
+# Every customer wizard run (cross-tenant; customer.toml writes
+# don't bind to a single tenant for queries).
+python -m tnv.wizard.audit_dashboard query `
+    --cross-tenant --operator compliance-alice `
+    --event-type operator.wizard_completed `
+    --details.wizard_kind customer
+```
+
+The substation example above uses the `--details.wizard_kind`
+nested filter from PR γ of the audit-dashboard arc (#115); it
+matches case-insensitively per that arc's Q3 resolution.
+
+---
+
+## Migrating from `bin/tnv-new-*.ps1` scripts
+
+The four wizards have a 1:1 relationship to the legacy
+PowerShell scaffolders (except preflight, which has no PS1
+analogue):
+
+| PowerShell script | Wizard replacement |
+|---|---|
+| `bin/tnv-new-customer.ps1` | `python -m tnv.wizard customer` |
+| `bin/tnv-new-site.ps1` (solar) | `python -m tnv.wizard site` |
+| `bin/tnv-new-site.ps1` (substation use case) | `python -m tnv.wizard substation` |
+| _(no PS1)_ | `python -m tnv.wizard preflight` |
+
+All three PS1 scripts print a `Write-Warning` deprecation
+banner on every run pointing at the matching wizard. The PS1s
+continue to function under the coexist+deprecate posture; the
+banner is informational.
+
+Each per-wizard walkthrough carries a *Migrating from PS1*
+section with side-by-side old + new command examples + the
+gap-the-wizard-fills callout (e.g. PS1 site scaffolder doesn't
+write `[detect].tenant_id`; PS1 customer scaffolder fills only
+3 of ~50 `customer.toml` fields).
+
+---
+
+## Related work
+
+- Per-wizard walkthroughs:
+  [`customer-onboarding.md`](customer-onboarding.md) /
+  [`site-bootstrap.md`](site-bootstrap.md) /
+  [`substation-bootstrap.md`](substation-bootstrap.md) /
+  [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist) (preflight).
+- Customer-onboarding SOP:
+  [`docs/customer-onboarding-process.md`](../customer-onboarding-process.md)
+  Phase 3.3 + Phase 4.1.
+- Audit-log dashboard (consumer of
+  `operator.wizard_completed`):
+  [`audit-dashboard.md`](audit-dashboard.md).
+- Arc scoping memos: `docs/scoping/operator-wizard-*.md` —
+  five arcs (preflight + site + substation + customer + the
+  preflight original arc), 14 PRs total, all closed
+  2026-06-07 / 06-08.
+- Shared helpers: `tnv/wizard/_common.py` (slugify,
+  derive_short_id, derive_location_id, ask_string, ask_float,
+  ask_choice, ask_exact, today_iso_date). Drift-guarded so
+  every wizard's identity logic + prompt behavior stays
+  uniform.
