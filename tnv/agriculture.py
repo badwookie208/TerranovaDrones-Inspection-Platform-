@@ -65,6 +65,7 @@ from ml.inference.agriculture import detect, AgricultureDetection, MODEL_VERSION
 
 from . import agriculture_punchlist
 from .audit_log import emit as _audit_emit
+from ._stewardship import emit_stewardship_mode_run as _emit_stewardship_mode_run
 
 logger = logging.getLogger(__name__)
 
@@ -431,6 +432,13 @@ def run(site_dir: Path, *, force: bool = False) -> dict:
             "modality": modality,
             "data_classification": data_classification,
             "force": force,
+        },
+    )
+    _emit_stewardship_mode_run(
+        **_audit_common,
+        details={
+            "modality": modality,
+            "data_classification": data_classification,
         },
     )
 

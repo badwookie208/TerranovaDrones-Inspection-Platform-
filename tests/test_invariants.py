@@ -1036,7 +1036,25 @@ def test_audit_log_known_event_types_documented():
     to establish). Best-effort wrap on top of
     :func:`emit_platform_event`'s own defensive write — emit
     failure logs a warning + the dashboard run continues so the
-    operator's output is never lost behind an audit-write error."""
+    operator's output is never lost behind an audit-write error.
+    The 39th event is ``pipeline.stewardship_mode_run`` (added
+    2026-06-08 by PR α of the stewardship-mode enforcement arc —
+    closes the platform-engineering enforcement gap for ADR-0025).
+    Emitted from :func:`tnv._stewardship.emit_stewardship_mode_run`
+    once per ``tnv.methane.run()`` or ``tnv.agriculture.run()``
+    call, immediately after the existing ``pipeline.run_started``
+    emit. Severity = ``info``. Payload always carries
+    ``adr_reference="ADR-0025"`` + ``stewardship_mode_since=
+    "2026-06-21"`` + any per-domain detail dict passed through.
+    Cardinality = one emit per ``run()`` call (resolved 2026-06-08
+    via AskUserQuestion — matches the existing
+    ``pipeline.run_started`` cardinality so audit-dashboard
+    ``--event-type pipeline.stewardship_mode_run --tenant-id <X>``
+    queries surface fleet-use volume cleanly). Existing operators
+    (if any) see no behaviour change — no stderr warning, no
+    error, no flag (resolved 2026-06-08 via AskUserQuestion;
+    matches ADR-0025 §"Does NOT mean stewarded domains are
+    unsupported")."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -1076,6 +1094,7 @@ def test_audit_log_known_event_types_documented():
         "customer.edited",
         "customer.archived",
         "audit_dashboard.query_run",
+        "pipeline.stewardship_mode_run",
     }
     assert KNOWN_EVENT_TYPES == expected, (
         f"KNOWN_EVENT_TYPES mismatch.\n"
