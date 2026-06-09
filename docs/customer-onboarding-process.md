@@ -74,25 +74,58 @@ Section by section. Don't skip section 10 — the free-form context is where you
 learn whether to focus on speed, data ownership, or service when prioritizing
 their work. Capture in their own words.
 
-### 3.3 Scaffold the customer profile (5 min after the call)
+### 3.3 Run the customer-onboarding wizard (10–15 min after the call)
 
 ```powershell
+python -m tnv.wizard customer --customer-name "Acme Energy Holdings"
+```
+
+The wizard walks the filled-in `CUSTOMER-INTAKE.md` form
+section-by-section + writes the canonical `customer.toml` covering
+all 14 blocks (~50 fields), the auto-generated transcription
+record at `customers/<slug>/onboarding-transcript-<date>.md`,
+the `notes/` and `contracts/` subdirectories, and emits the
+`operator.wizard_completed` audit event. The slug is derived
+from the customer name; use `--slug-override` if you want a
+shorter strategic slug.
+
+The wizard's confirm-before-write step + audit-event emit
+cover the "what was transcribed when" forensic question. The
+transcript record pairs side-by-side with the paper form during
+sign-off review.
+
+After the wizard exits:
+
+1. Drop the customer's logo as `customers/<slug>/logo.png`.
+2. Save the filled-in `CUSTOMER-INTAKE.md` next to
+   `customer.toml` — it remains the human-readable record of
+   section 10 free-form context, sign-off signatures, and the
+   site-list table that don't fit `customer.toml`'s schema.
+3. Commit the customer profile to the repo
+   (`git add customers/<slug>/` — `.gitignore` blocks
+   `contracts/`).
+
+See [`docs/operator/customer-onboarding.md`](operator/customer-onboarding.md)
+for the question-by-question reference, the cascade map, and
+the troubleshooting list.
+
+#### Legacy / migration: `bin/tnv-new-customer.ps1`
+
+The PS1 scaffolder still works under the coexist+deprecate
+posture ([arc memo Q1](scoping/operator-wizard-customer-arc-2026-06-08.md))
+but fills only 3 of ~50 customer.toml fields:
+
+```powershell
+# Deprecated — fills only legal_name, slug, date_onboarded; the
+# remaining ~47 fields stay at template defaults.
 .\bin\tnv-new-customer.ps1 -CustomerName "Acme Energy Holdings" -Slug "acme-energy"
 ```
 
-This creates `customers/acme-energy/` with:
-- `customer.toml`
-- `CUSTOMER-INTAKE.md` (blank copy)
-- `logo.png` slot (drop their logo here)
-- `notes/` for ongoing relationship notes
-
-### 3.4 Transcribe + commit (10 min)
-
-1. Transcribe the structured fields from `CUSTOMER-INTAKE.md` into `customer.toml`.
-2. Drop their logo as `customers/<slug>/logo.png`.
-3. Save the filled-in `CUSTOMER-INTAKE.md` next to `customer.toml` — it becomes the
-   human-readable record of what was decided during onboarding.
-4. Commit the customer profile to the repo (`git add customers/<slug>/`).
+The PS1 prints a `Write-Warning` deprecation banner on every
+run. Customer profiles scaffolded via PS1 silently degrade the
+site+substation wizards' cascade quality at every site bootstrap
+that follows; hand-edit the remaining fields or re-run the
+wizard against a fresh slug.
 
 ---
 
