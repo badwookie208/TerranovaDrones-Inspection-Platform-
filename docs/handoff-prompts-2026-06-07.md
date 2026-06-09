@@ -107,33 +107,12 @@ prompt) first.
 
 ---
 
-## 1. SDK-shim ε' rig procurement check-in
+## 1. SDK-shim ε' rig procurement check-in ✅ STATUS CONFIRMED 2026-06-08 (PR #127)
 
-```
-Check the status of the blackbody rig procurement that gates
-PR ε' (SDK-shim arc validation closeout + production gate).
-External owner-side work tracked in docs/scoping/sdk-shim-
-validation-data-plan.md.
-
-Read docs/scoping/sdk-shim-arc-2026-06-05.md (the "PR ε'"
-section) + docs/scoping/sdk-shim-validation-data-plan.md.
-Identify what artifacts ε' needs from the platform-owner side
-(the blackbody rig + Option C reference R-JPEGs + a
-per-camera-family tolerance-band agreement).
-
-Then ask the platform-owner via AskUserQuestion: (1) rig
-procurement status (ordered / arrived / blocked); (2) any
-change in the Option A/B/C sourcing-plan decision; (3) timeline
-expectation for ε' unblock.
-
-Don't write code. Update the scoping memo's status header if
-any of the inputs have changed; otherwise close the session
-with a "status-confirmed, ε' still blocked, no actions taken"
-summary.
-
-Branch: docs/sdk-shim-status-2026-06-08. Open as PR #126 only
-if the memo updates.
-```
+Owner confirmed rig **ordered / sourcing in progress**. Q2
+(A + C) unchanged. Timeline open-ended. Memo + project memory
+updated. Re-check on a later session if ε' becomes load-bearing
+for a customer commitment.
 
 ---
 

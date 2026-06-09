@@ -1,6 +1,6 @@
 # Vendor SDK-shim arc — scoping memo
 
-**Status:** in flight. PRs α' + β' + γ' + γ.5 shipped (PRs #86 + #87 + #88 + #99 — **substation + solar vendor matrices now both closed end-to-end via flirpy + DJI**). γ.5's mission-level emit follow-up landed at PR #108 (2026-06-07). δ' (FLIR Atlas fallback) is conditional + may not ship; ε' (validation closeout) gates on Option C blackbody rig procurement. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only). PR γ.5 decisions resolved 2026-06-06 via AskUserQuestion: Q1 = **mission-level audit cardinality** (matches substation); Q2 = **three-tier distance precedence** (per-frame EXIF `drone-dji:RelativeAltitude` → mission-level intake → SDK embedded default; per-frame distance_source label flows through `frame_extractor_params` for future mission-level emit aggregation); Q3 = **M3T + M4T + H30T NUC EXIF validation** (closes the `tnv/exif_nuc.py` spike across all three camera families).
+**Status:** in flight. PRs α' + β' + γ' + γ.5 shipped (PRs #86 + #87 + #88 + #99 — **substation + solar vendor matrices now both closed end-to-end via flirpy + DJI**). γ.5's mission-level emit follow-up landed at PR #108 (2026-06-07). δ' (FLIR Atlas fallback) is conditional + may not ship; ε' (validation closeout) **rig procurement now in progress** — owner confirmed 2026-06-08 the blackbody rig is **ordered / sourcing**; Q2 sourcing-plan (A + C) unchanged; timeline open-ended. Once the rig arrives + reference R-JPEGs are captured per camera family, ε' is unblocked. Q2 sourcing path = **A + C** (platform-owner confirmed before PR β' started; blackbody rig procurement is the parallel external work). All three γ' decisions resolved + applied 2026-06-05 (no CI tier; implicit EULA; substation only). PR γ.5 decisions resolved 2026-06-06 via AskUserQuestion: Q1 = **mission-level audit cardinality** (matches substation); Q2 = **three-tier distance precedence** (per-frame EXIF `drone-dji:RelativeAltitude` → mission-level intake → SDK embedded default; per-frame distance_source label flows through `frame_extractor_params` for future mission-level emit aggregation); Q3 = **M3T + M4T + H30T NUC EXIF validation** (closes the `tnv/exif_nuc.py` spike across all three camera families).
 **Date:** 2026-06-05 (memo + PRs α' + β' + γ' all)
 **Driver:** PR γ of the camera-calibration arc surfaced (and explicitly
 deferred) the structural fact that `thermography/extract/*` is fully
@@ -314,8 +314,11 @@ closed end-to-end. **Two follow-ups remain on the arc's plan**:
   install" to "shipped as the canonical path"; arc-closure memo.
   **Gates on Option C blackbody rig procurement** — the platform
   owner's parallel external work tracked in the Q2 sourcing-plan
-  decision. Until the rig + reference R-JPEGs are in hand, ε'
-  can't run its accuracy sweep.
+  decision. **Rig status as of 2026-06-08: ordered / sourcing in
+  progress** (confirmed via the SDK-shim status check-in session).
+  Q2 (A + C) unchanged; timeline open-ended. Once the rig arrives +
+  reference R-JPEGs are captured per camera family, ε' is
+  unblocked.
 
 - **PR δ' (FLIR Atlas SDK fallback)** is **conditional** and may
   never ship. The original memo flagged it as "drop only when a
