@@ -62,6 +62,31 @@ via AskUserQuestion before any code; all four PRs clean first-try
 CI green. **Cumulative dashboard surface: 126 tests across
 walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 
+**Phase 5** (2026-06-08 continuation): **PR #126 → #130** — five
+more PRs across two arcs + standalone work:
+- PR #126 — wizard-family rollup landing page (`docs/operator/
+  wizard-family.md`); 230 lines indexing all four wizards.
+- PR #127 — SDK-shim ε' rig procurement check-in. Owner confirmed
+  blackbody rig **ordered / sourcing in progress**; scoping memo
+  + project memory updated.
+- PR #128 — SDK-shim ε's rig-independent half: SDK-absent IEC
+  validity gate in `tnv.detect._run_detect_body`. New
+  `_should_warn_missing_sdk_binding(source_type)` helper +
+  `tests/test_detect_sdk_absent_gate.py` (5 end-to-end emit tests).
+  Closes the audit-trail gap of ε' without waiting on the rig.
+- PR #129 — stale operator-wizard arc memo header refresh ("in
+  flight" → "✅ ARC COMPLETE"; PR β annotation).
+- PR #130 — **stewardship-mode enforcement arc scoping memo**
+  (`docs/scoping/stewardship-mode-arc-2026-06-08.md`). Memo-only;
+  2 PRs planned. All four load-bearing decisions resolved via
+  AskUserQuestion: **audit-log emit only** at runtime (event
+  #38; existing operators unaffected), **`@pytest.mark.stewardship`
+  marker** + drift-guard for new methane/agriculture test files,
+  **`docs/operator/stewardship-mode.md`** landing page + cross-
+  links, **NAICS-prefix-detection info callout** in
+  `tnv.wizard customer`. Closes the platform-engineering
+  enforcement gap for ADR-0025.
+
 ## State at this checkpoint
 
 - **Camera-calibration arc** ✅ COMPLETE (#82-85).
@@ -292,32 +317,107 @@ Don't write any code in this session. Survey + report only.
 
 ---
 
+---
+
+## 6. Stewardship-mode enforcement arc PR α (RECOMMENDED next move)
+
+```
+Implement PR α of the stewardship-mode enforcement arc. Scoping
+memo at docs/scoping/stewardship-mode-arc-2026-06-08.md (PR #130)
+locks all four arc-level load-bearing decisions.
+
+PR α ships three entangled surfaces:
+1. New tnv/_stewardship.py helper (~50-80 LOC):
+   STEWARDSHIP_DOMAINS frozenset; STEWARDSHIP_NAICS_PREFIXES;
+   is_stewardship_domain(); is_stewardship_naics();
+   emit_stewardship_mode_run() wrapper around tnv.audit_log.emit.
+2. tnv/methane.py + tnv/agriculture.py orchestrators gain one
+   call to emit_stewardship_mode_run after the existing
+   pipeline.run_started emit. New event:
+   pipeline.stewardship_mode_run (#38) added to
+   tnv/audit_log.py:KNOWN_EVENT_TYPES + drift-guard in
+   tests/test_invariants.py.
+3. New @pytest.mark.stewardship marker registered in
+   conftest.py pytest_configure + drift-guard at
+   tests/test_stewardship_marker_discipline.py: walks
+   tests/test_methane*.py + tests/test_agriculture*.py + fails
+   if new files lack the marker (existing files grandfathered
+   via _EXISTING_STEWARDSHIP_TEST_FILES allowlist captured at
+   this PR's commit).
+4. tnv/wizard/customer.py _collect_answers gains a NAICS-prefix
+   check at the naics prompt; surfaces a one-line info callout
+   if the typed value matches stewardship prefixes (no block,
+   no customer.toml impact).
+
+Tests: ~25-30 in tests/test_stewardship.py (new module) +
+3-5 in tests/test_wizard_customer.py (NAICS callout matrix).
+Coverage: domain classifier matrix; NAICS classifier matrix;
+emit fires on stewardship pipelines / silent on solar/substation;
+pytest-marker drift-guard round-trip; wizard NAICS callout.
+
+Surface PR-level open questions via AskUserQuestion before code:
+- Emit cardinality (per-run vs per-process; lean: per-run).
+- Allowlist freezing strategy (snapshot vs dynamic; lean:
+  snapshot).
+- NAICS classifier scope (prefix vs exact-code; lean: prefix).
+
+Branch: feat/terranova-stewardship-mode-enforcement. Open as
+PR #131.
+```
+
+---
+
+## 7. Stewardship-mode enforcement arc PR β
+
+```
+Land PR β of the stewardship-mode enforcement arc (after PR α
+ships). Scoping memo at
+docs/scoping/stewardship-mode-arc-2026-06-08.md.
+
+PR β ships the docs visibility layer:
+1. NEW docs/operator/stewardship-mode.md (~150-200 lines).
+   Sections: Quick summary (cites ADR-0025); Affected pipelines
+   (tnv.methane + tnv.agriculture); Existing-operator posture;
+   What changes for new investment (the four ADR-0025 "No
+   new..." rules); Reactivation path (supersession ADR template);
+   Audit-trail visibility (pipeline.stewardship_mode_run query
+   example using the audit-dashboard PR γ --details.<path>
+   filter); Cross-references.
+2. Top-of-file callout in docs/operator/how-to-run.md.
+3. Cross-reference in docs/operator/wizard-family.md "Related
+   work" section.
+4. ~5 drift-guards in tests/test_stewardship_mode_docs.py:
+   page exists, carries the canonical event name, cites
+   ADR-0025, lists both stewardship domains, back-links resolve.
+
+Open Q for PR β start: how-to-run.md callout placement (top-of-
+file banner vs per-domain pipeline section; lean: top-of-file).
+
+Branch: docs/terranova-stewardship-mode-docs. Open as PR #132.
+Closes the arc.
+```
+
+---
+
 ## What I'd recommend for the next session
 
-The roadmap is **quiet**. No arc is mid-flight; no small follow-ups
-are queued. The recommendation menu below ranks by customer-value /
-scope ratio.
+The stewardship-mode enforcement arc just got scoped at PR #130.
+**Prompt 6 (PR α) is the recommended next move** — closes the
+platform-engineering enforcement gap for ADR-0025 (the strategic-
+focus pivot from 2026-06-21), takes ~1 session, and unblocks
+PR β as the close-out. All four arc-level load-bearing decisions
+already resolved at memo time so PR α starts with only three
+small open scope questions (all "lean toward the recommendation"
+tier).
 
-Prompt 2 (audit-log dashboard arc) is the most strategically
-valuable move — materially upgrades the platform's compliance posture
-and #108's `distance_source_counts` payload is exactly the kind of
-query a fleet-compliance dashboard would surface. Multi-PR scope;
-starts with a memo so the next session can hand off cleanly.
+Prompt 7 (PR β) follows immediately after PR α ships — mechanical
+docs PR; closes the arc.
 
-Prompt 1 (site-bootstrap wizard scoping memo) is the right move if
-the operator-wizard arc's customer-feedback signal stayed strong
-(the new-hire critique that drove the arc was a single conversation —
-hold off until at least one more operator session validates the
-pattern in the field).
+Prompt 2 (look-around survey) is the right move if the platform
+owner wants a quick state snapshot before picking; the roadmap
+has gotten busier since the 2026-06-07 close so a survey could
+help orient.
 
-Prompt 3 (thumbnail byte-stability) is the smallest-scope tidy
-follow-up — clears the demo-regen noise PR #111's commit body
-flagged. ~5 LOC + a regen.
-
-Prompt 4 (SDK-shim PR ε' check-in) is the right move if the
-platform-owner has progressed the blackbody rig procurement since
-2026-06-05; otherwise it's a no-op session.
-
-**Skip**: SDK-shim PR ε' implementation itself (still blocked on
-external rig procurement) and PR δ' (FLIR Atlas — conditional; no
-customer driver yet).
+**Skip**: SDK-shim PR ε' rig-dependent half (still blocked on
+external rig procurement; status confirmed at #127). PR δ'
+(FLIR Atlas — conditional; no customer driver yet).
