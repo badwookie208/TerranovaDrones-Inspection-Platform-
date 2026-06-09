@@ -636,6 +636,107 @@ def test_wizard_nerc_cip_default_invalid_value_falls_back(tmp_path, caplog):
 
 
 # --------------------------------------------------------------------------- #
+# Stewardship-mode NAICS callout (PR α of stewardship arc)                     #
+# --------------------------------------------------------------------------- #
+
+
+def _happy_path_with_naics(naics: str) -> tuple[str, ...]:
+    """Variant of _happy_path_script() that overrides the naics
+    response. The naics field is the 3rd entry of section_defaults
+    (§1 prompts in order: legal_name, trade_name, naics,
+    master_agreement, nda_on_file)."""
+    base = list(_happy_path_script())
+    # base layout: 1 slug response + section_defaults (75 entries) + 1 confirm.
+    # naics is at index 1 (slug) + 2 (legal_name, trade_name) = 3.
+    base[3] = naics
+    return tuple(base)
+
+
+def test_wizard_naics_prompt_shows_stewardship_callout_for_oilgas(
+    tmp_path, capsys,
+):
+    """Operator types an O&G NAICS (211120 = Crude Petroleum
+    Extraction); wizard surfaces the inline info callout citing
+    ADR-0025 + the operator docs landing page (PR β)."""
+    repo = _make_repo(tmp_path)
+    run_wizard(
+        repo_root=repo,
+        customer_name="Permian Producer LLC",
+        prompt=_scripted_prompt(*_happy_path_with_naics("211120")),
+    )
+    out = capsys.readouterr().out
+    assert "stewardship mode" in out
+    assert "ADR-0025" in out
+    assert "docs/operator/stewardship-mode.md" in out
+
+
+def test_wizard_naics_prompt_shows_stewardship_callout_for_agriculture(
+    tmp_path, capsys,
+):
+    """Operator types an agriculture NAICS (111110 = Soybean
+    Farming); same callout fires."""
+    repo = _make_repo(tmp_path)
+    run_wizard(
+        repo_root=repo,
+        customer_name="Plains Farm Co",
+        prompt=_scripted_prompt(*_happy_path_with_naics("111110")),
+    )
+    out = capsys.readouterr().out
+    assert "stewardship mode" in out
+    assert "ADR-0025" in out
+
+
+def test_wizard_naics_prompt_silent_for_solar_default(
+    tmp_path, capsys,
+):
+    """Default NAICS (221114 = Solar Electric Power Generation)
+    is the wizard's hard-coded default for the solar focus
+    modality. The callout must NOT fire."""
+    repo = _make_repo(tmp_path)
+    run_wizard(
+        repo_root=repo,
+        customer_name="Acme Solar",
+        prompt=_scripted_prompt(*_happy_path_script()),
+    )
+    out = capsys.readouterr().out
+    assert "stewardship mode" not in out
+
+
+def test_wizard_naics_prompt_silent_for_substation_naics(
+    tmp_path, capsys,
+):
+    """NAICS 221121 (Electric Bulk Power Transmission and Control)
+    is the in-focus substation modality. Callout silent."""
+    repo = _make_repo(tmp_path)
+    run_wizard(
+        repo_root=repo,
+        customer_name="Grid Utility Co",
+        prompt=_scripted_prompt(*_happy_path_with_naics("221121")),
+    )
+    out = capsys.readouterr().out
+    assert "stewardship mode" not in out
+
+
+def test_wizard_naics_callout_does_not_change_customer_toml(
+    tmp_path, capsys,
+):
+    """The callout is print-only: writing a stewardship NAICS
+    still lands the value verbatim in customer.toml. The wizard
+    doesn't loop, block, or rewrite the NAICS."""
+    repo = _make_repo(tmp_path)
+    result = run_wizard(
+        repo_root=repo,
+        customer_name="Permian Producer LLC",
+        prompt=_scripted_prompt(*_happy_path_with_naics("211120")),
+    )
+    assert result.written is True
+    doc = tomllib.loads(
+        result.customer_toml_path.read_text(encoding="utf-8"),
+    )
+    assert doc["identity"]["naics"] == "211120"
+
+
+# --------------------------------------------------------------------------- #
 # CLI surface                                                                  #
 # --------------------------------------------------------------------------- #
 

@@ -424,6 +424,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "customer.edited",
         "customer.archived",
         "audit_dashboard.query_run",
+        "pipeline.stewardship_mode_run",
     }
 )
 

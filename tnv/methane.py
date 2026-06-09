@@ -37,6 +37,7 @@ from ml.inference.oil_gas.methane import detect, MethaneDetection, MODEL_VERSION
 
 from . import methane_punchlist
 from .audit_log import emit as _audit_emit
+from ._stewardship import emit_stewardship_mode_run as _emit_stewardship_mode_run
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +374,10 @@ def run(site_dir: Path, *, force: bool = False) -> dict:
         event_type="pipeline.run_started",
         severity="info",
         details={"sensor_type": sensor_type, "force": force},
+    )
+    _emit_stewardship_mode_run(
+        **_audit_common,
+        details={"sensor_type": sensor_type},
     )
 
     try:
