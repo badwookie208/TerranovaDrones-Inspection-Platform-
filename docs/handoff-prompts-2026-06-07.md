@@ -84,10 +84,17 @@ walker/query/cli/saved_queries/csv/details_filter/meta_audit.**
 - **2026-06-07 small follow-ups**: all three shipped (#109 + #110
   + #111).
 
-**Active arc**: customer-onboarding wizard, 1/2 PRs in (memo
-#123, PR α at #124). PR β (PS1 deprecation banner + operator
-docs page + Phase 3.3/3.4 SOP rewrite) is the natural next
-session — see prompt 1 below.
+**No active arc.** Customer-onboarding wizard arc closed at #125
+(memo #123 + PR α #124 + PR β #125); substation site-wizard
+closed at #122; solar site-wizard closed at #119; audit-log
+dashboard closed at #116. **The entire operator-wizard family
+is now closed** — all three scaffolders (customer / site /
+substation) shipped under the same coexist+deprecate posture
+for the legacy `bin/tnv-new-*.ps1` scripts. SDK-shim arc still
+has δ' (conditional) + ε' (external blocker) outstanding.
+
+The roadmap is genuinely quiet for the first time today — see
+the menu below for what the next session could pick up.
 
 ## How to use
 
@@ -100,68 +107,91 @@ prompt) first.
 
 ---
 
-## 1. Customer-onboarding wizard arc — PR β (PS1 banner + docs)
+## 1. SDK-shim ε' rig procurement check-in
 
 ```
-Pick up PR β of the customer-onboarding wizard arc. PR α (#124)
-shipped `tnv.wizard customer` with all 14 customer.toml blocks
-+ the transcript-record dual-write + the two-step slug confirm
-+ the refuse-to-overwrite posture. PR β closes the docs loop
-per Q1 of the arc memo (coexist + deprecate in docs).
+Check the status of the blackbody rig procurement that gates
+PR ε' (SDK-shim arc validation closeout + production gate).
+External owner-side work tracked in docs/scoping/sdk-shim-
+validation-data-plan.md.
 
-Three deliverables:
+Read docs/scoping/sdk-shim-arc-2026-06-05.md (the "PR ε'"
+section) + docs/scoping/sdk-shim-validation-data-plan.md.
+Identify what artifacts ε' needs from the platform-owner side
+(the blackbody rig + Option C reference R-JPEGs + a
+per-camera-family tolerance-band agreement).
 
-1. bin/tnv-new-customer.ps1 — add a 6-line Write-Warning
-   deprecation banner at the top of the script execution path
-   pointing operators at `python -m tnv.wizard customer` +
-   docs/operator/customer-onboarding.md. Matches the solar +
-   substation PR β banner pattern. PS1 continues to function;
-   the banner is informational.
+Then ask the platform-owner via AskUserQuestion: (1) rig
+procurement status (ordered / arrived / blocked); (2) any
+change in the Option A/B/C sourcing-plan decision; (3) timeline
+expectation for ε' unblock.
 
-2. docs/operator/customer-onboarding.md (NEW) — operator
-   walkthrough modeled on docs/operator/site-bootstrap.md +
-   docs/operator/substation-bootstrap.md. Sections: Quick
-   start (with --customer-name + --slug-override flags),
-   When to use this vs site/substation wizards (customer-vs-
-   inspection differentiation), Customer profile schema +
-   the 14-block cascade map, Intake form section ↔ TOML field
-   mapping (the table from the arc memo's Investigation
-   section), Question flow, Slug derivation + collision
-   posture (Q1 two-step), Transcript record format (Q2 — one
-   section per form section, Q/A tables), Refuse-to-overwrite
-   posture (Q3 + --force ineffective), Example transcript,
-   Subdirectory scaffold (notes/ + contracts/), Audit-event
-   emit (wizard_kind=customer + domain=platform), Migrating
-   from PS1, Troubleshooting.
+Don't write code. Update the scoping memo's status header if
+any of the inputs have changed; otherwise close the session
+with a "status-confirmed, ε' still blocked, no actions taken"
+summary.
 
-3. docs/customer-onboarding-process.md Phase 3.3 + 3.4 — the
-   SOP today has two steps: 3.3 'Scaffold the customer profile'
-   (PS1 invocation) + 3.4 'Transcribe + commit' (manual
-   transcription from CUSTOMER-INTAKE.md). The wizard
-   consolidates both. PR β's rewrite collapses to a single
-   Phase 3.3 step ('Run the wizard') + demotes PS1 to a
-   Legacy / migration subsection.
+Branch: docs/sdk-shim-status-2026-06-08. Open as PR #126 only
+if the memo updates.
+```
 
-Surface PR β's one open scope question via AskUserQuestion
-before code:
+---
 
-  Q1 — Phase 3.3/3.4 consolidation: collapse to a single
-    Phase 3.3 (recommended; the wizard's audit emit +
-    transcript record cover the 'what was transcribed when'
-    forensic question that motivated the two-step split), or
-    keep the two-step structure for legibility?
+## 2. "Look around first" survey
 
-Tests: ~5 in tests/test_customer_onboarding_docs.py — drift-
-guard that the new operator docs page exists + carries the
-`python -m tnv.wizard customer` command string + lists every
-PROMPT_CONTEXT key (drift-guard against schema additions);
-PS1 banner mentions the wizard + the operator docs page;
-Phase 3.3/3.4 rewrite recommends the wizard before the PS1
-reference + the PS1 reference lives under a 'Legacy /
-migration' subsection (same shape as solar PR β).
+```
+Survey the platform's current state + recommend what to do
+next. The whole operator-wizard family closed today (customer
+at #125, substation at #122, solar at #119) so the roadmap is
+quieter than it's been all session.
 
-Branch: docs/terranova-wizard-customer-onboarding-deprecation.
-Open as PR #125. ~30-50 LOC docs + ~5 tests.
+Required reads:
+- docs/handoff-prompts-2026-06-07.md (this file).
+- All `docs/scoping/*-arc-*.md` files (5+ closed arcs already).
+- Project memory (memory/MEMORY.md) — user context + arc state.
+- git log --oneline --merges -25 — last 25 merges.
+
+Then report back (under 400 words):
+- One sentence summarizing platform state.
+- Three concrete moves the next session could pick up, ranked
+  by customer value / scope ratio.
+- Any drift between the scoping memos + actual code (run a
+  quick grep for "TODO:" or "XXX:" in tnv/).
+- One question for the platform owner if you genuinely need a
+  decision before recommending.
+
+Don't write any code in this session. Survey + report only.
+```
+
+---
+
+## 3. Wizard-family rollup walkthrough
+
+```
+The operator-wizard family closed today with 4 arcs + 14 PRs
++ ~3700 wizard LOC + ~100 wizard tests across preflight, site,
+substation, and customer. There's no single docs page that
+walks through the whole family — each wizard has its own
+walkthrough but no rollup explaining when to use which.
+
+Write docs/operator/wizard-family.md — a thin landing page
+that:
+
+- Names all four wizards (preflight / customer / site /
+  substation) and links to each walkthrough.
+- Carries a decision table: "I want to bootstrap X" →
+  "use wizard Y".
+- Explains the cascade: customer.toml → site/substation
+  cascade source; preflight wizard runs against site.toml
+  AFTER bootstrap.
+- Notes the consistent UX patterns (operator-facing prompts;
+  confirm-before-write; refuse-to-overwrite; audit-event
+  emission; coexist+deprecate posture vs PS1).
+- Cross-references the audit-dashboard for
+  `operator.wizard_completed` event #37 queryability.
+
+Branch: docs/terranova-wizard-family-rollup. Open as PR #126.
+~150-200 LOC docs + ~5 drift-guards.
 ```
 
 ---

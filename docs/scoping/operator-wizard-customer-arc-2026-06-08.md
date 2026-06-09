@@ -1,8 +1,10 @@
 # Operator-wizard customer-onboarding arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #124, 2026-06-08). All
-four arc-level + three PR-α-specific load-bearing decisions
-resolved 2026-06-08 via AskUserQuestion before any code:
+**Status:** ✅ **ARC COMPLETE.** Both PRs shipped (PRs #124 +
+#125, 2026-06-08). PR β (#125) closed the arc. All four arc-
+level + four per-PR load-bearing decisions resolved 2026-06-08
+via AskUserQuestion before any code (arc-level four below;
+per-PR resolutions recorded in each PR's section):
 **Q1 session shape = single-session for v1**
 (matches existing wizards' shape; operators run during Phase 3.4
 post-call transcription like PS1 today; pause/resume is a
@@ -308,10 +310,18 @@ untouched.
   pattern); audit-event emit verification; missing template
   directory raises FileNotFoundError.
 
-### PR β — PS1 deprecation + customer-onboarding SOP rewrite + operator walkthrough (~50 LOC docs + ~5 tests)
+### PR β — PS1 deprecation + customer-onboarding SOP rewrite + operator walkthrough ✅ SHIPPED (PR #125, 2026-06-08)
 
-**The cleanup layer.** Closes the docs loop matching the solar +
-substation PR β pattern.
+~50 LOC docs + ~5 tests as scoped; **as-shipped: 4 files, +737
+/ -13 LOC, +25 drift-guards + 488-line operator walkthrough**.
+Clean first-try CI green on every shard. One PR-β-specific
+decision confirmed via AskUserQuestion before code: **Q1 Phase
+3.3/3.4 consolidation = collapse to a single Phase 3.3** (the
+wizard's confirm-before-write + audit emit + transcript cover
+the forensic question that motivated the original split).
+
+**The cleanup layer** is in. Closes the docs loop matching the
+solar + substation PR β pattern.
 
 - `bin/tnv-new-customer.ps1`: 6-line `Write-Warning` banner at
   the top of the script execution path pointing operators at
