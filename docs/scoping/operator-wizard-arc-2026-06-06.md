@@ -1,13 +1,17 @@
 # Operator wizard arc — scoping memo
 
-**Status:** in flight. PR α shipped (PR #106) + PR α.1 shipped (PR
-#107 — KMZ auto-populate of the `[flight]` block + confirm-before-
-write, driven by the 2026-06-06 new-hire critique re-asked
-mid-session). PR β polish remains open (docs page update; `.toml.
-example` file; `--help` summary). All four original load-bearing
-decisions resolved 2026-06-06 via AskUserQuestion before code; PR
-α.1's two extra decisions (KMZ drift posture + confirm-step scope)
-resolved 2026-06-06 same-day.
+**Status:** ✅ **ARC COMPLETE.** All three PRs shipped (PRs #106 +
+#107 + #110). PR α shipped 2026-06-06 (PR #106) + PR α.1 shipped
+same-day (PR #107 — KMZ auto-populate of the `[flight]` block +
+confirm-before-write, driven by the 2026-06-06 new-hire critique
+re-asked mid-session). PR β polish closed the arc at PR #110
+(2026-06-07) — `PreflightGateError` fix-path message, operator
+walkthrough rewrite, `PRE-FLIGHT-INTAKE-COMPLETED.toml.example`
+reference, `python -m tnv.wizard --help` polish. All four
+original load-bearing decisions resolved 2026-06-06 via
+AskUserQuestion before code; PR α.1's two extra decisions (KMZ
+drift posture + confirm-step scope) resolved 2026-06-06
+same-day.
 **Date:** 2026-06-06 (memo + opening branch)
 **Driver:** New-hire usability review at the close of the 2026-06-06
 session flagged the **#1 friction point** for junior operators: the
@@ -181,23 +185,29 @@ not-written paths: `"iec_stop"` vs `"confirm_declined"`.
 5 new tests; full suite 1873 passed. No drift-guard update
 required (no new event type).
 
-### PR β — Wizard discoverability + new-hire ergonomics
+### PR β — Wizard discoverability + new-hire ergonomics ✅ SHIPPED (PR #110, 2026-06-07)
 
-~150 LOC + tests + docs. **The polish layer.**
+~150 LOC + tests + docs as scoped; closed the arc the next session
+after PR α + α.1. No PR-β-specific open scope questions (the memo
+flagged "mechanical polish; no open decisions"). Clean first-try
+CI green on every shard.
 
-- Update `tnv.preflight.PreflightGateError`'s message to include the
-  wizard suggestion: "no pre-flight checklist on file. Run
+- Updated `tnv.preflight.PreflightGateError`'s message to include
+  the wizard suggestion: "no pre-flight checklist on file. Run
   `python -m tnv.wizard preflight <site_dir>` to fill it in
-  interactively, or transcribe the paper PRE-FLIGHT-INTAKE form by
-  hand." Closes the "gate fires + no fix path" friction explicitly.
+  interactively, or transcribe the paper PRE-FLIGHT-INTAKE form
+  by hand." Closed the "gate fires + no fix path" friction
+  explicitly.
 - `docs/operator/how-to-run.md` updated with the wizard as the
-  primary path; the manual TOML edit demoted to "advanced" section.
+  primary path; the manual TOML edit demoted to "advanced"
+  section.
 - New `customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example`
   showing a fully-filled `[pre_flight_gate]` block for operators
   who prefer copy-paste over the wizard.
-- A `python -m tnv.wizard --help` summary that surfaces every
-  subcommand the wizard offers (future-proofs for `tnv.wizard site`
-  / `tnv.wizard customer` from later arcs).
+- `python -m tnv.wizard --help` polish surfacing every subcommand
+  — future-proofed for the `site` / `substation` / `customer`
+  subcommands the later arcs (#118 / #121 / #124) added without
+  restructuring.
 
 ## Open scope questions — decide before each PR lands
 
