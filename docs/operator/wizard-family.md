@@ -219,6 +219,9 @@ write `[detect].tenant_id`; PS1 customer scaffolder fills only
 - Audit-log dashboard (consumer of
   `operator.wizard_completed`):
   [`audit-dashboard.md`](audit-dashboard.md).
+- Stewardship mode (informs the customer wizard's NAICS
+  callout for O&G + agriculture customers):
+  [`stewardship-mode.md`](stewardship-mode.md).
 - Arc scoping memos: `docs/scoping/operator-wizard-*.md` —
   five arcs (preflight + site + substation + customer + the
   preflight original arc), 14 PRs total, all closed

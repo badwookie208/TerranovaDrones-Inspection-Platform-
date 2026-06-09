@@ -9,6 +9,15 @@ you remember isn't where you expect it, see
 [`migration.md`](migration.md) — most of those flows now live inside
 the GUI.
 
+> **Stewardship-mode notice**: methane + agriculture inspection
+> workflows are in stewardship mode per
+> [ADR-0025](../adr/ADR-0025-platform-focus-solar-substation.md).
+> Pipelines run unchanged for existing operators; new investment
+> in those domains is paused. See
+> [`stewardship-mode.md`](stewardship-mode.md) for the
+> operational details (runtime emit, pytest marker discipline,
+> customer-wizard NAICS callout, reactivation path).
+
 ---
 
 ## Quick start (the four-step happy path)
