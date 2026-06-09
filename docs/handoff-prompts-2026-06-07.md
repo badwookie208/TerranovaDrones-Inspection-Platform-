@@ -1,5 +1,12 @@
 # Handoff prompts — 2026-06-07 checkpoint (late session, post-loop)
 
+> ⚠️ **Superseded 2026-06-09 by
+> [`handoff-prompts-2026-06-09.md`](handoff-prompts-2026-06-09.md)**
+> after the stewardship-mode enforcement arc closed at #133.
+> This file is preserved for history. Pick prompts from the
+> newer doc.
+
+
 Pickup prompts for the next Claude Code session. Each one is
 self-contained and pastes cleanly into a fresh conversation; they
 explicitly reference the in-repo scoping memos and project memory so

@@ -1,7 +1,15 @@
 # Stewardship-mode enforcement arc — scoping memo
 
-**Status:** memo-only. All four load-bearing decisions resolved
-2026-06-08 via AskUserQuestion before any code:
+**Status:** ✅ ARC COMPLETE (2026-06-09). PR #130 (memo) + PR
+#132 (α: runtime emit + pytest marker + wizard NAICS callout)
++ PR #133 (β: operator docs landing page + cross-links) all
+shipped. The strategic-focus posture from ADR-0025 is now
+enforced at every layer a future agent / platform owner would
+touch when contemplating new methane / agriculture work
+(strategic → code-runtime → test-time → customer-onboarding →
+operator-docs → model-cards). All four arc-level + three PR-α-
+specific + one PR-β-specific load-bearing decisions resolved
+2026-06-08 / 06-09 via AskUserQuestion before any code:
 **Q1 runtime posture = audit-log emit only** (info-severity
 `pipeline.stewardship_mode_run` event per stewardship pipeline
 run; existing operators see no behavior change; dashboard can
@@ -343,6 +351,63 @@ locked.
   load-bearing driver; call out that PR β closes the docs
   loop.
 
+## As shipped (2026-06-09)
+
+### PR #132 — α (runtime emit + pytest marker + wizard NAICS callout)
+
+Shipped 2026-06-08; 4 CI shards green (operator shard rerun
+once for the documented intermittent Qt resource-leak crash;
+clean second run). All three PR-α-specific open scope questions
+resolved via AskUserQuestion before code (per-run cardinality;
+snapshot allowlist; prefix-match NAICS).
+
+Concrete deltas vs. memo:
+
+- **Event number is #39, not #38** as the memo originally
+  scoped. The audit-dashboard arc claimed #38
+  (`audit_dashboard.query_run`); the off-by-one was caught
+  during PR α's investigation.
+- Final LOC: 978 insertions across 10 files (vs. the
+  ~250-300 LOC estimate; the larger surface is the test count,
+  not the production code — `tnv/_stewardship.py` itself is
+  ~140 LOC).
+- **63 new tests** (54 in `tests/test_stewardship.py`, 4 in
+  `tests/test_stewardship_marker_discipline.py`, 5 NAICS
+  callout matrix in `tests/test_wizard_customer.py`); larger
+  than the ~25-30 memo estimate but covering more invariants
+  (constants subsetness against `_VALID_DOMAINS`,
+  short-circuit semantics across every non-stewardship
+  domain, detail-merge edge cases, cross-reference
+  invariants).
+
+### PR #133 — β (operator docs landing page + cross-links)
+
+Shipped 2026-06-09; 4 CI shards green first-try. Q4 resolved
+via AskUserQuestion before code (top-of-file banner placement).
+
+Concrete deltas vs. memo:
+
+- Landing page is ~240 lines (vs. the ~30-50 LOC estimate;
+  the memo underestimated because the page picked up the
+  4-query audit-dashboard usage section + the four "No new..."
+  rules table + the reactivation-path how-to).
+- **8 drift-guards** (vs. the ~5 memo estimate) — separate
+  guards for the NAICS prefix table, the pytest-marker
+  reference, the reactivation-path discussion, and the
+  back-link presence in `how-to-run.md`'s top-50 lines (Q4
+  enforcement).
+
+### Enforcement surface (all six layers)
+
+| Layer | Surface | Shipped at |
+|---|---|---|
+| Strategic | ADR-0025 | 2026-06-21 (pre-arc) |
+| Code-runtime | `pipeline.stewardship_mode_run` event #39 + `tnv/_stewardship.py` | PR #132 |
+| Test-time | `@pytest.mark.stewardship` + drift-guard | PR #132 |
+| Customer-onboarding | NAICS-prefix info callout in `tnv.wizard customer` | PR #132 |
+| Operator docs | `docs/operator/stewardship-mode.md` + cross-links | PR #133 |
+| Model cards | "Stewardship status (2026-06-21)" annotations | 2026-06-21 (pre-arc) |
+
 ## Total estimated effort
 
 2 PRs × 1 session each = **~2 focused sessions**. PR α at
@@ -350,6 +415,10 @@ locked.
 spot; PR β well inside. Smaller than every prior arc shipped
 this session — the platform-engineering surface is the small
 gap, not a new feature.
+
+**Actual:** 2 sessions, matching the estimate. PR α landed
+2026-06-08 (one CI rerun on operator-shard Qt flake); PR β
+landed 2026-06-09 first-try.
 
 ## Related work / references
 
