@@ -165,34 +165,9 @@ Don't write any code in this session. Survey + report only.
 
 ---
 
-## 3. Wizard-family rollup walkthrough
+## 3. Wizard-family rollup walkthrough ✅ SHIPPED (PR #126)
 
-```
-The operator-wizard family closed today with 4 arcs + 14 PRs
-+ ~3700 wizard LOC + ~100 wizard tests across preflight, site,
-substation, and customer. There's no single docs page that
-walks through the whole family — each wizard has its own
-walkthrough but no rollup explaining when to use which.
-
-Write docs/operator/wizard-family.md — a thin landing page
-that:
-
-- Names all four wizards (preflight / customer / site /
-  substation) and links to each walkthrough.
-- Carries a decision table: "I want to bootstrap X" →
-  "use wizard Y".
-- Explains the cascade: customer.toml → site/substation
-  cascade source; preflight wizard runs against site.toml
-  AFTER bootstrap.
-- Notes the consistent UX patterns (operator-facing prompts;
-  confirm-before-write; refuse-to-overwrite; audit-event
-  emission; coexist+deprecate posture vs PS1).
-- Cross-references the audit-dashboard for
-  `operator.wizard_completed` event #37 queryability.
-
-Branch: docs/terranova-wizard-family-rollup. Open as PR #126.
-~150-200 LOC docs + ~5 drift-guards.
-```
+Landing page now lives at `docs/operator/wizard-family.md`.
 
 ---
 
