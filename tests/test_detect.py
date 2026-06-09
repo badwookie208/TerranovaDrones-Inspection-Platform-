@@ -42,6 +42,7 @@ from tnv.detect import (
     _resolve_path,
     _should_emit_iec_validity_warning,
     _should_warn_missing_distance,
+    _should_warn_missing_sdk_binding,
     cli,
 )
 
@@ -722,6 +723,76 @@ def test_distance_warning_gate_matrix(distance_source, source_type, expected) ->
     assert (
         _should_warn_missing_distance(distance_source, source_type) is expected
     )
+
+
+# --------------------------------------------------------------------------- #
+# _should_warn_missing_sdk_binding — split-off from PR ε' of the SDK-shim arc  #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "source_type,sdk_present,expected",
+    [
+        # Only this combination trips the gate: DJI SDK binding absent on
+        # the R-JPEG path. Ortho path never trips because Terra / Pix4D
+        # bake the inversion in regardless. SDK present on R-JPEG path
+        # also doesn't trip — the run is shipped per PR γ.5.
+        ("rjpeg_frame", False, True),
+        ("rjpeg_frame", True, False),
+        ("validated_ortho", False, False),
+        ("validated_ortho", True, False),
+    ],
+)
+def test_sdk_binding_warning_gate_matrix(
+    monkeypatch, source_type, sdk_present, expected,
+) -> None:
+    """Mirrors the emissivity + distance gates' matrix tests. Patches
+    `check_sdk_available` so the test doesn't depend on whether the
+    operator's venv happens to have `dji_thermal_sdk` installed."""
+    from thermography.extract import _sdk_availability
+
+    def _fake_check(vendor: str) -> bool:
+        assert vendor == "dji", (
+            "the solar detect gate must check `dji` per PR γ.5's "
+            f"DJI-only solar R-JPEG path; got {vendor!r}"
+        )
+        return sdk_present
+
+    monkeypatch.setattr(
+        _sdk_availability, "check_sdk_available", _fake_check,
+    )
+    assert _should_warn_missing_sdk_binding(source_type) is expected
+
+
+def test_sdk_binding_gate_skips_ortho_without_probing_sdk(monkeypatch) -> None:
+    """Defensive: the ortho-path short-circuit should fire before the
+    SDK availability probe runs. Otherwise an ortho run on a misconfigured
+    venv would still trigger the lazy import of the availability helper.
+    The early `source_type != "rjpeg_frame"` return covers this."""
+    from thermography.extract import _sdk_availability
+
+    probe_called = {"yes": False}
+
+    def _spy(vendor: str) -> bool:
+        probe_called["yes"] = True
+        return True
+
+    monkeypatch.setattr(
+        _sdk_availability, "check_sdk_available", _spy,
+    )
+    assert _should_warn_missing_sdk_binding("validated_ortho") is False
+    assert probe_called["yes"] is False, (
+        "ortho path should short-circuit before probing the SDK"
+    )
+
+
+def test_sdk_binding_gate_reuses_existing_event_type():
+    """The split-off ε' SDK-absent gate reuses
+    `calibration.iec_validity_warning` rather than introducing a new
+    event type. Drift guard: a future rename of the event must also
+    update this assertion."""
+    from tnv.audit_log import KNOWN_EVENT_TYPES
+    assert "calibration.iec_validity_warning" in KNOWN_EVENT_TYPES
 
 
 # --------------------------------------------------------------------------- #

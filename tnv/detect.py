@@ -343,6 +343,33 @@ def _should_warn_missing_distance(
     return distance_source == "missing" and source_type == "rjpeg_frame"
 
 
+def _should_warn_missing_sdk_binding(source_type: str) -> bool:
+    """Soft IEC validity gate for the SDK shim binding (split-off from
+    PR ε' of the SDK-shim arc — the rig-independent half).
+
+    Fires only for the per-frame R-JPEG path when the DJI Thermal SDK
+    binding isn't importable. Solar's R-JPEG inversion is DJI-only
+    per PR γ.5 of the SDK-shim arc; without the SDK on the import
+    path, ``_invert_dji_radiometric`` raises ``NotImplementedError``
+    with an install-hint message the operator sees as a deep
+    traceback. This gate surfaces the same condition earlier — at
+    detect-time setup, before the extractor iteration starts — so
+    the audit trail records it cleanly + the operator sees a clear
+    warning before the run crashes downstream.
+
+    Closes the loop on PR γ-of-camera-cal's structural premise that
+    an SDK-shimmed run is the canonical R-JPEG path.
+
+    Ortho path doesn't trigger (same rationale as the emissivity /
+    distance gates — Terra / Pix4D radiometrics are baked in at
+    processing time so the shim isn't on the critical path there).
+    """
+    if source_type != "rjpeg_frame":
+        return False
+    from thermography.extract._sdk_availability import check_sdk_available
+    return not check_sdk_available("dji")
+
+
 def _resolve_distance(cfg: dict) -> tuple[float | None, str]:
     """Return ``(distance_m, distance_source)`` from PR α's intake field.
 
@@ -840,6 +867,49 @@ def _run_detect_body(
                 "reason": (
                     "Per-frame R-JPEG detection with no operator-provided "
                     "emissivity will degrade radiometric accuracy."
+                ),
+            },
+        )
+
+    # Soft IEC validity gate — SDK binding absent (split-off from PR ε'
+    # of the SDK-shim arc; the rig-independent half). Per-frame R-JPEG
+    # runs invert via the DJI Thermal SDK per PR γ.5; without the
+    # binding on the import path the extractor crashes mid-iteration
+    # with a NotImplementedError install-hint. The gate surfaces the
+    # same condition early so the audit trail records it cleanly + the
+    # operator sees a clear warning before the run blows up downstream.
+    if _should_warn_missing_sdk_binding(source_type):
+        logger.warning(
+            "calibration.iec_validity_warning: DJI Thermal SDK binding "
+            "(dji_thermal_sdk) is not importable for R-JPEG run; the per-"
+            "frame radiometric inversion will raise NotImplementedError "
+            "mid-iteration. Install via `pip install -r requirements-dji.txt` "
+            "+ configure the native DJI Thermal SDK binary per the file "
+            "header. SDK-shimmed runs are the canonical R-JPEG path per "
+            "PR γ-of-camera-cal.",
+            extra={
+                "vendor": "dji",
+                "source_type": source_type,
+                "tenant_id": tenant_id,
+                "site_id": site_id,
+                "mission_id": mission_id,
+            },
+        )
+        _audit_emit(
+            **_audit_common,
+            event_type="calibration.iec_validity_warning",
+            severity="warning",
+            details={
+                "field": "sdk_binding",
+                "fell_back_to": "not_installed",
+                "vendor": "dji",
+                "source_type": source_type,
+                "reason": (
+                    "DJI Thermal SDK binding not importable on R-JPEG "
+                    "run; the per-frame inversion will raise "
+                    "NotImplementedError mid-iteration. SDK-shimmed "
+                    "runs are the canonical R-JPEG path per PR γ-of-"
+                    "camera-cal."
                 ),
             },
         )
