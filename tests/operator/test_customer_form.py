@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -529,3 +531,153 @@ def test_validation_hint_blank_text_clears(qtbot):
     qtbot.addWidget(widget)
     widget.show_hint("   ")
     assert widget.is_visible() is False
+
+
+# ---------------------------------------------------------------------------
+# Stewardship NAICS callout — PR γ (2026-06-14)
+#
+# Reuses PR β's ValidationHintWidget on the Identity tab beneath the
+# NAICS field. Hint text comes from tnv._stewardship.STEWARDSHIP_CALLOUT_TEXT
+# so the CLI customer wizard + GUI customer form can't drift.
+# ---------------------------------------------------------------------------
+
+
+def test_naics_default_solar_has_no_stewardship_hint(qtbot, tmp_path):
+    """The default NAICS (221114, Solar Electric Power Generation) is
+    the platform's bread-and-butter modality — hint stays hidden so
+    the operator doesn't see a stewardship warning on a normal solar
+    onboarding."""
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    assert dialog._naics.text() == "221114"
+    assert dialog._naics_stewardship_hint.is_visible() is False
+
+
+def test_naics_blank_has_no_stewardship_hint(qtbot, tmp_path):
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._naics.setText("")
+    assert dialog._naics_stewardship_hint.is_visible() is False
+
+
+@pytest.mark.parametrize(
+    "naics_code",
+    [
+        "211110",  # Oil + Gas Extraction
+        "213111",  # Drilling Oil + Gas Wells
+        "111110",  # Soybean Farming
+        "112511",  # Finfish Farming + Fish Hatcheries
+    ],
+)
+def test_naics_stewardship_prefixes_trigger_hint(qtbot, tmp_path, naics_code):
+    """Each STEWARDSHIP_NAICS_PREFIXES entry (211 / 213 / 111 / 112)
+    fires the hint regardless of the sub-code. Prefix-match is
+    intentional per `tnv._stewardship.STEWARDSHIP_NAICS_PREFIXES`'s
+    docstring — a small false-positive risk for non-O&G 213 sub-codes
+    is acceptable since the callout is informational, not a block."""
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._naics.setText(naics_code)
+    assert dialog._naics_stewardship_hint.is_visible() is True
+    assert "stewardship mode" in dialog._naics_stewardship_hint.text()
+
+
+@pytest.mark.parametrize(
+    "naics_code",
+    [
+        "221114",  # Solar Electric Power Generation (platform default)
+        "221122",  # Electric Power Distribution
+        "237130",  # Power + Communication Line + Related Structures
+        "541330",  # Engineering Services
+    ],
+)
+def test_non_stewardship_naics_does_not_trigger_hint(
+    qtbot, tmp_path, naics_code,
+):
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._naics.setText(naics_code)
+    assert dialog._naics_stewardship_hint.is_visible() is False
+
+
+def test_naics_hint_clears_when_operator_corrects_code(qtbot, tmp_path):
+    """Typing a stewardship code + correcting it must clear the hint,
+    not leave a stale message in place."""
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._naics.setText("211110")
+    assert dialog._naics_stewardship_hint.is_visible() is True
+    dialog._naics.setText("221114")
+    assert dialog._naics_stewardship_hint.is_visible() is False
+
+
+def test_naics_hint_loads_with_edit_mode_payload(qtbot, tmp_path):
+    """An edit-mode load with a stewardship NAICS must surface the
+    hint without the operator having to retype the field.
+    `_populate` calls `self._naics.setText(payload.naics)` which
+    fires textChanged → _on_naics_changed → sync."""
+    make_synthetic_customer(tmp_path, "oilgas", legal_name="OilGas Co")
+    # Overwrite the synthetic customer's NAICS to a stewardship code.
+    customer_toml = tmp_path / "customers" / "oilgas" / "customer.toml"
+    text = customer_toml.read_text(encoding="utf-8")
+    customer_toml.write_text(
+        text.replace('naics          = "221114"', 'naics          = "211110"'),
+        encoding="utf-8",
+    )
+
+    dialog = CustomerFormDialog(tmp_path, slug_to_edit="oilgas")
+    qtbot.addWidget(dialog)
+    assert dialog._naics.text() == "211110"
+    assert dialog._naics_stewardship_hint.is_visible() is True
+
+
+def test_gui_naics_hint_uses_canonical_text(qtbot, tmp_path):
+    """Drift-guard: the hint text shown by the GUI must be literally
+    `STEWARDSHIP_CALLOUT_TEXT` from `tnv._stewardship`. A future edit
+    to the wizard's wording propagates to the GUI automatically;
+    inlining the text in the form would break this."""
+    from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._naics.setText("211110")
+    assert dialog._naics_stewardship_hint.text() == STEWARDSHIP_CALLOUT_TEXT
+
+
+def test_cli_wizard_uses_canonical_callout_text(tmp_path, capsys):
+    """Drift-guard: the CLI customer wizard's NAICS-prompt callout
+    must be sourced from `STEWARDSHIP_CALLOUT_TEXT`. Walks the wizard
+    end-to-end with a stewardship NAICS and asserts the canonical
+    text appears verbatim in the printed output."""
+    import shutil
+    from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT
+    from tnv.wizard.customer import run_wizard
+
+    # The wizard scaffolds new dirs by copying customers/_template;
+    # set up a minimal one in tmp_path.
+    template_src = Path(__file__).resolve().parents[2] / "customers" / "_template"
+    template_dst = tmp_path / "customers" / "_template"
+    shutil.copytree(template_src, template_dst)
+
+    answers = iter([
+        "y",          # accept derived slug
+        "OilGas",     # legal_name
+        "",           # trade_name
+        "211110",     # naics — triggers callout
+        "",           # master_agreement
+        "n",          # nda_on_file
+        "2026-06-14", # date_onboarded
+    ])
+
+    def _prompt(_msg: str) -> str:
+        try:
+            return next(answers)
+        except StopIteration:
+            return ""
+
+    run_wizard(
+        repo_root=tmp_path,
+        customer_name="OilGas",
+        prompt=_prompt,
+    )
+    out = capsys.readouterr().out
+    assert STEWARDSHIP_CALLOUT_TEXT in out

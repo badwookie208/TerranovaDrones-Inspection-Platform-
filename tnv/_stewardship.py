@@ -85,6 +85,23 @@ the callout is informational, not a block.
 """
 
 
+STEWARDSHIP_CALLOUT_TEXT: str = (
+    "Note: methane / agriculture inspection workflows are in "
+    "stewardship mode per ADR-0025 — pipelines work but aren't "
+    "actively advancing. See docs/operator/stewardship-mode.md."
+)
+"""Canonical advisory text shown when an operator enters a NAICS
+code matching :data:`STEWARDSHIP_NAICS_PREFIXES`.
+
+Single source of truth for both the CLI customer-wizard (printed
+inline at the NAICS prompt) and the GUI customer form (surfaced
+via :class:`terranova_operator.screens._hint_widget.ValidationHintWidget`).
+Pinned by ``test_stewardship_callout_text_parity`` and
+``test_gui_naics_hint_uses_canonical_text`` so the CLI + GUI
+surfaces can't drift.
+"""
+
+
 def is_stewardship_domain(domain: str) -> bool:
     """Return ``True`` if ``domain`` is in :data:`STEWARDSHIP_DOMAINS`."""
     return domain in STEWARDSHIP_DOMAINS
