@@ -159,21 +159,21 @@ wizard events:
 
 ```powershell
 # Every wizard run by Acme over the last 30 days, any kind.
-python -m tnv.wizard.audit_dashboard query `
+python -m tnv.audit_dashboard query `
     --tenant acme `
     --event-type operator.wizard_completed `
     --since 2026-05-09
 
 # Every substation wizard run across the fleet — useful for
 # audit-trail review of NERC CIP classifications written.
-python -m tnv.wizard.audit_dashboard query `
+python -m tnv.audit_dashboard query `
     --cross-tenant --operator compliance-alice `
     --event-type operator.wizard_completed `
     --details.wizard_kind substation
 
 # Every customer wizard run (cross-tenant; customer.toml writes
 # don't bind to a single tenant for queries).
-python -m tnv.wizard.audit_dashboard query `
+python -m tnv.audit_dashboard query `
     --cross-tenant --operator compliance-alice `
     --event-type operator.wizard_completed `
     --details.wizard_kind customer
@@ -227,6 +227,8 @@ write `[detect].tenant_id`; PS1 customer scaffolder fills only
 - Stewardship mode (informs the customer wizard's NAICS
   callout for O&G + agriculture customers):
   [`stewardship-mode.md`](stewardship-mode.md).
+- End-to-end inspection flow (this rollup is one stop on the
+  five-phase workflow): [`daily-workflow.md`](daily-workflow.md).
 - Arc scoping memos: `docs/scoping/operator-wizard-*.md` —
   five arcs (preflight + site + substation + customer + the
   preflight original arc), 14 PRs total, all closed
