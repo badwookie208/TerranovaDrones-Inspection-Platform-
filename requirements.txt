@@ -57,7 +57,7 @@ PySide6==6.8.3
 # resolution against the full requirements.txt at 1.57.0.
 streamlit==1.57.0
 folium==0.20.0
-streamlit-folium==0.24.0
+streamlit-folium==0.25.3
 
 # Testing
 pytest==8.4.2
