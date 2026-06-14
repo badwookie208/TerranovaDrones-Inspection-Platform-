@@ -50,7 +50,7 @@ Five phases per inspection. See [`docs/operator/daily-workflow.md`](docs/operato
 
 # 4. Fly the mission using templates\mission_templates\m3t-pv-area-route.kmz
 #    Confirm in DJI Pilot 2 that BOTH Wide and Infrared payloads are ticked.
-#    Process the radiometric ortho in DJI Terra. See docs\field-reference.md.
+#    Process the radiometric ortho in DJI Terra. See docs\operator\field-reference.md.
 
 # 5. Run the detection + report pipeline
 .\bin\tnv.cmd detect sites\<id>              # solar
@@ -108,11 +108,11 @@ TerranovaDrones-Inspection-Platform\
 │   │   ├── daily-workflow.md   End-to-end five-phase inspection walkthrough
 │   │   ├── wizard-family.md    All four wizards + decision table
 │   │   ├── audit-dashboard.md  Audit-log query primitives + saved queries
+│   │   ├── field-reference.md  IEC §6.2 + Terra recipe + M3T/H30T cheat sheet
 │   │   ├── migration.md        Four-surface map (PS1 / per-module / launcher / GUI)
 │   │   └── ...                 (customer-onboarding, site-bootstrap, ...)
 │   ├── scoping\                Per-arc scoping memos (load-bearing decisions)
-│   ├── adr\                    Architecture decision records (ADR-0001..)
-│   └── field-reference.md      M3T / Terra / H30T cheat sheet
+│   └── adr\                    Architecture decision records (ADR-0001..)
 │
 ├── customers\                  One folder per customer (NOT committed)
 │   └── <slug>\customer.toml
@@ -138,7 +138,7 @@ TerranovaDrones-Inspection-Platform\
 | Data | Walled-garden cloud | **Customer owns raw data** |
 | Privacy | Third-party cloud | **On-prem option** |
 
-We do not compete on ML anomaly detection accuracy in v1; we compete on speed, ownership, price. See [DESIGN.md](DESIGN.md) for full architecture, [docs/operator/daily-workflow.md](docs/operator/daily-workflow.md) for the operator walkthrough, and [docs/field-reference.md](docs/field-reference.md) for in-the-field equipment procedure.
+We do not compete on ML anomaly detection accuracy in v1; we compete on speed, ownership, price. See [DESIGN.md](DESIGN.md) for full architecture, [docs/operator/daily-workflow.md](docs/operator/daily-workflow.md) for the operator walkthrough, and [docs/operator/field-reference.md](docs/operator/field-reference.md) for in-the-field equipment procedure.
 
 ## Status
 

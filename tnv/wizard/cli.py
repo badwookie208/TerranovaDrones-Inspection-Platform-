@@ -13,6 +13,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from tnv._cli_prog import resolve_prog
+
 
 def cli(argv: list[str] | None = None) -> int:
     try:
@@ -20,7 +22,7 @@ def cli(argv: list[str] | None = None) -> int:
     except Exception:
         pass
     parser = argparse.ArgumentParser(
-        prog="python -m tnv.wizard",
+        prog=resolve_prog("python -m tnv.wizard"),
         description=(
             "Operator wizards for guided TOML editing. Each subcommand "
             "walks the operator through a paper-form transcription and "

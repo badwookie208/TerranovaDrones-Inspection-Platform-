@@ -21,6 +21,7 @@ drift-guard test pins the table to importable modules.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import Callable, NamedTuple
 
@@ -199,14 +200,31 @@ def _delegate(
     each ``python -m tnv.X`` today). Restores ``sys.argv`` on exit
     so a programmatic caller passing ``argv`` doesn't pollute the
     process state.
+
+    Also sets ``TNV_CLI_PROG`` to the launcher's invocation form
+    (``python -m tnv <name>``) so the delegate's argparse parser
+    can render the right prog string in usage / error messages
+    instead of the hardcoded per-module form (``python -m tnv.<name>``).
+    Resolved 2026-06-14 second newcomer polish pass — without this
+    a newcomer invoking ``tnv detect`` (via the bin/tnv.cmd shim)
+    saw error usage messages quoting ``python -m tnv.detect`` and
+    learned the wrong canonical incantation. Env var restored on
+    exit so the launcher behaves correctly when called more than
+    once in the same process (e.g. from tests).
     """
     delegate = _resolve_delegate(name)
-    saved = sys.argv
+    saved_argv = sys.argv
+    saved_env = os.environ.get("TNV_CLI_PROG")
     try:
         sys.argv = [f"python -m tnv {name}", *forward]
+        os.environ["TNV_CLI_PROG"] = f"python -m tnv {name}"
         return int(delegate() or 0)
     finally:
-        sys.argv = saved
+        sys.argv = saved_argv
+        if saved_env is None:
+            os.environ.pop("TNV_CLI_PROG", None)
+        else:
+            os.environ["TNV_CLI_PROG"] = saved_env
 
 
 # ---------------------------------------------------------------------------

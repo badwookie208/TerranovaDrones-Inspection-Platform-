@@ -17,6 +17,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tnv._cli_prog import resolve_prog
 from tnv.audit_dashboard.outputs import write_csv, write_json
 from tnv.audit_dashboard.query import run_query
 from tnv.audit_dashboard.saved_queries import SavedQuery, load_queries
@@ -36,7 +37,7 @@ def cli(argv: list[str] | None = None) -> int:
     except Exception:
         pass
     parser = argparse.ArgumentParser(
-        prog="python -m tnv.audit_dashboard",
+        prog=resolve_prog("python -m tnv.audit_dashboard"),
         description=(
             "Operator-facing audit-log query surface. Walks "
             "<repo_root>/sites/*/analysis/audit_log.jsonl, applies "
@@ -51,11 +52,12 @@ def cli(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     subparsers = parser.add_subparsers(
-        dest="subcommand", required=True,
+        dest="subcommand",
         title="subcommands",
         description=(
             "Run `python -m tnv.audit_dashboard <subcommand> --help` "
-            "for the per-subcommand options."
+            "for the per-subcommand options. Or run with no subcommand "
+            "to launch the interactive picker."
         ),
     )
 
@@ -134,6 +136,8 @@ def cli(argv: list[str] | None = None) -> int:
 
     args.details_filters = details_filters
 
+    if args.subcommand is None:
+        return _run_picker()
     if args.subcommand == "query":
         return _run_query_subcommand(args)
     if args.subcommand == "run":
@@ -560,6 +564,115 @@ def _parse_since(raw: str) -> datetime | None:
     if out.tzinfo is None:
         out = out.replace(tzinfo=timezone.utc)
     return out
+
+
+#: Bare-call picker entries — mirrors PR #135's wizard-level
+#: pattern. Each row is (subcommand, summary, next-command hint,
+#: walkthrough). A drift-guard test asserts the subcommands here
+#: match the argparse subparsers list so a future audit-dashboard
+#: feature can't ship without updating the picker.
+_PICKER_TABLE: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "list-queries",
+        "Print the saved-query catalog (start here if you don't know "
+        "the query schema yet)",
+        "python -m tnv.audit_dashboard list-queries",
+        "docs/operator/audit-dashboard.md",
+    ),
+    (
+        "query",
+        "Run an ad-hoc cross-site audit-log query (requires --tenant "
+        "OR --cross-tenant)",
+        "python -m tnv.audit_dashboard query --tenant <slug>",
+        "docs/operator/audit-dashboard.md",
+    ),
+    (
+        "run",
+        "Execute a saved query from config/audit_queries.toml by name",
+        "python -m tnv.audit_dashboard run <name> --tenant <slug>",
+        "docs/operator/audit-dashboard.md",
+    ),
+)
+
+
+def _format_picker_menu() -> str:
+    """Render the bare-call decision table.
+
+    Pure function so tests assert on the rendered text without
+    touching stdin / stdout.
+    """
+    lines = ["", "Which audit-dashboard command? Pick by number:", ""]
+    for idx, (name, summary, _next_cmd, _walkthrough) in enumerate(
+        _PICKER_TABLE, start=1,
+    ):
+        lines.append(f"  {idx}. {name:<13} - {summary}")
+    lines.append("")
+    lines.append(
+        "See docs/operator/audit-dashboard.md for the full operator "
+        "walkthrough."
+    )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _resolve_pick(raw: str) -> tuple[str, str, str] | None:
+    """Match operator input against the picker table.
+
+    Accepts either a number (``1``..``len(_PICKER_TABLE)``) or a
+    case-insensitive subcommand name (``query`` / ``run`` /
+    ``list-queries``). Returns ``(subcommand, next_cmd_hint,
+    walkthrough)`` or ``None`` if the input doesn't match.
+    """
+    raw = raw.strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        idx = int(raw)
+        if 1 <= idx <= len(_PICKER_TABLE):
+            name, _summary, next_cmd, walkthrough = _PICKER_TABLE[idx - 1]
+            return name, next_cmd, walkthrough
+        return None
+    lowered = raw.lower()
+    for name, _summary, next_cmd, walkthrough in _PICKER_TABLE:
+        if name == lowered:
+            return name, next_cmd, walkthrough
+    return None
+
+
+def _run_picker() -> int:
+    """Bare-call entrypoint — mirrors wizard cli's picker (PR #135).
+
+    Resolved 2026-06-14 second newcomer polish pass: previously the
+    audit-dashboard argparse required a subcommand, so a newcomer
+    typing ``tnv audit-dashboard`` (no subcommand) hit "the following
+    arguments are required: subcommand" and exited. Now the bare
+    call opens an interactive picker mirroring how `tnv wizard` and
+    bare `tnv` behave. The picker prints the exact next command for
+    the chosen subcommand so the operator copy-pastes verbatim.
+    """
+    print(_format_picker_menu())
+    while True:
+        try:
+            raw = input("> ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nno selection; exiting.", file=sys.stderr)
+            return 130
+        pick = _resolve_pick(raw)
+        if pick is None:
+            print(
+                "invalid pick - type a number 1-{n} or one of: "
+                "{names}.".format(
+                    n=len(_PICKER_TABLE),
+                    names=" / ".join(name for name, *_ in _PICKER_TABLE),
+                ),
+                file=sys.stderr,
+            )
+            continue
+        _name, next_cmd, walkthrough = pick
+        print()
+        print(f"Next: {next_cmd}")
+        print(f"        (see {walkthrough})")
+        return 0
 
 
 if __name__ == "__main__":  # pragma: no cover

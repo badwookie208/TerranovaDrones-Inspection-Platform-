@@ -394,9 +394,11 @@ def cli() -> int:
         return 0
 
     if len(sys.argv) >= 2 and sys.argv[1] in ("-h", "--help"):
+        from tnv._cli_prog import resolve_prog
+        prog = resolve_prog("python -m tnv.dashboard")
         print("usage:")
-        print("  python -m tnv.dashboard                  # all-customer portfolio rollup")
-        print("  python -m tnv.dashboard <customer-slug>  # single-customer detail")
+        print(f"  {prog}                  # all-customer portfolio rollup")
+        print(f"  {prog} <customer-slug>  # single-customer detail")
         return 0
 
     print(render_portfolio(profiles, sites, today))

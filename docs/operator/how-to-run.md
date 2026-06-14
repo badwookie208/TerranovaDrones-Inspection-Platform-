@@ -178,7 +178,7 @@ Standard DJI Pilot 2 mission planning. Templates in
   payload for utility sites.
 
 Acquisition condition checklist for IEC TS 62446-3 compliance is in
-`docs/field-reference.md` §3. The short version:
+`docs/operator/field-reference.md` §3. The short version:
 
 - Sun ≥ 600 W/m² irradiance at array plane.
 - Wind ≤ 4 m/s sustained.

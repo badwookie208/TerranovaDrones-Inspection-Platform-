@@ -656,7 +656,11 @@ def cli() -> int:
         force = True
         args.remove("--force")
     if len(args) != 1:
-        print("usage: python -m tnv.methane <site_dir> [--force]", file=sys.stderr)
+        from tnv._cli_prog import resolve_prog
+        print(
+            f"usage: {resolve_prog('python -m tnv.methane')} <site_dir> [--force]",
+            file=sys.stderr,
+        )
         return 2
     site_dir = Path(args[0])
     if not site_dir.is_dir():
