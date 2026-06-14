@@ -38,11 +38,12 @@ def cli(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     subparsers = parser.add_subparsers(
-        dest="subcommand", required=True,
+        dest="subcommand",
         title="subcommands",
         description=(
             "Run `python -m tnv.wizard <subcommand> --help` for the "
-            "per-subcommand options."
+            "per-subcommand options. Or run with no subcommand to "
+            "launch the interactive picker."
         ),
     )
 
@@ -278,6 +279,8 @@ def cli(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.subcommand is None:
+        return _run_picker()
     if args.subcommand == "preflight":
         return _run_preflight(args)
     if args.subcommand == "site":
@@ -542,6 +545,108 @@ def _run_customer(args) -> int:
     print(f"  transcript  = {result.transcript_path.name}")
     print(f"  subdirs     = {len(result.subdirs_created)} created")
     return 0
+
+
+#: Bare-call picker entries — ordered as the operator-facing
+#: decision table in docs/operator/wizard-family.md. Each row is
+#: (subcommand, summary, next-command hint, walkthrough path).
+#: A drift-guard test asserts the subcommands here match the
+#: argparse subparsers list so a future wizard arc can't ship
+#: without updating the picker.
+_PICKER_TABLE: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "customer",
+        "Onboard a new customer (writes customers/<slug>/)",
+        'python -m tnv.wizard customer --customer-name "<name>"',
+        "docs/operator/customer-onboarding.md",
+    ),
+    (
+        "site",
+        "Solar PV site bootstrap (writes sites/<id>/)",
+        'python -m tnv.wizard site --customer-slug <slug> --site-name "<name>"',
+        "docs/operator/site-bootstrap.md",
+    ),
+    (
+        "substation",
+        "Substation site bootstrap (writes sites/<id>/)",
+        'python -m tnv.wizard substation --customer-slug <slug> --site-name "<name>"',
+        "docs/operator/substation-bootstrap.md",
+    ),
+    (
+        "preflight",
+        "Fill pre-flight gate on an existing site.toml",
+        "python -m tnv.wizard preflight <site_dir>",
+        "docs/operator/how-to-run.md (transcribe section)",
+    ),
+)
+
+
+def _format_picker_menu() -> str:
+    """Render the bare-call decision table.
+
+    Pure function so tests assert on the rendered text without
+    touching stdin / stdout.
+    """
+    lines = ["", "Which wizard? Pick by number:", ""]
+    for idx, (name, summary, _next_cmd, _walkthrough) in enumerate(
+        _PICKER_TABLE, start=1,
+    ):
+        lines.append(f"  {idx}. {name:<10} - {summary}")
+    lines.append("")
+    lines.append("See docs/operator/wizard-family.md for the full decision guide.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _resolve_pick(raw: str) -> tuple[str, str, str] | None:
+    """Match operator input against the picker table.
+
+    Accepts either a number (``1``..``len(_PICKER_TABLE)``) or a
+    case-insensitive subcommand name (``customer`` / ``site`` /
+    ``substation`` / ``preflight``). Returns
+    ``(subcommand, next_cmd_hint, walkthrough)`` or ``None`` if
+    the input doesn't match any entry.
+    """
+    raw = raw.strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        idx = int(raw)
+        if 1 <= idx <= len(_PICKER_TABLE):
+            name, _summary, next_cmd, walkthrough = _PICKER_TABLE[idx - 1]
+            return name, next_cmd, walkthrough
+        return None
+    lowered = raw.lower()
+    for name, _summary, next_cmd, walkthrough in _PICKER_TABLE:
+        if name == lowered:
+            return name, next_cmd, walkthrough
+    return None
+
+
+def _run_picker() -> int:
+    print(_format_picker_menu())
+    while True:
+        try:
+            raw = input("> ")
+        except (EOFError, KeyboardInterrupt):
+            print("\nno selection; exiting.", file=sys.stderr)
+            return 130
+        pick = _resolve_pick(raw)
+        if pick is None:
+            print(
+                "invalid pick - type a number 1-{n} or one of: "
+                "{names}.".format(
+                    n=len(_PICKER_TABLE),
+                    names=" / ".join(name for name, *_ in _PICKER_TABLE),
+                ),
+                file=sys.stderr,
+            )
+            continue
+        _name, next_cmd, walkthrough = pick
+        print()
+        print(f"Next: {next_cmd}")
+        print(f"        (see {walkthrough})")
+        return 0
 
 
 if __name__ == "__main__":  # pragma: no cover

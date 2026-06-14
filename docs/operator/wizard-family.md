@@ -9,6 +9,11 @@ The individual walkthroughs are the source of truth for any one
 wizard's prompts + flags + troubleshooting. This rollup is the
 map.
 
+> **Tip — not sure which subcommand to type?** Run bare `python
+> -m tnv.wizard` (no subcommand) for the interactive picker. It
+> prints the same decision table below, prompts for a number
+> (or wizard name), and prints the exact next command to run.
+
 | Wizard | What it bootstraps | When to run | Walkthrough |
 |---|---|---|---|
 | `python -m tnv.wizard customer` | New `customers/<slug>/` profile | Phase 3.3 of customer onboarding (post-intake call) | [customer-onboarding.md](customer-onboarding.md) |
