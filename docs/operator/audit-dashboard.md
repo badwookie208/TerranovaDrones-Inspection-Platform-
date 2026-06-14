@@ -10,10 +10,15 @@ audit logs). Use it to answer compliance-review questions like:
   emissivity?"
 - "Which solar missions ran without an intake-supplied distance?"
 
-The dashboard ships as a CLI at `python -m tnv.audit_dashboard`.
+The dashboard ships as a CLI at `python -m tnv.audit_dashboard`
+(or `python -m tnv audit-dashboard` via the top-level launcher).
 Per the [arc scoping memo](../scoping/audit-dashboard-arc-2026-06-07.md),
 the Qt operator-panel wrapping is a separate future arc; today every
 query is scripted.
+
+The audit-log query surface is Phase 5 of the five-phase
+inspection flow — see [`daily-workflow.md`](daily-workflow.md)
+for the end-to-end context.
 
 ---
 
