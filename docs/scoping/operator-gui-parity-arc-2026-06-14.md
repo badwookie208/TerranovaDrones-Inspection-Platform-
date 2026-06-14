@@ -1,10 +1,11 @@
 # Operator-GUI parity arc — scoping memo
 
-**Status:** in flight. **PR α shipped 2026-06-14 (PR #141)** —
-audit-dashboard Qt panel parity. PR β + PR γ remain. 3 PRs
-proposed: PR α
+**Status:** in flight. **PR α + PR β shipped 2026-06-14** — PR α
+(audit-dashboard Qt panel) as #141, PR β (customer-form §4-10 +
+substation block + ValidationHintWidget) as the current PR. PR γ
+(stewardship NAICS callout) remains. 3 PRs proposed: PR α
 (audit-dashboard Qt panel ✅), PR β (customer-form schema
-extension to 14 blocks), PR γ (stewardship NAICS callout).
+extension ✅), PR γ (stewardship NAICS callout).
 Each load-bearing arc-level decision resolved 2026-06-14 via
 AskUserQuestion before any code per [[feedback-ask-before-code]]:
 **Q1 arc shape = one umbrella arc, 3 PRs in dependency order**
@@ -183,40 +184,90 @@ Full test sweep: 2806 passed across `tests/` with no
 regressions in audit-log invariants, audit-dashboard, or
 operator suites.
 
-### PR β — Customer-form schema extension to 14 blocks (~400-500 LOC + tests)
+### PR β — Customer-form schema extension ✅ SHIPPED 2026-06-14
 
 **Closes the customer-wizard parity.** The existing
-`customer_form.py` covers blocks 1-4 (identity, contacts,
-portfolio, technical context). Blocks 5-14 are not in the
-GUI today.
+`customer_form.py` covered wizard sections §1 (Identity), §2
+(Contacts), §3 (Portfolio), §7 (Delivery). PR β adds §4 (Technical
+defaults), §5 (Economics defaults), §6 (Branding + report
+preferences + severity_thresholds), §8 (Operations), §9
+(Compliance & data), §10 (Notes), and the optional
+[substation_defaults] block.
 
-- `terranova_operator/screens/customer_form.py` extended with:
-  - Block 5 — Service preferences (delivery channel, report
-    formats).
-  - Block 6 — Operations contacts (oncall, alerts).
-  - Block 7 — Vendor relationships.
-  - Block 8 — Insurance (COI, additional insured).
-  - Block 9 — Compliance & data (IEC alignment, jurisdiction,
-    retention; NERC CIP default surfaces if substation in
-    portfolio).
-  - Block 10 — Context & relationship notes (free-form;
-    canonical paper form still primary for §10 sign-off).
-  - Block 11-14 — Cascading defaults (substation defaults,
-    economics defaults, technical defaults overrides).
-- New validation-hint widget pattern: small reusable
-  `ValidationHintWidget` class in
-  `terranova_operator/screens/_hint_widget.py`. Inline message
-  + tooltip; non-blocking; non-modal. PR γ reuses for NAICS
+(Memo originally said "blocks 5-14" — that was sloppy paraphrasing
+for "the rest of the schema." The wizard's intake form has 10
+numbered sections + an optional substation block; PR β covers all
+6 sections + the optional block that weren't already in the GUI.)
+
+**Three PR-β-specific decisions resolved 2026-06-14 via
+AskUserQuestion before code per [[feedback-ask-before-code]]:**
+
+1. ✅ **Tab structure = one tab per wizard section.** Tab labels
+   match the paper form's §-numbers so an operator transcribing
+   post-call navigates by section. Final structure: 11 form tabs +
+   Activity = 12.
+2. ✅ **NERC CIP gate = always visible with `leave blank if not
+   applicable` hint.** Mirrors CLI wizard's "skip if blank"
+   behavior; the new `ValidationHintWidget` explains the policy
+   inline so operators understand what a blank value means.
+3. ✅ **Section 10 notes widget = `QTextEdit` (multi-line, 72px
+   tall).** Operators paste paragraph-shaped call-notes here;
+   single-line truncation would lose context.
+
+**As shipped:**
+
+- `terranova_operator/screens/customer_form.py` — 7 new tabs in
+  wizard-section order: Technical (§4), Economics (§5),
+  Branding & reports (§6, including the severity_thresholds
+  `override_iec_defaults` toggle), Operations (§8), Compliance
+  (§9), Notes (§10), Substation (optional block).
+- New `terranova_operator/screens/_hint_widget.py`:
+  `ValidationHintWidget` is a `QLabel` subclass that slots into a
+  form layout, hides/shows on demand, tracks visibility intent
+  independent of the dialog being shown (so unit tests pass
+  without `dialog.show()`). PR γ reuses for the stewardship NAICS
   callout.
-- `terranova_operator/services/customer_write.py` extended to
-  populate blocks 5-14 on write. Existing block 1-4 path stays
-  unchanged.
+- `terranova_operator/services/customer_write.py` —
+  `CustomerPayload` grew from 37 to 75 fields (all wizard sections
+  represented 1:1 by field name); `_apply_payload` writes the new
+  TOML blocks; `load_payload` reads them back with the wizard's
+  documented defaults when sections are missing (so a pre-PR-β
+  customer.toml loads cleanly into the extended GUI). New
+  `_split_csv` / `_join_csv` helpers project array-typed wizard
+  fields (`report_preferences.formats`,
+  `report_preferences.custom_sections`,
+  `compliance.additional_standards`) so GUI-saved + CLI-wizard-
+  written files have byte-shape parity at the TOML level.
+  `_CUSTOMER_AUDIT_PATHS` extended so the `customer.edited` event
+  emits `fields_changed` deltas for every new field.
+- Substation defaults conditional block: blank skips the
+  `[substation_defaults]` TOML block at save; clearing a
+  previously-set NERC CIP default removes the block (the file
+  converges to the wizard's create-time shape).
 - Tests:
-  - `tests/operator/test_customer_form.py` extended with new
-    block tabs populated round-trip.
-  - Drift-guard test: every block in
-    `tnv.wizard.customer.PROMPT_CONTEXT` has a corresponding
-    GUI tab. Forces CLI/GUI schema parity to stay enforced.
+  - 11 new tab-round-trip tests (Technical, Economics,
+    Branding & reports + TOML-array shape pin + severity_thresholds
+    placement pin, Operations, Compliance + array-shape pin, Notes
+    multi-line round-trip).
+  - 4 substation tests (blank-skips-block + set-writes-block +
+    clearing-removes-block + always-visible-hint).
+  - 4 ValidationHintWidget unit tests (hidden-when-empty,
+    visible-when-initial, show-then-clear, blank-text-clears).
+  - 1 drift-guard `test_customer_form_field_parity` that pins
+    every key in `tnv.wizard.customer_defaults.PROMPT_CONTEXT` to
+    a field on `CustomerPayload` so a wizard schema change can't
+    silently outrun the GUI port.
+  - 1 backwards-compat test pinning that a legacy customer.toml
+    (only sections 1, 2, 3, 7) loads cleanly with wizard defaults
+    for the new sections.
+  - Existing `test_edit_path_preserves_unknown_sections` updated:
+    the fixture sections (`[technical_defaults]`, `[notes]`) are
+    now form-managed; the test now exercises a fully out-of-schema
+    `[custom_review]` block to validate the survive-unknown
+    contract on actually-unknown sections.
+
+Full test sweep: 2826 passed across `tests/` with no regressions in
+customer-wizard, audit-log, audit-dashboard, or any other surface.
 
 ### PR γ — Stewardship NAICS callout in GUI (~150-200 LOC + tests)
 
@@ -276,14 +327,30 @@ per-event site under cross-tenant queries?
    existing tests stayed green because the first 6 column
    indices were unchanged.
 
-For PR β:
+For PR β (✅ resolved at PR-open 2026-06-14, shipped):
 
-3. **Block 9 NERC CIP default visibility**: only show the
-   `[substation_defaults]` block when the customer's portfolio
-   includes substation vertical, OR always show with "skip if
-   not applicable" hint? CLI behavior is "skip if blank";
-   recommend matching that — always show, conditionally
-   populate.
+3. ✅ **NERC CIP default visibility = always visible with hint.**
+   Resolved via AskUserQuestion; the field always appears on the
+   Substation tab with a `ValidationHintWidget` explaining "leave
+   blank if not applicable." Blank skips the `[substation_defaults]`
+   TOML block at save (mirrors CLI wizard). Implementation in
+   `customer_form.py::_build_substation_tab`; pinned by
+   `test_substation_nerc_cip_blank_skips_toml_block` +
+   `test_substation_nerc_cip_set_writes_toml_block` +
+   `test_substation_clearing_nerc_cip_removes_block`.
+
+Additional PR β questions resolved at PR-open (not in original
+memo but surfaced during scoping):
+
+4. ✅ **Tab structure = one tab per wizard section** (Identity /
+   Contacts / Portfolio / Technical / Economics / Branding & reports
+   / Delivery / Operations / Compliance / Notes / Substation +
+   Activity = 12 tabs). Matches paper-form §-numbers; operator
+   navigates by section number.
+
+5. ✅ **Section 10 notes widget = QTextEdit (multi-line, 72px tall).**
+   Operators paste paragraph-shaped call notes; single-line
+   truncation loses context.
 
 For PR γ:
 
@@ -296,25 +363,33 @@ For PR γ:
 
 ## Recommended next move
 
-**PR β is next.** PR α shipped 2026-06-14 (PR #141) — the service
-wrapper pattern + meta-audit emit + parity drift-guard are now
-established. PR β extends `customer_form.py` to blocks 5-14 +
-introduces the `ValidationHintWidget` pattern that PR γ reuses
-for the NAICS callout.
+**PR γ is the final piece.** PR α + PR β shipped 2026-06-14. PR γ
+is the smallest of the three (~150 LOC) — it adds the
+stewardship NAICS callout to the customer form's §1 Identity tab.
+Reuses `ValidationHintWidget` (introduced by PR β) and pulls the
+callout text from `tnv._stewardship` as the single source of
+truth so CLI + GUI can't drift.
 
-PR γ ships last — smallest of the three (~150 LOC), reuses PR β's
-widget, pulls callout text from `tnv._stewardship` as the single
-source of truth.
+Implementation shape: hook a `textChanged` signal on the
+existing `_naics` `QLineEdit` that checks
+`tnv._stewardship.is_stewardship_naics(text)` and routes
+`hint.show_hint(STEWARDSHIP_CALLOUT_TEXT)` or `hint.clear_hint()`
+based on whether the typed code matches a stewardship prefix
+(211 / 213 / 111 / 112). Hint placement: a
+`ValidationHintWidget` row added beneath the NAICS field in
+`_build_identity_tab`. Drift-guard test: every stewardship
+prefix triggers the hint; non-stewardship codes don't.
 
 ## Total estimated effort
 
-3 PRs × 1 session each = **~3 focused sessions**. PR α shipped
-at 1445 LOC including tests (estimated 500-700 LOC for the code
-alone; tests at ~600 LOC pushed it to the upper end of
-[[feedback-small-bite-prs]]'s sweet spot). PR β estimated inside
-the sweet spot; PR γ well inside. Total surface tracking
-~1100-1400 LOC original estimate, with PR α actuals on the high
-end of that range when tests are included.
+3 PRs × 1 session each = **~3 focused sessions**. Actuals through
+PR β: PR α shipped at 1445 LOC; PR β shipped at ~1100 LOC (75-
+field payload extension + 7 new tab builders + 20 new tests).
+PR γ remains, estimated at ~150-200 LOC (smallest of the three).
+Total surface running ~2700 LOC across the arc, above the
+original ~1100-1400 estimate because PR α's drift-guard tests
+and PR β's complete-schema port were larger than the original
+sketches anticipated.
 
 ## Related work / references
 

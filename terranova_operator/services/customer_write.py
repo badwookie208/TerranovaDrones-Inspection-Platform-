@@ -40,13 +40,51 @@ TEMPLATE_CUSTOMER_SLUG = "_template"
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 
 
+#: Controlled vocabularies — duplicated from
+#: :mod:`tnv.wizard.customer_defaults` so the GUI doesn't import
+#: into the wizard package (no Qt dependency at the wizard layer).
+#: A drift-guard in
+#: ``tests/operator/test_customer_form.py::test_customer_form_field_parity``
+#: pins these to the wizard's tuples.
+CADENCE_CHOICES: tuple[str, ...] = (
+    "annual", "semi-annual", "quarterly", "ad-hoc",
+)
+DELIVERY_METHOD_CHOICES: tuple[str, ...] = (
+    "secure-link", "customer-s3", "email", "usb",
+)
+MODULE_TECHNOLOGY_CHOICES: tuple[str, ...] = (
+    "monocrystalline", "polycrystalline", "thinfilm", "mixed",
+)
+MOUNTING_CHOICES: tuple[str, ...] = (
+    "fixed-tilt", "single-axis", "dual-axis", "mixed",
+)
+DC_ARCHITECTURE_CHOICES: tuple[str, ...] = (
+    "string-inverter", "central", "micro", "string-with-mlpe",
+)
+AIRSPACE_COORDINATION_CHOICES: tuple[str, ...] = (
+    "self", "customer", "customer-flightdesk",
+)
+NERC_CIP_CHOICES: tuple[str, ...] = (
+    "", "BCSI", "CEII", "public", "unknown",
+)
+
+
 @dataclass
 class CustomerPayload:
-    """Form-level shape; mirrors customer.toml's [identity] / [contacts.*]
-    / [portfolio] / [delivery] sections. Only fields surfaced by the
-    form live here — unknown TOML keys are preserved by reading the
-    existing file at write time."""
+    """Form-level shape mirroring the full 10-section customer.toml
+    schema + the optional ``[substation_defaults]`` block.
 
+    Section 1 (identity), 2 (contacts), 3 (portfolio), 7 (delivery)
+    shipped with the original form. PR β (2026-06-14) added sections
+    4 (technical_defaults), 5 (economics_defaults), 6 (branding +
+    report_preferences), 8 (operations), 9 (compliance), 10 (notes),
+    and the optional ``[substation_defaults]`` block. Field names
+    match :data:`tnv.wizard.customer_defaults.PROMPT_CONTEXT` 1:1
+    so the parity drift-guard catches a wizard schema change the
+    GUI hasn't tracked yet.
+    """
+
+    # Section 1 — Identity
     slug: str
     legal_name: str
     trade_name: str = ""
@@ -55,6 +93,7 @@ class CustomerPayload:
     nda_on_file: bool = False
     date_onboarded: str = ""
 
+    # Section 2 — Contacts
     primary_name: str = ""
     primary_title: str = ""
     primary_email: str = ""
@@ -73,18 +112,102 @@ class CustomerPayload:
     po_required: bool = False
     payment_terms: str = "Net 30"
 
+    # Section 3 — Portfolio
     total_sites: int = 0
     total_capacity_mw: float = 0.0
     recurring_inspections: bool = False
     inspection_cadence: str = "annual"
     storm_response_oncall: bool = False
 
+    # Section 4 — Technical defaults
+    module_technology: str = "monocrystalline"
+    module_w_dc: float = 550.0
+    mounting: str = "fixed-tilt"
+    dc_architecture: str = "string-inverter"
+    module_level_monitoring: bool = False
+    mlpe_vendor: str = ""
+    scada_platform: str = ""
+    string_addressing_convention: str = (
+        "INV-{inv:02d}/STR-{str:02d}/MOD-{mod:02d}"
+    )
+
+    # Section 5 — Economics defaults
+    tariff_usd_per_kwh: float = 0.052
+    specific_yield_kwh_per_kw: float = 1800.0
+    performance_ratio: float = 0.83
+    currency: str = "USD"
+
+    # Section 6 — Branding + report preferences
+    logo_path: str = ""
+    co_brand_on_cover: bool = True
+    report_color_accent: str = ""
+    custom_footer_text: str = ""
+    report_formats: str = "pdf, kml, geojson, xlsx"
+    include_executive_summary: bool = True
+    include_compliance_section: bool = True
+    include_methodology_section: bool = True
+    include_per_inverter_heatmap: bool = True
+    anonymize_for_marketing: bool = False
+    custom_sections: str = ""
+    naming_convention: str = "{site_slug}_{flight_date}_{deliverable_type}"
+    override_iec_defaults: bool = False
+
+    # Section 7 — Delivery
     delivery_method: str = "secure-link"
     secure_link_ttl_days: int = 30
     customer_s3_bucket: str = ""
     customer_s3_path: str = ""
     delivery_sla_hours: int = 48
     weekend_delivery_ok: bool = False
+
+    # Section 8 — Operations
+    site_access_notes: str = ""
+    preflight_notification_to: str = ""
+    notification_lead_time_h: int = 24
+    airspace_coordination: str = "self"
+    loto_required: bool = False
+    insurance_certificate_required: bool = True
+    additional_insured: str = ""
+
+    # Section 9 — Compliance & data
+    require_iec_62446_3: bool = True
+    require_iea_pvps_t13_10: bool = True
+    additional_standards: str = ""
+    jurisdiction: str = "USA"
+    data_residency_required: str = ""
+    retention_period_years: int = 7
+
+    # Section 10 — Notes (structured fields; free-form stays on paper)
+    onboarding_summary: str = ""
+    known_pain_points: str = ""
+    buying_decision_driver: str = ""
+
+    # Optional [substation_defaults] block — blank skips the block
+    # at write time (mirrors CLI wizard's "skip if blank" behavior).
+    nerc_cip_default: str = ""
+
+
+def _split_csv(raw: str) -> list[str]:
+    """Split a CSV string into a stripped, non-empty list.
+
+    Mirrors :func:`tnv.wizard.customer._split_csv` so the GUI's
+    TOML projection produces the same array shape the wizard writes.
+    """
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _join_csv(items: object) -> str:
+    """Join a TOML array back into a comma-separated string.
+
+    Tolerant of legacy strings (older customer.toml files may store
+    the field as a single string) — returns the string as-is in that
+    case so a hand-edited file still loads.
+    """
+    if isinstance(items, list):
+        return ", ".join(str(item) for item in items)
+    if isinstance(items, str):
+        return items
+    return ""
 
 
 def slugify(text: str) -> str:
@@ -121,7 +244,15 @@ def _existing_data(repo_root: Path, slug: str) -> dict:
 
 
 def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
-    """Merge ``payload`` onto ``existing``; unknown sections survive."""
+    """Merge ``payload`` onto ``existing``; unknown sections survive.
+
+    All 10 wizard sections are projected here as of PR β. The optional
+    ``[substation_defaults]`` block is written only when
+    ``nerc_cip_default`` is non-blank (mirrors the CLI wizard's
+    skip-if-blank behavior); when the operator clears a previously-set
+    NERC CIP default, the block is removed so the GUI's edit-in-place
+    matches the wizard's create-time intent.
+    """
     out = dict(existing)
     out.setdefault("identity", {})
     out.setdefault("contacts", {})
@@ -129,7 +260,15 @@ def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
     out["contacts"].setdefault("technical", {})
     out["contacts"].setdefault("billing", {})
     out.setdefault("portfolio", {})
+    out.setdefault("technical_defaults", {})
+    out.setdefault("economics_defaults", {})
+    out.setdefault("branding", {})
+    out.setdefault("report_preferences", {})
+    out.setdefault("severity_thresholds", {})
     out.setdefault("delivery", {})
+    out.setdefault("operations", {})
+    out.setdefault("compliance", {})
+    out.setdefault("notes", {})
 
     out["identity"].update(
         {
@@ -178,6 +317,51 @@ def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
             "storm_response_oncall": payload.storm_response_oncall,
         }
     )
+    out["technical_defaults"].update(
+        {
+            "module_technology": payload.module_technology,
+            "module_w_dc": float(payload.module_w_dc),
+            "mounting": payload.mounting,
+            "dc_architecture": payload.dc_architecture,
+            "module_level_monitoring": payload.module_level_monitoring,
+            "mlpe_vendor": payload.mlpe_vendor,
+            "scada_platform": payload.scada_platform,
+            "string_addressing_convention": payload.string_addressing_convention,
+        }
+    )
+    out["economics_defaults"].update(
+        {
+            "tariff_usd_per_kwh": float(payload.tariff_usd_per_kwh),
+            "specific_yield_kwh_per_kw": float(payload.specific_yield_kwh_per_kw),
+            "performance_ratio": float(payload.performance_ratio),
+            "currency": payload.currency,
+        }
+    )
+    out["branding"].update(
+        {
+            "logo_path": payload.logo_path,
+            "co_brand_on_cover": payload.co_brand_on_cover,
+            "report_color_accent": payload.report_color_accent,
+            "custom_footer_text": payload.custom_footer_text,
+        }
+    )
+    out["report_preferences"].update(
+        {
+            "formats": _split_csv(payload.report_formats),
+            "include_executive_summary": payload.include_executive_summary,
+            "include_compliance_section": payload.include_compliance_section,
+            "include_methodology_section": payload.include_methodology_section,
+            "include_per_inverter_heatmap": payload.include_per_inverter_heatmap,
+            "anonymize_for_marketing": payload.anonymize_for_marketing,
+            "custom_sections": _split_csv(payload.custom_sections),
+            "naming_convention": payload.naming_convention,
+        }
+    )
+    # severity_thresholds is its own TOML block per the wizard's
+    # projection (see tnv/wizard/customer.py::_project_to_toml).
+    out["severity_thresholds"]["override_iec_defaults"] = (
+        payload.override_iec_defaults
+    )
     out["delivery"].update(
         {
             "method": payload.delivery_method,
@@ -188,6 +372,51 @@ def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
             "weekend_delivery_ok": payload.weekend_delivery_ok,
         }
     )
+    out["operations"].update(
+        {
+            "site_access_notes": payload.site_access_notes,
+            "preflight_notification_to": payload.preflight_notification_to,
+            "notification_lead_time_h": int(payload.notification_lead_time_h),
+            "airspace_coordination": payload.airspace_coordination,
+            "loto_required": payload.loto_required,
+            "insurance_certificate_required": (
+                payload.insurance_certificate_required
+            ),
+            "additional_insured": payload.additional_insured,
+        }
+    )
+    out["compliance"].update(
+        {
+            "require_iec_62446_3": payload.require_iec_62446_3,
+            "require_iea_pvps_t13_10": payload.require_iea_pvps_t13_10,
+            "additional_standards": _split_csv(payload.additional_standards),
+            "jurisdiction": payload.jurisdiction,
+            "data_residency_required": payload.data_residency_required,
+            "retention_period_years": int(payload.retention_period_years),
+        }
+    )
+    out["notes"].update(
+        {
+            "onboarding_summary": payload.onboarding_summary,
+            "known_pain_points": payload.known_pain_points,
+            "buying_decision_driver": payload.buying_decision_driver,
+        }
+    )
+
+    # Optional [substation_defaults] block — write iff non-blank;
+    # remove the block entirely when cleared so the GUI's edit-in-place
+    # converges to the same TOML shape as a fresh CLI wizard run.
+    nerc = payload.nerc_cip_default.strip()
+    if nerc:
+        out.setdefault("substation_defaults", {})
+        out["substation_defaults"]["nerc_cip_default"] = nerc
+    elif "substation_defaults" in out:
+        block = out["substation_defaults"]
+        if isinstance(block, dict):
+            block.pop("nerc_cip_default", None)
+            if not block:
+                out.pop("substation_defaults", None)
+
     return out
 
 
@@ -261,7 +490,13 @@ def save_customer(repo_root: Path, payload: CustomerPayload) -> Path:
 
 
 def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
-    """Read an existing customer back into a :class:`CustomerPayload`."""
+    """Read an existing customer back into a :class:`CustomerPayload`.
+
+    Reads all 10 wizard sections + the optional ``[substation_defaults]``
+    block. Missing sections default to the wizard's documented
+    defaults so an older customer.toml (written before PR β extended
+    the GUI) loads cleanly.
+    """
     if not slug_exists(repo_root, slug):
         return None
     data = _existing_data(repo_root, slug)
@@ -271,7 +506,16 @@ def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
     technical = contacts.get("technical", {}) if isinstance(contacts, dict) else {}
     billing = contacts.get("billing", {}) if isinstance(contacts, dict) else {}
     portfolio = data.get("portfolio", {})
+    technical_defaults = data.get("technical_defaults", {})
+    economics_defaults = data.get("economics_defaults", {})
+    branding = data.get("branding", {})
+    report_preferences = data.get("report_preferences", {})
+    severity_thresholds = data.get("severity_thresholds", {})
     delivery = data.get("delivery", {})
+    operations = data.get("operations", {})
+    compliance = data.get("compliance", {})
+    notes = data.get("notes", {})
+    substation_defaults = data.get("substation_defaults", {})
 
     def _str(d: dict, key: str, default: str = "") -> str:
         v = d.get(key, default)
@@ -317,17 +561,104 @@ def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
         recurring_inspections=_bool(portfolio, "recurring_inspections"),
         inspection_cadence=_str(portfolio, "inspection_cadence", "annual"),
         storm_response_oncall=_bool(portfolio, "storm_response_oncall"),
+        module_technology=_str(
+            technical_defaults, "module_technology", "monocrystalline",
+        ),
+        module_w_dc=_float(technical_defaults, "module_w_dc", 550.0),
+        mounting=_str(technical_defaults, "mounting", "fixed-tilt"),
+        dc_architecture=_str(
+            technical_defaults, "dc_architecture", "string-inverter",
+        ),
+        module_level_monitoring=_bool(
+            technical_defaults, "module_level_monitoring",
+        ),
+        mlpe_vendor=_str(technical_defaults, "mlpe_vendor"),
+        scada_platform=_str(technical_defaults, "scada_platform"),
+        string_addressing_convention=_str(
+            technical_defaults,
+            "string_addressing_convention",
+            "INV-{inv:02d}/STR-{str:02d}/MOD-{mod:02d}",
+        ),
+        tariff_usd_per_kwh=_float(
+            economics_defaults, "tariff_usd_per_kwh", 0.052,
+        ),
+        specific_yield_kwh_per_kw=_float(
+            economics_defaults, "specific_yield_kwh_per_kw", 1800.0,
+        ),
+        performance_ratio=_float(
+            economics_defaults, "performance_ratio", 0.83,
+        ),
+        currency=_str(economics_defaults, "currency", "USD"),
+        logo_path=_str(branding, "logo_path"),
+        co_brand_on_cover=_bool(branding, "co_brand_on_cover", True),
+        report_color_accent=_str(branding, "report_color_accent"),
+        custom_footer_text=_str(branding, "custom_footer_text"),
+        report_formats=(
+            _join_csv(report_preferences.get("formats"))
+            or "pdf, kml, geojson, xlsx"
+        ),
+        include_executive_summary=_bool(
+            report_preferences, "include_executive_summary", True,
+        ),
+        include_compliance_section=_bool(
+            report_preferences, "include_compliance_section", True,
+        ),
+        include_methodology_section=_bool(
+            report_preferences, "include_methodology_section", True,
+        ),
+        include_per_inverter_heatmap=_bool(
+            report_preferences, "include_per_inverter_heatmap", True,
+        ),
+        anonymize_for_marketing=_bool(
+            report_preferences, "anonymize_for_marketing",
+        ),
+        custom_sections=_join_csv(report_preferences.get("custom_sections")),
+        naming_convention=_str(
+            report_preferences,
+            "naming_convention",
+            "{site_slug}_{flight_date}_{deliverable_type}",
+        ),
+        override_iec_defaults=_bool(
+            severity_thresholds, "override_iec_defaults",
+        ),
         delivery_method=_str(delivery, "method", "secure-link"),
         secure_link_ttl_days=_int(delivery, "secure_link_ttl_days", 30),
         customer_s3_bucket=_str(delivery, "customer_s3_bucket"),
         customer_s3_path=_str(delivery, "customer_s3_path"),
         delivery_sla_hours=_int(delivery, "delivery_sla_hours", 48),
         weekend_delivery_ok=_bool(delivery, "weekend_delivery_ok"),
+        site_access_notes=_str(operations, "site_access_notes"),
+        preflight_notification_to=_str(
+            operations, "preflight_notification_to",
+        ),
+        notification_lead_time_h=_int(
+            operations, "notification_lead_time_h", 24,
+        ),
+        airspace_coordination=_str(
+            operations, "airspace_coordination", "self",
+        ),
+        loto_required=_bool(operations, "loto_required"),
+        insurance_certificate_required=_bool(
+            operations, "insurance_certificate_required", True,
+        ),
+        additional_insured=_str(operations, "additional_insured"),
+        require_iec_62446_3=_bool(compliance, "require_iec_62446_3", True),
+        require_iea_pvps_t13_10=_bool(
+            compliance, "require_iea_pvps_t13_10", True,
+        ),
+        additional_standards=_join_csv(
+            compliance.get("additional_standards")
+        ),
+        jurisdiction=_str(compliance, "jurisdiction", "USA"),
+        data_residency_required=_str(compliance, "data_residency_required"),
+        retention_period_years=_int(
+            compliance, "retention_period_years", 7,
+        ),
+        onboarding_summary=_str(notes, "onboarding_summary"),
+        known_pain_points=_str(notes, "known_pain_points"),
+        buying_decision_driver=_str(notes, "buying_decision_driver"),
+        nerc_cip_default=_str(substation_defaults, "nerc_cip_default"),
     )
-
-
-CADENCE_CHOICES: tuple[str, ...] = ("annual", "semi-annual", "quarterly", "ad-hoc")
-DELIVERY_METHOD_CHOICES: tuple[str, ...] = ("secure-link", "customer-s3", "email", "usb")
 
 
 # ---------------------------------------------------------------------------
@@ -385,12 +716,54 @@ _CUSTOMER_AUDIT_PATHS: tuple[tuple[str, ...], ...] = (
     ("portfolio", "recurring_inspections"),
     ("portfolio", "inspection_cadence"),
     ("portfolio", "storm_response_oncall"),
+    ("technical_defaults", "module_technology"),
+    ("technical_defaults", "module_w_dc"),
+    ("technical_defaults", "mounting"),
+    ("technical_defaults", "dc_architecture"),
+    ("technical_defaults", "module_level_monitoring"),
+    ("technical_defaults", "mlpe_vendor"),
+    ("technical_defaults", "scada_platform"),
+    ("technical_defaults", "string_addressing_convention"),
+    ("economics_defaults", "tariff_usd_per_kwh"),
+    ("economics_defaults", "specific_yield_kwh_per_kw"),
+    ("economics_defaults", "performance_ratio"),
+    ("economics_defaults", "currency"),
+    ("branding", "logo_path"),
+    ("branding", "co_brand_on_cover"),
+    ("branding", "report_color_accent"),
+    ("branding", "custom_footer_text"),
+    ("report_preferences", "formats"),
+    ("report_preferences", "include_executive_summary"),
+    ("report_preferences", "include_compliance_section"),
+    ("report_preferences", "include_methodology_section"),
+    ("report_preferences", "include_per_inverter_heatmap"),
+    ("report_preferences", "anonymize_for_marketing"),
+    ("report_preferences", "custom_sections"),
+    ("report_preferences", "naming_convention"),
+    ("severity_thresholds", "override_iec_defaults"),
     ("delivery", "method"),
     ("delivery", "secure_link_ttl_days"),
     ("delivery", "customer_s3_bucket"),
     ("delivery", "customer_s3_path"),
     ("delivery", "delivery_sla_hours"),
     ("delivery", "weekend_delivery_ok"),
+    ("operations", "site_access_notes"),
+    ("operations", "preflight_notification_to"),
+    ("operations", "notification_lead_time_h"),
+    ("operations", "airspace_coordination"),
+    ("operations", "loto_required"),
+    ("operations", "insurance_certificate_required"),
+    ("operations", "additional_insured"),
+    ("compliance", "require_iec_62446_3"),
+    ("compliance", "require_iea_pvps_t13_10"),
+    ("compliance", "additional_standards"),
+    ("compliance", "jurisdiction"),
+    ("compliance", "data_residency_required"),
+    ("compliance", "retention_period_years"),
+    ("notes", "onboarding_summary"),
+    ("notes", "known_pain_points"),
+    ("notes", "buying_decision_driver"),
+    ("substation_defaults", "nerc_cip_default"),
 )
 
 
@@ -405,9 +778,8 @@ def _get_nested(data: dict, path: tuple[str, ...]):
 
 def _diff_customer_fields(before: dict, after: dict) -> list[str]:
     """Return dotted field paths whose value changed between ``before``
-    and ``after``. Walks only the form-managed paths; ``[branding]`` /
-    ``[notes]`` / other unknown sections preserved by ``_apply_payload``
-    don't appear here because the form doesn't surface them."""
+    and ``after``. Walks every form-managed path (all 10 wizard
+    sections + optional substation_defaults as of PR β)."""
     changed: list[str] = []
     for path in _CUSTOMER_AUDIT_PATHS:
         if _get_nested(before, path) != _get_nested(after, path):

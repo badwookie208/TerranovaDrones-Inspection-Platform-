@@ -2,20 +2,26 @@ from __future__ import annotations
 
 """Customer create / edit modal dialog.
 
-QTabWidget with four tabs (Identity / Contacts / Portfolio / Delivery)
-that map 1:1 onto the sections in
-``customers/_template/customer.toml`` that the operator wants to
-manage through the UI. Other sections (technical_defaults,
-economics_defaults, branding, report_preferences, severity_thresholds,
-operations, compliance, notes) stay TOML-editable; the form's save
-path preserves them via
-:func:`terranova_operator.services.customer_write.save_customer`.
+QTabWidget covering the full 10-section customer.toml schema + the
+optional ``[substation_defaults]`` block. As of PR β
+(2026-06-14) tabs map 1:1 onto the wizard form's §-numbers so an
+operator transcribing post-call can navigate by section: Identity
+(§1), Contacts (§2), Portfolio (§3), Technical (§4), Economics
+(§5), Branding (§6 — branding + report preferences merged into one
+tab), Delivery (§7), Operations (§8), Compliance (§9), Notes
+(§10), Substation (optional), Activity (read-only audit log).
 
 Slug field auto-derives from legal_name as the user types until the
 user manually edits it (after which the slug "sticks" and is no
 longer auto-rewritten). On Save, the form validates slug format and
 checks for collisions when in create mode. Required fields:
 legal_name + slug.
+
+NERC CIP substation defaults (§9 question, resolved 2026-06-14):
+the field is always visible on the Substation tab with a
+:class:`ValidationHintWidget` explaining 'leave blank if customer
+has no substation work'. Blank skips the ``[substation_defaults]``
+TOML block at save time (matches CLI wizard behavior).
 """
 
 from pathlib import Path
@@ -37,14 +43,21 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from terranova_operator.screens._hint_widget import ValidationHintWidget
 from terranova_operator.services.customer_audit_view import build_activity_rows
 from terranova_operator.services.customer_write import (
+    AIRSPACE_COORDINATION_CHOICES,
     CADENCE_CHOICES,
+    DC_ARCHITECTURE_CHOICES,
     DELIVERY_METHOD_CHOICES,
+    MODULE_TECHNOLOGY_CHOICES,
+    MOUNTING_CHOICES,
+    NERC_CIP_CHOICES,
     CustomerPayload,
     customer_toml_path,
     is_valid_slug,
@@ -83,7 +96,14 @@ class CustomerFormDialog(QDialog):
         self._build_identity_tab()
         self._build_contacts_tab()
         self._build_portfolio_tab()
+        self._build_technical_tab()
+        self._build_economics_tab()
+        self._build_branding_tab()
         self._build_delivery_tab()
+        self._build_operations_tab()
+        self._build_compliance_tab()
+        self._build_notes_tab()
+        self._build_substation_tab()
         self._build_activity_tab()
         outer.addWidget(self._tabs)
 
@@ -224,6 +244,186 @@ class CustomerFormDialog(QDialog):
 
         self._tabs.addTab(tab, "Portfolio")
 
+    def _build_technical_tab(self) -> None:
+        """Form §4 — Technical defaults.
+
+        Module technology / mounting / DC architecture controlled
+        vocabularies + free-text MLPE vendor + SCADA platform + string
+        addressing convention. Mirrors :data:`CustomerAnswers` section
+        4 fields 1:1.
+        """
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._module_technology = QComboBox(tab)
+        self._module_technology.setObjectName("moduleTechnologyCombo")
+        for c in MODULE_TECHNOLOGY_CHOICES:
+            self._module_technology.addItem(c, c)
+        self._module_w_dc = QDoubleSpinBox(tab)
+        self._module_w_dc.setObjectName("moduleWDcSpin")
+        self._module_w_dc.setRange(0.0, 5000.0)
+        self._module_w_dc.setDecimals(1)
+        self._module_w_dc.setValue(550.0)
+        self._mounting = QComboBox(tab)
+        self._mounting.setObjectName("mountingCombo")
+        for c in MOUNTING_CHOICES:
+            self._mounting.addItem(c, c)
+        self._dc_architecture = QComboBox(tab)
+        self._dc_architecture.setObjectName("dcArchitectureCombo")
+        for c in DC_ARCHITECTURE_CHOICES:
+            self._dc_architecture.addItem(c, c)
+        self._module_level_monitoring = QCheckBox(tab)
+        self._module_level_monitoring.setObjectName("moduleLevelMonitoringCheck")
+        self._mlpe_vendor = QLineEdit(tab)
+        self._mlpe_vendor.setObjectName("mlpeVendorEdit")
+        self._scada_platform = QLineEdit(tab)
+        self._scada_platform.setObjectName("scadaPlatformEdit")
+        self._string_addressing_convention = QLineEdit(tab)
+        self._string_addressing_convention.setObjectName(
+            "stringAddressingConventionEdit"
+        )
+        self._string_addressing_convention.setText(
+            "INV-{inv:02d}/STR-{str:02d}/MOD-{mod:02d}"
+        )
+
+        layout.addRow("Module technology", self._module_technology)
+        layout.addRow("Module nameplate (W DC)", self._module_w_dc)
+        layout.addRow("Mounting", self._mounting)
+        layout.addRow("DC architecture", self._dc_architecture)
+        layout.addRow("Module-level monitoring (MLPE)", self._module_level_monitoring)
+        layout.addRow("MLPE vendor", self._mlpe_vendor)
+        layout.addRow("SCADA platform", self._scada_platform)
+        layout.addRow("String addressing convention", self._string_addressing_convention)
+
+        self._tabs.addTab(tab, "Technical")
+
+    def _build_economics_tab(self) -> None:
+        """Form §5 — Site-level economics defaults.
+
+        Tariff / specific yield / performance ratio / currency. Float
+        spinboxes for the three numeric fields; combo for currency
+        (USD default).
+        """
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._tariff_usd_per_kwh = QDoubleSpinBox(tab)
+        self._tariff_usd_per_kwh.setObjectName("tariffUsdPerKwhSpin")
+        self._tariff_usd_per_kwh.setRange(0.0, 100.0)
+        self._tariff_usd_per_kwh.setDecimals(4)
+        self._tariff_usd_per_kwh.setValue(0.052)
+        self._specific_yield_kwh_per_kw = QDoubleSpinBox(tab)
+        self._specific_yield_kwh_per_kw.setObjectName(
+            "specificYieldKwhPerKwSpin"
+        )
+        self._specific_yield_kwh_per_kw.setRange(0.0, 10000.0)
+        self._specific_yield_kwh_per_kw.setDecimals(1)
+        self._specific_yield_kwh_per_kw.setValue(1800.0)
+        self._performance_ratio = QDoubleSpinBox(tab)
+        self._performance_ratio.setObjectName("performanceRatioSpin")
+        self._performance_ratio.setRange(0.0, 2.0)
+        self._performance_ratio.setDecimals(3)
+        self._performance_ratio.setValue(0.83)
+        self._currency = QLineEdit(tab)
+        self._currency.setObjectName("currencyEdit")
+        self._currency.setText("USD")
+        self._currency.setMaxLength(3)
+
+        layout.addRow("Tariff / PPA rate ($/kWh)", self._tariff_usd_per_kwh)
+        layout.addRow(
+            "Specific yield (kWh/kW/yr)", self._specific_yield_kwh_per_kw,
+        )
+        layout.addRow("Performance ratio", self._performance_ratio)
+        layout.addRow("Currency", self._currency)
+
+        self._tabs.addTab(tab, "Economics")
+
+    def _build_branding_tab(self) -> None:
+        """Form §6 — Branding + report preferences (combined tab).
+
+        The wizard treats these as two TOML blocks (``[branding]`` +
+        ``[report_preferences]`` + ``[severity_thresholds]``) but
+        operators encounter them on one paper-form section; merging
+        into a single GUI tab matches that experience. Override IEC
+        defaults (severity_thresholds.override_iec_defaults) lives
+        here too — it's a §6 question per the intake form.
+        """
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._logo_path = QLineEdit(tab)
+        self._logo_path.setObjectName("logoPathEdit")
+        self._logo_path.setPlaceholderText(
+            "relative to customer folder; drop logo.png in same dir"
+        )
+        self._co_brand_on_cover = QCheckBox(tab)
+        self._co_brand_on_cover.setObjectName("coBrandOnCoverCheck")
+        self._co_brand_on_cover.setChecked(True)
+        self._report_color_accent = QLineEdit(tab)
+        self._report_color_accent.setObjectName("reportColorAccentEdit")
+        self._report_color_accent.setPlaceholderText(
+            "hex (blank = Terranova default)"
+        )
+        self._custom_footer_text = QLineEdit(tab)
+        self._custom_footer_text.setObjectName("customFooterTextEdit")
+        self._report_formats = QLineEdit(tab)
+        self._report_formats.setObjectName("reportFormatsEdit")
+        self._report_formats.setText("pdf, kml, geojson, xlsx")
+        self._include_executive_summary = QCheckBox(tab)
+        self._include_executive_summary.setObjectName(
+            "includeExecutiveSummaryCheck"
+        )
+        self._include_executive_summary.setChecked(True)
+        self._include_compliance_section = QCheckBox(tab)
+        self._include_compliance_section.setObjectName(
+            "includeComplianceSectionCheck"
+        )
+        self._include_compliance_section.setChecked(True)
+        self._include_methodology_section = QCheckBox(tab)
+        self._include_methodology_section.setObjectName(
+            "includeMethodologySectionCheck"
+        )
+        self._include_methodology_section.setChecked(True)
+        self._include_per_inverter_heatmap = QCheckBox(tab)
+        self._include_per_inverter_heatmap.setObjectName(
+            "includePerInverterHeatmapCheck"
+        )
+        self._include_per_inverter_heatmap.setChecked(True)
+        self._anonymize_for_marketing = QCheckBox(tab)
+        self._anonymize_for_marketing.setObjectName(
+            "anonymizeForMarketingCheck"
+        )
+        self._custom_sections = QLineEdit(tab)
+        self._custom_sections.setObjectName("customSectionsEdit")
+        self._custom_sections.setPlaceholderText(
+            "comma-separated extra section names; blank = none"
+        )
+        self._naming_convention = QLineEdit(tab)
+        self._naming_convention.setObjectName("namingConventionEdit")
+        self._naming_convention.setText(
+            "{site_slug}_{flight_date}_{deliverable_type}"
+        )
+        self._override_iec_defaults = QCheckBox(tab)
+        self._override_iec_defaults.setObjectName("overrideIecDefaultsCheck")
+
+        layout.addRow("Logo path", self._logo_path)
+        layout.addRow("Co-brand on cover", self._co_brand_on_cover)
+        layout.addRow("Report color accent", self._report_color_accent)
+        layout.addRow("Custom footer text", self._custom_footer_text)
+        layout.addRow("Report formats", self._report_formats)
+        layout.addRow("Include executive summary", self._include_executive_summary)
+        layout.addRow("Include compliance section", self._include_compliance_section)
+        layout.addRow("Include methodology section", self._include_methodology_section)
+        layout.addRow(
+            "Include per-inverter heatmap", self._include_per_inverter_heatmap,
+        )
+        layout.addRow("Anonymize for marketing", self._anonymize_for_marketing)
+        layout.addRow("Custom sections", self._custom_sections)
+        layout.addRow("Naming convention", self._naming_convention)
+        layout.addRow("Override IEC severity defaults", self._override_iec_defaults)
+
+        self._tabs.addTab(tab, "Branding & reports")
+
     def _build_delivery_tab(self) -> None:
         tab = QWidget(self)
         layout = QFormLayout(tab)
@@ -255,6 +455,169 @@ class CustomerFormDialog(QDialog):
         layout.addRow("Weekend delivery OK", self._weekend_delivery_ok)
 
         self._tabs.addTab(tab, "Delivery")
+
+    def _build_operations_tab(self) -> None:
+        """Form §8 — Operations (site access / notifications / insurance)."""
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._site_access_notes = QLineEdit(tab)
+        self._site_access_notes.setObjectName("siteAccessNotesEdit")
+        self._site_access_notes.setPlaceholderText(
+            "badge / gate / escort instructions"
+        )
+        self._preflight_notification_to = QLineEdit(tab)
+        self._preflight_notification_to.setObjectName(
+            "preflightNotificationToEdit"
+        )
+        self._preflight_notification_to.setPlaceholderText(
+            "email or name of pre-flight contact"
+        )
+        self._notification_lead_time_h = QSpinBox(tab)
+        self._notification_lead_time_h.setObjectName(
+            "notificationLeadTimeHSpin"
+        )
+        self._notification_lead_time_h.setRange(0, 168)
+        self._notification_lead_time_h.setValue(24)
+        self._airspace_coordination = QComboBox(tab)
+        self._airspace_coordination.setObjectName("airspaceCoordinationCombo")
+        for c in AIRSPACE_COORDINATION_CHOICES:
+            self._airspace_coordination.addItem(c, c)
+        self._loto_required = QCheckBox(tab)
+        self._loto_required.setObjectName("lotoRequiredCheck")
+        self._insurance_certificate_required = QCheckBox(tab)
+        self._insurance_certificate_required.setObjectName(
+            "insuranceCertificateRequiredCheck"
+        )
+        self._insurance_certificate_required.setChecked(True)
+        self._additional_insured = QLineEdit(tab)
+        self._additional_insured.setObjectName("additionalInsuredEdit")
+
+        layout.addRow("Site access notes", self._site_access_notes)
+        layout.addRow("Pre-flight notification to", self._preflight_notification_to)
+        layout.addRow("Notification lead time (hours)", self._notification_lead_time_h)
+        layout.addRow("Airspace coordination", self._airspace_coordination)
+        layout.addRow("LOTO procedures required", self._loto_required)
+        layout.addRow(
+            "Insurance certificate required", self._insurance_certificate_required,
+        )
+        layout.addRow("Additional insured", self._additional_insured)
+
+        self._tabs.addTab(tab, "Operations")
+
+    def _build_compliance_tab(self) -> None:
+        """Form §9 — Compliance & data residency.
+
+        IEC 62446-3 + IEA PVPS T13-10 toggles default to True (the
+        wizard's documented defaults for solar inspections); operator
+        clears for verticals where they don't apply.
+        """
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._require_iec_62446_3 = QCheckBox(tab)
+        self._require_iec_62446_3.setObjectName("requireIec624463Check")
+        self._require_iec_62446_3.setChecked(True)
+        self._require_iea_pvps_t13_10 = QCheckBox(tab)
+        self._require_iea_pvps_t13_10.setObjectName("requireIeaPvpsT1310Check")
+        self._require_iea_pvps_t13_10.setChecked(True)
+        self._additional_standards = QLineEdit(tab)
+        self._additional_standards.setObjectName("additionalStandardsEdit")
+        self._additional_standards.setPlaceholderText(
+            "comma-separated (e.g. UL 1703, NEC 690)"
+        )
+        self._jurisdiction = QLineEdit(tab)
+        self._jurisdiction.setObjectName("jurisdictionEdit")
+        self._jurisdiction.setText("USA")
+        self._data_residency_required = QLineEdit(tab)
+        self._data_residency_required.setObjectName(
+            "dataResidencyRequiredEdit"
+        )
+        self._data_residency_required.setPlaceholderText("blank = none")
+        self._retention_period_years = QSpinBox(tab)
+        self._retention_period_years.setObjectName("retentionPeriodYearsSpin")
+        self._retention_period_years.setRange(1, 100)
+        self._retention_period_years.setValue(7)
+
+        layout.addRow("Require IEC TS 62446-3", self._require_iec_62446_3)
+        layout.addRow("Require IEA PVPS T13-10", self._require_iea_pvps_t13_10)
+        layout.addRow("Additional standards", self._additional_standards)
+        layout.addRow("Jurisdiction", self._jurisdiction)
+        layout.addRow("Data residency required", self._data_residency_required)
+        layout.addRow("Retention period (years)", self._retention_period_years)
+
+        self._tabs.addTab(tab, "Compliance")
+
+    def _build_notes_tab(self) -> None:
+        """Form §10 — Context & relationship notes (free-form prose).
+
+        Three free-form text fields. Multi-line :class:`QTextEdit`
+        (resolved 2026-06-14): operators paste call-notes paragraphs
+        here; single-line truncation loses context. The paper form's
+        §10 sign-off + free-form context stays paper-only (the
+        wizard's transcript notes the same).
+        """
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._onboarding_summary = QTextEdit(tab)
+        self._onboarding_summary.setObjectName("onboardingSummaryEdit")
+        self._onboarding_summary.setAcceptRichText(False)
+        self._onboarding_summary.setFixedHeight(72)
+        self._onboarding_summary.setPlaceholderText(
+            "Key takeaways from the onboarding call"
+        )
+        self._known_pain_points = QTextEdit(tab)
+        self._known_pain_points.setObjectName("knownPainPointsEdit")
+        self._known_pain_points.setAcceptRichText(False)
+        self._known_pain_points.setFixedHeight(72)
+        self._known_pain_points.setPlaceholderText(
+            "Customer's pain points with prior inspection vendor"
+        )
+        self._buying_decision_driver = QTextEdit(tab)
+        self._buying_decision_driver.setObjectName("buyingDecisionDriverEdit")
+        self._buying_decision_driver.setAcceptRichText(False)
+        self._buying_decision_driver.setFixedHeight(72)
+        self._buying_decision_driver.setPlaceholderText(
+            "Why did they pick us? (speed / price / data ownership / service)"
+        )
+
+        layout.addRow("Onboarding summary", self._onboarding_summary)
+        layout.addRow("Known pain points", self._known_pain_points)
+        layout.addRow("Buying decision driver", self._buying_decision_driver)
+
+        self._tabs.addTab(tab, "Notes")
+
+    def _build_substation_tab(self) -> None:
+        """Optional [substation_defaults] block.
+
+        Q-resolved 2026-06-14: always visible with a
+        :class:`ValidationHintWidget` explaining 'leave blank if not
+        applicable'. Blank skips the TOML block at save time
+        (mirrors CLI wizard behavior).
+        """
+        tab = QWidget(self)
+        layout = QFormLayout(tab)
+
+        self._nerc_cip_default = QComboBox(tab)
+        self._nerc_cip_default.setObjectName("nercCipDefaultCombo")
+        for c in NERC_CIP_CHOICES:
+            label = c if c else "(blank — skip block)"
+            self._nerc_cip_default.addItem(label, c)
+        layout.addRow("NERC CIP default", self._nerc_cip_default)
+
+        self._nerc_cip_hint = ValidationHintWidget(
+            "Leave blank if the customer has no substation work. When set, "
+            "writes a [substation_defaults] TOML block; when cleared, the "
+            "block is removed so the file converges to the wizard's "
+            "create-time shape. Required classification options are BCSI / "
+            "CEII / public / unknown per NERC CIP-011.",
+            parent=tab,
+            object_name="nercCipHint",
+        )
+        layout.addRow(self._nerc_cip_hint)
+
+        self._tabs.addTab(tab, "Substation")
 
     def _build_activity_tab(self) -> None:
         tab = QWidget(self)
@@ -379,6 +742,72 @@ class CustomerFormDialog(QDialog):
         self._customer_s3_path.setText(payload.customer_s3_path)
         self._delivery_sla_hours.setValue(payload.delivery_sla_hours)
         self._weekend_delivery_ok.setChecked(payload.weekend_delivery_ok)
+        # §4 — Technical
+        self._set_combo_data(self._module_technology, payload.module_technology)
+        self._module_w_dc.setValue(payload.module_w_dc)
+        self._set_combo_data(self._mounting, payload.mounting)
+        self._set_combo_data(self._dc_architecture, payload.dc_architecture)
+        self._module_level_monitoring.setChecked(payload.module_level_monitoring)
+        self._mlpe_vendor.setText(payload.mlpe_vendor)
+        self._scada_platform.setText(payload.scada_platform)
+        self._string_addressing_convention.setText(
+            payload.string_addressing_convention
+        )
+        # §5 — Economics
+        self._tariff_usd_per_kwh.setValue(payload.tariff_usd_per_kwh)
+        self._specific_yield_kwh_per_kw.setValue(
+            payload.specific_yield_kwh_per_kw
+        )
+        self._performance_ratio.setValue(payload.performance_ratio)
+        self._currency.setText(payload.currency)
+        # §6 — Branding + report preferences
+        self._logo_path.setText(payload.logo_path)
+        self._co_brand_on_cover.setChecked(payload.co_brand_on_cover)
+        self._report_color_accent.setText(payload.report_color_accent)
+        self._custom_footer_text.setText(payload.custom_footer_text)
+        self._report_formats.setText(payload.report_formats)
+        self._include_executive_summary.setChecked(payload.include_executive_summary)
+        self._include_compliance_section.setChecked(payload.include_compliance_section)
+        self._include_methodology_section.setChecked(payload.include_methodology_section)
+        self._include_per_inverter_heatmap.setChecked(
+            payload.include_per_inverter_heatmap
+        )
+        self._anonymize_for_marketing.setChecked(payload.anonymize_for_marketing)
+        self._custom_sections.setText(payload.custom_sections)
+        self._naming_convention.setText(payload.naming_convention)
+        self._override_iec_defaults.setChecked(payload.override_iec_defaults)
+        # §8 — Operations
+        self._site_access_notes.setText(payload.site_access_notes)
+        self._preflight_notification_to.setText(payload.preflight_notification_to)
+        self._notification_lead_time_h.setValue(payload.notification_lead_time_h)
+        self._set_combo_data(
+            self._airspace_coordination, payload.airspace_coordination
+        )
+        self._loto_required.setChecked(payload.loto_required)
+        self._insurance_certificate_required.setChecked(
+            payload.insurance_certificate_required
+        )
+        self._additional_insured.setText(payload.additional_insured)
+        # §9 — Compliance
+        self._require_iec_62446_3.setChecked(payload.require_iec_62446_3)
+        self._require_iea_pvps_t13_10.setChecked(payload.require_iea_pvps_t13_10)
+        self._additional_standards.setText(payload.additional_standards)
+        self._jurisdiction.setText(payload.jurisdiction)
+        self._data_residency_required.setText(payload.data_residency_required)
+        self._retention_period_years.setValue(payload.retention_period_years)
+        # §10 — Notes (multi-line)
+        self._onboarding_summary.setPlainText(payload.onboarding_summary)
+        self._known_pain_points.setPlainText(payload.known_pain_points)
+        self._buying_decision_driver.setPlainText(payload.buying_decision_driver)
+        # Substation (optional)
+        self._set_combo_data(self._nerc_cip_default, payload.nerc_cip_default)
+
+    @staticmethod
+    def _set_combo_data(combo: QComboBox, value: str) -> None:
+        for i in range(combo.count()):
+            if combo.itemData(i) == value:
+                combo.setCurrentIndex(i)
+                return
 
     def to_payload(self) -> CustomerPayload:
         return CustomerPayload(
@@ -415,6 +844,82 @@ class CustomerFormDialog(QDialog):
             customer_s3_path=self._customer_s3_path.text().strip(),
             delivery_sla_hours=int(self._delivery_sla_hours.value()),
             weekend_delivery_ok=self._weekend_delivery_ok.isChecked(),
+            module_technology=(
+                self._module_technology.currentData() or "monocrystalline"
+            ),
+            module_w_dc=float(self._module_w_dc.value()),
+            mounting=self._mounting.currentData() or "fixed-tilt",
+            dc_architecture=(
+                self._dc_architecture.currentData() or "string-inverter"
+            ),
+            module_level_monitoring=self._module_level_monitoring.isChecked(),
+            mlpe_vendor=self._mlpe_vendor.text().strip(),
+            scada_platform=self._scada_platform.text().strip(),
+            string_addressing_convention=(
+                self._string_addressing_convention.text().strip()
+                or "INV-{inv:02d}/STR-{str:02d}/MOD-{mod:02d}"
+            ),
+            tariff_usd_per_kwh=float(self._tariff_usd_per_kwh.value()),
+            specific_yield_kwh_per_kw=float(
+                self._specific_yield_kwh_per_kw.value()
+            ),
+            performance_ratio=float(self._performance_ratio.value()),
+            currency=self._currency.text().strip() or "USD",
+            logo_path=self._logo_path.text().strip(),
+            co_brand_on_cover=self._co_brand_on_cover.isChecked(),
+            report_color_accent=self._report_color_accent.text().strip(),
+            custom_footer_text=self._custom_footer_text.text().strip(),
+            report_formats=self._report_formats.text().strip(),
+            include_executive_summary=(
+                self._include_executive_summary.isChecked()
+            ),
+            include_compliance_section=(
+                self._include_compliance_section.isChecked()
+            ),
+            include_methodology_section=(
+                self._include_methodology_section.isChecked()
+            ),
+            include_per_inverter_heatmap=(
+                self._include_per_inverter_heatmap.isChecked()
+            ),
+            anonymize_for_marketing=self._anonymize_for_marketing.isChecked(),
+            custom_sections=self._custom_sections.text().strip(),
+            naming_convention=(
+                self._naming_convention.text().strip()
+                or "{site_slug}_{flight_date}_{deliverable_type}"
+            ),
+            override_iec_defaults=self._override_iec_defaults.isChecked(),
+            site_access_notes=self._site_access_notes.text().strip(),
+            preflight_notification_to=(
+                self._preflight_notification_to.text().strip()
+            ),
+            notification_lead_time_h=int(
+                self._notification_lead_time_h.value()
+            ),
+            airspace_coordination=(
+                self._airspace_coordination.currentData() or "self"
+            ),
+            loto_required=self._loto_required.isChecked(),
+            insurance_certificate_required=(
+                self._insurance_certificate_required.isChecked()
+            ),
+            additional_insured=self._additional_insured.text().strip(),
+            require_iec_62446_3=self._require_iec_62446_3.isChecked(),
+            require_iea_pvps_t13_10=(
+                self._require_iea_pvps_t13_10.isChecked()
+            ),
+            additional_standards=self._additional_standards.text().strip(),
+            jurisdiction=self._jurisdiction.text().strip() or "USA",
+            data_residency_required=(
+                self._data_residency_required.text().strip()
+            ),
+            retention_period_years=int(self._retention_period_years.value()),
+            onboarding_summary=self._onboarding_summary.toPlainText().strip(),
+            known_pain_points=self._known_pain_points.toPlainText().strip(),
+            buying_decision_driver=(
+                self._buying_decision_driver.toPlainText().strip()
+            ),
+            nerc_cip_default=self._nerc_cip_default.currentData() or "",
         )
 
     def _validate(self, payload: CustomerPayload) -> str | None:
