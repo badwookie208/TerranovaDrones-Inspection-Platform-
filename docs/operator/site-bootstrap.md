@@ -5,7 +5,7 @@
 > site / substation) with a quick decision table for "which
 > wizard do I run?".
 
-Operator-facing walkthrough for `python -m tnv.wizard site` — the
+Operator-facing walkthrough for `python -m tnv wizard site` — the
 interactive scaffolder that creates `sites/<short_id>/` + the
 canonical `site.toml` for a new inspection.
 
@@ -27,20 +27,20 @@ keys on.
 
 ```powershell
 # Preferred — customer profile cascade
-python -m tnv.wizard site `
+python -m tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Permian Block 3" `
     --capacity-mw 75 `
     --flight-date 2026-06-15
 
 # Ad-hoc / prospect site (no customer profile yet)
-python -m tnv.wizard site `
+python -m tnv wizard site `
     --customer-name "Prospect Co" `
     --site-name "Demo Site" `
     --capacity-mw 50
 
 # Legacy fixture (site pre-dates the PR #105 pre-flight gate)
-python -m tnv.wizard site `
+python -m tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Bighorn Legacy" `
     --capacity-mw 120 `
@@ -49,7 +49,7 @@ python -m tnv.wizard site `
 
 CLI args mirror `bin/tnv-new-site.ps1`'s parameter shape exactly,
 so existing runbooks port mechanically — replace
-`.\bin\tnv-new-site.ps1` with `python -m tnv.wizard site` and the
+`.\bin\tnv-new-site.ps1` with `python -m tnv wizard site` and the
 rest of the line stays the same.
 
 ---
@@ -167,7 +167,7 @@ locks the refuse posture for v1.
 ## Example transcript
 
 ```
-$ python -m tnv.wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
+$ python -m tnv wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
 
 Site-bootstrap wizard — scaffolds a new sites/<id>/ directory +
 writes the canonical site.toml. Press Enter to accept the
@@ -261,14 +261,14 @@ the audit-log layer.
 ## Migrating from `bin/tnv-new-site.ps1`
 
 The PS1 still works (see *Deprecation* below) but the recommended
-shape is `python -m tnv.wizard site` with the same parameters:
+shape is `python -m tnv wizard site` with the same parameters:
 
 ```powershell
 # Old
 .\bin\tnv-new-site.ps1 -CustomerSlug acme-energy -SiteName "Permian Block 3" -CapacityMW 75 -FlightDate 2026-06-15
 
 # New
-python -m tnv.wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
+python -m tnv wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
 ```
 
 The wizard fills three blocks the PS1 doesn't:
@@ -278,7 +278,7 @@ The wizard fills three blocks the PS1 doesn't:
   regex that happened to work but wasn't by design).
 - `[detect]` block — required by `tnv.detect` and by the
   audit-log dashboard's tenant-isolation gate. PS1-bootstrapped
-  sites have to hand-edit this in before `python -m tnv.audit_dashboard`
+  sites have to hand-edit this in before `python -m tnv audit-dashboard`
   can find them.
 - `[pre_flight_gate]` block — empty `checklist_completed = false`
   on fresh sites (the preflight wizard fills it post-flight) or

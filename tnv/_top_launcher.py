@@ -49,6 +49,13 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         walkthrough="docs/operator/wizard-family.md",
     ),
     _Entry(
+        name="ingest",
+        category="Setup",
+        summary="Audit SD-card frames (visible/thermal parity + EXIF checks)",
+        next_cmd="python -m tnv ingest <sd-card-dir>",
+        walkthrough="docs/operator/field-reference.md",
+    ),
+    _Entry(
         name="detect",
         category="Run",
         summary="Solar PV detection (IEC validity gate + anomaly classify)",
@@ -115,6 +122,7 @@ _TOP_TABLE: tuple[_Entry, ...] = (
 #: implementation detail. Drift-guard test ties the two together.
 _DELEGATIONS: dict[str, tuple[str, str]] = {
     "wizard":          ("tnv.wizard.cli",          "cli"),
+    "ingest":          ("tnv.ingest",              "cli"),
     "detect":          ("tnv.detect",              "cli"),
     "substation":      ("tnv.substation",          "cli"),
     "methane":         ("tnv.methane",             "cli"),

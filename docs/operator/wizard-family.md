@@ -1,7 +1,7 @@
 # Wizard family rollup
 
 The platform ships four operator-facing wizards under
-`python -m tnv.wizard <subcommand>`. This page is the landing
+`python -m tnv wizard <subcommand>`. This page is the landing
 spot for "which wizard do I run?" + the cross-wizard cascade
 story + the consistent UX patterns that hold across all four.
 
@@ -16,10 +16,10 @@ map.
 
 | Wizard | What it bootstraps | When to run | Walkthrough |
 |---|---|---|---|
-| `python -m tnv.wizard customer` | New `customers/<slug>/` profile | Phase 3.3 of customer onboarding (post-intake call) | [customer-onboarding.md](customer-onboarding.md) |
-| `python -m tnv.wizard site` | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
-| `python -m tnv.wizard substation` | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
-| `python -m tnv.wizard preflight` | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
+| `python -m tnv wizard customer` | New `customers/<slug>/` profile | Phase 3.3 of customer onboarding (post-intake call) | [customer-onboarding.md](customer-onboarding.md) |
+| `python -m tnv wizard site` | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
+| `python -m tnv wizard substation` | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
+| `python -m tnv wizard preflight` | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
 
 ---
 
@@ -159,21 +159,21 @@ wizard events:
 
 ```powershell
 # Every wizard run by Acme over the last 30 days, any kind.
-python -m tnv.audit_dashboard query `
+python -m tnv audit-dashboard query `
     --tenant acme `
     --event-type operator.wizard_completed `
     --since 2026-05-09
 
 # Every substation wizard run across the fleet — useful for
 # audit-trail review of NERC CIP classifications written.
-python -m tnv.audit_dashboard query `
+python -m tnv audit-dashboard query `
     --cross-tenant --operator compliance-alice `
     --event-type operator.wizard_completed `
     --details.wizard_kind substation
 
 # Every customer wizard run (cross-tenant; customer.toml writes
 # don't bind to a single tenant for queries).
-python -m tnv.audit_dashboard query `
+python -m tnv audit-dashboard query `
     --cross-tenant --operator compliance-alice `
     --event-type operator.wizard_completed `
     --details.wizard_kind customer
@@ -193,10 +193,10 @@ analogue):
 
 | PowerShell script | Wizard replacement |
 |---|---|
-| `bin/tnv-new-customer.ps1` | `python -m tnv.wizard customer` |
-| `bin/tnv-new-site.ps1` (solar) | `python -m tnv.wizard site` |
-| `bin/tnv-new-site.ps1` (substation use case) | `python -m tnv.wizard substation` |
-| _(no PS1)_ | `python -m tnv.wizard preflight` |
+| `bin/tnv-new-customer.ps1` | `python -m tnv wizard customer` |
+| `bin/tnv-new-site.ps1` (solar) | `python -m tnv wizard site` |
+| `bin/tnv-new-site.ps1` (substation use case) | `python -m tnv wizard substation` |
+| _(no PS1)_ | `python -m tnv wizard preflight` |
 
 All three PS1 scripts print a `Write-Warning` deprecation
 banner on every run pointing at the matching wizard. The PS1s

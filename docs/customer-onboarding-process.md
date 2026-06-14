@@ -77,7 +77,7 @@ their work. Capture in their own words.
 ### 3.3 Run the customer-onboarding wizard (10–15 min after the call)
 
 ```powershell
-python -m tnv.wizard customer --customer-name "Acme Energy Holdings"
+python -m tnv wizard customer --customer-name "Acme Energy Holdings"
 ```
 
 The wizard walks the filled-in `CUSTOMER-INTAKE.md` form
@@ -134,7 +134,7 @@ wizard against a fresh slug.
 ### 4.1 Scaffold the site profile (3 min)
 
 ```powershell
-python -m tnv.wizard site `
+python -m tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Permian Block 3" `
     --capacity-mw 75 `
@@ -154,13 +154,13 @@ trend arc's cross-inspection identity). See
 question-by-question reference, the per-aircraft defaults table, and
 the troubleshooting list.
 
-#### Substation inspections — use `python -m tnv.wizard substation`
+#### Substation inspections — use `python -m tnv wizard substation`
 
 For substation inspections, use the sibling `substation` subcommand
 instead of `site`:
 
 ```powershell
-python -m tnv.wizard substation `
+python -m tnv wizard substation `
     --customer-slug utility-co `
     --site-name "Acme Substation Bay 4" `
     --bay-id "Bay 4 / 138kV / Breaker 4-3" `
@@ -196,7 +196,7 @@ The PS1 scaffolder still works under the coexist+deprecate posture
 The PS1 prints a `Write-Warning` deprecation banner on every run.
 Sites it creates need a hand-edited `[detect]` block before
 `tnv.detect` will run + before they show up in fleet-compliance
-queries via `python -m tnv.audit_dashboard`.
+queries via `python -m tnv audit-dashboard`.
 
 ### 4.2 Pre-flight (1 day before flight)
 

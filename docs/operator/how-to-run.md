@@ -220,7 +220,7 @@ a forgotten paper form left no platform-side trace.
 **Recommended path — interactive wizard:**
 
 ```
-python -m tnv.wizard preflight sites\<site-id>
+python -m tnv wizard preflight sites\<site-id>
 ```
 
 Walks you through ~12 questions mirroring the paper form: who confirmed,
@@ -234,7 +234,7 @@ the *why* in the audit log), and confirms before writing.
 Example transcript with KMZ auto-populate:
 
 ```
-$ python -m tnv.wizard preflight sites\acme-east-2026-06-07
+$ python -m tnv wizard preflight sites\acme-east-2026-06-07
 PRE-FLIGHT-INTAKE wizard for sites\acme-east-2026-06-07
 Confirmed by (pilot name): A. Operator
 DJI Pilot 2 KMZ path (or blank to skip): missions\acme-east.kmz

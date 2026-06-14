@@ -10,11 +10,15 @@ audit logs). Use it to answer compliance-review questions like:
   emissivity?"
 - "Which solar missions ran without an intake-supplied distance?"
 
-The dashboard ships as a CLI at `python -m tnv.audit_dashboard`
-(or `python -m tnv audit-dashboard` via the top-level launcher).
-Per the [arc scoping memo](../scoping/audit-dashboard-arc-2026-06-07.md),
-the Qt operator-panel wrapping is a separate future arc; today every
-query is scripted.
+The dashboard runs as a CLI command (`python -m tnv audit-dashboard …`)
+and is also wired into the operator GUI's Audit screen (saved
+queries, cross-tenant toggle, nested `--details.<path>` filters,
+CSV export — shipped 2026-06-14 as PR α of the operator-GUI parity
+arc, see
+[arc scoping memo](../scoping/operator-gui-parity-arc-2026-06-14.md)).
+A `test_service_covers_all_cli_subcommands` drift-guard pins the
+two surfaces in lock-step so future CLI features can't bypass the
+GUI port.
 
 The audit-log query surface is Phase 5 of the five-phase
 inspection flow — see [`daily-workflow.md`](daily-workflow.md)
@@ -26,21 +30,21 @@ for the end-to-end context.
 
 ```powershell
 # Ad-hoc query: find every blocked pre-flight gate across acme's fleet.
-python -m tnv.audit_dashboard query `
+python -m tnv audit-dashboard query `
     --tenant acme `
     --event-type pipeline.preflight_gate_fired `
     --details.blocked true
 
 # Same query via a saved name (defined in config/audit_queries.toml).
-python -m tnv.audit_dashboard run blocked-preflight-gates `
+python -m tnv audit-dashboard run blocked-preflight-gates `
     --tenant acme
 
 # Excel-ready CSV instead of JSON.
-python -m tnv.audit_dashboard run iec-validity-sweep `
+python -m tnv audit-dashboard run iec-validity-sweep `
     --tenant acme --format csv --out reports\iec-sweep.csv
 
 # List the saved-query catalog.
-python -m tnv.audit_dashboard list-queries
+python -m tnv audit-dashboard list-queries
 ```
 
 ---
@@ -82,14 +86,14 @@ nested dicts.
 
 ```powershell
 # preflight_gate_fired events where details.blocked == true
-python -m tnv.audit_dashboard query --tenant acme `
+python -m tnv audit-dashboard query --tenant acme `
     --event-type pipeline.preflight_gate_fired `
     --details.blocked true
 
 # extraction.radiometric_inverted events where the operator flew
 # without intake distance (details.distance_source_counts.sdk_default > 0
 # is a v2 JMESPath query — for v1 you'd run the query then post-process)
-python -m tnv.audit_dashboard query --tenant acme `
+python -m tnv audit-dashboard query --tenant acme `
     --event-type extraction.radiometric_inverted
 ```
 
@@ -128,7 +132,7 @@ blocked = "true"
 Run with:
 
 ```powershell
-python -m tnv.audit_dashboard run blocked-preflight-gates --tenant acme
+python -m tnv audit-dashboard run blocked-preflight-gates --tenant acme
 ```
 
 CLI `--details.<path>` flags overlay the saved query's details map
@@ -137,7 +141,7 @@ without editing the TOML.
 
 ```powershell
 # Use the saved query but flip blocked from "true" to "false":
-python -m tnv.audit_dashboard run blocked-preflight-gates `
+python -m tnv audit-dashboard run blocked-preflight-gates `
     --tenant acme --details.blocked false
 ```
 
@@ -182,7 +186,7 @@ dashboard surface — point `--repo-root` at the platform root + filter
 on `event_type=audit_dashboard.query_run`:
 
 ```powershell
-python -m tnv.audit_dashboard query --tenant acme `
+python -m tnv audit-dashboard query --tenant acme `
     --event-type audit_dashboard.query_run
 ```
 

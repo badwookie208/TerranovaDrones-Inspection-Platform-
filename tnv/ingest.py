@@ -230,7 +230,11 @@ def cli() -> int:
     except Exception:
         pass
     if len(sys.argv) != 2:
-        print("usage: python -m tnv.ingest <folder>", file=sys.stderr)
+        from tnv._cli_prog import resolve_prog
+        print(
+            f"usage: {resolve_prog('python -m tnv.ingest')} <folder>",
+            file=sys.stderr,
+        )
         return 2
     folder = Path(sys.argv[1])
     report = audit_folder(folder)

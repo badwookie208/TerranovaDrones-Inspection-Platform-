@@ -69,7 +69,7 @@ def test_customer_onboarding_doc_exists():
 def test_customer_doc_carries_wizard_command():
     """The canonical command operators copy-paste."""
     text = CUSTOMER_DOC.read_text(encoding="utf-8")
-    assert "python -m tnv.wizard customer" in text
+    assert "python -m tnv wizard customer" in text
 
 
 def test_customer_doc_lists_every_inspection_cadence():
@@ -162,7 +162,7 @@ def test_onboarding_phase_3_3_recommends_wizard():
     section = text[phase_start:phase_end]
 
     # Wizard command comes first.
-    wizard_pos = section.find("python -m tnv.wizard customer")
+    wizard_pos = section.find("python -m tnv wizard customer")
     ps1_pos = section.find(".\\bin\\tnv-new-customer.ps1")
     assert wizard_pos >= 0, "wizard command missing from Phase 3.3"
     assert ps1_pos >= 0, "PS1 reference missing from Phase 3.3"

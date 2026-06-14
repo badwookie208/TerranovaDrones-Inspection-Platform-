@@ -67,7 +67,7 @@ def test_site_bootstrap_doc_exists():
 def test_site_bootstrap_doc_carries_wizard_command():
     """Drift-guard: the canonical command operators copy-paste."""
     text = SITE_BOOTSTRAP_DOC.read_text(encoding="utf-8")
-    assert "python -m tnv.wizard site" in text
+    assert "python -m tnv wizard site" in text
 
 
 def test_site_bootstrap_doc_lists_every_known_aircraft():
@@ -120,7 +120,7 @@ def test_onboarding_doc_phase_4_1_recommends_wizard():
     assert phase_end > phase_start, "Phase 4.1 end anchor missing"
     section = text[phase_start:phase_end]
     # Wizard command comes first in the rewritten phase.
-    wizard_pos = section.find("python -m tnv.wizard site")
+    wizard_pos = section.find("python -m tnv wizard site")
     ps1_pos = section.find(".\\bin\\tnv-new-site.ps1")
     assert wizard_pos >= 0, "wizard command missing from Phase 4.1"
     assert ps1_pos >= 0, "PS1 reference missing from Phase 4.1"

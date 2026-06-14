@@ -5,12 +5,12 @@
 > site / substation) with a quick decision table for "which
 > wizard do I run?".
 
-Operator-facing walkthrough for `python -m tnv.wizard substation` —
+Operator-facing walkthrough for `python -m tnv wizard substation` —
 the interactive scaffolder that creates `sites/<short_id>/` + the
 canonical substation `site.toml` for a new substation inspection.
 
 Sibling of the solar [site-bootstrap wizard](site-bootstrap.md).
-Use `python -m tnv.wizard substation` for any substation inspection
+Use `python -m tnv wizard substation` for any substation inspection
 — the schema, compliance gates, and per-modality dispatch differ
 materially from solar.
 
@@ -32,7 +32,7 @@ section below.
 
 ```powershell
 # Preferred — customer profile cascade
-python -m tnv.wizard substation `
+python -m tnv wizard substation `
     --customer-slug utility-co `
     --site-name "Acme Substation Bay 4" `
     --bay-id "Bay 4 / 138kV / Breaker 4-3" `
@@ -41,13 +41,13 @@ python -m tnv.wizard substation `
     --flight-date 2026-06-15
 
 # Ad-hoc / prospect substation (no customer profile yet)
-python -m tnv.wizard substation `
+python -m tnv wizard substation `
     --customer-name "Prospect Utility" `
     --site-name "Demo Substation" `
     --modality thermal_radiometric
 
 # Legacy fixture (site pre-dates the PR #105 pre-flight gate)
-python -m tnv.wizard substation `
+python -m tnv wizard substation `
     --customer-slug utility-co `
     --site-name "Legacy Bay 7" `
     --legacy-fixture
@@ -60,7 +60,7 @@ quoting.
 
 ---
 
-## When to use this wizard vs `python -m tnv.wizard site`
+## When to use this wizard vs `python -m tnv wizard site`
 
 | Use the substation wizard if... | Use the solar wizard if... |
 |---|---|
@@ -272,7 +272,7 @@ site risks losing it.
 ## Example transcript
 
 ```
-$ python -m tnv.wizard substation --customer-slug utility-co --site-name "Acme Substation" --bay-id "Bay 4 / 138kV" --voltage-level-kv 138 --modality thermal_radiometric --flight-date 2026-06-15
+$ python -m tnv wizard substation --customer-slug utility-co --site-name "Acme Substation" --bay-id "Bay 4 / 138kV" --voltage-level-kv 138 --modality thermal_radiometric --flight-date 2026-06-15
 
 Substation site-bootstrap wizard — scaffolds a new sites/<id>/
 directory + writes the canonical substation site.toml. Press
@@ -440,7 +440,7 @@ with:
 
 ```powershell
 # New
-python -m tnv.wizard substation --customer-slug utility-co --site-name "Acme Substation" --flight-date 2026-06-15
+python -m tnv wizard substation --customer-slug utility-co --site-name "Acme Substation" --flight-date 2026-06-15
 ```
 
 The substation wizard prompts interactively for fields the PS1

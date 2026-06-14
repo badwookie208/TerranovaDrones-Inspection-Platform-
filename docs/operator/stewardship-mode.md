@@ -47,8 +47,8 @@ emit (below) is the only operational signal.
 
 | Module | CLI entry point | Stewarded since |
 |---|---|---|
-| `tnv.methane` | `python -m tnv.methane <site_dir>` | 2026-06-21 (ADR-0025) |
-| `tnv.agriculture` | `python -m tnv.agriculture <site_dir>` | 2026-06-21 (ADR-0025) |
+| `tnv.methane` | `python -m tnv methane <site_dir>` | 2026-06-21 (ADR-0025) |
+| `tnv.agriculture` | `python -m tnv agriculture <site_dir>` | 2026-06-21 (ADR-0025) |
 
 Both orchestrators emit one info-severity
 `pipeline.stewardship_mode_run` audit event at run start (see
@@ -191,24 +191,24 @@ event for both per-site + cross-tenant queries:
 
 ```bash
 # Per-tenant fleet usage:
-python -m tnv.audit_dashboard query \
+python -m tnv audit-dashboard query \
     --tenant-id <slug> \
     --event-type pipeline.stewardship_mode_run
 
 # Cross-tenant (requires operator + --cross-tenant; see audit-dashboard.md):
-python -m tnv.audit_dashboard query \
+python -m tnv audit-dashboard query \
     --cross-tenant \
     --operator <name> \
     --event-type pipeline.stewardship_mode_run
 
 # Just methane:
-python -m tnv.audit_dashboard query \
+python -m tnv audit-dashboard query \
     --tenant-id <slug> \
     --event-type pipeline.stewardship_mode_run \
     --domain methane
 
 # Filter on the canonical ADR cite in the payload:
-python -m tnv.audit_dashboard query \
+python -m tnv audit-dashboard query \
     --tenant-id <slug> \
     --event-type pipeline.stewardship_mode_run \
     --details.adr_reference ADR-0025
