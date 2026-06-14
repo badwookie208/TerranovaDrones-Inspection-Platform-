@@ -151,6 +151,20 @@ Runs **post-flight, back at the office**, against the site
 directory with the raw R-JPEGs (solar) or thermal/UV/visual frames
 (substation) staged under `<site_dir>/raw/`.
 
+### Ingest the SD card first
+
+Before Phase 4 runs against `<site_dir>/raw/`, stage the frames
+from the SD card and audit the visible/thermal parity + EXIF (the
+"Permian-style" failure where the mission template forgot the
+thermal payload surfaces here, not after a wasted detect run):
+
+```powershell
+python -m tnv ingest <sd-card-dir>
+```
+
+See [`field-reference.md`](field-reference.md) for the M3T/H30T
+payload-tab gotchas this check covers.
+
 ### Solar PV
 
 ```powershell

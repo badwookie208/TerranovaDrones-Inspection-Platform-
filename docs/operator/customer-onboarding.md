@@ -5,7 +5,7 @@
 > site / substation) with a quick decision table for "which
 > wizard do I run?".
 
-Operator-facing walkthrough for `python -m tnv.wizard customer` —
+Operator-facing walkthrough for `python -m tnv wizard customer` —
 the interactive scaffolder that creates `customers/<slug>/` + the
 canonical `customer.toml` + an auto-generated transcription record
 from the paper [`CUSTOMER-INTAKE.md`](../../customers/_template/CUSTOMER-INTAKE.md)
@@ -30,18 +30,18 @@ at every site bootstrap that follows.
 
 ```powershell
 # Preferred — wizard derives the slug from the customer name
-python -m tnv.wizard customer `
+python -m tnv wizard customer `
     --customer-name "Acme Energy Holdings"
 
 # Explicit slug override (bypasses the two-step confirm)
-python -m tnv.wizard customer `
+python -m tnv wizard customer `
     --customer-name "BlueRock Renewables" `
     --slug-override "bluerock"
 
 # --force is accepted for PS1 parity but the wizard refuses to
 # overwrite an existing customer dir regardless (see "Refuse-to-
 # overwrite posture" below).
-python -m tnv.wizard customer `
+python -m tnv wizard customer `
     --customer-name "Acme Energy" `
     --force            # rejected with the same error as without --force
 ```
@@ -255,7 +255,7 @@ Value rendering conventions:
 ## Example transcript
 
 ```
-$ python -m tnv.wizard customer --customer-name "Acme Energy Holdings"
+$ python -m tnv wizard customer --customer-name "Acme Energy Holdings"
 
 Customer-onboarding wizard — transcribes the paper
 CUSTOMER-INTAKE.md form into customers/<slug>/customer.toml +
@@ -383,7 +383,7 @@ into a single step. After the 30-45 min intake call (Phase 3.2):
 
 1. Walk away from the call with `CUSTOMER-INTAKE.md` filled in by
    hand (paper or PDF).
-2. Run `python -m tnv.wizard customer --customer-name "<name>"`
+2. Run `python -m tnv wizard customer --customer-name "<name>"`
    in front of the form. The wizard walks each section in order;
    transcribe each form question's answer into the corresponding
    prompt.
@@ -399,9 +399,9 @@ into a single step. After the 30-45 min intake call (Phase 3.2):
 For each of the customer's sites thereafter, run the appropriate
 inspection-bootstrap wizard:
 
-- Solar PV: `python -m tnv.wizard site --customer-slug <slug>
+- Solar PV: `python -m tnv wizard site --customer-slug <slug>
   --site-name "<name>" --capacity-mw <N>`
-- Substation: `python -m tnv.wizard substation --customer-slug
+- Substation: `python -m tnv wizard substation --customer-slug
   <slug> --site-name "<name>" --bay-id "<bay>"
   --voltage-level-kv <kV>`
 
@@ -438,7 +438,7 @@ with:
 
 ```powershell
 # New
-python -m tnv.wizard customer --customer-name "Acme Energy Holdings" --slug-override "acme-energy"
+python -m tnv wizard customer --customer-name "Acme Energy Holdings" --slug-override "acme-energy"
 ```
 
 ### Deprecation banner

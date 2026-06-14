@@ -30,7 +30,7 @@ The IEC §6.2 acquisition checklist enforcement is automated by `tnv wizard pref
 - Thermal: R-JPEG (radiometric); FLIR/DJI Wide tied; both payloads ticked in DJI Pilot 2
 - Emissivity: **0.85–0.95** for solar PV modules (DJI default 0.95 is fine for crystalline silicon)
 - Reflected-apparent temp: set to actual sky temp, NOT DJI's 25 °C default
-- NUC: shutter-based; flutter (`bin/tnv-ingest.ps1` audit catches missing NUC)
+- NUC: fluttering-shutter (mechanical). `python -m tnv ingest <sd-card-dir>` audits frames post-flight and catches missing-NUC frames
 
 ### DJI Matrice 400 + H30T (M400 + H30T)
 
@@ -40,7 +40,7 @@ The IEC §6.2 acquisition checklist enforcement is automated by `tnv wizard pref
 
 ### Pre-flight in DJI Pilot 2
 
-Before you arm: confirm **both** Wide and Infrared payloads are ticked in the mission's payload tab. The Permian-style "mission template forgot the thermal payload" failure is caught later by `tnv.ingest.audit_folder` parity check — but rather catch it pre-flight than after a wasted mission.
+Before you arm: confirm **both** Wide and Infrared payloads are ticked in the mission's payload tab. The Permian-style "mission template forgot the thermal payload" failure is caught later by `python -m tnv ingest <sd-card-dir>` (visible-vs-thermal frame parity check) — but rather catch it pre-flight than after a wasted mission.
 
 ---
 
