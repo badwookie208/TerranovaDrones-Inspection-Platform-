@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from tnv._stewardship import is_stewardship_naics
+from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT, is_stewardship_naics
 from tnv.wizard._common import (
     ask_choice,
     ask_float,
@@ -433,12 +433,10 @@ def _collect_answers(
     trade_name = _string("trade_name")
     naics = _string("naics", default=DEFAULTS["naics"])
     if is_stewardship_naics(naics):
-        print(
-            "\n  Note: methane / agriculture inspection workflows "
-            "are in stewardship mode per ADR-0025 — pipelines "
-            "work but aren't actively advancing. See "
-            "docs/operator/stewardship-mode.md."
-        )
+        # Indented to match the wizard's prompt-block formatting; the
+        # text itself lives in tnv._stewardship.STEWARDSHIP_CALLOUT_TEXT
+        # so the GUI's ValidationHintWidget can render the same string.
+        print("\n  " + STEWARDSHIP_CALLOUT_TEXT)
     master_agreement = _string("master_agreement")
     nda_on_file = _bool("nda_on_file", default=DEFAULTS["nda_on_file"])
 

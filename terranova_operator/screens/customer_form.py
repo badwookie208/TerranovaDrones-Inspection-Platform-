@@ -48,6 +48,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT, is_stewardship_naics
+
 from terranova_operator.screens._hint_widget import ValidationHintWidget
 from terranova_operator.services.customer_audit_view import build_activity_rows
 from terranova_operator.services.customer_write import (
@@ -144,6 +146,7 @@ class CustomerFormDialog(QDialog):
         self._naics = QLineEdit(tab)
         self._naics.setObjectName("naicsEdit")
         self._naics.setText("221114")
+        self._naics.textChanged.connect(self._on_naics_changed)
         self._master_agreement = QLineEdit(tab)
         self._master_agreement.setObjectName("masterAgreementEdit")
         self._nda_on_file = QCheckBox(tab)
@@ -156,6 +159,19 @@ class CustomerFormDialog(QDialog):
         layout.addRow("Trade name", self._trade_name)
         layout.addRow("Slug *", self._slug)
         layout.addRow("NAICS", self._naics)
+        # Stewardship NAICS callout — hidden by default; surfaces when
+        # the typed code matches a STEWARDSHIP_NAICS_PREFIXES entry.
+        # Reuses PR β's ValidationHintWidget; text comes from
+        # tnv._stewardship.STEWARDSHIP_CALLOUT_TEXT so CLI + GUI can't
+        # drift (pinned by test_gui_naics_hint_uses_canonical_text).
+        self._naics_stewardship_hint = ValidationHintWidget(
+            parent=tab, object_name="naicsStewardshipHint",
+        )
+        layout.addRow(self._naics_stewardship_hint)
+        # Fire once at construction so the default 221114 (solar) starts
+        # with the hint hidden + an edit-mode populate routes through
+        # the same handler when the loaded NAICS matches a prefix.
+        self._sync_naics_stewardship_hint()
         layout.addRow("Master agreement", self._master_agreement)
         layout.addRow("NDA on file", self._nda_on_file)
         layout.addRow("Date onboarded", self._date_onboarded)
@@ -701,6 +717,24 @@ class CustomerFormDialog(QDialog):
 
     def _on_slug_user_edited(self, _text: str) -> None:
         self._slug_auto_derived = False
+
+    def _on_naics_changed(self, _text: str) -> None:
+        """React to NAICS edits — show/hide the stewardship callout."""
+        self._sync_naics_stewardship_hint()
+
+    def _sync_naics_stewardship_hint(self) -> None:
+        """Show :data:`STEWARDSHIP_CALLOUT_TEXT` iff the current NAICS
+        matches a :data:`STEWARDSHIP_NAICS_PREFIXES` entry.
+
+        Idempotent + cheap; called from the textChanged signal and
+        from :meth:`_populate` so an edit-mode load with a stewardship
+        NAICS surfaces the hint immediately rather than waiting for
+        the operator to retype the field.
+        """
+        if is_stewardship_naics(self._naics.text()):
+            self._naics_stewardship_hint.show_hint(STEWARDSHIP_CALLOUT_TEXT)
+        else:
+            self._naics_stewardship_hint.clear_hint()
 
     def _populate(self, payload: CustomerPayload) -> None:
         self._legal_name.setText(payload.legal_name)

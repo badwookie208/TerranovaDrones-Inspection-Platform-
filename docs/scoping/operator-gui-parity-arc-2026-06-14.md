@@ -1,11 +1,11 @@
 # Operator-GUI parity arc — scoping memo
 
-**Status:** in flight. **PR α + PR β shipped 2026-06-14** — PR α
-(audit-dashboard Qt panel) as #141, PR β (customer-form §4-10 +
-substation block + ValidationHintWidget) as the current PR. PR γ
-(stewardship NAICS callout) remains. 3 PRs proposed: PR α
-(audit-dashboard Qt panel ✅), PR β (customer-form schema
-extension ✅), PR γ (stewardship NAICS callout).
+**Status:** ✅ **ARC COMPLETE.** All three PRs shipped 2026-06-14:
+PR α (audit-dashboard Qt panel) as #141, PR β (customer-form
+§4-10 + substation block + ValidationHintWidget) as #142, PR γ
+(stewardship NAICS callout) as the current PR. 3 PRs proposed:
+PR α (audit-dashboard Qt panel ✅), PR β (customer-form schema
+extension ✅), PR γ (stewardship NAICS callout ✅).
 Each load-bearing arc-level decision resolved 2026-06-14 via
 AskUserQuestion before any code per [[feedback-ask-before-code]]:
 **Q1 arc shape = one umbrella arc, 3 PRs in dependency order**
@@ -269,33 +269,65 @@ AskUserQuestion before code per [[feedback-ask-before-code]]:**
 Full test sweep: 2826 passed across `tests/` with no regressions in
 customer-wizard, audit-log, audit-dashboard, or any other surface.
 
-### PR γ — Stewardship NAICS callout in GUI (~150-200 LOC + tests)
+### PR γ — Stewardship NAICS callout in GUI ✅ SHIPPED 2026-06-14
 
-**Closes the stewardship-mode enforcement parity.** Mirrors PR
-#132's CLI customer-wizard NAICS callout.
+**Closes the stewardship-mode enforcement parity.** Mirrors the
+CLI customer wizard's NAICS-prompt callout and centralises the
+text on both surfaces.
 
-- `customer_form.py` block-1 NAICS edit — connect a
-  `textChanged` signal that calls
-  `tnv._stewardship.is_stewardship_naics` and surfaces a
-  `ValidationHintWidget` (from PR β) below the NAICS edit if
-  the typed code matches a stewardship prefix
-  (`211`/`213`/`111`/`112`).
-- Hint text mirrors the CLI exactly: "Note: methane /
-  agriculture inspection workflows are in stewardship mode
-  per ADR-0025 — pipelines work but aren't actively
-  advancing. See `docs/operator/stewardship-mode.md`."
-- Click-through link target: the operator-docs page
-  (rendered via the GUI's existing markdown viewer if it
-  exists; otherwise opens via system shell).
-- Tests:
-  - Hint fires on stewardship NAICS prefixes (positive
-    matrix).
-  - Hint stays hidden on non-stewardship codes (negative
-    matrix incl. `221114` solar default).
-  - Drift-guard: the hint text is loaded from
-    `tnv._stewardship.STEWARDSHIP_CALLOUT_TEXT` (or a
-    similar single source of truth) so CLI + GUI can't
-    drift.
+**As shipped (~200 LOC + tests):**
+
+- `tnv/_stewardship.py` — new `STEWARDSHIP_CALLOUT_TEXT`
+  constant carrying the canonical advisory text
+  ("Note: methane / agriculture inspection workflows are in
+  stewardship mode per ADR-0025 — pipelines work but aren't
+  actively advancing. See docs/operator/stewardship-mode.md.").
+  Single source of truth for both surfaces.
+- `tnv/wizard/customer.py` — refactored the inline string at the
+  NAICS prompt to print `STEWARDSHIP_CALLOUT_TEXT`. CLI output
+  shape unchanged (the 2-space indent is preserved by the
+  formatting); the substring assertions in
+  `test_wizard_naics_prompt_shows_stewardship_callout_*` continue
+  to pass.
+- `terranova_operator/screens/customer_form.py` —
+  `_build_identity_tab` adds `_naics_stewardship_hint`
+  (`ValidationHintWidget` reused from PR β) directly beneath the
+  NAICS edit; the field's `textChanged` signal calls
+  `_on_naics_changed` → `_sync_naics_stewardship_hint` which
+  shows / hides the hint based on
+  `tnv._stewardship.is_stewardship_naics`. Idempotent + cheap.
+  An edit-mode load with a stewardship NAICS surfaces the hint
+  automatically because `_populate` calls
+  `self._naics.setText(payload.naics)` which fires the same
+  textChanged signal.
+- Click-through link: **not implemented in v1.** The original
+  open question 4 in this memo recommended shell-out to the
+  system markdown handler; the text reference
+  `"See docs/operator/stewardship-mode.md."` is already in the
+  hint string. Keeping v1 plain-text matches the CLI (which is
+  also plain-text). A click-through is a separate ergonomics
+  improvement once an operator asks for it.
+
+**Tests (14 new):**
+
+- Default solar NAICS (221114) + blank NAICS → hint hidden.
+- Parametrized positive matrix: each
+  `STEWARDSHIP_NAICS_PREFIXES` entry (211110, 213111, 111110,
+  112511) triggers the hint.
+- Parametrized negative matrix: 221114, 221122, 237130, 541330
+  do not trigger.
+- Hint clears when operator corrects a stewardship code.
+- Edit-mode load with stewardship NAICS surfaces the hint
+  without retype.
+- Drift-guard `test_gui_naics_hint_uses_canonical_text` pins the
+  GUI hint text to `STEWARDSHIP_CALLOUT_TEXT` verbatim.
+- Drift-guard `test_cli_wizard_uses_canonical_callout_text`
+  runs the wizard end-to-end with a stewardship NAICS and
+  asserts the constant appears verbatim in stdout.
+
+Full test sweep: 2840 passed (45 customer-form tests, including
+the 14 new PR γ tests). No regressions in customer-wizard,
+stewardship, audit-log, audit-dashboard, or any other surface.
 
 ## Open scope questions — decide before each PR lands
 
@@ -352,44 +384,62 @@ memo but surfaced during scoping):
    Operators paste paragraph-shaped call notes; single-line
    truncation loses context.
 
-For PR γ:
+For PR γ (✅ resolved at PR-open 2026-06-14, shipped):
 
-4. **Click-through link mechanism**: open
-   `docs/operator/stewardship-mode.md` in the GUI's embedded
-   viewer (if one exists) OR shell out to the system markdown
-   handler? Recommend shell-out for consistency with how
-   `audit-dashboard.md` is referenced from the audit screen
-   today.
+6. ✅ **Click-through link mechanism = deferred (no link in v1).**
+   The CLI customer wizard's NAICS callout is also plain-text;
+   the GUI matches that for surface parity. The path reference
+   `docs/operator/stewardship-mode.md` is already in the hint
+   string. A click-through is a separate ergonomics ask once an
+   operator wants it — opening here would have been
+   single-source-of-truth churn (would need a new `tnv._stewardship`
+   API for the path; would need a per-OS shell-out wrapper) for
+   marginal v1 value.
 
-## Recommended next move
+## Arc complete
 
-**PR γ is the final piece.** PR α + PR β shipped 2026-06-14. PR γ
-is the smallest of the three (~150 LOC) — it adds the
-stewardship NAICS callout to the customer form's §1 Identity tab.
-Reuses `ValidationHintWidget` (introduced by PR β) and pulls the
-callout text from `tnv._stewardship` as the single source of
-truth so CLI + GUI can't drift.
+All three PRs shipped 2026-06-14:
 
-Implementation shape: hook a `textChanged` signal on the
-existing `_naics` `QLineEdit` that checks
-`tnv._stewardship.is_stewardship_naics(text)` and routes
-`hint.show_hint(STEWARDSHIP_CALLOUT_TEXT)` or `hint.clear_hint()`
-based on whether the typed code matches a stewardship prefix
-(211 / 213 / 111 / 112). Hint placement: a
-`ValidationHintWidget` row added beneath the NAICS field in
-`_build_identity_tab`. Drift-guard test: every stewardship
-prefix triggers the hint; non-stewardship codes don't.
+- **PR α** (#141) — audit-dashboard Qt panel parity. Saved
+  queries dropdown, cross-tenant + operator-name gate, nested
+  `--details.<path>` filter rows, CSV export, meta-audit event
+  #38 emit from GUI. Parity drift-guard pins every CLI
+  subcommand to a service handler.
+- **PR β** (#142) — customer-form schema extension. Form grew
+  from 4 active tabs to 11 + Activity; `CustomerPayload` grew
+  37 → 75 fields; all 10 wizard sections + the optional
+  `[substation_defaults]` block. `ValidationHintWidget` pattern
+  introduced for the substation NERC CIP "leave blank if not
+  applicable" explainer.
+- **PR γ** (this PR) — stewardship NAICS callout. Reuses
+  `ValidationHintWidget` for the NAICS field's stewardship
+  advisory. `STEWARDSHIP_CALLOUT_TEXT` hoisted to
+  `tnv._stewardship` as single source of truth for both CLI
+  customer wizard + GUI customer form.
 
-## Total estimated effort
+The CLI customer wizard's NAICS callout + the GUI customer form's
+NAICS callout are now pinned to the same constant — a future
+wording edit propagates to both surfaces automatically.
 
-3 PRs × 1 session each = **~3 focused sessions**. Actuals through
-PR β: PR α shipped at 1445 LOC; PR β shipped at ~1100 LOC (75-
-field payload extension + 7 new tab builders + 20 new tests).
-PR γ remains, estimated at ~150-200 LOC (smallest of the three).
-Total surface running ~2700 LOC across the arc, above the
-original ~1100-1400 estimate because PR α's drift-guard tests
-and PR β's complete-schema port were larger than the original
-sketches anticipated.
+## Total effort — final
+
+3 PRs × ~1 session each, all shipped 2026-06-14 in a single
+focused session (the arc landed end-to-end without context-switch).
+Actuals:
+
+- PR α: 1445 LOC (audit-dashboard parity + 40 new tests).
+- PR β: 1518 LOC (customer-form schema parity + 20 new tests).
+- PR γ: ~200 LOC (NAICS callout wiring + 14 new tests +
+  CLI refactor + canonical constant hoist).
+
+Total surface ~3100 LOC across the arc, ~2× the original
+~1100-1400 estimate. Overage came from PR α's drift-guard test
+coverage (the test file ended up almost as large as the code) +
+PR β's complete-schema port (the original "extend to blocks
+5-14" memo language understated the work — actually 6 new
+sections + 1 optional block, with 42 new payload fields). PR γ
+landed inside the original estimate because PR β had already
+established the `ValidationHintWidget` pattern.
 
 ## Related work / references
 
