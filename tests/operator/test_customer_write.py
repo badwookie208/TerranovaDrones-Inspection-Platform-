@@ -71,6 +71,11 @@ def test_save_invalid_slug_raises(tmp_path):
 
 
 def test_edit_path_preserves_unknown_sections(tmp_path):
+    """Hand-edited TOML sections the form does not surface (e.g.
+    operator-added `[custom_review]` blocks) survive a Save. The
+    10-section schema is form-managed as of PR β so the original
+    `[technical_defaults]` / `[notes]` overrides here got replaced
+    with a fully out-of-schema section."""
     customer_dir = tmp_path / "customers" / "acme"
     _write(
         customer_dir / "customer.toml",
@@ -79,20 +84,18 @@ def test_edit_path_preserves_unknown_sections(tmp_path):
         legal_name = "Original Legal"
         slug       = "acme"
 
-        [technical_defaults]
-        module_w_dc = 550
-
-        [notes]
-        onboarding_summary = "hand-written"
+        [custom_review]
+        reviewer = "Wendy"
+        next_due = "2027-01-01"
         """,
     )
     save_customer(tmp_path, _payload(legal_name="Updated Legal"))
     with open(customer_dir / "customer.toml", "rb") as f:
         data = tomllib.load(f)
     assert data["identity"]["legal_name"] == "Updated Legal"
-    # unknown sections survive:
-    assert data["technical_defaults"]["module_w_dc"] == 550
-    assert data["notes"]["onboarding_summary"] == "hand-written"
+    # Hand-added custom section survives the save path:
+    assert data["custom_review"]["reviewer"] == "Wendy"
+    assert data["custom_review"]["next_due"] == "2027-01-01"
 
 
 def test_slug_exists_helper(tmp_path):
