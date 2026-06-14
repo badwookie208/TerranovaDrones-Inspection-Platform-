@@ -9,6 +9,12 @@ you remember isn't where you expect it, see
 [`migration.md`](migration.md) — most of those flows now live inside
 the GUI.
 
+> **Looking for the CLI-only walkthrough?** See
+> [`daily-workflow.md`](daily-workflow.md) for the five-phase
+> `python -m tnv` map (customer → site → preflight → pipeline →
+> deliver + audit). This page covers Windows setup + GUI; that
+> page covers the command-line equivalents end-to-end.
+
 > **Stewardship-mode notice**: methane + agriculture inspection
 > workflows are in stewardship mode per
 > [ADR-0025](../adr/ADR-0025-platform-focus-solar-substation.md).

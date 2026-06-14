@@ -266,6 +266,9 @@ lands by removing the relevant domain from
 - [`how-to-run.md`](how-to-run.md) — operator-facing pipeline
   launch guide; cross-linked back to this page in its top-of-
   file banner.
+- [`daily-workflow.md`](daily-workflow.md) — end-to-end
+  five-phase walkthrough; stewardship pipelines appear in
+  Phase 4 with the ADR-0025 callout.
 - [`wizard-family.md`](wizard-family.md) — wizard family
   rollup; cross-linked back to this page in its "Related work"
   section.

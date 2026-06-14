@@ -1,0 +1,186 @@
+"""Drift-guards for ``docs/operator/daily-workflow.md`` — PR β
+of Move A (the daily-workflow rollup + tnv top-level launcher).
+
+The walkthrough is the map across all per-page walkthroughs +
+the public face of the launcher's nine subcommands. These guards
+ensure the walkthrough doesn't silently fall out of sync as new
+subcommands are added (must appear in the doc), cross-links are
+renamed, or the ADR-0025 stewardship section drifts.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tnv import _top_launcher as launcher
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DOCS_DIR = REPO_ROOT / "docs"
+OPERATOR_DIR = DOCS_DIR / "operator"
+WORKFLOW_DOC = OPERATOR_DIR / "daily-workflow.md"
+
+
+@pytest.fixture(scope="module")
+def workflow_text() -> str:
+    assert WORKFLOW_DOC.is_file(), (
+        f"daily-workflow.md not found at {WORKFLOW_DOC}"
+    )
+    return WORKFLOW_DOC.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Subcommand coverage — every launcher subcommand appears in the doc
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "subcommand",
+    sorted(e.name for e in launcher._TOP_TABLE),
+)
+def test_every_launcher_subcommand_appears_in_walkthrough(
+    workflow_text: str, subcommand: str,
+) -> None:
+    """Adding a new operator-facing subcommand to ``_TOP_TABLE``
+    without referencing it from the walkthrough is a docs
+    regression — operators reading the canonical map miss the
+    new tool."""
+    needle = f"python -m tnv {subcommand}"
+    assert needle in workflow_text, (
+        f"walkthrough doesn't reference `{needle}` — new "
+        f"launcher subcommand needs a phase / quick-table entry"
+    )
+
+
+def test_walkthrough_references_top_level_launcher_form(
+    workflow_text: str,
+) -> None:
+    """The walkthrough's whole point is the consolidated
+    ``python -m tnv <subcommand>`` form. Drift-guard the framing."""
+    assert "python -m tnv wizard" in workflow_text
+    assert "python -m tnv detect" in workflow_text
+
+
+# ---------------------------------------------------------------------------
+# Cross-link integrity — every linked doc resolves
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "linked_doc",
+    [
+        "customer-onboarding.md",
+        "site-bootstrap.md",
+        "substation-bootstrap.md",
+        "how-to-run.md",
+        "audit-dashboard.md",
+        "stewardship-mode.md",
+        "wizard-family.md",
+        "migration.md",
+    ],
+)
+def test_cross_references_resolve(
+    workflow_text: str, linked_doc: str,
+) -> None:
+    """Each per-page walkthrough cited in the rollup must exist +
+    must be referenced from the walkthrough text."""
+    assert linked_doc in workflow_text, (
+        f"walkthrough doesn't reference {linked_doc}"
+    )
+    assert (OPERATOR_DIR / linked_doc).is_file(), (
+        f"linked doc {linked_doc} missing under docs/operator/"
+    )
+
+
+def test_walkthrough_back_link_from_how_to_run() -> None:
+    """`how-to-run.md` must point operators at the daily-workflow
+    walkthrough so the rollup is discoverable from the platform's
+    canonical setup guide."""
+    how_to_run = (OPERATOR_DIR / "how-to-run.md").read_text(encoding="utf-8")
+    assert "daily-workflow.md" in how_to_run, (
+        "how-to-run.md missing back-link to daily-workflow.md"
+    )
+
+
+def test_walkthrough_back_link_from_wizard_family() -> None:
+    """`wizard-family.md` must cite the daily-workflow walkthrough
+    in its related-work section so the wizard rollup connects to
+    the end-to-end inspection flow."""
+    wf = (OPERATOR_DIR / "wizard-family.md").read_text(encoding="utf-8")
+    assert "daily-workflow.md" in wf, (
+        "wizard-family.md missing cross-ref to daily-workflow.md"
+    )
+
+
+def test_walkthrough_back_link_from_audit_dashboard() -> None:
+    ad = (OPERATOR_DIR / "audit-dashboard.md").read_text(encoding="utf-8")
+    assert "daily-workflow.md" in ad, (
+        "audit-dashboard.md missing cross-ref to daily-workflow.md"
+    )
+
+
+def test_walkthrough_back_link_from_stewardship_mode() -> None:
+    sm = (OPERATOR_DIR / "stewardship-mode.md").read_text(encoding="utf-8")
+    assert "daily-workflow.md" in sm, (
+        "stewardship-mode.md missing cross-ref to daily-workflow.md"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Stewardship-mode discipline
+# ---------------------------------------------------------------------------
+
+
+def test_walkthrough_cites_adr_0025(workflow_text: str) -> None:
+    """The stewardship-mode posture is load-bearing for the
+    methane / agriculture phase entries; ADR-0025 must be cited."""
+    assert "ADR-0025" in workflow_text
+
+
+def test_walkthrough_marks_stewardship_pipelines(
+    workflow_text: str,
+) -> None:
+    """Methane + agriculture pipelines must be presented with
+    their stewardship status, not silently listed alongside
+    in-focus solar / substation."""
+    assert "stewardship" in workflow_text.lower()
+    # Both pipelines named.
+    assert "python -m tnv methane" in workflow_text
+    assert "python -m tnv agriculture" in workflow_text
+
+
+# ---------------------------------------------------------------------------
+# Code-block style consistency with the operator-docs cluster
+# ---------------------------------------------------------------------------
+
+
+def test_walkthrough_uses_powershell_code_blocks(
+    workflow_text: str,
+) -> None:
+    """The operator-docs cluster uses PowerShell-flavored code
+    blocks (backtick line continuations; Windows-first paths).
+    Drift-guard the walkthrough matches that convention."""
+    assert "```powershell" in workflow_text, (
+        "walkthrough missing PowerShell code blocks "
+        "(operator-docs convention)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Stale launcher-path drift-guard — wizard-family.md fix
+# ---------------------------------------------------------------------------
+
+
+def test_wizard_family_doc_uses_correct_audit_dashboard_path() -> None:
+    """The pre-PR-β `wizard-family.md` referenced
+    `python -m tnv.wizard.audit_dashboard` — a path that doesn't
+    exist (actual module is `tnv.audit_dashboard`). This guard
+    keeps that drift from recurring."""
+    wf = (OPERATOR_DIR / "wizard-family.md").read_text(encoding="utf-8")
+    assert "tnv.wizard.audit_dashboard" not in wf, (
+        "wizard-family.md references nonexistent module "
+        "`tnv.wizard.audit_dashboard` — use `tnv.audit_dashboard`"
+    )
+    # And the correct path is used.
+    assert "tnv.audit_dashboard" in wf
