@@ -135,15 +135,27 @@ def ask_choice(
 
     Loops until the operator types a valid choice OR presses Enter
     to accept the default.
+
+    Case-insensitive: ``Y``, ``y``, ``Yes``, ``yes`` all match a
+    ``y`` choice. Resolved 2026-06-14 newcomer-onboarding polish
+    pass — the slug-confirm path already accepted uppercase
+    (``[Y/n/c]``), but the boolean / enum prompts here rejected
+    uppercase as "invalid", which was an inconsistency a first-
+    time operator would hit immediately. Return value is the
+    canonical lowercase form so downstream code stays consistent.
+    See :func:`ask_exact` for the strict-input variant used by
+    safety-gate fields where verbatim typing is intentional.
     """
     suffix = f" [{default}]"
     pretty = " / ".join(choices)
+    lower_choices = tuple(c.lower() for c in choices)
     while True:
         raw = prompt(f"  {label} ({pretty}){suffix}: ").strip()
         if not raw:
             return default
-        if raw in choices:
-            return raw
+        raw_lower = raw.lower()
+        if raw_lower in lower_choices:
+            return raw_lower
         print(f"    invalid; pick one of: {pretty}")
 
 

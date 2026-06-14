@@ -26,11 +26,11 @@ $ErrorActionPreference = "Stop"
 
 # Deprecation banner (PR β of the operator-wizard customer-arc, 2026-06-08).
 # This script still works under the coexist+deprecate posture from Q1 of the
-# arc memo; new operators should use `python -m tnv.wizard customer` which
+# arc memo; new operators should use `tnv wizard customer` which
 # fills all 14 customer.toml blocks (PS1 fills 3 of ~50 fields) + writes an
 # auto-generated transcript record + emits the operator.wizard_completed
 # audit event. See docs/operator/customer-onboarding.md.
-Write-Warning "bin/tnv-new-customer.ps1 is deprecated. Use ``python -m tnv.wizard customer`` instead - it fills all 14 customer.toml blocks (PS1 only fills 3 of ~50 fields), writes an auto-generated transcript record alongside customer.toml, and emits the operator.wizard_completed audit event. See docs/operator/customer-onboarding.md. This script will continue working but is no longer the recommended path."
+Write-Warning "bin/tnv-new-customer.ps1 is deprecated. Use ``tnv wizard customer`` instead - it fills all 14 customer.toml blocks (PS1 only fills 3 of ~50 fields), writes an auto-generated transcript record alongside customer.toml, and emits the operator.wizard_completed audit event. See docs/operator/customer-onboarding.md. This script will continue working but is no longer the recommended path."
 
 # Locate repo root by walking up from this script
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path

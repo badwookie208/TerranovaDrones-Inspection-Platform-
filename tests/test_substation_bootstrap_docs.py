@@ -33,18 +33,22 @@ ONBOARDING_DOC = DOCS_DIR / "customer-onboarding-process.md"
 
 def test_ps1_banner_mentions_substation_wizard():
     """PR β extends the solar PR β banner to point substation
-    operators at `python -m tnv.wizard substation`. Drift-guard:
-    removing the substation reference is a docs regression."""
+    operators at the substation wizard. The exact incantation was
+    updated 2026-06-14 from ``python -m tnv.wizard substation`` to
+    ``tnv wizard substation`` (consolidated launcher form via the
+    `bin/tnv.cmd` shim). Drift-guard: removing the substation
+    reference is a docs regression."""
     text = PS1_PATH.read_text(encoding="utf-8")
-    assert "python -m tnv.wizard substation" in text
+    assert "tnv wizard substation" in text
     assert "docs/operator/substation-bootstrap.md" in text
 
 
 def test_ps1_banner_still_mentions_solar_wizard():
     """PR β must NOT regress the solar reference from solar PR β —
-    the banner now covers both wizards."""
+    the banner covers both wizards. Incantation updated 2026-06-14
+    to the consolidated launcher form."""
     text = PS1_PATH.read_text(encoding="utf-8")
-    assert "python -m tnv.wizard site" in text
+    assert "tnv wizard site" in text
 
 
 # --------------------------------------------------------------------------- #

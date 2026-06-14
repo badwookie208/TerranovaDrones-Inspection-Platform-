@@ -33,8 +33,9 @@ def test_ps1_carries_write_warning_deprecation_banner():
     text = PS1_PATH.read_text(encoding="utf-8")
     assert "Write-Warning" in text
     assert "deprecated" in text.lower()
-    # The banner points operators at the wizard.
-    assert "python -m tnv.wizard site" in text
+    # The banner points operators at the wizard. Incantation updated
+    # 2026-06-14 to the consolidated launcher form via `bin/tnv.cmd`.
+    assert "tnv wizard site" in text
     # And at the operator walkthrough.
     assert "docs/operator/site-bootstrap.md" in text
 
