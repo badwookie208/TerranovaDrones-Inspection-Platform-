@@ -48,7 +48,7 @@ Setting expectations to make the 2–3 week MVP timeline real.
 - DJI Pilot 2 mission templates committed to repo at `templates/mission_templates/`
   - `m3t-pv-area-route.kmz` — M3T dual-payload, 40 m AGL, 80/80 overlap, R-JPEG, Solar Panel emissivity
   - `m400-h30t-pv-area-route.kmz` — M400 + H30T, 60 m AGL, longer-range payload for utility sites
-- Acquisition condition checklist (already exists in `docs/field-reference.md`)
+- Acquisition condition checklist (already exists in `docs/operator/field-reference.md`)
 - Field SD-card ingest tool (`bin/tnv-ingest.ps1`):
   - Copies _V and _T pairs into a per-site folder structure
   - Verifies count parity (one _T per _V)
@@ -60,7 +60,7 @@ Setting expectations to make the 2–3 week MVP timeline real.
 Two paths, picked per job:
 
 **Path A — DJI Terra (default, fastest)**
-- Recipe documented in `docs/field-reference.md` §3
+- Recipe documented in `docs/operator/field-reference.md` §3
 - Scene = Field, Radiometric Processing ON, Reflective Object = Solar Panel
 - Output: single-band float32 °C GeoTIFF + RGB ortho + AT reports
 - Validator (Layer 3) catches the failure mode where Terra silently outputs uint8 RGBA visualization instead of radiometric — happened on the permian dataset

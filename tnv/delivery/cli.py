@@ -13,6 +13,7 @@ import os
 import sys
 from pathlib import Path
 
+from tnv._cli_prog import resolve_prog
 from tnv.delivery.ship import ship
 
 logger = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="tnv.delivery",
+        prog=resolve_prog("python -m tnv.delivery"),
         description="Ship customer deliverables via email or S3 signed-link.",
     )
     subparsers = parser.add_subparsers(dest="cmd", required=True)

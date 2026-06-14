@@ -206,7 +206,7 @@ conditions, M3T setup, and notification confirmation. Filled in on site.
 
 ### 4.3 Fly + ingest (same day)
 
-Standard pipeline from `docs/field-reference.md`:
+Standard pipeline from `docs/operator/field-reference.md`:
 
 ```powershell
 .\bin\tnv-ingest.ps1 -SitePath sites\<id> -SdPath F:\DCIM\<DJI-folder>
@@ -217,7 +217,7 @@ data. If it fails, re-fly before leaving.
 
 ### 4.4 Process in Terra (1–2 hours)
 
-Per the recipe in `docs/field-reference.md` §3. Validator gate enforced:
+Per the recipe in `docs/operator/field-reference.md` §3. Validator gate enforced:
 
 ```powershell
 .\venv\Scripts\python.exe -m tnv.validate sites\<id>\terra-project\map\result.tif

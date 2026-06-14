@@ -20,6 +20,7 @@ import logging
 import sys
 from pathlib import Path
 
+from tnv._cli_prog import resolve_prog
 from tnv.customer_pdf.extractors import extract_findings
 from tnv.customer_pdf.flight_log import FlightLog
 from tnv.customer_pdf.rendering import render_labels_on_ortho
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="tnv.customer_pdf",
+        prog=resolve_prog("python -m tnv.customer_pdf"),
         description=(
             "Customer-PDF ingestion pipeline. PR A/B ships the schema "
             "and coordinate-resolution chain; extract / render land in "
