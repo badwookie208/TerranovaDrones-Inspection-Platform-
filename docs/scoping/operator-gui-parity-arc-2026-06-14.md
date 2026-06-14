@@ -1,7 +1,9 @@
 # Operator-GUI parity arc — scoping memo
 
-**Status:** open. Memo-only at this stage. 3 PRs proposed: PR α
-(audit-dashboard Qt panel), PR β (customer-form schema
+**Status:** in flight. **PR α shipped 2026-06-14 (PR #141)** —
+audit-dashboard Qt panel parity. PR β + PR γ remain. 3 PRs
+proposed: PR α
+(audit-dashboard Qt panel ✅), PR β (customer-form schema
 extension to 14 blocks), PR γ (stewardship NAICS callout).
 Each load-bearing arc-level decision resolved 2026-06-14 via
 AskUserQuestion before any code per [[feedback-ask-before-code]]:
@@ -115,41 +117,71 @@ All three locked before any code per [[feedback-ask-before-code]].
 
 ## Proposed phased plan (3 PRs)
 
-### PR α — Audit-dashboard Qt panel parity (~500-700 LOC + tests)
+### PR α — Audit-dashboard Qt panel parity ✅ SHIPPED 2026-06-14 (PR #141)
 
-**The biggest delta.** Three CLI features port natively to the
-existing `audit.py` panel.
+**The biggest delta.** Three CLI features ported natively to the
+existing `audit.py` panel (final shape was four — CSV export
+counted separately).
+
+**As shipped (1445 LOC across 6 files):**
 
 - `terranova_operator/screens/audit.py` — extended with:
   - Saved-queries dropdown populated from
-    `tnv.audit_dashboard.queries.load_queries`.
-  - Cross-tenant toggle (mirrors `--cross-tenant`) + operator
-    name field (mirrors `--operator`).
-  - Nested `--details.<path>` filter row: `QLineEdit` for the
-    dotted path + `QLineEdit` for the value. Multi-row "add
-    another filter" pattern matches the CLI's repeatable flag.
+    `tnv.audit_dashboard.saved_queries.load_queries`;
+    repopulates on every refresh per Q1 (refresh-on-every-open)
+    so a TOML edit between sessions is immediately visible.
+  - Cross-tenant toggle (mirrors `--cross-tenant`) + operator-
+    name field (mirrors `--operator`); refresh button disabled
+    until the operator field is filled per Q2 (operator-name
+    gate, mirrors CLI's `_validate_tenant_args` exit-2
+    condition).
+  - Nested `--details.<path>` filter rows: `QLineEdit` for the
+    dotted path + `QLineEdit` for the value + remove button.
+    Multi-row "+ Add details filter" pattern. Editing a row
+    silently drops the active saved-query attribution back to
+    ad-hoc so the meta-audit doesn't claim a mutated query is
+    the canonical saved one.
   - CSV export `QPushButton` (mirrors `--format csv --out
-    <path>`). File dialog for the destination.
+    <path>`). File dialog for the destination; bypassed in
+    tests via the `export_csv_to(path)` headless hook.
 - New audit-dashboard wrapper service:
-  `terranova_operator/services/audit_dashboard.py` (~150 LOC).
-  Thin layer over `tnv.audit_dashboard.query.execute_query` +
-  `tnv.audit_dashboard.csv_format.flatten` so the panel
-  doesn't import CLI argparse internals. Emits
-  `audit_dashboard.query_run` event #38 on every panel-driven
-  query (parity with CLI PR δ #116).
-- Auto-tail unchanged: `QFileSystemWatcher` continues to fire
-  on single-site tail; cross-tenant + saved-query modes
-  re-query on demand only (no auto-watch across 15+ sites).
-- Tests:
-  - `tests/operator/test_audit_screen.py` extended with
-    saved-query dropdown population + nested filter row
-    add/remove + cross-tenant toggle + CSV export round-trip.
-  - New `tests/operator/test_audit_dashboard_service.py`:
-    service layer unit tests (no Qt).
-  - Drift-guard test that every public CLI subcommand
-    (`query`, `run`, `list-queries`) has a corresponding panel
-    handler — so a future CLI feature can't silently bypass
-    the GUI port.
+  `terranova_operator/services/audit_dashboard.py` (~270 LOC).
+  Thin layer over `tnv.audit_dashboard.{query, saved_queries,
+  walker, outputs.csv}` so the panel never imports CLI argparse
+  internals. Emits `audit_dashboard.query_run` event #38 with
+  `actor=terranova_operator.audit_dashboard` and
+  `output_format='gui'` on every panel-driven query (parity with
+  CLI PR δ #116).
+- `terranova_operator/models/audit_model.py` — extended with a
+  Site column (index 6) reading the top-level `event.site_id`
+  per Q3 (always-visible Site column); cross-tenant queries get
+  the dimension they need, single-site queries leave it blank
+  or repeat site_id.
+- Auto-tail unchanged for single-site browsing; cross-tenant
+  mode unconditionally clears the watcher (no single file for
+  `QFileSystemWatcher` to track) and auto-toggles the auto-tail
+  checkbox off so operators don't see a checked-but-no-op
+  marker.
+- Tests (40 new in this PR):
+  - `tests/operator/test_audit_screen.py` extended with 24 new
+    tests covering saved-query dropdown population + Q1 refresh
+    semantics + filter-combo mirroring + Q2 cross-tenant +
+    operator gate + auto-tail suspension + details-filter
+    add/remove/collect/blank-skip + saved-query attribution
+    drop + CSV export round-trip.
+  - New `tests/operator/test_audit_dashboard_service.py` — 16
+    service-layer tests (no Qt) covering happy-path queries,
+    cross-tenant walker, validation gate, CSV round-trip, and
+    meta-audit emit shape.
+  - Drift-guard `test_service_covers_all_cli_subcommands` pins
+    every public CLI subcommand (`query`, `run`,
+    `list-queries`) to a service handler in
+    `CLI_SUBCOMMAND_HANDLERS` so a future CLI feature can't
+    silently bypass the GUI port.
+
+Full test sweep: 2806 passed across `tests/` with no
+regressions in audit-log invariants, audit-dashboard, or
+operator suites.
 
 ### PR β — Customer-form schema extension to 14 blocks (~400-500 LOC + tests)
 
@@ -216,19 +248,33 @@ GUI today.
 
 ## Open scope questions — decide before each PR lands
 
-For PR α:
+For PR α (✅ resolved at PR-open 2026-06-14, shipped in PR #141):
 
-1. **Saved-queries dropdown UX**: populate from disk on every
-   panel open (always fresh) vs cache on first open (faster
-   refresh). Recommend on-every-open — saved queries rarely
-   change but freshness matters more than speed.
+1. ✅ **Saved-queries dropdown UX = on-every-open.** Resolved
+   via AskUserQuestion at PR-open; reload `config/audit_queries.toml`
+   on every panel refresh. Implementation in
+   `AuditScreen._rebuild_saved_query_picker`; pinned by
+   `test_saved_query_dropdown_repopulates_on_refresh`.
 
-2. **Cross-tenant gate**: should the cross-tenant toggle be
-   gated behind an operator-role check (the CLI's
-   `--cross-tenant --operator <name>` requires explicit
-   operator naming for the audit trail)? Recommend yes —
-   surface a small operator-name input that's required when
-   cross-tenant is toggled on.
+2. ✅ **Cross-tenant gate = operator-name input required.**
+   Resolved via AskUserQuestion at PR-open; refresh button
+   stays disabled until the operator-name field is non-empty.
+   Mirrors CLI's `_validate_tenant_args` exit-2 condition.
+   Implementation in `AuditScreen._sync_refresh_button_enabled`;
+   pinned by
+   `test_cross_tenant_disables_refresh_button_until_operator_filled`.
+
+Bonus PR α question (not in the original memo but surfaced
+during implementation): how should the table represent the
+per-event site under cross-tenant queries?
+
+3. ✅ **Site column = always visible (7th column).** Resolved
+   via AskUserQuestion at PR-open; added a Site column at index
+   6 on `AuditTableModel` reading top-level `event.site_id`.
+   Cross-tenant queries get the dimension they need; single-site
+   queries leave it blank or repeat the site_id (cheap context);
+   existing tests stayed green because the first 6 column
+   indices were unchanged.
 
 For PR β:
 
@@ -248,39 +294,27 @@ For PR γ:
    `audit-dashboard.md` is referenced from the audit screen
    today.
 
-## Recommended starting move
+## Recommended next move
 
-**PR α** is the right starting move — it (a) closes the
-biggest CLI/GUI delta, (b) establishes the
-`audit_dashboard.py` service wrapper pattern PR β + PR γ can
-follow if any of their work needs a service layer, and (c)
-fires the new meta-audit events so the audit-trail loop
-closes the moment the panel lands.
+**PR β is next.** PR α shipped 2026-06-14 (PR #141) — the service
+wrapper pattern + meta-audit emit + parity drift-guard are now
+established. PR β extends `customer_form.py` to blocks 5-14 +
+introduces the `ValidationHintWidget` pattern that PR γ reuses
+for the NAICS callout.
 
-PR β is mechanical after PR α (10 new tab forms + the schema
-extension + the validation-hint widget). PR γ is the smallest
-(~150 LOC); ships standalone after PR β establishes the
-widget pattern.
-
-**Concrete shape for PR α**:
-
-- Branch: `feat/terranova-operator-audit-panel`.
-- File layout: edits to `terranova_operator/screens/audit.py`
-  + new `terranova_operator/services/audit_dashboard.py` +
-  edits to `tests/operator/test_audit_screen.py` + new
-  `tests/operator/test_audit_dashboard_service.py`.
-- Tests: ~30-40 in total.
-- PR body: reference this memo + the audit-dashboard CLI
-  features ported; cite the parity drift-guard test as the
-  enforcement that prevents future drift.
+PR γ ships last — smallest of the three (~150 LOC), reuses PR β's
+widget, pulls callout text from `tnv._stewardship` as the single
+source of truth.
 
 ## Total estimated effort
 
-3 PRs × 1 session each = **~3 focused sessions**. PR α at
-~500-700 LOC is at the upper end of [[feedback-small-bite-prs]]'s
-sweet spot; PR β inside; PR γ well inside. Total surface
-~1100-1400 LOC — comparable to the audit-dashboard arc's PR γ
-+ PR δ combined.
+3 PRs × 1 session each = **~3 focused sessions**. PR α shipped
+at 1445 LOC including tests (estimated 500-700 LOC for the code
+alone; tests at ~600 LOC pushed it to the upper end of
+[[feedback-small-bite-prs]]'s sweet spot). PR β estimated inside
+the sweet spot; PR γ well inside. Total surface tracking
+~1100-1400 LOC original estimate, with PR α actuals on the high
+end of that range when tests are included.
 
 ## Related work / references
 

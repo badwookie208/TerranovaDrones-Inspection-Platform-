@@ -16,7 +16,8 @@ COLUMN_SEVERITY = 1
 COLUMN_DOMAIN = 2
 COLUMN_EVENT_TYPE = 3
 COLUMN_ACTOR = 4
-COLUMN_DETAILS = 5
+COLUMN_SITE = 5
+COLUMN_DETAILS = 6
 
 _HEADERS: tuple[str, ...] = (
     "Timestamp (UTC)",
@@ -24,6 +25,7 @@ _HEADERS: tuple[str, ...] = (
     "Domain",
     "Event type",
     "Actor",
+    "Site",
     "Details",
 )
 
@@ -86,6 +88,8 @@ class AuditTableModel(QAbstractTableModel):
                 return str(event.get("event_type", ""))
             if column == COLUMN_ACTOR:
                 return str(event.get("actor", ""))
+            if column == COLUMN_SITE:
+                return str(event.get("site_id", ""))
             if column == COLUMN_DETAILS:
                 details = event.get("details") or {}
                 if not isinstance(details, dict):

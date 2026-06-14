@@ -68,6 +68,15 @@ storage migration (the JSONL file at
 Each is a separate future arc on its own merits — the Q1/Q3/Q5
 decisions explicitly defer them rather than ship-then-deprecate.
 
+**Follow-up arc shipped (2026-06-14):** the Qt operator-panel
+wrapping landed as PR α of the operator-GUI parity arc
+(`docs/scoping/operator-gui-parity-arc-2026-06-14.md`, PR #141 +
+the parity-arc memo #140). The Q1 deferral was honoured —
+audit-dashboard arc shipped CLI-first; the GUI port came later,
+reuses the same primitives, and a parity drift-guard pins every
+CLI subcommand to a GUI handler so the surfaces stay in lock-step
+going forward.
+
 ## Investigation findings (2026-06-07)
 
 ### What's already in place

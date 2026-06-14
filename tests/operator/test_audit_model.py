@@ -12,6 +12,7 @@ from terranova_operator.models.audit_model import (
     COLUMN_DOMAIN,
     COLUMN_EVENT_TYPE,
     COLUMN_SEVERITY,
+    COLUMN_SITE,
     COLUMN_TIMESTAMP,
     AuditTableModel,
 )
@@ -24,7 +25,8 @@ def _event(**overrides) -> dict:
         "domain": "solar",
         "event_type": "pipeline.run_started",
         "actor": "operator:alice",
-        "details": {"site_id": "acme-1", "mission_id": "m42"},
+        "site_id": "acme-1",
+        "details": {"mission_id": "m42"},
     }
     base.update(overrides)
     return base
@@ -53,8 +55,23 @@ def test_display_columns():
 def test_details_column_joins_dict():
     model = AuditTableModel([_event()])
     text = model.data(model.index(0, COLUMN_DETAILS))
-    assert "site_id=acme-1" in text
     assert "mission_id=m42" in text
+
+
+def test_site_column_reads_top_level_site_id():
+    """Site column reads the top-level event.site_id field (not
+    details.site_id). Cross-tenant queries surface events from many
+    sites — this column is how operators tell them apart."""
+    model = AuditTableModel(
+        [
+            _event(site_id="permian-block-a"),
+            _event(site_id="vandenberg-array-7"),
+            _event(site_id=""),
+        ]
+    )
+    assert model.data(model.index(0, COLUMN_SITE)) == "permian-block-a"
+    assert model.data(model.index(1, COLUMN_SITE)) == "vandenberg-array-7"
+    assert model.data(model.index(2, COLUMN_SITE)) == ""
 
 
 def test_severity_paint_for_error_and_warning():

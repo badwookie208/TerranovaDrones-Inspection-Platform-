@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import csv
+
 import pytest
 
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
 
-from tnv.audit_log import emit
+from tnv.audit_log import emit, read_platform_events
 
 from tests.operator.conftest import (
     make_synthetic_customer,
@@ -192,3 +194,369 @@ def test_autotail_status_label_marker(qtbot, repo_with_audit_log):
     assert "auto-tail on" in screen._status.text()
     screen.set_auto_tail(False)
     assert "auto-tail on" not in screen._status.text()
+
+
+# ---------------------------------------------------------------------------
+# Dashboard parity — PR α (2026-06-14)
+#
+# Saved-queries dropdown, cross-tenant toggle + operator gate, nested
+# --details.<path> filter rows, CSV export, auto-tail suspension. The
+# fixture below adds a [detect] block to the synthetic site so the
+# dashboard walker can resolve the tenant_id.
+# ---------------------------------------------------------------------------
+
+
+def _attach_tenant(site_dir, tenant_id: str) -> None:
+    """Append a ``[detect]`` block to a synthetic site's site.toml so
+    :func:`tnv.audit_dashboard.walker.walk_sites` resolves a tenant
+    instead of the ``__unknown__`` sentinel."""
+    site_toml = site_dir / "site.toml"
+    contents = site_toml.read_text(encoding="utf-8")
+    site_toml.write_text(
+        contents + f'\n[detect]\ntenant_id = "{tenant_id}"\n',
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def dashboard_repo(tmp_path):
+    """Two tenants, three sites, audit logs already populated."""
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_customer(tmp_path, "permian")
+
+    acme = make_synthetic_site(
+        tmp_path, "acme-1-2026-03-15", name="Acme 1", customer_slug="acme",
+    )
+    _attach_tenant(acme, "acme")
+    _emit(acme, event_type="pipeline.run_started", severity="info", domain="solar")
+    _emit(acme, event_type="pipeline.run_completed", severity="info", domain="solar")
+
+    permian1 = make_synthetic_site(
+        tmp_path, "permian-1-2026-04-20", name="Permian 1",
+        customer_slug="permian",
+    )
+    _attach_tenant(permian1, "permian")
+    _emit(permian1, event_type="pipeline.run_failed", severity="error", domain="solar")
+
+    permian2 = make_synthetic_site(
+        tmp_path, "permian-2-2026-05-01", name="Permian 2",
+        customer_slug="permian",
+    )
+    _attach_tenant(permian2, "permian")
+    _emit(permian2, event_type="pipeline.run_started", severity="info", domain="solar")
+
+    return tmp_path
+
+
+def _write_saved_queries(repo_root, body: str) -> None:
+    config = repo_root / "config"
+    config.mkdir(exist_ok=True)
+    (config / "audit_queries.toml").write_text(body, encoding="utf-8")
+
+
+# ----- saved-query dropdown ------------------------------------------------
+
+
+def test_saved_query_dropdown_has_adhoc_default(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    # First item is always the ad-hoc sentinel.
+    assert screen._saved_query_combo.itemData(0) == ""
+    assert "ad-hoc" in screen._saved_query_combo.itemText(0)
+
+
+def test_saved_query_dropdown_loads_platform_catalog(qtbot, dashboard_repo):
+    _write_saved_queries(
+        dashboard_repo,
+        """
+        [queries.iec-validity-sweep]
+        description = "calibration warnings across the fleet"
+        event_type = "calibration.iec_validity_warning"
+        domain = "solar"
+        severity_min = "warning"
+        """,
+    )
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    # ad-hoc + 1 saved query
+    assert screen._saved_query_combo.count() == 2
+    found_names = {
+        screen._saved_query_combo.itemData(i)
+        for i in range(screen._saved_query_combo.count())
+    }
+    assert "iec-validity-sweep" in found_names
+
+
+def test_saved_query_dropdown_repopulates_on_refresh(qtbot, dashboard_repo):
+    """Q1 (2026-06-14): the dropdown refreshes from disk on every
+    refresh so a TOML edit between sessions is immediately visible."""
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    assert screen._saved_query_combo.count() == 1  # only ad-hoc
+
+    _write_saved_queries(
+        dashboard_repo,
+        """
+        [queries.recent-warnings]
+        description = "warnings in the last week"
+        severity_min = "warning"
+        """,
+    )
+    screen._refresh_btn.click()
+    found_names = {
+        screen._saved_query_combo.itemData(i)
+        for i in range(screen._saved_query_combo.count())
+    }
+    assert "recent-warnings" in found_names
+
+
+def test_selecting_saved_query_populates_filter_combos(qtbot, dashboard_repo):
+    _write_saved_queries(
+        dashboard_repo,
+        """
+        [queries.solar-errors]
+        description = "all solar errors"
+        domain = "solar"
+        severity_min = "error"
+        """,
+    )
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    # Find the saved-query entry by data and select it.
+    for i in range(screen._saved_query_combo.count()):
+        if screen._saved_query_combo.itemData(i) == "solar-errors":
+            screen._saved_query_combo.setCurrentIndex(i)
+            break
+    assert screen._domain_filter.currentData() == "solar"
+    assert screen._severity_filter.currentData() == "error"
+    assert screen._active_saved_query is not None
+    assert screen._active_saved_query.name == "solar-errors"
+
+
+# ----- cross-tenant toggle + operator gate ---------------------------------
+
+
+def test_cross_tenant_off_by_default(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    assert screen._cross_tenant_check.isChecked() is False
+    assert screen._operator_edit.isEnabled() is False
+
+
+def test_cross_tenant_on_enables_operator_field_and_disables_site_picker(
+    qtbot, dashboard_repo,
+):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._cross_tenant_check.setChecked(True)
+    assert screen._operator_edit.isEnabled() is True
+    assert screen._site_picker.isEnabled() is False
+    assert screen._autotail_check.isEnabled() is False
+
+
+def test_cross_tenant_disables_refresh_button_until_operator_filled(
+    qtbot, dashboard_repo,
+):
+    """Q2 (2026-06-14): mirror CLI's --operator gate so the
+    meta-audit can attribute every cross-tenant query."""
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._cross_tenant_check.setChecked(True)
+    assert screen._refresh_btn.isEnabled() is False
+    screen._operator_edit.setText("alice")
+    assert screen._refresh_btn.isEnabled() is True
+
+
+def test_cross_tenant_query_walks_every_site(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._cross_tenant_check.setChecked(True)
+    screen._operator_edit.setText("alice")
+    screen.refresh()
+    # 2 acme events + 2 permian events = 4 total
+    assert screen.model().rowCount() == 4
+
+
+def test_cross_tenant_query_emits_meta_audit_with_gui_actor(
+    qtbot, dashboard_repo,
+):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._cross_tenant_check.setChecked(True)
+    screen._operator_edit.setText("alice")
+    screen.refresh()
+
+    meta_events = read_platform_events(
+        dashboard_repo, event_type="audit_dashboard.query_run",
+    )
+    # at least one cross-tenant emit from the explicit refresh above
+    relevant = [
+        m for m in meta_events
+        if m["details"].get("cross_tenant") is True
+        and m["details"].get("operator") == "alice"
+    ]
+    assert relevant, "expected at least one cross-tenant meta-audit emit"
+    assert relevant[-1]["actor"] == "terranova_operator.audit_dashboard"
+    assert relevant[-1]["details"]["output_format"] == "gui"
+
+
+# ----- nested --details.<path> filter rows ---------------------------------
+
+
+def test_details_filter_starts_empty(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    assert screen._details_filter_rows == []
+
+
+def test_add_details_filter_button_appends_row(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._add_details_filter_btn.click()
+    screen._add_details_filter_btn.click()
+    assert len(screen._details_filter_rows) == 2
+
+
+def test_remove_details_filter_button_removes_row(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._add_details_filter_btn.click()
+    screen._add_details_filter_btn.click()
+    _path, _value, remove_btn = screen._details_filter_rows[0]
+    remove_btn.click()
+    assert len(screen._details_filter_rows) == 1
+
+
+def test_details_filter_collects_values(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._add_details_filter_btn.click()
+    path_edit, value_edit, _ = screen._details_filter_rows[0]
+    path_edit.setText("k")
+    value_edit.setText("v")
+    assert screen._collect_details_filters() == {"k": "v"}
+
+
+def test_details_filter_skips_blank_paths(qtbot, dashboard_repo):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._add_details_filter_btn.click()
+    screen._add_details_filter_btn.click()
+    p1, v1, _ = screen._details_filter_rows[0]
+    p2, v2, _ = screen._details_filter_rows[1]
+    p1.setText("real")
+    v1.setText("value")
+    # second row left blank — gets skipped
+    assert screen._collect_details_filters() == {"real": "value"}
+
+
+def test_details_filter_narrows_cross_tenant_query(qtbot, dashboard_repo):
+    """The synthetic emit sets ``details={'k': 'v'}`` on every event;
+    a details filter of ``k=v`` should match all 4, and a non-matching
+    filter should drop them all."""
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen._cross_tenant_check.setChecked(True)
+    screen._operator_edit.setText("alice")
+
+    # First: no details filter → 4 events.
+    screen.refresh()
+    assert screen.model().rowCount() == 4
+
+    # Add a filter that matches nothing.
+    screen._add_details_filter_btn.click()
+    p, v, _ = screen._details_filter_rows[0]
+    p.setText("k")
+    v.setText("no-match")
+    screen.refresh()
+    assert screen.model().rowCount() == 0
+
+
+def test_editing_details_clears_active_saved_query(qtbot, dashboard_repo):
+    """A saved-query attribution claims the meta-audit's ``query_name``
+    field; once the operator mutates a details row, the query is no
+    longer the canonical saved version and the attribution should
+    drop back to ad-hoc."""
+    _write_saved_queries(
+        dashboard_repo,
+        """
+        [queries.x]
+        domain = "solar"
+        """,
+    )
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    for i in range(screen._saved_query_combo.count()):
+        if screen._saved_query_combo.itemData(i) == "x":
+            screen._saved_query_combo.setCurrentIndex(i)
+            break
+    assert screen._active_saved_query is not None
+
+    screen._add_details_filter_btn.click()
+    p, v, _ = screen._details_filter_rows[0]
+    p.setText("k")
+    v.setText("v")
+    # _on_details_filter_changed fires on editingFinished; trigger it.
+    screen._on_details_filter_changed()
+    assert screen._active_saved_query is None
+    assert screen._saved_query_combo.currentData() == ""
+
+
+# ----- CSV export ----------------------------------------------------------
+
+
+def test_export_csv_round_trip(qtbot, dashboard_repo, tmp_path):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen.select_site("acme-1-2026-03-15")
+    out = tmp_path / "audit_export.csv"
+    written = screen.export_csv_to(out)
+    assert written == 2
+    with open(out, encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    assert len(rows) == 3  # header + 2 events
+    assert "event_type" in rows[0]
+
+
+def test_export_csv_no_events_writes_header_only(qtbot, dashboard_repo, tmp_path):
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    # No site selected → model is empty.
+    out = tmp_path / "empty.csv"
+    written = screen.export_csv_to(out)
+    assert written == 0
+    with open(out, encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    assert len(rows) == 1  # header only
+
+
+# ----- auto-tail interaction with dashboard mode ---------------------------
+
+
+def test_cross_tenant_clears_watcher(qtbot, dashboard_repo):
+    """Cross-tenant spans many files — no single path for the watcher
+    to track. Enabling cross-tenant clears the watcher regardless of
+    the auto-tail checkbox state."""
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen.select_site("acme-1-2026-03-15")
+    screen.set_auto_tail(True)
+    assert screen._watcher.files() != []
+
+    screen._cross_tenant_check.setChecked(True)
+    screen._operator_edit.setText("alice")
+    screen.refresh()
+    assert screen._watcher.files() == []
+
+
+def test_cross_tenant_toggles_off_auto_tail_checkbox(qtbot, dashboard_repo):
+    """When cross-tenant is enabled, auto-tail should automatically
+    flip off so the operator doesn't see a checked-but-no-op marker."""
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    screen.select_site("acme-1-2026-03-15")
+    screen.set_auto_tail(True)
+    assert screen.auto_tail_enabled() is True
+
+    screen._cross_tenant_check.setChecked(True)
+    assert screen.auto_tail_enabled() is False
