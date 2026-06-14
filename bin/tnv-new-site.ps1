@@ -43,7 +43,7 @@ $ErrorActionPreference = "Stop"
 # posture; new operators should use the appropriate wizard subcommand
 # which writes the [detect] / [substation] block + the canonical
 # location_id + emits the operator.wizard_completed audit event.
-Write-Warning "bin/tnv-new-site.ps1 is deprecated. Solar inspections: use ``python -m tnv.wizard site``. Substation inspections: use ``python -m tnv.wizard substation`` (writes the [substation] block + NERC CIP classification + per-modality dispatch). Both wizards write the audit-dashboard tenant-isolation gate field + the YoY location_id + emit the audit event. See docs/operator/site-bootstrap.md (solar) or docs/operator/substation-bootstrap.md (substation). This script will continue working but is no longer the recommended path."
+Write-Warning "bin/tnv-new-site.ps1 is deprecated. Solar inspections: use ``tnv wizard site``. Substation inspections: use ``tnv wizard substation`` (writes the [substation] block + NERC CIP classification + per-modality dispatch). Both wizards write the audit-dashboard tenant-isolation gate field + the YoY location_id + emit the audit event. See docs/operator/site-bootstrap.md (solar) or docs/operator/substation-bootstrap.md (substation). This script will continue working but is no longer the recommended path."
 
 # Find install root by walking up from this script's location
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
