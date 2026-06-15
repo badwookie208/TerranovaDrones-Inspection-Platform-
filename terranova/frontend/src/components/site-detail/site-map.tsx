@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { LassoOverlay, pointInPolygon } from '@/components/site-detail/lasso-overlay';
 import { SEVERITY_RGBA, clampSeverity } from '@/lib/severity-colors';
@@ -56,6 +56,12 @@ export function SiteMap({
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mapRef = useRef<any>(null);
+  // Tracks Mapbox initialization failure (constructor throw, dynamic-import
+  // failure, or a `style.load` error event). Used to surface a customer-facing
+  // fallback in addition to the existing token-missing fallback. Resolved
+  // 2026-06-15 frontend-rendered polish cycle — pre-polish, a token-present
+  // but Mapbox-init-fails state left the canvas blank with no UI signal.
+  const [mapboxInitError, setMapboxInitError] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const overlayRef = useRef<any>(null);
   // Cache the latest props so the persistent click handler doesn't go stale.
@@ -102,22 +108,60 @@ export function SiteMap({
         );
         return;
       }
-      const mapboxgl = (await import('mapbox-gl')).default;
-      const { MapboxOverlay } = await import('@deck.gl/mapbox');
-      const { ScatterplotLayer } = await import('@deck.gl/layers');
+      // Surface init failures (dynamic-import network error, GL context
+      // unavailable, Mapbox constructor throw, style.load failure) so the
+      // component can render a customer-facing fallback instead of leaving
+      // the canvas blank. Resolved 2026-06-15 frontend-rendered polish cycle.
+      let mapboxgl: typeof import('mapbox-gl').default;
+      let MapboxOverlay: typeof import('@deck.gl/mapbox').MapboxOverlay;
+      let ScatterplotLayer: typeof import('@deck.gl/layers').ScatterplotLayer;
+      try {
+        mapboxgl = (await import('mapbox-gl')).default;
+        ({ MapboxOverlay } = await import('@deck.gl/mapbox'));
+        ({ ScatterplotLayer } = await import('@deck.gl/layers'));
+      } catch (err) {
+        if (!cancelled) {
+          setMapboxInitError(
+            err instanceof Error ? err.message : 'unknown init error',
+          );
+        }
+        return;
+      }
       if (cancelled || !containerRef.current) return;
 
       mapboxgl.accessToken = token;
 
       const saved = loadMapState(siteId);
-      const map = new mapboxgl.Map({
-        container: containerRef.current,
-        style: MAPBOX_STYLE,
-        center: saved?.center ?? initialCenter,
-        zoom: saved?.zoom ?? 14,
-        bearing: saved?.bearing ?? 0,
-        pitch: saved?.pitch ?? 0,
-        attributionControl: false,
+      let map: import('mapbox-gl').Map;
+      try {
+        map = new mapboxgl.Map({
+          container: containerRef.current,
+          style: MAPBOX_STYLE,
+          center: saved?.center ?? initialCenter,
+          zoom: saved?.zoom ?? 14,
+          bearing: saved?.bearing ?? 0,
+          pitch: saved?.pitch ?? 0,
+          attributionControl: false,
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setMapboxInitError(
+            err instanceof Error ? err.message : 'unknown map constructor error',
+          );
+        }
+        return;
+      }
+      // Surface late init failures (style load network error, auth token
+      // rejected by Mapbox tile API). Mapbox `error` events fire for many
+      // non-fatal cases too; only surface the fallback if the map hasn't
+      // succeeded in loading by the time the first error fires.
+      let loaded = false;
+      map.on('load', () => { loaded = true; });
+      map.on('error', (e: { error?: { message?: string } }) => {
+        if (loaded || cancelled) return;
+        setMapboxInitError(
+          e.error?.message ?? 'Mapbox failed to initialize',
+        );
       });
       mapRef.current = map;
 
@@ -294,11 +338,62 @@ export function SiteMap({
         onComplete={handleLasso}
       />
       {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN ? (
-        <div className="absolute inset-0 flex items-center justify-center bg-muted/60 text-sm text-muted-foreground">
-          NEXT_PUBLIC_MAPBOX_TOKEN is missing — set it in frontend/.env.local to
-          render the map.
-        </div>
+        <MapFallback reason="missing-token" />
+      ) : mapboxInitError ? (
+        <MapFallback reason="init-failed" detail={mapboxInitError} />
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Overlay shown when the Mapbox canvas can't render. Two reasons:
+ * - "missing-token" — `NEXT_PUBLIC_MAPBOX_TOKEN` is unset. Dev path
+ *   surfaces the env-var name; prod path tells the customer to
+ *   contact their inspection coordinator.
+ * - "init-failed" — dynamic-import network error, GL context
+ *   unavailable, constructor throw, or a pre-`load` `error` event from
+ *   Mapbox. Dev path includes the underlying error message; prod path
+ *   stays customer-facing.
+ *
+ * Pre-polish (#148 era), `site-detail/<id>` could render blank with no
+ * UI signal when the token was present but Mapbox failed to init —
+ * a customer hitting their first site-detail page after clicking
+ * through from `/sites` saw a white page. Resolved 2026-06-15 frontend
+ * second-cycle polish.
+ */
+function MapFallback({
+  reason,
+  detail,
+}: {
+  reason: 'missing-token' | 'init-failed';
+  detail?: string;
+}) {
+  const isDev = process.env.NODE_ENV !== 'production';
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-muted/60 p-6 text-center text-sm text-muted-foreground">
+      <div className="max-w-md space-y-2">
+        <p className="font-medium">Map is unavailable.</p>
+        {isDev ? (
+          reason === 'missing-token' ? (
+            <p className="text-xs">
+              <code>NEXT_PUBLIC_MAPBOX_TOKEN</code> is missing. Set it in{' '}
+              <code>terranova/frontend/.env.local</code> and reload.
+            </p>
+          ) : (
+            <p className="text-xs">
+              Mapbox failed to initialize: {detail ?? 'unknown error'}.
+              Check the browser console + your token&apos;s domain restrictions.
+            </p>
+          )
+        ) : (
+          <p className="text-xs">
+            We couldn&apos;t load the map for this site. Try refreshing; if it
+            keeps failing, contact your inspection coordinator. The defect
+            list on the right still works.
+          </p>
+        )}
+      </div>
     </div>
   );
 }
