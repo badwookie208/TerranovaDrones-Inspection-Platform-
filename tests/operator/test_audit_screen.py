@@ -560,3 +560,72 @@ def test_cross_tenant_toggles_off_auto_tail_checkbox(qtbot, dashboard_repo):
 
     screen._cross_tenant_check.setChecked(True)
     assert screen.auto_tail_enabled() is False
+
+
+# ---------------------------------------------------------------------------
+# Mode-grouping — newcomer-GUI polish 2026-06-14
+#
+# The audit screen carries two modes that share the same canvas:
+# single-site tail vs cross-tenant dashboard. Pre-polish, all
+# controls sat in one row with no visual separation. The polish
+# wraps each mode's controls in a `QGroupBox` so the mode boundary
+# is visible. Tests below pin the group-box layout so a future
+# refactor can't silently flatten the two modes back into one row.
+# ---------------------------------------------------------------------------
+
+
+def test_audit_screen_has_single_site_groupbox(qtbot, dashboard_repo):
+    from PySide6.QtWidgets import QGroupBox
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    boxes = screen.findChildren(QGroupBox)
+    titles = [b.title() for b in boxes]
+    assert "Single-site tail" in titles
+
+
+def test_audit_screen_has_cross_tenant_dashboard_groupbox(qtbot, dashboard_repo):
+    from PySide6.QtWidgets import QGroupBox
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    boxes = screen.findChildren(QGroupBox)
+    titles = [b.title() for b in boxes]
+    assert "Cross-tenant dashboard" in titles
+
+
+def test_audit_screen_groupbox_controls_are_grouped_by_mode(
+    qtbot, dashboard_repo,
+):
+    """Drift-guard: the site picker + auto-tail + refresh controls
+    must live inside the Single-site groupbox; the saved-query
+    combo + cross-tenant + operator + export button must live inside
+    the Cross-tenant dashboard groupbox. A future refactor that
+    re-parents either set silently violates the mode boundary."""
+    from PySide6.QtWidgets import QGroupBox
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+
+    single_site = next(
+        b for b in screen.findChildren(QGroupBox)
+        if b.title() == "Single-site tail"
+    )
+    dashboard = next(
+        b for b in screen.findChildren(QGroupBox)
+        if b.title() == "Cross-tenant dashboard"
+    )
+
+    # Walk up the parent chain to find the enclosing groupbox.
+    def _groupbox_parent(widget):
+        cursor = widget.parent()
+        while cursor is not None:
+            if isinstance(cursor, QGroupBox):
+                return cursor
+            cursor = cursor.parent()
+        return None
+
+    assert _groupbox_parent(screen._site_picker) is single_site
+    assert _groupbox_parent(screen._autotail_check) is single_site
+    assert _groupbox_parent(screen._refresh_btn) is single_site
+    assert _groupbox_parent(screen._saved_query_combo) is dashboard
+    assert _groupbox_parent(screen._cross_tenant_check) is dashboard
+    assert _groupbox_parent(screen._operator_edit) is dashboard
+    assert _groupbox_parent(screen._export_btn) is dashboard
