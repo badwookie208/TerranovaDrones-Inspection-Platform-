@@ -9,6 +9,45 @@ import { Button } from '@/components/ui/button';
 import { useReportByIdQuery } from '@/hooks/use-inspections';
 import { toPublicUrl } from '@/lib/storage-url';
 
+/**
+ * Fallback rendered when the report's public URL can't be resolved
+ * (NEXT_PUBLIC_S3_PUBLIC_URL is unset). In development we surface the
+ * exact missing env var + the backend storage URL so a developer
+ * setting up locally can diagnose. In production we show a plain
+ * "contact your inspection coordinator" message — a real customer
+ * hitting the missing-env-var hint wouldn't know what to do with it.
+ * Resolved 2026-06-14 frontend newcomer polish: pre-polish, both
+ * audiences saw the same developer-facing message.
+ */
+function ReportEmbedFallback({ pdfUrl }: { pdfUrl: string | null }) {
+  const isDev = process.env.NODE_ENV !== 'production';
+  return (
+    <div className="flex h-full items-center justify-center p-12 text-center text-sm text-muted-foreground">
+      <div className="max-w-md space-y-2">
+        <p className="font-medium">
+          Report can&apos;t be embedded in this view.
+        </p>
+        {isDev ? (
+          <p className="text-xs">
+            Backend storage URL is{' '}
+            <code className="break-all">{pdfUrl}</code>. Set{' '}
+            <code>NEXT_PUBLIC_S3_PUBLIC_URL</code> in your env so the
+            browser can fetch the object (default is{' '}
+            <code>http://localhost:9000</code> for the local MinIO).
+          </p>
+        ) : (
+          <p className="text-xs">
+            Please contact your inspection coordinator to obtain a copy
+            of this report. Use the Download button above if it&apos;s
+            available, or reach out via the support email on your
+            delivery notification.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function ReportDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { data: report, isLoading, error } = useReportByIdQuery(id);
@@ -84,19 +123,7 @@ export default function ReportDetailPage() {
             className="h-full w-full bg-muted/20"
           />
         ) : (
-          <div className="flex h-full items-center justify-center p-12 text-center text-sm text-muted-foreground">
-            <div className="max-w-md space-y-2">
-              <p className="font-medium">
-                Report can&apos;t be embedded in this environment.
-              </p>
-              <p className="text-xs">
-                Backend storage URL is <code className="break-all">{report.pdf_url}</code>.
-                Set <code>NEXT_PUBLIC_S3_PUBLIC_URL</code> in your env so the
-                browser can fetch the object (default is{' '}
-                <code>http://localhost:9000</code> for the local MinIO).
-              </p>
-            </div>
-          </div>
+          <ReportEmbedFallback pdfUrl={report.pdf_url} />
         )}
       </div>
     </div>
