@@ -289,10 +289,14 @@ def test_saved_query_dropdown_loads_platform_catalog(qtbot, dashboard_repo):
 
 def test_saved_query_dropdown_repopulates_on_refresh(qtbot, dashboard_repo):
     """Q1 (2026-06-14): the dropdown refreshes from disk on every
-    refresh so a TOML edit between sessions is immediately visible."""
+    refresh so a TOML edit between sessions is immediately visible.
+    Empty-catalog hint added 2026-06-15: on cold boot with no saved
+    queries on disk, the dropdown shows ad-hoc + a disabled
+    placeholder pointing operators at the config file."""
     screen = AuditScreen(repo_root=dashboard_repo)
     qtbot.addWidget(screen)
-    assert screen._saved_query_combo.count() == 1  # only ad-hoc
+    # ad-hoc + empty-catalog placeholder (2 entries).
+    assert screen._saved_query_combo.count() == 2
 
     _write_saved_queries(
         dashboard_repo,
@@ -303,6 +307,9 @@ def test_saved_query_dropdown_repopulates_on_refresh(qtbot, dashboard_repo):
         """,
     )
     screen._refresh_btn.click()
+    # After loading a real query, the placeholder is gone (catalog
+    # non-empty); ad-hoc + the one saved query.
+    assert screen._saved_query_combo.count() == 2
     found_names = {
         screen._saved_query_combo.itemData(i)
         for i in range(screen._saved_query_combo.count())
@@ -629,3 +636,79 @@ def test_audit_screen_groupbox_controls_are_grouped_by_mode(
     assert _groupbox_parent(screen._cross_tenant_check) is dashboard
     assert _groupbox_parent(screen._operator_edit) is dashboard
     assert _groupbox_parent(screen._export_btn) is dashboard
+
+
+# ---------------------------------------------------------------------------
+# Tier 3 GUI probe residuals — added 2026-06-15
+# ---------------------------------------------------------------------------
+
+
+def test_cross_tenant_status_text_updates_on_operator_field(
+    qtbot, dashboard_repo,
+):
+    """Tier 3 probe finding 2026-06-15: pre-polish, the status text
+    was set once when cross-tenant flipped on ("enter an operator
+    name") and never updated when the operator typed their name. The
+    Refresh button enabled but the status still said "enter an
+    operator name" — contradicting the button's enabled state.
+
+    Now the status updates in lock-step with the operator field:
+    empty → "enter an operator name"; non-empty → "ready (operator:
+    <name>). Click Refresh to run the query."
+    """
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+
+    screen._cross_tenant_check.setChecked(True)
+    # Empty operator: status tells the operator what's missing.
+    assert "enter an operator name" in screen._status.text()
+    assert screen._refresh_btn.isEnabled() is False
+
+    screen._operator_edit.setText("alice")
+    # Non-empty operator: button enables AND status reflects readiness.
+    assert screen._refresh_btn.isEnabled() is True
+    status = screen._status.text()
+    assert "enter an operator name" not in status, (
+        f"stale status text still says 'enter an operator name': {status!r}"
+    )
+    assert "alice" in status
+    assert "Click Refresh" in status
+
+
+def test_saved_query_dropdown_empty_catalog_placeholder(qtbot, dashboard_repo):
+    """Tier 3 probe finding 2026-06-15: pre-polish, on a fresh checkout
+    with no `config/audit_queries.toml`, the saved-query dropdown
+    rendered only "(ad-hoc)" — a newcomer couldn't tell saved queries
+    were even a feature. Now a disabled placeholder row points at the
+    config file."""
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    # ad-hoc + placeholder.
+    assert screen._saved_query_combo.count() == 2
+    placeholder_text = screen._saved_query_combo.itemText(1)
+    assert "config/audit_queries.toml" in placeholder_text
+    assert "no saved queries" in placeholder_text
+
+
+def test_saved_query_placeholder_disappears_when_catalog_populated(
+    qtbot, dashboard_repo,
+):
+    """When the operator adds a saved query to the config file, the
+    placeholder hint goes away — replaced by the real catalog
+    entries."""
+    _write_saved_queries(
+        dashboard_repo,
+        """
+        [queries.q1]
+        domain = "solar"
+        """,
+    )
+    screen = AuditScreen(repo_root=dashboard_repo)
+    qtbot.addWidget(screen)
+    # ad-hoc + one real query, no placeholder.
+    assert screen._saved_query_combo.count() == 2
+    item_texts = {
+        screen._saved_query_combo.itemText(i)
+        for i in range(screen._saved_query_combo.count())
+    }
+    assert not any("no saved queries" in t for t in item_texts)

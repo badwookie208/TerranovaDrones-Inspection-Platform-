@@ -88,6 +88,13 @@ _SEVERITY_ORDER = ("info", "notice", "warning", "error", "critical")
 #: names are non-empty strings per the TOML loader contract).
 _SAVED_QUERY_ADHOC = ""
 
+#: Sentinel itemData for the disabled "no saved queries" placeholder
+#: row. Distinct from the ad-hoc sentinel so the selection-handler
+#: knows not to clear `_active_saved_query` when the placeholder is
+#: the only thing rendered (the placeholder is unselectable in
+#: practice — see `_rebuild_saved_query_picker`).
+_SAVED_QUERY_PLACEHOLDER = "__placeholder__"
+
 
 class AuditScreen(QWidget):
     AUTOTAIL_COALESCE_MS = 200
@@ -281,12 +288,32 @@ class AuditScreen(QWidget):
         changes but staleness matters more than read cost. The reload
         preserves the operator's current selection if the name still
         exists; otherwise resets to (ad-hoc).
+
+        Empty-catalog hint (Tier 3 GUI probe 2026-06-15): when no
+        saved queries are configured (no `config/audit_queries.toml`
+        committed), the dropdown rendered only "(ad-hoc)" with no
+        indication the saved-query feature existed. Now a disabled
+        placeholder row points operators at the config file.
         """
+        from PySide6.QtCore import Qt
         previous = self._saved_query_combo.currentData()
         self._saved_query_combo.blockSignals(True)
         self._saved_query_combo.clear()
         self._saved_query_combo.addItem("(ad-hoc)", _SAVED_QUERY_ADHOC)
         catalog = list_saved_queries(self._repo_root)
+        if not catalog:
+            self._saved_query_combo.addItem(
+                "(no saved queries — define them in config/audit_queries.toml)",
+                _SAVED_QUERY_PLACEHOLDER,
+            )
+            # Disable the placeholder so it's pure hint, not selectable.
+            placeholder_model = self._saved_query_combo.model()
+            placeholder_index = placeholder_model.index(
+                self._saved_query_combo.count() - 1, 0,
+            )
+            placeholder_model.setData(
+                placeholder_index, 0, Qt.ItemDataRole.UserRole - 1,
+            )
         for name in sorted(catalog):
             q = catalog[name]
             self._saved_query_combo.addItem(f"{name}  [{q.source}]", name)
@@ -299,6 +326,17 @@ class AuditScreen(QWidget):
 
     def _on_saved_query_changed(self) -> None:
         name = self._saved_query_combo.currentData()
+        # Placeholder row is unselectable in normal use, but guard the
+        # selection path in case a future Qt behaviour quirk lets it
+        # through (keyboard navigation, programmatic setCurrentIndex,
+        # etc.). Treat as ad-hoc.
+        if name == _SAVED_QUERY_PLACEHOLDER:
+            self._saved_query_combo.blockSignals(True)
+            self._saved_query_combo.setCurrentIndex(0)  # back to (ad-hoc)
+            self._saved_query_combo.blockSignals(False)
+            self._active_saved_query = None
+            self.refresh()
+            return
         if not name:
             self._active_saved_query = None
             self.refresh()
@@ -369,8 +407,33 @@ class AuditScreen(QWidget):
             self._autotail_check.setChecked(False)
 
     def _sync_refresh_button_enabled(self) -> None:
+        """Refresh button + cross-tenant status sync.
+
+        Cross-tenant mode gates Refresh on a non-empty operator field
+        (Q2 resolution 2026-06-14 — mirrors CLI's `--operator` requirement).
+        Pre-polish (Tier 3 GUI probe 2026-06-15), the status text was set
+        once when cross-tenant flipped on ("Cross-tenant mode: enter an
+        operator name to run the query.") and never updated when the
+        operator typed their name — the Refresh button enabled but the
+        status still said "enter an operator name", contradicting the
+        button's enabled state. Now the status updates in lock-step:
+        empty operator → "enter an operator name"; non-empty operator
+        → "ready (operator: <name>). Click Refresh to run the query."
+        Single-site mode leaves the status alone.
+        """
         if self._cross_tenant_check.isChecked():
-            self._refresh_btn.setEnabled(bool(self._operator_edit.text().strip()))
+            operator = self._operator_edit.text().strip()
+            has_operator = bool(operator)
+            self._refresh_btn.setEnabled(has_operator)
+            if has_operator:
+                self._status.setText(
+                    f"Cross-tenant mode — ready (operator: {operator}). "
+                    "Click Refresh to run the query."
+                )
+            else:
+                self._status.setText(
+                    "Cross-tenant mode: enter an operator name to run the query."
+                )
             return
         self._refresh_btn.setEnabled(True)
 
