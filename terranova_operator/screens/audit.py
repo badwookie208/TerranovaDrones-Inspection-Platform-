@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -117,43 +118,51 @@ class AuditScreen(QWidget):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
 
-        # Row 1: site picker + auto-tail + refresh
-        site_row = QHBoxLayout()
-        site_row.addWidget(QLabel("Site:", self))
-        self._site_picker = QComboBox(self)
+        # Two grouped modes (2026-06-14 newcomer-GUI polish): single-
+        # site tail (site picker + auto-tail + refresh) and cross-
+        # tenant dashboard (saved-query + cross-tenant + operator +
+        # CSV export). Pre-polish, all controls sat in one row with
+        # no visual separation, leaving newcomers unsure why the
+        # site picker greyed out when cross-tenant flipped on.
+        single_site_group = QGroupBox("Single-site tail", self)
+        single_site_group.setObjectName("auditSingleSiteGroup")
+        single_site_row = QHBoxLayout(single_site_group)
+        single_site_row.addWidget(QLabel("Site:", single_site_group))
+        self._site_picker = QComboBox(single_site_group)
         self._site_picker.setObjectName("auditSitePicker")
         self._site_picker.setMinimumWidth(360)
         self._site_picker.currentIndexChanged.connect(self.refresh)
-        site_row.addWidget(self._site_picker)
-        site_row.addStretch(1)
-        self._autotail_check = QCheckBox("Auto-tail", self)
+        single_site_row.addWidget(self._site_picker)
+        single_site_row.addStretch(1)
+        self._autotail_check = QCheckBox("Auto-tail", single_site_group)
         self._autotail_check.setObjectName("auditAutotailCheck")
         self._autotail_check.toggled.connect(self._on_autotail_toggled)
-        site_row.addWidget(self._autotail_check)
-        self._refresh_btn = QPushButton("Refresh", self)
+        single_site_row.addWidget(self._autotail_check)
+        self._refresh_btn = QPushButton("Refresh", single_site_group)
         self._refresh_btn.setObjectName("auditRefreshButton")
         self._refresh_btn.clicked.connect(self.refresh)
-        site_row.addWidget(self._refresh_btn)
-        layout.addLayout(site_row)
+        single_site_row.addWidget(self._refresh_btn)
+        layout.addWidget(single_site_group)
 
-        # Row 1.5: dashboard mode (saved query + cross-tenant + export)
-        dashboard_row = QHBoxLayout()
-        dashboard_row.addWidget(QLabel("Saved query:", self))
-        self._saved_query_combo = QComboBox(self)
+        dashboard_group = QGroupBox("Cross-tenant dashboard", self)
+        dashboard_group.setObjectName("auditDashboardGroup")
+        dashboard_row = QHBoxLayout(dashboard_group)
+        dashboard_row.addWidget(QLabel("Saved query:", dashboard_group))
+        self._saved_query_combo = QComboBox(dashboard_group)
         self._saved_query_combo.setObjectName("auditSavedQueryCombo")
         self._saved_query_combo.setMinimumWidth(220)
         self._saved_query_combo.currentIndexChanged.connect(self._on_saved_query_changed)
         dashboard_row.addWidget(self._saved_query_combo)
 
-        self._cross_tenant_check = QCheckBox("Cross-tenant", self)
+        self._cross_tenant_check = QCheckBox("Cross-tenant", dashboard_group)
         self._cross_tenant_check.setObjectName("auditCrossTenantCheck")
         self._cross_tenant_check.toggled.connect(self._on_cross_tenant_toggled)
         dashboard_row.addWidget(self._cross_tenant_check)
 
-        self._operator_label = QLabel("Operator:", self)
+        self._operator_label = QLabel("Operator:", dashboard_group)
         self._operator_label.setObjectName("auditOperatorLabel")
         dashboard_row.addWidget(self._operator_label)
-        self._operator_edit = QLineEdit(self)
+        self._operator_edit = QLineEdit(dashboard_group)
         self._operator_edit.setObjectName("auditOperatorEdit")
         self._operator_edit.setMinimumWidth(160)
         self._operator_edit.setPlaceholderText("required for cross-tenant")
@@ -161,11 +170,11 @@ class AuditScreen(QWidget):
         dashboard_row.addWidget(self._operator_edit)
 
         dashboard_row.addStretch(1)
-        self._export_btn = QPushButton("Export CSV…", self)
+        self._export_btn = QPushButton("Export CSV…", dashboard_group)
         self._export_btn.setObjectName("auditExportCsvButton")
         self._export_btn.clicked.connect(self._on_export_csv_clicked)
         dashboard_row.addWidget(self._export_btn)
-        layout.addLayout(dashboard_row)
+        layout.addWidget(dashboard_group)
 
         # Row 2: filters
         filter_row = QHBoxLayout()

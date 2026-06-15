@@ -94,6 +94,91 @@ def test_process_panel_runs_three_stages_against_synthetic_site(
     )
 
 
+# ---------------------------------------------------------------------------
+# Stewardship callout — newcomer-GUI polish 2026-06-14
+#
+# Process panel mirrors the customer-form NAICS callout shipped in
+# PR #143 — when an operator opens a methane / agriculture site and
+# is about to click Run, the inline `ValidationHintWidget` surfaces
+# `STEWARDSHIP_CALLOUT_TEXT` (ADR-0025 advisory). Solar + substation
+# verticals leave the hint hidden.
+# ---------------------------------------------------------------------------
+
+
+def test_process_panel_no_stewardship_hint_initially(qtbot, tmp_path):
+    panel = ProcessPipelinePanel(tmp_path)
+    qtbot.addWidget(panel)
+    assert panel._stewardship_hint.is_visible() is False
+
+
+@pytest.mark.parametrize("vertical", ["methane", "agriculture"])
+def test_process_panel_stewardship_hint_fires_for_methane_and_agriculture(
+    qtbot, tmp_path, vertical,
+):
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, f"acme-{vertical}-2026-05-31", name=vertical.title(),
+        customer_slug="acme",
+    )
+    panel = ProcessPipelinePanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site(f"acme-{vertical}-2026-05-31", vertical)
+    assert panel._stewardship_hint.is_visible() is True
+    assert "stewardship mode" in panel._stewardship_hint.text()
+
+
+@pytest.mark.parametrize("vertical", ["solar", "substation"])
+def test_process_panel_no_stewardship_hint_for_in_focus_verticals(
+    qtbot, tmp_path, vertical,
+):
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, f"acme-{vertical}-2026-05-31", name=vertical.title(),
+        customer_slug="acme",
+    )
+    panel = ProcessPipelinePanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site(f"acme-{vertical}-2026-05-31", vertical)
+    assert panel._stewardship_hint.is_visible() is False
+
+
+def test_process_panel_stewardship_hint_clears_on_vertical_switch(
+    qtbot, tmp_path,
+):
+    """Defensive check: an operator switching from a methane site
+    back to a solar site within the same screen lifetime should see
+    the hint clear, not linger from the prior session."""
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, "acme-methane-2026-05-31", name="M", customer_slug="acme",
+    )
+    make_synthetic_site(
+        tmp_path, "acme-solar-2026-05-31", name="S", customer_slug="acme",
+    )
+    panel = ProcessPipelinePanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-methane-2026-05-31", "methane")
+    assert panel._stewardship_hint.is_visible() is True
+    panel.set_site("acme-solar-2026-05-31", "solar")
+    assert panel._stewardship_hint.is_visible() is False
+
+
+def test_process_panel_stewardship_hint_uses_canonical_text(qtbot, tmp_path):
+    """Drift-guard: the GUI process panel hint text must match
+    `STEWARDSHIP_CALLOUT_TEXT` verbatim so a future wording edit to
+    the constant propagates to all three surfaces (CLI wizard,
+    customer-form NAICS callout, process panel)."""
+    from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, "acme-methane-2026-05-31", name="M", customer_slug="acme",
+    )
+    panel = ProcessPipelinePanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-methane-2026-05-31", "methane")
+    assert panel._stewardship_hint.text() == STEWARDSHIP_CALLOUT_TEXT
+
+
 def test_process_panel_records_failure_per_stage(qtbot, tmp_path, monkeypatch):
     make_synthetic_customer(tmp_path, "acme")
     make_synthetic_site(

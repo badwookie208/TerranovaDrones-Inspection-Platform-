@@ -172,6 +172,47 @@ def test_walkthrough_uses_powershell_code_blocks(
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# GUI-panel column — newcomer-GUI polish 2026-06-14
+#
+# The five-phase quick-reference table grew a "GUI panel" column so a
+# newcomer reading the CLI walkthrough can find the corresponding
+# operator-GUI sub-panel. Drift-guards below pin: the column exists;
+# every phase row mentions a GUI panel; the explanatory blockquote
+# referencing migration.md is still present.
+# ---------------------------------------------------------------------------
+
+
+def test_phase_table_has_gui_panel_column(workflow_text: str) -> None:
+    assert "| Phase | Command(s) | GUI panel | Walkthrough |" in workflow_text
+
+
+@pytest.mark.parametrize(
+    "needle",
+    [
+        "Customers → New customer",
+        "New Inspection → Customer & Site",
+        "New Inspection → Acquisition conditions",
+        "New Inspection → Process",
+        "Audit tab",
+    ],
+)
+def test_phase_table_names_canonical_gui_panels(
+    workflow_text: str, needle: str,
+) -> None:
+    """Each phase row must name the GUI sub-panel an operator can
+    click into. Pinning specific labels here matches the actual
+    nav strings in `terranova_operator/navigation.py` +
+    `intake_panels/*.py::section_title` + `pipeline_panels/process.py::section_title`."""
+    assert needle in workflow_text
+
+
+def test_phase_table_blockquote_cross_links_migration_doc(
+    workflow_text: str,
+) -> None:
+    assert "[`migration.md`](migration.md)" in workflow_text
+
+
 def test_wizard_family_doc_uses_correct_audit_dashboard_path() -> None:
     """The pre-PR-β `wizard-family.md` referenced
     `python -m tnv.wizard.audit_dashboard` — a path that doesn't

@@ -23,6 +23,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT, is_stewardship_domain
+
+from terranova_operator.screens._hint_widget import ValidationHintWidget
 from terranova_operator.screens.ai_assistant_panel import AIAssistantPanel
 from terranova_operator.screens.intake_panels._base import (
     make_card,
@@ -75,6 +78,20 @@ class ProcessPipelinePanel(PipelinePanelBase):
         self._vertical_label.setObjectName("processVerticalLabel")
         card_layout.addWidget(self._vertical_label)
 
+        # Stewardship-mode advisory — fires when the site's vertical
+        # is in STEWARDSHIP_DOMAINS (methane / agriculture per
+        # ADR-0025). Resolved 2026-06-14 newcomer-GUI polish: PR
+        # #143 had wired the callout into the customer form's NAICS
+        # field, but the equivalent point of action (about to run a
+        # stewardship pipeline) had no banner. Reuses the
+        # ValidationHintWidget pattern + STEWARDSHIP_CALLOUT_TEXT as
+        # the single source of truth shared with the CLI wizard +
+        # the customer-form NAICS callout.
+        self._stewardship_hint = ValidationHintWidget(
+            parent=card, object_name="processStewardshipHint",
+        )
+        card_layout.addWidget(self._stewardship_hint)
+
         self._stages_list = QListWidget(card)
         self._stages_list.setObjectName("processStagesList")
         card_layout.addWidget(self._stages_list)
@@ -126,6 +143,17 @@ class ProcessPipelinePanel(PipelinePanelBase):
             f"Site folder:  {site_dir or '(submit intake first)'}"
         )
         self._vertical_label.setText(f"Vertical:     {vertical or '-'}")
+
+        # Stewardship-mode callout: fires at the point of action
+        # (about to run a methane / agriculture pipeline) so the
+        # operator sees ADR-0025 referenced inline near the Run
+        # button rather than only at customer-onboarding time.
+        # Pulls text from tnv._stewardship to stay drift-locked
+        # with the CLI wizard + customer-form NAICS callout.
+        if is_stewardship_domain(vertical):
+            self._stewardship_hint.show_hint(STEWARDSHIP_CALLOUT_TEXT)
+        else:
+            self._stewardship_hint.clear_hint()
 
         stages = stages_for_vertical(vertical)
         self._reset_stages(stages)
