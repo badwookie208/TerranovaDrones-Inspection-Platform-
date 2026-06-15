@@ -411,6 +411,28 @@ completely at this step.
 
 ---
 
+## What the customer sees in the web app
+
+After you ship a deliverable bundle (see [`daily-workflow.md`](daily-workflow.md)
+Phase 5), the customer logs into the **Terranova Inspection
+Platform** web app (a separate product in this monorepo — see
+[`terranova/frontend/README.md`](../../terranova/frontend/README.md))
+and lands on `/dashboard` — a portfolio overview of their sites +
+inspections + reports. The web app is the asset-manager-facing
+surface; this CLI wizard is the operator-facing onboarding step
+that scaffolds the customer record they'll eventually consume that
+way.
+
+**Vocabulary heads-up**: the web app uses **"defect"** as the
+first-class entity for classified findings (e.g. "bypass diode
+failure", "PID"); the CLI / `tnv/` side uses **"anomaly"** for the
+same dataset (per IEC TS 62446-3). The two terms refer to the same
+inspection findings dollarized for the asset-manager audience. See
+[`terranova/frontend/README.md` § Vocabulary](../../terranova/frontend/README.md#vocabulary--bridging-the-two-products-in-this-monorepo)
+for the full mapping.
+
+---
+
 ## Migrating from `bin/tnv-new-customer.ps1`
 
 The PS1 still works (under the coexist+deprecate posture) but

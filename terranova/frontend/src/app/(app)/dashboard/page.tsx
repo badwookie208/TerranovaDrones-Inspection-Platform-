@@ -44,7 +44,7 @@ export default function DashboardPage() {
     <PageShell>
       <PageHeader
         title="Portfolio overview"
-        description="Money first. Investigations ranked by what's worth a truck roll."
+        description="Findings ranked by financial impact. Highest-recovery items first."
       />
 
       <KpiRow data={data} isLoading={isLoading} />
