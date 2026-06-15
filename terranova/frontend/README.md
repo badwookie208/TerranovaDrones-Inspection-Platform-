@@ -39,7 +39,7 @@ Both audiences hit the same FastAPI backend; multi-tenancy is enforced server-si
 npm install
 
 # 2. Set env (see "Environment variables" below)
-cp .env.local.example .env.local  # then edit
+cp .env.example .env.local  # then edit
 
 # 3. Boot the dev server
 npm run dev   # http://localhost:3000
@@ -60,7 +60,12 @@ Requires the FastAPI backend running locally (see [`../docs/SETUP.md`](../docs/S
 | `NEXT_PUBLIC_S3_PUBLIC_URL` | Public origin for object storage (MinIO `http://localhost:9000` for local; CloudFront / S3 origin for prod). The Reports page falls back to a dev-only diagnostic message when this is unset and `NODE_ENV !== 'production'`. |
 | `NEXT_PUBLIC_TITILER_BASE_URL` | TiTiler endpoint for orthomosaic raster tiles (site-detail map overlay) |
 | `CLERK_*` | Standard Clerk publishable + secret keys (see Clerk docs) |
+| `NEXT_PUBLIC_HELP_CAL_URL` | Cal.com booking link surfaced on `/help` for the founder-feedback CTA (defaults to `https://cal.com/terranova/feedback`) |
+| `NEXT_PUBLIC_DOCS_URL` | Docs URL surfaced on `/help` (defaults to the GitHub docs tree) |
+| `NEXT_PUBLIC_STATUS_URL` | Public status page surfaced on `/help` (defaults to `https://status.terranova.dev`) |
 | `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_POSTHOG_KEY` | Telemetry; safe to leave unset in local dev |
+
+The canonical list lives in [`.env.example`](./.env.example) — copy that file to `.env.local` and fill in the values you need. Any new var added to the app should land in `.env.example` first; this table is a curated digest, not the source of truth.
 
 ## Vocabulary — bridging the two products in this monorepo
 
@@ -115,3 +120,9 @@ CI shards: see top-level `.github/workflows/` for the `playwright (terranova fro
 - Backend / API issues → see the FastAPI `app/` README under `../backend/`.
 - Operator-facing CLI / desktop GUI issues → see `../../docs/operator/`.
 - Customer-experience UX issues in this app → flag in the next sprint planning; the `track('...')` PostHog events feed into the iteration loop.
+
+## Intentional framing — read before "professionalizing" the Help page
+
+The `/help` page intentionally uses early-stage-startup voice: "Talk to the founder. Files-and-tickets feedback works, but real conversations move the product fastest." There's no Customer Success team yet — the founder IS support, by design, while the product is still v0/v1 and founder-led discovery is the fastest feedback loop. This framing is consistent with the parent [`../CLAUDE.md`](../CLAUDE.md)'s working-style rules.
+
+A future PR that "professionalizes" the Help page (replacing the founder-call CTA with a ticket form, removing the personal voice, etc.) is **load-bearing**, not cosmetic — it should require explicit founder approval per the same rule that gates LLM-replacing-rules-engine decisions in `../CLAUDE.md`. The customer's expectation is set by what they see here; once it shifts to "open a ticket", going back to "talk to the founder" reads as a regression.
