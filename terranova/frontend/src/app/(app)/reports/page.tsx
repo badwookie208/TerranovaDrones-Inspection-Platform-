@@ -35,10 +35,7 @@ export default function ReportsPage() {
           {(error as Error).message}
         </div>
       ) : sorted.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
-          No inspections yet. Run the demo seed and then{' '}
-          <code>terranova-ingest</code> to land an inspection.
-        </div>
+        <ReportsEmptyState />
       ) : (
         <ul className="space-y-4" role="list">
           {sorted.map((insp) => (
@@ -49,5 +46,34 @@ export default function ReportsPage() {
         </ul>
       )}
     </PageShell>
+  );
+}
+
+/**
+ * Empty-state card rendered when no inspections (and therefore no
+ * reports) exist. Branches on NODE_ENV: dev quotes the seed CLI;
+ * prod frames it from the customer's vantage point. Same pattern as
+ * `InspectionsEmptyState` + `DashboardLoadError` + `ReportEmbedFallback`
+ * — every customer-facing fallback in this app should gate
+ * developer-vocabulary copy behind NODE_ENV. Resolved 2026-06-15
+ * frontend-rendered polish cycle.
+ */
+function ReportsEmptyState() {
+  const isDev = process.env.NODE_ENV !== 'production';
+  return (
+    <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
+      {isDev ? (
+        <>
+          No inspections yet. Run the demo seed and then{' '}
+          <code>terranova-ingest</code> to land an inspection.
+        </>
+      ) : (
+        <>
+          No reports available yet. Reports are generated automatically once
+          your inspection coordinator processes a flight; they&apos;ll appear
+          here as they land.
+        </>
+      )}
+    </div>
   );
 }

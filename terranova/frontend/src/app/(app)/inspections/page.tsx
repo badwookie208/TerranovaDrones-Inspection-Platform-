@@ -80,10 +80,7 @@ export default function InspectionsListPage() {
           {(error as Error).message}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
-          No inspections yet. Run <code>python -m app.scripts.seed_dev</code>
-          to seed the demo dataset, or use <code>terranova-ingest</code>.
-        </div>
+        <InspectionsEmptyState />
       ) : (
         <div className="rounded-lg border bg-card">
           <Table>
@@ -148,6 +145,37 @@ export default function InspectionsListPage() {
         </div>
       )}
     </PageShell>
+  );
+}
+
+/**
+ * Empty-state card rendered when the customer has zero inspections
+ * recorded. Branches on NODE_ENV: dev path quotes the seed CLI for
+ * local-dev convenience; prod path frames the empty state from the
+ * customer's vantage point ("your inspection coordinator will surface
+ * them here"). Resolved 2026-06-15 frontend-rendered polish cycle —
+ * pre-polish the dev hint shipped to customers.
+ */
+function InspectionsEmptyState() {
+  const isDev = process.env.NODE_ENV !== 'production';
+  return (
+    <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
+      {isDev ? (
+        <>
+          No inspections yet. Run <code>python -m app.scripts.seed_dev</code>{' '}
+          to seed the demo dataset, or use <code>terranova-ingest</code>.
+        </>
+      ) : (
+        <>
+          No inspections recorded yet. Your inspection coordinator will
+          surface them here as flights complete and process. Check{' '}
+          <a href="/help" className="underline">
+            Help
+          </a>{' '}
+          if you expected to see data already.
+        </>
+      )}
+    </div>
   );
 }
 

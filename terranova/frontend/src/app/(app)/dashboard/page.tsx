@@ -14,6 +14,33 @@ import { track } from '@/lib/analytics';
 const LAST_VISIT_KEY = 'terranova:last_dashboard_visit';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * Error banner rendered when the portfolio query fails. Branches on
+ * NODE_ENV so a real customer doesn't see developer-facing language
+ * about backends. Same pattern as `ReportEmbedFallback` shipped in
+ * #148 — kept inline rather than extracted because there's only one
+ * caller and the prod copy is dashboard-specific. Resolved
+ * 2026-06-15 frontend-rendered polish cycle.
+ */
+function DashboardLoadError({ error }: { error: Error }) {
+  const isDev = process.env.NODE_ENV !== 'production';
+  return (
+    <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+      {isDev ? (
+        <>
+          Couldn&apos;t load the portfolio. Check that the backend is running and
+          that you&apos;re signed in. {error.message}
+        </>
+      ) : (
+        <>
+          We couldn&apos;t load your portfolio. Please try again, or contact
+          your inspection coordinator if this persists.
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   // Resolve the previous visit timestamp once, on mount, before stamping the new one.
   // Using a ref so the value is stable across renders within this mount.
@@ -49,12 +76,7 @@ export default function DashboardPage() {
 
       <KpiRow data={data} isLoading={isLoading} />
 
-      {error ? (
-        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-          Couldn&apos;t load the portfolio. Check that the backend is running and
-          that you&apos;re signed in. {(error as Error).message}
-        </div>
-      ) : null}
+      {error ? <DashboardLoadError error={error as Error} /> : null}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <NeedsAttentionPanel
