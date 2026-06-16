@@ -148,10 +148,45 @@ def _resolve_delegate(name: str) -> Callable[[], int]:
 
 
 def cli(argv: list[str] | None = None) -> int:
+    """Top-level launcher entry point.
+
+    Routes one of two ways:
+    - If argv contains a subcommand name (matches a `_DELEGATIONS` key),
+      forward every arg from that name onward to the delegate verbatim.
+    - Otherwise, fall through to the launcher's own argparse parser
+      (handles `--help`, `--version`, and the bare-call picker).
+
+    Resolved 2026-06-15 CLI Tier 3 polish: previously the launcher
+    used `parse_known_args` with `argparse.REMAINDER` to forward args
+    to the delegate. argparse pre-strips `--help` from the unknown
+    bucket BEFORE REMAINDER sees it, so `tnv X --help` reached the
+    delegate with empty argv — breaking help in four different ways
+    across the 10 subcommands (picker fires, dashboard runs against
+    real data, etc.). The manual carve below forwards every arg
+    after the subcommand name verbatim so `--help` reaches its
+    target.
+    """
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
+
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+
+    # Manual subcommand carve: find the first arg matching a known
+    # subcommand name. Everything from that name onward is forwarded
+    # to the delegate verbatim. If no subcommand name is found, fall
+    # through to the launcher's argparse (which handles bare-call
+    # picker + `--help` + future launcher-level flags).
+    for i, token in enumerate(raw_argv):
+        if token in _DELEGATIONS:
+            forward = raw_argv[i + 1:]
+            return _delegate(token, forward, argv)
+
+    # No subcommand matched. Build the launcher's argparse parser
+    # for the residual case: bare call (→ picker) or `--help` (→
+    # argparse exits with the launcher's help text). Subparsers
+    # exist so `--help` lists every known subcommand.
     parser = argparse.ArgumentParser(
         prog="python -m tnv",
         description=(
@@ -177,25 +212,22 @@ def cli(argv: list[str] | None = None) -> int:
         ),
     )
     for entry in _TOP_TABLE:
-        # Top-level launcher subparsers swallow all remaining args
-        # and forward them to the underlying CLI. Per-subcommand
-        # `--help` is handled by the underlying CLI itself.
-        sp = subparsers.add_parser(
+        subparsers.add_parser(
             entry.name,
             help=entry.summary,
             add_help=False,
         )
-        sp.add_argument(
-            "forward", nargs=argparse.REMAINDER,
-            help="Arguments forwarded to the underlying CLI.",
-        )
 
-    args, _unknown = parser.parse_known_args(argv)
+    args = parser.parse_args(raw_argv)
 
+    # No subcommand recognised → picker.
     if args.subcommand is None:
         return _run_picker()
 
-    return _delegate(args.subcommand, args.forward, argv)
+    # Defence-in-depth: if argparse somehow surfaced a subcommand
+    # despite the manual carve missing it (shouldn't happen — the
+    # carve runs first), route through the delegate path.
+    return _delegate(args.subcommand, [], argv)
 
 
 def _delegate(

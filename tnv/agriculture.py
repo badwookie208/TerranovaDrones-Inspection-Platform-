@@ -874,6 +874,13 @@ def cli() -> int:
     except Exception:
         pass
     args = list(sys.argv[1:])
+    # `-h` / `--help` route to usage + rc=0 (CLI Tier 3 polish 2026-06-15).
+    if "-h" in args or "--help" in args:
+        from tnv._cli_prog import resolve_prog
+        print(
+            f"usage: {resolve_prog('python -m tnv.agriculture')} <site_dir> [--force]"
+        )
+        return 0
     force = False
     if "--force" in args:
         force = True

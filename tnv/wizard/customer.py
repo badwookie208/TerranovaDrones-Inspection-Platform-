@@ -621,15 +621,24 @@ def _collect_answers(
         "retention_period_years",
         default=DEFAULTS["retention_period_years"],
     )
-    # Optional [substation_defaults]
-    nerc_cip_default_raw = _string("nerc_cip_default")
-    if nerc_cip_default_raw and nerc_cip_default_raw not in NERC_CIP_CLASSIFICATIONS:
+    # Optional [substation_defaults] — blank skips the block; any
+    # non-blank value must be one of NERC_CIP_CLASSIFICATIONS verbatim.
+    # Pre-polish (CLI Tier 3 cycle 2026-06-15), a typo or wrong code
+    # silently warned + fell back to blank, inconsistent with the rest
+    # of the wizard's re-prompt-on-invalid behavior. Now we re-prompt
+    # until the operator types either blank (skip) or a valid value.
+    while True:
+        nerc_cip_default_raw = _string("nerc_cip_default")
+        if not nerc_cip_default_raw:
+            break  # blank → skip the substation_defaults block
+        if nerc_cip_default_raw in NERC_CIP_CLASSIFICATIONS:
+            break  # valid value
         print(
-            f"  warning: {nerc_cip_default_raw!r} not in "
-            f"{NERC_CIP_CLASSIFICATIONS}; falling back to '' "
-            "(skip the [substation_defaults] block)"
+            f"  invalid: {nerc_cip_default_raw!r} not in "
+            f"{NERC_CIP_CLASSIFICATIONS}. Type one of those four "
+            "verbatim, or leave blank to skip the [substation_defaults] "
+            "block."
         )
-        nerc_cip_default_raw = ""
 
     print("\n=== §10. Context & relationship notes (structured fields only) ===")
     onboarding_summary = _string("onboarding_summary")

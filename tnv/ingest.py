@@ -229,14 +229,23 @@ def cli() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    if len(sys.argv) != 2:
+    args = list(sys.argv[1:])
+    # `-h` / `--help` route to usage + rc=0 (CLI Tier 3 polish 2026-06-15).
+    # Pre-polish, `tnv ingest --help` ran `audit_folder(Path('--help'))`
+    # and dumped a JSON report against a nonexistent path — silently
+    # wrong instead of help.
+    if "-h" in args or "--help" in args:
+        from tnv._cli_prog import resolve_prog
+        print(f"usage: {resolve_prog('python -m tnv.ingest')} <folder>")
+        return 0
+    if len(args) != 1:
         from tnv._cli_prog import resolve_prog
         print(
             f"usage: {resolve_prog('python -m tnv.ingest')} <folder>",
             file=sys.stderr,
         )
         return 2
-    folder = Path(sys.argv[1])
+    folder = Path(args[0])
     report = audit_folder(folder)
     print(json.dumps(report.to_dict(), indent=2))
     return 0 if report.passed else 1

@@ -607,32 +607,64 @@ def test_wizard_emits_audit_event_with_customer_kind(tmp_path):
     assert "transcript_path" in event["details"]
 
 
-def test_wizard_nerc_cip_default_invalid_value_falls_back(tmp_path, caplog):
-    """Operator types an invalid NERC CIP default → wizard warns +
-    falls back to '' (skips the [substation_defaults] block)."""
+def test_wizard_nerc_cip_default_invalid_value_reprompts(tmp_path, capsys):
+    """Operator types an invalid NERC CIP default → wizard re-prompts
+    (consistent with the rest of the wizard's invalid-input handling)
+    instead of silently warning + falling back. Updated 2026-06-15
+    CLI Tier 3 polish: pre-polish, the silent fallback was inconsistent
+    with the wizard's behavior for every other field. Now the wizard
+    re-prompts until the operator types blank (skip) or a valid value
+    verbatim."""
     repo = _make_repo(tmp_path)
     script = list(_happy_path_script())
-    # Replace the §9 nerc_cip_default response (index counted from
-    # the start of the script) with an invalid value. The blank
-    # response is the 7th field in §9, after retention_period_years
-    # at the end of §9.
-    # Find the blank field for nerc_cip_default by counting back
-    # from the end (confirm) + the 3 §10 fields.
+    # Replace the §9 nerc_cip_default response with TWO answers:
+    # first an invalid value (should re-prompt), then a blank (skip
+    # the [substation_defaults] block).
     nerc_idx = -1 - 3 - 1  # confirm + §10 (3) + nerc_cip_default
-    script[nerc_idx] = "not-a-valid-class"
+    # Insert the invalid value before the blank; the blank already
+    # at nerc_idx becomes the second answer the operator gives.
+    script.insert(nerc_idx, "not-a-valid-class")
 
-    with caplog.at_level(logging.WARNING):
-        result = run_wizard(
-            repo_root=repo,
-            customer_name="Acme",
-            prompt=_scripted_prompt(*script),
-        )
+    result = run_wizard(
+        repo_root=repo,
+        customer_name="Acme",
+        prompt=_scripted_prompt(*script),
+    )
+    captured = capsys.readouterr().out
     assert result.written is True
     doc = tomllib.loads(
         result.customer_toml_path.read_text(encoding="utf-8"),
     )
-    # Fell back to '' → [substation_defaults] block omitted.
+    # Final answer was blank → substation_defaults omitted.
     assert "substation_defaults" not in doc
+    # Wizard surfaced the "invalid" re-prompt for the bad value.
+    assert "invalid" in captured.lower()
+    assert "not-a-valid-class" in captured
+
+
+def test_wizard_nerc_cip_default_invalid_then_valid_writes_block(
+    tmp_path,
+):
+    """Operator types an invalid NERC CIP default, then a valid one
+    on retry → wizard accepts the retry + writes the
+    [substation_defaults] block (CLI Tier 3 polish 2026-06-15)."""
+    repo = _make_repo(tmp_path)
+    script = list(_happy_path_script())
+    nerc_idx = -1 - 3 - 1
+    # Replace the blank with TWO answers: invalid then BCSI.
+    script[nerc_idx] = "BCSI"
+    script.insert(nerc_idx, "bogus")
+
+    result = run_wizard(
+        repo_root=repo,
+        customer_name="Acme",
+        prompt=_scripted_prompt(*script),
+    )
+    assert result.written is True
+    doc = tomllib.loads(
+        result.customer_toml_path.read_text(encoding="utf-8"),
+    )
+    assert doc["substation_defaults"]["nerc_cip_default"] == "BCSI"
 
 
 # --------------------------------------------------------------------------- #
