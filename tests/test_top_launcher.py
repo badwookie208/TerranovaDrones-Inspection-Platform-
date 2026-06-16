@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -273,3 +274,108 @@ def test_main_module_imports_launcher_cli() -> None:
     thin entry point imports ``cli`` from the launcher module."""
     import tnv.__main__ as main_mod
     assert main_mod.cli is launcher.cli
+
+
+# ---------------------------------------------------------------------------
+# `tnv X --help` parity — added 2026-06-15 CLI Tier 3 polish
+#
+# Pre-polish, `tnv X --help` was broken four different ways across the
+# 10 subcommands because the launcher used `parse_known_args` with
+# `argparse.REMAINDER` — argparse pre-strips `--help` into `unknown`
+# before REMAINDER sees it, so the delegate received empty argv.
+#
+# Effects on each subcommand:
+#   - wizard / audit-dashboard: bare-call picker fired (rc=0 / 130)
+#   - dashboard: ran the dashboard against real customer data (rc=0!)
+#   - detect / substation / methane / agriculture / ingest:
+#     treated `--help` as the positional site_dir → "Not a directory"
+#     (or in ingest's case, ran audit_folder against `Path('--help')`)
+#   - customer-pdf / delivery: correctly showed argparse help (the two
+#     subcommands whose argparse had been processing the argv directly)
+#
+# Now the launcher manually carves argv on the first `_DELEGATIONS`
+# key + the 5 manual-usage CLIs short-circuit `-h`/`--help` to a clean
+# usage print with rc=0. The drift-guard below pins both behaviors.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "subcommand",
+    sorted(launcher._DELEGATIONS),
+)
+def test_help_forwarding_per_subcommand(subcommand: str) -> None:
+    """End-to-end via subprocess: `python -m tnv <subcommand> --help`
+    must exit rc=0 and print a usage line that quotes the launcher
+    form `python -m tnv <subcommand>`.
+
+    Subprocess (not in-process) so the test exercises the real
+    argv-parsing path with the real `python -m` entrypoint.
+    """
+    import subprocess
+    repo_root = Path(__file__).resolve().parent.parent
+    pyexe = repo_root / "venv" / "Scripts" / "python.exe"
+    if not pyexe.is_file():
+        pytest.skip("venv python not present in this clone")
+
+    result = subprocess.run(
+        [str(pyexe), "-m", "tnv", subcommand, "--help"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, (
+        f"`tnv {subcommand} --help` exited rc={result.returncode!r}; "
+        f"output:\n{output[:500]}"
+    )
+    # Every subcommand's help text must include "usage:" + the launcher
+    # form prog name (`python -m tnv <subcommand>`). Validates that the
+    # delegate's argparse OR the manual-usage short-circuit honored the
+    # `--help` flag instead of doing something else.
+    assert "usage:" in output.lower(), (
+        f"`tnv {subcommand} --help` output lacked a usage line:\n"
+        f"{output[:500]}"
+    )
+    assert f"python -m tnv {subcommand}" in output, (
+        f"`tnv {subcommand} --help` usage doesn't quote the launcher "
+        f"form `python -m tnv {subcommand}`; output:\n{output[:500]}"
+    )
+
+
+def test_help_does_not_execute_dashboard_or_open_picker() -> None:
+    """Anti-regression for the three subcommands whose `--help`
+    pre-polish did the wrong thing entirely (not just an error
+    message — actually executed unrelated behavior):
+
+      - `tnv dashboard --help` used to render the portfolio dashboard
+        against real customer data
+      - `tnv wizard --help` opened the wizard picker
+      - `tnv audit-dashboard --help` opened the audit-dashboard picker
+
+    Verifies that none of these surface their executor-mode markers
+    in the `--help` output now."""
+    import subprocess
+    repo_root = Path(__file__).resolve().parent.parent
+    pyexe = repo_root / "venv" / "Scripts" / "python.exe"
+    if not pyexe.is_file():
+        pytest.skip("venv python not present in this clone")
+
+    forbidden_markers = {
+        "dashboard": "Portfolio Dashboard",
+        "wizard": "Which wizard?",
+        "audit-dashboard": "Which audit-dashboard command?",
+    }
+    for subcommand, marker in forbidden_markers.items():
+        result = subprocess.run(
+            [str(pyexe), "-m", "tnv", subcommand, "--help"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        output = result.stdout + result.stderr
+        assert marker not in output, (
+            f"`tnv {subcommand} --help` regressed: output still "
+            f"contains executor-mode marker {marker!r}.\n{output[:500]}"
+        )
