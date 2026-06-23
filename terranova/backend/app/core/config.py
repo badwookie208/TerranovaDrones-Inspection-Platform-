@@ -67,6 +67,17 @@ class Settings(BaseSettings):
     # a separate concern (not yet implemented).
     audit_log_retention_days: int = 90
 
+    # Rate limiting (Tier-S3 pilot-readiness). Defaults to disabled in test
+    # env so the suite doesn't flake on parallel requests. `default` applies
+    # to every authenticated v1 route; `upload` overrides for S3-cost
+    # endpoints (defect photos, report generation, org logo). Behind a proxy,
+    # the key function uses get_remote_address which sees the proxy's IP —
+    # configure trusted-proxy support before pilot if deploying behind a
+    # CDN / load balancer.
+    rate_limit_enabled: bool = True
+    rate_limit_default: str = "60/minute"
+    rate_limit_upload: str = "5/minute"
+
     @property
     def is_local(self) -> bool:
         return self.env in ("local", "dev", "test")
