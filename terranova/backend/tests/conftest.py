@@ -27,6 +27,8 @@ os.environ.setdefault(
     ),
 )
 
+import asyncio  # noqa: E402
+
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
@@ -42,6 +44,14 @@ from app.db.models import (  # noqa: E402
 )
 from app.db.session import AsyncSessionLocal, engine  # noqa: E402
 from app.main import create_app  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def event_loop():
+    """Session-scoped loop so session-scoped async fixtures (setup_database) work."""
+    loop = asyncio.new_event_loop()
+    yield loop
+    loop.close()
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)

@@ -1,4 +1,6 @@
 """Pure-function financial math — no DB."""
+import pytest
+
 from app.ingestion.financials import FinancialAssumptions, compute_loss
 
 
@@ -22,7 +24,7 @@ def test_compute_loss_scales_linearly():
     p1, u1 = compute_loss(1, a)
     p10, u10 = compute_loss(10, a)
     assert p10 == 10 * p1
-    assert u10 == 10 * u1
+    assert u10 == pytest.approx(10 * u1, abs=0.05)  # tolerance for rounding
 
 
 def test_compute_loss_site_overrides():

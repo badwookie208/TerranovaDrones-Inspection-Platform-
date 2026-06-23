@@ -68,6 +68,7 @@ COLUMN_ALIASES: dict[str, str] = {
     "x": "longitude",
     "longitude": "longitude",
     "defect_type": "defect_type",
+    "defect_typ": "defect_type",  # DBF 10-char truncation
     "type": "defect_type",
     "anomaly_type": "defect_type",
     "label": "defect_type",
@@ -79,6 +80,7 @@ COLUMN_ALIASES: dict[str, str] = {
     "deltat": "delta_temp_c",
     "dt": "delta_temp_c",
     "affected_modules": "affected_modules",
+    "affected_m": "affected_modules",  # DBF 10-char truncation
     "module_count": "affected_modules",
     "modules": "affected_modules",
     "thermal_image": "thermal_image",

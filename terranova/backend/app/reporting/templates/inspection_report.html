@@ -156,7 +156,7 @@
     <div class="image-pair">
       <figure>
         <img src="{{ defect.thermal_image_url }}" alt="Thermal">
-        <figcaption>Thermal · Δ{{ defect.delta_temp_c | round(1) }}°C</figcaption>
+        <figcaption>Thermal{% if defect.delta_temp_c is not none %} · Δ{{ defect.delta_temp_c | round(1) }}°C{% endif %}</figcaption>
       </figure>
       <figure>
         <img src="{{ defect.rgb_image_url }}" alt="RGB">
@@ -165,7 +165,7 @@
     </div>
 
     <div class="finding-data">
-      <div><span>GPS</span><strong>{{ defect.lat | round(6) }}, {{ defect.lng | round(6) }}</strong></div>
+      <div><span>GPS</span><strong>{% if defect.lat is not none and defect.lng is not none %}{{ defect.lat | round(6) }}, {{ defect.lng | round(6) }}{% else %}—{% endif %}</strong></div>
       <div><span>Affected Modules</span><strong>{{ defect.affected_modules }}</strong></div>
       <div><span>Est. Annual Loss</span><strong>${{ defect.annual_loss_usd | format_currency }}</strong></div>
       <div><span>String Underperformance</span><strong>{{ defect.string_underperformance_pct | format_pct }}</strong></div>

@@ -25,6 +25,12 @@ from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
 from geoalchemy2 import Geometry
 
 
+def _pg_enum(enum_cls):
+    """SAEnum bound to Python enum .value strings so create_all matches the Alembic migration (lowercase literals)."""
+    return SAEnum(enum_cls, values_callable=lambda x: [e.value for e in x])
+
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -120,7 +126,7 @@ class User(Base, TimestampMixin):
     clerk_user_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     full_name: Mapped[str | None] = mapped_column(String(255))
-    role: Mapped[UserRole] = mapped_column(SAEnum(UserRole), default=UserRole.VIEWER, nullable=False)
+    role: Mapped[UserRole] = mapped_column(_pg_enum(UserRole), default=UserRole.VIEWER, nullable=False)
     # Refreshed by the auth middleware on each request, throttled to one
     # write per ~5 min per user. Feeds the weekly digest's logins-this-week.
     last_seen_at: Mapped[datetime | None] = mapped_column(
@@ -144,13 +150,13 @@ class Site(Base, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     vertical: Mapped[VerticalType] = mapped_column(
-        SAEnum(VerticalType), nullable=False, default=VerticalType.SOLAR
+        _pg_enum(VerticalType), nullable=False, default=VerticalType.SOLAR
     )
     location_text: Mapped[str | None] = mapped_column(String(512))
     centroid: Mapped[str | None] = mapped_column(Geometry("POINT", srid=4326))
     boundary: Mapped[str | None] = mapped_column(Geometry("POLYGON", srid=4326))
     capacity_mw: Mapped[float | None] = mapped_column(Float)
-    commissioned_date: Mapped[datetime | None] = mapped_column(DateTime)
+    commissioned_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     module_count: Mapped[int | None] = mapped_column(Integer)
     module_wp: Mapped[int | None] = mapped_column(Integer)  # watts per module
     settings: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -161,8 +167,6 @@ class Site(Base, TimestampMixin):
 
     __table_args__ = (
         Index("idx_sites_org", "organization_id"),
-        Index("idx_sites_centroid", "centroid", postgresql_using="gist"),
-        Index("idx_sites_boundary", "boundary", postgresql_using="gist"),
     )
 
 
@@ -180,7 +184,7 @@ class Asset(Base, TimestampMixin):
     )
     # external_id: customer's ID (e.g., INV4-CB12-S7-M18) — important for CMMS mapping
     external_id: Mapped[str | None] = mapped_column(String(255))
-    asset_type: Mapped[AssetType] = mapped_column(SAEnum(AssetType), nullable=False)
+    asset_type: Mapped[AssetType] = mapped_column(_pg_enum(AssetType), nullable=False)
     name: Mapped[str | None] = mapped_column(String(255))
     geometry: Mapped[str | None] = mapped_column(Geometry("GEOMETRY", srid=4326))
     metadata_json: Mapped[dict] = mapped_column(JSONB, default=dict, name="metadata")
@@ -194,7 +198,6 @@ class Asset(Base, TimestampMixin):
         Index("idx_assets_site", "site_id"),
         Index("idx_assets_parent", "parent_id"),
         Index("idx_assets_external_id", "site_id", "external_id"),
-        Index("idx_assets_geometry", "geometry", postgresql_using="gist"),
         UniqueConstraint("site_id", "external_id", name="uq_asset_external_per_site"),
     )
 
@@ -207,9 +210,9 @@ class Inspection(Base, TimestampMixin):
         ForeignKey("sites.id", ondelete="CASCADE"),
         nullable=False,
     )
-    inspection_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    inspection_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[InspectionStatus] = mapped_column(
-        SAEnum(InspectionStatus), default=InspectionStatus.DRAFT, nullable=False
+        _pg_enum(InspectionStatus), default=InspectionStatus.DRAFT, nullable=False
     )
     pilot_name: Mapped[str | None] = mapped_column(String(255))
     drone_model: Mapped[str | None] = mapped_column(String(255))
@@ -221,8 +224,8 @@ class Inspection(Base, TimestampMixin):
     irradiance_w_m2: Mapped[float | None] = mapped_column(Float)
     wind_speed_ms: Mapped[float | None] = mapped_column(Float)
     sky_conditions: Mapped[str | None] = mapped_column(String(255))
-    capture_start: Mapped[datetime | None] = mapped_column(DateTime)
-    capture_end: Mapped[datetime | None] = mapped_column(DateTime)
+    capture_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    capture_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     orthomosaic_thermal_url: Mapped[str | None] = mapped_column(String(1024))
     orthomosaic_rgb_url: Mapped[str | None] = mapped_column(String(1024))
     raw_imagery_url: Mapped[str | None] = mapped_column(String(1024))
@@ -242,7 +245,7 @@ class DefectType(Base):
     """Taxonomy table. Seeded per vertical."""
     __tablename__ = "defect_types"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
-    vertical: Mapped[VerticalType] = mapped_column(SAEnum(VerticalType), nullable=False)
+    vertical: Mapped[VerticalType] = mapped_column(_pg_enum(VerticalType), nullable=False)
     code: Mapped[str] = mapped_column(String(64), nullable=False)  # e.g., "hotspot_multi"
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     iec_reference: Mapped[str | None] = mapped_column(String(64))
@@ -276,7 +279,7 @@ class Defect(Base, TimestampMixin):
     # Named constants live in app/services/correlation_rules.py::Severity.
     severity: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[DefectStatus] = mapped_column(
-        SAEnum(DefectStatus), default=DefectStatus.NEW, nullable=False
+        _pg_enum(DefectStatus), default=DefectStatus.NEW, nullable=False
     )
     location: Mapped[str | None] = mapped_column(Geometry("POINT", srid=4326))
     delta_temp_c: Mapped[float | None] = mapped_column(Float)
@@ -289,11 +292,11 @@ class Defect(Base, TimestampMixin):
     recommended_action: Mapped[str | None] = mapped_column(Text)
     correlation_notes: Mapped[list] = mapped_column(JSONB, default=list)
     notes: Mapped[str | None] = mapped_column(Text)
-    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     acknowledged_by: Mapped[UUID | None] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     inspection = relationship("Inspection", back_populates="defects")
     asset = relationship("Asset", back_populates="defects")
@@ -304,7 +307,6 @@ class Defect(Base, TimestampMixin):
         Index("idx_defects_asset", "asset_id"),
         Index("idx_defects_severity", "severity"),
         Index("idx_defects_status", "status"),
-        Index("idx_defects_location", "location", postgresql_using="gist"),
     )
 
 
@@ -322,7 +324,7 @@ class InverterReading(Base):
         ForeignKey("assets.id", ondelete="CASCADE"),
         nullable=False,
     )
-    timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     kw_output: Mapped[float] = mapped_column(Float, nullable=False)
     expected_kw: Mapped[float | None] = mapped_column(Float)
     irradiance_w_m2: Mapped[float | None] = mapped_column(Float)
