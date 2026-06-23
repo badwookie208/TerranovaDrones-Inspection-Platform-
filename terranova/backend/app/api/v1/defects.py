@@ -5,12 +5,13 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
 from app.middleware.auth import CurrentUser, get_current_user, require_role
+from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.defect import AssetPath, DefectCreate, DefectRead, DefectUpdate
 from app.services import defect_service
@@ -97,7 +98,9 @@ _ALLOWED_PHOTO_TYPES = {
 
 
 @router.post("/{defect_id}/photos", response_model=DefectRead)
+@limiter.limit(upload_limit)  # type: ignore[misc]
 async def upload_defect_photo(
+    request: Request,  # required positional for slowapi key extraction
     defect_id: UUID,
     file: UploadFile = File(..., description="Field-tech photo from a phone camera"),
     user: CurrentUser = Depends(require_role("field_tech", "admin")),

@@ -4,12 +4,13 @@ import tempfile
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
 from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.organization import OrganizationCreate, OrganizationRead, OrganizationUpdate
 from app.services import organization_service
@@ -54,7 +55,9 @@ _ALLOWED_LOGO_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/svg+xml", 
 
 
 @router.post("/me/logo", response_model=OrganizationRead)
+@limiter.limit(upload_limit)  # type: ignore[misc]
 async def upload_my_organization_logo(
+    request: Request,
     file: UploadFile = File(...),
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),

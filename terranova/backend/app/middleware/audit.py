@@ -87,6 +87,11 @@ def _should_audit(request: Request, response: Response) -> bool:
     if not path.startswith("/api/v1/"):
         return False
     # Skip 5xx — request failed mid-flight; Sentry has the trace.
+    # Skip 429 — request was rejected by the rate limiter; the audit log
+    # is for legitimate authenticated mutations, not vectors an attacker
+    # could use to flood it.
+    if response.status_code == 429:
+        return False
     return 200 <= response.status_code < 500
 
 
