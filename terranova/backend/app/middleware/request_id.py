@@ -12,6 +12,9 @@ from starlette.responses import Response
 class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+        # Expose to inner middleware (AuditMiddleware) that needs the
+        # request_id before the response header is set on the way out.
+        request.state.request_id = request_id
         structlog.contextvars.bind_contextvars(request_id=request_id)
         try:
             response = await call_next(request)

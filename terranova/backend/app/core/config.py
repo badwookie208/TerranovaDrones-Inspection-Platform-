@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     smtp_from: str = "Terranova <noreply@terranova.dev>"
     digest_dashboard_url: str = "http://localhost:3000/dashboard"
 
+    # Audit log — 90 days is the NERC CIP CIP-007-6 R4 "accessible" minimum
+    # and the documented default in audit-logging-arc-2026-06-23.md. Bump per
+    # customer if a longer retention is required; archival of older rows is
+    # a separate concern (not yet implemented).
+    audit_log_retention_days: int = 90
+
     @property
     def is_local(self) -> bool:
         return self.env in ("local", "dev", "test")

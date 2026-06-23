@@ -157,13 +157,17 @@ async def get_current_user(
     await _touch_last_seen(session, user_row)
 
     role_value = user_row.role.value if hasattr(user_row.role, "value") else user_row.role
-    return CurrentUser(
+    user = CurrentUser(
         id=user_row.id,
         organization_id=user_row.organization_id,
         clerk_user_id=user_row.clerk_user_id,
         email=user_row.email,
         role=role_value,
     )
+    # Expose to ASGI middleware (e.g. AuditMiddleware) that runs after the
+    # route handler has resolved its dependencies.
+    request.state.user = user
+    return user
 
 
 def require_role(*allowed: str):

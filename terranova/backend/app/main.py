@@ -14,6 +14,7 @@ from app.core.logging import configure_logging, get_logger
 from app.core.sentry import init_sentry
 from app.db.models import DefectType, VerticalType
 from app.db.session import AsyncSessionLocal
+from app.middleware.audit import AuditMiddleware
 from app.middleware.errors import register_error_handlers
 from app.middleware.request_id import RequestIdMiddleware
 from app.services.correlation_rules import validate_codes_against_taxonomy
@@ -68,6 +69,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # AuditMiddleware runs inside RequestIdMiddleware so the audit row can
+    # quote the same request_id structlog binds.
+    app.add_middleware(AuditMiddleware)
     app.add_middleware(RequestIdMiddleware)
     register_error_handlers(app)
     app.include_router(api_router, prefix="/api/v1")
