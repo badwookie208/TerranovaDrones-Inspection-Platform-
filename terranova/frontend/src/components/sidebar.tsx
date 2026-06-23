@@ -7,6 +7,7 @@ import {
   ClipboardList,
   FileText,
   HelpCircle,
+  History,
   LayoutDashboard,
   Settings,
   Sun,
@@ -21,6 +22,7 @@ const NAV = [
   { href: '/sites', label: 'Sites', icon: Sun },
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
   { href: '/reports', label: 'Reports', icon: FileText },
+  { href: '/audit', label: 'Audit log', icon: History },
   { href: '/settings', label: 'Settings', icon: Settings },
   { href: '/help', label: 'Help', icon: HelpCircle },
 ];
