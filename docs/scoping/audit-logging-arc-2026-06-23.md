@@ -209,7 +209,9 @@ review):**
 | -- | ----- | ----- | --- | ---------- |
 | α | `feat(backend): audit_log table + middleware` | Migration, model, middleware, 27 tests; 185/185 backend suite green | ~600 | this memo merged |
 | β | `feat(backend+cli): audit-log query API + tnv saas-audit CLI` | `GET /api/v1/audit-log` + `GET /audit-log/{id}` (admin-only); `tnv saas-audit {tail,query,show}` CLI; 9 backend endpoint tests + 12 CLI tests + drift-guards | ~700 | PR α merged |
-| γ | `feat(frontend): customer-side /audit page` | UI surface, page route, tests | TBD | PR β merged |
+| γ | `feat(frontend): customer-side /audit page` | New `/audit` route, table view, 4 filters, pagination, role-gated forbidden state, 5 Playwright e2e tests; openapi.json regenerated | ~450 | PR β merged |
+
+**Arc closed 2026-06-23.** All 3 PRs shipped same day (#166 α, #167 β, #168 γ). The audit log is now end-to-end: middleware writes → backend endpoint reads → operator CLI + customer page consume. NERC-CIP-relevant Tier-S pilot-readiness gap closed.
 
 **Naming deviation discovered during PR β implementation**: the memo
 proposed `tnv audit-log` as the CLI command, but `tnv/audit_log.py`
