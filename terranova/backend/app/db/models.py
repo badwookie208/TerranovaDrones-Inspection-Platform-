@@ -368,3 +368,37 @@ class FeedbackSubmission(Base, TimestampMixin):
     )
     message: Mapped[str] = mapped_column(Text, nullable=False)
     context: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_label: Mapped[str | None] = mapped_column(String(256))
+    method: Mapped[str] = mapped_column(String(8), nullable=False)
+    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    resource_type: Mapped[str | None] = mapped_column(String(64))
+    resource_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    # `metadata` is a reserved name on SQLAlchemy Base, so the JSONB column
+    # is `extra` here and `extra` in the migration.
+    extra: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+    __table_args__ = (
+        Index("idx_audit_log_org_timestamp", "organization_id", "timestamp"),
+        Index("idx_audit_log_resource", "resource_type", "resource_id"),
+        Index("idx_audit_log_user", "user_id", postgresql_where="user_id IS NOT NULL"),
+    )

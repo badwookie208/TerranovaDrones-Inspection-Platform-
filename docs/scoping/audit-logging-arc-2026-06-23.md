@@ -156,10 +156,9 @@ but querying the SaaS via HTTP, not operator artifacts. Subcommands:
   [--resource-type <t>] [--action <a>] [--format json|csv]`
 - `tnv audit-log show --id <bigserial-id>` for single-event drill-down
 
-Customer-side `/audit` UI in the Next.js frontend: **deferred to
-PR γ if/when a customer asks for it**. Reasoning: the operator
-already has CLI tools for everything; a customer-facing UI is a
-product feature, not a pilot-readiness gap.
+Customer-side `/audit` UI in the Next.js frontend: **scoped IN as
+PR γ** (owner decision 2026-06-23). Operator CLI in PR β + customer
+page in PR γ both ship as part of the audit-logging arc.
 
 ## Tests + drift-guards (PR α)
 
@@ -176,37 +175,41 @@ product feature, not a pilot-readiness gap.
   exactly one `audit_log` row appears. Catches future routes that
   bypass the middleware (e.g. by raising before middleware runs).
 
-## Open questions for the owner (flag, then default if no answer)
+## Open questions — RESOLVED 2026-06-23 by owner before PR α
 
-1. **Retention**: 90 days default (rationale above). If a target
-   utility customer needs longer (e.g., NERC CIP CIP-007-6 R4's
-   3-year archival), bump the default and add archival job. **Need
-   answer before merging PR α** so the migration's column types
-   are right.
-2. **Customer-side UI urgency**: defer to PR γ only if requested.
-   **Doesn't block PR α/β**; flagging so it's not forgotten.
-3. **Action vocabulary**: should `action` be a free-form VARCHAR
-   (proposed) or an enum? Free-form is more flexible but loses the
-   `_pg_enum` invariant. **Defaulting to VARCHAR**; bump to enum
-   in a future PR if the cardinality stabilises and a regulator
-   asks.
-4. **Failed-auth-attempt logging**: should failed auth (401/403)
-   emit audit entries? Currently scope says "yes" via the 4xx
-   inclusion. **Defaulting to yes**. Flag if security-team wants
-   stricter separation (e.g. failed-auth attempts to a separate
-   table with rate-limiting).
-5. **Metadata field cardinality**: per-route decorator vs central
-   registry of "what to record for what route" — defaulting to
-   per-route decorator for simplicity, accepting some metadata
-   inconsistency across routes as the price.
+1. ✅ **Retention**: 90 days, env-configurable via
+   `AUDIT_LOG_RETENTION_DAYS` in `app/core/config.py`. Archival job
+   NOT in scope for the arc; bump default + add archival when a
+   target customer asks for longer.
+2. ✅ **Customer-side UI**: scoped INTO the arc as PR γ (was
+   originally deferred). See "Query surface" section above.
+3. ✅ **Action vocabulary**: VARCHAR(32). Per-route decorator
+   overrides for verbs like 'acknowledge' / 'resolve' deferred
+   to PR β.
+4. ✅ **Failed-auth-attempt logging**: 4xx mutations recorded
+   (authenticated user attempted something denied); 401 unauthen-
+   ticated (no user context yet) skipped. The audit log is for
+   **org-scoped events**; failed-anonymous auth is captured by
+   access logs + Sentry instead.
+5. ✅ **Metadata field cardinality**: per-route decorator (deferred
+   to PR β); PR α ships with empty `extra` dict on every row.
+
+**Implementation deltas from the proposed schema (call out before
+review):**
+
+- Column renamed `metadata` → `extra` because `metadata` is a
+  reserved name on SQLAlchemy's `Base` (shadows `Base.metadata`).
+  Affects the migration AND the model.
+- `actor_type='anonymous'` rows from the schema are NOT written —
+  un-authenticated 401s skip the record (rationale in #4 above).
 
 ## PR breakdown summary
 
 | PR | Title | Scope | LOC | Depends on |
 | -- | ----- | ----- | --- | ---------- |
-| α | `feat(backend): audit_log table + middleware` | Table, migration, middleware, drift-guards | ~300-400 | this memo merged |
-| β | `feat(backend+cli): audit-log query API + tnv audit-log CLI` | `GET /api/v1/audit-log`, CLI subcommand, integration tests | ~250-350 | PR α merged |
-| γ | `feat(frontend): customer-side /audit page` (DEFERRED) | UI surface, page route, tests | TBD | a customer asks |
+| α | `feat(backend): audit_log table + middleware` | Migration, model, middleware, 27 tests; 185/185 backend suite green | ~600 | this memo merged |
+| β | `feat(backend+cli): audit-log query API + tnv audit-log CLI` | `GET /api/v1/audit-log`, CLI subcommand, integration tests, action-decorator | ~250-350 | PR α merged |
+| γ | `feat(frontend): customer-side /audit page` | UI surface, page route, tests | TBD | PR β merged |
 
 ## Cross-references
 
