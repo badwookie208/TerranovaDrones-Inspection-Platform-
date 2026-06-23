@@ -243,10 +243,18 @@ python -m tnv audit-dashboard query `
     --tenant acme `
     --event-type pipeline.preflight_gate_fired `
     --details.blocked true
+
+# SaaS-backend audit log (customer-app API mutations — distinct from
+# the per-site JSONL log that audit-dashboard queries).
+# Requires TERRANOVA_API_TOKEN env var (dev: `dev-<email>`).
+python -m tnv saas-audit tail --n 20
+python -m tnv saas-audit query --since 2026-06-01T00:00:00Z --action delete
 ```
 
 **Deeper walkthrough**:
-[`audit-dashboard.md`](audit-dashboard.md).
+[`audit-dashboard.md`](audit-dashboard.md) (operator JSONL) +
+[`../scoping/audit-logging-arc-2026-06-23.md`](../scoping/audit-logging-arc-2026-06-23.md)
+(SaaS API).
 
 ---
 

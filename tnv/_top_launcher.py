@@ -109,9 +109,16 @@ _TOP_TABLE: tuple[_Entry, ...] = (
     _Entry(
         name="audit-dashboard",
         category="Status",
-        summary="Audit-log query CLI",
+        summary="Audit-log query CLI (operator JSONL per-site)",
         next_cmd="python -m tnv audit-dashboard <subcmd>",
         walkthrough="docs/operator/audit-dashboard.md",
+    ),
+    _Entry(
+        name="saas-audit",
+        category="Status",
+        summary="SaaS backend audit_log (customer-app API mutations)",
+        next_cmd="python -m tnv saas-audit <subcmd>",
+        walkthrough="docs/scoping/audit-logging-arc-2026-06-23.md",
     ),
 )
 
@@ -131,6 +138,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "delivery":        ("tnv.delivery.cli",        "main"),
     "dashboard":       ("tnv.dashboard",           "cli"),
     "audit-dashboard": ("tnv.audit_dashboard.cli", "cli"),
+    "saas-audit":      ("tnv.saas_audit_cli",      "cli"),
 }
 
 

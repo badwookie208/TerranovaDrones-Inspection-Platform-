@@ -511,6 +511,12 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # Feedback — POST-only; multi-tenant N/A (operator-facing feedback
     # is scoped at write time by the authenticated user's org).
     ("POST", "/api/v1/feedback"),
+    # Audit log — admin-only read surface. Cross-org isolation is
+    # exercised in test_audit_log_endpoint.py
+    # (test_list_isolation_org_a_doesnt_see_org_b +
+    # test_get_entry_cross_org_returns_404).
+    ("GET", "/api/v1/audit-log"),
+    ("GET", "/api/v1/audit-log/{entry_id}"),
     # Clerk webhooks — webhook endpoint authenticated by Clerk
     # signature; multi-tenant N/A (creates orgs / users, doesn't read
     # cross-tenant data). Path is `/clerk/webhook` (singular) per
