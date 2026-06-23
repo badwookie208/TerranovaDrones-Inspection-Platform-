@@ -1,0 +1,166 @@
+# Render Blueprint for the TerranovaDrones platform.
+#
+# Background: C9 hosting target decision in
+# docs/scoping/c9-hosting-target-2026-06-23.md. This file codifies
+# the service shape so the Render dashboard reflects what's in git.
+#
+# Usage: in the Render dashboard, "New" → "Blueprint" → connect this
+# repo. Render reads `render.yaml`, proposes the services, you click
+# through to provision. Subsequent deploys are git push → auto-deploy.
+#
+# Secrets (NOT in this file — set via Render dashboard or `sync: false`
+# below): SENTRY_DSN, CLERK_*, S3_*, CLERK_WEBHOOK_SIGNING_SECRET,
+# SMTP_*, SLACK_FEEDBACK_WEBHOOK_URL. See
+# docs/operator/runbooks/render-deploy.md for the full checklist.
+
+databases:
+  - name: terranova-postgres
+    databaseName: terranova
+    user: terranova
+    # PostGIS works on Render's managed PG (extension available without
+    # manual install — verified in C9 trade-off matrix vs Fly).
+    postgresMajorVersion: "15"
+    plan: basic-256mb  # ~$7/mo; bump to `standard` (~$20/mo) for pilot+
+    ipAllowList: []     # tighten to Render-internal once pilot starts
+
+services:
+  # FastAPI backend. Built from terranova/backend/Dockerfile (Render
+  # finds it via rootDir).
+  - type: web
+    name: terranova-backend
+    runtime: docker
+    plan: starter  # ~$7/mo; bump to `standard` (~$25/mo) for pilot+
+    rootDir: terranova/backend
+    dockerfilePath: ./Dockerfile
+    autoDeploy: true
+    healthCheckPath: /health
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: ENV
+        value: prod
+      - key: LOG_LEVEL
+        value: INFO
+      - key: AUTH_DEV_BYPASS
+        value: "false"
+      # DATABASE_URL pulled from the managed PG above. Render exposes
+      # `connectionString` automatically; we override the dialect to
+      # asyncpg because the app uses SQLAlchemy async.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: terranova-postgres
+          property: connectionString
+      # The rest of the env vars are sensitive — Render's dashboard
+      # asks for these on first deploy. `sync: false` means the value
+      # is NOT in the blueprint; Render prompts for it.
+      - key: SENTRY_DSN
+        sync: false
+      - key: CLERK_ISSUER
+        sync: false
+      - key: CLERK_JWKS_URL
+        sync: false
+      - key: CLERK_AUDIENCE
+        sync: false
+      - key: CLERK_WEBHOOK_SIGNING_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        # Comma-separated; set to the frontend's Render URL after the
+        # frontend service is up. See deploy runbook.
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      # SMTP block — optional; mailer falls back to log-only if blank.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_STARTTLS
+        value: "true"
+      - key: SMTP_FROM
+        sync: false
+      - key: SLACK_FEEDBACK_WEBHOOK_URL
+        sync: false
+      - key: DIGEST_DASHBOARD_URL
+        sync: false
+      # Rate-limit defaults from #169. Override per env if needed.
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_DEFAULT
+        value: 60/minute
+      - key: RATE_LIMIT_UPLOAD
+        value: 5/minute
+
+  # Next.js frontend. Render Static Site is the cheapest option;
+  # if SSR is needed later (currently the app is mostly client-rendered)
+  # switch `type: web` + runtime: node + buildCommand: npm run build.
+  - type: web
+    name: terranova-frontend
+    runtime: node
+    plan: starter
+    rootDir: terranova/frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Public frontend env vars — `sync: false` for each; set in
+      # the Render dashboard. NEXT_PUBLIC_* are inlined at build time
+      # so a rebuild is required after any change.
+      - key: NEXT_PUBLIC_API_BASE_URL
+        # Set to https://terranova-backend.onrender.com after the
+        # backend service is up; see runbook.
+        sync: false
+      - key: NEXT_PUBLIC_AUTH_DEV_BYPASS
+        value: "false"
+      - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: NEXT_PUBLIC_CLERK_SIGN_IN_URL
+        value: /sign-in
+      - key: NEXT_PUBLIC_CLERK_SIGN_UP_URL
+        value: /sign-up
+      - key: NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL
+        value: /dashboard
+      - key: NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
+        value: /dashboard
+      - key: NEXT_PUBLIC_MAPBOX_TOKEN
+        sync: false
+      - key: NEXT_PUBLIC_TITILER_BASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_S3_PUBLIC_URL
+        sync: false
+      - key: NEXT_PUBLIC_POSTHOG_KEY
+        sync: false
+      - key: NEXT_PUBLIC_POSTHOG_HOST
+        value: https://us.i.posthog.com
+      - key: NEXT_PUBLIC_TEST_MODE
+        value: "false"
+      - key: NEXT_PUBLIC_HELP_CAL_URL
+        sync: false
+      - key: NEXT_PUBLIC_DOCS_URL
+        sync: false
+      - key: NEXT_PUBLIC_STATUS_URL
+        sync: false
+      - key: NEXT_PUBLIC_SENTRY_DSN
+        sync: false
+      - key: NEXT_PUBLIC_SENTRY_ENV
+        value: production
+      - key: SENTRY_ORG
+        sync: false
+      - key: SENTRY_PROJECT
+        sync: false
+      - key: SENTRY_AUTH_TOKEN
+        sync: false

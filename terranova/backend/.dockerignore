@@ -1,0 +1,46 @@
+# Keep the prod image lean — Docker context excludes anything not
+# strictly needed at runtime. Tests, caches, and dev artifacts make
+# image bigger + slow up CI builds.
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local venv (image installs fresh)
+.venv/
+venv/
+env/
+
+# Tests + dev artifacts (not part of prod runtime)
+tests/
+htmlcov/
+.coverage
+coverage.xml
+
+# Local config + secrets — must NEVER ship in an image
+.env
+.env.local
+.env.*.local
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Docs / scoping artifacts (live elsewhere in the repo; not needed in image)
+*.md
+!README.md
+
+# Git internals
+.git/
+.gitignore
+
+# Local Postgres data dirs if anyone ever bind-mounts under backend/
+postgres_data/
