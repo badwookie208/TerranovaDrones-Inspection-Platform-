@@ -110,11 +110,14 @@ async def test_pipeline_uses_existing_inspection(
         )
     assert result.inspection_id == insp.id
 
-    # And status flipped to processed
-    refreshed = (
-        await db.execute(select(Inspection).where(Inspection.id == insp.id))
-    ).scalar_one()
-    assert refreshed.status == InspectionStatus.PROCESSED
+    # Status flipped to processed — refresh through a fresh session because the
+    # ingestion committed via its own session and our `db` session has the row
+    # cached in its identity map.
+    async with AsyncSessionLocal() as fresh:
+        refreshed = (
+            await fresh.execute(select(Inspection).where(Inspection.id == insp.id))
+        ).scalar_one()
+        assert refreshed.status == InspectionStatus.PROCESSED
 
 
 async def test_pipeline_rolls_back_on_upload_failure(

@@ -43,7 +43,7 @@ _BATCH_PATH_SQL = text(
         SELECT a.id AS leaf_id, a.id, a.parent_id, a.asset_type::text AS asset_type,
                COALESCE(a.external_id, a.name, a.id::text) AS label, 0 AS depth
         FROM assets a
-        WHERE a.id = ANY(:leaf_ids::uuid[])
+        WHERE a.id = ANY(CAST(:leaf_ids AS uuid[]))
         UNION ALL
         SELECT c.leaf_id, a.id, a.parent_id, a.asset_type::text AS asset_type,
                COALESCE(a.external_id, a.name, a.id::text) AS label, c.depth + 1

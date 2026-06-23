@@ -71,7 +71,11 @@ class ParsedReading:
 
 
 def _normalize_key(k: str) -> str:
-    return k.lower().strip().replace("-", "_").replace(" ", "_")
+    return (
+        k.lower().strip()
+        .replace("(", "").replace(")", "")
+        .replace("-", "_").replace(" ", "_")
+    )
 
 
 def _parse_timestamp(s: str) -> datetime | None:
