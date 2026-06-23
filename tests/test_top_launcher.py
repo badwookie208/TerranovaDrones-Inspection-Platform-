@@ -109,7 +109,7 @@ def test_resolve_top_pick_named_case_insensitive(
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "0", "11", "99", "garbage", "audit_dashboard", "   "],
+    ["", "0", "12", "99", "garbage", "audit_dashboard", "   "],
 )
 def test_resolve_top_pick_rejects_garbage(raw: str) -> None:
     assert launcher._resolve_top_pick(raw) is None

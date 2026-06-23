@@ -208,8 +208,25 @@ review):**
 | PR | Title | Scope | LOC | Depends on |
 | -- | ----- | ----- | --- | ---------- |
 | α | `feat(backend): audit_log table + middleware` | Migration, model, middleware, 27 tests; 185/185 backend suite green | ~600 | this memo merged |
-| β | `feat(backend+cli): audit-log query API + tnv audit-log CLI` | `GET /api/v1/audit-log`, CLI subcommand, integration tests, action-decorator | ~250-350 | PR α merged |
+| β | `feat(backend+cli): audit-log query API + tnv saas-audit CLI` | `GET /api/v1/audit-log` + `GET /audit-log/{id}` (admin-only); `tnv saas-audit {tail,query,show}` CLI; 9 backend endpoint tests + 12 CLI tests + drift-guards | ~700 | PR α merged |
 | γ | `feat(frontend): customer-side /audit page` | UI surface, page route, tests | TBD | PR β merged |
+
+**Naming deviation discovered during PR β implementation**: the memo
+proposed `tnv audit-log` as the CLI command, but `tnv/audit_log.py`
+already exists as a load-bearing module (the operator-side JSONL
+audit logger used by 9+ tnv modules for flight/ingest/ship events).
+Renamed the new CLI to `tnv saas-audit` to disambiguate the surfaces.
+Implementation module: `tnv/saas_audit_cli.py`. The launcher now
+lists both side-by-side:
+- `audit-dashboard` (Status) — operator JSONL per-site
+- `saas-audit` (Status) — SaaS backend audit_log (customer-app API mutations)
+
+**Operator→SaaS HTTP wiring** (introduced by PR β, first of its kind
+in tnv): stdlib-only via `urllib.request`. Two env vars:
+`TERRANOVA_API_URL` (default `http://localhost:8000`) +
+`TERRANOVA_API_TOKEN` (Bearer; required at call time; dev mode
+accepts `dev-<email>`, prod expects Clerk JWT). Architectural
+precedent for future operator-to-SaaS CLIs.
 
 ## Cross-references
 
