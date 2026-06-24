@@ -58,6 +58,23 @@ def test_customer_at_returns_record(synthetic_repo):
     assert model.customer_at(99) is None
 
 
+def test_slug_column_header_is_short_id_not_slug():
+    """Drift-guard: the user-visible column header for the slug
+    column reads 'Short ID', not 'Slug'. Per the strategic-direction
+    memo's fresh-hire UX bar — 'slug' is dev jargon that a no-code
+    drone-tech hire wouldn't recognize.
+    """
+    model = CustomerTableModel()
+    header = model.headerData(
+        COLUMN_SLUG, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+    )
+    assert header == "Short ID", (
+        f"Customer-table slug column header changed to {header!r}; "
+        "should be 'Short ID' per the 2026-06-24 newcomer assessment "
+        "(docs/scoping/operator-gui-newcomer-assessment-2026-06-24.md)."
+    )
+
+
 def test_data_only_responds_to_display_role(synthetic_repo):
     customers = load_customers(synthetic_repo)
     model = CustomerTableModel(customers, {})

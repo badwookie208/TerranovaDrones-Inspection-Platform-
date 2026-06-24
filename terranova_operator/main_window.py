@@ -146,7 +146,6 @@ class MainWindow(QMainWindow):
 
         status = QStatusBar(self)
         status.addPermanentWidget(QLabel(f"v{__version__}"))
-        status.addWidget(QLabel(f"repo: {locate_repo_root()}"))
         self.setStatusBar(status)
 
         self._wire_cross_screen_signals()

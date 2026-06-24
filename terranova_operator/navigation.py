@@ -23,5 +23,8 @@ NAV_ENTRIES: tuple[NavEntry, ...] = (
     NavEntry("sites", "Sites && Inspections"),
     NavEntry("wizard", "New Inspection"),
     NavEntry("dashboard", "Dashboard"),
-    NavEntry("audit", "Audit"),
+    # Label matches the customer SaaS frontend's sidebar entry
+    # (terranova/frontend/src/components/sidebar.tsx) so a drone tech
+    # moving between products sees the same name for the same concept.
+    NavEntry("audit", "Audit log"),
 )
