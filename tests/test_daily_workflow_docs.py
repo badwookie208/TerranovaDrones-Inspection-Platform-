@@ -45,21 +45,27 @@ def test_every_launcher_subcommand_appears_in_walkthrough(
     """Adding a new operator-facing subcommand to ``_TOP_TABLE``
     without referencing it from the walkthrough is a docs
     regression — operators reading the canonical map miss the
-    new tool."""
-    needle = f"python -m tnv {subcommand}"
+    new tool.
+
+    Form: `tnv <subcommand>` (the bin/tnv.cmd shim) per the
+    GUI-replaces-CLI doc audit arc's D1 decision. The
+    `python -m tnv <subcommand>` per-module form is documented in
+    migration.md (the four-surface map), not here.
+    """
+    needle = f"tnv {subcommand}"
     assert needle in workflow_text, (
         f"walkthrough doesn't reference `{needle}` — new "
         f"launcher subcommand needs a phase / quick-table entry"
     )
 
 
-def test_walkthrough_references_top_level_launcher_form(
+def test_walkthrough_references_shim_launcher_form(
     workflow_text: str,
 ) -> None:
-    """The walkthrough's whole point is the consolidated
-    ``python -m tnv <subcommand>`` form. Drift-guard the framing."""
-    assert "python -m tnv wizard" in workflow_text
-    assert "python -m tnv detect" in workflow_text
+    """The walkthrough's CLI form is the shim (`tnv <subcommand>`)
+    per the GUI-replaces-CLI doc audit arc's D1 decision."""
+    assert "tnv wizard" in workflow_text
+    assert "tnv detect" in workflow_text
 
 
 # ---------------------------------------------------------------------------
@@ -145,9 +151,9 @@ def test_walkthrough_marks_stewardship_pipelines(
     their stewardship status, not silently listed alongside
     in-focus solar / substation."""
     assert "stewardship" in workflow_text.lower()
-    # Both pipelines named.
-    assert "python -m tnv methane" in workflow_text
-    assert "python -m tnv agriculture" in workflow_text
+    # Both pipelines named (shim form per D1).
+    assert "tnv methane" in workflow_text
+    assert "tnv agriculture" in workflow_text
 
 
 # ---------------------------------------------------------------------------
@@ -183,8 +189,11 @@ def test_walkthrough_uses_powershell_code_blocks(
 # ---------------------------------------------------------------------------
 
 
-def test_phase_table_has_gui_panel_column(workflow_text: str) -> None:
-    assert "| Phase | Command(s) | GUI panel | Walkthrough |" in workflow_text
+def test_phase_table_leads_with_gui_panel_column(workflow_text: str) -> None:
+    """Per the GUI-replaces-CLI doc audit's D1: the phase table
+    leads with the GUI panel as the primary surface; CLI moves to
+    a subordinate column with the shim form."""
+    assert "| Phase | GUI panel | Power-user CLI | Walkthrough |" in workflow_text
 
 
 @pytest.mark.parametrize(

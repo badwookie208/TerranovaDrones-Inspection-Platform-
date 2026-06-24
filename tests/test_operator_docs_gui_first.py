@@ -87,10 +87,10 @@ def test_non_exempt_doc_count_matches_arc_plan():
 # xfail to passing as its sweep PR lands.
 # ---------------------------------------------------------------------------
 
-# Tuple of (filename, swept_yet). PR β flips `daily-workflow.md` to
-# True; PR γ flips the five workflow docs; PR δ flips the rest.
+# Tuple of (filename, swept_yet). PR β flipped `daily-workflow.md`;
+# PR γ flips the five workflow docs; PR δ flips the rest.
 _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
-    ("daily-workflow.md", False),
+    ("daily-workflow.md", True),  # PR β (2026-06-24)
     ("wizard-family.md", False),
     ("audit-dashboard.md", False),
     ("customer-onboarding.md", False),
@@ -112,4 +112,52 @@ def test_swept_state_matches_in_scope_docs():
         f"_DOCS_SWEPT_STATE drift from in-scope operator docs.\n"
         f"  Missing from state: {in_scope_names - state_names}\n"
         f"  Extra in state:     {state_names - in_scope_names}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Per-doc form-convention check.
+#
+# A doc is "swept" when:
+#   1. It contains zero `python -m tnv` references (priority 2's bar).
+#   2. Its `tnv <subcommand>` shim references can appear freely — they
+#      are the canonical operator form per D1 / D4 / README convention.
+#
+# Some docs may legitimately mention `python -m tnv` in a code example
+# *inside* a `<details><summary>Power-user CLI</summary>` block (the
+# scoping memo's D1 left the door open for that). PR β chose the
+# stricter "shim form only, no python -m tnv anywhere" path because it
+# matches the strategic-direction memo's wording most directly. If a
+# future PR needs to relax this — e.g. a doc that legitimately needs
+# to show the per-module form for a niche debugging case — switch the
+# check to parse `<details>` blocks and allow `python -m tnv` only
+# inside them.
+# ---------------------------------------------------------------------------
+
+
+_SWEPT_DOC_NAMES = [name for name, swept in _DOCS_SWEPT_STATE if swept]
+
+
+@pytest.mark.parametrize("doc_name", _SWEPT_DOC_NAMES)
+def test_swept_doc_has_no_python_m_tnv_refs(doc_name: str):
+    """Once a doc is marked swept, it must have zero `python -m tnv`
+    references. The canonical operator form is the `tnv <subcommand>`
+    shim per D1 / D4 / README convention.
+
+    To sweep a new doc:
+      1. Rewrite it (GUI walkthrough + collapsed Power-user CLI
+         sidebar with shim form per D1).
+      2. Flip the doc's entry in `_DOCS_SWEPT_STATE` from False to True.
+      3. This test then activates for that doc on the next CI run.
+    """
+    path = _OPERATOR_DOCS_DIR / doc_name
+    text = path.read_text(encoding="utf-8")
+    assert "python -m tnv" not in text, (
+        f"{doc_name} contains `python -m tnv` references — sweep "
+        f"is incomplete. Replace with `tnv <subcommand>` shim form."
+    )
+    assert "python -m terranova_operator" not in text, (
+        f"{doc_name} contains `python -m terranova_operator` "
+        f"references — operator docs should point at the Start "
+        f"Menu shortcut, not the python-m form."
     )
