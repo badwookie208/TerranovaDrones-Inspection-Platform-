@@ -22,7 +22,11 @@ import { formatDate, formatNumber } from '@/lib/utils';
 type SortKey = 'name' | 'capacity_mw' | 'module_count' | 'commissioned_date';
 
 export default function SitesPage() {
-  const { data, isLoading, error } = useSitesQuery();
+  // Filter to solar only — substation sites have their own surface at
+  // /substations (per the G1.γ.2 sites-overlap decision). Solar +
+  // legacy verticals (oil_gas / agriculture stewardship mode) still
+  // appear here.
+  const { data, isLoading, error } = useSitesQuery({ vertical: 'solar' });
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');

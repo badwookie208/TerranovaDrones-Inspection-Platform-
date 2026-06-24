@@ -322,6 +322,24 @@
               "default": 50,
               "title": "Page Size"
             }
+          },
+          {
+            "name": "vertical",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by vertical (solar / substation / oil_gas / agriculture). Omit to return all verticals.",
+              "title": "Vertical"
+            },
+            "description": "Filter by vertical (solar / substation / oil_gas / agriculture). Omit to return all verticals."
           }
         ],
         "responses": {
@@ -1030,6 +1048,60 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/inspections/{inspection_id}/substation-defects": {
+      "post": {
+        "tags": [
+          "inspections"
+        ],
+        "summary": "Ingest Substation Defects",
+        "description": "Batch-ingest operator-side `SubstationDetection` records as Defects.\n\nCalled by `tnv.delivery` once per inspection. Idempotent via\n`(inspection_id, source_detection_id)` unique constraint. Per-row\nerrors are collected and returned alongside the inserted count;\na bad row doesn't abort the batch.\n\nRestricted to `admin` + `analyst` roles \u2014 viewers + field_techs\nare read-only on defects (only admins/analysts trigger ingestion).\nThe operator-side `tnv` CLI uses a dev-bearer or admin Clerk token\nwhen it calls this endpoint.",
+        "operationId": "ingest_substation_defects_api_v1_inspections__inspection_id__substation_defects_post",
+        "parameters": [
+          {
+            "name": "inspection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Inspection Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubstationDefectBatchIngest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubstationDefectBatchResult"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -2906,6 +2978,29 @@
             ],
             "title": "Notes"
           },
+          "nerc_cip_classification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nerc Cip Classification"
+          },
+          "source_detection_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Detection Id"
+          },
           "inspection_id": {
             "type": "string",
             "format": "uuid",
@@ -3055,6 +3150,29 @@
               }
             ],
             "title": "Notes"
+          },
+          "nerc_cip_classification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nerc Cip Classification"
+          },
+          "source_detection_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Detection Id"
           },
           "id": {
             "type": "string",
@@ -4592,6 +4710,17 @@
             ],
             "title": "Module Wp"
           },
+          "nerc_cip_classification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nerc Cip Classification"
+          },
           "settings": {
             "additionalProperties": true,
             "type": "object",
@@ -4686,6 +4815,17 @@
               }
             ],
             "title": "Module Wp"
+          },
+          "nerc_cip_classification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nerc Cip Classification"
           },
           "settings": {
             "additionalProperties": true,
@@ -4819,6 +4959,17 @@
             ],
             "title": "Module Wp"
           },
+          "nerc_cip_classification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nerc Cip Classification"
+          },
           "settings": {
             "anyOf": [
               {
@@ -4834,6 +4985,146 @@
         },
         "type": "object",
         "title": "SiteUpdate"
+      },
+      "SubstationDefectBatchIngest": {
+        "properties": {
+          "defects": {
+            "items": {
+              "$ref": "#/components/schemas/SubstationDefectIngestItem"
+            },
+            "type": "array",
+            "title": "Defects"
+          }
+        },
+        "type": "object",
+        "required": [
+          "defects"
+        ],
+        "title": "SubstationDefectBatchIngest"
+      },
+      "SubstationDefectBatchResult": {
+        "properties": {
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "skipped_duplicate": {
+            "type": "integer",
+            "title": "Skipped Duplicate"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inserted",
+          "skipped_duplicate",
+          "errors"
+        ],
+        "title": "SubstationDefectBatchResult"
+      },
+      "SubstationDefectIngestItem": {
+        "properties": {
+          "source_detection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Detection Id"
+          },
+          "defect_type_code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Defect Type Code"
+          },
+          "bay_id_text": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Bay Id Text"
+          },
+          "severity": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Severity"
+          },
+          "nerc_cip_classification": {
+            "type": "string",
+            "title": "Nerc Cip Classification"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeoPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delta_temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Temp C"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "recommended_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Action"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_detection_id",
+          "defect_type_code",
+          "bay_id_text",
+          "severity",
+          "nerc_cip_classification"
+        ],
+        "title": "SubstationDefectIngestItem",
+        "description": "One operator-side `SubstationDetection` projected for SaaS storage.\n\nOperator-side does the head/component \u2192 defect_type_code mapping\nbefore POSTing so the SaaS just stores what it's told. `bay_id_text`\nis looked up against `Asset.external_id` for `(site_id, asset_type=BAY)`\nper the G1.\u03b2 round-trip contract."
       },
       "UserRead": {
         "properties": {

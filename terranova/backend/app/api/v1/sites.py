@@ -18,11 +18,16 @@ router = APIRouter(prefix="/sites", tags=["sites"])
 async def list_sites(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    vertical: str | None = Query(
+        None,
+        description="Filter by vertical (solar / substation / oil_gas / agriculture). "
+                    "Omit to return all verticals.",
+    ),
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[SiteRead]:
     items, total = await site_service.list_for_org(
-        session, user.organization_id, page, page_size
+        session, user.organization_id, page, page_size, vertical=vertical,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 

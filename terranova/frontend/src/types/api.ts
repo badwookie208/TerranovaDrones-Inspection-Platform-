@@ -192,6 +192,36 @@ export interface paths {
         patch: operations["update_inspection_api_v1_inspections__inspection_id__patch"];
         trace?: never;
     };
+    "/api/v1/inspections/{inspection_id}/substation-defects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Substation Defects
+         * @description Batch-ingest operator-side `SubstationDetection` records as Defects.
+         *
+         *     Called by `tnv.delivery` once per inspection. Idempotent via
+         *     `(inspection_id, source_detection_id)` unique constraint. Per-row
+         *     errors are collected and returned alongside the inserted count;
+         *     a bad row doesn't abort the batch.
+         *
+         *     Restricted to `admin` + `analyst` roles — viewers + field_techs
+         *     are read-only on defects (only admins/analysts trigger ingestion).
+         *     The operator-side `tnv` CLI uses a dev-bearer or admin Clerk token
+         *     when it calls this endpoint.
+         */
+        post: operations["ingest_substation_defects_api_v1_inspections__inspection_id__substation_defects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/defects": {
         parameters: {
             query?: never;
@@ -784,6 +814,10 @@ export interface components {
             recommended_action?: string | null;
             /** Notes */
             notes?: string | null;
+            /** Nerc Cip Classification */
+            nerc_cip_classification?: string | null;
+            /** Source Detection Id */
+            source_detection_id?: string | null;
             /**
              * Inspection Id
              * Format: uuid
@@ -828,6 +862,10 @@ export interface components {
             recommended_action?: string | null;
             /** Notes */
             notes?: string | null;
+            /** Nerc Cip Classification */
+            nerc_cip_classification?: string | null;
+            /** Source Detection Id */
+            source_detection_id?: string | null;
             /**
              * Id
              * Format: uuid
@@ -1317,6 +1355,8 @@ export interface components {
             module_count?: number | null;
             /** Module Wp */
             module_wp?: number | null;
+            /** Nerc Cip Classification */
+            nerc_cip_classification?: string | null;
             /** Settings */
             settings?: {
                 [key: string]: unknown;
@@ -1342,6 +1382,8 @@ export interface components {
             module_count?: number | null;
             /** Module Wp */
             module_wp?: number | null;
+            /** Nerc Cip Classification */
+            nerc_cip_classification?: string | null;
             /** Settings */
             settings?: {
                 [key: string]: unknown;
@@ -1384,10 +1426,61 @@ export interface components {
             module_count?: number | null;
             /** Module Wp */
             module_wp?: number | null;
+            /** Nerc Cip Classification */
+            nerc_cip_classification?: string | null;
             /** Settings */
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** SubstationDefectBatchIngest */
+        SubstationDefectBatchIngest: {
+            /** Defects */
+            defects: components["schemas"]["SubstationDefectIngestItem"][];
+        };
+        /** SubstationDefectBatchResult */
+        SubstationDefectBatchResult: {
+            /** Inserted */
+            inserted: number;
+            /** Skipped Duplicate */
+            skipped_duplicate: number;
+            /** Errors */
+            errors: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
+         * SubstationDefectIngestItem
+         * @description One operator-side `SubstationDetection` projected for SaaS storage.
+         *
+         *     Operator-side does the head/component → defect_type_code mapping
+         *     before POSTing so the SaaS just stores what it's told. `bay_id_text`
+         *     is looked up against `Asset.external_id` for `(site_id, asset_type=BAY)`
+         *     per the G1.β round-trip contract.
+         */
+        SubstationDefectIngestItem: {
+            /**
+             * Source Detection Id
+             * Format: uuid
+             */
+            source_detection_id: string;
+            /** Defect Type Code */
+            defect_type_code: string;
+            /** Bay Id Text */
+            bay_id_text: string;
+            /** Severity */
+            severity: number;
+            /** Nerc Cip Classification */
+            nerc_cip_classification: string;
+            location?: components["schemas"]["GeoPoint"] | null;
+            /** Delta Temp C */
+            delta_temp_c?: number | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Recommended Action */
+            recommended_action?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** UserRead */
         UserRead: {
@@ -1658,6 +1751,8 @@ export interface operations {
             query?: {
                 page?: number;
                 page_size?: number;
+                /** @description Filter by vertical (solar / substation / oil_gas / agriculture). Omit to return all verticals. */
+                vertical?: string | null;
             };
             header?: never;
             path?: never;
@@ -2125,6 +2220,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_substation_defects_api_v1_inspections__inspection_id__substation_defects_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubstationDefectBatchIngest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubstationDefectBatchResult"];
                 };
             };
             /** @description Validation Error */
