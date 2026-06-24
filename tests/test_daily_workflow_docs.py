@@ -226,15 +226,14 @@ def test_wizard_family_doc_uses_correct_audit_dashboard_path() -> None:
     """The pre-PR-β `wizard-family.md` referenced
     `python -m tnv.wizard.audit_dashboard` — a path that doesn't
     exist (actual module is `tnv.audit_dashboard`). This guard
-    keeps that drift from recurring. Updated 2026-06-14 to assert
-    the launcher form `python -m tnv audit-dashboard` (the doc
-    sweep migrated all operator walkthroughs to the launcher form);
-    the original module path `tnv.audit_dashboard` is still valid
-    but no longer the canonical surface."""
+    keeps that drift from recurring. Updated 2026-06-24 (PR γ.1
+    of the GUI-replaces-CLI doc audit arc) to assert the shim
+    form `tnv audit-dashboard` — the per-module form is
+    documented in migration.md (the four-surface map), not here."""
     wf = (OPERATOR_DIR / "wizard-family.md").read_text(encoding="utf-8")
     assert "tnv.wizard.audit_dashboard" not in wf, (
         "wizard-family.md references nonexistent module "
         "`tnv.wizard.audit_dashboard` — use `tnv audit-dashboard`"
     )
-    # And the correct launcher form is used.
-    assert "python -m tnv audit-dashboard" in wf
+    # And the correct shim form is used.
+    assert "tnv audit-dashboard" in wf

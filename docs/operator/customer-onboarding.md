@@ -5,7 +5,8 @@
 > site / substation) with a quick decision table for "which
 > wizard do I run?".
 
-Operator-facing walkthrough for `python -m tnv wizard customer` —
+Operator-facing walkthrough for the **Customers → New customer…**
+action in the operator GUI (equivalent CLI: `tnv wizard customer`) —
 the interactive scaffolder that creates `customers/<slug>/` + the
 canonical `customer.toml` + an auto-generated transcription record
 from the paper [`CUSTOMER-INTAKE.md`](../../customers/_template/CUSTOMER-INTAKE.md)
@@ -28,26 +29,37 @@ at every site bootstrap that follows.
 
 ## Quick start
 
+**In the operator GUI**: click **Customers → New customer…** in
+the left rail. Type the customer name in the dialog; the wizard
+derives the slug from it and walks the 14-section form
+interactively. The dialog is the canonical entry point — no
+terminal needed.
+
+<details>
+<summary>Power-user CLI</summary>
+
 ```powershell
 # Preferred — wizard derives the slug from the customer name
-python -m tnv wizard customer `
+tnv wizard customer `
     --customer-name "Acme Energy Holdings"
 
 # Explicit slug override (bypasses the two-step confirm)
-python -m tnv wizard customer `
+tnv wizard customer `
     --customer-name "BlueRock Renewables" `
     --slug-override "bluerock"
 
 # --force is accepted for PS1 parity but the wizard refuses to
 # overwrite an existing customer dir regardless (see "Refuse-to-
 # overwrite posture" below).
-python -m tnv wizard customer `
+tnv wizard customer `
     --customer-name "Acme Energy" `
     --force            # rejected with the same error as without --force
 ```
 
 `--customer-name` is **required**. All other flags are optional;
 omitted fields prompt interactively.
+
+</details>
 
 ---
 
@@ -91,8 +103,9 @@ order. Each section maps roughly to one or two TOML blocks:
 - Section 1 — HQ address (the paper form captures this; the TOML
   schema doesn't carry it).
 - Section 3 — the high-level site-list table (the wizard does
-  NOT scaffold per-site dirs; run `tnv.wizard site` /
-  `tnv.wizard substation` per inspection thereafter).
+  NOT scaffold per-site dirs; run `tnv wizard site` /
+  `tnv wizard substation` per inspection thereafter, or use
+  **New Inspection → Customer & Site** in the operator GUI).
 - Section 10 — free-form context paragraphs.
 - Section 11 — sign-off signatures.
 
@@ -199,22 +212,19 @@ without crowding the override question.
 ### Refuse-to-overwrite posture (Q3 of PR α)
 
 If `customers/<slug>/` already exists, the wizard refuses to
-overwrite + prints:
-
-```
-error: customers/acme/ already exists. The wizard refuses to
-overwrite an existing customer profile to protect notes /
-contracts / sign-off PDFs. Archive the existing dir manually
-first (e.g. `git mv customers/acme customers/acme-archived-
-2026-06-08`).
-```
+overwrite. **In the operator GUI**: select the existing customer
+row in the **Customers** table and click **Delete…** — the
+dialog explains the directory is renamed to a hidden
+`.archived-<slug>-<timestamp>` folder under `customers/` and
+stays recoverable from a file manager. After the archive
+completes, re-run **New customer…** to scaffold a fresh profile.
 
 The `--force` flag is accepted for PS1 parity but rejected with
 the same error. **Slugs are immutable by convention** — once
 created, every `sites/<id>/site.toml`'s `[customer].slug` binds
 back. Clobbering an existing customer dir is the wrong accident
-to allow; the manual-archive step is the right friction at the
-collision gate.
+to allow; the safe-archive Delete… button is the right friction
+at the collision gate.
 
 ---
 
@@ -255,7 +265,7 @@ Value rendering conventions:
 ## Example transcript
 
 ```
-$ python -m tnv wizard customer --customer-name "Acme Energy Holdings"
+$ tnv wizard customer --customer-name "Acme Energy Holdings"
 
 Customer-onboarding wizard — transcribes the paper
 CUSTOMER-INTAKE.md form into customers/<slug>/customer.toml +
@@ -383,31 +393,42 @@ into a single step. After the 30-45 min intake call (Phase 3.2):
 
 1. Walk away from the call with `CUSTOMER-INTAKE.md` filled in by
    hand (paper or PDF).
-2. Run `python -m tnv wizard customer --customer-name "<name>"`
-   in front of the form. The wizard walks each section in order;
+2. **In the operator GUI**: click **Customers → New customer…**
+   in front of the form. The dialog walks each section in order;
    transcribe each form question's answer into the corresponding
-   prompt.
+   field.
 3. At the final confirm, review the projected fields + accept.
 4. The wizard writes `customer.toml` + `onboarding-transcript-
    <date>.md` + creates the subdirs + emits the audit event.
 5. Drop the customer's logo into
    `customers/<slug>/logo.png`.
-6. Commit `customers/<slug>/` to the repo
-   (`git add customers/<slug>/` — `.gitignore` blocks
-   `contracts/`).
 
-For each of the customer's sites thereafter, run the appropriate
-inspection-bootstrap wizard:
+For each of the customer's sites thereafter, use **New Inspection
+→ Customer & Site** in the operator GUI — the form auto-loads the
+customer's cascaded defaults from `customer.toml`. Pick **Solar**
+or **Substation** as the vertical. Cascade correctness depends on
+having filled the customer profile completely at step 2.
 
-- Solar PV: `python -m tnv wizard site --customer-slug <slug>
-  --site-name "<name>" --capacity-mw <N>`
-- Substation: `python -m tnv wizard substation --customer-slug
-  <slug> --site-name "<name>" --bay-id "<bay>"
-  --voltage-level-kv <kV>`
+<details>
+<summary>Power-user CLI</summary>
 
-Both site wizards cascade defaults from `customer.toml` —
-correctness depends on having filled the customer profile
-completely at this step.
+```powershell
+# Step 2 — customer onboarding
+tnv wizard customer --customer-name "<name>"
+
+# Per-site (scripted use)
+tnv wizard site `
+    --customer-slug <slug> `
+    --site-name "<name>" `
+    --capacity-mw <N>
+tnv wizard substation `
+    --customer-slug <slug> `
+    --site-name "<name>" `
+    --bay-id "<bay>" `
+    --voltage-level-kv <kV>
+```
+
+</details>
 
 ---
 
@@ -456,27 +477,20 @@ Migrate by replacing:
 .\bin\tnv-new-customer.ps1 -CustomerName "Acme Energy Holdings" -Slug "acme-energy"
 ```
 
-with:
+with **Customers → New customer…** in the operator GUI, or the
+equivalent CLI:
 
 ```powershell
-# New
-python -m tnv wizard customer --customer-name "Acme Energy Holdings" --slug-override "acme-energy"
+# New (CLI)
+tnv wizard customer --customer-name "Acme Energy Holdings" --slug-override "acme-energy"
 ```
 
 ### Deprecation banner
 
 `bin/tnv-new-customer.ps1` prints a `Write-Warning` banner on
-every run pointing at this wizard:
-
-```
-WARNING: bin/tnv-new-customer.ps1 is deprecated. Use `python -m
-tnv.wizard customer` instead - it fills all 14 customer.toml
-blocks (PS1 only fills 3 of ~50 fields), writes an auto-generated
-transcript record alongside customer.toml, and emits the
-operator.wizard_completed audit event. See docs/operator/
-customer-onboarding.md. This script will continue working but is
-no longer the recommended path.
-```
+every run pointing at this wizard. (The banner's wording is
+source-of-truth in the PS1 script itself; if it drifts from the
+shim form, file an issue.)
 
 The PS1 will be removed in a future arc once telemetry shows
 operators have migrated; until then runbooks that haven't been
@@ -492,7 +506,7 @@ updated keep functioning.
 | `error: customer template not found at customers/_template` | Repo is incomplete. Verify `customers/_template/` exists. |
 | `error: could not derive a valid slug from customer_name=...` | The customer name is unslugifiable (e.g. `!!!` with no alphanumeric chars). Pass `--slug-override <slug>` explicitly. |
 | `error: --slug-override 'ACME_WRONG' must match ^[a-z0-9-]+$` | Slug has uppercase / underscore / other invalid chars. Use lowercase letters + digits + dashes only. |
-| `error: customers/<slug>/ already exists. ... Archive the existing dir manually first` | Slug collision; the wizard refuses to clobber. Run `git mv customers/<slug> customers/<slug>-archived-<date>` and re-run. |
+| `error: customers/<slug>/ already exists. ... Archive the existing dir manually first` | Slug collision; the wizard refuses to clobber. In the operator GUI, select the existing customer in the **Customers** table and click **Delete…** to safe-archive it (renames to `.archived-<slug>-<timestamp>` under `customers/`), then re-run **New customer…**. |
 | `slug confirm cancelled; nothing written.` | Operator typed `c` at the slug-confirm prompt. Re-run when ready. |
 | `wizard aborted at confirm prompt; nothing written.` | Operator typed `n` at the final confirm prompt. Re-run when ready. |
 | Site wizard later shows wrong tariff / yield / module_w_dc | Customer wizard accepted the template defaults instead of the customer's real values. Edit `customer.toml`, then re-run the site wizards (existing site bootstraps don't re-cascade automatically). |

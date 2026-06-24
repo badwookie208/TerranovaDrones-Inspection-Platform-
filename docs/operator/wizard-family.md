@@ -1,38 +1,44 @@
 # Wizard family rollup
 
-The platform ships four operator-facing wizards under
-`python -m tnv wizard <subcommand>`. This page is the landing
-spot for "which wizard do I run?" + the cross-wizard cascade
-story + the consistent UX patterns that hold across all four.
+The platform ships four operator-facing wizards. **In the
+operator GUI**, each one is reachable from the left-rail
+navigation; the table below maps the wizard → GUI panel + the
+matching shim-form CLI for scripted use. This page is the
+landing spot for "which wizard do I run?" + the cross-wizard
+cascade story + the consistent UX patterns that hold across
+all four.
 
 The individual walkthroughs are the source of truth for any one
 wizard's prompts + flags + troubleshooting. This rollup is the
 map.
 
-> **Tip — not sure which subcommand to type?** Run bare `python
-> -m tnv.wizard` (no subcommand) for the interactive picker. It
-> prints the same decision table below, prompts for a number
-> (or wizard name), and prints the exact next command to run.
+> **Tip — not sure which wizard to run?** Open the operator GUI
+> (Start Menu → **Terranova Operator**) and click the relevant
+> left-rail entry: **Customers → New customer…**, **New
+> Inspection → Customer & Site**, or **New Inspection →
+> Acquisition conditions**. For the CLI: `tnv wizard` with no
+> subcommand opens an interactive picker mirroring the decision
+> table below.
 
-| Wizard | What it bootstraps | When to run | Walkthrough |
-|---|---|---|---|
-| `python -m tnv wizard customer` | New `customers/<slug>/` profile | Phase 3.3 of customer onboarding (post-intake call) | [customer-onboarding.md](customer-onboarding.md) |
-| `python -m tnv wizard site` | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
-| `python -m tnv wizard substation` | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
-| `python -m tnv wizard preflight` | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
+| Wizard | GUI panel | What it bootstraps | When to run | Walkthrough |
+|---|---|---|---|---|
+| `customer` | **Customers → New customer…** | New `customers/<slug>/` profile | Phase 3.3 of customer onboarding (post-intake call) | [customer-onboarding.md](customer-onboarding.md) |
+| `site` | **New Inspection → Customer & Site** (vertical = solar) | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
+| `substation` | **New Inspection → Customer & Site** (vertical = substation) | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
+| `preflight` | **New Inspection → Acquisition conditions** | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
 
 ---
 
 ## Quick decision table
 
-| I want to... | Run |
-|---|---|
-| Onboard a new customer | `tnv.wizard customer` |
-| Start a new solar PV inspection | `tnv.wizard site` |
-| Start a new substation inspection | `tnv.wizard substation` |
-| Transcribe the field-side pre-flight checklist | `tnv.wizard preflight <site_dir>` |
-| Bootstrap a site for a customer we haven't onboarded yet | `tnv.wizard customer` first, **then** the matching site wizard |
-| Re-flight an existing solar PV site at a new date | `tnv.wizard site` (the new `short_id` lands at `<customer>-<site>-<new-date>`; same `location_id` enables YoY trending) |
+| I want to... | GUI | Power-user CLI |
+|---|---|---|
+| Onboard a new customer | **Customers → New customer…** | `tnv wizard customer` |
+| Start a new solar PV inspection | **New Inspection → Customer & Site** (vertical = solar) | `tnv wizard site` |
+| Start a new substation inspection | **New Inspection → Customer & Site** (vertical = substation) | `tnv wizard substation` |
+| Transcribe the field-side pre-flight checklist | **New Inspection → Acquisition conditions** | `tnv wizard preflight <site_dir>` |
+| Bootstrap a site for a customer we haven't onboarded yet | **New customer…** first, **then** the matching New Inspection flow | `tnv wizard customer` first, **then** the matching site wizard |
+| Re-flight an existing solar PV site at a new date | **New Inspection → Customer & Site** for the same customer + new flight date | `tnv wizard site` (the new `short_id` lands at `<customer>-<site>-<new-date>`; same `location_id` enables YoY trending) |
 
 If you're scaffolding a substation inspection for a utility
 customer, the order is **always** customer → substation: the
@@ -43,10 +49,11 @@ out of `customer.toml`, so the customer profile has to land first.
 
 ## The cascade
 
-The four wizards form a small dependency graph:
+The four wizards form a small dependency graph (same shape
+whether the operator drives the GUI or the CLI):
 
 ```
-                    tnv.wizard customer
+                      customer
                             │
                             │  cascades to ↓
                             │  customer.toml [identity / branding /
@@ -56,7 +63,7 @@ The four wizards form a small dependency graph:
                 ┌───────────┴───────────┐
                 │                       │
                 ▼                       ▼
-        tnv.wizard site          tnv.wizard substation
+              site                  substation
         (writes site.toml         (writes site.toml
          for solar PV)             for substation)
                 │                       │
@@ -66,7 +73,7 @@ The four wizards form a small dependency graph:
                             │  site.toml [detect / substation]
                             │
                             ▼
-                    tnv.wizard preflight
+                       preflight
                     (fills [pre_flight_gate] +
                      [acquisition] on existing
                      site.toml)
@@ -81,8 +88,8 @@ The four wizards form a small dependency graph:
 - **`preflight`** runs against an *existing* `site.toml` —
   later in the day, in the field with the paper intake form
   filled in. It never creates a directory; it fills
-  `[pre_flight_gate]` + `[acquisition]` so `tnv.analyze` can
-  run.
+  `[pre_flight_gate]` + `[acquisition]` so the detection
+  pipeline can run.
 
 ---
 
@@ -122,9 +129,10 @@ overwrite an existing directory:
 
 - Site / substation wizards print a `short_id` collision error
   + suggest a unique-suffix re-run.
-- Customer wizard prints a customer-dir-exists error + suggests
-  manual archive (`git mv customers/<slug> customers/<slug>-
-  archived-<date>`).
+- Customer wizard prints a customer-dir-exists error + tells
+  the operator to safe-archive via the **Customers → Delete…**
+  button in the operator GUI (renames to
+  `.archived-<slug>-<timestamp>` under `customers/`).
 - `--force` is accepted by the customer wizard for PS1 parity
   but rejected with the same error.
 
@@ -153,35 +161,43 @@ The event lands at the matching audit-log path:
 
 ### Query the wizard history
 
-See [`audit-dashboard.md`](audit-dashboard.md) for the operator-
-facing query surface. Common queries operators run against
-wizard events:
+**In the operator GUI**: open the **Audit log** tab in the left
+rail. Filter by event type `operator.wizard_completed` to see
+every wizard run. Toggle **Cross-tenant** mode + name the
+operator to scan across all tenants. The nested-details filter
+row supports `--details.wizard_kind = substation` (or `customer`
+/ `site` / `preflight`) for filtering by wizard kind; the match
+is case-insensitive per PR γ of the audit-dashboard arc (#115).
+
+See [`audit-dashboard.md`](audit-dashboard.md) for the full
+filter reference.
+
+<details>
+<summary>Power-user CLI</summary>
 
 ```powershell
 # Every wizard run by Acme over the last 30 days, any kind.
-python -m tnv audit-dashboard query `
+tnv audit-dashboard query `
     --tenant acme `
     --event-type operator.wizard_completed `
     --since 2026-05-09
 
 # Every substation wizard run across the fleet — useful for
 # audit-trail review of NERC CIP classifications written.
-python -m tnv audit-dashboard query `
+tnv audit-dashboard query `
     --cross-tenant --operator compliance-alice `
     --event-type operator.wizard_completed `
     --details.wizard_kind substation
 
 # Every customer wizard run (cross-tenant; customer.toml writes
 # don't bind to a single tenant for queries).
-python -m tnv audit-dashboard query `
+tnv audit-dashboard query `
     --cross-tenant --operator compliance-alice `
     --event-type operator.wizard_completed `
     --details.wizard_kind customer
 ```
 
-The substation example above uses the `--details.wizard_kind`
-nested filter from PR γ of the audit-dashboard arc (#115); it
-matches case-insensitively per that arc's Q3 resolution.
+</details>
 
 ---
 
@@ -191,12 +207,12 @@ The four wizards have a 1:1 relationship to the legacy
 PowerShell scaffolders (except preflight, which has no PS1
 analogue):
 
-| PowerShell script | Wizard replacement |
-|---|---|
-| `bin/tnv-new-customer.ps1` | `python -m tnv wizard customer` |
-| `bin/tnv-new-site.ps1` (solar) | `python -m tnv wizard site` |
-| `bin/tnv-new-site.ps1` (substation use case) | `python -m tnv wizard substation` |
-| _(no PS1)_ | `python -m tnv wizard preflight` |
+| PowerShell script | GUI replacement | CLI replacement |
+|---|---|---|
+| `bin/tnv-new-customer.ps1` | **Customers → New customer…** | `tnv wizard customer` |
+| `bin/tnv-new-site.ps1` (solar) | **New Inspection → Customer & Site** (vertical = solar) | `tnv wizard site` |
+| `bin/tnv-new-site.ps1` (substation use case) | **New Inspection → Customer & Site** (vertical = substation) | `tnv wizard substation` |
+| _(no PS1)_ | **New Inspection → Acquisition conditions** | `tnv wizard preflight` |
 
 All three PS1 scripts print a `Write-Warning` deprecation
 banner on every run pointing at the matching wizard. The PS1s
