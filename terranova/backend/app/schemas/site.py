@@ -17,6 +17,11 @@ class SiteBase(BaseModel):
     commissioned_date: datetime | None = None
     module_count: int | None = Field(None, ge=0)
     module_wp: int | None = Field(None, ge=0)
+    # Substation-only field; 4-value enum per IEEE 1247 + NERC CIP-011-3.
+    # Required for substation sites at the service layer; rejected on
+    # non-substation sites. Mirrors operator-side site.toml
+    # [substation].nerc_cip_classification.
+    nerc_cip_classification: str | None = None
     settings: dict = Field(default_factory=dict)
 
 
@@ -33,6 +38,7 @@ class SiteUpdate(BaseModel):
     commissioned_date: datetime | None = None
     module_count: int | None = Field(None, ge=0)
     module_wp: int | None = Field(None, ge=0)
+    nerc_cip_classification: str | None = None
     settings: dict | None = None
 
 

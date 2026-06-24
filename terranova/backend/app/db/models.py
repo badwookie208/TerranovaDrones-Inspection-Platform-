@@ -83,6 +83,27 @@ class UserRole(str, Enum):
     FIELD_TECH = "field_tech"
 
 
+class NercCipClassification(str, Enum):
+    """NERC CIP classification for substation sites.
+
+    Mirrors `ml.inference.substation.record.NercCipClassification` 1:1.
+    See `tests/test_substation_taxonomy.py` for the parity drift-guard.
+
+    Values:
+      - `BCSI`: BES Cyber System Information; blocks customer delivery
+        by design (per IEEE 1247 + NERC CIP-011-3).
+      - `CEII`: Critical Energy Infrastructure Information; same
+        delivery block, FERC § 388.113.
+      - `public`: public-facing bay; safe to publish.
+      - `unknown`: operator hasn't classified yet (platform default;
+        publishability gate forces an explicit decision per mission).
+    """
+    BCSI = "BCSI"
+    CEII = "CEII"
+    PUBLIC = "public"
+    UNKNOWN = "unknown"
+
+
 class InspectionStatus(str, Enum):
     DRAFT = "draft"
     PROCESSING = "processing"
@@ -176,6 +197,13 @@ class Site(Base, TimestampMixin):
     commissioned_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     module_count: Mapped[int | None] = mapped_column(Integer)
     module_wp: Mapped[int | None] = mapped_column(Integer)  # watts per module
+    # Substation-only classification per IEEE 1247 + NERC CIP-011-3.
+    # Nullable on solar sites; required on substation sites at the service
+    # layer (validation in app/services/site_service.py). Mirrors the
+    # operator-side `site.toml [substation].nerc_cip_classification`.
+    nerc_cip_classification: Mapped[NercCipClassification | None] = mapped_column(
+        _pg_enum(NercCipClassification), nullable=True,
+    )
     settings: Mapped[dict] = mapped_column(JSONB, default=dict)
 
     organization = relationship("Organization", back_populates="sites")
@@ -199,7 +227,13 @@ class Asset(Base, TimestampMixin):
         PgUUID(as_uuid=True),
         ForeignKey("assets.id", ondelete="CASCADE"),
     )
-    # external_id: customer's ID (e.g., INV4-CB12-S7-M18) — important for CMMS mapping
+    # external_id: customer's ID (e.g., INV4-CB12-S7-M18) — important for CMMS mapping.
+    # For substation BAY assets, this carries the operator-side
+    # `SubstationDetection.bay_id` string verbatim (e.g.
+    # "Bay 4 / 138kV / Breaker 4-3"). G1.γ ingestion will look up
+    # `(site_id, asset_type=BAY, external_id=bay_id_string)` to map
+    # operator-side detections to SaaS Assets. The `UniqueConstraint
+    # ('site_id', 'external_id')` below makes the lookup unambiguous.
     external_id: Mapped[str | None] = mapped_column(String(255))
     asset_type: Mapped[AssetType] = mapped_column(_pg_enum(AssetType), nullable=False)
     name: Mapped[str | None] = mapped_column(String(255))

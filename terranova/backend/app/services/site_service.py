@@ -7,7 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Site, VerticalType
+from app.db.models import NercCipClassification, Site, VerticalType
 from app.schemas.site import SiteCreate, SiteRead, SiteUpdate
 from app.services._geo import geopoint_to_ewkt, wkb_to_geopoint
 
@@ -22,6 +22,40 @@ def _vertical_from_str(v: str) -> VerticalType:
         ) from e
 
 
+def _nerc_cip_from_str(v: str) -> NercCipClassification:
+    try:
+        return NercCipClassification(v)
+    except ValueError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Invalid nerc_cip_classification: {v} "
+            f"(must be one of BCSI / CEII / public / unknown)",
+        ) from e
+
+
+def _validate_nerc_cip_field(
+    vertical: VerticalType, nerc_cip: str | None,
+) -> NercCipClassification | None:
+    """`nerc_cip_classification` only applies to substation sites.
+
+    - Substation site + value supplied → coerce + return enum.
+    - Substation site + value None → return None (operator left it
+      unset; the operator-side publishability gate handles unknown).
+    - Non-substation site + value supplied → 422 (don't silently
+      ignore — surface the misuse so the caller can fix the payload).
+    - Non-substation site + value None → return None (default).
+    """
+    if nerc_cip is None:
+        return None
+    if vertical != VerticalType.SUBSTATION:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"nerc_cip_classification is only valid on substation sites "
+            f"(this site is {vertical.value})",
+        )
+    return _nerc_cip_from_str(nerc_cip)
+
+
 def _to_read(site: Site) -> SiteRead:
     return SiteRead(
         id=site.id,
@@ -34,6 +68,11 @@ def _to_read(site: Site) -> SiteRead:
         commissioned_date=site.commissioned_date,
         module_count=site.module_count,
         module_wp=site.module_wp,
+        nerc_cip_classification=(
+            site.nerc_cip_classification.value
+            if site.nerc_cip_classification is not None
+            else None
+        ),
         settings=site.settings or {},
         created_at=site.created_at,
         updated_at=site.updated_at,
@@ -63,16 +102,19 @@ async def get(session: AsyncSession, org_id: UUID, site_id: UUID) -> SiteRead:
 async def create(
     session: AsyncSession, org_id: UUID, payload: SiteCreate
 ) -> SiteRead:
+    vertical = _vertical_from_str(payload.vertical)
+    nerc_cip = _validate_nerc_cip_field(vertical, payload.nerc_cip_classification)
     site = Site(
         organization_id=org_id,
         name=payload.name,
-        vertical=_vertical_from_str(payload.vertical),
+        vertical=vertical,
         location_text=payload.location_text,
         centroid=geopoint_to_ewkt(payload.centroid),
         capacity_mw=payload.capacity_mw,
         commissioned_date=payload.commissioned_date,
         module_count=payload.module_count,
         module_wp=payload.module_wp,
+        nerc_cip_classification=nerc_cip,
         settings=payload.settings,
     )
     session.add(site)
@@ -95,6 +137,12 @@ async def update(
         c = data.pop("centroid")
         site.centroid = (
             f"SRID=4326;POINT({c['lng']} {c['lat']})" if c is not None else None
+        )
+    if "nerc_cip_classification" in data:
+        # Validate against the site's final vertical (after the
+        # vertical-update above, if any).
+        site.nerc_cip_classification = _validate_nerc_cip_field(
+            site.vertical, data.pop("nerc_cip_classification"),
         )
     for k, v in data.items():
         setattr(site, k, v)
