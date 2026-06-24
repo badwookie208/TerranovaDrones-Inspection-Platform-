@@ -24,7 +24,7 @@ COLUMN_ONBOARDED = 5
 
 _HEADERS: tuple[str, ...] = (
     "Customer",
-    "Slug",
+    "Short ID",
     "Sites",
     "Portfolio MW",
     "Cadence",

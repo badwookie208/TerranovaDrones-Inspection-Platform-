@@ -20,6 +20,39 @@ def test_new_button_present_and_enabled(qtbot, synthetic_repo):
     assert screen._new_btn.isEnabled() is True
 
 
+def test_filter_placeholder_says_short_id_not_slug(qtbot, synthetic_repo):
+    """Drift-guard: filter-box placeholder uses 'short ID' phrasing,
+    not 'slug', per the 2026-06-24 newcomer assessment."""
+    screen = CustomersScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    placeholder = screen._filter.placeholderText()
+    assert placeholder == "Filter by name or short ID…", placeholder
+
+
+def test_status_footer_does_not_leak_repo_path(qtbot, synthetic_repo):
+    """Drift-guard: the Customers screen status footer no longer
+    surfaces the full filesystem path of the repo. Per the 2026-06-24
+    newcomer assessment — a no-code hire reads the path and wonders
+    what 'repo' means / whether they're in the wrong folder.
+    """
+    screen = CustomersScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+    text = screen._status.text()
+    # The exact text depends on customer count, but it must NEVER
+    # contain the repo path or the word 'from'.
+    assert str(synthetic_repo) not in text, text
+    assert " from " not in text, text
+
+
+def test_status_footer_empty_state_invites_action(qtbot, tmp_path):
+    """The empty-state copy points the operator at the New customer
+    button rather than the dev-readable '0 customers loaded from <path>'."""
+    screen = CustomersScreen(repo_root=tmp_path)
+    qtbot.addWidget(screen)
+    text = screen._status.text()
+    assert "New customer" in text, text
+
+
 def test_edit_button_disabled_with_no_selection(qtbot, synthetic_repo):
     screen = CustomersScreen(repo_root=synthetic_repo)
     qtbot.addWidget(screen)

@@ -90,7 +90,7 @@ class CustomersScreen(QWidget):
         header_row.addWidget(self._delete_btn)
 
         self._filter = QLineEdit(self)
-        self._filter.setPlaceholderText("Filter by name or slug…")
+        self._filter.setPlaceholderText("Filter by name or short ID…")
         self._filter.setClearButtonEnabled(True)
         self._filter.setMaximumWidth(280)
         self._filter.textChanged.connect(self._proxy.setFilterFixedString)
@@ -125,10 +125,12 @@ class CustomersScreen(QWidget):
         sites = load_sites(self._repo_root)
         counts = site_counts_by_customer(sites)
         self._model.set_data(customers, counts)
-        self._status.setText(
-            f"{len(customers)} customer{'s' if len(customers) != 1 else ''} loaded "
-            f"from {self._repo_root}"
-        )
+        if not customers:
+            self._status.setText("No customers — click 'New customer…' to add one.")
+        else:
+            self._status.setText(
+                f"{len(customers)} customer{'s' if len(customers) != 1 else ''}"
+            )
         self._table.sortByColumn(COLUMN_NAME, Qt.SortOrder.AscendingOrder)
 
     def model(self) -> CustomerTableModel:

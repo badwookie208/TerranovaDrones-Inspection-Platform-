@@ -194,7 +194,7 @@ def test_phase_table_has_gui_panel_column(workflow_text: str) -> None:
         "New Inspection → Customer & Site",
         "New Inspection → Acquisition conditions",
         "New Inspection → Process",
-        "Audit tab",
+        "Audit log tab",
     ],
 )
 def test_phase_table_names_canonical_gui_panels(

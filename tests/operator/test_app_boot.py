@@ -77,3 +77,34 @@ def test_status_bar_shows_version(qtbot):
     labels = window.statusBar().findChildren(QLabel)
     label_texts = [lbl.text() for lbl in labels]
     assert any(text.startswith("v") for text in label_texts), label_texts
+
+
+def test_status_bar_does_not_leak_repo_path(qtbot):
+    """Drift-guard: the MainWindow status bar no longer surfaces the
+    repo filesystem path. Per the 2026-06-24 newcomer assessment —
+    'repo: <path>' is debugging info that a no-code hire reads as
+    noise.
+    """
+    from PySide6.QtWidgets import QLabel
+
+    from terranova_operator.services.config import locate_repo_root
+
+    app = build_app([])
+    window = build_main_window(app)
+    qtbot.addWidget(window)
+
+    labels = window.statusBar().findChildren(QLabel)
+    label_texts = " | ".join(lbl.text() for lbl in labels)
+    assert "repo:" not in label_texts, label_texts
+    assert str(locate_repo_root()) not in label_texts, label_texts
+
+
+def test_audit_nav_entry_reads_audit_log():
+    """Drift-guard: nav-rail label matches the customer SaaS frontend's
+    sidebar entry ('Audit log'). Per the 2026-06-24 newcomer assessment
+    — drone tech moving between products sees the same name for the
+    same concept.
+    """
+    audit_entries = [e for e in NAV_ENTRIES if e.screen_id == "audit"]
+    assert len(audit_entries) == 1
+    assert audit_entries[0].label == "Audit log", audit_entries[0].label

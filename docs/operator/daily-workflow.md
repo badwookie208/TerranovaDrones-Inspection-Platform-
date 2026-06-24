@@ -34,7 +34,7 @@ tool; this page is the map across all of them.
 | 2. Scaffold site | `python -m tnv wizard site` *(solar)* / `python -m tnv wizard substation` *(substation)* | New Inspection → Customer & Site | [site-bootstrap.md](site-bootstrap.md), [substation-bootstrap.md](substation-bootstrap.md) |
 | 3. Pre-flight gate | `python -m tnv wizard preflight <site_dir>` | New Inspection → Acquisition conditions | [`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist) |
 | 4. Run pipeline | `python -m tnv detect <site_dir>` *(solar)* / `python -m tnv substation <site_dir>` | New Inspection → Process (gated until Submit) | [how-to-run.md](how-to-run.md) |
-| 5. Deliver + audit | `python -m tnv customer-pdf <site_dir>` then `python -m tnv delivery <site_dir>`; query via `python -m tnv audit-dashboard` or `python -m tnv dashboard` | New Inspection → Deliver; Audit tab for queries | [audit-dashboard.md](audit-dashboard.md) |
+| 5. Deliver + audit | `python -m tnv customer-pdf <site_dir>` then `python -m tnv delivery <site_dir>`; query via `python -m tnv audit-dashboard` or `python -m tnv dashboard` | New Inspection → Deliver; Audit log tab for queries | [audit-dashboard.md](audit-dashboard.md) |
 
 > **GUI panel column** maps each CLI phase to the corresponding
 > sub-panel in the desktop GUI's left-rail navigation. Both
