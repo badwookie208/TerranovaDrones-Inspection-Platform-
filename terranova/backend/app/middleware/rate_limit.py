@@ -10,11 +10,15 @@ Design:
   `settings.rate_limit_enabled` is False (test conftest sets ENV=test
   which leaves enabled=True; we also expose `set_rate_limit_enabled()`
   for tests that want to verify the 429 path).
-- **Key function**: `get_remote_address` (slowapi default) — uses
-  `request.client.host`. Behind a proxy this is the proxy's IP, not
-  the real client's. Pre-pilot follow-on: switch to a custom key
-  function that reads `X-Forwarded-For` once we know the hosting
-  target. See pilot-readiness-eval-2026-06-23.md C9.
+- **Key function**: `get_client_ip` (custom) — prefers the leftmost
+  IP in `X-Forwarded-For` (real client behind Render's proxy) and
+  falls back to `request.client.host` for direct connections (local
+  dev, tests). Render writes `X-Forwarded-For` with the real client
+  first and proxy hops appended — trusted because Render is the only
+  ingress path to the backend in prod. **Trust caveat**: if the
+  backend is ever made directly reachable (e.g. exposed on a public
+  IP outside Render's edge), the header becomes spoofable; revisit
+  the trust model then.
 - **Storage**: in-process memory (slowapi default). Fine for
   single-instance pilot. Multi-instance prod needs Redis backend; not
   scoped now.
@@ -33,6 +37,27 @@ from app.core.config import get_settings
 
 _settings = get_settings()
 
+
+def get_client_ip(request: Request) -> str:
+    """Real client IP, accounting for Render's reverse proxy.
+
+    Render sets `X-Forwarded-For` with the original client IP first,
+    proxy hops appended (comma-separated). We trust the leftmost
+    entry because Render is the only ingress; the header is
+    spoofable only if the backend is reachable directly (not the
+    case in prod).
+
+    Falls back to `get_remote_address` (the slowapi default,
+    `request.client.host`) when the header is absent — local dev,
+    tests, anything not behind a proxy.
+    """
+    xff = request.headers.get("X-Forwarded-For")
+    if xff:
+        first = xff.split(",", 1)[0].strip()
+        if first:
+            return first
+    return get_remote_address(request)
+
 # `enabled` is consulted at request time, NOT at module load — so tests
 # can flip it without re-importing. `default_limits=[]` is used when
 # disabled to make every check a no-op.
@@ -41,7 +66,7 @@ _default_limits = (
 )
 
 limiter = Limiter(
-    key_func=get_remote_address,
+    key_func=get_client_ip,
     default_limits=_default_limits,
     enabled=_settings.rate_limit_enabled,
     # headers_enabled=True requires every decorated route to accept a

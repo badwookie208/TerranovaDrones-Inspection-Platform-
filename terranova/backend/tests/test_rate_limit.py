@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import pytest
 
-from app.middleware.rate_limit import limiter
+from types import SimpleNamespace
+
+from app.middleware.rate_limit import get_client_ip, limiter
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +22,55 @@ def _reset_limiter_storage():
     limiter.enabled = True
     yield
     limiter.enabled = True
+
+
+# ---------------------------------------------------------------------------
+# get_client_ip — X-Forwarded-For unwrap
+# ---------------------------------------------------------------------------
+
+
+def _req(headers: dict[str, str], client_host: str = "127.0.0.1"):
+    """Synthetic Request stub with just enough surface for get_client_ip."""
+    return SimpleNamespace(
+        headers=headers,
+        client=SimpleNamespace(host=client_host),
+    )
+
+
+def test_get_client_ip_prefers_xff_first_entry():
+    """Render sets X-Forwarded-For = '<real-client>, <render-proxy>'."""
+    ip = get_client_ip(_req({"X-Forwarded-For": "203.0.113.5, 10.0.0.1"}))
+    assert ip == "203.0.113.5"
+
+
+def test_get_client_ip_strips_whitespace():
+    ip = get_client_ip(_req({"X-Forwarded-For": "  203.0.113.5  ,10.0.0.1"}))
+    assert ip == "203.0.113.5"
+
+
+def test_get_client_ip_single_xff_entry():
+    ip = get_client_ip(_req({"X-Forwarded-For": "203.0.113.5"}))
+    assert ip == "203.0.113.5"
+
+
+def test_get_client_ip_falls_back_to_remote_address_when_no_xff():
+    """Local dev / direct connection / tests — no proxy header."""
+    ip = get_client_ip(_req({}, client_host="192.168.1.10"))
+    assert ip == "192.168.1.10"
+
+
+def test_get_client_ip_falls_back_when_xff_header_blank():
+    """Defensive: an XFF header set to empty string shouldn't break."""
+    ip = get_client_ip(_req({"X-Forwarded-For": ""}, client_host="192.168.1.10"))
+    assert ip == "192.168.1.10"
+
+
+def test_get_client_ip_falls_back_when_xff_first_entry_blank():
+    """Defensive: '  , 10.0.0.1' shouldn't claim '' as the client."""
+    ip = get_client_ip(
+        _req({"X-Forwarded-For": "  , 10.0.0.1"}, client_host="192.168.1.10")
+    )
+    assert ip == "192.168.1.10"
 
 
 @pytest.mark.asyncio
