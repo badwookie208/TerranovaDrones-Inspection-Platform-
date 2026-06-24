@@ -67,9 +67,13 @@ def test_customer_onboarding_doc_exists():
 
 
 def test_customer_doc_carries_wizard_command():
-    """The canonical command operators copy-paste."""
+    """The canonical command operators copy-paste. Form is the
+    shim `tnv wizard customer` per the GUI-replaces-CLI doc audit
+    arc's D1 decision (PR γ.1, 2026-06-24) — the `python -m tnv`
+    per-module form lives in migration.md (the four-surface map)
+    only."""
     text = CUSTOMER_DOC.read_text(encoding="utf-8")
-    assert "python -m tnv wizard customer" in text
+    assert "tnv wizard customer" in text
 
 
 def test_customer_doc_lists_every_inspection_cadence():
