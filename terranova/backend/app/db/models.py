@@ -51,10 +51,27 @@ class AssetType(str, Enum):
     STRING = "string"
     MODULE = "module"
     TRACKER_ROW = "tracker_row"
-    # Substation (parked, but schema-ready)
+    # Substation — hierarchy: SITE → BAY → equipment
+    # The 9 equipment types mirror ml.inference.substation.record.ComponentClass
+    # 1:1 (its "unknown" maps to AssetType.OTHER). Pin order is checked by
+    # tests/test_substation_asset_type_parity.py.
+    BAY = "bay"
+    BUSHING = "bushing"
+    CT_PT = "ct_pt"
+    BREAKER = "breaker"
+    DISCONNECT_SWITCH = "disconnect_switch"
+    TRANSFORMER_RADIATOR = "transformer_radiator"
+    TRANSFORMER_TANK = "transformer_tank"
+    INSULATOR = "insulator"
+    CONDUCTOR = "conductor"
+    ARRESTER = "arrester"
+    # Legacy substation values — kept for backward compatibility with any
+    # rows written before the G1.α migration (0005) extended the enum.
+    # New code should prefer TRANSFORMER_TANK / TRANSFORMER_RADIATOR /
+    # the specific equipment types above. Cannot be removed without
+    # recreating the PG enum type.
     TRANSFORMER = "transformer"
     SWITCHGEAR = "switchgear"
-    BUSHING = "bushing"
     # Generic
     OTHER = "other"
 
