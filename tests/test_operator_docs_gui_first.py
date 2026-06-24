@@ -1,0 +1,115 @@
+"""Drift-guards for the GUI-replaces-CLI doc audit arc.
+
+Arc scoped at `docs/scoping/gui-replaces-cli-doc-audit-2026-06-24.md`.
+This file ships the skeleton in PR α: counts the operator-doc surface
+and pins the `migration.md` exemption. PR β / γ / δ activate the form-
+convention assertion per-doc as each sweep lands.
+
+The form convention (locked in the scoping memo, D1): operator docs
+must show `python -m tnv X` references ONLY inside
+`<details><summary>Power-user CLI</summary>` collapsed blocks; the
+default-expanded body must show the GUI walkthrough (or the
+`tnv X` shim form when a CLI fallback is the right thing). PR β
+activates the assertion for `daily-workflow.md`; PR γ for the five
+workflow docs; PR δ for the rest.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_OPERATOR_DOCS_DIR = _REPO_ROOT / "docs" / "operator"
+
+# `migration.md` is the four-surface map. Its `python -m tnv X`
+# references are load-bearing — they document the per-module CLI
+# column in the surface table. Operators debugging cross-surface
+# need this reference. See D2 in the scoping memo.
+EXEMPT_DOCS: frozenset[str] = frozenset({"migration.md"})
+
+
+def _list_operator_docs() -> list[Path]:
+    """All top-level operator-facing markdown docs. Skips subdirs
+    (e.g. `runbooks/`) since runbooks target the founder/ops audience
+    rather than the daily-flow operator — they're outside this arc's
+    scope and may legitimately reference `python -m` forms."""
+    return sorted(p for p in _OPERATOR_DOCS_DIR.glob("*.md") if p.is_file())
+
+
+def _list_non_exempt_operator_docs() -> list[Path]:
+    return [p for p in _list_operator_docs() if p.name not in EXEMPT_DOCS]
+
+
+def test_operator_docs_surface_count_unchanged():
+    """If a new operator doc is added or renamed, this fails loudly
+    so the GUI-replaces-CLI arc's drift-guard can be extended to
+    cover it. The current count is 10 docs (9 in-scope + 1 exempt).
+    """
+    docs = _list_operator_docs()
+    names = sorted(p.name for p in docs)
+    assert len(docs) == 10, (
+        f"Operator-docs surface changed (now {len(docs)} files, "
+        f"expected 10). Update EXEMPT_DOCS and the per-doc activation "
+        f"list in this file. Current files: {names}"
+    )
+
+
+def test_migration_md_is_present_and_exempted():
+    """migration.md is load-bearing per D2 of the scoping memo. If
+    it's renamed or moved, the exemption needs to follow."""
+    path = _OPERATOR_DOCS_DIR / "migration.md"
+    assert path.is_file(), (
+        f"docs/operator/migration.md is missing or moved. It's the "
+        f"four-surface map exempted from the GUI-replaces-CLI sweep "
+        f"per D2 of the scoping memo. If it's been renamed, update "
+        f"EXEMPT_DOCS in {__file__}."
+    )
+    assert "migration.md" in EXEMPT_DOCS
+
+
+def test_non_exempt_doc_count_matches_arc_plan():
+    """The scoping memo plans 9 in-scope docs (84 references). If
+    this assertion fails, either a new doc landed (extend the arc)
+    or one of the planned docs got renamed/deleted (revise the
+    scoping memo)."""
+    in_scope = _list_non_exempt_operator_docs()
+    assert len(in_scope) == 9, (
+        f"In-scope operator-doc count changed (now {len(in_scope)}, "
+        f"expected 9). Update the scoping memo at "
+        f"docs/scoping/gui-replaces-cli-doc-audit-2026-06-24.md."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Per-doc form-convention assertion. Each entry will be flipped from
+# xfail to passing as its sweep PR lands.
+# ---------------------------------------------------------------------------
+
+# Tuple of (filename, swept_yet). PR β flips `daily-workflow.md` to
+# True; PR γ flips the five workflow docs; PR δ flips the rest.
+_DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
+    ("daily-workflow.md", False),
+    ("wizard-family.md", False),
+    ("audit-dashboard.md", False),
+    ("customer-onboarding.md", False),
+    ("site-bootstrap.md", False),
+    ("substation-bootstrap.md", False),
+    ("stewardship-mode.md", False),
+    ("how-to-run.md", False),
+    ("field-reference.md", False),
+)
+
+
+def test_swept_state_matches_in_scope_docs():
+    """The _DOCS_SWEPT_STATE tuple must enumerate every in-scope doc.
+    If a doc is added/renamed in the operator surface, this fails so
+    the arc plan can be revised."""
+    in_scope_names = {p.name for p in _list_non_exempt_operator_docs()}
+    state_names = {name for name, _ in _DOCS_SWEPT_STATE}
+    assert in_scope_names == state_names, (
+        f"_DOCS_SWEPT_STATE drift from in-scope operator docs.\n"
+        f"  Missing from state: {in_scope_names - state_names}\n"
+        f"  Extra in state:     {state_names - in_scope_names}"
+    )
