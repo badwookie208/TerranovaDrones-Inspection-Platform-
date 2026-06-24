@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import asyncio
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
+from fastapi.responses import JSONResponse
+from sqlalchemy import select, text
 from sqlalchemy.exc import ProgrammingError
 
 from app.api.v1 import api_router
@@ -13,7 +16,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.sentry import init_sentry
 from app.db.models import DefectType, VerticalType
-from app.db.session import AsyncSessionLocal
+from app.db.session import AsyncSessionLocal, engine
 from app.middleware.audit import AuditMiddleware
 from app.middleware.errors import register_error_handlers
 from app.middleware.rate_limit import (
@@ -89,9 +92,23 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["health"])
     @limiter.exempt
-    async def health() -> dict:
-        # Load-balancer probes can burst freely; not part of any rate budget.
-        return {"status": "ok"}
+    async def health() -> JSONResponse:
+        # A4 pilot-readiness: probe must report DB reachability so Render's
+        # auto-recycle restarts an instance whose DB connection has died,
+        # not just whose Python process is alive. 2-second timeout so a
+        # hung DB fails the probe fast instead of holding the response.
+        # Response body is intentionally minimal — load-balancer is the
+        # consumer; details belong in Sentry/logs, not the public probe.
+        try:
+            async with asyncio.timeout(2.0):
+                async with engine.connect() as conn:
+                    await conn.execute(text("SELECT 1"))
+        except Exception:
+            return JSONResponse(
+                {"status": "unhealthy", "reason": "db"},
+                status_code=503,
+            )
+        return JSONResponse({"status": "ok"})
 
     return app
 

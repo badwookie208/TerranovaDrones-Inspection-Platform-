@@ -1,4 +1,61 @@
-async def test_health_returns_ok(client):
+"""Health-endpoint tests — A4 pilot-readiness.
+
+A4 made /health DB-aware: a healthy DB returns 200, an unreachable
+DB returns 503. Render's auto-recycle keys off this signal.
+"""
+from unittest.mock import patch
+
+import pytest
+
+
+async def test_health_returns_ok_when_db_reachable(client):
     r = await client.get("/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok"}
+
+
+async def test_health_returns_503_when_db_unreachable(client):
+    """Patch engine.connect to raise — simulates a dead DB connection
+    or a network partition between the app instance and Postgres."""
+    from app import main
+
+    async def boom():
+        raise ConnectionRefusedError("simulated DB outage")
+
+    # Patching engine.connect itself with a side_effect that raises
+    # on call (not when entering the context manager).
+    class _BoomCtx:
+        async def __aenter__(self):
+            raise ConnectionRefusedError("simulated DB outage")
+        async def __aexit__(self, *_):
+            return False
+
+    with patch.object(main, "engine") as mock_engine:
+        mock_engine.connect.return_value = _BoomCtx()
+        r = await client.get("/health")
+
+    assert r.status_code == 503
+    assert r.json() == {"status": "unhealthy", "reason": "db"}
+
+
+async def test_health_returns_503_on_query_timeout(client):
+    """A hung DB (query that never returns) must fail the probe within
+    the 2s timeout, not hold the response indefinitely."""
+    import asyncio
+
+    from app import main
+
+    class _HangCtx:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_):
+            return False
+        async def execute(self, *_a, **_k):
+            await asyncio.sleep(10)  # longer than the 2s timeout
+
+    with patch.object(main, "engine") as mock_engine:
+        mock_engine.connect.return_value = _HangCtx()
+        r = await client.get("/health")
+
+    assert r.status_code == 503
+    assert r.json()["reason"] == "db"
