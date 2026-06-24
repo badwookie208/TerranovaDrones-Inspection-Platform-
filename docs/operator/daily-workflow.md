@@ -11,11 +11,15 @@ walkthroughs (`customer-onboarding.md`, `site-bootstrap.md`,
 `audit-dashboard.md`, etc.) remain the source of truth for any one
 tool; this page is the map across all of them.
 
-> **Top-level launcher**: every command below works two ways —
-> via the consolidated launcher (`python -m tnv <subcommand>`) or
-> via the per-module path (`python -m tnv.<subcommand>`). Muscle
-> memory transfers 1:1. Bare `python -m tnv` opens the categorized
-> interactive picker if you're not sure which subcommand you need.
+> **GUI-first walkthrough**: every phase below opens with the
+> operator GUI workflow. The CLI form lives in a collapsed
+> "Power-user CLI" sidebar for scripted / headless runs. If you've
+> never opened a terminal, you never need to — the GUI does
+> everything below.
+>
+> **Open the GUI**: Start Menu → **Terranova Operator** (the
+> Start Menu shortcut is created automatically by the installer;
+> see `install.ps1` Step 8).
 
 > **Stewardship-mode notice**: methane + agriculture inspection
 > workflows are in stewardship mode per
@@ -28,24 +32,27 @@ tool; this page is the map across all of them.
 
 ## The five phases
 
-| Phase | Command(s) | GUI panel | Walkthrough |
+| Phase | GUI panel | Power-user CLI | Walkthrough |
 |---|---|---|---|
-| 1. Onboard customer | `python -m tnv wizard customer` | Customers → New customer | [customer-onboarding.md](customer-onboarding.md) |
-| 2. Scaffold site | `python -m tnv wizard site` *(solar)* / `python -m tnv wizard substation` *(substation)* | New Inspection → Customer & Site | [site-bootstrap.md](site-bootstrap.md), [substation-bootstrap.md](substation-bootstrap.md) |
-| 3. Pre-flight gate | `python -m tnv wizard preflight <site_dir>` | New Inspection → Acquisition conditions | [`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist) |
-| 4. Run pipeline | `python -m tnv detect <site_dir>` *(solar)* / `python -m tnv substation <site_dir>` | New Inspection → Process (gated until Submit) | [how-to-run.md](how-to-run.md) |
-| 5. Deliver + audit | `python -m tnv customer-pdf <site_dir>` then `python -m tnv delivery <site_dir>`; query via `python -m tnv audit-dashboard` or `python -m tnv dashboard` | New Inspection → Deliver; Audit log tab for queries | [audit-dashboard.md](audit-dashboard.md) |
+| 1. Onboard customer | Customers → New customer | `tnv wizard customer` | [customer-onboarding.md](customer-onboarding.md) |
+| 2. Scaffold site | New Inspection → Customer & Site | `tnv wizard site` *(solar)* / `tnv wizard substation` *(substation)* | [site-bootstrap.md](site-bootstrap.md), [substation-bootstrap.md](substation-bootstrap.md) |
+| 3. Pre-flight gate | New Inspection → Acquisition conditions | `tnv wizard preflight <site_dir>` | [`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist) |
+| 4. Run pipeline | New Inspection → Process (gated until Submit) | `tnv detect <site_dir>` *(solar)* / `tnv substation <site_dir>` | [how-to-run.md](how-to-run.md) |
+| 5. Deliver + audit | New Inspection → Deliver; Audit log tab for queries | `tnv customer-pdf <site_dir>` then `tnv delivery <site_dir>`; query via `tnv audit-dashboard` or `tnv dashboard` | [audit-dashboard.md](audit-dashboard.md) |
 
-> **GUI panel column** maps each CLI phase to the corresponding
-> sub-panel in the desktop GUI's left-rail navigation. Both
-> surfaces drive the same `tnv.*` primitives + emit the same audit
-> events; the GUI bundles intake panels behind a Submit gate
-> before the Process / Punchlist / Deliver pipeline panels light
-> up. See [`migration.md`](migration.md) for the full four-surface
-> map (GUI / launcher / per-module CLI / legacy PS1).
+> **GUI panel column** names each phase's sub-panel in the operator
+> GUI's left-rail navigation. The GUI bundles intake panels behind
+> a Submit gate before the Process / Punchlist / Deliver pipeline
+> panels light up. The CLI form is the shim (`tnv X`); the
+> per-module form, the top-level launcher form, and the legacy PS1
+> wrappers all map to the same primitives — see
+> [`migration.md`](migration.md) for the full four-surface map and
+> the per-module form mapping.
 
-Each phase below carries: the command(s), what it produces, when
-it runs in the customer relationship, and the deeper walkthrough.
+Each phase below carries: the GUI walkthrough, what it produces,
+when it runs in the customer relationship, and the deeper
+walkthrough. The Power-user CLI sidebar at the end of each phase
+shows the scripted-run form for CI / headless / bulk operations.
 
 ---
 
@@ -56,69 +63,97 @@ call. Produces `customers/<slug>/customer.toml` + an auto-generated
 transcript record + the inheritance source the site wizards
 cascade from.
 
-```powershell
-python -m tnv wizard customer --customer-name "Acme Energy Holdings"
-```
-
-The wizard walks ~50 fields across 14 blocks in
+**In the operator GUI**: click **Customers → New customer…** in
+the left rail. The form walks ~50 fields across 14 tabs in
 `CUSTOMER-INTAKE.md` section order. The paper form stays canonical
 (section 10 free-form context + sign-off + the site-list table
-don't fit `customer.toml`); the wizard writes the structured-field
-subset.
+don't fit `customer.toml`); the GUI writes the structured-field
+subset and the transcript record together on save.
 
-**Refuses to overwrite** an existing customer directory — archive
-manually first (`git mv customers/<slug> customers/<slug>-archived-<date>`).
+**Refuses to overwrite** an existing customer. To archive: select
+the customer row in the **Customers** table, click **Delete…** —
+the dialog explains that the directory is renamed to a hidden
+`.archived-<slug>-<timestamp>` folder under `customers/` and stays
+recoverable from a file manager.
 
 **NAICS callout**: if you type a methane or agriculture NAICS code
-(prefix `211`/`213`/`111`/`112`), the wizard prints a one-line
-stewardship-mode notice citing ADR-0025. Doesn't block; doesn't
-change `customer.toml`.
+(prefix `211`/`213`/`111`/`112`) on the customer form, the GUI
+shows an inline stewardship-mode notice citing ADR-0025 (same
+text as the CLI wizard's callout, via the shared
+`ValidationHintWidget`). Doesn't block; doesn't change
+`customer.toml`.
 
 **Deeper walkthrough**: [`customer-onboarding.md`](customer-onboarding.md).
+
+<details>
+<summary>Power-user CLI</summary>
+
+```powershell
+tnv wizard customer --customer-name "Acme Energy Holdings"
+```
+
+The wizard walks the same ~50 fields the GUI form exposes,
+prompting at the terminal. Refuses to overwrite an existing
+customer (no equivalent of the GUI's safe-archive Delete button
+in the CLI — drop into a file manager to rename the directory if
+you need to bulk-archive).
+
+</details>
 
 ---
 
 ## Phase 2 — Scaffold the site
 
 Runs **once per inspection** (or per re-flight of an existing
-site). Two variants depending on modality:
+site). Two variants depending on modality.
 
-### Solar PV
+**In the operator GUI**: click **New Inspection → Customer & Site**
+in the left rail. Pick the customer from the dropdown, type the
+site name + flight date + capacity, choose **Solar** or
+**Substation** as the vertical. The form cascades
+`[technical_defaults]` and `[economics_defaults]` out of
+`customer.toml` automatically. Click **Save draft** to persist
+under `sites/<customer>-<site>-<date>/.intake-draft.toml`.
+
+For substation work, the **NERC CIP classification** field has
+**no Enter-to-accept default** — you type the four-letter
+classification verbatim per the platform's "never silently
+classify" intent.
+
+**Cascade direction**: `customer` (Phase 1) → cascades to ↓ →
+`site` / `substation` (Phase 2) → consumed by ↓ → `preflight`
+(Phase 3) and the per-modality pipelines (Phase 4).
+
+**Deeper walkthroughs**: [`site-bootstrap.md`](site-bootstrap.md),
+[`substation-bootstrap.md`](substation-bootstrap.md).
+
+<details>
+<summary>Power-user CLI</summary>
+
+Solar PV:
 
 ```powershell
-python -m tnv wizard site `
+tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Permian Block 3" `
     --capacity-mw 75 `
     --flight-date 2026-06-15
 ```
 
-Creates `sites/<customer>-<site>-<date>/` + the subdirs the rest
-of the pipeline expects + writes `site.toml` with the canonical
-`[detect]` block. Cascades `[technical_defaults]` and
-`[economics_defaults]` out of `customer.toml`.
-
-### Substation
+Substation:
 
 ```powershell
-python -m tnv wizard substation `
+tnv wizard substation `
     --customer-slug acme-energy `
     --site-name "Acme Substation Bay 4"
 ```
 
-Same shape with the substation-specific blocks (10 vs solar's 7).
-The NERC CIP classification field has **no Enter-to-accept
-default** — you type the four-letter classification verbatim per
-the platform's "never silently classify" intent.
+Both create `sites/<customer>-<site>-<date>/` + the subdirs the
+rest of the pipeline expects + write `site.toml` with the
+canonical `[detect]` (solar) or substation-specific blocks (10
+vs solar's 7).
 
-### Cascade direction
-
-`customer` (Phase 1) → cascades to ↓ → `site` / `substation`
-(Phase 2) → consumed by ↓ → `preflight` (Phase 3) and the per-
-modality pipelines (Phase 4).
-
-**Deeper walkthroughs**: [`site-bootstrap.md`](site-bootstrap.md),
-[`substation-bootstrap.md`](substation-bootstrap.md).
+</details>
 
 ---
 
@@ -129,27 +164,40 @@ Runs **on the morning of flight**, in the field, with the paper
 + `[acquisition]` (+ `[flight]` if a DJI Pilot 2 KMZ is supplied)
 on an existing `site.toml`.
 
+**In the operator GUI**: click **New Inspection → Acquisition
+conditions** in the left rail. Transcribe the IEC §6.2
+acquisition-condition checklist from the paper form into the
+fields shown. The Submit button refuses to activate when any IEC
+threshold fails — the Process pipeline pane stays locked behind
+this gate. The GUI shows the specific failing condition inline so
+you can mark the inspection non-PV-grade or adjust the conditions.
+
+To override (winter capacity check; non-PV-grade inspection):
+toggle the **Allow non-compliant** checkbox and type the bypass
+reason in the **Bypass reason** field. The override is recorded
+in the audit log (queryable later via Phase 5).
+
+**Deeper walkthrough**:
+[`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist).
+
+<details>
+<summary>Power-user CLI</summary>
+
 ```powershell
-python -m tnv wizard preflight sites\<site-id>
+tnv wizard preflight sites\<site-id>
 ```
 
-The wizard walks the IEC §6.2 acquisition-condition checklist.
-**Refuses to mark the checklist complete** when any IEC threshold
-fails — `tnv detect` / `tnv substation` won't run against an
-unclosed gate. To override (winter capacity check; non-PV-grade
-inspection):
+Override variant:
 
 ```powershell
-python -m tnv wizard preflight sites\<site-id> `
+tnv wizard preflight sites\<site-id> `
     --allow-noncompliant `
     --bypass-reason "winter capacity check; non-PV-grade"
 ```
 
-Override is recorded in the audit log (queryable later via
-Phase 5).
+Same gate enforcement; override is recorded in the audit log.
 
-**Deeper walkthrough**:
-[`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist).
+</details>
 
 ---
 
@@ -162,99 +210,151 @@ directory with the raw R-JPEGs (solar) or thermal/UV/visual frames
 ### Ingest the SD card first
 
 Before Phase 4 runs against `<site_dir>/raw/`, stage the frames
-from the SD card and audit the visible/thermal parity + EXIF (the
-"Permian-style" failure where the mission template forgot the
-thermal payload surfaces here, not after a wasted detect run):
+from the SD card so the visible/thermal parity + EXIF check
+catches missing-payload failures here, not after a wasted detect
+run.
 
-```powershell
-python -m tnv ingest <sd-card-dir>
-```
+**In the operator GUI**: drag the SD card folder onto the
+**New Inspection → Ingest** drop zone. The audit walks the
+folder and surfaces any parity / EXIF issues before staging.
 
 See [`field-reference.md`](field-reference.md) for the M3T/H30T
 payload-tab gotchas this check covers.
 
 ### Solar PV
 
-```powershell
-python -m tnv detect sites\<site-id>
-```
-
-Runs the IEC TS 62446-3 Annex B detection pipeline: vendor
+**In the operator GUI**: with the inspection submitted, click
+**New Inspection → Process** in the left rail. The Process panel
+runs the IEC TS 62446-3 Annex B detection pipeline — vendor
 dispatch, atmospheric transmittance, NUC EXIF validation, anomaly
-classification, production-loss salvage. Writes
+classification, production-loss salvage — and writes
 `<site_dir>/analysis/anomalies.json` + `summary.json` +
-per-anomaly thumbnails.
+per-anomaly thumbnails. A live progress bar shows the per-stage
+status; cancel returns the pipeline to its pre-run state.
 
 ### Substation
 
-```powershell
-python -m tnv substation sites\<site-id>
-```
-
-Runs the per-modality substation pipeline (thermal radiometric /
-UV corona / visual RGB per `[substation]` block). Writes the
+**In the operator GUI**: same **New Inspection → Process** panel.
+With a substation site (set during Phase 2), the panel runs the
+per-modality substation pipeline (thermal radiometric / UV corona
+/ visual RGB per the `[substation]` block) and writes the
 substation-flavored `anomalies.json`.
 
 ### Stewardship-mode pipelines
 
+Methane and agriculture pipelines run in stewardship mode per
+ADR-0025: pipelines work unchanged, but no new investment goes
+there. The Process panel shows the stewardship-mode hint inline
+(via the shared `ValidationHintWidget`) when the inspection's
+vertical is methane or agriculture, citing the audit event
+`pipeline.stewardship_mode_run` (#39) that fires on every run for
+fleet visibility into the supersession decision.
+
+**Deeper walkthrough**: [`how-to-run.md`](how-to-run.md).
+
+<details>
+<summary>Power-user CLI</summary>
+
+Ingest:
+
 ```powershell
-# Stewardship per ADR-0025; runs cleanly but isn't actively advancing.
-python -m tnv methane sites\<site-id>
-python -m tnv agriculture sites\<site-id>
+tnv ingest <sd-card-dir>
 ```
 
-Both emit the `pipeline.stewardship_mode_run` audit event (#39) so
-fleet usage is visible to a future supersession decision. See
+Solar detection:
+
+```powershell
+tnv detect sites\<site-id>
+```
+
+Substation pipeline:
+
+```powershell
+tnv substation sites\<site-id>
+```
+
+Stewardship-mode pipelines (per ADR-0025; run cleanly but no new
+investment):
+
+```powershell
+tnv methane sites\<site-id>
+tnv agriculture sites\<site-id>
+```
+
+Both emit the `pipeline.stewardship_mode_run` audit event (#39)
+so fleet usage is visible to a future supersession decision. See
 [`stewardship-mode.md`](stewardship-mode.md) for the reactivation
 path.
 
-**Deeper walkthrough**: [`how-to-run.md`](how-to-run.md).
+</details>
 
 ---
 
 ## Phase 5 — Deliver + audit
 
-Two parallel things happen post-pipeline:
+Two parallel things happen post-pipeline.
 
 ### Deliver the customer bundle
 
-```powershell
-# Renders the inspection-report PDF + the offline customer portal HTML
-# under <site_dir>/deliverable/.
-python -m tnv customer-pdf sites\<site-id>
-
-# Dispatches to the configured delivery channel (email / SFTP / CMMS webhook).
-python -m tnv delivery sites\<site-id>
-```
+**In the operator GUI**: with Process complete, click
+**New Inspection → Deliver** in the left rail. The Deliver panel
+renders the inspection-report PDF + the offline customer portal
+HTML under `<site_dir>/deliverable/`, then dispatches to the
+configured delivery channel (email / SFTP / CMMS webhook). The
+panel opens the deliverable folder in Explorer on click so you
+can verify before the dispatch fires.
 
 The customer portal HTML is offline-safe (thumbnails inlined as
 base64). The PDF is the same content via Edge headless.
 
 ### Status + audit query
 
-```powershell
-# Portfolio rollup across every site (no args) or a single customer.
-python -m tnv dashboard
-python -m tnv dashboard acme-energy
-
-# Audit-log query — answers compliance-review questions like
-# "every blocked pre-flight gate in the last 30 days".
-python -m tnv audit-dashboard query `
-    --tenant acme `
-    --event-type pipeline.preflight_gate_fired `
-    --details.blocked true
-
-# SaaS-backend audit log (customer-app API mutations — distinct from
-# the per-site JSONL log that audit-dashboard queries).
-# Requires TERRANOVA_API_TOKEN env var (dev: `dev-<email>`).
-python -m tnv saas-audit tail --n 20
-python -m tnv saas-audit query --since 2026-06-01T00:00:00Z --action delete
-```
+**In the operator GUI**: click **Dashboard** for the portfolio
+rollup across every site, or click **Audit log** in the left rail
+for the per-site audit-event browser. The Audit log tab supports
+saved queries, cross-tenant rollups, and nested
+`--details.<path>` filters — see
+[`audit-dashboard.md`](audit-dashboard.md).
 
 **Deeper walkthrough**:
 [`audit-dashboard.md`](audit-dashboard.md) (operator JSONL) +
 [`../scoping/audit-logging-arc-2026-06-23.md`](../scoping/audit-logging-arc-2026-06-23.md)
 (SaaS API).
+
+<details>
+<summary>Power-user CLI</summary>
+
+Render + dispatch:
+
+```powershell
+tnv customer-pdf sites\<site-id>
+tnv delivery sites\<site-id>
+```
+
+Status + audit (operator JSONL — per-site files under
+`<site_dir>/analysis/audit_log.jsonl`):
+
+```powershell
+tnv dashboard
+tnv dashboard acme-energy
+tnv audit-dashboard query `
+    --tenant acme `
+    --event-type pipeline.preflight_gate_fired `
+    --details.blocked true
+```
+
+**SaaS-backend audit log** (customer-app API mutations — distinct
+from the per-site JSONL log above; scripted use only). Requires
+the `TERRANOVA_API_TOKEN` env var (dev: `dev-<email>`; prod:
+Clerk JWT). Operator-side daily flow does NOT need this — the
+GUI's Audit log tab reads the per-site JSONL files directly:
+
+```powershell
+tnv saas-audit tail --n 20
+tnv saas-audit query --since 2026-06-01T00:00:00Z --action delete
+```
+
+</details>
 
 ---
 
@@ -264,7 +364,7 @@ python -m tnv saas-audit query --since 2026-06-01T00:00:00Z --action delete
 |---|---|
 | "Which wizard do I run?" | [`wizard-family.md`](wizard-family.md) — decision table + cascade diagram |
 | Pre-flight gate refuses to close | [`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist) — IEC §6.2 threshold reference |
-| `tnv detect` errored mid-run | [`audit-dashboard.md`](audit-dashboard.md) — query the failing pipeline events |
+| Process pipeline errored mid-run | [`audit-dashboard.md`](audit-dashboard.md) — query the failing pipeline events |
 | "Is methane work allowed?" | [`stewardship-mode.md`](stewardship-mode.md) — ADR-0025 posture + reactivation template |
 | Migrating from `bin/tnv-new-*.ps1` | [`migration.md`](migration.md) — 1:1 wizard mapping |
 
@@ -280,7 +380,7 @@ python -m tnv saas-audit query --since 2026-06-01T00:00:00Z --action delete
   posture + reactivation template (cited from Phase 1 + Phase 4).
 - [`how-to-run.md`](how-to-run.md) — the original Windows-laptop
   setup guide; pre-dates this rollup but covers GUI surfaces this
-  CLI walkthrough doesn't.
+  walkthrough doesn't.
 - [`migration.md`](migration.md) — `bin/tnv-new-*.ps1` ↔ wizard
   mapping for operators migrating from the legacy scripts.
 
