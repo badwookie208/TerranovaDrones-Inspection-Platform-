@@ -6,10 +6,13 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.schemas.common import Paginated
+from app.schemas.defect import (
+    SubstationDefectBatchIngest, SubstationDefectBatchResult,
+)
 from app.schemas.inspection import InspectionCreate, InspectionRead, InspectionUpdate
-from app.services import inspection_service
+from app.services import defect_service, inspection_service
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
 
@@ -66,3 +69,31 @@ async def delete_inspection(
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await inspection_service.delete(session, user.organization_id, inspection_id)
+
+
+@router.post(
+    "/{inspection_id}/substation-defects",
+    response_model=SubstationDefectBatchResult,
+    status_code=status.HTTP_201_CREATED,
+)
+async def ingest_substation_defects(
+    inspection_id: UUID,
+    payload: SubstationDefectBatchIngest,
+    user: CurrentUser = Depends(require_role("admin", "analyst")),
+    session: AsyncSession = Depends(get_db),
+) -> SubstationDefectBatchResult:
+    """Batch-ingest operator-side `SubstationDetection` records as Defects.
+
+    Called by `tnv.delivery` once per inspection. Idempotent via
+    `(inspection_id, source_detection_id)` unique constraint. Per-row
+    errors are collected and returned alongside the inserted count;
+    a bad row doesn't abort the batch.
+
+    Restricted to `admin` + `analyst` roles — viewers + field_techs
+    are read-only on defects (only admins/analysts trigger ingestion).
+    The operator-side `tnv` CLI uses a dev-bearer or admin Clerk token
+    when it calls this endpoint.
+    """
+    return await defect_service.batch_ingest_substation_defects(
+        session, user.organization_id, inspection_id, payload,
+    )

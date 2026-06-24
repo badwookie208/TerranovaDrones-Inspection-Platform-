@@ -41,6 +41,10 @@ class DefectBase(BaseModel):
     confidence: float | None = Field(None, ge=0, le=1)
     recommended_action: str | None = None
     notes: str | None = None
+    # Substation-only per-defect NERC CIP classification; null for solar.
+    nerc_cip_classification: str | None = None
+    # Operator-side detection_id for idempotent batch ingestion.
+    source_detection_id: UUID | None = None
 
 
 class DefectCreate(DefectBase):
@@ -65,3 +69,38 @@ class DefectRead(DefectBase):
     resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Batch ingestion (G1.γ.1 endpoint)
+# ---------------------------------------------------------------------------
+
+
+class SubstationDefectIngestItem(BaseModel):
+    """One operator-side `SubstationDetection` projected for SaaS storage.
+
+    Operator-side does the head/component → defect_type_code mapping
+    before POSTing so the SaaS just stores what it's told. `bay_id_text`
+    is looked up against `Asset.external_id` for `(site_id, asset_type=BAY)`
+    per the G1.β round-trip contract.
+    """
+    source_detection_id: UUID
+    defect_type_code: str = Field(..., min_length=1, max_length=64)
+    bay_id_text: str = Field(..., min_length=1, max_length=255)
+    severity: int = Field(..., ge=1, le=5)
+    nerc_cip_classification: str
+    location: GeoPoint | None = None
+    delta_temp_c: float | None = None
+    confidence: float | None = Field(None, ge=0, le=1)
+    recommended_action: str | None = None
+    notes: str | None = None
+
+
+class SubstationDefectBatchIngest(BaseModel):
+    defects: list[SubstationDefectIngestItem]
+
+
+class SubstationDefectBatchResult(BaseModel):
+    inserted: int
+    skipped_duplicate: int
+    errors: list[dict]

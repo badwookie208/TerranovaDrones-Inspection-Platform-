@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Column, String, Integer, BigInteger, Float, Boolean, DateTime, ForeignKey,
-    Text, Index, Enum as SAEnum, UniqueConstraint
+    Text, Index, Enum as SAEnum, UniqueConstraint, text
 )
 from sqlalchemy.dialects.postgresql import UUID as PgUUID, JSONB
 from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
@@ -348,6 +348,19 @@ class Defect(Base, TimestampMixin):
         PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Substation per-defect NERC CIP classification (G1.γ.1, 2026-06-24).
+    # Nullable: solar defects + any defect the operator hasn't classified
+    # have NULL. Drives role-gated reads: viewers see NULL or 'public';
+    # admins see everything. Mirrors operator-side
+    # `SubstationDetection.nerc_cip_classification`.
+    nerc_cip_classification: Mapped[NercCipClassification | None] = mapped_column(
+        _pg_enum(NercCipClassification), nullable=True,
+    )
+    # Operator-side `SubstationDetection.detection_id`. Enables
+    # idempotent batch ingestion via UniqueConstraint with inspection_id.
+    source_detection_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), nullable=True,
+    )
 
     inspection = relationship("Inspection", back_populates="defects")
     asset = relationship("Asset", back_populates="defects")
@@ -358,6 +371,15 @@ class Defect(Base, TimestampMixin):
         Index("idx_defects_asset", "asset_id"),
         Index("idx_defects_severity", "severity"),
         Index("idx_defects_status", "status"),
+        Index(
+            "idx_defects_nerc_cip",
+            "nerc_cip_classification",
+            postgresql_where=text("nerc_cip_classification IS NOT NULL"),
+        ),
+        UniqueConstraint(
+            "inspection_id", "source_detection_id",
+            name="uq_defects_source_detection_per_inspection",
+        ),
     )
 
 

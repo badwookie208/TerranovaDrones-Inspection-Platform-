@@ -524,6 +524,12 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # can role-gate UI, but the row identity itself comes from the
     # authenticated session, not from user input.
     ("GET", "/api/v1/users/me"),
+    # Substation-defect batch ingestion. Multi-tenant isolation
+    # enforced inside `defect_service.batch_ingest_substation_defects`
+    # via the `Inspection JOIN Site WHERE Site.organization_id = :org`
+    # check at the top — same pattern as the other inspection-scoped
+    # endpoints. Role-gated to admin/analyst at the dependency layer.
+    ("POST", "/api/v1/inspections/{inspection_id}/substation-defects"),
     # Clerk webhooks — webhook endpoint authenticated by Clerk
     # signature; multi-tenant N/A (creates orgs / users, doesn't read
     # cross-tenant data). Path is `/clerk/webhook` (singular) per

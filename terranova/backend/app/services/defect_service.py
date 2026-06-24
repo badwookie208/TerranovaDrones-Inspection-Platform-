@@ -1,19 +1,50 @@
-"""Defect CRUD, scoped via Inspection → Site → Organization."""
+"""Defect CRUD, scoped via Inspection → Site → Organization.
+
+NERC CIP role gating (G1.γ.1, 2026-06-24)
+-----------------------------------------
+Substation defects carry per-defect `nerc_cip_classification`
+(BCSI / CEII / public / unknown / NULL). Viewers see only `public`
+or `NULL` defects; admins + analysts + field_techs see everything.
+The filter is applied at the SQL layer (so list pagination counts
+match what's visible) and at the single-fetch layer (so a viewer
+hitting `/defects/{id}` on a BCSI defect gets 404, not 403 — same
+information-theoretic isolation as multi-tenant boundaries).
+"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.db.models import Defect, DefectStatus, Inspection, Site
+from app.db.models import (
+    Asset, AssetType, Defect, DefectStatus, DefectType, Inspection,
+    NercCipClassification, Site, VerticalType,
+)
 from app.ingestion.storage import ObjectStore
-from app.schemas.defect import AssetCrumb, AssetPath, DefectCreate, DefectRead, DefectUpdate
+from app.schemas.defect import (
+    AssetCrumb, AssetPath, DefectCreate, DefectRead, DefectUpdate,
+    SubstationDefectBatchIngest, SubstationDefectBatchResult,
+)
 from app.services._geo import geopoint_to_ewkt, wkb_to_geopoint
+
+
+#: Roles that bypass the NERC CIP gate. Viewers and field_techs are
+#: read-only on the customer-facing surface; only admins + analysts
+#: have the workflow need (compliance review, defect triage) for
+#: BCSI/CEII visibility. Field techs walk public bays only.
+_ROLES_BYPASSING_NERC_CIP_GATE: frozenset[str] = frozenset({"admin", "analyst"})
+
+
+def _user_can_see_classified(user_role: str | None) -> bool:
+    """A user can see BCSI/CEII defects iff their role is in the gate-
+    bypass set. Unknown roles (None or unrecognized strings) default
+    to denied — fail closed."""
+    return user_role in _ROLES_BYPASSING_NERC_CIP_GATE
 
 
 def _status_from_str(v: str) -> DefectStatus:
@@ -23,6 +54,17 @@ def _status_from_str(v: str) -> DefectStatus:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"Invalid defect status: {v}",
+        ) from e
+
+
+def _nerc_cip_from_str(v: str) -> NercCipClassification:
+    try:
+        return NercCipClassification(v)
+    except ValueError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Invalid nerc_cip_classification: {v} "
+            f"(must be one of BCSI / CEII / public / unknown)",
         ) from e
 
 
@@ -48,6 +90,12 @@ def _to_read(d: Defect) -> DefectRead:
         acknowledged_at=d.acknowledged_at,
         acknowledged_by=d.acknowledged_by,
         resolved_at=d.resolved_at,
+        nerc_cip_classification=(
+            d.nerc_cip_classification.value
+            if d.nerc_cip_classification is not None
+            else None
+        ),
+        source_detection_id=d.source_detection_id,
         created_at=d.created_at,
         updated_at=d.updated_at,
     )
@@ -76,6 +124,7 @@ async def list_for_org(
     date_to: datetime | None,
     page: int,
     page_size: int,
+    user_role: str | None = None,
 ) -> tuple[list[DefectRead], int]:
     base = (
         select(Defect)
@@ -95,6 +144,16 @@ async def list_for_org(
         base = base.where(Defect.created_at >= date_from)
     if date_to is not None:
         base = base.where(Defect.created_at <= date_to)
+    # NERC CIP gate: viewers + field_techs see only NULL or 'public'
+    # defects. Admins + analysts see everything. Filter is on the
+    # subquery so the pagination count matches what's visible.
+    if not _user_can_see_classified(user_role):
+        base = base.where(
+            or_(
+                Defect.nerc_cip_classification.is_(None),
+                Defect.nerc_cip_classification == NercCipClassification.PUBLIC,
+            )
+        )
 
     total = (
         await session.execute(select(func.count()).select_from(base.subquery()))
@@ -107,8 +166,22 @@ async def list_for_org(
     return [_to_read(d) for d in result.scalars().all()], total
 
 
-async def get(session: AsyncSession, org_id: UUID, defect_id: UUID) -> DefectRead:
+async def get(
+    session: AsyncSession,
+    org_id: UUID,
+    defect_id: UUID,
+    user_role: str | None = None,
+) -> DefectRead:
     d = await _load(session, org_id, defect_id)
+    # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/unknown
+    # defect get 404 (same information-theoretic isolation as multi-
+    # tenant boundaries — discriminating 403/404 would leak existence).
+    if (
+        d.nerc_cip_classification is not None
+        and d.nerc_cip_classification != NercCipClassification.PUBLIC
+        and not _user_can_see_classified(user_role)
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")
     return _to_read(d)
 
 
@@ -126,17 +199,155 @@ async def create(
         if location is not None
         else None
     )
+    nerc_cip = data.pop("nerc_cip_classification", None)
+    nerc_cip_val = _nerc_cip_from_str(nerc_cip) if nerc_cip is not None else None
 
     defect = Defect(
         inspection_id=inspection_id,
         status=status_val,
         location=location_ewkt,
+        nerc_cip_classification=nerc_cip_val,
         **data,
     )
     session.add(defect)
     await session.commit()
     await session.refresh(defect)
     return _to_read(defect)
+
+
+# ---------------------------------------------------------------------------
+# Batch ingestion for operator-side substation detections (G1.γ.1)
+# ---------------------------------------------------------------------------
+
+
+async def batch_ingest_substation_defects(
+    session: AsyncSession,
+    org_id: UUID,
+    inspection_id: UUID,
+    payload: SubstationDefectBatchIngest,
+) -> SubstationDefectBatchResult:
+    """Insert operator-side `SubstationDetection` records as Defects.
+
+    Per-defect resolution:
+      1. `defect_type_code` → look up `DefectType` row for vertical=substation
+      2. `bay_id_text` → look up `Asset` where `(site_id, asset_type=BAY,
+         external_id=bay_id_text)` per the G1.β contract
+      3. `(inspection_id, source_detection_id)` already exists → skip (idempotent)
+      4. Otherwise insert
+
+    Per-row errors are collected + returned in `errors`; the batch is
+    committed as a whole at the end (no all-or-nothing semantics — a
+    bad row doesn't abort the good ones).
+    """
+    # Verify the inspection belongs to the org + grab its site_id for
+    # the bay lookup.
+    insp_result = await session.execute(
+        select(Inspection.id, Inspection.site_id)
+        .join(Site, Inspection.site_id == Site.id)
+        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+    )
+    insp_row = insp_result.one_or_none()
+    if insp_row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
+    site_id = insp_row.site_id
+
+    # Pre-load the defect_type taxonomy for substation; cheap (~15 rows).
+    type_rows = await session.execute(
+        select(DefectType.id, DefectType.code).where(
+            DefectType.vertical == VerticalType.SUBSTATION
+        )
+    )
+    type_id_by_code = {r.code: r.id for r in type_rows.all()}
+
+    # Pre-load existing source_detection_ids on this inspection for
+    # idempotency.
+    existing_rows = await session.execute(
+        select(Defect.source_detection_id).where(
+            Defect.inspection_id == inspection_id,
+            Defect.source_detection_id.is_not(None),
+        )
+    )
+    existing_source_ids = {r.source_detection_id for r in existing_rows.all()}
+
+    inserted = 0
+    skipped_duplicate = 0
+    errors: list[dict] = []
+
+    for item in payload.defects:
+        try:
+            if item.source_detection_id in existing_source_ids:
+                skipped_duplicate += 1
+                continue
+
+            defect_type_id = type_id_by_code.get(item.defect_type_code)
+            if defect_type_id is None:
+                errors.append({
+                    "source_detection_id": str(item.source_detection_id),
+                    "error": (
+                        f"defect_type_code {item.defect_type_code!r} not in "
+                        f"substation taxonomy (run migration 0005 if missing)"
+                    ),
+                })
+                continue
+
+            bay_result = await session.execute(
+                select(Asset.id).where(
+                    Asset.site_id == site_id,
+                    Asset.asset_type == AssetType.BAY,
+                    Asset.external_id == item.bay_id_text,
+                )
+            )
+            asset_id = bay_result.scalar_one_or_none()
+            if asset_id is None:
+                errors.append({
+                    "source_detection_id": str(item.source_detection_id),
+                    "error": (
+                        f"bay_id_text {item.bay_id_text!r} not found as an "
+                        f"Asset.external_id with asset_type=BAY on this site "
+                        f"(create the BAY asset via POST /api/v1/assets first)"
+                    ),
+                })
+                continue
+
+            location_ewkt = None
+            if item.location is not None:
+                loc = item.location.model_dump()
+                location_ewkt = f"SRID=4326;POINT({loc['lng']} {loc['lat']})"
+
+            nerc_cip_val = _nerc_cip_from_str(item.nerc_cip_classification)
+
+            defect = Defect(
+                inspection_id=inspection_id,
+                asset_id=asset_id,
+                defect_type_id=defect_type_id,
+                severity=item.severity,
+                status=DefectStatus.NEW,
+                location=location_ewkt,
+                delta_temp_c=item.delta_temp_c,
+                confidence=item.confidence,
+                recommended_action=item.recommended_action,
+                notes=item.notes,
+                nerc_cip_classification=nerc_cip_val,
+                source_detection_id=item.source_detection_id,
+            )
+            session.add(defect)
+            # Track the just-added source_id so a duplicate within the
+            # same batch is skipped on the second occurrence.
+            existing_source_ids.add(item.source_detection_id)
+            inserted += 1
+        except HTTPException as exc:
+            # _nerc_cip_from_str etc. raise these for invalid enum values.
+            errors.append({
+                "source_detection_id": str(item.source_detection_id),
+                "error": str(exc.detail),
+            })
+
+    await session.commit()
+    return SubstationDefectBatchResult(
+        inserted=inserted,
+        skipped_duplicate=skipped_duplicate,
+        errors=errors,
+    )
 
 
 async def update(
