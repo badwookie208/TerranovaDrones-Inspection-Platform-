@@ -91,12 +91,12 @@ def test_non_exempt_doc_count_matches_arc_plan():
 # PR γ flips the five workflow docs; PR δ flips the rest.
 _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
     ("daily-workflow.md", True),  # PR β (2026-06-24)
-    ("wizard-family.md", False),
+    ("wizard-family.md", True),  # PR γ.1 (2026-06-24)
     ("audit-dashboard.md", False),
-    ("customer-onboarding.md", False),
+    ("customer-onboarding.md", True),  # PR γ.1 (2026-06-24)
     ("site-bootstrap.md", False),
     ("substation-bootstrap.md", False),
-    ("stewardship-mode.md", False),
+    ("stewardship-mode.md", True),  # PR γ.1 (2026-06-24)
     ("how-to-run.md", False),
     ("field-reference.md", False),
 )

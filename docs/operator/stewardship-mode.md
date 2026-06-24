@@ -45,10 +45,10 @@ emit (below) is the only operational signal.
 
 ## Affected pipelines
 
-| Module | CLI entry point | Stewarded since |
+| Module | Operator entry point | Stewarded since |
 |---|---|---|
-| `tnv.methane` | `python -m tnv methane <site_dir>` | 2026-06-21 (ADR-0025) |
-| `tnv.agriculture` | `python -m tnv agriculture <site_dir>` | 2026-06-21 (ADR-0025) |
+| `tnv.methane` | **New Inspection → Process** in the operator GUI (vertical = methane); CLI fallback `tnv methane <site_dir>` | 2026-06-21 (ADR-0025) |
+| `tnv.agriculture` | **New Inspection → Process** in the operator GUI (vertical = agriculture); CLI fallback `tnv agriculture <site_dir>` | 2026-06-21 (ADR-0025) |
 
 Both orchestrators emit one info-severity
 `pipeline.stewardship_mode_run` audit event at run start (see
@@ -75,8 +75,8 @@ inspection:
 - Same deliverable bundle shape under
   `<site_dir>/deliverable/`.
 - Same audit-log retention + tenant-isolation guarantees.
-- Same wizard-family scaffolders (`tnv.wizard customer`,
-  `tnv.wizard site`) — though new customer onboarding for
+- Same wizard-family scaffolders (`tnv wizard customer`,
+  `tnv wizard site`) — though new customer onboarding for
   stewarded NAICS codes surfaces an info callout (see
   [Customer onboarding](#customer-onboarding) below).
 
@@ -140,7 +140,7 @@ and the maintenance-quality reason is X" signal at the PR.
 ## Customer onboarding
 
 The customer-onboarding wizard
-([`tnv.wizard customer`](customer-onboarding.md)) recognises
+([`tnv wizard customer`](customer-onboarding.md)) recognises
 common O&G + agriculture NAICS prefixes and surfaces a one-line
 info callout at the `naics` prompt:
 
@@ -186,38 +186,48 @@ Payload always carries:
 
 ### Query the fleet's stewardship usage
 
-The [audit-dashboard CLI](audit-dashboard.md) exposes the
-event for both per-site + cross-tenant queries:
+**In the operator GUI**: open the **Audit log** tab in the left
+rail and filter by event type `pipeline.stewardship_mode_run`.
+For cross-tenant rollups, toggle **Cross-tenant** mode (requires
+an operator name); for nested filters on the event details (e.g.
+`adr_reference = ADR-0025`), use the nested-details filter row.
+See [`audit-dashboard.md`](audit-dashboard.md) for the full
+filter reference.
 
-```bash
+The volume answer (how many stewardship runs the fleet recorded
+in the trailing 90 days) is what informs future supersession
+decisions — if a stewarded modality keeps seeing real fleet
+usage, the case for reactivation strengthens.
+
+<details>
+<summary>Power-user CLI</summary>
+
+```powershell
 # Per-tenant fleet usage:
-python -m tnv audit-dashboard query \
-    --tenant-id <slug> \
+tnv audit-dashboard query `
+    --tenant-id <slug> `
     --event-type pipeline.stewardship_mode_run
 
 # Cross-tenant (requires operator + --cross-tenant; see audit-dashboard.md):
-python -m tnv audit-dashboard query \
-    --cross-tenant \
-    --operator <name> \
+tnv audit-dashboard query `
+    --cross-tenant `
+    --operator <name> `
     --event-type pipeline.stewardship_mode_run
 
 # Just methane:
-python -m tnv audit-dashboard query \
-    --tenant-id <slug> \
-    --event-type pipeline.stewardship_mode_run \
+tnv audit-dashboard query `
+    --tenant-id <slug> `
+    --event-type pipeline.stewardship_mode_run `
     --domain methane
 
 # Filter on the canonical ADR cite in the payload:
-python -m tnv audit-dashboard query \
-    --tenant-id <slug> \
-    --event-type pipeline.stewardship_mode_run \
+tnv audit-dashboard query `
+    --tenant-id <slug> `
+    --event-type pipeline.stewardship_mode_run `
     --details.adr_reference ADR-0025
 ```
 
-The volume answer (how many stewardship runs the fleet
-recorded in the trailing 90 days) is what informs future
-supersession decisions — if a stewarded modality keeps seeing
-real fleet usage, the case for reactivation strengthens.
+</details>
 
 ---
 
