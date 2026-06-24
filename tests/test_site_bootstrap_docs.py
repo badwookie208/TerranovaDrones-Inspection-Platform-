@@ -65,9 +65,13 @@ def test_site_bootstrap_doc_exists():
 
 
 def test_site_bootstrap_doc_carries_wizard_command():
-    """Drift-guard: the canonical command operators copy-paste."""
+    """Drift-guard: the canonical command operators copy-paste.
+    Form is the shim `tnv wizard site` per the GUI-replaces-CLI
+    doc audit arc's D1 decision (PR γ.2, 2026-06-24) — the
+    `python -m tnv` per-module form lives in migration.md (the
+    four-surface map) only."""
     text = SITE_BOOTSTRAP_DOC.read_text(encoding="utf-8")
-    assert "python -m tnv wizard site" in text
+    assert "tnv wizard site" in text
 
 
 def test_site_bootstrap_doc_lists_every_known_aircraft():

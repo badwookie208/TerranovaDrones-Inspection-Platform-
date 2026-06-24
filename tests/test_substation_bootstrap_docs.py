@@ -61,9 +61,13 @@ def test_substation_bootstrap_doc_exists():
 
 
 def test_substation_doc_carries_wizard_command():
-    """The canonical command operators copy-paste."""
+    """The canonical command operators copy-paste. Form is the
+    shim `tnv wizard substation` per the GUI-replaces-CLI doc
+    audit arc's D1 decision (PR γ.2, 2026-06-24) — the
+    `python -m tnv` per-module form lives in migration.md (the
+    four-surface map) only."""
     text = SUBSTATION_DOC.read_text(encoding="utf-8")
-    assert "python -m tnv wizard substation" in text
+    assert "tnv wizard substation" in text
 
 
 def test_substation_doc_lists_every_nerc_cip_classification():

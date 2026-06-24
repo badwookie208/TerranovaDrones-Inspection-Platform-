@@ -5,12 +5,14 @@
 > site / substation) with a quick decision table for "which
 > wizard do I run?".
 
-Operator-facing walkthrough for `python -m tnv wizard substation` —
-the interactive scaffolder that creates `sites/<short_id>/` + the
-canonical substation `site.toml` for a new substation inspection.
+Operator-facing walkthrough for the **New Inspection → Customer
+& Site** panel in the operator GUI (vertical = substation;
+equivalent CLI: `tnv wizard substation`) — the interactive
+scaffolder that creates `sites/<short_id>/` + the canonical
+substation `site.toml` for a new substation inspection.
 
 Sibling of the solar [site-bootstrap wizard](site-bootstrap.md).
-Use `python -m tnv wizard substation` for any substation inspection
+Set the vertical to **substation** for any substation inspection
 — the schema, compliance gates, and per-modality dispatch differ
 materially from solar.
 
@@ -30,9 +32,22 @@ section below.
 
 ## Quick start
 
+**In the operator GUI**: click **New Inspection → Customer & Site**
+in the left rail. Pick the customer from the dropdown, set the
+vertical to **substation**, type the site name + bay ID + voltage
+level (kV) + modality + flight date, and fill the remaining
+`[site]` / `[flight]` / `[substation]` blocks. The NERC CIP
+classification has its own gate panel — see
+[NERC CIP](#nerc-cip-classification-load-bearing-safety-gate)
+below. Save the draft when done; the **Submit** gate unlocks
+the Process panel once the intake is complete.
+
+<details>
+<summary>Power-user CLI</summary>
+
 ```powershell
 # Preferred — customer profile cascade
-python -m tnv wizard substation `
+tnv wizard substation `
     --customer-slug utility-co `
     --site-name "Acme Substation Bay 4" `
     --bay-id "Bay 4 / 138kV / Breaker 4-3" `
@@ -41,13 +56,13 @@ python -m tnv wizard substation `
     --flight-date 2026-06-15
 
 # Ad-hoc / prospect substation (no customer profile yet)
-python -m tnv wizard substation `
+tnv wizard substation `
     --customer-name "Prospect Utility" `
     --site-name "Demo Substation" `
     --modality thermal_radiometric
 
 # Legacy fixture (site pre-dates the PR #105 pre-flight gate)
-python -m tnv wizard substation `
+tnv wizard substation `
     --customer-slug utility-co `
     --site-name "Legacy Bay 7" `
     --legacy-fixture
@@ -58,9 +73,11 @@ All CLI flags are optional except the customer identity
 interactively. The wizard accepts both PowerShell-style and POSIX
 quoting.
 
+</details>
+
 ---
 
-## When to use this wizard vs `python -m tnv wizard site`
+## When to use this wizard vs the solar `tnv wizard site`
 
 | Use the substation wizard if... | Use the solar wizard if... |
 |---|---|
@@ -272,7 +289,7 @@ site risks losing it.
 ## Example transcript
 
 ```
-$ python -m tnv wizard substation --customer-slug utility-co --site-name "Acme Substation" --bay-id "Bay 4 / 138kV" --voltage-level-kv 138 --modality thermal_radiometric --flight-date 2026-06-15
+$ tnv wizard substation --customer-slug utility-co --site-name "Acme Substation" --bay-id "Bay 4 / 138kV" --voltage-level-kv 138 --modality thermal_radiometric --flight-date 2026-06-15
 
 Substation site-bootstrap wizard — scaffolds a new sites/<id>/
 directory + writes the canonical substation site.toml. Press
@@ -436,11 +453,12 @@ Migrate by replacing:
 .\bin\tnv-new-site.ps1 -CustomerSlug utility-co -SiteName "Acme Substation" -CapacityMW 0 -FlightDate 2026-06-15
 ```
 
-with:
+with **New Inspection → Customer & Site** in the operator GUI
+(vertical = substation), or the equivalent CLI:
 
 ```powershell
-# New
-python -m tnv wizard substation --customer-slug utility-co --site-name "Acme Substation" --flight-date 2026-06-15
+# New (CLI)
+tnv wizard substation --customer-slug utility-co --site-name "Acme Substation" --flight-date 2026-06-15
 ```
 
 The substation wizard prompts interactively for fields the PS1

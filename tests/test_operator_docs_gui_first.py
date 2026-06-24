@@ -94,8 +94,8 @@ _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
     ("wizard-family.md", True),  # PR γ.1 (2026-06-24)
     ("audit-dashboard.md", False),
     ("customer-onboarding.md", True),  # PR γ.1 (2026-06-24)
-    ("site-bootstrap.md", False),
-    ("substation-bootstrap.md", False),
+    ("site-bootstrap.md", True),  # PR γ.2 (2026-06-24)
+    ("substation-bootstrap.md", True),  # PR γ.2 (2026-06-24)
     ("stewardship-mode.md", True),  # PR γ.1 (2026-06-24)
     ("how-to-run.md", False),
     ("field-reference.md", False),
