@@ -92,13 +92,13 @@ def test_non_exempt_doc_count_matches_arc_plan():
 _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
     ("daily-workflow.md", True),  # PR β (2026-06-24)
     ("wizard-family.md", True),  # PR γ.1 (2026-06-24)
-    ("audit-dashboard.md", False),
+    ("audit-dashboard.md", True),  # PR δ (2026-06-24) — arc complete
     ("customer-onboarding.md", True),  # PR γ.1 (2026-06-24)
     ("site-bootstrap.md", True),  # PR γ.2 (2026-06-24)
     ("substation-bootstrap.md", True),  # PR γ.2 (2026-06-24)
     ("stewardship-mode.md", True),  # PR γ.1 (2026-06-24)
-    ("how-to-run.md", False),
-    ("field-reference.md", False),
+    ("how-to-run.md", True),  # PR δ (2026-06-24) — arc complete
+    ("field-reference.md", True),  # PR δ (2026-06-24) — arc complete
 )
 
 

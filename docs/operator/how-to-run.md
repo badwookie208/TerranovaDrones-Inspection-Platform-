@@ -9,11 +9,12 @@ you remember isn't where you expect it, see
 [`migration.md`](migration.md) — most of those flows now live inside
 the GUI.
 
-> **Looking for the CLI-only walkthrough?** See
+> **Looking for the GUI-first end-to-end walkthrough?** See
 > [`daily-workflow.md`](daily-workflow.md) for the five-phase
-> `python -m tnv` map (customer → site → preflight → pipeline →
-> deliver + audit). This page covers Windows setup + GUI; that
-> page covers the command-line equivalents end-to-end.
+> map (customer → site → preflight → pipeline → deliver +
+> audit), GUI-primary with collapsed Power-user CLI sidebars.
+> This page covers Windows setup + GUI; that page covers the
+> full per-phase walkthrough end-to-end.
 
 > **Stewardship-mode notice**: methane + agriculture inspection
 > workflows are in stewardship mode per
@@ -217,11 +218,20 @@ hasn't transcribed the paper `PRE-FLIGHT-INTAKE.md` form into the
 `[pre_flight_gate]` block of `site.toml`. Closes the audit gap where
 a forgotten paper form left no platform-side trace.
 
-**Recommended path — interactive wizard:**
+**Recommended path — operator GUI**: open **New Inspection →
+Acquisition conditions** in the operator GUI; transcribe the
+paper `PRE-FLIGHT-INTAKE.md` form into the fields shown. The
+Submit gate refuses to activate when any IEC threshold fails; the
+Process panel stays locked behind that gate.
+
+<details>
+<summary>Power-user CLI</summary>
 
 ```
-python -m tnv wizard preflight sites\<site-id>
+tnv wizard preflight sites\<site-id>
 ```
+
+</details>
 
 Walks you through ~12 questions mirroring the paper form: who confirmed,
 when, the IEC §6.2 acquisition values (irradiance / wind / sun
@@ -231,10 +241,12 @@ KMZ, refuses to mark the checklist complete when an IEC threshold
 fails (use `--allow-noncompliant "<reason>"` to override and record
 the *why* in the audit log), and confirms before writing.
 
-Example transcript with KMZ auto-populate:
+Example transcript with KMZ auto-populate (CLI form shown; the
+GUI surfaces the same fields in the Acquisition conditions
+panel):
 
 ```
-$ python -m tnv wizard preflight sites\acme-east-2026-06-07
+$ tnv wizard preflight sites\acme-east-2026-06-07
 PRE-FLIGHT-INTAKE wizard for sites\acme-east-2026-06-07
 Confirmed by (pilot name): A. Operator
 DJI Pilot 2 KMZ path (or blank to skip): missions\acme-east.kmz
