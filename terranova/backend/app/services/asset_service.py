@@ -1,4 +1,24 @@
-"""Asset CRUD with hierarchy support, scoped via Site → Organization."""
+"""Asset CRUD with hierarchy support, scoped via Site → Organization.
+
+Substation hierarchy enforcement (G1.β, 2026-06-24)
+---------------------------------------------------
+The substation asset hierarchy is `SITE → BAY → equipment`. The
+service layer validates new substation assets (create + update of
+asset_type / parent_id) against the contract:
+
+  - `BAY` assets MUST have `parent_id = None` (Site is the implicit
+    parent; BAYs are top-level under their Site).
+  - `SUBSTATION_EQUIPMENT` assets (bushing / ct_pt / breaker /
+    disconnect_switch / transformer_radiator / transformer_tank /
+    insulator / conductor / arrester) MUST have a `parent_id`
+    pointing at a BAY-type asset in the same site.
+
+Legacy `TRANSFORMER` and `SWITCHGEAR` are permissive — they pre-
+date the BAY hierarchy and existing rows may not satisfy it.
+Solar types (`INVERTER` / `COMBINER` / `STRING` / `MODULE` /
+`TRACKER_ROW`) and `OTHER` are unchanged — no hierarchy contract
+applies to them at the service layer.
+"""
 from __future__ import annotations
 
 from uuid import UUID
@@ -11,6 +31,25 @@ from app.db.models import Asset, AssetType, Site
 from app.schemas.asset import AssetCreate, AssetRead, AssetUpdate
 
 
+#: Substation equipment types that must be parented by a BAY.
+#: Legacy TRANSFORMER + SWITCHGEAR + the solar types are NOT in
+#: this set (they're permissive). BUSHING is in this set even though
+#: it predated G1.α, because the G1.α taxonomy explicitly places it
+#: under BAY in the new hierarchy; existing rows are grandfathered
+#: by virtue of validation only firing on writes.
+SUBSTATION_EQUIPMENT_TYPES: frozenset[AssetType] = frozenset({
+    AssetType.BUSHING,
+    AssetType.CT_PT,
+    AssetType.BREAKER,
+    AssetType.DISCONNECT_SWITCH,
+    AssetType.TRANSFORMER_RADIATOR,
+    AssetType.TRANSFORMER_TANK,
+    AssetType.INSULATOR,
+    AssetType.CONDUCTOR,
+    AssetType.ARRESTER,
+})
+
+
 def _asset_type_from_str(v: str) -> AssetType:
     try:
         return AssetType(v)
@@ -19,6 +58,51 @@ def _asset_type_from_str(v: str) -> AssetType:
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"Invalid asset_type: {v}",
         ) from e
+
+
+async def _validate_substation_hierarchy(
+    session: AsyncSession,
+    site_id: UUID,
+    asset_type: AssetType,
+    parent_id: UUID | None,
+) -> None:
+    """Enforce the SITE → BAY → equipment contract.
+
+    Raises 422 with a specific rule citation when the contract fails.
+    No-op for solar / legacy / OTHER asset types.
+    """
+    if asset_type == AssetType.BAY:
+        if parent_id is not None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "BAY assets must be top-level under their Site "
+                "(parent_id must be null)",
+            )
+        return
+
+    if asset_type in SUBSTATION_EQUIPMENT_TYPES:
+        if parent_id is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{asset_type.value} assets must be parented by a BAY "
+                f"asset (parent_id must point at a BAY in the same site)",
+            )
+        parent = await session.execute(
+            select(Asset.asset_type).where(
+                Asset.id == parent_id, Asset.site_id == site_id
+            )
+        )
+        parent_type = parent.scalar_one_or_none()
+        if parent_type is None:
+            # Lookup failed; the same-site parent check below will surface
+            # this with a friendlier error. Don't double-report here.
+            return
+        if parent_type != AssetType.BAY:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{asset_type.value} assets must be parented by a BAY "
+                f"(parent asset_type is {parent_type.value})",
+            )
 
 
 def _to_read(a: Asset) -> AssetRead:
@@ -97,11 +181,16 @@ async def create(
                 "parent_id does not belong to the same site",
             )
 
+    asset_type = _asset_type_from_str(payload.asset_type)
+    await _validate_substation_hierarchy(
+        session, payload.site_id, asset_type, payload.parent_id,
+    )
+
     asset = Asset(
         site_id=payload.site_id,
         parent_id=payload.parent_id,
         external_id=payload.external_id,
-        asset_type=_asset_type_from_str(payload.asset_type),
+        asset_type=asset_type,
         name=payload.name,
         metadata_json=payload.metadata,
     )
@@ -136,6 +225,17 @@ async def update(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 "parent_id does not belong to the same site",
             )
+
+    # Re-validate the substation hierarchy against the post-update
+    # asset_type + parent_id. `data.get("parent_id", asset.parent_id)`
+    # picks the new value if supplied, otherwise the existing one.
+    new_parent_id = (
+        data.get("parent_id") if "parent_id" in data else asset.parent_id
+    )
+    await _validate_substation_hierarchy(
+        session, asset.site_id, asset.asset_type, new_parent_id,
+    )
+
     for k, v in data.items():
         setattr(asset, k, v)
     await session.commit()
