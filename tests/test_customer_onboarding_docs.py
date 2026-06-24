@@ -149,8 +149,12 @@ def test_customer_doc_has_expected_sections(anchor):
 
 def test_onboarding_phase_3_3_recommends_wizard():
     """Drift-guard: Phase 3.3 of the customer-onboarding SOP must
-    recommend `python -m tnv.wizard customer` first, with the PS1
-    demoted to a 'Legacy / migration' subsection."""
+    recommend the wizard (GUI Customers → New customer… or the
+    `tnv wizard customer` CLI) first, with the PS1 demoted to a
+    'Legacy / migration' subsection. Form updated 2026-06-24 (PR
+    ε of the GUI-replaces-CLI doc audit follow-on arc): shim form
+    `tnv wizard customer` per the arc's D1 decision; the
+    `python -m tnv` per-module form lives in migration.md only."""
     text = ONBOARDING_DOC.read_text(encoding="utf-8")
     phase_start = text.find("### 3.3")
     assert phase_start >= 0, "Phase 3.3 anchor missing"
@@ -165,8 +169,8 @@ def test_onboarding_phase_3_3_recommends_wizard():
     phase_end = min(valid)
     section = text[phase_start:phase_end]
 
-    # Wizard command comes first.
-    wizard_pos = section.find("python -m tnv wizard customer")
+    # Wizard command comes first (shim form).
+    wizard_pos = section.find("tnv wizard customer")
     ps1_pos = section.find(".\\bin\\tnv-new-customer.ps1")
     assert wizard_pos >= 0, "wizard command missing from Phase 3.3"
     assert ps1_pos >= 0, "PS1 reference missing from Phase 3.3"

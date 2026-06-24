@@ -150,12 +150,12 @@ class PreflightGateError(RuntimeError):
         message = "; ".join(result.reasons) if result.reasons else "pre-flight gate blocked"
         super().__init__(
             f"pre-flight gate blocked: {message}. "
-            "Fix path: run `python -m tnv.wizard preflight <site_dir>` to fill "
-            "the checklist in interactively, or transcribe the paper "
-            "PRE-FLIGHT-INTAKE form into the [pre_flight_gate] block of "
-            "site.toml by hand "
-            "(see customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example "
-            "for the field layout)."
+            "Fix path: open the operator GUI and click **New Inspection "
+            "→ Acquisition conditions** to transcribe the paper "
+            "PRE-FLIGHT-INTAKE form, or run `tnv wizard preflight "
+            "<site_dir>` for the CLI walkthrough. The paper form's "
+            "field layout is at "
+            "customers/_template/PRE-FLIGHT-INTAKE-COMPLETED.toml.example."
         )
 
 
@@ -277,11 +277,13 @@ def run_preflight_gate(
             )
         else:
             reasons.append(
-                "no pre-flight checklist confirmation on file. Run "
-                "`python -m tnv.wizard preflight <site_dir>` to fill it "
-                "in interactively, or transcribe the paper "
-                "PRE-FLIGHT-INTAKE form by hand into "
-                "[pre_flight_gate].checklist_completed = true"
+                "no pre-flight checklist confirmation on file. Open the "
+                "operator GUI's **New Inspection → Acquisition "
+                "conditions** panel to fill it in, or run "
+                "`tnv wizard preflight <site_dir>` for the CLI "
+                "walkthrough, or transcribe the paper PRE-FLIGHT-INTAKE "
+                "form by hand into [pre_flight_gate].checklist_completed "
+                "= true"
             )
 
     mismatches = _detect_mismatches(site_cfg, mission)

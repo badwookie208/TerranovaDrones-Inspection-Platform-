@@ -559,25 +559,25 @@ _PICKER_TABLE: tuple[tuple[str, str, str, str], ...] = (
     (
         "customer",
         "Onboard a new customer (writes customers/<slug>/)",
-        'python -m tnv.wizard customer --customer-name "<name>"',
+        'tnv wizard customer --customer-name "<name>"',
         "docs/operator/customer-onboarding.md",
     ),
     (
         "site",
         "Solar PV site bootstrap (writes sites/<id>/)",
-        'python -m tnv.wizard site --customer-slug <slug> --site-name "<name>"',
+        'tnv wizard site --customer-slug <slug> --site-name "<name>"',
         "docs/operator/site-bootstrap.md",
     ),
     (
         "substation",
         "Substation site bootstrap (writes sites/<id>/)",
-        'python -m tnv.wizard substation --customer-slug <slug> --site-name "<name>"',
+        'tnv wizard substation --customer-slug <slug> --site-name "<name>"',
         "docs/operator/substation-bootstrap.md",
     ),
     (
         "preflight",
         "Fill pre-flight gate on an existing site.toml",
-        "python -m tnv.wizard preflight <site_dir>",
+        "tnv wizard preflight <site_dir>",
         "docs/operator/how-to-run.md (transcribe section)",
     ),
 )

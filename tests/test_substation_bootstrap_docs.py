@@ -144,14 +144,16 @@ def test_substation_doc_has_expected_sections(anchor):
 def test_onboarding_phase_4_1_carries_substation_callout():
     """Phase 4.1 was rewritten for solar at PR #119; PR β extends
     it with a substation-flow callout pointing at the substation
-    wizard + the substation walkthrough."""
+    wizard + the substation walkthrough. Form updated 2026-06-24
+    (PR ε of the GUI-replaces-CLI doc audit follow-on arc): shim
+    form per D1."""
     text = ONBOARDING_DOC.read_text(encoding="utf-8")
     phase_start = text.find("### 4.1 Scaffold the site profile")
     assert phase_start >= 0
     phase_end = text.find("### 4.2", phase_start)
     assert phase_end > phase_start
     section = text[phase_start:phase_end]
-    assert "python -m tnv wizard substation" in section
+    assert "tnv wizard substation" in section
     assert "operator/substation-bootstrap.md" in section
-    # Solar callout from PR #119 still present.
-    assert "python -m tnv wizard site" in section
+    # Solar callout from PR #119 still present (shim form).
+    assert "tnv wizard site" in section

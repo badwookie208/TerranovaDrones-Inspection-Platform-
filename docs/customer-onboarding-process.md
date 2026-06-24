@@ -76,9 +76,18 @@ their work. Capture in their own words.
 
 ### 3.3 Run the customer-onboarding wizard (10–15 min after the call)
 
+**In the operator GUI**: click **Customers → New customer…** in
+the left rail. Type the customer name in the dialog; the form
+walks the filled-in `CUSTOMER-INTAKE.md` 14 sections interactively.
+
+<details>
+<summary>Power-user CLI</summary>
+
 ```powershell
-python -m tnv wizard customer --customer-name "Acme Energy Holdings"
+tnv wizard customer --customer-name "Acme Energy Holdings"
 ```
+
+</details>
 
 The wizard walks the filled-in `CUSTOMER-INTAKE.md` form
 section-by-section + writes the canonical `customer.toml` covering
@@ -133,13 +142,23 @@ wizard against a fresh slug.
 
 ### 4.1 Scaffold the site profile (3 min)
 
+**In the operator GUI**: click **New Inspection → Customer &
+Site** in the left rail. Pick the customer + set the vertical to
+**Solar** (or **Substation**; see the substation callout below).
+Fill the site-specific fields.
+
+<details>
+<summary>Power-user CLI</summary>
+
 ```powershell
-python -m tnv wizard site `
+tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Permian Block 3" `
     --capacity-mw 75 `
     --flight-date 2026-06-15
 ```
+
+</details>
 
 `--customer-slug` cascades defaults from
 `customers/acme-energy/customer.toml`: tariff, specific yield,
@@ -154,13 +173,18 @@ trend arc's cross-inspection identity). See
 question-by-question reference, the per-aircraft defaults table, and
 the troubleshooting list.
 
-#### Substation inspections — use `python -m tnv wizard substation`
+#### Substation inspections
 
-For substation inspections, use the sibling `substation` subcommand
-instead of `site`:
+For substation inspections, set the vertical to **Substation** in
+the **New Inspection → Customer & Site** GUI panel (or use the
+`tnv wizard substation` CLI). The schema, compliance gates, and
+per-modality dispatch differ materially from solar.
+
+<details>
+<summary>Power-user CLI</summary>
 
 ```powershell
-python -m tnv wizard substation `
+tnv wizard substation `
     --customer-slug utility-co `
     --site-name "Acme Substation Bay 4" `
     --bay-id "Bay 4 / 138kV / Breaker 4-3" `
@@ -168,6 +192,8 @@ python -m tnv wizard substation `
     --modality thermal_radiometric `
     --flight-date 2026-06-15
 ```
+
+</details>
 
 The substation wizard writes a materially different schema:
 `[substation]` + three sub-tables (`ambient` / `load_context` /
@@ -196,7 +222,8 @@ The PS1 scaffolder still works under the coexist+deprecate posture
 The PS1 prints a `Write-Warning` deprecation banner on every run.
 Sites it creates need a hand-edited `[detect]` block before
 `tnv.detect` will run + before they show up in fleet-compliance
-queries via `python -m tnv audit-dashboard`.
+queries via the operator GUI's **Audit log** tab (or
+`tnv audit-dashboard`).
 
 ### 4.2 Pre-flight (1 day before flight)
 

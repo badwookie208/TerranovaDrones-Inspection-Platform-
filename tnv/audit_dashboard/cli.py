@@ -55,7 +55,7 @@ def cli(argv: list[str] | None = None) -> int:
         dest="subcommand",
         title="subcommands",
         description=(
-            "Run `python -m tnv.audit_dashboard <subcommand> --help` "
+            "Run `tnv audit-dashboard <subcommand> --help` "
             "for the per-subcommand options. Or run with no subcommand "
             "to launch the interactive picker."
         ),
@@ -308,7 +308,7 @@ def _run_saved_query_subcommand(args) -> int:
     if args.name not in catalog:
         print(
             f"error: saved query {args.name!r} not found. Run "
-            "`python -m tnv.audit_dashboard list-queries` to see the "
+            "`tnv audit-dashboard list-queries` to see the "
             "catalog.",
             file=sys.stderr,
         )
@@ -576,20 +576,20 @@ _PICKER_TABLE: tuple[tuple[str, str, str, str], ...] = (
         "list-queries",
         "Print the saved-query catalog (start here if you don't know "
         "the query schema yet)",
-        "python -m tnv.audit_dashboard list-queries",
+        "tnv audit-dashboard list-queries",
         "docs/operator/audit-dashboard.md",
     ),
     (
         "query",
         "Run an ad-hoc cross-site audit-log query (requires --tenant "
         "OR --cross-tenant)",
-        "python -m tnv.audit_dashboard query --tenant <slug>",
+        "tnv audit-dashboard query --tenant <slug>",
         "docs/operator/audit-dashboard.md",
     ),
     (
         "run",
         "Execute a saved query from config/audit_queries.toml by name",
-        "python -m tnv.audit_dashboard run <name> --tenant <slug>",
+        "tnv audit-dashboard run <name> --tenant <slug>",
         "docs/operator/audit-dashboard.md",
     ),
 )

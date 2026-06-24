@@ -297,11 +297,18 @@ def test_gate_error_message_includes_wizard_fix_path(tmp_path) -> None:
     """PR β of the operator-wizard arc points the operator at the
     interactive wizard from the gate-error message; the new-hire
     review's #1 friction point was 'the gate fires but I don't know
-    how to satisfy it'."""
+    how to satisfy it'. Form updated 2026-06-24 (PR ε of the
+    GUI-replaces-CLI doc audit follow-on arc): the GUI panel is
+    named first; the shim form `tnv wizard preflight` is the CLI
+    fallback."""
     with pytest.raises(PreflightGateError) as excinfo:
         enforce_preflight_gate(tmp_path, {})
     msg = str(excinfo.value)
-    assert "python -m tnv.wizard preflight" in msg
+    # GUI panel named first.
+    assert "New Inspection" in msg and "Acquisition conditions" in msg
+    # CLI fallback uses the shim form.
+    assert "tnv wizard preflight" in msg
+    # The paper-form reference for the toml block layout.
     assert "PRE-FLIGHT-INTAKE-COMPLETED.toml.example" in msg
 
 

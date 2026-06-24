@@ -123,7 +123,8 @@ def test_run_picker_happy_path(capsys: pytest.CaptureFixture) -> None:
     assert rc == 0
     out = capsys.readouterr().out
     assert "Which wizard?" in out
-    assert "Next: python -m tnv.wizard site" in out
+    # Shim form per PR ε of the GUI-replaces-CLI doc audit follow-on arc.
+    assert "Next: tnv wizard site" in out
     assert "docs/operator/site-bootstrap.md" in out
 
 
@@ -132,7 +133,7 @@ def test_run_picker_named_pick(capsys: pytest.CaptureFixture) -> None:
         rc = cli_module._run_picker()
     assert rc == 0
     out = capsys.readouterr().out
-    assert "Next: python -m tnv.wizard customer" in out
+    assert "Next: tnv wizard customer" in out
 
 
 def test_run_picker_invalid_then_valid(
@@ -143,7 +144,7 @@ def test_run_picker_invalid_then_valid(
     assert rc == 0
     captured = capsys.readouterr()
     assert "invalid pick" in captured.err
-    assert "Next: python -m tnv.wizard substation" in captured.out
+    assert "Next: tnv wizard substation" in captured.out
 
 
 def test_run_picker_eof_returns_130(capsys: pytest.CaptureFixture) -> None:
