@@ -80,9 +80,15 @@ def _to_read(site: Site) -> SiteRead:
 
 
 async def list_for_org(
-    session: AsyncSession, org_id: UUID, page: int, page_size: int
+    session: AsyncSession,
+    org_id: UUID,
+    page: int,
+    page_size: int,
+    vertical: str | None = None,
 ) -> tuple[list[SiteRead], int]:
     base = select(Site).where(Site.organization_id == org_id)
+    if vertical is not None:
+        base = base.where(Site.vertical == _vertical_from_str(vertical))
     total = (
         await session.execute(select(func.count()).select_from(base.subquery()))
     ).scalar_one()

@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Settings,
   Sun,
+  Zap,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -31,6 +32,7 @@ type NavItem = {
 const NAV: ReadonlyArray<NavItem> = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/sites', label: 'Sites', icon: Sun },
+  { href: '/substations', label: 'Substations', icon: Zap },
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
   { href: '/reports', label: 'Reports', icon: FileText },
   { href: '/audit', label: 'Audit log', icon: History, roles: ['admin'] },

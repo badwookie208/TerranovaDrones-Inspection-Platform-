@@ -15,6 +15,7 @@ export interface SiteRead {
   commissioned_date: string | null;
   module_count: number | null;
   module_wp: number | null;
+  nerc_cip_classification: string | null;
   settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -27,17 +28,24 @@ export interface PaginatedSites {
   page_size: number;
 }
 
-export function useSitesQuery(params?: { page?: number; pageSize?: number }) {
+export function useSitesQuery(params?: {
+  page?: number;
+  pageSize?: number;
+  vertical?: string;
+}) {
   const page = params?.page ?? 1;
   const pageSize = params?.pageSize ?? 50;
+  const vertical = params?.vertical;
   const api = useApiClient();
 
   return useQuery({
-    queryKey: ['sites', page, pageSize],
+    queryKey: ['sites', page, pageSize, vertical],
     queryFn: async () => {
+      const query: Record<string, string | number> = { page, page_size: pageSize };
+      if (vertical) query.vertical = vertical;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const res = await (api as any).GET('/api/v1/sites', {
-        params: { query: { page, page_size: pageSize } },
+        params: { query },
       });
       if (res.error) {
         throw new Error(
