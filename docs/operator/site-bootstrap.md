@@ -5,9 +5,11 @@
 > site / substation) with a quick decision table for "which
 > wizard do I run?".
 
-Operator-facing walkthrough for `python -m tnv wizard site` — the
-interactive scaffolder that creates `sites/<short_id>/` + the
-canonical `site.toml` for a new inspection.
+Operator-facing walkthrough for the **New Inspection → Customer
+& Site** panel in the operator GUI (vertical = solar; equivalent
+CLI: `tnv wizard site`) — the interactive scaffolder that creates
+`sites/<short_id>/` + the canonical `site.toml` for a new
+inspection.
 
 Replaces `bin/tnv-new-site.ps1` as the recommended bootstrap path
 (the PS1 still works under the coexist+deprecate posture from Q1
@@ -25,22 +27,34 @@ keys on.
 
 ## Quick start
 
+**In the operator GUI**: click **New Inspection → Customer & Site**
+in the left rail. Pick the customer from the dropdown, type the
+site name + flight date + DC capacity (MW), set the vertical to
+**Solar**, and fill the remaining `[site]` / `[flight]` /
+`[detect]` / `[loss_model]` fields. Save the draft when done — the
+panel auto-cascades defaults from the customer profile, persists
+to `sites/<short_id>/.intake-draft.toml`, and the **Submit** gate
+unlocks the Process panel once the intake is complete.
+
+<details>
+<summary>Power-user CLI</summary>
+
 ```powershell
 # Preferred — customer profile cascade
-python -m tnv wizard site `
+tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Permian Block 3" `
     --capacity-mw 75 `
     --flight-date 2026-06-15
 
 # Ad-hoc / prospect site (no customer profile yet)
-python -m tnv wizard site `
+tnv wizard site `
     --customer-name "Prospect Co" `
     --site-name "Demo Site" `
     --capacity-mw 50
 
 # Legacy fixture (site pre-dates the PR #105 pre-flight gate)
-python -m tnv wizard site `
+tnv wizard site `
     --customer-slug acme-energy `
     --site-name "Bighorn Legacy" `
     --capacity-mw 120 `
@@ -49,8 +63,10 @@ python -m tnv wizard site `
 
 CLI args mirror `bin/tnv-new-site.ps1`'s parameter shape exactly,
 so existing runbooks port mechanically — replace
-`.\bin\tnv-new-site.ps1` with `python -m tnv wizard site` and the
-rest of the line stays the same.
+`.\bin\tnv-new-site.ps1` with `tnv wizard site` and the rest of
+the line stays the same.
+
+</details>
 
 ---
 
@@ -167,7 +183,7 @@ locks the refuse posture for v1.
 ## Example transcript
 
 ```
-$ python -m tnv wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
+$ tnv wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
 
 Site-bootstrap wizard — scaffolds a new sites/<id>/ directory +
 writes the canonical site.toml. Press Enter to accept the
@@ -261,25 +277,26 @@ the audit-log layer.
 ## Migrating from `bin/tnv-new-site.ps1`
 
 The PS1 still works (see *Deprecation* below) but the recommended
-shape is `python -m tnv wizard site` with the same parameters:
+path is **New Inspection → Customer & Site** in the operator GUI,
+or the equivalent CLI `tnv wizard site` with the same parameters:
 
 ```powershell
 # Old
 .\bin\tnv-new-site.ps1 -CustomerSlug acme-energy -SiteName "Permian Block 3" -CapacityMW 75 -FlightDate 2026-06-15
 
-# New
-python -m tnv wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
+# New (CLI)
+tnv wizard site --customer-slug acme-energy --site-name "Permian Block 3" --capacity-mw 75 --flight-date 2026-06-15
 ```
 
-The wizard fills three blocks the PS1 doesn't:
+The wizard (and the GUI panel) fill three blocks the PS1 doesn't:
 
 - `[site].location_id` — explicit YoY-stable identity (PS1 left
   this implicit; `tnv.site_history` fell back to a trailing-date
   regex that happened to work but wasn't by design).
 - `[detect]` block — required by `tnv.detect` and by the
   audit-log dashboard's tenant-isolation gate. PS1-bootstrapped
-  sites have to hand-edit this in before `python -m tnv audit-dashboard`
-  can find them.
+  sites have to hand-edit this in before the **Audit log** tab
+  (or `tnv audit-dashboard`) can find them.
 - `[pre_flight_gate]` block — empty `checklist_completed = false`
   on fresh sites (the preflight wizard fills it post-flight) or
   `bypass = true` for legacy fixtures.
@@ -287,19 +304,11 @@ The wizard fills three blocks the PS1 doesn't:
 ### Deprecation
 
 `bin/tnv-new-site.ps1` prints a `Write-Warning` banner on every
-run pointing at this wizard:
-
-```
-WARNING: bin/tnv-new-site.ps1 is deprecated. Use `python -m
-tnv.wizard site` instead - it writes the [detect] block (required
-by the audit-log dashboard) + the YoY location_id + emits the
-audit event. See docs/operator/site-bootstrap.md. This script
-will continue working but is no longer the recommended path.
-```
-
-The PS1 will be removed in a future arc once telemetry shows
-operators have migrated; until then runbooks that haven't been
-updated keep functioning.
+run pointing at this wizard. (The banner's wording is source-of-
+truth in the PS1 script itself; if it drifts from the shim form,
+file an issue.) The PS1 will be removed in a future arc once
+telemetry shows operators have migrated; until then runbooks that
+haven't been updated keep functioning.
 
 ---
 
