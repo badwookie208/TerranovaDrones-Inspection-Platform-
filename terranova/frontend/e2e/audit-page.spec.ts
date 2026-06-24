@@ -9,6 +9,27 @@ import { signInAsDevUser } from './fixtures/auth';
 
 const NOW = new Date().toISOString();
 
+// Role-gated sidebar (#176) fetches /api/v1/users/me — mock as admin so
+// the Audit-log link stays visible. Viewer-role gating is exercised in
+// sidebar-role-gate.spec.ts, not here.
+function mockUsersMeAsAdmin(page: import('@playwright/test').Page) {
+  return page.route('**/api/v1/users/me', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: '00000000-0000-0000-0000-0000000000ee',
+        organization_id: '00000000-0000-0000-0000-0000000000bb',
+        email: 'admin@test.dev',
+        full_name: 'Admin',
+        role: 'admin',
+        created_at: NOW,
+        updated_at: NOW,
+      }),
+    }),
+  );
+}
+
 function mkEntry(id: number, overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id,
@@ -31,6 +52,7 @@ function mkEntry(id: number, overrides: Partial<Record<string, unknown>> = {}) {
 
 test.beforeEach(async ({ page }) => {
   await signInAsDevUser(page);
+  await mockUsersMeAsAdmin(page);
 });
 
 test('renders the table with mocked entries', async ({ page }) => {

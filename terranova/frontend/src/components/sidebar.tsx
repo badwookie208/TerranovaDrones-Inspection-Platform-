@@ -16,19 +16,40 @@ import {
 import { cn } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { UserMenu } from '@/components/user-menu';
+import { useCurrentUser } from '@/hooks/use-current-user';
 
-const NAV = [
+type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  // Roles that may see this entry. Undefined = visible to everyone.
+  // Hiding (vs. 403-on-click) per the fresh-hire UX bar in
+  // docs/scoping/strategic-direction-2026-06-23.md.
+  roles?: ReadonlyArray<'admin' | 'analyst' | 'viewer' | 'field_tech'>;
+};
+
+const NAV: ReadonlyArray<NavItem> = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/sites', label: 'Sites', icon: Sun },
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
   { href: '/reports', label: 'Reports', icon: FileText },
-  { href: '/audit', label: 'Audit log', icon: History },
+  { href: '/audit', label: 'Audit log', icon: History, roles: ['admin'] },
   { href: '/settings', label: 'Settings', icon: Settings },
   { href: '/help', label: 'Help', icon: HelpCircle },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { data: user } = useCurrentUser();
+  const role = user?.role;
+
+  // While the role is loading, omit role-gated entries — better to
+  // briefly hide and reveal than to flash a forbidden 403 panel for
+  // viewers who clicked through.
+  const visibleNav = NAV.filter((item) =>
+    item.roles === undefined ? true : role !== undefined && item.roles.includes(role),
+  );
+
   return (
     <aside className="hidden lg:flex h-screen w-60 shrink-0 flex-col border-r border-border bg-card">
       <div className="flex items-center gap-2 px-6 py-5">
@@ -37,7 +58,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 space-y-1 px-3">
-        {NAV.map(({ href, label, icon: Icon }) => {
+        {visibleNav.map(({ href, label, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(href + '/');
           return (
             <Link
