@@ -46,13 +46,14 @@ def test_rollup_doc_exists():
 
 
 def test_rollup_lists_every_wizard_subcommand():
-    """Drift-guard: every `python -m tnv wizard <subcommand>` must
-    appear on the landing page. Incantation updated 2026-06-14 from
-    the previous-generation per-module form to the consolidated
-    launcher form via `bin/tnv.cmd`."""
+    """Drift-guard: every `tnv wizard <subcommand>` must appear on
+    the landing page. Form updated 2026-06-24 (PR γ.1 of the
+    GUI-replaces-CLI doc audit arc) from the launcher form
+    `python -m tnv wizard X` to the shim form `tnv wizard X` per
+    the arc's D1 decision."""
     text = ROLLUP_DOC.read_text(encoding="utf-8")
     for wizard in _WIZARDS:
-        assert f"python -m tnv wizard {wizard}" in text, (
+        assert f"tnv wizard {wizard}" in text, (
             f"wizard-family.md missing the canonical command for "
             f"{wizard!r}"
         )
