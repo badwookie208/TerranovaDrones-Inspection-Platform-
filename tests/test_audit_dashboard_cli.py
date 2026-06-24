@@ -520,7 +520,8 @@ def test_bare_call_routes_to_picker(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert rc == 0
     assert "Which audit-dashboard command?" in captured.out
-    assert "Next: python -m tnv.audit_dashboard list-queries" in captured.out
+    # Shim form per PR ε of the GUI-replaces-CLI doc audit follow-on arc.
+    assert "Next: tnv audit-dashboard list-queries" in captured.out
 
 
 def test_picker_eof_returns_130(monkeypatch, capsys):
@@ -545,7 +546,7 @@ def test_picker_invalid_then_valid(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert rc == 0
     assert "invalid pick" in captured.err
-    assert "Next: python -m tnv.audit_dashboard query" in captured.out
+    assert "Next: tnv audit-dashboard query" in captured.out
 
 
 def test_explicit_subcommand_still_works():

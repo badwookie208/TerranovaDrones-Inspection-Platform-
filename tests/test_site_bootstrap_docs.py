@@ -115,16 +115,19 @@ def test_site_bootstrap_doc_has_expected_sections(anchor):
 
 def test_onboarding_doc_phase_4_1_recommends_wizard():
     """Drift-guard: Phase 4.1 of the customer-onboarding SOP must
-    recommend `python -m tnv.wizard site` first, with the PS1
-    demoted to a 'legacy / migration' subsection."""
+    recommend the wizard (GUI New Inspection → Customer & Site or
+    the `tnv wizard site` CLI) first, with the PS1 demoted to a
+    'legacy / migration' subsection. Form updated 2026-06-24 (PR
+    ε of the GUI-replaces-CLI doc audit follow-on arc): shim form
+    per D1."""
     text = ONBOARDING_DOC.read_text(encoding="utf-8")
     phase_start = text.find("### 4.1 Scaffold the site profile")
     assert phase_start >= 0, "Phase 4.1 anchor missing"
     phase_end = text.find("### 4.2", phase_start)
     assert phase_end > phase_start, "Phase 4.1 end anchor missing"
     section = text[phase_start:phase_end]
-    # Wizard command comes first in the rewritten phase.
-    wizard_pos = section.find("python -m tnv wizard site")
+    # Wizard command comes first in the rewritten phase (shim form).
+    wizard_pos = section.find("tnv wizard site")
     ps1_pos = section.find(".\\bin\\tnv-new-site.ps1")
     assert wizard_pos >= 0, "wizard command missing from Phase 4.1"
     assert ps1_pos >= 0, "PS1 reference missing from Phase 4.1"
