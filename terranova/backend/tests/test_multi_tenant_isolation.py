@@ -517,6 +517,13 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # test_get_entry_cross_org_returns_404).
     ("GET", "/api/v1/audit-log"),
     ("GET", "/api/v1/audit-log/{entry_id}"),
+    # Users — current-user endpoint. Multi-tenant N/A: returns only the
+    # caller's own user row (loaded from the bearer token by
+    # `get_current_user`); there is no path parameter to attack across
+    # orgs. Org-membership is exposed in the response so the frontend
+    # can role-gate UI, but the row identity itself comes from the
+    # authenticated session, not from user input.
+    ("GET", "/api/v1/users/me"),
     # Clerk webhooks — webhook endpoint authenticated by Clerk
     # signature; multi-tenant N/A (creates orgs / users, doesn't read
     # cross-tenant data). Path is `/clerk/webhook` (singular) per

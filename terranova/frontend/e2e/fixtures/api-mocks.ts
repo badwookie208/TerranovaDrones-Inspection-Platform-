@@ -96,6 +96,20 @@ export async function installApiMocks(page: Page, opts: InstallMocksOpts) {
     if (path === '/api/v1/inspections') {
       return route.fulfill({ status: 200, json: { items: [] } });
     }
+    if (path === '/api/v1/users/me') {
+      return route.fulfill({
+        status: 200,
+        json: {
+          id: '00000000-0000-0000-0000-0000000000ee',
+          organization_id: TEST_ORG_ID,
+          email: 'tester@terranova.local',
+          full_name: 'Tester',
+          role: 'admin',
+          created_at: NOW_ISO,
+          updated_at: NOW_ISO,
+        },
+      });
+    }
     // Unknown — surface a 404 so the test fails loudly if it depends on it.
     return route.fulfill({
       status: 404,
