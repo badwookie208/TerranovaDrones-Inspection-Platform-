@@ -44,6 +44,7 @@ async def list_defects(
         date_to,
         page,
         page_size,
+        user_role=user.role,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -63,7 +64,9 @@ async def get_defect(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> DefectRead:
-    return await defect_service.get(session, user.organization_id, defect_id)
+    return await defect_service.get(
+        session, user.organization_id, defect_id, user_role=user.role,
+    )
 
 
 @router.patch("/{defect_id}", response_model=DefectRead)
