@@ -115,10 +115,17 @@ known_pain_points  = ""              # What did they complain about with their p
 buying_decision_driver = ""          # Why did they pick us? Speed? Price? Data ownership? Service?
 
 # [substation_defaults]
-# Optional block read by `python -m tnv.wizard substation` (PR α of the
-# operator-wizard substation-arc, #121). Surfaces this customer's
-# fleet-wide NERC CIP classification convention as the bracketed default
-# context in the wizard's safety prompt — operators still type the
-# classification verbatim per the platform's "never silently classify"
-# intent.
-# nerc_cip_default = "BCSI"    # one of "BCSI" / "CEII" / "public" / "unknown"
+# Optional block surfacing the customer's portfolio-wide substation
+# defaults. Originally added in PR α of the operator-wizard substation-
+# arc (#121); extended in G4 (#189) with bay-id convention + voltage
+# levels + NETA inspection class to support the substation customer-
+# frontend (G1.γ.2, #188) + sales-conversation quality on substation
+# customer intake.
+#
+# All fields optional; the wizard skips writing the block when the
+# operator leaves nerc_cip_default blank.
+#
+# nerc_cip_default      = "BCSI"   # one of "BCSI" / "CEII" / "public" / "unknown"
+# bay_id_convention     = "Bay {bay:02d} / {voltage}kV / Breaker {bkr}"
+# voltage_levels_kv     = [69, 138, 230, 345]   # ints; typically-inspected voltages
+# neta_inspection_class = "MTS"    # one of "MTS" / "ATS" / "both" / "none"

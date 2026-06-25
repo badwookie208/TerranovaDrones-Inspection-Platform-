@@ -66,6 +66,33 @@ def test_customer_onboarding_doc_exists():
     assert CUSTOMER_DOC.is_file()
 
 
+def test_paper_intake_carries_substation_section():
+    """G4 (#189) drift-guard: CUSTOMER-INTAKE.md must carry §4b
+    (substation-specific intake) so onboarders ask substation
+    customers the right questions. The section is load-bearing for
+    sales-conversation quality with utility customers."""
+    from pathlib import Path
+    repo_root = Path(__file__).resolve().parent.parent
+    intake = (
+        repo_root / "customers" / "_template" / "CUSTOMER-INTAKE.md"
+    ).read_text(encoding="utf-8")
+    assert "### 4b. Substation" in intake, (
+        "Paper intake form missing §4b substation section. Reverting "
+        "this would silently degrade sales-conversation quality for "
+        "substation customers. See "
+        "docs/scoping/solar-substation-feature-stocktake-2026-06-24.md"
+        " (G4)."
+    )
+    # Spot-check 3 of the load-bearing G4 fields surface in the form.
+    for needle in (
+        "Fleet-wide NERC CIP",
+        "Bay-ID naming convention",
+        "Voltage levels typically inspected",
+        "NETA inspection class",
+    ):
+        assert needle in intake, f"Paper intake §4b missing: {needle!r}"
+
+
 def test_customer_doc_carries_wizard_command():
     """The canonical command operators copy-paste. Form is the
     shim `tnv wizard customer` per the GUI-replaces-CLI doc audit

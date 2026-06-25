@@ -48,6 +48,14 @@ NERC_CIP_CLASSIFICATIONS: Final[tuple[str, ...]] = (
     "BCSI", "CEII", "public", "unknown",
 )
 
+#: Allowed NETA inspection-class values for the customer-level
+#: `[substation_defaults].neta_inspection_class` field. Added in G4
+#: (#189). Mirrors NETA's two inspection-procedure families (MTS for
+#: in-service, ATS for newly-installed) plus the catch-alls.
+NETA_INSPECTION_CLASSES: Final[tuple[str, ...]] = (
+    "MTS", "ATS", "both", "none",
+)
+
 
 #: Default values mirroring customers/_template/customer.toml. The
 #: wizard surfaces these as the bracketed prompt defaults.
@@ -198,10 +206,22 @@ PROMPT_CONTEXT: Final[dict[str, str]] = {
     "onboarding_summary": "Form §10: Onboarding summary (key takeaways from the call)",
     "known_pain_points": "Form §10: Customer's pain points with prior inspection vendor",
     "buying_decision_driver": "Form §10: Why did they pick us? (speed / price / data ownership / service)",
-    # Optional [substation_defaults] block
+    # Optional [substation_defaults] block (G4, #189: paper form §4b)
     "nerc_cip_default": (
-        "Form §9 (substation only): NERC CIP default for the customer's fleet "
+        "Form §4b (substation only): NERC CIP default for the customer's fleet "
         "(BCSI / CEII / public / unknown; blank to skip the [substation_defaults] block)"
+    ),
+    "bay_id_convention": (
+        "Form §4b (substation only): Bay-ID naming convention "
+        "(e.g. 'Bay {bay:02d} / {voltage}kV / Breaker {bkr}')"
+    ),
+    "voltage_levels_kv": (
+        "Form §4b (substation only): Voltage levels typically inspected "
+        "(comma-separated ints; e.g. '69, 138, 230, 345')"
+    ),
+    "neta_inspection_class": (
+        "Form §4b (substation only): NETA inspection-class preference "
+        "(MTS / ATS / both / none; blank to skip)"
     ),
 }
 
@@ -260,6 +280,7 @@ TRANSCRIPT_SECTIONS: Final[list[tuple[str, tuple[str, ...]]]] = [
         "require_iec_62446_3", "require_iea_pvps_t13_10",
         "additional_standards", "jurisdiction", "data_residency_required",
         "retention_period_years", "nerc_cip_default",
+        "bay_id_convention", "voltage_levels_kv", "neta_inspection_class",
     )),
     ("10. Context & relationship notes", (
         "onboarding_summary", "known_pain_points", "buying_decision_driver",
