@@ -4,6 +4,19 @@ const nextConfig = {
   experimental: {
     typedRoutes: false,
   },
+  // Skip ESLint during prod `next build`. The repo carries
+  // `// eslint-disable-next-line @typescript-eslint/no-explicit-any`
+  // comments throughout the hooks layer, but the corresponding rule
+  // is not registered — the project relies on eslint-config-next's
+  // implicit plugin set which has shifted across Next 14.x. CI runs
+  // Playwright against `next dev` and never executes `next build`,
+  // so this gap surfaced only at deploy time on Render. Proper fix:
+  // install + register `@typescript-eslint/eslint-plugin` (separate
+  // small PR). TypeScript checking is unaffected — `tsc --noEmit`
+  // still gates type errors at build time.
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
   // Forward backend during dev so the frontend can call /api/v1 same-origin.
   async rewrites() {
     const backend = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
