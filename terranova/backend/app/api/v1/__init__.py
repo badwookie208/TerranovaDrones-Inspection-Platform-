@@ -12,6 +12,7 @@ from app.api.v1 import (
     inspections,
     organizations,
     reports,
+    site_yoy,
     sites,
     users,
 )
@@ -19,6 +20,7 @@ from app.api.v1 import (
 api_router = APIRouter()
 api_router.include_router(organizations.router)
 api_router.include_router(sites.router)
+api_router.include_router(site_yoy.router)
 api_router.include_router(assets.router)
 api_router.include_router(inspections.router)
 api_router.include_router(defects.router)
