@@ -14,7 +14,10 @@ Outputs written:
     deliverable_unpublishable/           - same exports when scaffold/quality gate fired
     deliverable_unpublishable/README.txt - explains why the run is unpublishable
 
-Run as module:
+Run via the operator launcher (preferred):
+    tnv methane <site_dir>
+
+Or directly as a module (developer / debugging path):
     python -m tnv.methane <site_dir>
 """
 from __future__ import annotations

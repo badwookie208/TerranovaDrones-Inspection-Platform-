@@ -15,7 +15,10 @@ This is the gate that catches missions like the May 2025 Permian flights,
 where the mission template had thermal disabled and the operator didn't notice
 until Terra processing failed two days later.
 
-Run as module:
+Run via the operator launcher (preferred):
+    tnv ingest <folder>
+
+Or directly as a module (developer / debugging path):
     python -m tnv.ingest <folder>
 """
 from __future__ import annotations
