@@ -7,6 +7,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +28,22 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+asyncpg://terranova:terranova@localhost:5432/terranova"
     )
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _normalize_to_asyncpg(cls, v: str) -> str:
+        """Render's managed-PG `connectionString` arrives as
+        `postgresql://...` (no driver suffix). SQLAlchemy's
+        `create_async_engine` interprets a bare `postgresql://` URL as
+        the default psycopg2 driver, which isn't installed; the app
+        uses asyncpg. Rewrite the scheme so the same env var works
+        whether it comes from Render (no suffix) or from a local
+        `.env` (explicit suffix). Idempotent."""
+        if v.startswith("postgresql://"):
+            return "postgresql+asyncpg://" + v[len("postgresql://"):]
+        if v.startswith("postgres://"):  # Heroku-style alias, just in case
+            return "postgresql+asyncpg://" + v[len("postgres://"):]
+        return v
 
     # CORS — comma-separated list of allowed origins
     cors_origins: str = "http://localhost:3000"
