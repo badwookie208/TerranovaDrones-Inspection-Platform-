@@ -495,6 +495,11 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # Correlation (nested under sites)
     ("POST", "/api/v1/sites/{site_id}/inverter-data"),
     ("GET", "/api/v1/sites/{site_id}/correlation"),
+    # YoY trend (nested under sites) — cross-org isolation exercised in
+    # tests/test_site_yoy.py::test_cross_org_returns_404. Org scoping
+    # enforced at the service layer (`Site.organization_id` check
+    # before any defect aggregation runs).
+    ("GET", "/api/v1/sites/{site_id}/yoy"),
     # Dashboard (single endpoint — covered by test_dashboard.py)
     ("GET", "/api/v1/dashboard/portfolio"),
     # Organizations
