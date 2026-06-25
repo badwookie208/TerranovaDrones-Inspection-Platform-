@@ -7,7 +7,10 @@ ML solar inference, and writes:
     analysis/solar_detections.json      - rich SolarDetection dicts (audit)
     analysis/detect_summary.json        - run-level summary + publishability
 
-Run as module:
+Run via the operator launcher (preferred):
+    tnv detect <site_dir>
+
+Or directly as a module (developer / debugging path):
     python -m tnv.detect <site_dir>
 
 Publishability vs methane

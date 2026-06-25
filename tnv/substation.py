@@ -23,7 +23,10 @@ Utility imagery that has not been explicitly cleared as public must not appear
 in a deliverable. The operator MUST set ``nerc_cip_classification = "public"``
 in site.toml [substation] if they intend to deliver results.
 
-Run as module:
+Run via the operator launcher (preferred):
+    tnv substation <site_dir>
+
+Or directly as a module (developer / debugging path):
     python -m tnv.substation <site_dir>
 """
 from __future__ import annotations

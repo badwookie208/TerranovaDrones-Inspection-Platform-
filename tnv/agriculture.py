@@ -41,7 +41,10 @@ When absent or the file is missing:
 A ``warning`` is logged when the key is configured but the file is not found;
 the pipeline continues gracefully — it does NOT raise.
 
-Run as module:
+Run via the operator launcher (preferred):
+    tnv agriculture <site_dir>
+
+Or directly as a module (developer / debugging path):
     python -m tnv.agriculture <site_dir>
 """
 from __future__ import annotations
