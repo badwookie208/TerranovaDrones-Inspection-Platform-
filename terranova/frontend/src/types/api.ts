@@ -118,6 +118,23 @@ export interface paths {
         patch: operations["update_site_api_v1_sites__site_id__patch"];
         trace?: never;
     };
+    "/api/v1/sites/{site_id}/yoy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Site Yoy */
+        get: operations["get_site_yoy_api_v1_sites__site_id__yoy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assets": {
         parameters: {
             query?: never;
@@ -1433,6 +1450,22 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * SiteYoY
+         * @description Trend data for a single site: chronological points + latest delta.
+         */
+        SiteYoY: {
+            /**
+             * Site Id
+             * Format: uuid
+             */
+            site_id: string;
+            /** Site Name */
+            site_name: string;
+            /** Inspections */
+            inspections: components["schemas"]["YoYInspectionPoint"][];
+            delta: components["schemas"]["YoYDelta"] | null;
+        };
         /** SubstationDefectBatchIngest */
         SubstationDefectBatchIngest: {
             /** Defects */
@@ -1523,6 +1556,48 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * YoYDelta
+         * @description Latest vs previous inspection delta. None when <2 inspections.
+         */
+        YoYDelta: {
+            /** Defect Count Change */
+            defect_count_change: number;
+            /** Defect Count Pct Change */
+            defect_count_pct_change: number | null;
+            /** Estimated Annual Loss Change Usd */
+            estimated_annual_loss_change_usd: number;
+            /** Estimated Annual Loss Pct Change */
+            estimated_annual_loss_pct_change: number | null;
+            /** Critical Count Change */
+            critical_count_change: number;
+        };
+        /**
+         * YoYInspectionPoint
+         * @description One processed inspection's aggregate metrics.
+         */
+        YoYInspectionPoint: {
+            /**
+             * Inspection Id
+             * Format: uuid
+             */
+            inspection_id: string;
+            /**
+             * Inspection Date
+             * Format: date-time
+             */
+            inspection_date: string;
+            /** Defect Count */
+            defect_count: number;
+            /** Critical Count */
+            critical_count: number;
+            /** Estimated Annual Loss Usd */
+            estimated_annual_loss_usd: number;
+            /** Severity Mix */
+            severity_mix: {
+                [key: string]: number;
+            };
         };
     };
     responses: never;
@@ -1895,6 +1970,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SiteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_site_yoy_api_v1_sites__site_id__yoy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteYoY"];
                 };
             };
             /** @description Validation Error */
