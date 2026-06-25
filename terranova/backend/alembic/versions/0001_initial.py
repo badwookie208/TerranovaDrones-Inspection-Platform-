@@ -17,6 +17,27 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Idempotent-recovery prologue: drop anything we're about to create
+    # IF it already exists. Handles half-state from a previous failed
+    # deploy attempt where the migration partially committed (e.g.
+    # CREATE TYPE userrole succeeded but a later step failed). On a
+    # clean first-time deploy every IF EXISTS is a no-op, so this is
+    # safe to keep permanently. Tables dropped CASCADE so any FK or
+    # column referencing the to-be-dropped enums goes with them.
+    op.execute("DROP TABLE IF EXISTS reports CASCADE")
+    op.execute("DROP TABLE IF EXISTS defects CASCADE")
+    op.execute("DROP TABLE IF EXISTS defect_types CASCADE")
+    op.execute("DROP TABLE IF EXISTS inspections CASCADE")
+    op.execute("DROP TABLE IF EXISTS assets CASCADE")
+    op.execute("DROP TABLE IF EXISTS sites CASCADE")
+    op.execute("DROP TABLE IF EXISTS users CASCADE")
+    op.execute("DROP TABLE IF EXISTS organizations CASCADE")
+    op.execute("DROP TYPE IF EXISTS defectstatus")
+    op.execute("DROP TYPE IF EXISTS inspectionstatus")
+    op.execute("DROP TYPE IF EXISTS userrole")
+    op.execute("DROP TYPE IF EXISTS assettype")
+    op.execute("DROP TYPE IF EXISTS verticaltype")
+
     # Enable PostGIS
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
 
