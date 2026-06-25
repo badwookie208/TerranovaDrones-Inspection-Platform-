@@ -533,6 +533,49 @@
         }
       }
     },
+    "/api/v1/sites/{site_id}/yoy": {
+      "get": {
+        "tags": [
+          "site-yoy"
+        ],
+        "summary": "Get Site Yoy",
+        "operationId": "get_site_yoy_api_v1_sites__site_id__yoy_get",
+        "parameters": [
+          {
+            "name": "site_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Site Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteYoY"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/assets": {
       "get": {
         "tags": [
@@ -4986,6 +5029,45 @@
         "type": "object",
         "title": "SiteUpdate"
       },
+      "SiteYoY": {
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Site Id"
+          },
+          "site_name": {
+            "type": "string",
+            "title": "Site Name"
+          },
+          "inspections": {
+            "items": {
+              "$ref": "#/components/schemas/YoYInspectionPoint"
+            },
+            "type": "array",
+            "title": "Inspections"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YoYDelta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "site_id",
+          "site_name",
+          "inspections",
+          "delta"
+        ],
+        "title": "SiteYoY",
+        "description": "Trend data for a single site: chronological points + latest delta."
+      },
       "SubstationDefectBatchIngest": {
         "properties": {
           "defects": {
@@ -5219,6 +5301,98 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "YoYDelta": {
+        "properties": {
+          "defect_count_change": {
+            "type": "integer",
+            "title": "Defect Count Change"
+          },
+          "defect_count_pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defect Count Pct Change"
+          },
+          "estimated_annual_loss_change_usd": {
+            "type": "number",
+            "title": "Estimated Annual Loss Change Usd"
+          },
+          "estimated_annual_loss_pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Annual Loss Pct Change"
+          },
+          "critical_count_change": {
+            "type": "integer",
+            "title": "Critical Count Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "defect_count_change",
+          "defect_count_pct_change",
+          "estimated_annual_loss_change_usd",
+          "estimated_annual_loss_pct_change",
+          "critical_count_change"
+        ],
+        "title": "YoYDelta",
+        "description": "Latest vs previous inspection delta. None when <2 inspections."
+      },
+      "YoYInspectionPoint": {
+        "properties": {
+          "inspection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inspection Id"
+          },
+          "inspection_date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Inspection Date"
+          },
+          "defect_count": {
+            "type": "integer",
+            "title": "Defect Count"
+          },
+          "critical_count": {
+            "type": "integer",
+            "title": "Critical Count"
+          },
+          "estimated_annual_loss_usd": {
+            "type": "number",
+            "title": "Estimated Annual Loss Usd"
+          },
+          "severity_mix": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Severity Mix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inspection_id",
+          "inspection_date",
+          "defect_count",
+          "critical_count",
+          "estimated_annual_loss_usd",
+          "severity_mix"
+        ],
+        "title": "YoYInspectionPoint",
+        "description": "One processed inspection's aggregate metrics."
       }
     }
   }

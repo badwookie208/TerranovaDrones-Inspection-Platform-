@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { Activity, Lasso, Map as MapIcon, MousePointer2 } from 'lucide-react';
+import { Activity, Lasso, LineChart, Map as MapIcon, MousePointer2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BulkActionsToolbar } from '@/components/site-detail/bulk-actions-toolbar';
@@ -12,6 +12,7 @@ import { DefectSlideOver } from '@/components/site-detail/defect-slide-over';
 import { LayerToggles, type BaseLayer } from '@/components/site-detail/layer-toggles';
 import { SeverityLegend } from '@/components/site-detail/severity-legend';
 import { SiteMap } from '@/components/site-detail/site-map';
+import { YoyPanel } from '@/components/site-detail/yoy-panel';
 import { Button } from '@/components/ui/button';
 import { useCorrelationQuery } from '@/hooks/use-correlation';
 import {
@@ -25,7 +26,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils';
 const ALL_SEVERITIES = new Set([1, 2, 3, 4, 5]);
 const DEFAULT_STATUSES = new Set(['new', 'acknowledged', 'work_ordered', 'in_progress']);
 
-type Tab = 'map' | 'correlation';
+type Tab = 'map' | 'correlation' | 'trends';
 
 export default function SiteDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -226,8 +227,12 @@ export default function SiteDetailPage() {
               setSelectionMode('pan');
             }}
           />
-        ) : (
+        ) : tab === 'correlation' ? (
           <CorrelationTab siteId={siteId} onSelectDefect={setSelectedId} />
+        ) : (
+          <div className="h-full overflow-y-auto">
+            <YoyPanel siteId={siteId} />
+          </div>
         )}
 
         {/* Top-left: site info + tab switcher */}
@@ -261,6 +266,12 @@ export default function SiteDetailPage() {
                     {underperformingCount}
                   </span>
                 ) : null}
+              </TabButton>
+              <TabButton
+                active={tab === 'trends'}
+                onClick={() => setTab('trends')}
+              >
+                <LineChart className="h-3.5 w-3.5" /> Trends
               </TabButton>
             </div>
           </div>
