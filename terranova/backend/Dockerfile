@@ -1,7 +1,12 @@
-FROM python:3.13-slim
+FROM python:3.13-slim-bookworm
 
 # System libs: libpq for asyncpg dependencies; build tools for any wheels that
 # need C compilation; Cairo/Pango for WeasyPrint (optional [pdf] extra).
+#
+# Pinned to bookworm (Debian 12) — the bare `python:3.13-slim` tag now
+# tracks trixie (Debian 13) where several WeasyPrint-adjacent packages
+# (notably libgdk-pixbuf2.0-0) were renamed. Bookworm has LTS through
+# 2028 and a stable, well-known package set for WeasyPrint.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
