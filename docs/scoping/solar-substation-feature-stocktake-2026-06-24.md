@@ -190,17 +190,22 @@ Cyber Asset policy.
 
 **Effort estimate**: 1 week. Drives sales conversation quality.
 
-**G5. Solar YoY trend visualisation in the customer frontend.**
-The backend `location_id` field enables YoY analysis (per the
-YoY trend arc memo) but the customer frontend doesn't surface
-year-over-year defect-count or financial-impact trends. Customers
-asking "is our fleet getting worse?" can't answer it in the web
-app today.
+**G5. Solar YoY trend visualisation in the customer frontend.** ✅
+SHIPPED 2026-06-25 as a 2-PR arc.
 
-**Scope**: 1-2 PRs. Frontend chart component + backend trend-data
-endpoint.
+- PR α at **#192** — `GET /api/v1/sites/{id}/yoy` server-side
+  aggregation (per-inspection counts + severity mix + annual loss
+  + latest-vs-previous delta). PROCESSED-only filter; cross-org
+  404. 12 new tests; backend suite 256/256 + 1 skip.
+- PR β at **#194** — "Trends" tab on `/sites/[id]`. Delta cards +
+  inline SVG sparkline (no recharts dep) + history table. Four
+  NODE_ENV-gated states (loading / error / empty /
+  first-inspection-only). 6 new Playwright tests; 27/27 e2e.
 
-**Effort estimate**: 1-2 weeks.
+**Note re original framing**: the stocktake's mention of a backend
+`location_id` field was wrong — that's an operator-side concept
+(filesystem identity for re-flown sites). The SaaS Site row is
+persistent, so `site_id` grouping was sufficient.
 
 ### Tier 3 — small wins, not strategic-direction-aligned but solid
 
