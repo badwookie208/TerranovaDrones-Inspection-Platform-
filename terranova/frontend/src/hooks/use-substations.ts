@@ -74,3 +74,40 @@ export function useSubstationDefectsQuery(siteId: string | undefined) {
     },
   });
 }
+
+
+export interface BayAsset {
+  id: string;
+  site_id: string;
+  parent_id: string | null;
+  external_id: string | null;
+  asset_type: string;
+  name: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export function useSubstationBaysQuery(siteId: string | undefined) {
+  const api = useApiClient();
+  return useQuery({
+    queryKey: ['substations', siteId, 'bays'],
+    enabled: !!siteId,
+    queryFn: async (): Promise<BayAsset[]> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET('/api/v1/assets', {
+        params: {
+          query: {
+            site_id: siteId,
+            asset_type: 'bay',
+            page: 1,
+            page_size: 200,
+          },
+        },
+      });
+      if (res.error) throw new Error('Failed to load bays');
+      const body = res.data as { items: BayAsset[] };
+      return body.items;
+    },
+  });
+}
