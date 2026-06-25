@@ -94,6 +94,8 @@ this Markdown is the human-readable source of truth.
 
 > Captures the customer's portfolio-wide defaults. Per-site overrides go in each site's `site.toml`.
 
+### 4a. Solar PV (skip if customer has no solar work)
+
 | Question | Answer |
 |---|---|
 | Module technology | [ ] Mono-Si  [ ] Poly-Si  [ ] Thin-film  [ ] Mixed |
@@ -105,6 +107,25 @@ this Markdown is the human-readable source of truth.
 | SCADA / monitoring platform | |
 | **String addressing convention they use** | e.g. `INV-03/STR-12/MOD-08` |
 | Inverter manufacturer(s) | |
+
+### 4b. Substation (skip if customer has no substation work)
+
+> Captures the customer's portfolio-wide substation defaults. Used by the substation site wizards + the substation SaaS surface (`/substations` page in the customer web app). Per-substation overrides go in each site's `site.toml [substation]` block.
+
+| Question | Answer |
+|---|---|
+| **Fleet-wide NERC CIP classification convention** | [ ] BCSI  [ ] CEII  [ ] public  [ ] unknown  [ ] mixed (per-bay) |
+| **Bay-ID naming convention** | e.g. `Bay {bay:02d} / {voltage}kV / Breaker {bkr}` |
+| Total substations in portfolio | |
+| Total transformer count across fleet | |
+| Transformer OEM mix | e.g. GE, Siemens, ABB |
+| **Voltage levels typically inspected (kV)** | e.g. `69, 138, 230, 345` |
+| NETA inspection class preference | [ ] MTS  [ ] ATS  [ ] both  [ ] none |
+| Standards alignment | [ ] IEEE 1247 (thermography)  [ ] IEEE 1248 (insulation)  [ ] Other: _____ |
+| **BES Cyber Asset review required before delivery?** | [ ] Yes  [ ] No |
+| BCA reviewer (name + role on customer side, if Yes) | |
+
+**NERC CIP heads-up**: the substation site wizard treats classification as a per-bay safety field with no Enter-to-accept-default; the customer-level value above is informational context only. Operators still type the four-letter classification verbatim per mission. See [`docs/operator/substation-bootstrap.md`](../../docs/operator/substation-bootstrap.md) § NERC CIP for the operator-side enforcement.
 
 ---
 

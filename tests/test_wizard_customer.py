@@ -506,6 +506,68 @@ def test_project_to_toml_writes_substation_defaults_when_set():
     assert doc["substation_defaults"]["nerc_cip_default"] == "BCSI"
 
 
+def test_project_to_toml_writes_g4_substation_subfields_when_set():
+    """G4 (#189): the three new optional sub-fields land in
+    [substation_defaults] only when both nerc_cip_default is set
+    AND the sub-field itself is non-blank."""
+    answers = CustomerAnswers(
+        legal_name="Utility Co", slug="utility",
+        nerc_cip_default="BCSI",
+        bay_id_convention="Bay {bay:02d} / {voltage}kV",
+        voltage_levels_kv="69, 138, 230, 345",
+        neta_inspection_class="MTS",
+    )
+    doc = _project_to_toml(answers)
+    block = doc["substation_defaults"]
+    assert block["nerc_cip_default"] == "BCSI"
+    assert block["bay_id_convention"] == "Bay {bay:02d} / {voltage}kV"
+    assert block["voltage_levels_kv"] == [69, 138, 230, 345]
+    assert block["neta_inspection_class"] == "MTS"
+
+
+def test_project_to_toml_g4_subfields_skipped_when_blank():
+    """G4 sub-fields are individually optional: nerc_cip_default
+    being set doesn't force the other three to be written."""
+    answers = CustomerAnswers(
+        legal_name="Utility Co", slug="utility",
+        nerc_cip_default="public",
+        # bay_id_convention / voltage_levels_kv / neta_inspection_class
+        # left at defaults (blank strings)
+    )
+    doc = _project_to_toml(answers)
+    block = doc["substation_defaults"]
+    assert block == {"nerc_cip_default": "public"}
+
+
+def test_project_to_toml_g4_voltage_levels_drops_unparseable_entries():
+    """Voltages CSV with non-numeric entries → silently drop the bad
+    ones (operator can re-run if they typo'd); valid ints land in
+    the TOML list."""
+    answers = CustomerAnswers(
+        legal_name="Utility Co", slug="utility",
+        nerc_cip_default="BCSI",
+        voltage_levels_kv="69, oops, 138, , 345",
+    )
+    doc = _project_to_toml(answers)
+    assert doc["substation_defaults"]["voltage_levels_kv"] == [69, 138, 345]
+
+
+def test_project_to_toml_g4_no_substation_block_when_nerc_cip_blank():
+    """G4 sub-fields are gated by nerc_cip_default — if it's blank
+    the whole block is skipped even when the sub-fields are set
+    (defensive: operator clearing NERC CIP shouldn't leave orphan
+    bay/voltage/NETA values in the TOML)."""
+    answers = CustomerAnswers(
+        legal_name="Acme", slug="acme",
+        nerc_cip_default="",
+        bay_id_convention="Bay 4",  # ignored
+        voltage_levels_kv="138",  # ignored
+        neta_inspection_class="MTS",  # ignored
+    )
+    doc = _project_to_toml(answers)
+    assert "substation_defaults" not in doc
+
+
 def test_project_to_toml_split_csv_for_array_fields():
     answers = CustomerAnswers(
         legal_name="Acme",
@@ -647,13 +709,27 @@ def test_wizard_nerc_cip_default_invalid_then_valid_writes_block(
 ):
     """Operator types an invalid NERC CIP default, then a valid one
     on retry → wizard accepts the retry + writes the
-    [substation_defaults] block (CLI Tier 3 polish 2026-06-15)."""
+    [substation_defaults] block (CLI Tier 3 polish 2026-06-15).
+
+    Updated G4 (#189): when nerc_cip_default is set to a valid value,
+    the wizard now prompts for 3 more substation-block sub-fields
+    (bay_id_convention / voltage_levels_kv / neta_inspection_class).
+    The script supplies blanks for all three to skip those keys; the
+    block still lands with just `nerc_cip_default` set."""
     repo = _make_repo(tmp_path)
     script = list(_happy_path_script())
     nerc_idx = -1 - 3 - 1
-    # Replace the blank with TWO answers: invalid then BCSI.
+    # Replace the blank with TWO answers: invalid then BCSI; insert
+    # 3 blanks AFTER BCSI for the G4 sub-fields (bay_id_convention,
+    # voltage_levels_kv, neta_inspection_class).
     script[nerc_idx] = "BCSI"
     script.insert(nerc_idx, "bogus")
+    # Inserts shift positions; nerc_idx is the new "BCSI" position.
+    # The G4 sub-fields come immediately after it.
+    bcsi_pos = script.index("BCSI")
+    for blank in ("", "", ""):
+        script.insert(bcsi_pos + 1, blank)
+        bcsi_pos += 1  # keep inserting after the previous blank
 
     result = run_wizard(
         repo_root=repo,
@@ -665,6 +741,8 @@ def test_wizard_nerc_cip_default_invalid_then_valid_writes_block(
         result.customer_toml_path.read_text(encoding="utf-8"),
     )
     assert doc["substation_defaults"]["nerc_cip_default"] == "BCSI"
+    # G4 sub-fields blank → only the nerc_cip_default key in the block.
+    assert doc["substation_defaults"] == {"nerc_cip_default": "BCSI"}
 
 
 # --------------------------------------------------------------------------- #

@@ -67,6 +67,12 @@ AIRSPACE_COORDINATION_CHOICES: tuple[str, ...] = (
 NERC_CIP_CHOICES: tuple[str, ...] = (
     "", "BCSI", "CEII", "public", "unknown",
 )
+#: NETA inspection-class choices for the substation tab (G4, #189).
+#: First entry is the blank skip-this-field option, mirroring the
+#: NERC_CIP_CHOICES convention.
+NETA_INSPECTION_CLASS_CHOICES: tuple[str, ...] = (
+    "", "MTS", "ATS", "both", "none",
+)
 
 
 @dataclass
@@ -182,9 +188,15 @@ class CustomerPayload:
     known_pain_points: str = ""
     buying_decision_driver: str = ""
 
-    # Optional [substation_defaults] block — blank skips the block
-    # at write time (mirrors CLI wizard's "skip if blank" behavior).
+    # Optional [substation_defaults] block — blank nerc_cip_default
+    # skips the entire block at write time (mirrors CLI wizard's
+    # "skip if blank" behavior). G4 (#189) extends with bay_id_
+    # convention, voltage_levels_kv, neta_inspection_class — each
+    # optional within the block.
     nerc_cip_default: str = ""
+    bay_id_convention: str = ""
+    voltage_levels_kv: str = ""  # CSV of ints; parsed at write time
+    neta_inspection_class: str = ""
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -403,19 +415,51 @@ def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
         }
     )
 
-    # Optional [substation_defaults] block — write iff non-blank;
-    # remove the block entirely when cleared so the GUI's edit-in-place
+    # Optional [substation_defaults] block — write iff
+    # `nerc_cip_default` is non-blank (gates the whole block, matching
+    # the CLI wizard). G4 (#189) extended the block with three optional
+    # sub-fields; each is written only when its own value is non-blank,
+    # and removed from the block when cleared so the GUI's edit-in-place
     # converges to the same TOML shape as a fresh CLI wizard run.
     nerc = payload.nerc_cip_default.strip()
     if nerc:
         out.setdefault("substation_defaults", {})
-        out["substation_defaults"]["nerc_cip_default"] = nerc
-    elif "substation_defaults" in out:
         block = out["substation_defaults"]
-        if isinstance(block, dict):
-            block.pop("nerc_cip_default", None)
-            if not block:
-                out.pop("substation_defaults", None)
+        block["nerc_cip_default"] = nerc
+
+        bay = payload.bay_id_convention.strip()
+        if bay:
+            block["bay_id_convention"] = bay
+        else:
+            block.pop("bay_id_convention", None)
+
+        voltages_raw = payload.voltage_levels_kv.strip()
+        if voltages_raw:
+            voltages: list[int] = []
+            for raw in voltages_raw.split(","):
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    voltages.append(int(raw))
+                except ValueError:
+                    pass
+            if voltages:
+                block["voltage_levels_kv"] = voltages
+            else:
+                block.pop("voltage_levels_kv", None)
+        else:
+            block.pop("voltage_levels_kv", None)
+
+        neta = payload.neta_inspection_class.strip()
+        if neta:
+            block["neta_inspection_class"] = neta
+        else:
+            block.pop("neta_inspection_class", None)
+    elif "substation_defaults" in out:
+        # Cleared NERC CIP → drop the whole block (mirrors fresh-write
+        # behavior). Drops any per-field substation values too.
+        out.pop("substation_defaults", None)
 
     return out
 
@@ -658,7 +702,23 @@ def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
         known_pain_points=_str(notes, "known_pain_points"),
         buying_decision_driver=_str(notes, "buying_decision_driver"),
         nerc_cip_default=_str(substation_defaults, "nerc_cip_default"),
+        bay_id_convention=_str(substation_defaults, "bay_id_convention"),
+        # voltage_levels_kv: TOML list[int] → CSV string for the form
+        voltage_levels_kv=_voltages_to_csv(
+            substation_defaults.get("voltage_levels_kv")
+        ),
+        neta_inspection_class=_str(
+            substation_defaults, "neta_inspection_class"
+        ),
     )
+
+
+def _voltages_to_csv(raw) -> str:
+    """Project a TOML list[int] of voltages back to a CSV string the
+    GUI form's single-line edit can roundtrip."""
+    if not isinstance(raw, list):
+        return ""
+    return ", ".join(str(v) for v in raw if isinstance(v, int))
 
 
 # ---------------------------------------------------------------------------

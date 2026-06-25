@@ -60,6 +60,7 @@ from terranova_operator.services.customer_write import (
     MODULE_TECHNOLOGY_CHOICES,
     MOUNTING_CHOICES,
     NERC_CIP_CHOICES,
+    NETA_INSPECTION_CLASS_CHOICES,
     CustomerPayload,
     customer_toml_path,
     is_valid_slug,
@@ -611,6 +612,11 @@ class CustomerFormDialog(QDialog):
         :class:`ValidationHintWidget` explaining 'leave blank if not
         applicable'. Blank skips the TOML block at save time
         (mirrors CLI wizard behavior).
+
+        G4 (#189): extended with bay_id_convention + voltage_levels_kv
+        + neta_inspection_class. Each is optional within the block;
+        blank values skip that key. The nerc_cip_default field gates
+        the whole block — clear it to remove the block entirely.
         """
         tab = QWidget(self)
         layout = QFormLayout(tab)
@@ -632,6 +638,32 @@ class CustomerFormDialog(QDialog):
             object_name="nercCipHint",
         )
         layout.addRow(self._nerc_cip_hint)
+
+        # G4 (#189) — three optional sub-fields. Each is written only
+        # when its own value is non-blank AND nerc_cip_default is set.
+
+        self._bay_id_convention = QLineEdit(tab)
+        self._bay_id_convention.setObjectName("bayIdConventionEdit")
+        self._bay_id_convention.setPlaceholderText(
+            "e.g. Bay {bay:02d} / {voltage}kV / Breaker {bkr}"
+        )
+        layout.addRow("Bay-ID convention", self._bay_id_convention)
+
+        self._voltage_levels_kv = QLineEdit(tab)
+        self._voltage_levels_kv.setObjectName("voltageLevelsKvEdit")
+        self._voltage_levels_kv.setPlaceholderText(
+            "Comma-separated kV ints, e.g. 69, 138, 230, 345"
+        )
+        layout.addRow("Voltage levels (kV)", self._voltage_levels_kv)
+
+        self._neta_inspection_class = QComboBox(tab)
+        self._neta_inspection_class.setObjectName(
+            "netaInspectionClassCombo"
+        )
+        for c in NETA_INSPECTION_CLASS_CHOICES:
+            label = c if c else "(blank — skip key)"
+            self._neta_inspection_class.addItem(label, c)
+        layout.addRow("NETA inspection class", self._neta_inspection_class)
 
         self._tabs.addTab(tab, "Substation")
 
@@ -835,6 +867,11 @@ class CustomerFormDialog(QDialog):
         self._buying_decision_driver.setPlainText(payload.buying_decision_driver)
         # Substation (optional)
         self._set_combo_data(self._nerc_cip_default, payload.nerc_cip_default)
+        self._bay_id_convention.setText(payload.bay_id_convention)
+        self._voltage_levels_kv.setText(payload.voltage_levels_kv)
+        self._set_combo_data(
+            self._neta_inspection_class, payload.neta_inspection_class,
+        )
 
     @staticmethod
     def _set_combo_data(combo: QComboBox, value: str) -> None:
@@ -954,6 +991,11 @@ class CustomerFormDialog(QDialog):
                 self._buying_decision_driver.toPlainText().strip()
             ),
             nerc_cip_default=self._nerc_cip_default.currentData() or "",
+            bay_id_convention=self._bay_id_convention.text().strip(),
+            voltage_levels_kv=self._voltage_levels_kv.text().strip(),
+            neta_inspection_class=(
+                self._neta_inspection_class.currentData() or ""
+            ),
         )
 
     def _validate(self, payload: CustomerPayload) -> str | None:

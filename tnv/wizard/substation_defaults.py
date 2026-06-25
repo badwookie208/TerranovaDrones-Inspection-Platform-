@@ -100,6 +100,18 @@ INSPECTION_LOAD_CLASSES: Final[tuple[str, ...]] = (
 )
 
 
+#: Allowed NETA inspection-class values for the customer-level
+#: `[substation_defaults].neta_inspection_class` field (added in G4,
+#: #189). Mirrors NETA's two inspection-procedure families:
+#:   - MTS: Maintenance Testing Specifications (in-service equipment)
+#:   - ATS: Acceptance Testing Specifications (newly-installed)
+#: "both" + "none" + "" round out the set so customers without a
+#: NETA-aligned program can skip.
+NETA_INSPECTION_CLASSES: Final[tuple[str, ...]] = (
+    "MTS", "ATS", "both", "none",
+)
+
+
 def canonical_defaults() -> SubstationCanonicalDefaults:
     """Return the v1 canonical defaults.
 

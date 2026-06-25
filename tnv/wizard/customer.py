@@ -51,6 +51,7 @@ from tnv.wizard.customer_defaults import (
     MODULE_TECHNOLOGIES,
     MOUNTING_TYPES,
     NERC_CIP_CLASSIFICATIONS,
+    NETA_INSPECTION_CLASSES,
     PAPER_ONLY_FIELDS,
     PROMPT_CONTEXT,
     SLUG_PATTERN,
@@ -163,8 +164,15 @@ class CustomerAnswers:
     onboarding_summary: str = ""
     known_pain_points: str = ""
     buying_decision_driver: str = ""
-    # Optional [substation_defaults]
+    # Optional [substation_defaults] — all skipped together when
+    # nerc_cip_default is blank. Extended in G4 (#189): bay_id_convention,
+    # voltage_levels_kv, neta_inspection_class added to support the
+    # substation customer-frontend (#188) + sales-conversation quality
+    # on substation customer intake.
     nerc_cip_default: str = ""
+    bay_id_convention: str = ""
+    voltage_levels_kv: str = ""  # CSV of ints; parsed to list at write time
+    neta_inspection_class: str = ""  # one of MTS / ATS / both / none / ""
 
 
 @dataclass(frozen=True)
@@ -621,12 +629,18 @@ def _collect_answers(
         "retention_period_years",
         default=DEFAULTS["retention_period_years"],
     )
-    # Optional [substation_defaults] — blank skips the block; any
-    # non-blank value must be one of NERC_CIP_CLASSIFICATIONS verbatim.
-    # Pre-polish (CLI Tier 3 cycle 2026-06-15), a typo or wrong code
-    # silently warned + fell back to blank, inconsistent with the rest
-    # of the wizard's re-prompt-on-invalid behavior. Now we re-prompt
-    # until the operator types either blank (skip) or a valid value.
+    # Optional [substation_defaults] — blank nerc_cip_default skips
+    # the entire block; any non-blank value must be one of
+    # NERC_CIP_CLASSIFICATIONS verbatim. Pre-polish (CLI Tier 3 cycle
+    # 2026-06-15), a typo or wrong code silently warned + fell back to
+    # blank, inconsistent with the rest of the wizard's re-prompt-on-
+    # invalid behavior. Now we re-prompt until the operator types
+    # either blank (skip) or a valid value. Extended in G4 (#189) with
+    # bay_id_convention, voltage_levels_kv, neta_inspection_class —
+    # all optional within the block.
+    bay_id_convention = ""
+    voltage_levels_kv = ""
+    neta_inspection_class = ""
     while True:
         nerc_cip_default_raw = _string("nerc_cip_default")
         if not nerc_cip_default_raw:
@@ -639,6 +653,25 @@ def _collect_answers(
             "verbatim, or leave blank to skip the [substation_defaults] "
             "block."
         )
+
+    if nerc_cip_default_raw:
+        # The nerc_cip_default field is set, so prompt the rest of the
+        # substation_defaults block. Each field is optional within the
+        # block — blank means "skip writing that key" but the block
+        # itself still lands at write-time.
+        bay_id_convention = _string("bay_id_convention")
+        voltage_levels_kv = _string("voltage_levels_kv")
+        while True:
+            neta_inspection_class = _string("neta_inspection_class")
+            if not neta_inspection_class:
+                break
+            if neta_inspection_class in NETA_INSPECTION_CLASSES:
+                break
+            print(
+                f"  invalid: {neta_inspection_class!r} not in "
+                f"{NETA_INSPECTION_CLASSES}. Type one verbatim, or "
+                "leave blank to skip the neta_inspection_class key."
+            )
 
     print("\n=== §10. Context & relationship notes (structured fields only) ===")
     onboarding_summary = _string("onboarding_summary")
@@ -721,6 +754,9 @@ def _collect_answers(
         known_pain_points=known_pain_points,
         buying_decision_driver=buying_decision_driver,
         nerc_cip_default=nerc_cip_default_raw,
+        bay_id_convention=bay_id_convention,
+        voltage_levels_kv=voltage_levels_kv,
+        neta_inspection_class=neta_inspection_class,
     )
 
 
@@ -863,9 +899,28 @@ def _project_to_toml(answers: CustomerAnswers) -> dict:
     }
 
     if answers.nerc_cip_default:
-        doc["substation_defaults"] = {
-            "nerc_cip_default": answers.nerc_cip_default,
-        }
+        substation_block: dict = {"nerc_cip_default": answers.nerc_cip_default}
+        if answers.bay_id_convention:
+            substation_block["bay_id_convention"] = answers.bay_id_convention
+        if answers.voltage_levels_kv:
+            # CSV of ints → list of ints; silently drop unparseable
+            # entries (operator can re-run if they typo'd).
+            voltages: list[int] = []
+            for raw in answers.voltage_levels_kv.split(","):
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    voltages.append(int(raw))
+                except ValueError:
+                    pass
+            if voltages:
+                substation_block["voltage_levels_kv"] = voltages
+        if answers.neta_inspection_class:
+            substation_block["neta_inspection_class"] = (
+                answers.neta_inspection_class
+            )
+        doc["substation_defaults"] = substation_block
 
     return doc
 
