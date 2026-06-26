@@ -112,6 +112,21 @@ async def _list_tables() -> set[str]:
         await conn.close()
 
 
+async def _count_solar_defect_types() -> int:
+    url = _smoke_db_url()
+    if url.startswith("postgresql+asyncpg://"):
+        url = "postgresql://" + url[len("postgresql+asyncpg://"):]
+    if url.startswith("postgresql://"):
+        url = "postgres://" + url[len("postgresql://"):]
+    conn = await asyncpg.connect(url)
+    try:
+        return await conn.fetchval(
+            "SELECT COUNT(*) FROM defect_types WHERE vertical = 'solar'"
+        )
+    finally:
+        await conn.close()
+
+
 @pytest.fixture
 def smoke_db_url():
     if not os.environ.get("TEST_DATABASE_URL"):
@@ -156,6 +171,20 @@ def test_alembic_upgrade_head_against_clean_db(smoke_db_url: str) -> None:
         f"alembic completed but produced an incomplete schema. "
         f"Missing tables: {sorted(missing)}. "
         f"Present tables: {sorted(tables)}."
+    )
+
+    # The seed migrations (#0002 IEC core + #0008 IEA PVPS T13-R10)
+    # MUST have populated the solar taxonomy. Counts as of head:
+    #   0002 (IEC core) = 11 rows
+    #   0008 (IEA PVPS T13-R10 G6) = 4 rows
+    #   total = 15
+    # Any future seed migration that touches solar codes needs to
+    # update this count + add the equivalent assertion below.
+    solar_count = asyncio.run(_count_solar_defect_types())
+    assert solar_count == 15, (
+        f"alembic produced {solar_count} solar defect_types rows, "
+        f"expected 15 (11 IEC core from #0002 + 4 IEA PVPS T13-R10 "
+        f"from #0008)"
     )
 
 
