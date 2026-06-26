@@ -2,7 +2,6 @@
 
 import { AlertTriangle, ClipboardCheck, DollarSign, Sun } from 'lucide-react';
 
-import { DataCard } from '@/components/data-card';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { formatCurrency, formatNumber } from '@/lib/utils';
 import type { PortfolioDashboard } from '@/hooks/use-dashboard';

@@ -186,6 +186,3 @@ Write-Host "    1. Launch 'Terranova Operator' from the Start Menu (the operator
 Write-Host "    2. Activate Terra license in-app (one-time per laptop)"
 Write-Host "    3. Review docs\operator\field-reference.md before the first flight"
 Write-Host ""
-Write-Host "  Advanced / devops scripts (see docs\operator\migration.md):"
-Write-Host "    bin\tnv-test.ps1 / tnv-review.ps1 / tnv-sca-scan.ps1 / tnv-audit-tail.ps1"
-Write-Host ""
