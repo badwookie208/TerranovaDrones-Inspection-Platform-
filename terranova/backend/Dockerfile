@@ -25,6 +25,7 @@ COPY pyproject.toml ./
 COPY app/ ./app/
 COPY alembic.ini ./
 COPY alembic/ ./alembic/
+COPY scripts/ ./scripts/
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir ".[pdf]"
