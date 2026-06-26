@@ -55,29 +55,36 @@ def upgrade() -> None:
     # Enable PostGIS
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
 
-    # Enums. `create_type=False` on every Enum: the migration explicitly
-    # calls `.create(op.get_bind())` below; without create_type=False,
-    # SQLAlchemy's table-create handler ALSO emits CREATE TYPE when a
-    # column references the enum, causing a DuplicateObjectError. This bit
-    # us on the first prod deploy — see git log for the cleanup PR.
-    vertical_enum = sa.Enum(
+    # Enums. Use `postgresql.ENUM` directly (NOT `sa.Enum`) with
+    # `create_type=False`: `sa.Enum`'s `create_type` flag does NOT
+    # survive the dialect translation to `postgresql.ENUM` at table-
+    # compile time — the migration explicitly calls `.create(...)`
+    # below, but `op.create_table` ALSO emits CREATE TYPE for each
+    # column-referenced enum because the dialect-translated copy is
+    # built with the default create_type=True. Result: CREATE TYPE
+    # runs twice → DuplicateObjectError → migration rolls back.
+    #
+    # `postgresql.ENUM` here keeps the create_type=False attribute
+    # through compilation; the explicit `.create()` calls below are
+    # the sole authority for type creation.
+    vertical_enum = postgresql.ENUM(
         "solar", "substation", "oil_gas", "agriculture",
         name="verticaltype", create_type=False,
     )
-    asset_type_enum = sa.Enum(
+    asset_type_enum = postgresql.ENUM(
         "inverter", "combiner", "string", "module", "tracker_row",
         "transformer", "switchgear", "bushing", "other",
         name="assettype", create_type=False,
     )
-    user_role_enum = sa.Enum(
+    user_role_enum = postgresql.ENUM(
         "admin", "analyst", "viewer", "field_tech",
         name="userrole", create_type=False,
     )
-    inspection_status_enum = sa.Enum(
+    inspection_status_enum = postgresql.ENUM(
         "draft", "processing", "processed", "reviewed", "delivered", "failed",
         name="inspectionstatus", create_type=False,
     )
-    defect_status_enum = sa.Enum(
+    defect_status_enum = postgresql.ENUM(
         "new", "acknowledged", "work_ordered", "in_progress", "resolved", "dismissed",
         name="defectstatus", create_type=False,
     )
@@ -132,8 +139,8 @@ def upgrade() -> None:
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("vertical", vertical_enum, nullable=False, server_default="solar"),
         sa.Column("location_text", sa.String(512)),
-        sa.Column("centroid", Geometry("POINT", srid=4326)),
-        sa.Column("boundary", Geometry("POLYGON", srid=4326)),
+        sa.Column("centroid", Geometry("POINT", srid=4326, spatial_index=False)),
+        sa.Column("boundary", Geometry("POLYGON", srid=4326, spatial_index=False)),
         sa.Column("capacity_mw", sa.Float),
         sa.Column("commissioned_date", sa.DateTime),
         sa.Column("module_count", sa.Integer),
@@ -164,7 +171,7 @@ def upgrade() -> None:
         sa.Column("external_id", sa.String(255)),
         sa.Column("asset_type", asset_type_enum, nullable=False),
         sa.Column("name", sa.String(255)),
-        sa.Column("geometry", Geometry("GEOMETRY", srid=4326)),
+        sa.Column("geometry", Geometry("GEOMETRY", srid=4326, spatial_index=False)),
         sa.Column("metadata", postgresql.JSONB, server_default="{}"),
         sa.Column("created_at", sa.DateTime, nullable=False),
         sa.Column("updated_at", sa.DateTime, nullable=False),
@@ -245,7 +252,7 @@ def upgrade() -> None:
         ),
         sa.Column("severity", sa.Integer, nullable=False),
         sa.Column("status", defect_status_enum, nullable=False, server_default="new"),
-        sa.Column("location", Geometry("POINT", srid=4326)),
+        sa.Column("location", Geometry("POINT", srid=4326, spatial_index=False)),
         sa.Column("delta_temp_c", sa.Float),
         sa.Column("affected_module_count", sa.Integer, server_default="1"),
         sa.Column("thermal_image_url", sa.String(1024)),
