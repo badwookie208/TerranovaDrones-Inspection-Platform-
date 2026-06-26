@@ -2,7 +2,7 @@
 
 Pre-flight cheat sheet for solar PV thermography. Read once before your first flight; keep it on the laptop or print it for the field bag.
 
-The IEC §6.2 acquisition checklist enforcement is automated by `tnv wizard preflight` — this page is the **conditions you check while still on the ground deciding whether to fly today**. The wizard runs after the flight (or just before) and writes the checklist into `site.toml`.
+The IEC §6.2 acquisition checklist enforcement is automated by the operator GUI's **New Inspection → Acquisition conditions** panel (or `tnv wizard preflight <site_dir>` from the power-user CLI) — this page is the **conditions you check while still on the ground deciding whether to fly today**. The panel/wizard runs after the flight (or just before) and writes the checklist into `site.toml`.
 
 ---
 
@@ -25,7 +25,7 @@ The IEC §6.2 acquisition checklist enforcement is automated by `tnv wizard pref
 
 ### DJI Mavic 3 Thermal (M3T)
 
-- Altitude: 40 m AGL for utility-PV (matches `templates/mission_templates/m3t-pv-area-route.kmz`)
+- Altitude: 40 m AGL for utility-PV (generate a starter KML for DJI Pilot 2 via `tnv docs mission-template <site_dir>` once the site is scaffolded — see Phase 2 of [`daily-workflow.md`](daily-workflow.md))
 - Overlap: 80% / 80%
 - Thermal: R-JPEG (radiometric); FLIR/DJI Wide tied; both payloads ticked in DJI Pilot 2
 - Emissivity: **0.85–0.95** for solar PV modules (DJI default 0.95 is fine for crystalline silicon)
@@ -36,7 +36,7 @@ The IEC §6.2 acquisition checklist enforcement is automated by `tnv wizard pref
 
 - Altitude: 60 m AGL for larger sites
 - Payload: H30T radiometric + visible
-- Mission template: `templates/mission_templates/m400-h30t-pv-area-route.kmz`
+- Mission template: same `tnv docs mission-template <site_dir>` generator; with `[flight] aircraft = "M400+H30T"` + `altitude_m_agl = 60` in `site.toml`, the embedded description quotes those values
 
 ### Pre-flight in DJI Pilot 2
 

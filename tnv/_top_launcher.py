@@ -56,6 +56,13 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         walkthrough="docs/operator/field-reference.md",
     ),
     _Entry(
+        name="docs",
+        category="Setup",
+        summary="Mission-template KML + other docs helpers",
+        next_cmd="python -m tnv docs mission-template <site_dir>",
+        walkthrough="docs/operator/field-reference.md",
+    ),
+    _Entry(
         name="detect",
         category="Run",
         summary="Solar PV detection (IEC validity gate + anomaly classify)",
@@ -130,6 +137,7 @@ _TOP_TABLE: tuple[_Entry, ...] = (
 _DELEGATIONS: dict[str, tuple[str, str]] = {
     "wizard":          ("tnv.wizard.cli",          "cli"),
     "ingest":          ("tnv.ingest",              "cli"),
+    "docs":            ("tnv.docs.cli",            "cli"),
     "detect":          ("tnv.detect",              "cli"),
     "substation":      ("tnv.substation",          "cli"),
     "methane":         ("tnv.methane",             "cli"),

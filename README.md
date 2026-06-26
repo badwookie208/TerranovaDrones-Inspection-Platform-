@@ -10,63 +10,92 @@ Same-day field reports, 48-hour polished deliverables. Aerial thermography for u
 
 ## Quick start (new laptop)
 
-```powershell
-# 1. Clone the repo
-git clone <internal-remote> C:\Terranova\Inspection-Platform
-cd C:\Terranova\Inspection-Platform
+Your laptop ships with the repo already cloned at
+`C:\Terranova\Inspection-Platform`. If it's not there, ask the
+lead pilot or IT — they handle the clone. From PowerShell in that
+directory:
 
-# 2. Run the installer (Python + libs + Pandoc + Start Menu shortcut)
+```powershell
+# 1. Run the installer (Python + libs + Pandoc + Start Menu shortcut)
 .\install.ps1
 
-# 3. Activate DJI Terra license manually (one-time per laptop)
-
-# 4. Smoke test the launcher — opens the categorized picker
-.\bin\tnv.cmd
+# 2. Activate the DJI Terra license manually (one-time per laptop)
 ```
 
 Time from blank Windows laptop to ready-to-fly: < 30 minutes.
 
-**Two ways to drive the platform:**
+**Then launch the operator GUI**: Start Menu → **Terranova Operator**.
+That's the canonical surface for day-to-day inspection work —
+customers, sites, audit log, pipeline runs all in one window. If
+you never open a terminal, you never need to.
 
-- **Desktop GUI** — Start Menu → "Terranova Operator". Customers, sites, audit log, pipeline runs all in one window. Default surface for the office operator.
-- **CLI launcher** — `.\bin\tnv.cmd <subcommand>` (bare `tnv` opens an interactive picker). Use for scripted runs, headless CI, audit-dashboard queries, and anything the GUI hasn't been wrapped for yet.
-
-Both surfaces drive the same `tnv.*` modules and emit the same audit events; pick the one that fits the task. See [`docs/operator/migration.md`](docs/operator/migration.md) for the full surface map.
+For scripted / headless / CI runs there's a **CLI launcher**:
+`.\bin\tnv.cmd <subcommand>` (bare `tnv` opens an interactive
+picker). Both surfaces drive the same `tnv.*` modules and emit
+the same audit events; pick the one that fits the task. See
+[`docs/operator/migration.md`](docs/operator/migration.md) for
+the full surface map.
 
 ## Per-inspection workflow
 
-Five phases per inspection. See [`docs/operator/daily-workflow.md`](docs/operator/daily-workflow.md) for the full end-to-end walkthrough.
+Five phases per inspection — **all five available from the
+operator GUI**. See [`docs/operator/daily-workflow.md`](docs/operator/daily-workflow.md)
+for the full end-to-end walkthrough (GUI clicks + per-phase
+detail). Short version:
+
+| # | Phase | GUI panel |
+|---|---|---|
+| 1 | Onboard customer (once per customer, after sales-handoff call) | **Customers** → **New customer…** |
+| 2 | Scaffold the site (per inspection — solar or substation) | **New Inspection** → **Customer & Site** |
+| 3 | Generate the DJI Pilot 2 mission template (optional) | not yet wrapped in GUI; CLI: `tnv docs mission-template sites\<id>` |
+| 4 | Pre-flight gate (IEC §6.2 conditions) | **New Inspection** → **Acquisition conditions** |
+| 5 | Fly the mission in **DJI Pilot 2** + process the radiometric ortho in **DJI Terra**. See [`docs\operator\field-reference.md`](docs/operator/field-reference.md). |
+| 6 | Run the detection / customer-PDF / delivery pipeline | **New Inspection** → **Process** (gated until Submit) |
+| 7 | Audit log + fleet status | **Audit log** tab; **Dashboard** tab |
+
+**Wizard family**: see [`docs/operator/wizard-family.md`](docs/operator/wizard-family.md)
+for the decision table across all four wizards (customer / site /
+substation / preflight) plus their cascade diagram.
+
+**Stewardship mode** (ADR-0025): methane + agriculture pipelines
+work unchanged but no new investment goes there. See
+[`docs/operator/stewardship-mode.md`](docs/operator/stewardship-mode.md).
+
+<details>
+<summary>Power-user CLI walkthrough</summary>
+
+The same five phases via the launcher — useful for CI, headless
+runs, or any tool not yet wrapped in the GUI.
 
 ```powershell
-# 1. Onboard customer (one-time, after sales-handoff call)
-.\bin\tnv.cmd wizard customer --customer-name "Acme Energy Holdings"
+# 1. Onboard customer
+tnv wizard customer --customer-name "Acme Energy Holdings"
 
-# 2. Scaffold the site (per inspection — solar OR substation variant)
-.\bin\tnv.cmd wizard site            # solar PV
-.\bin\tnv.cmd wizard substation      # substation thermography
+# 2. Scaffold the site
+tnv wizard site            # solar PV
+tnv wizard substation      # substation thermography
 
-# 3. Pre-flight gate (transcribe IEC §6.2 conditions; refuses non-compliant)
-.\bin\tnv.cmd wizard preflight sites\<id>
+# 3. Generate the mission-template KML for DJI Pilot 2
+tnv docs mission-template sites\<id>
 
-# 4. Fly the mission using templates\mission_templates\m3t-pv-area-route.kmz
-#    Confirm in DJI Pilot 2 that BOTH Wide and Infrared payloads are ticked.
-#    Process the radiometric ortho in DJI Terra. See docs\operator\field-reference.md.
+# 4. Pre-flight gate
+tnv wizard preflight sites\<id>
 
-# 5. Run the detection + report pipeline
-.\bin\tnv.cmd detect sites\<id>              # solar
-.\bin\tnv.cmd substation sites\<id>          # substation
-.\bin\tnv.cmd customer-pdf sites\<id>        # render branded PDF
-.\bin\tnv.cmd delivery sites\<id>            # dispatch to customer channel
+# 5. Fly the mission (DJI Pilot 2) + process in DJI Terra.
 
-# 6. Query the audit log for fleet review
-.\bin\tnv.cmd audit-dashboard query --tenant acme
+# 6. Run the detection + report pipeline
+tnv detect sites\<id>              # solar
+tnv substation sites\<id>          # substation
+tnv customer-pdf sites\<id>        # render branded PDF
+tnv delivery sites\<id>            # dispatch to customer channel
+
+# 7. Query the audit log for fleet review
+tnv audit-dashboard query --tenant acme
 ```
 
 Output lands in `sites\<id>\deliverable\`.
 
-**Wizard family**: see [`docs/operator/wizard-family.md`](docs/operator/wizard-family.md) for the decision table across all four wizards (customer / site / substation / preflight) plus their cascade diagram. Bare `tnv wizard` opens an interactive picker.
-
-**Stewardship mode** (ADR-0025): methane + agriculture pipelines work unchanged but no new investment goes there. See [`docs/operator/stewardship-mode.md`](docs/operator/stewardship-mode.md).
+</details>
 
 ## Repository layout
 
