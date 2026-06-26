@@ -55,25 +55,31 @@ def upgrade() -> None:
     # Enable PostGIS
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
 
-    # Enums
+    # Enums. `create_type=False` on every Enum: the migration explicitly
+    # calls `.create(op.get_bind())` below; without create_type=False,
+    # SQLAlchemy's table-create handler ALSO emits CREATE TYPE when a
+    # column references the enum, causing a DuplicateObjectError. This bit
+    # us on the first prod deploy — see git log for the cleanup PR.
     vertical_enum = sa.Enum(
-        "solar", "substation", "oil_gas", "agriculture", name="verticaltype"
+        "solar", "substation", "oil_gas", "agriculture",
+        name="verticaltype", create_type=False,
     )
     asset_type_enum = sa.Enum(
         "inverter", "combiner", "string", "module", "tracker_row",
         "transformer", "switchgear", "bushing", "other",
-        name="assettype",
+        name="assettype", create_type=False,
     )
     user_role_enum = sa.Enum(
-        "admin", "analyst", "viewer", "field_tech", name="userrole"
+        "admin", "analyst", "viewer", "field_tech",
+        name="userrole", create_type=False,
     )
     inspection_status_enum = sa.Enum(
         "draft", "processing", "processed", "reviewed", "delivered", "failed",
-        name="inspectionstatus",
+        name="inspectionstatus", create_type=False,
     )
     defect_status_enum = sa.Enum(
         "new", "acknowledged", "work_ordered", "in_progress", "resolved", "dismissed",
-        name="defectstatus",
+        name="defectstatus", create_type=False,
     )
 
     vertical_enum.create(op.get_bind())
