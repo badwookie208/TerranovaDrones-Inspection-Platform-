@@ -188,27 +188,53 @@ function SitesSkeleton() {
 }
 
 function ErrorState({ message }: { message: string }) {
+  const isDev = process.env.NODE_ENV !== 'production';
   return (
-    <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
+    <div
+      className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive"
+      data-testid="sites-error"
+    >
       <p className="font-medium">Couldn&apos;t load sites.</p>
-      <p className="mt-1 text-xs opacity-80">{message}</p>
-      <p className="mt-2 text-xs text-muted-foreground">
-        Check that the backend is running at{' '}
-        <code>{process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000'}</code>{' '}
-        and that <code>AUTH_DEV_BYPASS=true</code> is set on the backend (you&apos;re
-        signed in as a dev user).
-      </p>
+      {isDev ? (
+        <>
+          <p className="mt-1 text-xs opacity-80">{message}</p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Check that the backend is running at{' '}
+            <code>{process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000'}</code>{' '}
+            and that <code>AUTH_DEV_BYPASS=true</code> is set on the backend
+            (you&apos;re signed in as a dev user).
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Please try again, or contact your inspection coordinator if this
+          persists.
+        </p>
+      )}
     </div>
   );
 }
 
 function EmptyState() {
+  const isDev = process.env.NODE_ENV !== 'production';
   return (
-    <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center">
+    <div
+      className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center"
+      data-testid="sites-empty"
+    >
       <p className="text-sm font-medium">No sites yet.</p>
       <p className="mt-2 text-xs text-muted-foreground">
-        Run <code>python -m app.scripts.seed_dev</code> on the backend to seed
-        the demo dataset.
+        {isDev ? (
+          <>
+            Run <code>python -m app.scripts.seed_dev</code> on the backend to
+            seed the demo dataset.
+          </>
+        ) : (
+          <>
+            Sites will appear here as your inspection coordinator onboards them
+            into the portfolio.
+          </>
+        )}
       </p>
     </div>
   );
