@@ -16,7 +16,6 @@ import {
   useDefectMutation,
   type DefectRead,
 } from '@/hooks/use-site-detail';
-import { useSiteQuery } from '@/hooks/use-sites';
 import { cn, formatCurrency } from '@/lib/utils';
 import { toPublicUrl } from '@/lib/storage-url';
 
@@ -61,7 +60,6 @@ function DefectDetailContent({
   defect: DefectRead;
   pathData: ReturnType<typeof useAssetPathQuery>['data'];
 }) {
-  const { data: site } = useSiteQuery(undefined); // not strictly needed; we link by inspection
   const mutation = useDefectMutation(undefined);
 
   const handleStatusChange = (newStatus: string) => {

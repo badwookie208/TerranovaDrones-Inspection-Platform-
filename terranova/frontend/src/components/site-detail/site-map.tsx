@@ -90,11 +90,12 @@ export function SiteMap({
     if (TEST_MODE) {
       // Identity-mapped stub — lng = x, lat = y. Lets Playwright set up
       // defects at known coordinates and draw matching lasso pixel rects.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      // Cast through `unknown` so we don't pull in mapbox's full Map type
+      // for a 2-method stub.
       mapRef.current = {
         unproject: ([x, y]: [number, number]) => ({ lng: x, lat: y }),
         remove: () => {},
-      } as any;
+      } as unknown as import('mapbox-gl').Map;
       return;
     }
 
