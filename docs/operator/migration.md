@@ -25,12 +25,13 @@ The Qt GUI and the launcher both call into the same `tnv.*` modules and emit the
 |---|---|---|---|---|
 | Onboard customer | Customers → New | `tnv wizard customer` | `python -m tnv.wizard customer` | `bin\tnv-new-customer.ps1` |
 | Scaffold solar site | New Inspection → Customer & site | `tnv wizard site` | `python -m tnv.wizard site` | `bin\tnv-new-site.ps1` |
-| Scaffold substation | (CLI only) | `tnv wizard substation` | `python -m tnv.wizard substation` | (none) |
+| Scaffold substation | New Inspection → Customer & Site (vertical = Substation) | `tnv wizard substation` | `python -m tnv.wizard substation` | (none) |
+| Generate mission template KML | (CLI only) | `tnv docs mission-template <site>` | `python -m tnv.docs.cli mission-template <site>` | (none) |
 | Pre-flight gate | New Inspection → Pre-flight | `tnv wizard preflight <site>` | `python -m tnv.wizard preflight <site>` | (none) |
 | Ingest SD card | New Inspection → Ingest | `tnv ingest <site>` | `python -m tnv.ingest <site>` | `bin\tnv-ingest.ps1` |
 | Validate radiometric ortho | New Inspection → Validate | `tnv validate <path>` | `python -m tnv.validate <path>` | `bin\tnv-ingest-scrub.ps1` |
 | Run solar detection | New Inspection → Process | `tnv detect <site>` | `python -m tnv.detect <site>` | `bin\tnv-detect.ps1` |
-| Run substation pipeline | (CLI only) | `tnv substation <site>` | `python -m tnv.substation <site>` | `bin\tnv-substation.ps1` |
+| Run substation pipeline | New Inspection → Process (after substation vertical scaffold) | `tnv substation <site>` | `python -m tnv.substation <site>` | `bin\tnv-substation.ps1` |
 | Render customer PDF | New Inspection → Deliver | `tnv customer-pdf <site>` | `python -m tnv.customer_pdf <site>` | (manual) |
 | Dispatch deliverable | New Inspection → Deliver | `tnv delivery <site>` | `python -m tnv.delivery <site>` | various `bin\tnv-customer-*.ps1` |
 | Portfolio dashboard | Dashboard | `tnv dashboard` | `python -m tnv.dashboard` | (manual) |

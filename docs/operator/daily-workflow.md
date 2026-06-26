@@ -155,6 +155,35 @@ vs solar's 7).
 
 </details>
 
+**Mission template KML** (optional but useful before the flight):
+once the site directory exists, generate a starter KML that DJI
+Pilot 2 can import. The KML embeds the recommended altitude /
+overlap / payload from `site.toml`'s `[flight]` block + the site
+boundary if you drop a `boundary.geojson` next to `site.toml`.
+
+In the operator GUI: not yet wrapped — for now run the CLI form
+below; the GUI panel will land in a follow-on PR after this
+runbook update.
+
+<details>
+<summary>Power-user CLI</summary>
+
+```powershell
+tnv docs mission-template sites\<id>
+# OR with an explicit boundary file:
+tnv docs mission-template sites\<id> --boundary path\to\boundary.geojson
+```
+
+Writes `mission-template.kml` next to `site.toml`. Import in
+DJI Pilot 2 → Edit Mission to fine-tune waypoints, overlap, and
+payload toggles per the [field-reference.md §2 table](field-reference.md#-2-aircraft--payload).
+
+The platform doesn't ship full WPML waypoint commands because
+those are airframe-specific (M3T vs M400 + H30T have different
+schema extensions) and a wrong WPML can cause flight errors.
+
+</details>
+
 ---
 
 ## Phase 3 — Pre-flight gate

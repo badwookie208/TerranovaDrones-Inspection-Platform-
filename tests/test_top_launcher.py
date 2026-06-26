@@ -73,14 +73,15 @@ def test_format_top_menu_points_at_daily_workflow_doc() -> None:
     [
         ("1", "wizard"),
         ("2", "ingest"),
-        ("3", "detect"),
-        ("4", "substation"),
-        ("5", "methane"),
-        ("6", "agriculture"),
-        ("7", "customer-pdf"),
-        ("8", "delivery"),
-        ("9", "dashboard"),
-        ("10", "audit-dashboard"),
+        ("3", "docs"),
+        ("4", "detect"),
+        ("5", "substation"),
+        ("6", "methane"),
+        ("7", "agriculture"),
+        ("8", "customer-pdf"),
+        ("9", "delivery"),
+        ("10", "dashboard"),
+        ("11", "audit-dashboard"),
     ],
 )
 def test_resolve_top_pick_numbered(raw: str, expected_name: str) -> None:
@@ -109,7 +110,7 @@ def test_resolve_top_pick_named_case_insensitive(
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "0", "12", "99", "garbage", "audit_dashboard", "   "],
+    ["", "0", "13", "99", "garbage", "audit_dashboard", "   "],
 )
 def test_resolve_top_pick_rejects_garbage(raw: str) -> None:
     assert launcher._resolve_top_pick(raw) is None
@@ -173,7 +174,7 @@ def test_run_picker_no_stewardship_callout_for_solar(
 def test_run_picker_invalid_then_valid(
     capsys: pytest.CaptureFixture,
 ) -> None:
-    with patch("builtins.input", side_effect=["bogus", "9"]):
+    with patch("builtins.input", side_effect=["bogus", "10"]):
         rc = launcher._run_picker()
     assert rc == 0
     captured = capsys.readouterr()
