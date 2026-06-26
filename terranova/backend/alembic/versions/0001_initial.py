@@ -20,23 +20,37 @@ def upgrade() -> None:
     # Idempotent-recovery prologue: drop anything we're about to create
     # IF it already exists. Handles half-state from a previous failed
     # deploy attempt where the migration partially committed (e.g.
-    # CREATE TYPE userrole succeeded but a later step failed). On a
-    # clean first-time deploy every IF EXISTS is a no-op, so this is
-    # safe to keep permanently. Tables dropped CASCADE so any FK or
-    # column referencing the to-be-dropped enums goes with them.
-    op.execute("DROP TABLE IF EXISTS reports CASCADE")
-    op.execute("DROP TABLE IF EXISTS defects CASCADE")
-    op.execute("DROP TABLE IF EXISTS defect_types CASCADE")
-    op.execute("DROP TABLE IF EXISTS inspections CASCADE")
-    op.execute("DROP TABLE IF EXISTS assets CASCADE")
-    op.execute("DROP TABLE IF EXISTS sites CASCADE")
-    op.execute("DROP TABLE IF EXISTS users CASCADE")
-    op.execute("DROP TABLE IF EXISTS organizations CASCADE")
-    op.execute("DROP TYPE IF EXISTS defectstatus")
-    op.execute("DROP TYPE IF EXISTS inspectionstatus")
-    op.execute("DROP TYPE IF EXISTS userrole")
-    op.execute("DROP TYPE IF EXISTS assettype")
-    op.execute("DROP TYPE IF EXISTS verticaltype")
+    # CREATE TYPE userrole succeeded but a later step failed).
+    #
+    # CRITICAL: wrapped in `autocommit_block()` so each DROP commits
+    # before the rest of the migration runs. Without this, the DROPs
+    # would be inside alembic's outer transaction — if any later step
+    # in upgrade() fails, the DROPs get rolled back too, restoring the
+    # orphan type and trapping every subsequent deploy attempt in the
+    # same failure loop. autocommit_block ends alembic's transaction,
+    # runs the prologue with autocommit on, and starts a fresh
+    # transaction for the rest. Discovered during first prod deploy
+    # (#199 didn't actually fix the loop because the DROPs were inside
+    # the transaction; this PR commits them independently).
+    #
+    # On a clean first-time deploy every IF EXISTS is a no-op so the
+    # only side effect is one extra round-trip; safe to keep
+    # permanently. Tables dropped CASCADE so any FK or column
+    # referencing the to-be-dropped enums goes with them.
+    with op.get_context().autocommit_block():
+        op.execute("DROP TABLE IF EXISTS reports CASCADE")
+        op.execute("DROP TABLE IF EXISTS defects CASCADE")
+        op.execute("DROP TABLE IF EXISTS defect_types CASCADE")
+        op.execute("DROP TABLE IF EXISTS inspections CASCADE")
+        op.execute("DROP TABLE IF EXISTS assets CASCADE")
+        op.execute("DROP TABLE IF EXISTS sites CASCADE")
+        op.execute("DROP TABLE IF EXISTS users CASCADE")
+        op.execute("DROP TABLE IF EXISTS organizations CASCADE")
+        op.execute("DROP TYPE IF EXISTS defectstatus")
+        op.execute("DROP TYPE IF EXISTS inspectionstatus")
+        op.execute("DROP TYPE IF EXISTS userrole")
+        op.execute("DROP TYPE IF EXISTS assettype")
+        op.execute("DROP TYPE IF EXISTS verticaltype")
 
     # Enable PostGIS
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
