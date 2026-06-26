@@ -34,7 +34,12 @@ services:
     dockerfilePath: ./Dockerfile
     autoDeploy: true
     healthCheckPath: /health
-    preDeployCommand: alembic upgrade head
+    # Pre-deploy: optional recovery wipe (no-op unless ALEMBIC_RECOVERY_WIPE=1)
+    # → alembic upgrade head. The recovery wipe is a one-time escape hatch
+    # for first-deploy partial-state recovery; see scripts/recovery_wipe.py
+    # docstring for usage. Once a clean deploy has succeeded, leave
+    # ALEMBIC_RECOVERY_WIPE unset (or '0') so prod data is never wiped.
+    preDeployCommand: python scripts/recovery_wipe.py && alembic upgrade head
     envVars:
       - key: ENV
         value: prod
