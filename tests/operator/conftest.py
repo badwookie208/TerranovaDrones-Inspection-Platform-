@@ -389,3 +389,81 @@ def synthetic_repo(tmp_path: Path) -> Path:
         flight_date="2026-05-20",
     )
     return tmp_path
+
+
+# ---------------------------------------------------------------------------
+# Session-end Qt shutdown.
+#
+# Operator-shard CI hit ~5 flakes in the 2026-06-24 session with a
+# distinct signature from the historical mid-suite resource leak
+# (PRs #55, #61/#62/#72): all tests PASS through 99%, then
+# `Process completed with exit code 1` fires <20 ms later, with no
+# pytest session summary printed and no faulthandler dump (despite
+# `PYTHONFAULTHANDLER=1`). That means pytest itself dies between
+# "last test passed" and "render the summary" — almost certainly
+# PySide6's QApplication destructor racing with Python's atexit
+# handlers (matplotlib's qtagg backend, threading._shutdown, etc).
+#
+# `pytest_sessionfinish` runs INSIDE pytest's lifecycle, after all
+# tests complete but BEFORE pytest's own atexit shutdown. Cleaning
+# up Qt here is the predictable spot; whatever Qt's C++ side throws
+# becomes a controlled exception we swallow rather than the
+# wild-card "exit code 1" GitHub Actions surfaces.
+# ---------------------------------------------------------------------------
+
+
+def pytest_sessionfinish(session, exitstatus):  # type: ignore[unused-argument]
+    """Drain + destroy QApplication while pytest is still in control.
+
+    Idempotent: safe to call when no QApplication exists (e.g. a dev
+    laptop running a subset of tests that never imported Qt).
+    """
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return
+
+    app = QApplication.instance()
+    if app is None:
+        return
+
+    # Close any leftover top-level widgets so closeEvent finalizers run.
+    try:
+        app.closeAllWindows()
+    except RuntimeError:
+        pass
+
+    # Drain any pending deleteLater queued by closeAllWindows.
+    try:
+        app.processEvents()
+    except RuntimeError:
+        pass
+
+    # Release matplotlib figures BEFORE Qt event-loop teardown — the
+    # qtagg backend's atexit handler walks pyplot.get_fignums() and
+    # tries to talk to widgets that may have been destroyed. Doing it
+    # here keeps the ordering deterministic.
+    try:
+        import matplotlib.pyplot as _plt
+        _plt.close("all")
+    except ImportError:  # pragma: no cover
+        pass
+
+    # Force Python GC so wrapper objects holding C++ Qt references drop
+    # their refcounts. The C++ destructors then run on the next event-
+    # loop spin (processEvents below) under pytest's control, not during
+    # interpreter shutdown.
+    import gc
+    gc.collect()
+
+    try:
+        app.processEvents()
+    except RuntimeError:
+        pass
+
+    # Final pass so any deleteLater queued by the GC-triggered
+    # destructors also runs while the QApplication still exists.
+    try:
+        app.processEvents()
+    except RuntimeError:
+        pass
