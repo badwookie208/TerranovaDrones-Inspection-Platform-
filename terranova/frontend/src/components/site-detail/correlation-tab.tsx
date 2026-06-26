@@ -58,7 +58,7 @@ export function CorrelationTab({ siteId, onSelectDefect }: Props) {
           <Card>
             <CardContent className="p-8 text-center text-sm text-muted-foreground">
               SCADA data is loaded but no inverter assets matched. Check that
-              your site's inverter <code>external_id</code> values match the
+              your site&apos;s inverter <code>external_id</code> values match the
               <code> inverter_id </code> column in your CSV.
             </CardContent>
           </Card>

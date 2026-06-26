@@ -60,7 +60,7 @@ export default function HelpPage() {
               <CardTitle className="text-lg">Quick feedback widget</CardTitle>
             </div>
             <CardDescription>
-              The blue "Feedback" pill in the bottom-right corner. Lands in
+              The blue &ldquo;Feedback&rdquo; pill in the bottom-right corner. Lands in
               Slack + our DB; the founder replies most days.
             </CardDescription>
           </CardHeader>
