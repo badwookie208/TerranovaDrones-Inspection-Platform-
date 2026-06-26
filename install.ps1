@@ -158,8 +158,20 @@ if ((Test-Path $launcher) -and (Test-Path $pythonwExe)) {
   Write-Warn2 "Launcher or pythonw not found yet — skipping shortcut. Re-run after cloning the repo + venv install."
 }
 
-# 9. DJI Terra (manual — licensed install)
-Write-Section "Step 9 / 9 — DJI Terra"
+# 9. Render field-reference.md as HTML so the operator can open it
+# in their browser instead of seeing raw markdown in Notepad.
+Write-Section "Step 9 / 10 — Field-reference cheat sheet"
+$frPath = Join-Path $InstallRoot "docs\operator\field-reference.html"
+& $venvPy -m tnv docs render-field-reference 2>&1 | ForEach-Object { Write-Host "  $_" }
+if ($LASTEXITCODE -eq 0 -and (Test-Path $frPath)) {
+  Write-Ok "Rendered $frPath"
+} else {
+  Write-Warn2 "Field-reference HTML render failed; the markdown source at docs\operator\field-reference.md is still usable."
+  $frPath = Join-Path $InstallRoot "docs\operator\field-reference.md"
+}
+
+# 10. DJI Terra (manual — licensed install)
+Write-Section "Step 10 / 10 — DJI Terra"
 if ($SkipDjiTerra) {
   Write-Skip "DJI Terra install skipped (per -SkipDjiTerra)"
 } else {
@@ -184,5 +196,7 @@ Write-Host ""
 Write-Host "  Next steps:"
 Write-Host "    1. Launch 'Terranova Operator' from the Start Menu (the operator HMI)"
 Write-Host "    2. Activate Terra license in-app (one-time per laptop)"
-Write-Host "    3. Review docs\operator\field-reference.md before the first flight"
+Write-Host "    3. Review the field-reference cheat sheet before your first flight:"
+Write-Host "       $frPath"
+Write-Host "       (double-click to open in your browser)"
 Write-Host ""
