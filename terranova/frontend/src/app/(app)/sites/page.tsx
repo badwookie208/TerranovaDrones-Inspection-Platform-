@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
+import { CreateSiteSheet } from '@/components/sites/create-site-sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -30,6 +31,7 @@ export default function SitesPage() {
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [createOpen, setCreateOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const items = data?.items ?? [];
@@ -68,12 +70,17 @@ export default function SitesPage() {
         title="Sites"
         description="Solar plants and inspection sites in your portfolio."
         actions={
-          <Button>
+          <Button
+            data-testid="new-site-button"
+            onClick={() => setCreateOpen(true)}
+          >
             <Plus className="h-4 w-4" />
             New site
           </Button>
         }
       />
+
+      <CreateSiteSheet open={createOpen} onOpenChange={setCreateOpen} />
 
       <div className="flex items-center gap-2">
         <Input
