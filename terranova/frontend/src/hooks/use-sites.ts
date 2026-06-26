@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
 
@@ -69,6 +69,36 @@ export function useSiteQuery(siteId: string | undefined) {
       const res = await (api as any).GET(`/api/v1/sites/${siteId}`);
       if (res.error) throw new Error('Failed to load site');
       return res.data as SiteRead;
+    },
+  });
+}
+
+export interface CreateSiteInput {
+  name: string;
+  vertical: 'solar' | 'substation';
+  capacity_mw?: number | null;
+  module_count?: number | null;
+}
+
+export function useCreateSiteMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CreateSiteInput) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).POST('/api/v1/sites', { body: input });
+      if (res.error) {
+        const msg =
+          typeof res.error === 'object' && res.error
+            ? JSON.stringify(res.error)
+            : 'Failed to create site';
+        throw new Error(msg);
+      }
+      return res.data as SiteRead;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['sites'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }
