@@ -20,6 +20,12 @@ class NavEntry:
 
 NAV_ENTRIES: tuple[NavEntry, ...] = (
     NavEntry("customers", "Customers"),
+    # G7 D2 (locked 2026-06-27): Aircraft sits between Customers and
+    # Sites — both Customers and Aircraft are operator-org-owned
+    # setup resources (you set them up once and reuse across many
+    # inspections), so they group at the top of the nav above the
+    # inspection-flow entries (Sites + New Inspection).
+    NavEntry("aircraft", "Aircraft"),
     NavEntry("sites", "Sites && Inspections"),
     NavEntry("wizard", "New Inspection"),
     NavEntry("dashboard", "Dashboard"),

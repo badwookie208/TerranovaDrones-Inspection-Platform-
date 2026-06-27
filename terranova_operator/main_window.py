@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-"""Main window: left-rail navigation + QStackedWidget of five screens.
+"""Main window: left-rail navigation + QStackedWidget of six screens.
 
 Each screen owns its own data refresh. The window's role is to lay
 them out and wire cross-screen interactions: activating a customer in
 the Customers screen jumps to the Sites screen with that customer
 pre-selected; clicking "New inspection" on the Sites screen jumps to
 the Wizard screen (which lands real in PR #4).
+
+Screen count grew from five to six 2026-06-27 when PR β of the G7
+aircraft-calibration-profile arc added the Aircraft screen between
+Customers and Sites && Inspections.
 """
 
 from PySide6.QtCore import QSize, Qt
@@ -25,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from terranova_operator.__version__ import __version__
 from terranova_operator.navigation import NAV_ENTRIES
+from terranova_operator.screens.aircraft import AircraftScreen
 from terranova_operator.screens.audit import AuditScreen
 from terranova_operator.screens.customers import CustomersScreen
 from terranova_operator.screens.dashboard import DashboardScreen
@@ -117,6 +122,7 @@ class MainWindow(QMainWindow):
         self._stack.setObjectName("screenStack")
 
         self.customers_screen = CustomersScreen()
+        self.aircraft_screen = AircraftScreen()
         self.sites_screen = SitesScreen()
         self.wizard_screen = InspectionIntakeScreen()
         self.dashboard_screen = DashboardScreen()
@@ -124,6 +130,7 @@ class MainWindow(QMainWindow):
 
         screens_by_id = {
             "customers": self.customers_screen,
+            "aircraft": self.aircraft_screen,
             "sites": self.sites_screen,
             "wizard": self.wizard_screen,
             "dashboard": self.dashboard_screen,

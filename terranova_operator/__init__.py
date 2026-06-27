@@ -11,8 +11,9 @@ Architecture in one paragraph
 
 ``terranova_operator.app`` builds a ``QApplication``; ``main_window`` builds a
 single ``QMainWindow`` containing a left-side navigation rail and a
-``QStackedWidget`` of five screens (customers, sites, wizard, dashboard,
-audit). Long pipeline jobs in later PRs will run on ``QThread`` workers
+``QStackedWidget`` of six screens (customers, aircraft, sites, wizard,
+dashboard, audit; the Aircraft screen joined 2026-06-27 as PR β of the
+G7 aircraft-calibration-profile arc). Long pipeline jobs in later PRs will run on ``QThread`` workers
 under ``terranova_operator.workers/`` and stream progress to the UI via Qt
 signals; the workers import ``tnv/`` directly rather than shelling out, so
 there is one source of truth for ingest / process logic and no subprocess
