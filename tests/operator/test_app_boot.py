@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Smoke test: the operator shell builds and exposes the five nav entries.
+"""Smoke test: the operator shell builds and exposes the six nav entries.
 
 This is the only Qt-driven test in PR #1. It confirms the QApplication
 boots, the main window builds, the navigation rail and the screen stack
@@ -8,6 +8,11 @@ agree on order, and the placeholder widgets are addressable by their
 stable screen ids. Later PRs add per-screen tests under tests/operator/
 for the customers model, the dashboard, the wizard flow, and the audit
 tail.
+
+Grew from five to six entries 2026-06-27 when PR β of the G7 arc
+added the **Aircraft** screen between Customers and Sites &&
+Inspections (operator-org-owned setup resources group at top of
+nav above inspection-flow entries).
 """
 
 import pytest
@@ -19,14 +24,16 @@ from terranova_operator.app import APPLICATION_NAME, build_app, build_main_windo
 from terranova_operator.navigation import NAV_ENTRIES
 
 
-EXPECTED_SCREEN_IDS = ("customers", "sites", "wizard", "dashboard", "audit")
+EXPECTED_SCREEN_IDS = (
+    "customers", "aircraft", "sites", "wizard", "dashboard", "audit",
+)
 
 
-def test_nav_entries_are_the_five_expected_screens():
+def test_nav_entries_are_the_six_expected_screens():
     assert tuple(e.screen_id for e in NAV_ENTRIES) == EXPECTED_SCREEN_IDS
 
 
-def test_main_window_builds_with_five_screens(qtbot):
+def test_main_window_builds_with_six_screens(qtbot):
     app = build_app([])
     window = build_main_window(app)
     qtbot.addWidget(window)
