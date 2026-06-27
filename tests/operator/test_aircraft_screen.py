@@ -228,6 +228,89 @@ def test_screen_uses_aircraft_table_model(qtbot, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Newcomer-assessment polish — S2.1 + S2.2 (shipped 2026-06-27)
+# ---------------------------------------------------------------------------
+
+
+def test_screen_carries_downstream_cross_reference_label(qtbot, tmp_path):
+    """S2.1 of the 2026-06-27 newcomer assessment: populated screen
+    must explain its purpose downstream (Acquisition panel autofill)
+    so operators landing on the populated table after the empty
+    state is gone don't lose context."""
+    _seed(tmp_path, n_active=1, n_decommissioned=0)
+    screen = AircraftScreen(repo_root=tmp_path)
+    qtbot.addWidget(screen)
+    purpose = screen.findChild(__import__(
+        "PySide6.QtWidgets", fromlist=["QLabel"],
+    ).QLabel, "aircraftPurposeLabel")
+    assert purpose is not None, "expected an aircraftPurposeLabel child"
+    text = purpose.text()
+    # Cross-reference the Acquisition panel by GUI-nav name so the
+    # operator can navigate to it from this hint.
+    assert "Acquisition conditions" in text
+    # Mentions the autofill outcome (the operator's reason to care)
+    assert "auto-fill" in text or "autofill" in text
+
+
+def test_screen_purpose_label_does_not_leak_filesystem_paths(qtbot, tmp_path):
+    """Strategic-direction priority 2: no file paths in operator
+    copy. The descriptive label must talk about WHAT the screen
+    does, not WHERE the data lives."""
+    screen = AircraftScreen(repo_root=tmp_path)
+    qtbot.addWidget(screen)
+    purpose = screen.findChild(__import__(
+        "PySide6.QtWidgets", fromlist=["QLabel"],
+    ).QLabel, "aircraftPurposeLabel")
+    assert purpose is not None
+    text = purpose.text().lower()
+    assert "config/" not in text
+    assert ".toml" not in text
+    assert str(tmp_path).lower() not in text
+
+
+def test_decommission_dialog_text_does_not_leak_filesystem_path(
+    qtbot, tmp_path,
+):
+    """S2.2 of the 2026-06-27 newcomer assessment: the prior
+    Decommission confirmation dialog mentioned
+    `config/aircraft_profiles.toml` verbatim. That's a direct
+    violation of strategic-direction priority 2 (no file paths in
+    operator-facing copy)."""
+    _seed(tmp_path, n_active=1, n_decommissioned=0)
+    screen = AircraftScreen(repo_root=tmp_path)
+    qtbot.addWidget(screen)
+    proxy_index = screen._proxy.index(0, COLUMN_LABEL)
+    screen._table.setCurrentIndex(proxy_index)
+
+    QMessageBox = __import__(
+        "PySide6.QtWidgets", fromlist=["QMessageBox"],
+    ).QMessageBox
+
+    captured_dialog_text: list[str] = []
+
+    def _capture_question(parent, title, text, *args, **kwargs):
+        captured_dialog_text.append(text)
+        return QMessageBox.StandardButton.Cancel  # user-cancels; no write
+
+    with patch(
+        "terranova_operator.screens.aircraft.QMessageBox.question",
+        side_effect=_capture_question,
+    ):
+        screen._open_decommission_dialog()
+
+    assert len(captured_dialog_text) == 1
+    body = captured_dialog_text[0]
+    # No file-path leakage.
+    assert "config/aircraft_profiles.toml" not in body
+    assert ".toml" not in body
+    # But the audit-trail semantics + the picker-filter behavior
+    # MUST still be communicated (those are the operator's reasons
+    # to make an informed decision).
+    assert "audit-trail" in body or "audit trail" in body
+    assert "picker" in body.lower()
+
+
+# ---------------------------------------------------------------------------
 # Decommission flow surfaces decline gracefully
 # ---------------------------------------------------------------------------
 

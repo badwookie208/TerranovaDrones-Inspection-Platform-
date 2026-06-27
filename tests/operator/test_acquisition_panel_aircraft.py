@@ -442,3 +442,164 @@ def test_autofill_emits_field_changed_signal(
     idx = panel._aircraft_picker.findData("SN1")
     with qtbot.waitSignal(panel.fieldChanged, timeout=1000):
         panel._aircraft_picker.setCurrentIndex(idx)
+
+
+# ---------------------------------------------------------------------------
+# Newcomer-assessment polish — S2.3 (shipped 2026-06-27)
+#
+# First-paint autofill when cached aircraft + draft has no calibration values.
+# Conservative heuristic: only autofill if sensor_calibration_id +
+# calibration_date_utc + nuc_last_done_utc are ALL blank. Edit-mode drafts
+# with prior values are NOT overwritten.
+# ---------------------------------------------------------------------------
+
+
+def _empty_draft():
+    from terranova_operator.services.intake_draft import IntakeDraft
+    return IntakeDraft()
+
+
+def _draft_with_calibration():
+    """Draft that has hand-entered calibration fields, simulating an
+    edit-mode load of an existing inspection."""
+    from terranova_operator.services.intake_draft import IntakeDraft
+    return IntakeDraft(
+        sensor_calibration_id="PRE-EXISTING-CAL",
+        calibration_date_utc="2025-01-15",
+        nuc_last_done_utc="2026-06-20T10:00:00Z",
+    )
+
+
+def test_first_paint_autofill_fires_when_cache_set_and_draft_empty(
+    qtbot, isolated_user_home, isolated_repo_root, emit_recorder,
+):
+    """Fresh draft + cached last-used aircraft → autofill should
+    apply at populate_from_draft time + emit the event."""
+    save_profiles(
+        [
+            AircraftProfile(
+                serial="SN1", model="M3T", display_name="Charlie",
+                emissivity=0.92,
+                sensor_calibration_id="DJI-2024",
+                calibration_date_utc="2024-07-15",
+                nuc_last_done_utc="2026-06-21T18:30:00Z",
+                distance_to_target_m=42.0,
+            ),
+        ],
+        isolated_repo_root,
+    )
+    save_last_aircraft("SN1")
+
+    panel = AcquisitionPanel()
+    qtbot.addWidget(panel)
+    # Apply a fresh draft — first-paint autofill should fire.
+    panel.populate_from_draft(_empty_draft())
+
+    # Calibration fields autofilled from the profile.
+    assert panel._emissivity_spin.value() == pytest.approx(0.92)
+    assert panel._sensor_cal_id_edit.text() == "DJI-2024"
+    assert panel._cal_date_edit.text() == "2024-07-15"
+    assert panel._nuc_date_edit.text() == "2026-06-21T18:30:00Z"
+    assert panel._distance_spin.value() == pytest.approx(42.0)
+
+    # Audit event fired (closes the audit-log gap from S2.3).
+    assert len(emit_recorder) == 1
+    assert emit_recorder[0]["event_type"] == "acquisition.aircraft_profile_applied"
+    assert emit_recorder[0]["details"]["serial"] == "SN1"
+
+
+def test_first_paint_autofill_does_not_fire_when_no_cached_aircraft(
+    qtbot, isolated_user_home, isolated_repo_root, emit_recorder,
+):
+    """No cache → picker stays at (none) → no autofill, no event.
+    Existing behavior preserved."""
+    save_profiles(
+        [AircraftProfile(serial="SN1", model="M3T")], isolated_repo_root,
+    )
+    # No save_last_aircraft call — cache is empty.
+
+    panel = AcquisitionPanel()
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(_empty_draft())
+
+    assert panel._aircraft_picker.currentData() == ""
+    assert panel._sensor_cal_id_edit.text() == ""
+    assert emit_recorder == []
+
+
+def test_first_paint_autofill_does_not_overwrite_edit_mode_calibration_values(
+    qtbot, isolated_user_home, isolated_repo_root, emit_recorder,
+):
+    """Edit-mode draft loaded from an existing site.toml with hand-
+    entered values: the cached aircraft must NOT overwrite. Preserves
+    operator intent. Conservative heuristic in action."""
+    save_profiles(
+        [
+            AircraftProfile(
+                serial="SN1", model="M3T",
+                sensor_calibration_id="WOULD-OVERWRITE",
+                calibration_date_utc="2024-07-15",
+            ),
+        ],
+        isolated_repo_root,
+    )
+    save_last_aircraft("SN1")
+
+    panel = AcquisitionPanel()
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(_draft_with_calibration())
+
+    # Draft's hand-entered values preserved — autofill skipped.
+    assert panel._sensor_cal_id_edit.text() == "PRE-EXISTING-CAL"
+    assert panel._cal_date_edit.text() == "2025-01-15"
+    assert panel._nuc_date_edit.text() == "2026-06-20T10:00:00Z"
+    # No event fired (conservative path, intent preserved).
+    assert emit_recorder == []
+
+
+def test_first_paint_autofill_does_not_fire_when_cache_serial_unknown(
+    qtbot, isolated_user_home, isolated_repo_root, emit_recorder,
+):
+    """Cached serial points at an aircraft that's no longer active
+    (decommissioned in another window). Picker falls back to (none)
+    in _populate_aircraft_picker; first-paint autofill correctly
+    sees the (none) state + does nothing."""
+    save_profiles(
+        [AircraftProfile(serial="SN1", model="M3T")], isolated_repo_root,
+    )
+    save_last_aircraft("DECOMMISSIONED-LONG-AGO")
+
+    panel = AcquisitionPanel()
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(_empty_draft())
+
+    assert panel._sensor_cal_id_edit.text() == ""
+    assert emit_recorder == []
+
+
+def test_first_paint_autofill_fires_only_once_per_populate_call(
+    qtbot, isolated_user_home, isolated_repo_root, emit_recorder,
+):
+    """Two calls to populate_from_draft with the same empty-draft +
+    cached aircraft → two emits (one per call). Prevents a regression
+    where suspend_signals state from the prior call would silence
+    the second emit."""
+    save_profiles(
+        [AircraftProfile(serial="SN1", model="M3T")], isolated_repo_root,
+    )
+    save_last_aircraft("SN1")
+
+    panel = AcquisitionPanel()
+    qtbot.addWidget(panel)
+    panel.populate_from_draft(_empty_draft())
+    assert len(emit_recorder) == 1
+
+    # Second populate with another empty draft — should fire again.
+    # (Imagine the operator navigated away + back.)
+    # Need to clear the fields first since the prior autofill set them.
+    panel._sensor_cal_id_edit.setText("")
+    panel._cal_date_edit.setText("")
+    panel._nuc_date_edit.setText("")
+
+    panel.populate_from_draft(_empty_draft())
+    assert len(emit_recorder) == 2
