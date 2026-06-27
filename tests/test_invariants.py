@@ -1077,7 +1077,28 @@ def test_audit_log_known_event_types_documented():
     diffing against a prior snapshot. PR β (GUI) + PR γ
     (AcquisitionPanel autofill) will route their own writes through
     the same wizard helpers so all three events fire from both the
-    CLI and GUI surfaces."""
+    CLI and GUI surfaces.
+    The 43rd event is ``acquisition.aircraft_profile_applied`` (added
+    2026-06-27 by PR γ of the G7 arc — closes the arc end-to-end).
+    Emitted from the AcquisitionPanel's aircraft picker when the
+    operator picks a profile + the panel autofills the calibration
+    fields into the intake draft. Emit path is
+    :func:`tnv.audit_log.emit_platform_event` to
+    ``<repo_root>/.audit/audit_log.jsonl`` because the autofill is
+    an operator-org-level action (which drone got picked) rather
+    than a site-scoped pipeline event. Severity = ``info``.
+    Cardinality: one emit per picker-change-to-a-real-aircraft —
+    picking "(none)" to clear does NOT emit (clearing is not
+    "applying a profile"); picking the same aircraft twice emits
+    twice (rare; intentional — operator might have hand-edited
+    and re-picked to revert). Payload carries ``serial``, ``model``,
+    ``display_name``, ``applied_fields`` (list of the per-field
+    keys that landed: e.g. ``["emissivity", "sensor_calibration_id",
+    "calibration_date_utc", "nuc_last_done_utc",
+    "distance_to_target_m"]``) so an audit-dashboard query can answer
+    "did the operator hand-edit any of the autofilled values before
+    submitting?" by comparing this event's payload to a downstream
+    field-level diff."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -1121,6 +1142,7 @@ def test_audit_log_known_event_types_documented():
         "aircraft_profile.created",
         "aircraft_profile.updated",
         "aircraft_profile.decommissioned",
+        "acquisition.aircraft_profile_applied",
     }
     assert KNOWN_EVENT_TYPES == expected, (
         f"KNOWN_EVENT_TYPES mismatch.\n"

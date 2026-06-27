@@ -428,6 +428,7 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "aircraft_profile.created",
         "aircraft_profile.updated",
         "aircraft_profile.decommissioned",
+        "acquisition.aircraft_profile_applied",
     }
 )
 
