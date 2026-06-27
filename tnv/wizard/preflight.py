@@ -98,6 +98,22 @@ class WizardAnswers:
     # payload surfaces this so compliance can tell which [flight]
     # values came from the controller vs the operator's keyboard.
     flight_fields_from_kmz: tuple[str, ...] = ()
+    # Aircraft profile autofill (PR δ of the G7 arc) — CLI parity
+    # with PR γ's AcquisitionPanel autofill. When the operator picks
+    # an aircraft from the picker, the wizard sets the five
+    # device-physical fields from the profile. Empty serial means
+    # "no profile picked" + the existing site.toml values
+    # round-trip untouched. The four sensor_* / nuc / distance
+    # fields are silently autofilled rather than per-field-prompted
+    # so the CLI stays short; operators see them in the confirm-
+    # before-write summary.
+    aircraft_serial: str = ""
+    aircraft_model: str = ""
+    aircraft_display_name: str = ""
+    sensor_calibration_id: str | None = None
+    calibration_date_utc: str | None = None
+    nuc_last_done_utc: str | None = None
+    distance_to_target_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -337,9 +353,34 @@ def _collect_answers(
                 f"({mission.parse_error}); skipping [flight] auto-populate.",
             )
 
+    # Aircraft profile picker — PR δ of the G7 arc. CLI parity with
+    # PR γ's AcquisitionPanel autofill. Between operator intake and
+    # the calibration block per the G7 scoping memo. Picking an
+    # aircraft autofills the five device-physical fields; picking
+    # "(none)" leaves them blank (the existing site.toml values
+    # round-trip untouched).
+    aircraft_pick = _pick_aircraft_for_preflight(prompt, site_dir)
+
+    if aircraft_pick is not None:
+        emissivity_default = float(aircraft_pick.emissivity)
+        sensor_calibration_id: str | None = aircraft_pick.sensor_calibration_id
+        calibration_date_utc: str | None = aircraft_pick.calibration_date_utc
+        nuc_last_done_utc: str | None = aircraft_pick.nuc_last_done_utc
+        distance_to_target_m: float | None = float(
+            aircraft_pick.distance_to_target_m,
+        )
+    else:
+        emissivity_default = (
+            _coerce_float(existing_acq.get("emissivity")) or 0.88
+        )
+        sensor_calibration_id = None
+        calibration_date_utc = None
+        nuc_last_done_utc = None
+        distance_to_target_m = None
+
     emissivity = _ask_float(
         prompt, "A.4 Emissivity (PV glass typical 0.88)",
-        default=_coerce_float(existing_acq.get("emissivity")) or 0.88,
+        default=emissivity_default,
         min_value=0.0, max_value=1.0,
     )
     reflected = _ask_float(
@@ -395,8 +436,170 @@ def _collect_answers(
         flight_side_overlap_pct=flight_values["side_overlap_pct"],
         flight_front_overlap_pct=flight_values["front_overlap_pct"],
         flight_fields_from_kmz=tuple(flight_from_kmz),
+        aircraft_serial=aircraft_pick.serial if aircraft_pick else "",
+        aircraft_model=aircraft_pick.model if aircraft_pick else "",
+        aircraft_display_name=(
+            aircraft_pick.display_name if aircraft_pick else ""
+        ),
+        sensor_calibration_id=sensor_calibration_id,
+        calibration_date_utc=calibration_date_utc,
+        nuc_last_done_utc=nuc_last_done_utc,
+        distance_to_target_m=distance_to_target_m,
     )
     return answers, mission
+
+
+# ---------------------------------------------------------------------------
+# Aircraft profile picker (PR δ of the G7 arc — CLI parity with the
+# AcquisitionPanel autofill from PR γ)
+# ---------------------------------------------------------------------------
+
+
+def _pick_aircraft_for_preflight(
+    prompt: Callable[[str], str],
+    site_dir: Path,
+):
+    """Show an interactive aircraft-profile picker.
+
+    Lists every active profile from ``config/aircraft_profiles.toml``
+    + a ``(none)`` option. Defaults to the last-used aircraft (per
+    ``~/.tnv/last_aircraft.toml``); falls back to ``(none)`` when no
+    cache or the cached serial isn't in the active list. When the
+    operator picks a real profile: updates the cache + emits the
+    ``acquisition.aircraft_profile_applied`` event with the same
+    payload shape as the GUI surface so audit-dashboard queries see
+    uniform data regardless of CLI / GUI origin. Picking ``(none)``
+    clears the cache + does NOT emit (clearing isn't applying a
+    profile).
+
+    Returns the chosen :class:`AircraftProfile` or ``None``.
+    """
+    from tnv.aircraft_profiles import (
+        active_profiles,
+        get_profile_by_serial,
+        load_profiles,
+    )
+    from tnv.last_aircraft_cache import (
+        load_last_aircraft_serial,
+        save_last_aircraft,
+    )
+
+    repo_root = _resolve_repo_root(site_dir)
+    profiles = active_profiles(load_profiles(repo_root)) if repo_root else []
+
+    if not profiles:
+        # No profiles defined — skip the picker entirely. The wizard
+        # behaves exactly as it did pre-PR-δ for empty-fleet operators.
+        save_last_aircraft("")
+        return None
+
+    last_serial = load_last_aircraft_serial()
+    default_index = 0  # (none) row
+    for idx, profile in enumerate(profiles, start=1):
+        if profile.serial == last_serial:
+            default_index = idx
+            break
+
+    _emit(prompt, "\nAircraft profile (PR γ-style autofill):")
+    _emit(prompt, "  0. (none — hand-edit fields below)")
+    for idx, profile in enumerate(profiles, start=1):
+        _emit(prompt, f"  {idx}. {profile.display_label()}")
+
+    while True:
+        raw = prompt(
+            f"  Pick aircraft [0-{len(profiles)}] [{default_index}]: "
+        ).strip()
+        if not raw:
+            choice = default_index
+            break
+        try:
+            choice = int(raw)
+        except ValueError:
+            print(
+                f"    not a number: {raw!r}; "
+                f"type 0-{len(profiles)} or Enter for default."
+            )
+            continue
+        if 0 <= choice <= len(profiles):
+            break
+        print(
+            f"    out of range [0, {len(profiles)}]; try again."
+        )
+
+    if choice == 0:
+        save_last_aircraft("")
+        return None
+
+    picked = profiles[choice - 1]
+    # Re-fetch by serial to guard against an out-of-band edit (rare
+    # in CLI use, but matches the GUI's defensive path).
+    refreshed = get_profile_by_serial(picked.serial, repo_root)
+    if refreshed is None:
+        save_last_aircraft("")
+        return None
+
+    save_last_aircraft(refreshed.serial)
+    _emit_aircraft_profile_applied(repo_root, refreshed)
+    _emit(
+        prompt,
+        f"  ✓ autofilled from {refreshed.display_label()}",
+    )
+    return refreshed
+
+
+def _resolve_repo_root(site_dir: Path) -> Path | None:
+    """Walk up from *site_dir* until a ``sites/`` + ``config/`` sibling
+    pair appears.
+
+    Mirrors :func:`tnv.calibration_narrator._find_repo_root`'s
+    convention so all aircraft-aware code agrees on what counts as a
+    repo root.
+    """
+    for parent in [site_dir, *site_dir.parents]:
+        if (parent / "config").is_dir() and (parent / "sites").is_dir():
+            return parent
+    return None
+
+
+def _emit_aircraft_profile_applied(repo_root: Path | None, profile) -> None:
+    """Best-effort ``acquisition.aircraft_profile_applied`` emit.
+
+    Mirrors the GUI's emit shape from
+    :mod:`terranova_operator.screens.intake_panels.acquisition` so
+    audit-dashboard queries see identical payloads regardless of
+    origin surface.
+    """
+    if repo_root is None:
+        return
+    try:
+        from tnv.audit_log import emit_platform_event
+    except ImportError:  # pragma: no cover — in-repo
+        return
+    try:
+        emit_platform_event(
+            repo_root=repo_root,
+            event_type="acquisition.aircraft_profile_applied",
+            severity="info",
+            actor="tnv.wizard.preflight",
+            tenant_id="",
+            details={
+                "serial": profile.serial,
+                "model": profile.model,
+                "display_name": profile.display_name,
+                "applied_fields": [
+                    "emissivity",
+                    "sensor_calibration_id",
+                    "calibration_date_utc",
+                    "nuc_last_done_utc",
+                    "distance_to_target_m",
+                ],
+            },
+        )
+    except Exception:  # pragma: no cover — best-effort
+        logger.exception(
+            "tnv.wizard.preflight: acquisition.aircraft_profile_applied "
+            "emit failed for serial %s", profile.serial,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -547,6 +750,14 @@ def _confirm_write(
             "[flight] fields accepted from KMZ: "
             + ", ".join(answers.flight_fields_from_kmz)
         )
+    if answers.aircraft_serial:
+        label = (
+            f"{answers.aircraft_display_name} (s/n {answers.aircraft_serial})"
+            f" — {answers.aircraft_model}"
+            if answers.aircraft_display_name.strip()
+            else f"{answers.aircraft_model} (s/n {answers.aircraft_serial})"
+        )
+        print(f"[acquisition] aircraft profile applied: {label}")
     return _ask_yes_no(prompt, "Write to site.toml?", default_yes=True)
 
 
@@ -631,6 +842,24 @@ def _project_to_toml(
         acq_block["sun_elevation_deg"] = float(answers.sun_elevation_deg)
     if answers.post_flight_notes:
         acq_block["notes"] = answers.post_flight_notes
+    # Aircraft-profile autofill fields (PR δ of the G7 arc). Each
+    # guards on `is not None` so an empty-string string field
+    # (operator picked a profile whose factory-cal-id is blank) lands
+    # as `""` in the TOML rather than being dropped — preserves the
+    # "this aircraft has no factory cal ID on file" signal for the
+    # detect pipeline's source map. distance_to_target_m at 0.0 also
+    # lands (matches PR α of the camera-cal arc's "0.0 sentinel is
+    # real content" contract).
+    if answers.sensor_calibration_id is not None:
+        acq_block["sensor_calibration_id"] = answers.sensor_calibration_id
+    if answers.calibration_date_utc is not None:
+        acq_block["calibration_date_utc"] = answers.calibration_date_utc
+    if answers.nuc_last_done_utc is not None:
+        acq_block["nuc_last_done_utc"] = answers.nuc_last_done_utc
+    if answers.distance_to_target_m is not None:
+        acq_block["distance_to_target_m"] = float(
+            answers.distance_to_target_m,
+        )
     doc["acquisition"] = acq_block
 
     # [flight] block — only touched when KMZ values populated the
