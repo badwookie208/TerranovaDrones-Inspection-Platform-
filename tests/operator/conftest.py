@@ -129,25 +129,26 @@ def _qt_resource_cleanup():
     except RuntimeError:
         pass
 
-    # Release matplotlib figures. Two registries to clear:
+    # Release matplotlib figures created directly via the
+    # ``Figure(...)`` constructor (what AcquisitionPanel does, since
+    # it embeds a canvas in a Qt layout rather than using pyplot).
+    # These are NOT in pyplot's global Gcf manager — they have to be
+    # cleared by walking the live FigureCanvasQTAgg widgets +
+    # calling ``figure.clear()`` + ``deleteLater``. Skipping this is
+    # the leak that crashed PR #47's CI around test 152.
     #
-    #   1. pyplot's global Gcf manager — figures created via
-    #      ``pyplot.figure()``. ``pyplot.close("all")`` handles those.
-    #   2. Figures created via the ``Figure(...)`` constructor directly
-    #      (what AcquisitionPanel does, since it embeds a canvas in a
-    #      Qt layout rather than using pyplot). These are NOT in the
-    #      Gcf manager — ``close("all")`` is a no-op for them. They
-    #      have to be cleared by walking the live FigureCanvasQTAgg
-    #      widgets and calling ``figure.clear()`` + ``deleteLater``.
-    #      Skipping this is the leak that crashed PR #47's CI around
-    #      test 152.
-    try:
-        import matplotlib.pyplot as _plt
-
-        _plt.close("all")
-    except ImportError:  # pragma: no cover
-        pass
-
+    # No pyplot.close("all") here — hypothesis #4a of the operator-
+    # shard CI flake (2026-06-27 evening): pyplot was previously
+    # imported here as a defensive close for tests that USED pyplot
+    # directly (none today). Importing pyplot registers its atexit
+    # handler regardless of Gcf contents; the goal is to keep
+    # pyplot OUT of the operator test path's import chain entirely
+    # so no matplotlib-side atexit ever fires. With MPLBACKEND=Agg
+    # already pinned (hypothesis #3) the Agg backend's atexit would
+    # be benign anyway, but the absent import is cleaner. A future
+    # test that uses pyplot.figure() must clean up after itself
+    # (the global close-all here was a hidden assumption that's
+    # better made explicit at the test site).
     try:
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
@@ -477,15 +478,14 @@ def pytest_sessionfinish(session, exitstatus):  # type: ignore[unused-argument]
     except RuntimeError:
         pass
 
-    # Release matplotlib figures BEFORE Qt event-loop teardown — the
-    # qtagg backend's atexit handler walks pyplot.get_fignums() and
-    # tries to talk to widgets that may have been destroyed. Doing it
-    # here keeps the ordering deterministic.
-    try:
-        import matplotlib.pyplot as _plt
-        _plt.close("all")
-    except ImportError:  # pragma: no cover
-        pass
+    # Hypothesis #4a (2026-06-27 evening): no pyplot.close("all")
+    # here. Same reasoning as the per-test fixture above — pyplot is
+    # not imported anywhere in the operator test path now that this
+    # call is gone, so its atexit handler never gets a chance to
+    # register. The defensive close ran against an empty Gcf anyway
+    # because no test uses pyplot.figure() directly. The per-test
+    # FigureCanvasQTAgg widget walk above remains the actual matplotlib
+    # cleanup mechanism for AcquisitionPanel-style direct-Figure use.
 
     # Force Python GC so wrapper objects holding C++ Qt references drop
     # their refcounts. The C++ destructors then run on the next event-
