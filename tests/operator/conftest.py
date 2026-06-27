@@ -8,6 +8,16 @@ laptop without a display. CI also sets the env var on the pytest step
 as belt-and-braces, but the assignment here makes ``pytest tests/operator``
 work locally without environment setup.
 
+Also pins ``MPLBACKEND=Agg`` (hypothesis #3 for the operator-shard
+CI flake, 2026-06-27 evening). Removes the qtagg backend from
+matplotlib's discovery chain so its atexit handler can't race with
+QApplication destruction at process exit. The AcquisitionPanel
+still uses ``FigureCanvasQTAgg`` (explicit class instantiation;
+backend choice doesn't gate it), but setting ``MPLBACKEND=Agg``
+ensures pyplot + backend-discovery code paths use the non-Qt
+backend. Compounds with #1 (drain windows + figures + GC; PR #212)
+and #2 (explicit shiboken6.delete on the QApplication; PR #222).
+
 Synthetic repo fixtures
 -----------------------
 
@@ -24,6 +34,12 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Hypothesis #3 of the operator-shard CI flake. Must be set BEFORE
+# any matplotlib import in the test path — once matplotlib has
+# resolved its backend, the env var is no longer consulted.
+# `setdefault` so a deliberate dev override (e.g., debugging the
+# embedded chart visually) still wins.
+os.environ.setdefault("MPLBACKEND", "Agg")
 
 
 @pytest.fixture(autouse=True)
