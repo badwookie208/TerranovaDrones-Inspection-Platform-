@@ -409,6 +409,28 @@ def synthetic_repo(tmp_path: Path) -> Path:
 # up Qt here is the predictable spot; whatever Qt's C++ side throws
 # becomes a controlled exception we swallow rather than the
 # wild-card "exit code 1" GitHub Actions surfaces.
+#
+# Hypothesis #1 (PR #212; 2026-06-26; INVALIDATED 2026-06-27 when
+# the same flake signature recurred on PR #221's first attempt):
+# closing windows + matplotlib figures + GC + processEvents was
+# insufficient — the QApplication Python wrapper still survived
+# until interpreter shutdown, racing with atexit handlers.
+#
+# Hypothesis #2 (this iteration; 2026-06-27 evening): explicitly
+# destroy the QApplication via shiboken6 at the END of our hook,
+# AFTER all the early cleanup. After shiboken6.delete(app):
+#   - The C++ QApplication object is destroyed NOW under pytest's
+#     control rather than during atexit
+#   - The Python wrapper is invalidated (any further access raises
+#     RuntimeError "Internal C++ object already deleted")
+#   - Subsequent atexit handlers find no live QApplication +
+#     either no-op or get a clean exception
+#
+# If this hypothesis is ALSO insufficient, the next-likely path is
+# `os._exit(exitstatus)` in pytest_unconfigure — nuclear option
+# that skips atexit entirely. But that suppresses pytest's summary
+# line which is exactly the flake signature we're trying to fix.
+# Better to keep iterating on the lifecycle than to mask it.
 # ---------------------------------------------------------------------------
 
 
@@ -467,3 +489,31 @@ def pytest_sessionfinish(session, exitstatus):  # type: ignore[unused-argument]
         app.processEvents()
     except RuntimeError:
         pass
+
+    # Hypothesis #2 (2026-06-27 evening): explicit QApplication
+    # destruction via shiboken6. Signal the event loop to exit,
+    # drain whatever quit() queues, then force-destroy the C++
+    # object NOW. After shiboken6.delete(app) returns, the Python
+    # wrapper is invalidated — don't touch `app` again.
+    try:
+        app.quit()
+    except RuntimeError:
+        pass
+
+    try:
+        app.processEvents()
+    except RuntimeError:
+        pass
+
+    try:
+        import shiboken6
+        if shiboken6.isValid(app):
+            shiboken6.delete(app)
+    except ImportError:  # pragma: no cover — PySide6 always ships shiboken6
+        pass
+    except Exception:  # pragma: no cover — best-effort; never block teardown
+        pass
+
+    # Final GC pass after the QApplication is gone — releases the
+    # Python wrappers whose C++ counterparts just got destroyed.
+    gc.collect()
