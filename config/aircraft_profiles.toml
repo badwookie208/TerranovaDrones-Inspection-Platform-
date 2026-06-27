@@ -1,0 +1,55 @@
+# Aircraft calibration profiles — operator-managed per-serial defaults
+# for the seven calibration fields the inspection pipeline reads from
+# [acquisition] in each site.toml.
+#
+# Schema source of truth: tnv.aircraft_profiles.AircraftProfile.
+# Wizard CLI (power-user secondary path): `tnv wizard aircraft`.
+# GUI (primary path; PR β of the G7 arc): operator main window →
+# Aircraft nav-rail entry.
+#
+# Why this file exists: today operators re-type seven calibration
+# fields (emissivity / sensor_calibration_id / calibration_date_utc /
+# nuc_last_done_utc / distance_to_target_m / etc.) for every flight in
+# the AcquisitionPanel or `tnv wizard preflight`, even though most are
+# device-physical (per aircraft) and stable over weeks-to-months. NUC
+# and factory calibration dates have no per-aircraft history. This
+# file is the data layer that closes that gap.
+#
+# How it's consumed: PR γ of the G7 arc adds an AcquisitionPanel
+# picker that writes profile values INTO [acquisition] at intake time.
+# Hand-edits at intake still win (the wizard's [acquisition] block is
+# authoritative; profiles are defaults), so adding a profile never
+# locks anyone out of per-flight overrides. The detect-pipeline's
+# precedence chain in tnv.detect._build_calibration stays unchanged —
+# autofill writes profile values into [acquisition] rather than
+# adding a new layer to the chain (G7 Q6 resolution 2026-06-27).
+#
+# Backwards compatibility: an empty [[aircraft]] list (the default
+# state of this file as shipped) means the AcquisitionPanel falls
+# back to hand-edit-only behavior. Sites with no aircraft picked at
+# intake work exactly as they did before the G7 arc.
+#
+# See docs/scoping/g7-aircraft-calibration-profile-arc-2026-06-27.md
+# for the full arc context + per-field rationale.
+
+# Example profile (commented out; remove the leading `#` prefix on
+# every line + edit values to add real aircraft, or run
+# `tnv wizard aircraft` for a guided interactive add):
+#
+# [[aircraft]]
+# serial = "1ZNCK7T0014567"             # primary key; required; unique across active
+# model = "M3T"                          # required; one of: M3T / M30T / M400+H30T / XT2 / H20T / Other
+# display_name = "Charlie"               # optional; for GUI/CLI labels
+# emissivity = 0.88                      # device-default; IEC PV-glass standard
+# sensor_calibration_id = "DJI-FACTORY-2024Q3-1245"
+# calibration_date_utc = "2024-07-15"   # ISO 8601 date; PR β GUI flags > 2y stale
+# nuc_last_done_utc = "2026-06-21T18:30:00Z"  # ISO 8601 ts; PR β flags > 7d yellow / > 30d red
+# distance_to_target_m = 40.0           # typical mission AGL
+# notes = "Returned from DJI service center 2024-Q3."
+# decommissioned_at_utc = ""            # ISO 8601 date when sold/grounded; empty = active
+
+# Active aircraft are listed below this line. Leave this section
+# empty if your fleet has no profiles yet — the AcquisitionPanel
+# will default to hand-edit-only behavior until you add one.
+
+aircraft = []

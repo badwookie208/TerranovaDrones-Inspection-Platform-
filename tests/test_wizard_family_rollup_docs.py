@@ -18,11 +18,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
 ROLLUP_DOC = DOCS_DIR / "operator" / "wizard-family.md"
 
-#: All four wizard subcommands shipped today. Drift-guard:
-#: adding a new subcommand to tnv/wizard/cli.py without updating
-#: this list (and the rollup) is a docs regression.
+#: All wizard subcommands shipped today. Drift-guard: adding a
+#: new subcommand to tnv/wizard/cli.py without updating this list
+#: (and the rollup) is a docs regression.
 _WIZARDS: tuple[str, ...] = (
-    "preflight", "customer", "site", "substation",
+    "preflight", "customer", "site", "substation", "aircraft",
 )
 
 #: Per-wizard walkthrough paths (relative to docs/operator/).

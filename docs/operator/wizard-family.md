@@ -1,12 +1,19 @@
 # Wizard family rollup
 
-The platform ships four operator-facing wizards. **In the
+The platform ships five operator-facing wizards. **In the
 operator GUI**, each one is reachable from the left-rail
 navigation; the table below maps the wizard → GUI panel + the
 matching shim-form CLI for scripted use. This page is the
 landing spot for "which wizard do I run?" + the cross-wizard
 cascade story + the consistent UX patterns that hold across
-all four.
+the family.
+
+Four of the wizards (`customer` / `site` / `substation` /
+`preflight`) are **one-shot scaffolders** that create or fill a
+fresh TOML block. The fifth (`aircraft`) is a **CRUD manager**
+for the operator's drone-fleet calibration profiles (G7 arc;
+PR β adds the matching GUI screen). The shape difference is
+called out in the "Audit-event emission" section below.
 
 The individual walkthroughs are the source of truth for any one
 wizard's prompts + flags + troubleshooting. This rollup is the
@@ -26,6 +33,7 @@ map.
 | `site` | **New Inspection → Customer & Site** (vertical = solar) | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
 | `substation` | **New Inspection → Customer & Site** (vertical = substation) | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
 | `preflight` | **New Inspection → Acquisition conditions** | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
+| `aircraft` | **Aircraft** (PR β of the G7 arc; CLI today) | Manages per-aircraft calibration profiles in `config/aircraft_profiles.toml` (CRUD, not scaffolding) | Whenever the fleet changes — new drone, factory cal, NUC | (See "Aircraft profile wizard" below + [`wizard-family.md`](wizard-family.md#aircraft-profile-wizard)) |
 
 ---
 
@@ -37,6 +45,7 @@ map.
 | Start a new solar PV inspection | **New Inspection → Customer & Site** (vertical = solar) | `tnv wizard site` |
 | Start a new substation inspection | **New Inspection → Customer & Site** (vertical = substation) | `tnv wizard substation` |
 | Transcribe the field-side pre-flight checklist | **New Inspection → Acquisition conditions** | `tnv wizard preflight <site_dir>` |
+| Add / update / decommission a drone in my fleet | **Aircraft** (PR β) | `tnv wizard aircraft` (interactive picker) |
 | Bootstrap a site for a customer we haven't onboarded yet | **New customer…** first, **then** the matching New Inspection flow | `tnv wizard customer` first, **then** the matching site wizard |
 | Re-flight an existing solar PV site at a new date | **New Inspection → Customer & Site** for the same customer + new flight date | `tnv wizard site` (the new `short_id` lands at `<customer>-<site>-<new-date>`; same `location_id` enables YoY trending) |
 
@@ -91,6 +100,15 @@ whether the operator drives the GUI or the CLI):
   `[pre_flight_gate]` + `[acquisition]` so the detection
   pipeline can run.
 
+The fifth wizard — **`aircraft`** — is **independent of the
+cascade**. It manages drone-fleet calibration profiles in
+`config/aircraft_profiles.toml`; PR γ of the G7 arc adds an
+acquisition-panel autofill that *consumes* those profiles at
+preflight time, but the aircraft wizard itself doesn't sit
+between any two other wizards. Add / update / decommission a
+profile whenever the fleet changes (new drone, factory
+calibration, NUC).
+
 ---
 
 ## Consistent UX patterns across the family
@@ -141,8 +159,8 @@ The preflight wizard is the exception — it writes against an
 
 ### Audit-event emission
 
-All four wizards emit `operator.wizard_completed` (event #37)
-on successful write. The payload carries:
+The four scaffolding wizards emit `operator.wizard_completed`
+(event #37) on successful write. The payload carries:
 
 - `wizard_kind`: `"preflight"` / `"site"` / `"substation"` /
   `"customer"`.
@@ -152,12 +170,22 @@ on successful write. The payload carries:
   for site/substation; `slug` + `legal_name` for customer;
   `confirmed_by` + `confirmed_at_utc` for preflight).
 
+The aircraft wizard is **shaped differently** — it emits one of
+three distinct events depending on the action: `aircraft_profile.created`
+(events #40-#42, added by PR α of the G7 arc) for `add`,
+`aircraft_profile.updated` for `update`, `aircraft_profile.decommissioned`
+for `decommission`. The `list` + `show` actions are read-only and
+emit nothing. Update events carry `changed_fields` (list of field
+names that differed pre-vs-post-update) so audit queries can answer
+"what did the operator actually change?" without diffing snapshots.
+
 The event lands at the matching audit-log path:
 
 | Wizard | Audit-log path |
 |---|---|
 | preflight, site, substation | `<site_dir>/analysis/audit_log.jsonl` |
 | customer | `<customer_dir>/audit_log.jsonl` (customer-scope) |
+| aircraft | `<repo_root>/.audit/audit_log.jsonl` (platform-scope; aircraft are operator-org-owned, not site-scoped) |
 
 ### Query the wizard history
 
@@ -197,6 +225,75 @@ tnv audit-dashboard query `
     --details.wizard_kind customer
 ```
 
+</details>
+
+---
+
+## Aircraft profile wizard
+
+Manages drone-fleet calibration profiles in
+`config/aircraft_profiles.toml`. The GUI (PR β of the G7 arc;
+**Aircraft** nav-rail entry) is the canonical management surface
+for fresh-hire operators per the strategic-direction memo's
+priority 2; this CLI is the power-user / scripted secondary path.
+
+**Why profiles exist**: today operators re-type seven calibration
+fields (`emissivity` / `sensor_calibration_id` /
+`calibration_date_utc` / `nuc_last_done_utc` /
+`distance_to_target_m` etc.) for every flight in the Acquisition
+panel or `tnv wizard preflight`, even though most are
+device-physical (per aircraft) and stable over weeks-to-months.
+NUC and factory calibration dates have no per-aircraft history.
+Profiles close that gap. PR γ adds the Acquisition-panel
+autofill that reads them at intake time.
+
+**Five actions** (all reachable via the bare-call picker):
+
+| Action | What it does | Audit event |
+|---|---|---|
+| `add` | Prompt for fields, append a new profile | `aircraft_profile.created` |
+| `list` | Print every profile (active first, decommissioned last) | _(none — read-only)_ |
+| `show` | Print one profile in full | _(none — read-only)_ |
+| `update` | Re-prompt every field with current value as default | `aircraft_profile.updated` (with `changed_fields`) |
+| `decommission` | Mark profile as sold/grounded; keeps record in file | `aircraft_profile.decommissioned` |
+
+**Primary key = aircraft serial.** G7 D3 (locked 2026-06-27 via
+AskUserQuestion): NUC date + factory `sensor_calibration_id` +
+`calibration_date_utc` are per-physical-device facts. An
+operator with two M3T's has two distinct NUC histories.
+
+**Serial uniqueness is checked against ACTIVE profiles only.**
+A decommissioned profile's serial can be re-used (e.g. a drone
+sold then a replacement bought).
+
+**Profile values don't lock anyone out of per-flight overrides.**
+PR γ's autofill writes profile values INTO `[acquisition]` at
+intake time; hand-edits at preflight still win. G7 Q6 resolution:
+this keeps the detect-pipeline's existing `_build_calibration`
+precedence chain (in `tnv.detect`) untouched — autofill is a
+write-through, not a new precedence-chain layer.
+
+<details>
+<summary>Power-user CLI</summary>
+
+```powershell
+# Interactive picker — pick add / list / show / update / decommission.
+tnv wizard aircraft
+
+# Scripted: add a new profile (still prompts for fields).
+tnv wizard aircraft --action add --serial 1ZNCK7T0014567
+
+# Scripted: list all profiles (read-only).
+tnv wizard aircraft --action list
+
+# Scripted: decommission (still prompts for date confirm + Y/n).
+tnv wizard aircraft --action decommission --serial 1ZNCK7T0014567
+
+# Query the audit trail for what's been added / changed.
+tnv audit-dashboard query `
+    --event-type aircraft_profile.updated `
+    --since 2026-06-01
+```
 </details>
 
 ---
@@ -248,7 +345,10 @@ write `[detect].tenant_id`; PS1 customer scaffolder fills only
 - Arc scoping memos: `docs/scoping/operator-wizard-*.md` —
   five arcs (preflight + site + substation + customer + the
   preflight original arc), 14 PRs total, all closed
-  2026-06-07 / 06-08.
+  2026-06-07 / 06-08. The aircraft wizard is scoped at
+  `docs/scoping/g7-aircraft-calibration-profile-arc-2026-06-27.md`
+  (3-PR arc; PR α ships the data layer + this CLI; PR β adds
+  the GUI screen; PR γ adds the Acquisition-panel autofill).
 - Shared helpers: `tnv/wizard/_common.py` (slugify,
   derive_short_id, derive_location_id, ask_string, ask_float,
   ask_choice, ask_exact, today_iso_date). Drift-guarded so
