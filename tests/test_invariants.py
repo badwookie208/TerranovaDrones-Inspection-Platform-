@@ -1054,7 +1054,30 @@ def test_audit_log_known_event_types_documented():
     (if any) see no behaviour change — no stderr warning, no
     error, no flag (resolved 2026-06-08 via AskUserQuestion;
     matches ADR-0025 §"Does NOT mean stewarded domains are
-    unsupported")."""
+    unsupported").
+    The 40th / 41st / 42nd events are ``aircraft_profile.created`` /
+    ``aircraft_profile.updated`` / ``aircraft_profile.decommissioned``
+    (added 2026-06-27 by PR α of the G7 aircraft-calibration-profile
+    arc — closes the operator quality-of-life gap where the seven
+    calibration fields from the camera-calibration arc must be
+    re-typed per flight per aircraft, despite being device-physical).
+    Emitted from :func:`tnv.wizard.aircraft.run_wizard` via
+    :func:`tnv.audit_log.emit_platform_event` to
+    ``<repo_root>/.audit/audit_log.jsonl`` (NOT a site-scoped or
+    customer-scoped log — aircraft profiles are repo-level /
+    operator-org-owned per G7 D1). Severity = ``info``. Cardinality:
+    one emit per wizard ``add`` / ``update`` / ``decommission``
+    action (``list`` + ``show`` are read-only and emit nothing). Each
+    event's ``details`` carries ``serial``, ``model``, ``display_name``,
+    ``calibration_date_utc``, ``nuc_last_done_utc``, and
+    ``decommissioned_at_utc``. ``aircraft_profile.updated`` additionally
+    carries ``changed_fields`` (list of field names that differed
+    between the pre-update and post-update record) so audit queries
+    can answer "what did the operator actually change?" without
+    diffing against a prior snapshot. PR β (GUI) + PR γ
+    (AcquisitionPanel autofill) will route their own writes through
+    the same wizard helpers so all three events fire from both the
+    CLI and GUI surfaces."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -1095,6 +1118,9 @@ def test_audit_log_known_event_types_documented():
         "customer.archived",
         "audit_dashboard.query_run",
         "pipeline.stewardship_mode_run",
+        "aircraft_profile.created",
+        "aircraft_profile.updated",
+        "aircraft_profile.decommissioned",
     }
     assert KNOWN_EVENT_TYPES == expected, (
         f"KNOWN_EVENT_TYPES mismatch.\n"

@@ -38,6 +38,7 @@ def test_format_picker_menu_lists_all_wizards_in_order() -> None:
     assert "2. site" in text
     assert "3. substation" in text
     assert "4. preflight" in text
+    assert "5. aircraft" in text
 
 
 def test_format_picker_menu_includes_rollup_doc_pointer() -> None:
@@ -62,6 +63,7 @@ def test_format_picker_menu_includes_decision_question() -> None:
         ("2", "site"),
         ("3", "substation"),
         ("4", "preflight"),
+        ("5", "aircraft"),
     ],
 )
 def test_resolve_pick_numbered(raw: str, expected_name: str) -> None:
@@ -80,8 +82,10 @@ def test_resolve_pick_numbered(raw: str, expected_name: str) -> None:
         ("site", "site"),
         ("substation", "substation"),
         ("preflight", "preflight"),
+        ("aircraft", "aircraft"),
         ("CUSTOMER", "customer"),
         ("  Site  ", "site"),
+        ("AIRCRAFT", "aircraft"),
     ],
 )
 def test_resolve_pick_named_case_insensitive(
@@ -94,7 +98,7 @@ def test_resolve_pick_named_case_insensitive(
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "0", "5", "99", "x", "site-bootstrap", "preflight-gate", "   "],
+    ["", "0", "6", "99", "x", "site-bootstrap", "preflight-gate", "   "],
 )
 def test_resolve_pick_rejects_garbage(raw: str) -> None:
     assert cli_module._resolve_pick(raw) is None
@@ -199,7 +203,9 @@ def test_picker_table_covers_all_documented_subcommands() -> None:
     already pins the set of canonical subcommands at four; this test
     pins the picker to the same set.
     """
-    expected = {"preflight", "customer", "site", "substation"}
+    expected = {
+        "preflight", "customer", "site", "substation", "aircraft",
+    }
     picker_names = {row[0] for row in cli_module._PICKER_TABLE}
     assert picker_names == expected
 

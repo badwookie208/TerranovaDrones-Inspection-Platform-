@@ -425,6 +425,9 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "customer.archived",
         "audit_dashboard.query_run",
         "pipeline.stewardship_mode_run",
+        "aircraft_profile.created",
+        "aircraft_profile.updated",
+        "aircraft_profile.decommissioned",
     }
 )
 

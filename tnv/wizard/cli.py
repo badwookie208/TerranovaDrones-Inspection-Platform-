@@ -279,6 +279,54 @@ def cli(argv: list[str] | None = None) -> int:
         ),
     )
 
+    aircraft_parser = subparsers.add_parser(
+        "aircraft",
+        help=(
+            "Aircraft-profile manager — CRUD over "
+            "config/aircraft_profiles.toml so the inspection "
+            "[acquisition] block's seven calibration fields can "
+            "be autofilled per-aircraft instead of re-typed every "
+            "flight."
+        ),
+        description=(
+            "PR α of the G7 aircraft-calibration-profile arc. "
+            "Five actions: add / list / show / update / "
+            "decommission. Bare-call opens an interactive picker. "
+            "The GUI (PR β) is the canonical management surface "
+            "for fresh-hire operators per the strategic-direction "
+            "memo's priority 2; this CLI is the power-user / "
+            "scripted secondary path. Emits the three new audit "
+            "events (`aircraft_profile.created` / `.updated` / "
+            "`.decommissioned`) to <repo_root>/.audit/audit_log.jsonl."
+        ),
+    )
+    aircraft_parser.add_argument(
+        "--repo-root", type=Path, default=Path.cwd(),
+        help=(
+            "Repository root containing (or about to contain) "
+            "config/aircraft_profiles.toml. Defaults to the "
+            "current working directory."
+        ),
+    )
+    aircraft_parser.add_argument(
+        "--action", default="",
+        choices=("", "add", "list", "show", "update", "decommission"),
+        help=(
+            "Action to perform. Empty (default) opens the "
+            "interactive picker — use this for a guided workflow. "
+            "Pass an explicit action for scripted / re-runnable "
+            "use."
+        ),
+    )
+    aircraft_parser.add_argument(
+        "--serial", default="",
+        help=(
+            "Aircraft serial. Pre-populates the serial prompt for "
+            "add / update / show / decommission. Ignored by list. "
+            "When empty, the wizard asks interactively."
+        ),
+    )
+
     args = parser.parse_args(argv)
 
     if args.subcommand is None:
@@ -291,6 +339,8 @@ def cli(argv: list[str] | None = None) -> int:
         return _run_substation(args)
     if args.subcommand == "customer":
         return _run_customer(args)
+    if args.subcommand == "aircraft":
+        return _run_aircraft(args)
 
     parser.error(f"unknown subcommand: {args.subcommand}")
     return 2
@@ -549,6 +599,42 @@ def _run_customer(args) -> int:
     return 0
 
 
+def _run_aircraft(args) -> int:
+    from tnv.audit_log import emit_platform_event
+    from tnv.wizard.aircraft import run_wizard
+
+    if not args.repo_root.is_dir():
+        print(
+            f"error: repo-root is not a directory: {args.repo_root}",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        result = run_wizard(
+            repo_root=args.repo_root,
+            action=args.action,
+            serial=args.serial,
+            audit_emit=emit_platform_event,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nwizard aborted; nothing written.", file=sys.stderr)
+        return 130
+
+    # The list / show actions are read-only — they "succeed" without
+    # writing. Treat any non-error termination as rc=0; only the
+    # explicit error states (save_failed, invalid action) return
+    # non-zero.
+    if result.aborted_reason.startswith("save_failed"):
+        return 1
+    if result.aborted_reason == "serial_already_active":
+        return 1
+    return 0
+
+
 #: Bare-call picker entries — ordered as the operator-facing
 #: decision table in docs/operator/wizard-family.md. Each row is
 #: (subcommand, summary, next-command hint, walkthrough path).
@@ -579,6 +665,12 @@ _PICKER_TABLE: tuple[tuple[str, str, str, str], ...] = (
         "Fill pre-flight gate on an existing site.toml",
         "tnv wizard preflight <site_dir>",
         "docs/operator/how-to-run.md (transcribe section)",
+    ),
+    (
+        "aircraft",
+        "Manage aircraft calibration profiles (per-serial defaults)",
+        "tnv wizard aircraft",
+        "docs/operator/wizard-family.md",
     ),
 )
 
