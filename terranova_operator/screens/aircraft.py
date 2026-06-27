@@ -84,6 +84,25 @@ class AircraftScreen(QWidget):
         header_row.addWidget(QLabel("Aircraft", self))
         header_row.addStretch(1)
 
+        # S2.1 of the 2026-06-27 newcomer assessment: populated screen
+        # had no header description, so an operator landing on the
+        # table after the empty state was gone lost the context for
+        # what the screen DOES. The empty-state copy already pointed
+        # at the Acquisition panel; replicate that pointer here so
+        # the populated screen carries the same context.
+        purpose_label = QLabel(
+            "Profiles auto-fill calibration fields in "
+            "<b>New Inspection → Acquisition conditions</b>. Add or "
+            "update a profile here; the next inspection picks up the "
+            "defaults.",
+            self,
+        )
+        purpose_label.setObjectName("aircraftPurposeLabel")
+        purpose_label.setWordWrap(True)
+        purpose_label.setStyleSheet(
+            "QLabel { color: #5C6577; font-size: 9pt; padding: 0 0 4px 0; }"
+        )
+
         self._new_btn = QPushButton("New aircraft…", self)
         self._new_btn.setObjectName("aircraftNewButton")
         self._new_btn.clicked.connect(self._open_new_dialog)
@@ -109,6 +128,7 @@ class AircraftScreen(QWidget):
         self._filter.textChanged.connect(self._proxy.setFilterFixedString)
         header_row.addWidget(self._filter)
         layout.addLayout(header_row)
+        layout.addWidget(purpose_label)
 
         self._table = QTableView(self)
         self._table.setObjectName("aircraftTable")
@@ -227,16 +247,21 @@ class AircraftScreen(QWidget):
             # Defensive: button should be disabled, but a programmatic
             # path (test, future automation) could still reach here.
             return
+        # S2.2 of the 2026-06-27 newcomer assessment: prior dialog
+        # text leaked the file path `config/aircraft_profiles.toml`,
+        # which violates strategic-direction priority 2 (no file
+        # paths in operator-facing copy). Rewrite without naming the
+        # file; the audit-trail-retention semantics are preserved
+        # without referencing the storage medium.
         answer = QMessageBox.question(
             self,
             "Decommission aircraft?",
             (
                 f"Mark {profile.display_label()} as decommissioned?\n\n"
-                f"The profile stays in config/aircraft_profiles.toml as "
-                f"an audit-trail record but is filtered out of the "
-                f"Acquisition-panel picker. You can still re-add the "
-                f"same serial as a new active profile (drone-sold-and-"
-                f"replaced case)."
+                f"The profile stays as an audit-trail record but is "
+                f"filtered out of the Acquisition-panel picker. You "
+                f"can still re-add the same serial as a new active "
+                f"profile (drone-sold-and-replaced case)."
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,

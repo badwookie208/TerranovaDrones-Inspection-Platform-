@@ -443,6 +443,16 @@ class AcquisitionPanel(IntakePanelBase):
         self._refresh_chart()
         self._refresh_calibration_warning()
         self._suspend_signals = False
+        # S2.3 of the 2026-06-27 newcomer assessment: when the picker
+        # was pre-selected to the cached last-used aircraft but the
+        # calibration fields stayed at their defaults/blanks, the
+        # picker UI implied "this aircraft is applied" while the
+        # fields didn't reflect it. Close that gap with a conservative
+        # first-paint autofill: trigger autofill + emit the audit
+        # event IFF the picker has a real aircraft selected AND the
+        # calibration fields look untouched. Won't overwrite hand-
+        # entered values on an edit-mode draft.
+        self._apply_first_paint_autofill_if_appropriate()
 
     def apply_to_draft(self, draft: IntakeDraft) -> None:
         draft.irradiance_readings = self._readings_from_table()
@@ -586,6 +596,55 @@ class AcquisitionPanel(IntakePanelBase):
 
         self._apply_aircraft_autofill(profile)
         self._update_last_aircraft_cache(profile.serial)
+        self._emit_aircraft_profile_applied(profile)
+
+    def _apply_first_paint_autofill_if_appropriate(self) -> None:
+        """Trigger autofill on the cached aircraft if + only if the
+        calibration fields look untouched.
+
+        Conservative heuristic from S2.3 of the 2026-06-27 newcomer
+        assessment. Considers the calibration fields "untouched" when
+        ``sensor_calibration_id`` + ``calibration_date_utc`` +
+        ``nuc_last_done_utc`` are ALL blank. The emissivity +
+        distance fields aren't part of the check — they have numeric
+        defaults (0.88 + 0.0) that don't reliably distinguish
+        "operator typed this" from "default".
+
+        Edit-mode drafts that loaded any prior calibration values
+        are NOT autofilled — preserves operator intent. Only
+        truly-fresh drafts (or operator-deliberately-cleared
+        drafts) get the auto-apply.
+
+        When autofill IS triggered, the audit event fires with the
+        same payload shape as the picker-triggered path so the
+        audit log accurately records which aircraft was used for
+        this inspection — even if the operator never touched the
+        picker. Closes the audit-log gap from S2.3.
+        """
+        serial = self._aircraft_picker.currentData()
+        if not isinstance(serial, str) or not serial:
+            return  # picker is "(none)" — nothing to apply
+
+        sensor_blank = not self._sensor_cal_id_edit.text().strip()
+        cal_date_blank = not self._cal_date_edit.text().strip()
+        nuc_blank = not self._nuc_date_edit.text().strip()
+        if not (sensor_blank and cal_date_blank and nuc_blank):
+            return  # draft already has calibration values; don't overwrite
+
+        try:
+            from tnv.aircraft_profiles import get_profile_by_serial
+            from terranova_operator.services.config import (
+                locate_repo_root,
+            )
+            repo_root = locate_repo_root()
+            profile = get_profile_by_serial(serial, repo_root)
+        except Exception:  # pragma: no cover — defensive
+            return
+
+        if profile is None:
+            return
+
+        self._apply_aircraft_autofill(profile)
         self._emit_aircraft_profile_applied(profile)
 
     def _apply_aircraft_autofill(self, profile) -> None:
