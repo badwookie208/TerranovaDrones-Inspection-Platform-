@@ -19,6 +19,7 @@ generator, so no new dependency.
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
@@ -55,6 +56,23 @@ from terranova_operator.theme import BLUE, CARD, CARD_BORDER, NAVY, TEXT, WARNIN
 
 IEC_IRRADIANCE_THRESHOLD_W_PER_M2 = 600
 CALIBRATION_STALE_AFTER_DAYS = 365 * 2
+
+#: Sentinel userData on the "(none)" picker row. Distinct from any
+#: real aircraft serial (which can't be blank by load_profiles'
+#: contract — profiles missing serial are skipped at load time).
+_AIRCRAFT_PICKER_NONE_DATA = ""
+
+#: The five [acquisition] fields that PR γ's autofill writes. The
+#: other three calibration-card fields (rh_percent, pressure_hpa,
+#: reflected_temp_c) are site-meteorological per the G7 scoping
+#: memo Q3 resolution and stay hand-edited per-flight.
+_AIRCRAFT_AUTOFILL_FIELDS = (
+    "emissivity",
+    "sensor_calibration_id",
+    "calibration_date_utc",
+    "nuc_last_done_utc",
+    "distance_to_target_m",
+)
 
 
 class _IrradianceChart(FigureCanvas):
@@ -211,6 +229,27 @@ class AcquisitionPanel(IntakePanelBase):
         cal_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         cal_form.setHorizontalSpacing(12)
         cal_form.setVerticalSpacing(10)
+
+        # Aircraft profile picker — PR γ of the G7 arc. Defaults to
+        # the last-used aircraft so an operator flying the same drone
+        # all day doesn't re-pick per inspection. "(none)" is row 0
+        # so a fresh install / operator with no profiles defined sees
+        # the panel work exactly as it did pre-PR-γ.
+        self._aircraft_picker = QComboBox(cal_card)
+        self._aircraft_picker.setObjectName("intakeAircraftPicker")
+        self._aircraft_picker.addItem(
+            "(none — hand-edit fields below)",
+            _AIRCRAFT_PICKER_NONE_DATA,
+        )
+        # Populate active profiles + default-to-last-used immediately
+        # so the picker is operator-ready by the time populate_from_draft
+        # fires. Both calls are best-effort; failures fall through to
+        # "(none)" so the panel never crashes on bad cache state.
+        self._populate_aircraft_picker()
+        self._aircraft_picker.currentIndexChanged.connect(
+            self._on_aircraft_picker_changed,
+        )
+        cal_form.addRow("Aircraft profile", self._aircraft_picker)
 
         self._emissivity_spin = QDoubleSpinBox(cal_card)
         self._emissivity_spin.setObjectName("intakeEmissivitySpin")
@@ -438,6 +477,203 @@ class AcquisitionPanel(IntakePanelBase):
         else:
             self._cal_warning_label.clear()
             self._cal_warning_label.setVisible(False)
+
+    # ------------------------------------------------------------------
+    # Aircraft profile autofill (PR γ of the G7 arc)
+    # ------------------------------------------------------------------
+
+    def _populate_aircraft_picker(self) -> None:
+        """Append every active aircraft profile to the picker + set
+        the initial selection to the last-used aircraft (or "(none)"
+        when no cache or the cached serial isn't in the current
+        active list).
+
+        Best-effort throughout — profile read failures fall through
+        to an empty active list (just "(none)"); cache read failures
+        leave the picker on row 0. Signal-suspended so the initial
+        population doesn't trip an audit emit before the operator
+        has actually touched the picker.
+        """
+        try:
+            from tnv.aircraft_profiles import (
+                active_profiles as _active,
+                load_profiles as _load,
+            )
+            from tnv.last_aircraft_cache import (
+                load_last_aircraft_serial as _load_last,
+            )
+        except ImportError:  # pragma: no cover — in-repo
+            return
+
+        try:
+            from terranova_operator.services.config import (
+                locate_repo_root,
+            )
+            repo_root = locate_repo_root()
+        except Exception:  # pragma: no cover — defensive
+            return
+
+        profiles = _active(_load(repo_root))
+        last_serial = _load_last()
+
+        self._aircraft_picker.blockSignals(True)
+        try:
+            # Drop everything except the "(none)" row at index 0 so a
+            # subsequent refresh doesn't append duplicate rows. The
+            # caller never repopulates today (PR γ doesn't ship a
+            # "refresh" affordance) but the guard keeps the future
+            # additive.
+            while self._aircraft_picker.count() > 1:
+                self._aircraft_picker.removeItem(1)
+            for profile in profiles:
+                self._aircraft_picker.addItem(
+                    profile.display_label(), profile.serial,
+                )
+            if last_serial:
+                idx = self._aircraft_picker.findData(last_serial)
+                if idx >= 0:
+                    self._aircraft_picker.setCurrentIndex(idx)
+        finally:
+            self._aircraft_picker.blockSignals(False)
+
+    def _on_aircraft_picker_changed(self, index: int) -> None:
+        """Autofill (or clear) the five calibration fields based on
+        the new selection. Updates the last-used cache + emits the
+        ``acquisition.aircraft_profile_applied`` audit event when a
+        real profile is picked. Picking "(none)" clears the fields
+        + clears the cache + does NOT emit (clearing is not
+        "applying a profile")."""
+        if self._suspend_signals:
+            # Initial setCurrentIndex from _populate_aircraft_picker
+            # already runs with signals blocked, but defense-in-depth
+            # against draft loads / future flows that touch the
+            # picker programmatically.
+            return
+
+        serial = self._aircraft_picker.itemData(index)
+        if not isinstance(serial, str):
+            serial = ""
+
+        if serial == _AIRCRAFT_PICKER_NONE_DATA:
+            self._clear_aircraft_autofill_fields()
+            self._update_last_aircraft_cache("")
+            # No audit emit on clear — see narrative.
+            return
+
+        try:
+            from tnv.aircraft_profiles import get_profile_by_serial
+            from terranova_operator.services.config import (
+                locate_repo_root,
+            )
+            repo_root = locate_repo_root()
+            profile = get_profile_by_serial(serial, repo_root)
+        except Exception:  # pragma: no cover — defensive
+            return
+
+        if profile is None:
+            # Picker shows a serial that's no longer in the file
+            # (operator decommissioned it in another window then came
+            # back here). Fall back to "(none)" rather than rendering
+            # a stale autofill.
+            self._aircraft_picker.blockSignals(True)
+            try:
+                self._aircraft_picker.setCurrentIndex(0)
+            finally:
+                self._aircraft_picker.blockSignals(False)
+            self._clear_aircraft_autofill_fields()
+            self._update_last_aircraft_cache("")
+            return
+
+        self._apply_aircraft_autofill(profile)
+        self._update_last_aircraft_cache(profile.serial)
+        self._emit_aircraft_profile_applied(profile)
+
+    def _apply_aircraft_autofill(self, profile) -> None:
+        """Write the five autofill-eligible fields into the form.
+
+        Suspends `_suspend_signals` so the cascade of valueChanged /
+        textChanged emits doesn't spam fieldChanged. One explicit
+        emit happens at the end so the parent intake screen knows
+        the draft is dirty.
+        """
+        self._suspend_signals = True
+        try:
+            self._emissivity_spin.setValue(float(profile.emissivity))
+            self._sensor_cal_id_edit.setText(profile.sensor_calibration_id)
+            self._cal_date_edit.setText(profile.calibration_date_utc)
+            self._nuc_date_edit.setText(profile.nuc_last_done_utc)
+            self._distance_spin.setValue(float(profile.distance_to_target_m))
+        finally:
+            self._suspend_signals = False
+        # Re-render the stale-cal warning since cal_date may have
+        # changed; suspend_signals blocked the textChanged path that
+        # would normally trigger it.
+        self._refresh_calibration_warning()
+        self.fieldChanged.emit()
+
+    def _clear_aircraft_autofill_fields(self) -> None:
+        """Reset the five autofill-eligible fields to their blank /
+        default state when the operator picks "(none)".
+
+        Per G7 Q5 of the scoping memo: "(none)" is a deliberate
+        operator choice meaning 'I want to hand-edit'. Clearing
+        first is the least-surprise behavior — leaving the prior
+        autofill in place after the operator explicitly picked
+        "(none)" would surprise them at preflight gate time.
+        """
+        self._suspend_signals = True
+        try:
+            self._emissivity_spin.setValue(DEFAULT_EMISSIVITY_PV_GLASS)
+            self._sensor_cal_id_edit.setText("")
+            self._cal_date_edit.setText("")
+            self._nuc_date_edit.setText("")
+            self._distance_spin.setValue(0.0)
+        finally:
+            self._suspend_signals = False
+        self._refresh_calibration_warning()
+        self.fieldChanged.emit()
+
+    def _update_last_aircraft_cache(self, serial: str) -> None:
+        """Best-effort cache update. Cache failures don't break the
+        panel (logged at WARNING inside last_aircraft_cache)."""
+        try:
+            from tnv.last_aircraft_cache import save_last_aircraft
+        except ImportError:  # pragma: no cover — in-repo
+            return
+        save_last_aircraft(serial)
+
+    def _emit_aircraft_profile_applied(self, profile) -> None:
+        """Best-effort `acquisition.aircraft_profile_applied` emit.
+
+        Records which aircraft got picked + which fields the autofill
+        wrote, so audit-dashboard queries can answer "which drone
+        was the operator using for this inspection?" + "did they
+        hand-edit any of the autofilled values before submitting?"
+        """
+        try:
+            from terranova_operator.services.config import (
+                locate_repo_root,
+            )
+            from tnv.audit_log import emit_platform_event
+            repo_root = locate_repo_root()
+        except Exception:  # pragma: no cover — defensive
+            return
+        try:
+            emit_platform_event(
+                repo_root=repo_root,
+                event_type="acquisition.aircraft_profile_applied",
+                severity="info",
+                actor="terranova_operator.acquisition_panel",
+                tenant_id="",
+                details={
+                    "serial": profile.serial,
+                    "model": profile.model,
+                    "display_name": profile.display_name,
+                    "applied_fields": list(_AIRCRAFT_AUTOFILL_FIELDS),
+                },
+            )
+        except Exception:  # pragma: no cover — best-effort
+            pass
 
 
 def _calibration_warning(date_text: str, now: datetime) -> str:
