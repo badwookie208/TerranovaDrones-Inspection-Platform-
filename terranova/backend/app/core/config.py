@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     rate_limit_default: str = "60/minute"
     rate_limit_upload: str = "5/minute"
 
+    # OpenAPI / Swagger UI / ReDoc visibility. In `env=prod` the auto-
+    # generated docs at `/docs`, `/redoc`, `/openapi.json` are hidden
+    # (returns 404) so the full API surface isn't enumerable to anonymous
+    # visitors — closes the recon vector from customer-onboarding
+    # newcomer-assessment-2026-06-28 S2.2. Override = expose_openapi_docs=true
+    # for staging + the internal-integrator workflow.
+    expose_openapi_docs: bool = False
+
     @property
     def is_local(self) -> bool:
         return self.env in ("local", "dev", "test")
