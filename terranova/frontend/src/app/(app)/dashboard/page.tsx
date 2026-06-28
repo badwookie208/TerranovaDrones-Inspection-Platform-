@@ -81,10 +81,15 @@ export default function DashboardPage() {
       <div className="grid gap-6 lg:grid-cols-3">
         <NeedsAttentionPanel
           items={data?.needs_attention}
+          totalSites={data?.total_sites}
           isLoading={isLoading}
           className="lg:col-span-2"
         />
-        <RecentActivityFeed items={data?.recent_activity} isLoading={isLoading} />
+        <RecentActivityFeed
+          items={data?.recent_activity}
+          totalSites={data?.total_sites}
+          isLoading={isLoading}
+        />
       </div>
 
       {showWelcomeBack && previousVisit.current ? (
