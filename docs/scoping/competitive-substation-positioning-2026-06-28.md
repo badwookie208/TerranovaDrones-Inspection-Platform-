@@ -10,7 +10,25 @@ Sitemark, Zeitview (Heliolytics merge), DroneDeploy, Skycatch.
 
 ## Why this exists
 
-Two structural moats that none of the 5 competitors lead with:
+**Founder-context amendment 2026-06-28 (added post-initial-scoping):**
+The platform owner is a 10-year solar field service technician
+(construction + commissioning + O&M) and Part 107 drone pilot,
+running TerranovaDrones as his business. He IS the target customer
+the platform is being built for. This adds a third structural
+moat the original scoping missed:
+
+**(c) The founder is the user.** Every competitor on the surveyed
+list (Raptor Maps, Sitemark, Zeitview, DroneDeploy, Skycatch) was
+founded by ex-aerospace / ex-software / ex-management-consulting
+operators pivoting *into* solar. TerranovaDrones is the inverse: a
+solar field-service veteran who built the tool he wished he had on
+the job. That's a hiring-reference-grade trust signal competitors
+**structurally cannot replicate** — they would need to fire their
+existing founders. For the substation + utility-O&M target
+customer, "built by a 10-year tech for solar field service teams"
+is the single highest-conviction trust signal available.
+
+Two additional structural moats that none of the 5 competitors lead with:
 
 **(a) Substation as a 1st-class vertical**, not a sub-mention.
 Sitemark says "solar + BESS + grid infra" — grid is third in the
@@ -46,6 +64,8 @@ sharpest wedge available with near-zero new build.
 | D2 | Operator-owned-data positioning placement | (a) Landing-page hero sub-bullet; (b) dedicated `/architecture` page; (c) buried in docs |
 | D3 | NERC-CIP-aware claim on the landing page itself? | (a) Explicit ("NERC CIP-aware substation inspections"); (b) implied ("compliance-aware substation workflows"); (c) defer to a separate compliance page |
 | D4 | Reference to the operator-side Qt app on the customer-facing landing page? | (a) Mention ("your operator team uses our desktop app; you see your dashboard here"); (b) hide (customer doesn't need to know); (c) link to a separate "for operators" page |
+| D5 | Founder bio / "about" placement on the landing page | (a) Hero ("Built by a 10-year solar field service tech for solar field service teams" as the primary tagline); (b) Dedicated "About" section below the fold; (c) Separate `/about` page linked from footer; (d) Don't surface (founder bio doesn't matter to enterprise asset-managers) — RECOMMEND (a) given the field tells the customer he's been in their boots |
+| D6 | Photo + name on the landing page | (a) Yes — high-trust signal; (b) Initials + role only; (c) No (avoid personal-brand association with the platform that might complicate future hire/exit) — RECOMMEND (a) for first-50-customer phase; revisit if/when the company hires |
 
 ## PR decomposition
 

@@ -1,8 +1,12 @@
 # Competitive Move #4 — Curated pilot-network managed-services tier (2026-06-28)
 
-**Status:** SCOPED, ready when owner has 3+ vetted pilots recruited.
-Code work is small; business work (pilot recruiting, vetting,
-revenue-share contracts) is the bulk and is owner-driven.
+**Status:** SCOPED — **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
+FROM "WAIT FOR 3 PILOTS" → "N=1 DAY-1 LAUNCH VIABLE."** Founder is
+himself a Part 107 drone pilot with 10 years in solar field service
++ substantial industry contacts. He IS pilot #1; marketplace
+launches day-one with N=1 (him) handling all dispatch requests
+manually; network grows from recruiting his industry network as
+he closes the first paying customers.
 
 **Source analysis:** competitive-landscape research session 2026-06-28.
 
@@ -115,18 +119,54 @@ network grows beyond 5 pilots.
   the established multi-tenant + audit + rate-limit patterns; new
   Clerk role `pilot` extends the role-gate pattern from #176
 
-## Dependencies + blockers
+## Dependencies + blockers (UPDATED 2026-06-28 post-founder-context)
 
-- **≥3 vetted pilots recruited** before launching the surface
-  (avoid empty-marketplace bad-first-impression)
+- ~~**≥3 vetted pilots recruited** before launching the surface~~ —
+  SUPERSEDED. Founder is pilot #1; N=1 day-1 launch viable. The
+  marketplace can present as "Currently serving \[founder's home
+  region]; expanding nationally as our pilot network grows." Honest
+  framing, no empty-marketplace risk.
 - **Insurance + liability framework** for the platform's role as a
-  marketplace (legal review — this is the highest-friction non-code
-  item; recommend consulting an insurance broker familiar with
-  drone-services marketplaces before signing the first pilot)
-- **1099 contractor agreements** drafted (template; reusable across
-  pilots)
-- **Tax + W-9 collection workflow** (de minimis until pilots earn
-  >$600/yr via the platform; defer until then)
+  marketplace — still required, but **Phase 1 (N=1) operates under
+  founder's existing Part 107 commercial drone insurance**. Phase 2
+  (recruiting pilots beyond #1) is when the marketplace-liability
+  framework needs to land. Buys 3-6 months of runway to get the legal
+  + insurance broker conversations right.
+- **1099 contractor agreements** drafted — Phase 2 work; not Phase 1.
+- **Tax + W-9 collection workflow** — Phase 2 work; not Phase 1.
+
+## Phased rollout (founder-context addition)
+
+**Phase 1 — N=1, founder is the pilot** (day-one launch viable):
+- PR α (pilot directory + intake routing) ships with the `pilots`
+  table seeded with founder as the only row
+- PR β (operator GUI: "Use platform pilot" option) ships fully
+  functional — operator picks "Request platform pilot," request
+  routes to founder
+- Founder accepts/declines via email (no portal needed yet)
+- No marketplace-liability framework needed; founder's existing
+  Part 107 insurance covers
+- No 1099/W-9 workflow needed; founder is sole proprietor
+- Customer-facing copy: "Currently serving \[home region]; pilot
+  network expanding nationally as we onboard partners"
+- **Effort: PR α + β only, ~500 LOC** (PR γ + δ deferred to Phase 2)
+
+**Phase 2 — recruit pilots from founder's industry network** (3-6
+months after Phase 1):
+- Founder uses his 10-year network to recruit 2-5 vetted pilots in
+  target geographies (likely top-5 US solar markets: TX, CA, AZ,
+  NC, FL)
+- Marketplace-liability framework + 1099 contracts + insurance
+  broker engagement lands here
+- PR γ (customer-facing pilot visibility) ships once N≥3 pilots
+- PR δ (pilot self-service portal) ships once N≥5 pilots
+- **Effort: PR γ + δ, ~550 LOC + business/legal work**
+
+**Phase 3 — scale to regional coverage** (12+ months):
+- Marketplace mechanics from PR δ enable founder to step back from
+  dispatch
+- Quality / rating system (Q1 from open questions) ships if N≥10
+- Geographic gaps closed by targeted recruitment
 
 ## Open questions to resolve mid-arc
 

@@ -1,11 +1,14 @@
 # Competitive Move #3 — Electroluminescence (EL) drone inspection arc (2026-06-28)
 
-**Status:** SCOPED, LARGE arc, HARDWARE-DEPENDENT, future-defense
-move. Do NOT execute until at least one of: (a) 2-3 paying solar
-customers onboarded; (b) a customer explicitly asks for EL
-capability; (c) Zeitview-style competitive pressure reaches a
-named-deal-loss event. Memo exists so future-us can pick this up
-quickly when the trigger fires.
+**Status:** SCOPED, LARGE arc, HARDWARE-DEPENDENT — **STATUS UPDATED
+2026-06-28 POST-FOUNDER-CONTEXT FROM HELD → ACTIVE.** Original
+scoping had this as "deliberately held with 5 trigger conditions
+documented for future-us." Founder (10-year solar field service
+tech with industry network) confirmed: **EL is real, customers in
+his network already ask about it, and target is on-platform within
+12 months.** That collapses the "wait-for-trigger" posture. Arc is
+now ACTIVE with hardware-partner conversations and blackbody-rig
+procurement on the critical path.
 
 **Source analysis:** competitive-landscape research session 2026-06-28
 — surfaced that Zeitview shipped the first inverter-fed autonomous
@@ -42,8 +45,13 @@ be on the path before that perception locks in.
 - Premature investment competes with PR 1 (landing page) which has
   immediate revenue-velocity payoff
 
-**Decision posture:** scope the memo now (this doc); revisit when
-trigger fires.
+**Decision posture (UPDATED 2026-06-28 post-founder-context):**
+scope the memo now AND begin parallel work immediately on (a)
+hardware-partner conversations (D1), (b) blackbody-rig procurement
+(double-serves SDK-shim PR ε' and EL detector calibration), (c)
+night-flight FAA waiver landscape research per founder's home
+state + adjacent states. Goal: first paying customer with EL
+capability within 12 months of 2026-06-28 (target 2027-06-30).
 
 ## Load-bearing decisions (AskUserQuestion when trigger fires)
 
@@ -134,17 +142,25 @@ Spread across multiple weeks; gated on hardware availability.
 - **FAA Part 107.29 night-flight waiver** or operating under the
   2024 standard rule update: per-customer geographic compliance
 
-## Trigger conditions to start
+## Trigger conditions to start (SUPERSEDED 2026-06-28)
 
-The first of these to occur:
-1. A serious customer prospect explicitly asks for EL in their RFP
-2. A named deal is lost to Zeitview with "EL capability" cited as
-   the deciding factor
-3. 2+ existing paying customers ask for EL as an upgrade
-4. A second vendor (Sitemark / Raptor Maps) announces EL —
-   indicates table-stakes timeline has accelerated
-5. The blackbody-rig procurement completes for SDK-shim PR ε' (the
-   rig serves double duty for EL calibration)
+**RESOLVED — founder confirmation 2026-06-28** that EL is real and
+customers in his industry network already ask about it satisfies
+the conditions originally documented below. Retained for audit
+history:
+
+1. ~~A serious customer prospect explicitly asks for EL in their RFP~~
+   — satisfied via founder's network
+2. ~~A named deal is lost to Zeitview with "EL capability" cited as
+   the deciding factor~~ — pre-empted by activating arc now
+3. ~~2+ existing paying customers ask for EL as an upgrade~~ —
+   pre-empted
+4. ~~A second vendor (Sitemark / Raptor Maps) announces EL —
+   indicates table-stakes timeline has accelerated~~ — risk
+   internalized; we're now on path to be the second-mover
+5. **Still tracking**: blackbody-rig procurement completes (double-
+   serves SDK-shim PR ε' + EL calibration); this is the critical-
+   path hardware blocker
 
 ## Open questions to resolve mid-arc
 
@@ -161,9 +177,36 @@ The first of these to occur:
 
 ## Effort estimate
 
-- **Code:** ~1700 LOC across 5 PRs + 1 pre-arc memo (~3-4 weeks)
-- **Hardware procurement / partnership:** months
-- **First real-customer trial:** quarter+
+- **Code:** ~1700 LOC across 5 PRs + 1 pre-arc memo (~3-4 weeks of
+  engineering session time, spread across the 12-month window so
+  it doesn't starve other work)
+- **Hardware procurement / partnership:** 2-4 months critical path
+  (D1 build-vs-partner decision drives this)
+- **First real-customer trial:** founder's network supplies the
+  trial site (likely a tolerant peer at his current employer or
+  an adjacent solar IPP); target Q1-Q2 2027
+
+## Recommended Phase 1 (founder-context addition)
+
+Given founder is Part 107 + flies the drones himself + has network
+access to a tolerant trial site, recommend a **handheld-EL Phase 1**
+ahead of the full inverter-fed autonomous arc:
+
+- Procure a single-string handheld EL imager (~$5-15K vs $50K+ for
+  drone-payload integration)
+- Founder + a string of modules at a trial site = first EL dataset
+  in weeks, not quarters
+- Validates the `el_detector` model (PR γ) against real defect
+  imagery BEFORE the drone-payload integration (PR α + β) is
+  hardware-blocked
+- Builds the customer narrative ("we've done EL inspections; here's
+  the report shape") for the sales conversation
+- De-risks the "build vs partner" decision (D1) by getting hands-on
+  with the data format first
+
+Phase 1 effort: ~200 LOC pipeline + handheld imager procurement;
+parallel to the polish bundle's PR 1 (landing page). Phase 2 (full
+arc above) follows once handheld validates.
 
 ## Cross-references
 

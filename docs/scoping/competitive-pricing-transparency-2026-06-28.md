@@ -32,9 +32,26 @@ small" disadvantage into a sales velocity advantage:
 - Validates pricing model before lock-in
 
 The cost-of-customer-acquisition delta vs Raptor Maps / Sitemark is
-real and large. We can absorb a free first flight (operator cost
-only, no incremental SaaS cost) and still come out positive on the
-customer-LTV math.
+real and large.
+
+**Founder-context amendment 2026-06-28**: the platform owner is a
+10-year solar field service technician + Part 107 drone pilot with a
+substantial industry network. Two consequences for this move:
+
+1. **Cost-to-honor free-first-flight is dramatically lower than
+   originally scoped.** Original scoping assumed contractor day-rate
+   + travel + drone-fleet capex. Reality: founder flies it himself
+   with his own drone — cost reduces to his time + batteries + fuel.
+   That means the qualification gate (D3) can be **more generous** than
+   originally proposed (e.g., 5 MW floor instead of 10; broader
+   geography; substation + solar both qualify).
+2. **Lead-gen channel is warm intros, not paid acquisition.** Industry
+   contacts from 10 years on the job are the funnel. The pricing page
+   doesn't need to compete with Raptor Maps + Sitemark on Google Ads
+   spend — it needs to be the page founder sends to a peer over text
+   after a "what do you use for inspections these days?" conversation.
+   Copy posture changes accordingly: written for a peer, not for
+   anonymous-SEO traffic.
 
 ## Load-bearing decisions (AskUserQuestion before code)
 
@@ -42,7 +59,7 @@ customer-LTV math.
 |---|---|---|
 | D1 | Pricing model shape | (a) $/MW/year subscription (matches asset-manager budget cadence); (b) $/inspection (matches O&M project cadence); (c) hybrid base+per-inspection; (d) per-site/month (matches SaaS convention but doesn't reflect MW-density variance) |
 | D2 | Actual flat-fee numbers (need owner judgment + competitor benchmarks) | $X/MW/yr range + $Y/inspection range — recommend market-comparison research before locking |
-| D3 | Free-first-flight qualification gate | (a) Geographic limit (founder's region only initially); (b) capacity floor (≥10 MW to discourage residential noise); (c) vertical limit (solar + substation only, no methane/ag); (d) all three combined; (e) no gate (high noise risk) |
+| D3 | Free-first-flight qualification gate (RELAXED post-founder-context-amendment given lower cost-to-honor) | (a) Geographic limit (founder's drivable region; e.g., his home state + adjacent); (b) capacity floor (recommend ≥5 MW now; was ≥10 MW pre-amendment); (c) vertical limit (solar + substation only); (d) warm-intro gate (must be a referral from someone in founder's existing network — eliminates SEO-bait noise + concentrates funnel on highest-quality leads); (e) all of the above combined — RECOMMEND (d)+(b)+(c) for first 10-20 leads, relax (d) once N>10 flights done |
 | D4 | Pricing page location | (a) Public `/pricing` route accessible without auth; (b) link from landing page footer only; (c) hidden until customer requests it |
 | D5 | Pricing transparency on the substation tier specifically? | (a) Same posture as solar (transparent); (b) "contact us for compliance-regulated workflows" (lets us hand-price NERC-CIP customers who pay more); (c) flat-fee with a footnote "compliance services billed separately" |
 
