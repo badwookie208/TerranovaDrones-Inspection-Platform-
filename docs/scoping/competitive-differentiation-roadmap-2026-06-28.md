@@ -93,6 +93,22 @@ These came up in the analysis but were rejected:
   customer-facing surface) and #3/#4 (which need hardware + business
   ramp). **Action: founder to decide whether to scope Move #5 now or
   defer.** Sibling memo to be authored if go-ahead.
+- **Wind-turbine inspection vertical extension** — surfaced by founder
+  question during this PR's review. **Candidate Move #6, deferred to
+  Year-2 strategic review** with 4 trigger conditions documented at
+  `competitive-wind-vertical-extension-2026-06-28.md`. Rejected for
+  near-term execution because: founder-bio leverage doesn't extend to
+  wind, different physics requires new detector model line (~2-3K LOC
+  + 6-12 months), established wind incumbent (SkySpecs/Aero) has OEM
+  channels, OEM-bundled customer relationships weaken pricing-
+  transparency wedge, strategic-direction discipline cost is real.
+  Three "yes today" adjacencies preserved without entering the vertical:
+  (A) substation step-ups at wind farms fall under existing substation
+  pricing; (B) hybrid solar+wind sites served via partnership referral
+  fees; (C) wind transmission lines evaluated case-by-case under
+  substation pricing. Trigger conditions: founder-network signal,
+  bundled-utility prospect ask, competitor extension, wind-incumbent
+  disruption.
 - **Global geographic expansion** (Zeitview): premature; founder is
   US-based, first 10 customers will be US, internationalization is
   a Year-2+ concern
