@@ -17,7 +17,7 @@ SOC2).
 The 4 sibling memos scope ranked moves to close the gaps while
 amplifying the strengths.
 
-## The 4 moves (status UPDATED 2026-06-28 post-founder-context)
+## The 6 moves (status UPDATED 2026-06-28 post-founder-context + Move #5 scoped + Move #6 deferred)
 
 | # | Memo | Effort | Trigger | Strategic priorities |
 |---|---|---|---|---|
@@ -25,6 +25,8 @@ amplifying the strengths.
 | 2 | [Public flat-fee pricing + free-first-flight offer](competitive-pricing-transparency-2026-06-28.md) | **Medium** (~500 LOC / 3 PRs) | Clerk-prod cutover lands + owner decides pricing numbers. **Free-first-flight cost dropped** (founder flies it himself); qualification gate relaxed accordingly | 1, 2 |
 | 3 | [Electroluminescence (EL) drone inspection arc](competitive-el-inspection-arc-2026-06-28.md) | **Large** (~1700 LOC / 5 PRs + hardware) — **Phase 1 handheld-EL trial ahead of full drone-payload integration** | **STATUS UPDATED: HELD → ACTIVE**. Founder confirms EL is real + customers in his network ask about it. Target on-platform within 12 months (Q2 2027). Hardware-partner conversations + blackbody-rig procurement on critical path NOW | 1 |
 | 4 | [Curated pilot-network managed-services tier](competitive-managed-services-tier-2026-06-28.md) | **Medium** (~1050 LOC / 4 PRs + business work) — **Phase 1 launches with N=1** (founder is pilot #1) | **STATUS UPDATED: BLOCKED → READY**. Founder is Part 107 himself; PR α + β can ship day-one with founder as sole pilot. Phase 2 (recruit from his network) starts 3-6 months in | 1, 2, 3 |
+| 5 | [Construction + commissioning lifecycle extension](competitive-construction-commissioning-extension-2026-06-28.md) | **Medium-Large** (~1700 LOC / 4 PRs across 2 phases) — **Phase 1 (commissioning thermal acceptance) ready post-cutover**; Phase 2 (construction monitoring) gated on validation | **PROMOTED FROM CANDIDATE → SCOPED** 2026-06-28 (founder direct experience across all 3 lifecycle stages). Extends customer LTV year-1 → year-30; captures EPC contractor channel; founder-bio leverage extends naturally | 1, 2, 3 |
+| 6 | [Wind turbine vertical extension](competitive-wind-vertical-extension-2026-06-28.md) | N/A — **DEFERRED to Year-2** | 4 trigger conditions documented; near-term rejected (founder-bio doesn't extend, new detector family needed, established wind incumbent SkySpecs/Aero) | n/a |
 
 ## Suggested execution order (REVISED 2026-06-28 post-founder-context)
 
@@ -41,16 +43,31 @@ once the cutover lands.
 2. **Move #2** ships second — pairs naturally with Move #1's
    landing page. Owner-driven pricing decisions can be made async
    during cutover wait. **Free-first-flight offer is cheaper to honor
-   than scoped** (founder flies it).
+   than scoped** (founder flies it). Move #5's D5 commissioning pricing
+   integration bundles here.
 
 3. **Move #4 Phase 1** (N=1) ships in **parallel with Move #2** — no
    recruiting blocker; founder is pilot #1. ~500 LOC for PR α + β;
    Phase 2 (recruit) is a 3-6-month follow-on.
 
-4. **Move #3 Phase 1** (handheld EL) starts **in parallel with the
+4. **Move #5 Phase 1** (commissioning thermal acceptance) ships in
+   **parallel with Move #4** — reuses 80% of existing thermal pipeline
+   + new IEC TS 62446-2 acceptance report template + customer-frontend
+   stage filter. ~1000 LOC / 3 PRs. Phase 2 (construction monitoring)
+   gated on ≥5 paid commissioning customers OR first EPC contractor
+   deal.
+
+5. **Move #3 Phase 1** (handheld EL) starts **in parallel with the
    above** — hardware procurement (~$5-15K handheld imager) + first
    dataset capture at a tolerant trial site from founder's network.
    Phase 2 (drone-payload integration) follows handheld validation.
+   **Move #5 Phase 1 Q4 question**: should commissioning workflow
+   integrate EL capture from day 1, or follow EL Move #3 separately?
+   Recommend thermal-only commissioning Phase 1; EL integration as
+   Move #3 closeout milestone.
+
+6. **Move #6 (wind)** — held until trigger fires; not in execution
+   queue.
 
 ## What changed from initial scoping (2026-06-28 same-day)
 
@@ -82,17 +99,17 @@ These came up in the analysis but were rejected:
   any customer signal we have today
 - ~~**Construction/commissioning stage support** (Sitemark): pulls
   TerranovaDrones away from O&M-focus + strategic priority 1's
-  solar+substation lens~~ **REVISITING 2026-06-28** — founder has
-  10 years across construction + commissioning + O&M. He was the
-  customer for construction-stage drone inspections. Commissioning
-  thermal scans catch installer defects before warranty handover;
-  a single commissioning catch can pay for the platform subscription
-  many times over. The original "scope creep" framing was wrong. This
-  is a **candidate Move #5** to scope separately based on founder's
-  judgment of timing — likely fits between Moves #1/#2 (which need
-  customer-facing surface) and #3/#4 (which need hardware + business
-  ramp). **Action: founder to decide whether to scope Move #5 now or
-  defer.** Sibling memo to be authored if go-ahead.
+  solar+substation lens~~ **PROMOTED to scoped Move #5 on 2026-06-28**
+  at `competitive-construction-commissioning-extension-2026-06-28.md`.
+  Founder direct experience across all 3 lifecycle stages (construction,
+  commissioning, O&M) makes the original "scope creep" framing wrong.
+  Phase 1 (commissioning thermal acceptance) reuses 80% of existing
+  thermal pipeline + new IEC TS 62446-2 report template. Phase 2
+  (construction RGB progress monitoring) gated on Phase 1 validation
+  (≥5 paid commissioning customers OR first EPC contractor deal).
+  In-scope: solar+substation only across all 3 stages. Out-of-scope:
+  BIM integration, schedule management, financial gates, general-
+  purpose progress monitoring.
 - **Wind-turbine inspection vertical extension** — surfaced by founder
   question during this PR's review. **Candidate Move #6, deferred to
   Year-2 strategic review** with 4 trigger conditions documented at
