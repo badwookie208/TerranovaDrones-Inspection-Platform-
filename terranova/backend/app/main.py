@@ -62,11 +62,19 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Hide auto-generated docs in prod unless the operator explicitly opts
+    # in via expose_openapi_docs. Prevents anonymous visitors from
+    # enumerating the 27-endpoint surface — see customer-onboarding
+    # newcomer-assessment-2026-06-28 S2.2.
+    docs_visible = settings.env != "prod" or settings.expose_openapi_docs
     app = FastAPI(
         title="Terranova Inspection API",
         version="0.1.0",
         description="Drone-based asset inspection for solar PV (v1).",
         lifespan=lifespan,
+        docs_url="/docs" if docs_visible else None,
+        redoc_url="/redoc" if docs_visible else None,
+        openapi_url="/openapi.json" if docs_visible else None,
     )
 
     # Innermost first (CORS). Outermost last (RequestId, so structlog has
