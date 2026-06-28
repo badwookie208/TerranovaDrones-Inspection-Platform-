@@ -11,11 +11,13 @@ import { track } from '@/lib/analytics';
 // Env-overridable so we can repoint these without a rebuild flag tweak.
 const CAL_LINK =
   process.env.NEXT_PUBLIC_HELP_CAL_URL || 'https://cal.com/terranova/feedback';
-const DOCS_LINK =
-  process.env.NEXT_PUBLIC_DOCS_URL ||
-  'https://github.com/terranova/terranova-inspection-platform/tree/main/docs';
-const STATUS_LINK =
-  process.env.NEXT_PUBLIC_STATUS_URL || 'https://status.terranova.dev';
+// Documentation + status default to empty: the in-code defaults that previously
+// pointed at fictitious URLs (github.com/terranova, status.terranova.dev) were
+// surfaced as a customer-facing broken-link risk in the 2026-06-28 newcomer
+// assessment. The Documentation card and Status card now hide themselves when
+// the env var is unset, rather than 404'ing the customer.
+const DOCS_LINK = process.env.NEXT_PUBLIC_DOCS_URL ?? '';
+const STATUS_LINK = process.env.NEXT_PUBLIC_STATUS_URL ?? '';
 
 export default function HelpPage() {
   return (
@@ -70,54 +72,58 @@ export default function HelpPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2 text-primary">
-              <FileText className="h-5 w-5" />
-              <CardTitle className="text-lg">Documentation</CardTitle>
-            </div>
-            <CardDescription>
-              Architecture, ingestion CLI, correlation rules, and the inspection
-              report template are all in the repo&apos;s <code>/docs</code> folder.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button asChild variant="outline" size="sm">
-              <a
-                href={DOCS_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => track('help_docs_clicked')}
-              >
-                Open docs
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </Button>
-          </CardContent>
-        </Card>
+        {DOCS_LINK ? (
+          <Card data-testid="help-docs-card">
+            <CardHeader>
+              <div className="flex items-center gap-2 text-primary">
+                <FileText className="h-5 w-5" />
+                <CardTitle className="text-lg">Documentation</CardTitle>
+              </div>
+              <CardDescription>
+                How to read your portfolio dashboard, what each defect severity
+                level means, and how to interpret your inspection reports.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline" size="sm">
+                <a
+                  href={DOCS_LINK}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => track('help_docs_clicked')}
+                >
+                  Open docs
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Status &amp; outages</CardTitle>
-            <CardDescription>
-              If something looks broken, check the status page first. We post
-              there before our DMs.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button asChild variant="outline" size="sm">
-              <a
-                href={STATUS_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => track('help_status_clicked')}
-              >
-                Status page
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </Button>
-          </CardContent>
-        </Card>
+        {STATUS_LINK ? (
+          <Card data-testid="help-status-card">
+            <CardHeader>
+              <CardTitle className="text-lg">Status &amp; outages</CardTitle>
+              <CardDescription>
+                If something looks broken, check the status page first. We post
+                there before our DMs.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Button asChild variant="outline" size="sm">
+                <a
+                  href={STATUS_LINK}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => track('help_status_clicked')}
+                >
+                  Status page
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
       </div>
     </PageShell>
   );

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowRight, CheckCircle2, Filter } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Filter, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -12,13 +12,14 @@ import type { SiteAttention } from '@/hooks/use-dashboard';
 
 interface Props {
   items: SiteAttention[] | undefined;
+  totalSites: number | undefined;
   isLoading: boolean;
   className?: string;
 }
 
 type Chip = 'all' | 'critical' | 'new';
 
-export function NeedsAttentionPanel({ items, isLoading, className }: Props) {
+export function NeedsAttentionPanel({ items, totalSites, isLoading, className }: Props) {
   const [chip, setChip] = useState<Chip>('all');
   const [search, setSearch] = useState('');
 
@@ -73,7 +74,11 @@ export function NeedsAttentionPanel({ items, isLoading, className }: Props) {
           <SkeletonRows />
         ) : filtered.length === 0 ? (
           items && items.length === 0 ? (
-            <EmptyAllClean />
+            totalSites === 0 ? (
+              <EmptyZeroSites />
+            ) : (
+              <EmptyAllClean />
+            )
           ) : (
             <EmptyFiltered />
           )
@@ -190,6 +195,42 @@ function EmptyAllClean() {
           </Link>{' '}
           for last-inspection dates.
         </p>
+      </div>
+    </div>
+  );
+}
+
+function EmptyZeroSites() {
+  const isDev = process.env.NODE_ENV !== 'production';
+  return (
+    <div
+      className="flex flex-col items-center justify-center gap-3 p-12 text-center"
+      data-testid="dashboard-zero-sites"
+    >
+      <Sparkles className="h-10 w-10 text-primary" />
+      <div>
+        <p className="font-medium">Welcome to Terranova.</p>
+        {isDev ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            No sites for this org yet. Run{' '}
+            <code>python -m app.scripts.seed_dev</code> on the backend to
+            seed the demo dataset.
+          </p>
+        ) : (
+          <>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Your inspection coordinator hasn&apos;t onboarded sites for your
+              account yet. Once they do, you&apos;ll see your portfolio&apos;s
+              defects ranked by financial impact here.
+            </p>
+            <Button asChild variant="outline" size="sm" className="mt-4">
+              <Link href="/help">
+                Contact your inspection coordinator
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );

@@ -23,30 +23,45 @@ export function KpiRow({ data, isLoading }: Props) {
   }
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <DataCardWithIcon
-        label="Sites monitored"
-        value={formatNumber(data.total_sites)}
-        icon={<Sun className="h-4 w-4" />}
-      />
-      <DataCardWithIcon
-        label="Annual loss exposure"
-        value={formatCurrency(data.total_annual_loss_usd)}
-        icon={<DollarSign className="h-4 w-4" />}
-        hint="Open defects · est. recoverable"
-        emphasis
-      />
-      <DataCardWithIcon
-        label="Open critical defects"
-        value={formatNumber(data.open_critical_defects)}
-        icon={<AlertTriangle className="h-4 w-4 text-severity-5" />}
-        hint="Severity 4–5"
-      />
-      <DataCardWithIcon
-        label="Inspections (30d)"
-        value={formatNumber(data.inspections_last_30_days)}
-        icon={<ClipboardCheck className="h-4 w-4" />}
-      />
+    <div className="space-y-3">
+      {data.total_sites === 0 ? <ZeroSitesBanner /> : null}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <DataCardWithIcon
+          label="Sites monitored"
+          value={formatNumber(data.total_sites)}
+          icon={<Sun className="h-4 w-4" />}
+        />
+        <DataCardWithIcon
+          label="Annual loss exposure"
+          value={formatCurrency(data.total_annual_loss_usd)}
+          icon={<DollarSign className="h-4 w-4" />}
+          hint="Open defects · est. recoverable"
+          emphasis
+        />
+        <DataCardWithIcon
+          label="Open critical defects"
+          value={formatNumber(data.open_critical_defects)}
+          icon={<AlertTriangle className="h-4 w-4 text-severity-5" />}
+          hint="Severity 4–5"
+        />
+        <DataCardWithIcon
+          label="Inspections (30d)"
+          value={formatNumber(data.inspections_last_30_days)}
+          icon={<ClipboardCheck className="h-4 w-4" />}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ZeroSitesBanner() {
+  return (
+    <div
+      data-testid="kpi-zero-sites-banner"
+      className="rounded-md border border-primary/30 bg-primary/5 px-4 py-2 text-xs text-foreground/80"
+    >
+      Setup in progress — your inspection coordinator will start populating
+      these once your portfolio is onboarded.
     </div>
   );
 }

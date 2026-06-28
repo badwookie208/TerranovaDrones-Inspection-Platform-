@@ -20,10 +20,12 @@ const LINK_FOR_KIND: Record<ActivityKind, (item: ActivityItem) => string> = {
 
 interface Props {
   items: ActivityItem[] | undefined;
+  totalSites: number | undefined;
   isLoading: boolean;
 }
 
-export function RecentActivityFeed({ items, isLoading }: Props) {
+export function RecentActivityFeed({ items, totalSites, isLoading }: Props) {
+  const isDev = process.env.NODE_ENV !== 'production';
   return (
     <Card aria-labelledby="recent-activity-title">
       <CardHeader>
@@ -46,7 +48,18 @@ export function RecentActivityFeed({ items, isLoading }: Props) {
             ))}
           </ul>
         ) : !items || items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No recent activity.</p>
+          totalSites === 0 ? (
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="recent-activity-zero-sites"
+            >
+              {isDev
+                ? 'No activity yet — seed the dev dataset to populate.'
+                : 'Activity will appear here as your inspection coordinator processes flights for your portfolio.'}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">No recent activity.</p>
+          )
         ) : (
           <ul className="space-y-3" role="list">
             {items.map((item) => (
