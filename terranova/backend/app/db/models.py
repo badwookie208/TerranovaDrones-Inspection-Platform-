@@ -443,6 +443,41 @@ class FeedbackSubmission(Base, TimestampMixin):
     context: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
+class Lead(Base):
+    """Free-first-flight intake lead. Pre-customer; no org context yet.
+
+    Self-documents who/when/what so it doubles as its own audit trail
+    (audit_log requires NOT NULL organization_id; leads don't have one).
+    """
+    __tablename__ = "leads"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    email: Mapped[str] = mapped_column(String(256), nullable=False)
+    # `vertical` is one of: solar / substation / both. VARCHAR (not a PG
+    # enum) so we can add new verticals without an ALTER TYPE dance;
+    # matches the audit_log.action vocabulary precedent.
+    vertical: Mapped[str] = mapped_column(String(32), nullable=False)
+    capacity_mw: Mapped[float | None] = mapped_column(Float)
+    location: Mapped[str] = mapped_column(String(256), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="new")
+    source: Mapped[str] = mapped_column(String(64), nullable=False, default="pricing_page")
+    reviewed_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewer_note: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        Index("idx_leads_created_at", "created_at"),
+        Index("idx_leads_email", "email"),
+        Index("idx_leads_status", "status"),
+    )
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)

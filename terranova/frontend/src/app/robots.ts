@@ -13,7 +13,7 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: '*',
-      allow: '/',
+      allow: ['/', '/pricing', '/get-started', '/get-started/thanks'],
       disallow: [
         '/api/',
         '/audit',

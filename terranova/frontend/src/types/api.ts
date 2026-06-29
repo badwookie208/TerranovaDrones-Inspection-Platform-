@@ -481,6 +481,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/leads/free-flight-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Free Flight Request */
+        post: operations["submit_free_flight_request_api_v1_leads_free_flight_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Leads Admin */
+        get: operations["list_leads_admin_api_v1_leads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/clerk/webhook": {
         parameters: {
             query?: never;
@@ -1147,6 +1181,82 @@ export interface components {
             unique_assets: number;
             /** Skipped Asset Ids */
             skipped_asset_ids: string[];
+        };
+        /** LeadCreate */
+        LeadCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /**
+             * Vertical
+             * @enum {string}
+             */
+            vertical: "solar" | "substation" | "both";
+            /** Capacity Mw */
+            capacity_mw?: number | null;
+            /** Location */
+            location: string;
+            /** Description */
+            description: string;
+            /** Source */
+            source?: string | null;
+        };
+        /**
+         * LeadCreateResponse
+         * @description Minimal response to the public POST — does NOT echo the row back.
+         *
+         *     We intentionally don't leak the lead ID to the public client so a
+         *     submitter can't enumerate other leads by guessing IDs.
+         */
+        LeadCreateResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+        };
+        /** LeadList */
+        LeadList: {
+            /** Items */
+            items: components["schemas"]["LeadRead"][];
+            /** Total */
+            total: number;
+        };
+        /** LeadRead */
+        LeadRead: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /** Vertical */
+            vertical: string;
+            /** Capacity Mw */
+            capacity_mw: number | null;
+            /** Location */
+            location: string;
+            /** Description */
+            description: string;
+            /** Status */
+            status: string;
+            /** Source */
+            source: string;
+            /** Reviewed By */
+            reviewed_by: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Reviewer Note */
+            reviewer_note: string | null;
         };
         /** OrganizationCreate */
         OrganizationCreate: {
@@ -2923,6 +3033,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserRead"];
+                };
+            };
+        };
+    };
+    submit_free_flight_request_api_v1_leads_free_flight_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_leads_admin_api_v1_leads_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by lead status (e.g. 'new', 'contacted', 'qualified'). */
+                status?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
