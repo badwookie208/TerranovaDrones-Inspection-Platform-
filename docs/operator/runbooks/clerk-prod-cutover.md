@@ -262,9 +262,17 @@ Render dashboard → `terranova-backend` → **Environment** → for each:
 |---|---|---|
 | `CLERK_SECRET_KEY` | `sk_test_...` | `sk_live_...` (from Phase 3c) |
 | `CLERK_WEBHOOK_SECRET` | `whsec_...` (dev) | `whsec_...` (prod, from Phase 3c) |
-| `BACKEND_CORS_ORIGINS` (or equivalent — verify name) | Includes `https://terranova-frontend.onrender.com` | Add `https://app.<DOMAIN>` (keep the onrender.com entry temporarily for rollback) |
+| `CORS_ORIGINS` | Includes `https://terranova-frontend.onrender.com` | Add `https://app.<DOMAIN>` (keep the onrender.com entry temporarily for rollback). Comma-separated, no spaces around the comma. |
 
 After saving, Render auto-redeploys the backend (~3-5 min).
+
+> **⚠ Verify landmine:** Render's "Save Changes" button does not always
+> persist the new value on the first click — saw this 2026-06-29 where
+> the CORS_ORIGINS edit appeared to save in the UI but the redeployed
+> service still served the old value, blocking every request from the
+> new app subdomain. **Don't trust the UI confirmation alone** — after
+> the redeploy banner clears, run the CORS preflight probe in Phase 5a
+> below before moving on.
 
 #### 4c. Update Render service `Custom Domains` settings
 
@@ -286,6 +294,30 @@ curl -sS https://app.<DOMAIN>/ | grep -o 'pk_[a-z]*' | head -1
 # Expect: pk_live
 # If you see pk_test, the env-var update didn't trigger a rebuild —
 # manually trigger a Deploy in Render's UI
+```
+
+**CORS preflight from the new app subdomain.** Pins the Phase 4b
+`CORS_ORIGINS` edit — UI-only confirmation has been seen to lie
+(see the verify-landmine in Phase 4b). This is the cheapest probe
+that catches the failure mode without needing a logged-in browser.
+
+```bash
+curl -sS -X OPTIONS "https://api.<DOMAIN>/api/v1/dashboard/portfolio" \
+  -H "Origin: https://app.<DOMAIN>" \
+  -H "Access-Control-Request-Method: GET" \
+  -H "Access-Control-Request-Headers: authorization,content-type" \
+  -D - -o /dev/null -w "HTTP:%{http_code}\n"
+# Expect: HTTP:200 AND a response header line:
+#   access-control-allow-origin: https://app.<DOMAIN>
+#
+# If you see HTTP:400 with NO `access-control-allow-origin` header,
+# the CORS_ORIGINS env var did NOT persist. Re-edit it in the Render
+# UI, wait for redeploy, re-probe. Don't proceed to 5b until this
+# probe returns the allow-origin header for the new subdomain —
+# every authenticated `/api/v1/*` call from the live frontend will
+# fail otherwise, and the symptom (`Failed to fetch` / portfolio
+# error copy on the dashboard) is easy to mis-attribute to webhook
+# or auth bugs.
 ```
 
 #### 5b. Sign up cold as a fresh customer
@@ -326,7 +358,7 @@ If the webhook didn't fire (no user row in prod DB after signup):
 - Check Clerk prod dashboard → Webhooks → Endpoint → **Logs**
 - 401 = signing secret mismatch; re-check `CLERK_WEBHOOK_SECRET` in
   Render
-- 404 = backend not deployed or URL wrong; re-check `BACKEND_CORS_ORIGINS`
+- 404 = backend not deployed or webhook URL wrong; re-check the Endpoint URL in Clerk dashboard → Webhooks (NOT `CORS_ORIGINS` — that's the browser-CORS env var, unrelated to webhook delivery)
 - Timeout = backend cold-start; Render free tier sleeps after 15 min
   inactivity — confirm + see follow-up about $7/mo always-on tier
 
