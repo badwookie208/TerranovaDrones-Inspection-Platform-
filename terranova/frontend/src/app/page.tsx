@@ -51,6 +51,9 @@ export default function Home() {
           </div>
           <nav className="flex items-center gap-2">
             <Button asChild variant="ghost" size="sm">
+              <Link href="/pricing">Pricing</Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
               <Link href="/sign-in">Sign in</Link>
             </Button>
             <Button asChild size="sm">
@@ -85,6 +88,9 @@ export default function Home() {
             <Link href="/sign-up">Get started</Link>
           </Button>
           <Button asChild size="lg" variant="outline">
+            <Link href="/pricing">See pricing</Link>
+          </Button>
+          <Button asChild size="lg" variant="ghost">
             <Link href="/help">Talk to the founder</Link>
           </Button>
         </div>
@@ -213,6 +219,9 @@ export default function Home() {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-4">
+            <Link href="/pricing" className="hover:text-foreground">
+              Pricing
+            </Link>
             <Link href="/help" className="hover:text-foreground">
               Help
             </Link>
