@@ -540,6 +540,16 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # cross-tenant data). Path is `/clerk/webhook` (singular) per
     # `app/api/v1/clerk_webhooks.py:router`.
     ("POST", "/api/v1/clerk/webhook"),
+    # Leads (Move #2 PR β) — free-first-flight intake.
+    # POST is public + pre-customer (no auth, no org context); the lead
+    # exists before any Organization row. Multi-tenant N/A: nothing to
+    # isolate; the row is owned by the platform until a founder review
+    # converts it to a customer.
+    # GET is admin-only + intentionally cross-org: the founder
+    # reviewing leads sees everyone's submission. Multi-tenant N/A by
+    # design.
+    ("POST", "/api/v1/leads/free-flight-request"),
+    ("GET", "/api/v1/leads"),
 }
 
 

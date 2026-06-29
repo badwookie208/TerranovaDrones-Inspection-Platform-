@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_default: str = "60/minute"
     rate_limit_upload: str = "5/minute"
+    # Stricter than the default — public, no-auth endpoint vulnerable to
+    # form-spam. 10/min/IP allows legitimate users (typos, double-clicks)
+    # but blocks bot bursts.
+    rate_limit_lead_create: str = "10/minute"
 
     # OpenAPI / Swagger UI / ReDoc visibility. In `env=prod` the auto-
     # generated docs at `/docs`, `/redoc`, `/openapi.json` are hidden

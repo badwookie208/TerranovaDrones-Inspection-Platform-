@@ -167,7 +167,7 @@ export default function PricingPage() {
                 vertical. Message us with your site details.
               </p>
               <Button asChild className="w-fit">
-                <Link href="/help">Talk to the founder</Link>
+                <Link href="/get-started">Request free first inspection</Link>
               </Button>
             </CardContent>
           </Card>
