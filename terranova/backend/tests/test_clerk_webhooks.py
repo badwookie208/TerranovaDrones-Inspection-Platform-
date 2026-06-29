@@ -190,3 +190,115 @@ async def test_unknown_event_type_returns_200_noop(client):
     r = await _post_event(client, {"type": "session.created", "data": {}})
     assert r.status_code == 200
     assert r.json()["handled"] == "noop"
+
+
+# ---------- user.created idempotency across Clerk environments ----------
+
+
+def _user_created_payload(clerk_user_id: str, email: str, email_id: str = "idn_1"):
+    return {
+        "type": "user.created",
+        "data": {
+            "id": clerk_user_id,
+            "primary_email_address_id": email_id,
+            "email_addresses": [{"id": email_id, "email_address": email}],
+            "first_name": "Test",
+            "last_name": "User",
+        },
+    }
+
+
+async def test_user_created_adopts_existing_row_when_email_matches(client, db):
+    """A dev-tier User row with the same email but a different clerk_user_id
+    must be adopted (clerk_user_id rebound) instead of triggering a
+    users.email unique-constraint violation. This is the Phase-5 cutover
+    bug: pk_test_ signup created a row, pk_live_ re-signup with the same
+    email used to 409 on the bare INSERT.
+    """
+    org = Organization(name="Acme", slug="acme-solar")
+    db.add(org)
+    await db.commit()
+    db.add(
+        User(
+            organization_id=org.id,
+            clerk_user_id="user_clerk_dev_tier",
+            email="founder@example.com",
+            full_name="Old Name",
+            role=UserRole.VIEWER,
+        )
+    )
+    await db.commit()
+
+    r = await _post_event(
+        client,
+        _user_created_payload("user_clerk_prod_tier", "founder@example.com"),
+    )
+    assert r.status_code == 200
+
+    rows = (
+        await db.execute(select(User).where(User.email == "founder@example.com"))
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].clerk_user_id == "user_clerk_prod_tier"
+    assert rows[0].full_name == "Test User"
+
+
+async def test_user_updated_by_clerk_user_id_still_updates_same_row(client, db):
+    org = Organization(name="Acme", slug="acme-solar")
+    db.add(org)
+    await db.commit()
+    db.add(
+        User(
+            organization_id=org.id,
+            clerk_user_id="user_clerk_alice",
+            email="alice@example.com",
+            full_name="Alice Old",
+            role=UserRole.ANALYST,
+        )
+    )
+    await db.commit()
+
+    r = await _post_event(
+        client,
+        {
+            "type": "user.updated",
+            "data": {
+                "id": "user_clerk_alice",
+                "primary_email_address_id": "idn_a",
+                "email_addresses": [
+                    {"id": "idn_a", "email_address": "alice@example.com"}
+                ],
+                "first_name": "Alice",
+                "last_name": "New",
+            },
+        },
+    )
+    assert r.status_code == 200
+
+    rows = (
+        await db.execute(
+            select(User).where(User.clerk_user_id == "user_clerk_alice")
+        )
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].full_name == "Alice New"
+    assert rows[0].role == UserRole.ANALYST  # role untouched by user.* events
+
+
+async def test_user_created_with_fresh_identity_inserts_new_row(client, db):
+    db.add(Organization(name="Acme", slug="acme-solar"))
+    await db.commit()
+
+    r = await _post_event(
+        client,
+        _user_created_payload("user_clerk_new", "newcomer@example.com"),
+    )
+    assert r.status_code == 200
+
+    row = (
+        await db.execute(
+            select(User).where(User.clerk_user_id == "user_clerk_new")
+        )
+    ).scalar_one()
+    assert row.email == "newcomer@example.com"
+    assert row.role == UserRole.VIEWER

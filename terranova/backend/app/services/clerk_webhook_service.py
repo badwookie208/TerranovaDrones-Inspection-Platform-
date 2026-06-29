@@ -129,11 +129,19 @@ async def upsert_user_from_clerk(
 
     full_name = _extract_full_name(user_data)
 
-    # Find existing by clerk_user_id
+    # Find by clerk_user_id first (canonical) — falls back to email match so a
+    # cross-Clerk-environment re-signup (e.g. dev-tier row already exists with
+    # the same email but a different clerk_user_id) adopts the existing row
+    # instead of failing the users.email unique constraint.
     result = await session.execute(
         select(User).where(User.clerk_user_id == clerk_user_id)
     )
     existing = result.scalar_one_or_none()
+    if existing is None:
+        result = await session.execute(select(User).where(User.email == email))
+        existing = result.scalar_one_or_none()
+        if existing is not None:
+            existing.clerk_user_id = clerk_user_id
 
     if existing:
         existing.email = email
