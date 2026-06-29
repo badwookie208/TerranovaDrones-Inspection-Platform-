@@ -3,21 +3,32 @@ import type { MetadataRoute } from 'next';
 /**
  * robots.txt for the customer SaaS surface.
  *
- * Today the entire SPA is auth-gated — there's no public landing page
- * yet (PR 1 of the polish bundle from customer-onboarding-newcomer-
- * assessment-2026-06-28 will add one). So we Disallow everything for
- * now, signalling to crawlers that there's nothing to index.
- *
- * When the landing page lands, flip this to Allow /, Disallow the
- * auth-gated paths individually (/dashboard, /sites, /inspections,
- * /reports, /audit, /settings, /substations, /defects, /field,
- * /sign-in, /sign-up, /help, /api).
+ * Landing page at / is public + indexable. Everything behind auth
+ * (dashboard, sites, inspections, reports, audit, settings, field
+ * surfaces, substations, defects) is Disallowed — no value to
+ * crawlers, just exposes route names to recon scans. Auth pages
+ * themselves are also Disallowed (no canonical content to index).
  */
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: '*',
-      disallow: '/',
+      allow: '/',
+      disallow: [
+        '/api/',
+        '/audit',
+        '/dashboard',
+        '/defects',
+        '/dev-login',
+        '/field',
+        '/inspections',
+        '/reports',
+        '/settings',
+        '/sign-in',
+        '/sign-up',
+        '/sites',
+        '/substations',
+      ],
     },
   };
 }
