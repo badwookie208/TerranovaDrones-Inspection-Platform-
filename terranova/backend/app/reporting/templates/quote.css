@@ -1,85 +1,149 @@
-/* Quote PDF stylesheet — first draft (Quote arc PR β.2). Visual review
-   by the founder is the next step post-merge. */
+/* Quote PDF stylesheet — visual-guru pass 2026-06-30.
+   Brand palette grounded in the Terranova Drones logo:
+   - Navy primary  #1E3A6F (logo wordmark)
+   - Mid-blue accent #3F6FB8 (logo drone body highlight)
+   - Soft gray text #6B7280
+   - Discount green  #047857
+   - Light section bg #F5F7FA */
 
 @page {
   size: Letter;
-  margin: 0.6in 0.75in 0.75in 0.75in;
+  margin: 0.55in 0.6in 0.7in 0.6in;
 }
+
+:root {
+  --navy: #1E3A6F;
+  --accent: #3F6FB8;
+  --ink: #111827;
+  --muted: #6B7280;
+  --rule: #E5E7EB;
+  --soft: #F5F7FA;
+  --credit: #047857;
+}
+
+* { box-sizing: border-box; }
 
 body {
   font-family: 'Inter', -apple-system, sans-serif;
   font-size: 10pt;
-  line-height: 1.5;
-  color: #111827;
+  line-height: 1.55;
+  color: var(--ink);
   margin: 0;
-}
-
-h2 {
-  font-size: 14pt;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  margin: 18pt 0 8pt 0;
-  padding-bottom: 4pt;
-  border-bottom: 1.5pt solid #111827;
-}
-
-p {
-  margin: 0 0 4pt 0;
-}
-
-.eyebrow {
-  font-size: 8pt;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #6b7280;
-  margin-bottom: 4pt;
 }
 
 /* ===== Header ===== */
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  padding-bottom: 12pt;
-  border-bottom: 2pt solid #111827;
-  margin-bottom: 18pt;
+  align-items: flex-end;
+  padding-bottom: 14pt;
+  border-bottom: 3pt solid var(--navy);
+  margin-bottom: 22pt;
 }
 
-.brand-name {
-  font-size: 14pt;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+.brand-logo {
+  display: block;
+  width: 200pt;
+  height: auto;
+  margin-bottom: -10pt;     /* tighten optical baseline against the rule */
 }
 
-.brand-tagline {
+.header-meta { text-align: right; }
+
+.quote-label {
+  margin: 0;
   font-size: 9pt;
-  color: #6b7280;
-}
-
-.header-meta {
-  text-align: right;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .quote-number {
-  font-size: 16pt;
+  margin: 2pt 0 0 0;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
+  font-size: 20pt;
   font-weight: 700;
-  font-family: 'JetBrains Mono', monospace;
+  letter-spacing: -0.01em;
+  color: var(--navy);
+}
+
+.quote-issued {
+  margin: 4pt 0 0 0;
+  font-size: 9pt;
+  color: var(--muted);
 }
 
 /* ===== Parties block ===== */
 .parties {
   display: flex;
-  justify-content: space-between;
-  gap: 24pt;
-  margin-bottom: 12pt;
+  gap: 18pt;
+  margin-bottom: 22pt;
 }
 
-.parties > div {
+.party-block {
   flex: 1;
+  padding: 12pt 14pt;
+  background: var(--soft);
+  border-left: 2pt solid var(--accent);
+  border-radius: 2pt;
 }
 
-/* ===== Site details ===== */
+.party-block-meta { border-left-color: var(--navy); }
+
+.party-label {
+  margin: 0 0 4pt 0;
+  font-size: 8pt;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.party-name {
+  margin: 0 0 4pt 0;
+  font-size: 11pt;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.party-detail {
+  margin: 1pt 0 0 0;
+  font-size: 9pt;
+  color: var(--ink);
+}
+
+.party-detail-emph {
+  color: var(--muted);
+  font-size: 8.5pt;
+}
+
+.meta-key {
+  display: inline-block;
+  min-width: 60pt;
+  color: var(--muted);
+  font-size: 8.5pt;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.meta-value { font-weight: 500; }
+
+/* ===== Section headings ===== */
+.section { margin-bottom: 20pt; }
+
+.section-heading {
+  font-size: 11pt;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--navy);
+  margin: 0 0 10pt 0;
+  padding-bottom: 4pt;
+  border-bottom: 1.5pt solid var(--navy);
+}
+
+/* ===== Site details table ===== */
 .details-table {
   width: 100%;
   border-collapse: collapse;
@@ -87,82 +151,154 @@ p {
 
 .details-table th,
 .details-table td {
-  padding: 6pt 8pt;
+  padding: 7pt 8pt;
   text-align: left;
   vertical-align: top;
-  border-bottom: 0.5pt solid #e5e7eb;
+  border-bottom: 0.5pt solid var(--rule);
 }
 
 .details-table th {
-  width: 40%;
+  width: 42%;
   font-weight: 500;
-  color: #6b7280;
+  color: var(--muted);
+  font-size: 9.5pt;
+}
+
+.details-table td {
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===== Pricing table ===== */
 .pricing-table {
   width: 100%;
-  border-collapse: collapse;
-  margin-top: 6pt;
+  border-collapse: separate;
+  border-spacing: 0;
 }
 
 .pricing-table thead th {
   text-align: left;
-  font-size: 9pt;
+  font-size: 8.5pt;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #6b7280;
-  padding: 6pt 8pt;
-  border-bottom: 1.5pt solid #111827;
+  color: var(--muted);
+  padding: 6pt 10pt;
+  background: var(--soft);
+  border-top: 1pt solid var(--rule);
+  border-bottom: 1pt solid var(--rule);
 }
 
+.pricing-table thead .col-amount { text-align: right; }
+
 .pricing-table tbody td {
-  padding: 8pt;
-  border-bottom: 0.5pt solid #e5e7eb;
+  padding: 10pt;
+  border-bottom: 0.5pt solid var(--rule);
+  font-size: 10pt;
 }
 
 .pricing-table .amount {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.pricing-table .col-amount {
-  text-align: right;
+.pricing-table .line-primary {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pricing-table .line-secondary {
+  display: block;
+  font-size: 8.5pt;
+  color: var(--muted);
+  margin-top: 1pt;
 }
 
 .pricing-table .credit td.amount {
-  color: #047857; /* discount = green */
+  color: var(--credit);
+  font-weight: 500;
 }
 
-.pricing-table tfoot th {
-  padding: 12pt 8pt;
-  font-size: 12pt;
-  border-top: 1.5pt solid #111827;
+.pricing-table .tier-base td {
+  background: rgba(63, 111, 184, 0.04);
 }
 
-.pricing-table .total-amount {
-  font-size: 16pt;
+.pricing-table tfoot .total-row th {
+  padding: 14pt 10pt;
+  background: var(--navy);
+  color: #FFFFFF;
+  border: none;
+}
+
+.pricing-table tfoot .total-label {
+  text-align: left;
+  font-size: 11pt;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pricing-table tfoot .total-amount {
+  font-size: 18pt;
   font-weight: 700;
+  font-family: 'JetBrains Mono', 'Menlo', monospace;
 }
 
 /* ===== Terms ===== */
-.terms ul {
+.terms-list {
   margin: 0;
-  padding-left: 18pt;
+  padding-left: 0;
+  list-style: none;
 }
 
-.terms li {
-  margin-bottom: 4pt;
+.terms-list li {
+  position: relative;
+  padding: 4pt 0 4pt 18pt;
   font-size: 9pt;
+  color: var(--ink);
+  border-bottom: 0.5pt solid var(--rule);
+}
+
+.terms-list li:last-child { border-bottom: none; }
+
+.terms-list li::before {
+  content: '';
+  position: absolute;
+  left: 4pt;
+  top: 11pt;
+  width: 5pt;
+  height: 5pt;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.terms-list strong {
+  color: var(--navy);
+  font-weight: 600;
 }
 
 /* ===== Footer ===== */
 .page-footer {
-  margin-top: 36pt;
+  margin-top: 28pt;
   padding-top: 12pt;
-  border-top: 0.5pt solid #e5e7eb;
-  font-size: 8pt;
-  color: #9ca3af;
+  border-top: 1pt solid var(--rule);
   text-align: center;
+}
+
+.footer-brand {
+  margin: 0;
+  font-size: 9pt;
+  font-weight: 600;
+  color: var(--navy);
+  letter-spacing: 0.02em;
+}
+
+.footer-meta {
+  margin: 3pt 0 0 0;
+  font-size: 8pt;
+  color: var(--muted);
+  letter-spacing: 0.04em;
 }
