@@ -21,22 +21,37 @@ import {
   useCreateQuoteMutation,
 } from '@/hooks/use-quotes';
 
-// Local mirror of the locked tier-base formulas (D9 + D10). Pinned
-// against the backend by a Playwright assertion: create a quote with
-// known inputs and confirm the returned tier_base equals what this
+// Local mirror of the locked tier-base formulas (D9 revised + D10).
+// Pinned against the backend by a Playwright assertion: create a quote
+// with known inputs and confirm the returned tier_base equals what this
 // function says. If those diverge, the form lies about what the rep
 // will pay.
+//
+// Solar formula (D9 revised 2026-06-30 evening): size-tier per-inspection
+// rate + $6/MW/yr platform fee. Substation (D10) stays flat.
+
 function travelSurcharge(miles: number): number {
   if (Number.isNaN(miles) || miles < 50) return 0;
   if (miles <= 200) return 500;
-  return 1000;
+  if (miles <= 500) return 1000;
+  // long-haul tail: $1000 base + $0.50/mi over 500
+  return 1000 + (miles - 500) * 0.5;
+}
+
+function solarPerInspectionRate(mw: number): number {
+  if (mw < 10) return 2800;
+  if (mw < 50) return 2200;
+  if (mw < 100) return 1800;
+  if (mw < 250) return 1500;
+  return 1200;
 }
 
 function computeTierBase(inputs: QuoteInputs): number {
   if (inputs.vertical === 'solar') {
     const years = inputs.years ?? 1;
-    const subscription = (inputs.mw || 0) * 4 * years;
-    const perInspection = (inputs.inspections_per_year || 0) * 1500;
+    const subscription = (inputs.mw || 0) * 6 * years;
+    const rate = solarPerInspectionRate(inputs.mw || 0);
+    const perInspection = (inputs.inspections_per_year || 0) * rate;
     return subscription + perInspection + travelSurcharge(inputs.travel_distance_miles || 0);
   }
   const flights =

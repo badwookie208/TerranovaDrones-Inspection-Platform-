@@ -207,6 +207,9 @@ export function useQuoteDetail(quoteId: number | null) {
 export const QUICK_ADD_TEMPLATES: Record<Vertical, string[]> = {
   solar: [
     'Special payload (UV / multispectral / LIDAR)',
+    'Drone-mounted EL inspection',
+    'Vegetation encroachment overlay',
+    'Same-day initial findings',
     'Multi-year discount',
     'Expedited turnaround',
   ],

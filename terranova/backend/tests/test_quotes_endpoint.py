@@ -29,8 +29,8 @@ async def test_create_quote_as_admin_201(client, seeded_org, admin_headers):
     assert body["customer_name"] == "Acme Solar"
     assert body["vertical"] == "solar"
     assert body["status"] == "draft"
-    assert Decimal(body["tier_base_amount_usd"]) == Decimal("1700.00")
-    assert Decimal(body["total_amount_usd"]) == Decimal("1700.00")
+    assert Decimal(body["tier_base_amount_usd"]) == Decimal("2100.00")
+    assert Decimal(body["total_amount_usd"]) == Decimal("2100.00")
     assert body["line_items"] == []
 
 
@@ -64,7 +64,7 @@ async def test_create_quote_with_line_items_and_override(client, seeded_org, adm
     out = r.json()
     assert len(out["line_items"]) == 2
     assert Decimal(out["total_amount_usd"]) == Decimal("2000.00")
-    assert Decimal(out["tier_base_amount_usd"]) == Decimal("1700.00")
+    assert Decimal(out["tier_base_amount_usd"]) == Decimal("2100.00")
 
 
 async def test_list_quotes_paginated_and_filtered(client, seeded_org, admin_headers):

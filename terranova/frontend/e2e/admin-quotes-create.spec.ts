@@ -55,18 +55,25 @@ test('switching to substation swaps the input form', async ({ page }) => {
   await expect(page.getByTestId('solar-inputs')).toHaveCount(0);
 });
 
-test('live tier-base computation mirrors backend (solar 50 MW + 0 mi)', async ({ page }) => {
+test('live tier-base computation mirrors backend (D9 revised tier model)', async ({ page }) => {
   await page.goto('/admin/quotes/new');
-  // Defaults: mw=0, inspections=1, miles=0, years=1 → tier_base = 0 + 1500 + 0 = $1,500
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$1,500.00');
+  // Defaults: mw=0 (so the <10 MW band → $2,800/insp), inspections=1, miles=0, years=1
+  // → tier_base = 0 + 2800 + 0 = $2,800
+  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$2,800.00');
 
-  // Set MW to 50 → tier_base = 200 + 1500 + 0 = $1,700
+  // Set MW to 50 → 50-100 MW band ($1,800/insp); platform = 50*6*1 = $300
+  // → tier_base = 300 + 1800 + 0 = $2,100
   await page.locator('#system-size-mw-').fill('50');
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$1,700.00');
+  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$2,100.00');
 
-  // Set travel to 250 mi → adds $1000 → $2,700
+  // Set travel to 250 mi → 200-500 long bracket ($1000) → $3,100
   await page.locator('#travel-distance-miles-').fill('250');
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$2,700.00');
+  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$3,100.00');
+
+  // Bump MW to 300 → 250+ floor band ($1,200/insp); platform = 300*6*1 = $1,800
+  // → tier_base = 1800 + 1200 + 1000 = $4,000
+  await page.locator('#system-size-mw-').fill('300');
+  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$4,000.00');
 });
 
 test('quick-add template inserts a line item with the label', async ({ page }) => {
@@ -80,8 +87,8 @@ test('quick-add template inserts a line item with the label', async ({ page }) =
 
 test('total override field replaces computed total', async ({ page }) => {
   await page.goto('/admin/quotes/new');
-  // Default solar tier_base = $1,500 (mw=0, 1 insp, 0 mi)
-  await expect(page.getByTestId('breakdown-effective-total')).toHaveText('$1,500.00');
+  // Default solar tier_base = $2,800 (mw=0 → <10MW band $2800, 1 insp, 0 mi)
+  await expect(page.getByTestId('breakdown-effective-total')).toHaveText('$2,800.00');
   await page.locator('#total-override').fill('9999.99');
   await expect(page.getByTestId('breakdown-effective-total')).toHaveText('$9,999.99');
 });

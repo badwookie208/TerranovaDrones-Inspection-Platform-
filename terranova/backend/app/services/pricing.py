@@ -22,33 +22,74 @@ from app.schemas.quote import (
 
 _CENTS = Decimal("0.01")
 
-# D9 (solar)
-_SOLAR_MW_RATE = Decimal("4.00")           # $/MW/year
-_SOLAR_PER_INSPECTION = Decimal("1500.00") # $/inspection
+# D9 REVISED 2026-06-30 evening — Raptor-Maps-CEO competitive-pricing pass.
+# Original D9 was flat $4/MW/yr + $1500/inspection. The flat per-inspection
+# was leaving real money on big jobs (100MW+ customer pays the same as a 5MW
+# rooftop) and barely covering mobilization on small ones. Revised model
+# raises platform to $6/MW/yr (still well below Raptor Maps' ~$1.50-3.00/MW)
+# and tiers the per-inspection rate by site size since flight day + analysis
+# cost is mostly fixed but per-MW unit economics need volume discount on big
+# sites to win them. See scoping memo D9 for the full breakdown.
+_SOLAR_MW_RATE = Decimal("6.00")           # $/MW/year (was 4.00)
 
-# D10 (substation) — matches public /pricing
+# Size-tier per-inspection rate. Bands chosen to match industry-typical
+# breakpoints (Raptor Maps + Heliolytics implied pricing). Volume discount
+# trades unit margin for portfolio velocity on the big accounts.
+_SOLAR_PER_INSPECTION_TIERS: list[tuple[float, Decimal]] = [
+    (10.0,  Decimal("2800.00")),  # <10 MW   — mobilization dominates
+    (50.0,  Decimal("2200.00")),  # 10-50 MW
+    (100.0, Decimal("1800.00")),  # 50-100 MW
+    (250.0, Decimal("1500.00")),  # 100-250 MW
+    # 250+ MW → _SOLAR_PER_INSPECTION_FLOOR
+]
+_SOLAR_PER_INSPECTION_FLOOR = Decimal("1200.00")  # 250+ MW utility-scale
+
+
+def solar_per_inspection_rate(mw: float) -> Decimal:
+    """Return the $/inspection rate for a site of the given capacity."""
+    for upper, rate in _SOLAR_PER_INSPECTION_TIERS:
+        if mw < upper:
+            return rate
+    return _SOLAR_PER_INSPECTION_FLOOR
+
+
+# D10 (substation) — unchanged. Founder kept flat per 2026-06-30 evening
+# pricing review (no firm voltage/NERC/bay numbers yet; surcharges stay
+# as quick-add line items until quote volume gives real pricing signal).
 _SUBSTATION_PLATFORM_FEE = Decimal("2400.00")  # annual flat
 _SUBSTATION_PER_INSPECTION = Decimal("3500.00")  # $/substation/inspection
 
-# Shared travel brackets (D9 + D10)
+# Shared travel brackets. Long-haul tail added 2026-06-30 evening to cover
+# real DOT + lodging cost on >500mi engagements (founder's drivable region
+# expanded post-founder-context-amendment per Move #2 memo).
 _TRAVEL_NEAR_MAX = 50    # miles; <50 = free
 _TRAVEL_MID_MAX = 200    # miles; 50-200 inclusive = mid fee
+_TRAVEL_LONG_MAX = 500   # miles; 200-500 inclusive = long fee
 _TRAVEL_MID_FEE = Decimal("500.00")
-_TRAVEL_FAR_FEE = Decimal("1000.00")
+_TRAVEL_LONG_FEE = Decimal("1000.00")
+_TRAVEL_LONGHAUL_RATE = Decimal("0.50")  # $/mi over 500
 
 
 def travel_surcharge(miles: int) -> Decimal:
-    """Bracket lookup: free <50mi, $500 50-200mi, $1000 >200mi."""
+    """Bracket lookup with long-haul tail.
+
+    Free <50mi · $500 (50-200mi) · $1000 (200-500mi) ·
+    $1000 + $0.50/mi over 500mi (long-haul DOT + lodging).
+    """
     if miles < _TRAVEL_NEAR_MAX:
         return Decimal("0.00")
     if miles <= _TRAVEL_MID_MAX:
         return _TRAVEL_MID_FEE
-    return _TRAVEL_FAR_FEE
+    if miles <= _TRAVEL_LONG_MAX:
+        return _TRAVEL_LONG_FEE
+    overage = Decimal(miles - _TRAVEL_LONG_MAX) * _TRAVEL_LONGHAUL_RATE
+    return _TRAVEL_LONG_FEE + overage
 
 
 def _compute_solar(inputs: SolarQuoteInputs) -> Decimal:
     subscription = Decimal(str(inputs.mw)) * _SOLAR_MW_RATE * Decimal(inputs.years)
-    per_inspection = Decimal(inputs.inspections_per_year) * _SOLAR_PER_INSPECTION
+    per_insp_rate = solar_per_inspection_rate(inputs.mw)
+    per_inspection = Decimal(inputs.inspections_per_year) * per_insp_rate
     return subscription + per_inspection + travel_surcharge(inputs.travel_distance_miles)
 
 
@@ -76,6 +117,9 @@ def compute_tier_base(inputs: QuoteInputs) -> Decimal:
 QUICK_ADD_TEMPLATES: dict[str, list[str]] = {
     "solar": [
         "Special payload (UV / multispectral / LIDAR)",
+        "Drone-mounted EL inspection",
+        "Vegetation encroachment overlay",
+        "Same-day initial findings",
         "Multi-year discount",
         "Expedited turnaround",
     ],

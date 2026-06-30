@@ -36,8 +36,8 @@ async def test_create_quote_computes_tier_base_and_total_without_line_items(db, 
     _, admin, _ = seeded_org
     quote = await quote_service.create_quote(db, _solar_payload(), created_by=admin.id)
 
-    assert quote.tier_base_amount_usd == Decimal("1700.00")
-    assert quote.total_amount_usd == Decimal("1700.00")
+    assert quote.tier_base_amount_usd == Decimal("2100.00")
+    assert quote.total_amount_usd == Decimal("2100.00")
     assert quote.status == "draft"
     assert quote.created_by == admin.id
     assert quote.line_items == []
@@ -53,9 +53,9 @@ async def test_create_quote_adds_line_items_to_default_total(db, seeded_org):
     )
     quote = await quote_service.create_quote(db, payload, created_by=admin.id)
 
-    assert quote.tier_base_amount_usd == Decimal("1700.00")
-    # 1700 + 400 - 200 = 1900
-    assert quote.total_amount_usd == Decimal("1900.00")
+    assert quote.tier_base_amount_usd == Decimal("2100.00")
+    # 2100 + 400 - 200 = 2300
+    assert quote.total_amount_usd == Decimal("2300.00")
     assert len(quote.line_items) == 2
     assert quote.line_items[0].position == 0
     assert quote.line_items[1].position == 1
@@ -68,7 +68,7 @@ async def test_create_quote_with_total_override_ignores_line_item_sum(db, seeded
         total_amount_usd=Decimal("1234.56"),
     )
     quote = await quote_service.create_quote(db, payload, created_by=admin.id)
-    assert quote.tier_base_amount_usd == Decimal("1700.00")
+    assert quote.tier_base_amount_usd == Decimal("2100.00")
     assert quote.total_amount_usd == Decimal("1234.56")
 
 
@@ -118,7 +118,7 @@ async def test_update_quote_status_only(db, seeded_org):
     )
     assert updated.status == "sent"
     # Other fields unchanged.
-    assert updated.tier_base_amount_usd == Decimal("1700.00")
+    assert updated.tier_base_amount_usd == Decimal("2100.00")
     assert updated.notes is None
 
 
@@ -161,7 +161,7 @@ async def test_update_quote_total_override(db, seeded_org):
     )
     assert updated.total_amount_usd == Decimal("9999.99")
     # tier_base immutable.
-    assert updated.tier_base_amount_usd == Decimal("1700.00")
+    assert updated.tier_base_amount_usd == Decimal("2100.00")
 
 
 async def test_update_quote_missing_returns_none(db, seeded_org):
