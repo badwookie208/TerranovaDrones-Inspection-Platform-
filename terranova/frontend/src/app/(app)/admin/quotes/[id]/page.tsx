@@ -11,7 +11,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   QuoteForbiddenError,
   type Quote,
+  type QuoteStatus,
   useQuoteDetail,
+  useUpdateQuoteMutation,
 } from '@/hooks/use-quotes';
 import { API_BASE_URL } from '@/lib/api';
 import { useAppAuth } from '@/lib/auth';
@@ -88,10 +90,47 @@ export default function QuoteDetailPage() {
   return <QuoteDetailView quote={quote} />;
 }
 
+// Status transitions per memo D5 + δ decision: context-aware buttons.
+// draft → can mark sent. sent → can mark accepted / declined. Terminal
+// states (accepted / declined / expired) show no transition buttons.
+const NEXT_ACTIONS: Record<string, ReadonlyArray<{ target: QuoteStatus; label: string; variant: 'default' | 'outline' | 'destructive' }>> = {
+  draft: [{ target: 'sent', label: 'Mark as sent', variant: 'default' }],
+  sent: [
+    { target: 'accepted', label: 'Mark accepted', variant: 'default' },
+    { target: 'declined', label: 'Mark declined', variant: 'destructive' },
+  ],
+};
+
+function isExpiringSoon(expiresAtIso: string): boolean {
+  const now = Date.now();
+  const expires = new Date(expiresAtIso).getTime();
+  const sevenDays = 7 * 24 * 60 * 60 * 1000;
+  return expires > now && expires - now <= sevenDays;
+}
+
 function QuoteDetailView({ quote }: { quote: Quote }) {
   const { getToken } = useAppAuth();
+  const updateMutation = useUpdateQuoteMutation();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  async function handleTransition(target: QuoteStatus) {
+    setStatusError(null);
+    try {
+      await updateMutation.mutateAsync({ quoteId: quote.id, payload: { status: target } });
+    } catch (err) {
+      setStatusError(
+        process.env.NODE_ENV !== 'production'
+          ? (err as Error).message
+          : "We couldn't update the status. Please try again.",
+      );
+    }
+  }
+
+  const transitions = NEXT_ACTIONS[quote.status] ?? [];
+  const expiringSoon =
+    isExpiringSoon(quote.expires_at) && quote.status !== 'expired';
 
   async function handleDownload() {
     setDownloading(true);
@@ -133,10 +172,51 @@ function QuoteDetailView({ quote }: { quote: Quote }) {
             Created {formatDate(quote.created_at)} · Expires {formatDate(quote.expires_at)}
           </p>
         </div>
-        <Badge variant={STATUS_VARIANTS[quote.status] ?? 'secondary'}>
-          {quote.status}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={STATUS_VARIANTS[quote.status] ?? 'secondary'}>
+            {quote.status}
+          </Badge>
+          {expiringSoon && (
+            <Badge
+              variant="outline"
+              className="border-amber-500 text-amber-600"
+              data-testid="expiring-soon-badge"
+            >
+              Expires soon
+            </Badge>
+          )}
+        </div>
       </header>
+
+      {transitions.length > 0 && (
+        <Card data-testid="status-transitions">
+          <CardHeader>
+            <CardTitle className="text-sm">Status</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            {transitions.map((t) => (
+              <Button
+                key={t.target}
+                variant={t.variant}
+                disabled={updateMutation.isPending}
+                onClick={() => handleTransition(t.target)}
+                data-testid={`status-action-${t.target}`}
+              >
+                {updateMutation.isPending ? 'Updating…' : t.label}
+              </Button>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {statusError && (
+        <div
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          data-testid="status-error"
+        >
+          {statusError}
+        </div>
+      )}
 
       <Card>
         <CardHeader>

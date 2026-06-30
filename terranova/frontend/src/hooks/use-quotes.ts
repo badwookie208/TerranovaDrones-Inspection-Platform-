@@ -112,6 +112,75 @@ export function useCreateQuoteMutation() {
   });
 }
 
+export interface QuoteList {
+  items: Quote[];
+  total: number;
+}
+
+export interface QuotesListFilters {
+  status?: QuoteStatus | null;
+  limit?: number;
+  offset?: number;
+}
+
+export function useQuotesListQuery(filters: QuotesListFilters = {}) {
+  const api = useApiClient();
+  const { status, limit = 100, offset = 0 } = filters;
+  return useQuery({
+    queryKey: ['quotes', 'list', { status, limit, offset }],
+    queryFn: async (): Promise<QuoteList> => {
+      const query: Record<string, string | number> = { limit, offset };
+      if (status) query.status = status;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET('/api/v1/quotes', {
+        params: { query },
+      });
+      if (res.error) {
+        if (res.response?.status === 403) throw new QuoteForbiddenError();
+        throw new Error('Failed to load quotes');
+      }
+      return res.data as QuoteList;
+    },
+  });
+}
+
+export interface QuoteUpdatePayload {
+  status?: QuoteStatus;
+  line_items?: QuoteLineItemCreate[];
+  total_amount_usd?: string | null;
+  notes?: string | null;
+}
+
+export function useUpdateQuoteMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      quoteId,
+      payload,
+    }: {
+      quoteId: number;
+      payload: QuoteUpdatePayload;
+    }): Promise<Quote> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).PATCH('/api/v1/quotes/{quote_id}', {
+        params: { path: { quote_id: quoteId } },
+        body: payload,
+      });
+      if (res.error) {
+        if (res.response?.status === 403) throw new QuoteForbiddenError();
+        if (res.response?.status === 404) throw new Error('Quote not found');
+        throw new Error('Failed to update quote');
+      }
+      return res.data as Quote;
+    },
+    onSuccess: (_quote, { quoteId }) => {
+      qc.invalidateQueries({ queryKey: ['quotes'] });
+      qc.invalidateQueries({ queryKey: ['quotes', 'detail', quoteId] });
+    },
+  });
+}
+
 export function useQuoteDetail(quoteId: number | null) {
   const api = useApiClient();
   return useQuery({

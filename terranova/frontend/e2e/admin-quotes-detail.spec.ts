@@ -140,6 +140,93 @@ test('admin can download the quote PDF', async ({ page }) => {
   expect(pdfRequested).toBe(true);
 });
 
+test('draft quote shows Mark as sent button (PR δ)', async ({ page }) => {
+  await mockUsersMe(page, 'admin');
+  await page.route('**/api/v1/quotes/30', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 30, created_at: NOW, updated_at: NOW, created_by: null,
+        customer_name: 'Acme', customer_email: 'a@acme.com', customer_company: null,
+        customer_location: 'Midland, TX', vertical: 'solar', inputs: { vertical: 'solar' },
+        tier_base_amount_usd: '1700.00', total_amount_usd: '1700.00',
+        status: 'draft', expires_at: NOW, pdf_s3_key: null, notes: null, line_items: [],
+      }),
+    }),
+  );
+
+  await page.goto('/admin/quotes/30');
+  await expect(page.getByTestId('status-transitions')).toBeVisible();
+  await expect(page.getByTestId('status-action-sent')).toBeVisible();
+  await expect(page.getByTestId('status-action-accepted')).toHaveCount(0);
+  await expect(page.getByTestId('status-action-declined')).toHaveCount(0);
+});
+
+test('sent quote shows accepted + declined buttons (PR δ)', async ({ page }) => {
+  await mockUsersMe(page, 'admin');
+  await page.route('**/api/v1/quotes/31', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 31, created_at: NOW, updated_at: NOW, created_by: null,
+        customer_name: 'Acme', customer_email: 'a@acme.com', customer_company: null,
+        customer_location: 'Midland, TX', vertical: 'solar', inputs: { vertical: 'solar' },
+        tier_base_amount_usd: '1700.00', total_amount_usd: '1700.00',
+        status: 'sent', expires_at: NOW, pdf_s3_key: null, notes: null, line_items: [],
+      }),
+    }),
+  );
+
+  await page.goto('/admin/quotes/31');
+  await expect(page.getByTestId('status-action-accepted')).toBeVisible();
+  await expect(page.getByTestId('status-action-declined')).toBeVisible();
+  await expect(page.getByTestId('status-action-sent')).toHaveCount(0);
+});
+
+test('terminal status (accepted) shows no transition buttons (PR δ)', async ({ page }) => {
+  await mockUsersMe(page, 'admin');
+  await page.route('**/api/v1/quotes/32', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 32, created_at: NOW, updated_at: NOW, created_by: null,
+        customer_name: 'Acme', customer_email: 'a@acme.com', customer_company: null,
+        customer_location: 'Midland, TX', vertical: 'solar', inputs: { vertical: 'solar' },
+        tier_base_amount_usd: '1700.00', total_amount_usd: '1700.00',
+        status: 'accepted', expires_at: NOW, pdf_s3_key: null, notes: null, line_items: [],
+      }),
+    }),
+  );
+
+  await page.goto('/admin/quotes/32');
+  await expect(page.getByTestId('quote-detail')).toBeVisible();
+  await expect(page.getByTestId('status-transitions')).toHaveCount(0);
+});
+
+test('expiry warning badge appears within 7 days (PR δ)', async ({ page }) => {
+  await mockUsersMe(page, 'admin');
+  const inThreeDays = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  await page.route('**/api/v1/quotes/33', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 33, created_at: NOW, updated_at: NOW, created_by: null,
+        customer_name: 'Acme', customer_email: 'a@acme.com', customer_company: null,
+        customer_location: 'Midland, TX', vertical: 'solar', inputs: { vertical: 'solar' },
+        tier_base_amount_usd: '1700.00', total_amount_usd: '1700.00',
+        status: 'sent', expires_at: inThreeDays, pdf_s3_key: null, notes: null, line_items: [],
+      }),
+    }),
+  );
+
+  await page.goto('/admin/quotes/33');
+  await expect(page.getByTestId('expiring-soon-badge')).toBeVisible();
+});
+
 test('error state shows production-facing copy + back link', async ({ page }) => {
   await mockUsersMe(page, 'admin');
   await page.route('**/api/v1/quotes/9999', (route: Route) =>
