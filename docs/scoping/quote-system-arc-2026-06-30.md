@@ -66,8 +66,9 @@ a tablet because that's what one person can carry to a site.
 | D6 | Solar quote inputs | **7 fields:** MW + inspection frequency + travel distance (formula drivers); acreage + panel count + array type + vendor mix (descriptive metadata for PDF, NOT formula drivers). Payload type dropped — see D9. |
 | D7 | Substation quote inputs | **6 fields:** substation count + inspection frequency + travel distance (formula drivers); bay count + voltage class + NERC CIP scope (descriptive metadata for PDF, NOT formula drivers — see D10). |
 | D8 | Quote expiry default | **60 days.** Configurable per-quote via the form; covers enterprise procurement cycles without being absurdly long. |
-| D9 | Solar tier-base formula | **`tier_base = (MW × $4 × years) + (inspections × $1,500) + travel_surcharge`** where `travel_surcharge = $0` (<50mi) / `$500` (50-200mi) / `$1,000` (200+mi). Payload type, array type, vendor mix do NOT enter the formula — handled as descriptive metadata + optional line items (special payload becomes a quick-add line-item template). |
-| D10 | Substation tier-base formula | **`tier_base = $2,400 (annual platform fee) + (substations × inspections × $3,500) + travel_surcharge`** with the same travel-surcharge brackets as solar. Matches the public `/pricing` tier exactly. Bay count, voltage class, NERC CIP scope, UV corona do NOT enter the formula — all handled as descriptive metadata + quick-add line-item templates rep adds per-quote. Rationale: founder doesn't have firm pricing for voltage tiers / NERC CIP brackets / per-bay multipliers yet; line-item flexibility lets reps quote each deal appropriately while quote-list data (PR δ) accumulates pricing signal. Tighten formula in a future arc once patterns emerge. |
+| D9 | Solar tier-base formula | **REVISED 2026-06-30 evening** after a Raptor-Maps-CEO-perspective competitive-pricing review. **`tier_base = (MW × $6 × years) + (inspections × tier_rate(MW)) + travel_surcharge`** where `tier_rate(MW)` = `$2,800` (<10 MW) / `$2,200` (10-50) / `$1,800` (50-100) / `$1,500` (100-250) / `$1,200` (250+); and `travel_surcharge` = `$0` (<50 mi) / `$500` (50-200) / `$1,000` (200-500) / `$1,000 + $0.50/mi over 500` (long-haul). **Original D9 (flat $4/MW/yr + $1,500/inspection) was leaving real money on big sites** (100MW+ customer paid the same as a 5MW rooftop) **and barely covering mobilization on small ones**. Volume discount on big sites + small-site premium reflect that flight-day + analysis cost is mostly fixed. Still 50-70% under Raptor Maps' implied $/MW platform fee and well under Heliolytics' premium tier. Payload type, array type, vendor mix do NOT enter the formula — handled as descriptive metadata + optional line items (special payload becomes a quick-add line-item template). |
+| D10 | Substation tier-base formula | **`tier_base = $2,400 (annual platform fee) + (substations × inspections × $3,500) + travel_surcharge`** with the same travel-surcharge brackets as solar (including the long-haul tail added in the 2026-06-30 evening revision). Matches the public `/pricing` tier exactly. Bay count, voltage class, NERC CIP scope, UV corona do NOT enter the formula — all handled as descriptive metadata + quick-add line-item templates rep adds per-quote. Rationale: founder doesn't have firm pricing for voltage tiers / NERC CIP brackets / per-bay multipliers yet; line-item flexibility lets reps quote each deal appropriately while quote-list data (PR δ) accumulates pricing signal. **Confirmed unchanged in the 2026-06-30 evening pricing revision** (Raptor Maps doesn't have a real substation product so there's no competitive anchor to design against; stay flat until customer feedback shapes the formula). Tighten formula in a future arc once patterns emerge. |
+| D11 | Legal posture on the quote document | **Path A: lean quote + separate MSA.** Quote terms section carries one line referencing a Master Services Agreement to be signed pre-first-inspection. MSA template is a separate future arc — covers limitation of liability cap, inspection-completeness disclaimer, payment terms, cancellation/reschedule policy, data ownership, insurance reference, force majeure, mutual indemnification, governing law. Resolved 2026-06-30 evening via legal-rep-perspective review. Rationale: quotes are sales documents — should sell. Packing legalese into the quote scares peer-of-founder leads. Sign MSA once per customer at onboarding; quote stays clean. |
 
 ## Quote workflow (sales-rep lifecycle)
 
@@ -131,14 +132,22 @@ Hybrid per D5. Two layers:
 
 Formulas locked per D9 (solar) + D10 (substation):
 
-**Solar:**
+**Solar (REVISED 2026-06-30 evening):**
 ```python
-tier_base = (mw * 4 * years) + (inspections * 1500) + travel_surcharge(miles)
+tier_base = (mw * 6 * years) + (inspections * tier_rate(mw)) + travel_surcharge(miles)
+
+def tier_rate(mw: float) -> int:
+    if mw < 10:    return 2800   # < 10 MW
+    if mw < 50:    return 2200   # 10-50 MW
+    if mw < 100:   return 1800   # 50-100 MW
+    if mw < 250:   return 1500   # 100-250 MW
+    return 1200                  # 250+ MW (utility-scale floor)
 
 def travel_surcharge(miles: int) -> int:
     if miles < 50:   return 0
     if miles <= 200: return 500
-    return 1000
+    if miles <= 500: return 1000
+    return 1000 + (miles - 500) * 0.5   # long-haul tail
 ```
 
 **Substation:**
@@ -261,7 +270,9 @@ proactive). Cheap to change.
 **Q5 (defers post-arc): quote → contract → invoice handoff.** Once
 a customer says "accepted," what's next? Manual contract / Stripe
 invoice / handshake-and-fly? Out of arc scope but worth flagging
-now so PR δ's accepted-state UX leaves room.
+now so PR δ's accepted-state UX leaves room. **D11 partially closes
+the contract half**: the MSA arc (separate, future) standardizes
+the contract step. Invoice flow remains open.
 
 **Q6 (defers post-arc): /get-started form disposition.** Now that
 field-sales is the primary funnel, is the web form

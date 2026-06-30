@@ -14,6 +14,7 @@ from app.schemas.quote import SolarQuoteInputs, SubstationQuoteInputs
 from app.services.pricing import (
     QUICK_ADD_TEMPLATES,
     compute_tier_base,
+    solar_per_inspection_rate,
     travel_surcharge,
 )
 
@@ -24,16 +25,40 @@ from app.services.pricing import (
     "miles,expected",
     [
         (0, "0.00"),
-        (49, "0.00"),     # just under the free bracket boundary
-        (50, "500.00"),   # boundary: <50 free, ≥50 = mid
+        (49, "0.00"),       # just under the free bracket boundary
+        (50, "500.00"),     # boundary: <50 free, ≥50 = mid
         (100, "500.00"),
-        (200, "500.00"),  # boundary: ≤200 = mid, >200 = far
+        (200, "500.00"),    # boundary: ≤200 = mid, >200 = long
         (201, "1000.00"),
-        (5000, "1000.00"),
+        (500, "1000.00"),   # boundary: ≤500 = long, >500 = long-haul
+        (501, "1000.50"),   # +$0.50 for 1 mi over
+        (600, "1050.00"),   # 100 mi × $0.50 = $50 over base
+        (1000, "1250.00"),  # 500 mi × $0.50 = $250 over base
     ],
 )
 def test_travel_surcharge_brackets(miles, expected):
     assert travel_surcharge(miles) == Decimal(expected)
+
+
+# ---- solar size-tier per-inspection rate ----
+
+@pytest.mark.parametrize(
+    "mw,expected",
+    [
+        (1.0,    "2800.00"),
+        (9.99,   "2800.00"),  # just under <10 band cap
+        (10.0,   "2200.00"),  # boundary: 10 MW jumps to next band
+        (49.99,  "2200.00"),
+        (50.0,   "1800.00"),
+        (99.99,  "1800.00"),
+        (100.0,  "1500.00"),
+        (249.99, "1500.00"),
+        (250.0,  "1200.00"),  # floor band kicks in
+        (1000.0, "1200.00"),
+    ],
+)
+def test_solar_per_inspection_rate_tiers(mw, expected):
+    assert solar_per_inspection_rate(mw) == Decimal(expected)
 
 
 # ---- solar formula (D9) ----
@@ -47,24 +72,39 @@ def _solar(**overrides) -> SolarQuoteInputs:
 
 
 def test_solar_baseline_50mw_1insp_0mi():
-    # (50 * 4 * 1) + (1 * 1500) + 0 = 1700
-    assert compute_tier_base(_solar()) == Decimal("1700.00")
+    # (50 * 6 * 1) + (1 * 1800) + 0 = 300 + 1800 = 2100
+    # NB: 50 MW lands at the 50-100 band cutover ($1800/insp), not the
+    # 10-50 band — formula uses `mw < upper` so 50.0 → 50-100 band.
+    assert compute_tier_base(_solar()) == Decimal("2100.00")
 
 
 def test_solar_travel_just_crosses_into_mid_bracket():
-    # 1700 + 500 (50 mi → mid)
-    assert compute_tier_base(_solar(travel_distance_miles=50)) == Decimal("2200.00")
+    # 2100 + 500 (50 mi → mid bracket)
+    assert compute_tier_base(_solar(travel_distance_miles=50)) == Decimal("2600.00")
 
 
-def test_solar_travel_far_bracket():
-    # 1700 + 1000 (250 mi → far)
-    assert compute_tier_base(_solar(travel_distance_miles=250)) == Decimal("2700.00")
+def test_solar_travel_long_bracket():
+    # 2100 + 1000 (250 mi → long bracket, ≤500mi)
+    assert compute_tier_base(_solar(travel_distance_miles=250)) == Decimal("3100.00")
+
+
+def test_solar_travel_long_haul_per_mile():
+    # 600 mi → 1000 + (100 * 0.50) = 1050 surcharge → 2100 + 1050 = 3150
+    assert compute_tier_base(_solar(travel_distance_miles=600)) == Decimal("3150.00")
 
 
 def test_solar_multi_year_multi_inspection_mid_travel():
-    # (100 * 4 * 3) + (2 * 1500) + 500 = 1200 + 3000 + 500 = 4700
+    # 100 MW lands in the 100-250 band ($1500/insp per the `mw < upper` boundary).
+    # (100 * 6 * 3) + (2 * 1500) + 500 = 1800 + 3000 + 500 = 5300
     inputs = _solar(mw=100.0, years=3, inspections_per_year=2, travel_distance_miles=100)
-    assert compute_tier_base(inputs) == Decimal("4700.00")
+    assert compute_tier_base(inputs) == Decimal("5300.00")
+
+
+def test_solar_utility_scale_300mw_uses_floor_rate():
+    # 300 MW → floor band ($1200/insp). 4 inspections, no travel:
+    # (300 * 6 * 1) + (4 * 1200) + 0 = 1800 + 4800 = 6600
+    inputs = _solar(mw=300.0, inspections_per_year=4, travel_distance_miles=0)
+    assert compute_tier_base(inputs) == Decimal("6600.00")
 
 
 def test_solar_descriptive_fields_do_not_affect_price():
@@ -114,6 +154,15 @@ def test_substation_descriptive_fields_do_not_affect_price():
 
 def test_quick_add_templates_keyed_by_vertical():
     assert set(QUICK_ADD_TEMPLATES.keys()) == {"solar", "substation"}
+
+
+def test_quick_add_templates_solar_includes_new_add_ons():
+    """EL inspection + same-day initial findings + vegetation overlay added
+    in the 2026-06-30 evening pricing revision."""
+    labels = QUICK_ADD_TEMPLATES["solar"]
+    assert any("EL inspection" in label for label in labels)
+    assert any("Same-day initial findings" in label for label in labels)
+    assert any("Vegetation encroachment" in label for label in labels)
 
 
 def test_quick_add_templates_solar_includes_special_payload():

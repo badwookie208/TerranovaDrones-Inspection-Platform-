@@ -6,10 +6,19 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 export const metadata: Metadata = {
-  title: 'Pricing — Terranova',
+  title: 'Pricing — Terranova Drones',
   description:
-    'Flat-fee drone inspection pricing for solar PV and substations. Public, transparent, no sales cycle.',
+    'Transparent drone inspection pricing for solar PV (size-tiered) and substations (flat). Public, no sales cycle.',
 };
+
+// Mirrors app/services/pricing.py::_SOLAR_PER_INSPECTION_TIERS — keep in sync.
+const SOLAR_TIERS: ReadonlyArray<{ band: string; rate: string }> = [
+  { band: 'Under 10 MW',   rate: '$2,800' },
+  { band: '10 – 50 MW',    rate: '$2,200' },
+  { band: '50 – 100 MW',   rate: '$1,800' },
+  { band: '100 – 250 MW',  rate: '$1,500' },
+  { band: '250 MW and up', rate: '$1,200' },
+];
 
 export default function PricingPage() {
   return (
@@ -59,19 +68,43 @@ export default function PricingPage() {
                 </span>
               </div>
               <CardTitle className="mt-2 text-2xl">
-                <span data-testid="solar-per-mw-price">$4 / MW / year</span>
+                <span data-testid="solar-per-mw-price">$6 / MW / year</span>
                 <span className="block text-base font-normal text-muted-foreground">
-                  +{' '}
-                  <span data-testid="solar-per-inspection-price">
-                    $1,500 / inspection
-                  </span>
+                  + per-inspection rate by site size
                 </span>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4 text-sm text-muted-foreground">
+              <div
+                className="rounded-md border bg-background"
+                data-testid="solar-tier-table"
+              >
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-xs uppercase tracking-wider text-muted-foreground">
+                      <th className="px-3 py-2 text-left font-medium">Site size</th>
+                      <th className="px-3 py-2 text-right font-medium">
+                        Per inspection
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SOLAR_TIERS.map((tier) => (
+                      <tr key={tier.band} className="border-b last:border-b-0">
+                        <td className="px-3 py-2 text-foreground">{tier.band}</td>
+                        <td className="px-3 py-2 text-right font-semibold text-foreground">
+                          {tier.rate}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               <p>
-                Dashboard, audit log, multi-tenant isolation, daily backups,
-                and support included. No setup fee. No demo gate.
+                Volume discount on big sites because flight-day + analysis
+                cost is mostly fixed. Dashboard, audit log, multi-tenant
+                isolation, daily backups, and support included. No setup fee.
+                No demo gate.
               </p>
               <div className="rounded-md border bg-background p-4">
                 <p className="text-xs uppercase tracking-wider text-primary">
@@ -81,10 +114,10 @@ export default function PricingPage() {
                   50 MW portfolio · 2 flights / year
                 </p>
                 <p className="mt-1 text-2xl font-semibold text-foreground">
-                  $3,200 / year
+                  $3,900 / year
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  (50 × $4 + 2 × $1,500)
+                  (50 × $6 + 2 × $1,800)
                 </p>
               </div>
               <Button asChild className="w-full">
@@ -239,11 +272,11 @@ export default function PricingPage() {
               Sign in
             </Link>
             <a
-              href="mailto:hello@terranovadronesplatform.com"
+              href="mailto:info@terranovadrones.com"
               className="inline-flex items-center gap-1 hover:text-foreground"
             >
               <Mail className="h-3.5 w-3.5" />
-              hello@terranovadronesplatform.com
+              info@terranovadrones.com
             </a>
           </div>
         </div>
