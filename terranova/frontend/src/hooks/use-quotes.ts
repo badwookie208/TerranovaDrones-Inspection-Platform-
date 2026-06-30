@@ -1,0 +1,152 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { useApiClient } from '@/lib/api';
+
+// Quote shapes mirror QuoteRead from the backend. We could pull these
+// from openapi-fetch's generated types, but spelling them out keeps the
+// form code legible and decouples from openapi-fetch's deeply-nested
+// path-template generics.
+
+export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined' | 'expired';
+export type Vertical = 'solar' | 'substation';
+
+export interface SolarQuoteInputs {
+  vertical: 'solar';
+  // Formula drivers
+  mw: number;
+  inspections_per_year: number;
+  travel_distance_miles: number;
+  // Descriptive
+  years?: number;
+  acreage?: number | null;
+  panel_count?: number | null;
+  array_type?: 'tracker' | 'fixed' | null;
+  vendor_mix?: 'single' | 'multi' | null;
+}
+
+export interface SubstationQuoteInputs {
+  vertical: 'substation';
+  substations: number;
+  inspections_per_year: number;
+  travel_distance_miles: number;
+  years?: number;
+  bay_count?: number | null;
+  voltage_class?: 'mv' | 'hv' | 'ehv' | null;
+  nerc_cip_scope?: 'none' | 'ceii' | 'bcsi' | null;
+}
+
+export type QuoteInputs = SolarQuoteInputs | SubstationQuoteInputs;
+
+export interface QuoteLineItemCreate {
+  label: string;
+  amount_usd: string; // Decimal serialized
+}
+
+export interface QuoteLineItem {
+  id: number;
+  position: number;
+  label: string;
+  amount_usd: string;
+  created_at: string;
+}
+
+export interface QuoteCreatePayload {
+  customer_name: string;
+  customer_email: string;
+  customer_company?: string | null;
+  customer_location: string;
+  inputs: QuoteInputs;
+  line_items?: QuoteLineItemCreate[];
+  total_amount_usd?: string | null;
+  expires_in_days?: number | null;
+  notes?: string | null;
+}
+
+export interface Quote {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  customer_name: string;
+  customer_email: string;
+  customer_company: string | null;
+  customer_location: string;
+  vertical: string;
+  inputs: Record<string, unknown>;
+  tier_base_amount_usd: string;
+  total_amount_usd: string;
+  status: string;
+  expires_at: string;
+  pdf_s3_key: string | null;
+  notes: string | null;
+  line_items: QuoteLineItem[];
+}
+
+// 403 from any admin-only quote endpoint — caught by the page renderer
+// to swap in a role-gated message (matches use-audit-log's pattern).
+export class QuoteForbiddenError extends Error {
+  constructor() {
+    super('Admin access required for quotes.');
+    this.name = 'QuoteForbiddenError';
+  }
+}
+
+export function useCreateQuoteMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: QuoteCreatePayload): Promise<Quote> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).POST('/api/v1/quotes', { body: payload });
+      if (res.error) {
+        if (res.response?.status === 403) throw new QuoteForbiddenError();
+        throw new Error('Failed to create quote');
+      }
+      return res.data as Quote;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['quotes'] });
+    },
+  });
+}
+
+export function useQuoteDetail(quoteId: number | null) {
+  const api = useApiClient();
+  return useQuery({
+    queryKey: ['quotes', 'detail', quoteId],
+    enabled: quoteId !== null,
+    queryFn: async (): Promise<Quote> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET('/api/v1/quotes/{quote_id}', {
+        params: { path: { quote_id: quoteId } },
+      });
+      if (res.error) {
+        if (res.response?.status === 403) throw new QuoteForbiddenError();
+        if (res.response?.status === 404) throw new Error('Quote not found');
+        throw new Error('Failed to load quote');
+      }
+      return res.data as Quote;
+    },
+  });
+}
+
+// Quick-add line-item templates — mirror app/services/pricing.py::QUICK_ADD_TEMPLATES.
+// Drift-guard: backend test_pricing.py pins the labels on the backend side; if
+// these diverge a user-facing surface lies about what the form will insert.
+export const QUICK_ADD_TEMPLATES: Record<Vertical, string[]> = {
+  solar: [
+    'Special payload (UV / multispectral / LIDAR)',
+    'Multi-year discount',
+    'Expedited turnaround',
+  ],
+  substation: [
+    'NERC CIP compliance overhead',
+    'UV corona inspection',
+    'HV / EHV voltage premium',
+    'Per-bay multiplier',
+    'Multi-year discount',
+    'Expedited turnaround',
+  ],
+};

@@ -515,6 +515,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Quotes Endpoint */
+        get: operations["list_quotes_endpoint_api_v1_quotes_get"];
+        put?: never;
+        /** Create Quote Endpoint */
+        post: operations["create_quote_endpoint_api_v1_quotes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotes/{quote_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Quote Endpoint */
+        get: operations["get_quote_endpoint_api_v1_quotes__quote_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Quote Endpoint */
+        patch: operations["update_quote_endpoint_api_v1_quotes__quote_id__patch"];
+        trace?: never;
+    };
     "/api/v1/clerk/webhook": {
         parameters: {
             query?: never;
@@ -1397,6 +1433,128 @@ export interface components {
             /** Expected Kw */
             expected_kw: number | null;
         };
+        /** QuoteCreate */
+        QuoteCreate: {
+            /** Customer Name */
+            customer_name: string;
+            /**
+             * Customer Email
+             * Format: email
+             */
+            customer_email: string;
+            /** Customer Company */
+            customer_company?: string | null;
+            /** Customer Location */
+            customer_location: string;
+            /** Inputs */
+            inputs: components["schemas"]["SolarQuoteInputs"] | components["schemas"]["SubstationQuoteInputs"];
+            /** Line Items */
+            line_items?: components["schemas"]["QuoteLineItemCreate"][];
+            /**
+             * Total Amount Usd
+             * @description Override total. If null, defaults to tier_base + sum(line_items).
+             */
+            total_amount_usd?: number | string | null;
+            /**
+             * Expires In Days
+             * @description Override default expiry (60d) per memo D8.
+             */
+            expires_in_days?: number | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** QuoteLineItemCreate */
+        QuoteLineItemCreate: {
+            /** Label */
+            label: string;
+            /** Amount Usd */
+            amount_usd: number | string;
+        };
+        /** QuoteLineItemRead */
+        QuoteLineItemRead: {
+            /** Id */
+            id: number;
+            /** Position */
+            position: number;
+            /** Label */
+            label: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** QuoteList */
+        QuoteList: {
+            /** Items */
+            items: components["schemas"]["QuoteRead"][];
+            /** Total */
+            total: number;
+        };
+        /** QuoteRead */
+        QuoteRead: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Customer Name */
+            customer_name: string;
+            /** Customer Email */
+            customer_email: string;
+            /** Customer Company */
+            customer_company: string | null;
+            /** Customer Location */
+            customer_location: string;
+            /** Vertical */
+            vertical: string;
+            /** Inputs */
+            inputs: {
+                [key: string]: unknown;
+            };
+            /** Tier Base Amount Usd */
+            tier_base_amount_usd: string;
+            /** Total Amount Usd */
+            total_amount_usd: string;
+            /** Status */
+            status: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Pdf S3 Key */
+            pdf_s3_key: string | null;
+            /** Notes */
+            notes: string | null;
+            /** Line Items */
+            line_items: components["schemas"]["QuoteLineItemRead"][];
+        };
+        /**
+         * QuoteUpdate
+         * @description Partial update. line_items, if provided, REPLACES the entire set.
+         */
+        QuoteUpdate: {
+            /** Status */
+            status?: ("draft" | "sent" | "accepted" | "declined" | "expired") | null;
+            /** Line Items */
+            line_items?: components["schemas"]["QuoteLineItemCreate"][] | null;
+            /** Total Amount Usd */
+            total_amount_usd?: number | string | null;
+            /** Notes */
+            notes?: string | null;
+        };
         /** ReportRead */
         ReportRead: {
             /**
@@ -1576,6 +1734,36 @@ export interface components {
             inspections: components["schemas"]["YoYInspectionPoint"][];
             delta: components["schemas"]["YoYDelta"] | null;
         };
+        /**
+         * SolarQuoteInputs
+         * @description D6 + D9: 8 fields total, 3 drive the formula.
+         */
+        SolarQuoteInputs: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            vertical: "solar";
+            /** Mw */
+            mw: number;
+            /** Inspections Per Year */
+            inspections_per_year: number;
+            /** Travel Distance Miles */
+            travel_distance_miles: number;
+            /**
+             * Years
+             * @default 1
+             */
+            years: number;
+            /** Acreage */
+            acreage?: number | null;
+            /** Panel Count */
+            panel_count?: number | null;
+            /** Array Type */
+            array_type?: ("tracker" | "fixed") | null;
+            /** Vendor Mix */
+            vendor_mix?: ("single" | "multi") | null;
+        };
         /** SubstationDefectBatchIngest */
         SubstationDefectBatchIngest: {
             /** Defects */
@@ -1624,6 +1812,34 @@ export interface components {
             recommended_action?: string | null;
             /** Notes */
             notes?: string | null;
+        };
+        /**
+         * SubstationQuoteInputs
+         * @description D7 + D10: 6 fields total, 3 drive the formula.
+         */
+        SubstationQuoteInputs: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            vertical: "substation";
+            /** Substations */
+            substations: number;
+            /** Inspections Per Year */
+            inspections_per_year: number;
+            /** Travel Distance Miles */
+            travel_distance_miles: number;
+            /**
+             * Years
+             * @default 1
+             */
+            years: number;
+            /** Bay Count */
+            bay_count?: number | null;
+            /** Voltage Class */
+            voltage_class?: ("mv" | "hv" | "ehv") | null;
+            /** Nerc Cip Scope */
+            nerc_cip_scope?: ("none" | "ceii" | "bcsi") | null;
         };
         /** UserRead */
         UserRead: {
@@ -3091,6 +3307,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeadList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_quotes_endpoint_api_v1_quotes_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by status (draft / sent / accepted / declined / expired). */
+                status?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_quote_endpoint_api_v1_quotes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuoteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_quote_endpoint_api_v1_quotes__quote_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_quote_endpoint_api_v1_quotes__quote_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuoteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteRead"];
                 };
             };
             /** @description Validation Error */
