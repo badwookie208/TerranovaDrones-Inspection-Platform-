@@ -129,3 +129,40 @@ async def test_patch_quote_404_on_missing(client, seeded_org, admin_headers):
         "/api/v1/quotes/999999", json={"status": "sent"}, headers=admin_headers
     )
     assert r.status_code == 404
+
+
+# ---- GET /quotes/{id}/pdf (β.2) ----
+
+async def test_get_pdf_admin_returns_application_pdf(
+    client, seeded_org, admin_headers, monkeypatch
+):
+    # WeasyPrint isn't installed on CI; stub the writer used by the renderer.
+    from app.services import quote_pdf as quote_pdf_module
+    monkeypatch.setattr(
+        quote_pdf_module, "_default_pdf_writer",
+        lambda html, base_url: b"%PDF-FAKE-STUB",
+    )
+    created = await client.post("/api/v1/quotes", json=_SOLAR_BODY, headers=admin_headers)
+    quote_id = created.json()["id"]
+
+    r = await client.get(f"/api/v1/quotes/{quote_id}/pdf", headers=admin_headers)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf"
+    assert "attachment" in r.headers.get("content-disposition", "") or \
+        "inline" in r.headers.get("content-disposition", "")
+    assert r.content == b"%PDF-FAKE-STUB"
+
+
+async def test_get_pdf_viewer_forbidden(client, seeded_org, viewer_headers):
+    r = await client.get("/api/v1/quotes/1/pdf", headers=viewer_headers)
+    assert r.status_code == 403
+
+
+async def test_get_pdf_404_on_missing(client, seeded_org, admin_headers, monkeypatch):
+    from app.services import quote_pdf as quote_pdf_module
+    monkeypatch.setattr(
+        quote_pdf_module, "_default_pdf_writer",
+        lambda html, base_url: b"%PDF-FAKE-STUB",
+    )
+    r = await client.get("/api/v1/quotes/999999/pdf", headers=admin_headers)
+    assert r.status_code == 404

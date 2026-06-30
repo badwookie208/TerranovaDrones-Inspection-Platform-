@@ -1,0 +1,168 @@
+/* Quote PDF stylesheet — first draft (Quote arc PR β.2). Visual review
+   by the founder is the next step post-merge. */
+
+@page {
+  size: Letter;
+  margin: 0.6in 0.75in 0.75in 0.75in;
+}
+
+body {
+  font-family: 'Inter', -apple-system, sans-serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  color: #111827;
+  margin: 0;
+}
+
+h2 {
+  font-size: 14pt;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin: 18pt 0 8pt 0;
+  padding-bottom: 4pt;
+  border-bottom: 1.5pt solid #111827;
+}
+
+p {
+  margin: 0 0 4pt 0;
+}
+
+.eyebrow {
+  font-size: 8pt;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin-bottom: 4pt;
+}
+
+/* ===== Header ===== */
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding-bottom: 12pt;
+  border-bottom: 2pt solid #111827;
+  margin-bottom: 18pt;
+}
+
+.brand-name {
+  font-size: 14pt;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brand-tagline {
+  font-size: 9pt;
+  color: #6b7280;
+}
+
+.header-meta {
+  text-align: right;
+}
+
+.quote-number {
+  font-size: 16pt;
+  font-weight: 700;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* ===== Parties block ===== */
+.parties {
+  display: flex;
+  justify-content: space-between;
+  gap: 24pt;
+  margin-bottom: 12pt;
+}
+
+.parties > div {
+  flex: 1;
+}
+
+/* ===== Site details ===== */
+.details-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.details-table th,
+.details-table td {
+  padding: 6pt 8pt;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 0.5pt solid #e5e7eb;
+}
+
+.details-table th {
+  width: 40%;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+/* ===== Pricing table ===== */
+.pricing-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6pt;
+}
+
+.pricing-table thead th {
+  text-align: left;
+  font-size: 9pt;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6b7280;
+  padding: 6pt 8pt;
+  border-bottom: 1.5pt solid #111827;
+}
+
+.pricing-table tbody td {
+  padding: 8pt;
+  border-bottom: 0.5pt solid #e5e7eb;
+}
+
+.pricing-table .amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pricing-table .col-amount {
+  text-align: right;
+}
+
+.pricing-table .credit td.amount {
+  color: #047857; /* discount = green */
+}
+
+.pricing-table tfoot th {
+  padding: 12pt 8pt;
+  font-size: 12pt;
+  border-top: 1.5pt solid #111827;
+}
+
+.pricing-table .total-amount {
+  font-size: 16pt;
+  font-weight: 700;
+}
+
+/* ===== Terms ===== */
+.terms ul {
+  margin: 0;
+  padding-left: 18pt;
+}
+
+.terms li {
+  margin-bottom: 4pt;
+  font-size: 9pt;
+}
+
+/* ===== Footer ===== */
+.page-footer {
+  margin-top: 36pt;
+  padding-top: 12pt;
+  border-top: 0.5pt solid #e5e7eb;
+  font-size: 8pt;
+  color: #9ca3af;
+  text-align: center;
+}
