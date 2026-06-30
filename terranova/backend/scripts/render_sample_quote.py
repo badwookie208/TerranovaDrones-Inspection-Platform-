@@ -33,7 +33,17 @@ os.environ.setdefault(
 from uuid import uuid4  # noqa: E402
 
 from app.db.models import Quote, QuoteLineItem, User, UserRole  # noqa: E402
+from app.schemas.quote import SolarQuoteInputs, SubstationQuoteInputs  # noqa: E402
+from app.services.pricing import compute_tier_base  # noqa: E402
 from app.services.quote_pdf import render_quote_pdf  # noqa: E402
+
+
+def _compute_and_total(inputs, line_items: list[QuoteLineItem]) -> tuple[Decimal, Decimal]:
+    """Mirror what quote_service does on create: tier_base from formula +
+    total = tier_base + sum(line_items)."""
+    tier_base = compute_tier_base(inputs)
+    line_items_sum = sum((li.amount_usd for li in line_items), Decimal("0.00"))
+    return tier_base, tier_base + line_items_sum
 
 
 def _sample_rep(
@@ -56,38 +66,21 @@ def _now() -> datetime:
 
 
 def _solar_sample() -> Quote:
-    """Realistic solar quote with discount + travel surcharge."""
+    """Realistic solar quote with discount + travel surcharge — tier_base
+    + total computed from the live D9-revised formula so the sample
+    reflects what real customer quotes will say."""
     rep = _sample_rep()
-    q = Quote(
-        created_by=rep.id,
-        id=42,
-        customer_name="Permian Sun Holdings",
-        customer_email="ops@permian-sun.com",
-        customer_company="Permian Sun Holdings LLC",
-        customer_location="Midland, TX",
-        vertical="solar",
-        inputs={
-            "vertical": "solar",
-            "mw": 75.0,
-            "inspections_per_year": 2,
-            "travel_distance_miles": 180,
-            "years": 1,
-            "acreage": 320.5,
-            "panel_count": 187_500,
-            "array_type": "tracker",
-            "vendor_mix": "multi",
-        },
-        tier_base_amount_usd=Decimal("3800.00"),
-        total_amount_usd=Decimal("3950.00"),
-        status="draft",
-        expires_at=_now() + timedelta(days=60),
-        created_at=_now(),
-        updated_at=_now(),
-        notes=None,
-        pdf_s3_key=None,
+    inputs = SolarQuoteInputs(
+        mw=75.0,
+        inspections_per_year=2,
+        travel_distance_miles=180,
+        years=1,
+        acreage=320.5,
+        panel_count=187_500,
+        array_type="tracker",
+        vendor_mix="multi",
     )
-    q.created_by_user = rep
-    q.line_items = [
+    line_items = [
         QuoteLineItem(
             id=1, position=0, label="Special payload (UV mapping for vegetation encroachment)",
             amount_usd=Decimal("450.00"), created_at=_now(),
@@ -97,41 +90,44 @@ def _solar_sample() -> Quote:
             amount_usd=Decimal("-300.00"), created_at=_now(),
         ),
     ]
+    tier_base, total = _compute_and_total(inputs, line_items)
+    q = Quote(
+        created_by=rep.id,
+        id=42,
+        customer_name="Permian Sun Holdings",
+        customer_email="ops@permian-sun.com",
+        customer_company="Permian Sun Holdings LLC",
+        customer_location="Midland, TX",
+        vertical="solar",
+        inputs=inputs.model_dump(),
+        tier_base_amount_usd=tier_base,
+        total_amount_usd=total,
+        status="draft",
+        expires_at=_now() + timedelta(days=60),
+        created_at=_now(),
+        updated_at=_now(),
+        notes=None,
+        pdf_s3_key=None,
+    )
+    q.created_by_user = rep
+    q.line_items = line_items
     return q
 
 
 def _substation_sample() -> Quote:
-    """Substation quote with NERC CIP + UV add-on line items."""
+    """Substation quote with NERC CIP + UV add-on line items — tier_base
+    + total computed from the live D10 formula."""
     rep = _sample_rep("Mara Olsen", "mara@terranovadrones.com", UserRole.ADMIN)
-    q = Quote(
-        created_by=rep.id,
-        id=43,
-        customer_name="West Texas Power Cooperative",
-        customer_email="reliability@wtxpower.coop",
-        customer_company=None,
-        customer_location="Odessa, TX",
-        vertical="substation",
-        inputs={
-            "vertical": "substation",
-            "substations": 4,
-            "inspections_per_year": 1,
-            "travel_distance_miles": 60,
-            "years": 1,
-            "bay_count": 16,
-            "voltage_class": "hv",
-            "nerc_cip_scope": "bcsi",
-        },
-        tier_base_amount_usd=Decimal("16900.00"),
-        total_amount_usd=Decimal("19400.00"),
-        status="sent",
-        expires_at=_now() + timedelta(days=60),
-        created_at=_now(),
-        updated_at=_now(),
-        notes="Confidential — BES Cyber System Information; do not redistribute.",
-        pdf_s3_key=None,
+    inputs = SubstationQuoteInputs(
+        substations=4,
+        inspections_per_year=1,
+        travel_distance_miles=60,
+        years=1,
+        bay_count=16,
+        voltage_class="hv",
+        nerc_cip_scope="bcsi",
     )
-    q.created_by_user = rep
-    q.line_items = [
+    line_items = [
         QuoteLineItem(
             id=10, position=0, label="NERC CIP compliance overhead (BCSI handling + escort)",
             amount_usd=Decimal("1800.00"), created_at=_now(),
@@ -141,6 +137,27 @@ def _substation_sample() -> Quote:
             amount_usd=Decimal("700.00"), created_at=_now(),
         ),
     ]
+    tier_base, total = _compute_and_total(inputs, line_items)
+    q = Quote(
+        created_by=rep.id,
+        id=43,
+        customer_name="West Texas Power Cooperative",
+        customer_email="reliability@wtxpower.coop",
+        customer_company=None,
+        customer_location="Odessa, TX",
+        vertical="substation",
+        inputs=inputs.model_dump(),
+        tier_base_amount_usd=tier_base,
+        total_amount_usd=total,
+        status="sent",
+        expires_at=_now() + timedelta(days=60),
+        created_at=_now(),
+        updated_at=_now(),
+        notes="Confidential — BES Cyber System Information; do not redistribute.",
+        pdf_s3_key=None,
+    )
+    q.created_by_user = rep
+    q.line_items = line_items
     return q
 
 
