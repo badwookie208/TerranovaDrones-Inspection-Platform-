@@ -16,9 +16,11 @@ from datetime import datetime, timezone
 from enum import Enum
 from uuid import UUID, uuid4
 
+from decimal import Decimal
+
 from sqlalchemy import (
     Column, String, Integer, BigInteger, Float, Boolean, DateTime, ForeignKey,
-    Text, Index, Enum as SAEnum, UniqueConstraint, text
+    Numeric, Text, Index, Enum as SAEnum, UniqueConstraint, text
 )
 from sqlalchemy.dialects.postgresql import UUID as PgUUID, JSONB
 from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
@@ -509,4 +511,73 @@ class AuditLog(Base):
         Index("idx_audit_log_org_timestamp", "organization_id", "timestamp"),
         Index("idx_audit_log_resource", "resource_type", "resource_id"),
         Index("idx_audit_log_user", "user_id", postgresql_where="user_id IS NOT NULL"),
+    )
+
+
+class Quote(Base):
+    """Sales-team-on-site quote. Pre-customer; the customer typically
+    doesn't have an Organization row yet (quotes precede signup).
+
+    Status + vertical are VARCHAR not PG enum, matching the leads
+    precedent — lets us add new statuses without ALTER TYPE dances.
+
+    `pdf_s3_key` populated by PR β.2 (PDF render); nullable here.
+    """
+    __tablename__ = "quotes"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+    created_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    customer_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    customer_email: Mapped[str] = mapped_column(String(256), nullable=False)
+    customer_company: Mapped[str | None] = mapped_column(String(256))
+    customer_location: Mapped[str] = mapped_column(String(256), nullable=False)
+    vertical: Mapped[str] = mapped_column(String(32), nullable=False)
+    inputs: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    tier_base_amount_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    total_amount_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    pdf_s3_key: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    line_items: Mapped[list["QuoteLineItem"]] = relationship(
+        "QuoteLineItem",
+        back_populates="quote",
+        order_by="QuoteLineItem.position",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    __table_args__ = (
+        Index("idx_quotes_status_created", "status", text("created_at DESC")),
+        Index("idx_quotes_customer_email", "customer_email"),
+        Index("idx_quotes_expires_at", "expires_at"),
+    )
+
+
+class QuoteLineItem(Base):
+    """Per-quote line item (positive charges or negative discounts)."""
+    __tablename__ = "quote_line_items"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    quote_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("quotes.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str] = mapped_column(String(256), nullable=False)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    quote: Mapped["Quote"] = relationship("Quote", back_populates="line_items")
+
+    __table_args__ = (
+        Index("idx_quote_line_items_quote_position", "quote_id", "position"),
     )
