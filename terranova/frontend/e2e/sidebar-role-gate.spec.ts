@@ -83,3 +83,18 @@ test('analyst does NOT see the Audit log nav entry', async ({ page }) => {
   await expect(page.getByRole('link', { name: /Dashboard/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Audit log/ })).toHaveCount(0);
 });
+
+test('admin sees the Quotes nav entry', async ({ page }) => {
+  await mockUsersMe(page, 'admin');
+  await page.goto('/dashboard');
+
+  await expect(page.getByRole('link', { name: /Quotes/ })).toBeVisible();
+});
+
+test('viewer does NOT see the Quotes nav entry', async ({ page }) => {
+  await mockUsersMe(page, 'viewer');
+  await page.goto('/dashboard');
+
+  await expect(page.getByRole('link', { name: /Dashboard/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Quotes/ })).toHaveCount(0);
+});
