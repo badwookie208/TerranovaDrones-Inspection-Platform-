@@ -550,6 +550,17 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # design.
     ("POST", "/api/v1/leads/free-flight-request"),
     ("GET", "/api/v1/leads"),
+    # Quotes (Quote arc PR β.1) — sales-team-on-site quote workflow.
+    # All routes admin-only + intentionally cross-org: quotes pre-date
+    # Organization rows (the customer typically doesn't have an account
+    # when the quote is generated) and the founder reviewing quotes
+    # sees everyone's submission. Multi-tenant N/A by design — mirrors
+    # the leads admin-cross-org precedent. PDF render endpoint ships
+    # in PR β.2.
+    ("POST", "/api/v1/quotes"),
+    ("GET", "/api/v1/quotes"),
+    ("GET", "/api/v1/quotes/{quote_id}"),
+    ("PATCH", "/api/v1/quotes/{quote_id}"),
 }
 
 
