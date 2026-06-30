@@ -94,6 +94,52 @@ test('viewer hitting a quote detail sees the forbidden panel', async ({ page }) 
   await expect(page.getByTestId('quote-forbidden')).toBeVisible();
 });
 
+test('admin can download the quote PDF', async ({ page }) => {
+  await mockUsersMe(page, 'admin');
+  await page.route('**/api/v1/quotes/7', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 7,
+        created_at: NOW,
+        updated_at: NOW,
+        created_by: null,
+        customer_name: 'Acme Solar',
+        customer_email: 'ops@acme-solar.com',
+        customer_company: null,
+        customer_location: 'Midland, TX',
+        vertical: 'solar',
+        inputs: { vertical: 'solar' },
+        tier_base_amount_usd: '1700.00',
+        total_amount_usd: '1700.00',
+        status: 'draft',
+        expires_at: NOW,
+        pdf_s3_key: null,
+        notes: null,
+        line_items: [],
+      }),
+    }),
+  );
+
+  let pdfRequested = false;
+  await page.route('**/api/v1/quotes/7/pdf', (route: Route) => {
+    pdfRequested = true;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/pdf',
+      body: Buffer.from('%PDF-FAKE'),
+    });
+  });
+
+  await page.goto('/admin/quotes/7');
+  await expect(page.getByTestId('download-pdf')).toBeVisible();
+  await page.getByTestId('download-pdf').click();
+  // Wait for the button to flip back from "Downloading…" to "Download PDF"
+  await expect(page.getByTestId('download-pdf')).toContainText('Download PDF', { timeout: 5000 });
+  expect(pdfRequested).toBe(true);
+});
+
 test('error state shows production-facing copy + back link', async ({ page }) => {
   await mockUsersMe(page, 'admin');
   await page.route('**/api/v1/quotes/9999', (route: Route) =>

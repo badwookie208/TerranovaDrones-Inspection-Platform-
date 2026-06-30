@@ -561,6 +561,7 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/quotes"),
     ("GET", "/api/v1/quotes/{quote_id}"),
     ("PATCH", "/api/v1/quotes/{quote_id}"),
+    ("GET", "/api/v1/quotes/{quote_id}/pdf"),
 }
 
 

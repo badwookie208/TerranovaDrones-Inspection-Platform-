@@ -13,7 +13,7 @@ PDF render (`GET /api/v1/quotes/{id}/pdf`) ships in PR β.2.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -24,7 +24,7 @@ from app.schemas.quote import (
     QuoteRead,
     QuoteUpdate,
 )
-from app.services import quote_service
+from app.services import quote_pdf, quote_service
 
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
@@ -80,3 +80,23 @@ async def update_quote_endpoint(
     if quote is None:
         raise HTTPException(status_code=404, detail="quote not found")
     return QuoteRead.model_validate(quote)
+
+
+@router.get("/{quote_id}/pdf")
+async def get_quote_pdf_endpoint(
+    quote_id: int,
+    _user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """Render + stream the quote as a PDF. Render-on-demand (no cache
+    in v1) — every GET re-renders. ~1-2s per call for typical quotes."""
+    quote = await quote_service.get_quote(session, quote_id)
+    if quote is None:
+        raise HTTPException(status_code=404, detail="quote not found")
+    pdf_bytes = quote_pdf.render_quote_pdf(quote)
+    filename = f"quote-{quote.created_at.year}-{quote.id:04d}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )

@@ -1,7 +1,9 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { Download } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,6 +13,8 @@ import {
   type Quote,
   useQuoteDetail,
 } from '@/hooks/use-quotes';
+import { API_BASE_URL } from '@/lib/api';
+import { useAppAuth } from '@/lib/auth';
 
 function formatUsd(amount: string | number): string {
   const n = typeof amount === 'string' ? parseFloat(amount) : amount;
@@ -85,6 +89,39 @@ export default function QuoteDetailPage() {
 }
 
 function QuoteDetailView({ quote }: { quote: Quote }) {
+  const { getToken } = useAppAuth();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  async function handleDownload() {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const token = await getToken();
+      const res = await fetch(`${API_BASE_URL}/api/v1/quotes/${quote.id}/pdf`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`PDF download failed (HTTP ${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `quote-${new Date(quote.created_at).getFullYear()}-${String(quote.id).padStart(4, '0')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(
+        process.env.NODE_ENV !== 'production'
+          ? (err as Error).message
+          : "We couldn't download the PDF. Please try again.",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <div className="container mx-auto max-w-4xl px-4 py-6 space-y-6" data-testid="quote-detail">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -176,10 +213,27 @@ function QuoteDetailView({ quote }: { quote: Quote }) {
         </Card>
       )}
 
+      {downloadError && (
+        <div
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          data-testid="download-error"
+        >
+          {downloadError}
+        </div>
+      )}
+
       <div className="flex justify-end gap-2">
         <Link href="/admin/quotes/new">
           <Button variant="outline">Create another quote</Button>
         </Link>
+        <Button
+          onClick={handleDownload}
+          disabled={downloading}
+          data-testid="download-pdf"
+        >
+          <Download className="h-4 w-4 mr-1.5" />
+          {downloading ? 'Downloading…' : 'Download PDF'}
+        </Button>
       </div>
     </div>
   );
