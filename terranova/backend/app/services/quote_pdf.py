@@ -26,6 +26,31 @@ from app.reporting.renderer import TEMPLATES_DIR
 
 _QUOTE_TEMPLATE = "quote.html"
 
+# Terranova brand info baked into every quote. Env-overridable so a future
+# white-label or pilot-team variation doesn't need a code change.
+import os
+
+COMPANY_NAME = "Terranova Drones LLC"
+# Catch-all org email shown on the PDF when no specific rep is attached
+# to the quote (e.g. seed data, automation, or a deleted rep account).
+# Override per deployment via QUOTE_FALLBACK_EMAIL.
+COMPANY_FALLBACK_EMAIL = os.environ.get(
+    "QUOTE_FALLBACK_EMAIL", "info@terranovadrones.com"
+)
+COMPANY_WEBSITE = os.environ.get(
+    "QUOTE_CONTACT_WEBSITE", "www.terranovadrones.com"
+)
+
+# Processing time / delivery turnaround is deliberately NOT on the quote.
+# Reality varies by site size + complexity (founder call 2026-06-30); a
+# committed-in-writing SLA on every quote would over-promise on big sites
+# and under-promise on small ones. Communicate ETAs per-engagement instead.
+
+_VERTICAL_LABELS = {
+    "solar": "Solar PV",
+    "substation": "Substation",
+}
+
 
 def _jinja_env() -> Environment:
     return Environment(
@@ -44,12 +69,12 @@ def _format_usd(value: str | Decimal | float | int) -> str:
 # the PDF's site-details table. Anything not in the map renders as Title Case
 # from the key itself, so adding a new descriptive input doesn't break the PDF.
 _INPUT_LABELS: dict[str, str] = {
-    "mw": "System size (MW)",
-    "substations": "Number of substations",
-    "inspections_per_year": "Inspections per year",
-    "travel_distance_miles": "Travel distance (miles)",
-    "years": "Contract length (years)",
-    "acreage": "Acreage",
+    "mw": "System size",
+    "substations": "Substations",
+    "inspections_per_year": "Inspection cadence",
+    "travel_distance_miles": "Distance to site",
+    "years": "Contract length",
+    "acreage": "Site acreage",
     "panel_count": "Panel count",
     "array_type": "Array type",
     "vendor_mix": "Vendor mix",
@@ -69,6 +94,95 @@ def _humanize_key(key: str) -> str:
     return key.replace("_", " ").capitalize()
 
 
+def _format_value(key: str, value: object) -> str:
+    """Friendly display formatting for descriptive input values."""
+    if value is None or value == "":
+        return ""
+    if key == "mw":
+        return f"{value} MW"
+    if key == "inspections_per_year":
+        n = int(value) if isinstance(value, (int, float)) else value
+        return "1 per year" if n == 1 else f"{n} per year"
+    if key == "travel_distance_miles":
+        try:
+            return f"{int(value):,} mi"
+        except (TypeError, ValueError):
+            return f"{value} mi"
+    if key == "years":
+        n = int(value) if isinstance(value, (int, float)) else value
+        return "1 year" if n == 1 else f"{n} years"
+    if key == "acreage":
+        try:
+            return f"{float(value):,.1f} acres"
+        except (TypeError, ValueError):
+            return f"{value} acres"
+    if key == "panel_count":
+        try:
+            return f"{int(value):,} panels"
+        except (TypeError, ValueError):
+            return str(value)
+    if key == "bay_count":
+        try:
+            return f"{int(value):,} bays"
+        except (TypeError, ValueError):
+            return str(value)
+    if key == "substations":
+        try:
+            n = int(value)
+            return "1 substation" if n == 1 else f"{n:,} substations"
+        except (TypeError, ValueError):
+            return str(value)
+    if key == "array_type":
+        return {"tracker": "Single-axis tracker", "fixed": "Fixed tilt"}.get(str(value), str(value).capitalize())
+    if key == "vendor_mix":
+        return {"single": "Single vendor", "multi": "Multi-vendor"}.get(str(value), str(value).capitalize())
+    if key == "voltage_class":
+        return {
+            "mv": "Medium voltage (<69 kV)",
+            "hv": "High voltage (69–230 kV)",
+            "ehv": "Extra-high voltage (>230 kV)",
+        }.get(str(value), str(value).upper())
+    if key == "nerc_cip_scope":
+        return {
+            "none": "Non-CIP",
+            "ceii": "CEII",
+            "bcsi": "BCSI / BES Cyber System Information",
+        }.get(str(value), str(value).upper())
+    return str(value)
+
+
+def _rep_block(quote: Quote) -> dict[str, str]:
+    """Resolve the contact block shown to the customer.
+
+    Prefers the rep / pilot who created this quote (their full_name +
+    work email), falls back to the org-wide info@ address when no rep
+    is attached. Title is the user role rendered as 'Pilot' / 'Sales'
+    style; admins are framed as 'Pilot in Command' since the founder
+    is the canonical day-1 admin.
+    """
+    rep = getattr(quote, "created_by_user", None)
+    if rep is None:
+        return {
+            "contact_label": "General inquiries",
+            "rep_name": COMPANY_NAME,
+            "rep_email": COMPANY_FALLBACK_EMAIL,
+            "rep_title": "",
+        }
+    role = (getattr(rep, "role", "") or "").lower()
+    role_title = {
+        "admin": "Pilot in Command",
+        "analyst": "Inspection Analyst",
+        "field_tech": "Field Technician",
+        "viewer": "",
+    }.get(role, role.replace("_", " ").title() if role else "")
+    return {
+        "contact_label": "Prepared by",
+        "rep_name": rep.full_name or rep.email,
+        "rep_email": rep.email,
+        "rep_title": role_title,
+    }
+
+
 def build_quote_view_model(quote: Quote) -> dict[str, Any]:
     """Convert a Quote ORM row into the dict shape the template expects."""
     # Stable display order for inputs: formula drivers first, then descriptive.
@@ -80,7 +194,10 @@ def build_quote_view_model(quote: Quote) -> dict[str, Any]:
             continue
         if value is None or value == "":
             continue
-        input_rows.append({"label": label, "value": str(value)})
+        formatted = _format_value(key, value)
+        if not formatted:
+            continue
+        input_rows.append({"label": label, "value": formatted})
 
     line_items = [
         {
@@ -107,17 +224,28 @@ def build_quote_view_model(quote: Quote) -> dict[str, Any]:
             "created_at": quote.created_at,
             "notes": quote.notes,
         },
+        "vertical_label": _VERTICAL_LABELS.get(quote.vertical, quote.vertical.capitalize()),
         "input_rows": input_rows,
         "line_items": line_items,
+        "company": {
+            "name": COMPANY_NAME,
+            "website": COMPANY_WEBSITE,
+            "fallback_email": COMPANY_FALLBACK_EMAIL,
+        },
+        "rep": _rep_block(quote),
         "generated_at": datetime.now(timezone.utc),
     }
 
 
-def render_quote_html(quote: Quote) -> str:
+def render_quote_html(quote: Quote, *, template_name: str | None = None) -> str:
     """Render the quote template to HTML (no PDF). Useful for tests +
-    future on-screen quote preview."""
+    future on-screen quote preview.
+
+    `template_name` defaults to the production template `quote.html`.
+    Overridden during visual-iteration to compare alternate templates.
+    """
     env = _jinja_env()
-    template = env.get_template(_QUOTE_TEMPLATE)
+    template = env.get_template(template_name or _QUOTE_TEMPLATE)
     return template.render(**build_quote_view_model(quote))
 
 
@@ -131,9 +259,10 @@ def render_quote_pdf(
     quote: Quote,
     *,
     writer: Callable[[str, str | None], bytes] | None = None,
+    template_name: str | None = None,
 ) -> bytes:
     """Render the quote to PDF bytes. Tests inject `writer` to skip
     the WeasyPrint dependency."""
-    html = render_quote_html(quote)
+    html = render_quote_html(quote, template_name=template_name)
     use = writer or _default_pdf_writer
     return use(html, str(TEMPLATES_DIR))

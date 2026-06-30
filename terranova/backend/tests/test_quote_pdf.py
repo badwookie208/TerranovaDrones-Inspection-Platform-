@@ -11,8 +11,11 @@ from decimal import Decimal
 
 import pytest
 
-from app.db.models import Quote, QuoteLineItem
+from uuid import uuid4
+
+from app.db.models import Quote, QuoteLineItem, User, UserRole
 from app.services.quote_pdf import (
+    COMPANY_FALLBACK_EMAIL,
     build_quote_view_model,
     render_quote_html,
     render_quote_pdf,
@@ -143,3 +146,84 @@ def test_render_quote_html_handles_no_line_items():
     html = render_quote_html(q)
     assert "Travel surcharge" not in html
     assert "$1,700.00" in html  # tier base still appears
+
+
+# ---- Rep block (PDF template visual pass 2026-06-30) ----
+
+def _make_rep(full_name="Cody Reyes", email="cody@terranovadrones.com", role=UserRole.ADMIN):
+    return User(
+        id=uuid4(), organization_id=uuid4(), clerk_user_id="rep",
+        email=email, full_name=full_name, role=role,
+    )
+
+
+def test_rep_block_uses_attached_user():
+    """When Quote.created_by_user is populated, the From block surfaces
+    the rep's name + email, not the org-wide fallback."""
+    q = _make_quote()
+    q.created_by_user = _make_rep()
+    vm = build_quote_view_model(q)
+    assert vm["rep"]["contact_label"] == "Prepared by"
+    assert vm["rep"]["rep_name"] == "Cody Reyes"
+    assert vm["rep"]["rep_email"] == "cody@terranovadrones.com"
+    assert vm["rep"]["rep_title"] == "Pilot in Command"
+
+
+def test_rep_block_falls_back_to_company_when_no_user():
+    """A quote with no rep (created_by_user=None) shows the catch-all
+    info@ inbox so the customer still has somewhere to reply."""
+    q = _make_quote()
+    q.created_by_user = None
+    vm = build_quote_view_model(q)
+    assert vm["rep"]["contact_label"] == "General inquiries"
+    assert vm["rep"]["rep_email"] == COMPANY_FALLBACK_EMAIL
+
+
+def test_rep_block_role_mapping():
+    """Each UserRole maps to a customer-friendly title."""
+    q = _make_quote()
+    q.created_by_user = _make_rep(role=UserRole.ANALYST)
+    assert build_quote_view_model(q)["rep"]["rep_title"] == "Inspection Analyst"
+    q.created_by_user = _make_rep(role=UserRole.FIELD_TECH)
+    assert build_quote_view_model(q)["rep"]["rep_title"] == "Field Technician"
+
+
+# ---- Smart input-value formatting ----
+
+def test_input_formatting_humanizes_descriptive_values():
+    """Descriptive inputs render with units + friendly enum labels so the
+    PDF reads like a quote, not a JSON dump."""
+    q = _make_quote(
+        inputs={
+            "vertical": "solar",
+            "mw": 75.0,
+            "inspections_per_year": 2,
+            "travel_distance_miles": 180,
+            "panel_count": 12000,
+            "array_type": "tracker",
+        },
+    )
+    rows_by_label = {r["label"]: r["value"] for r in build_quote_view_model(q)["input_rows"]}
+    assert rows_by_label["System size"] == "75.0 MW"
+    assert rows_by_label["Inspection cadence"] == "2 per year"
+    assert rows_by_label["Distance to site"] == "180 mi"
+    assert rows_by_label["Panel count"] == "12,000 panels"
+    assert rows_by_label["Array type"] == "Single-axis tracker"
+
+
+def test_input_formatting_handles_substation_enums():
+    q = _make_quote(
+        vertical="substation",
+        inputs={
+            "vertical": "substation",
+            "substations": 4,
+            "inspections_per_year": 1,
+            "travel_distance_miles": 60,
+            "voltage_class": "hv",
+            "nerc_cip_scope": "bcsi",
+        },
+    )
+    rows_by_label = {r["label"]: r["value"] for r in build_quote_view_model(q)["input_rows"]}
+    assert rows_by_label["Substations"] == "4 substations"
+    assert "High voltage" in rows_by_label["Voltage class"]
+    assert "BCSI" in rows_by_label["NERC CIP scope"]

@@ -1,9 +1,9 @@
-{# Quote PDF template — first draft (Quote arc PR β.2).
-   Visual review by the founder is the next step post-merge. Tweak
-   logo placement, copy, brand colors, footer disclaimer text, then
-   iterate. Drift-guard: keep the input_rows + line_items loops below
-   intact — build_quote_view_model in app/services/quote_pdf.py pins
-   the dict shape. #}
+{# Quote PDF template — visual-guru pass 2026-06-30.
+   Brand palette derived from the Terranova Drones logo: deep navy
+   primary + mid-blue accent. Single-page sales artifact, US Letter,
+   readable + professional. Drift-guard: build_quote_view_model in
+   app/services/quote_pdf.py pins the dict shape — keep the input_rows
+   and line_items loop variables intact. #}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -16,41 +16,48 @@
   {# ===== HEADER ===== #}
   <header class="page-header">
     <div class="brand">
-      <p class="brand-name">Terranova Drones Platform</p>
-      <p class="brand-tagline">Aerial thermal inspections for solar &amp; substations</p>
+      <img src="terranova-drones-logo.png" alt="Terranova Drones" class="brand-logo">
     </div>
     <div class="header-meta">
-      <p class="eyebrow">Quote</p>
+      <p class="quote-label">Quote</p>
       <p class="quote-number">{{ quote.number }}</p>
+      <p class="quote-issued">Issued {{ quote.created_at.strftime('%b %d, %Y') }}</p>
     </div>
   </header>
 
-  {# ===== ADDRESSES ===== #}
+  {# ===== PARTIES ===== #}
   <section class="parties">
-    <div>
-      <p class="eyebrow">From</p>
-      <p><strong>Terranova Drones Platform</strong></p>
-      <p>app.terranovadronesplatform.com</p>
+    <div class="party-block">
+      <p class="party-label">{{ rep.contact_label }}</p>
+      <p class="party-name">{{ rep.rep_name }}</p>
+      {% if rep.rep_title %}<p class="party-detail party-detail-emph">{{ rep.rep_title }} · Terranova Drones LLC</p>{% else %}<p class="party-detail party-detail-emph">Terranova Drones LLC</p>{% endif %}
+      <p class="party-detail">{{ rep.rep_email }}</p>
+      <p class="party-detail">{{ company.website }}</p>
     </div>
-    <div>
-      <p class="eyebrow">To</p>
-      <p><strong>{{ quote.customer_name }}</strong></p>
-      {% if quote.customer_company %}<p>{{ quote.customer_company }}</p>{% endif %}
-      <p>{{ quote.customer_location }}</p>
-      <p>{{ quote.customer_email }}</p>
+    <div class="party-block">
+      <p class="party-label">Prepared for</p>
+      <p class="party-name">{{ quote.customer_name }}</p>
+      {% if quote.customer_company %}<p class="party-detail">{{ quote.customer_company }}</p>{% endif %}
+      <p class="party-detail">{{ quote.customer_location }}</p>
+      <p class="party-detail">{{ quote.customer_email }}</p>
     </div>
-    <div>
-      <p class="eyebrow">Details</p>
-      <p><strong>Vertical:</strong> {{ quote.vertical | capitalize }}</p>
-      <p><strong>Issued:</strong> {{ quote.created_at.strftime('%b %d, %Y') }}</p>
-      <p><strong>Valid until:</strong> {{ quote.expires_at.strftime('%b %d, %Y') }}</p>
+    <div class="party-block party-block-meta">
+      <p class="party-label">Engagement</p>
+      <p class="party-detail">
+        <span class="meta-key">Service</span>
+        <span class="meta-value">{{ vertical_label }}</span>
+      </p>
+      <p class="party-detail">
+        <span class="meta-key">Valid until</span>
+        <span class="meta-value">{{ quote.expires_at.strftime('%b %d, %Y') }}</span>
+      </p>
     </div>
   </section>
 
   {# ===== SITE DETAILS ===== #}
   {% if input_rows %}
-  <section>
-    <h2>Site details</h2>
+  <section class="section">
+    <h2 class="section-heading">Scope of work</h2>
     <table class="details-table">
       <tbody>
         {% for row in input_rows %}
@@ -65,30 +72,33 @@
   {% endif %}
 
   {# ===== PRICING ===== #}
-  <section>
-    <h2>Pricing</h2>
+  <section class="section">
+    <h2 class="section-heading">Investment</h2>
     <table class="pricing-table">
       <thead>
         <tr>
-          <th class="col-label">Item</th>
+          <th class="col-label">Line item</th>
           <th class="col-amount">Amount</th>
         </tr>
       </thead>
       <tbody>
         <tr class="tier-base">
-          <td>Inspection program — base</td>
+          <td>
+            <span class="line-primary">Inspection program — base</span>
+            <span class="line-secondary">{{ vertical_label }} inspection package</span>
+          </td>
           <td class="amount">{{ quote.tier_base_display }}</td>
         </tr>
         {% for li in line_items %}
-        <tr class="{% if li.is_credit %}credit{% endif %}">
+        <tr class="{% if li.is_credit %}credit{% else %}charge{% endif %}">
           <td>{{ li.label }}</td>
           <td class="amount">{{ li.amount_display }}</td>
         </tr>
         {% endfor %}
       </tbody>
       <tfoot>
-        <tr>
-          <th class="col-label">Total</th>
+        <tr class="total-row">
+          <th class="total-label">Total investment</th>
           <th class="amount total-amount">{{ quote.total_display }}</th>
         </tr>
       </tfoot>
@@ -96,19 +106,20 @@
   </section>
 
   {# ===== TERMS ===== #}
-  <section class="terms">
-    <h2>Terms</h2>
-    <ul>
-      <li>This quote is valid until {{ quote.expires_at.strftime('%B %d, %Y') }}.</li>
-      <li>Pricing assumes standard inspection scope; additional surcharges may apply for special site conditions discovered during the engagement.</li>
-      <li>Inspection scheduling is subject to weather windows + customer site access.</li>
-      <li>To accept, reply to this quote at the email address above.</li>
+  <section class="section terms-section">
+    <h2 class="section-heading">Terms</h2>
+    <ul class="terms-list">
+      <li>This quote is valid through <strong>{{ quote.expires_at.strftime('%B %d, %Y') }}</strong>.</li>
+      <li>Pricing assumes standard inspection scope. Additional surcharges may apply for special site conditions discovered during the engagement.</li>
+      <li>Inspection scheduling is subject to weather windows and customer site access.</li>
+      <li>To accept this quote, reply to <strong>{{ rep.rep_email }}</strong> and we will confirm a flight window.</li>
     </ul>
   </section>
 
   {# ===== FOOTER ===== #}
   <footer class="page-footer">
-    <p>Generated {{ generated_at.strftime('%b %d, %Y') }} · Quote {{ quote.number }}</p>
+    <p class="footer-brand">Terranova Drones LLC · Aerial thermal inspections for solar &amp; substations</p>
+    <p class="footer-meta">{{ company.fallback_email }} · {{ company.website }} · Generated {{ generated_at.strftime('%b %d, %Y') }}</p>
   </footer>
 
 </body>

@@ -555,6 +555,16 @@ class Quote(Base):
         lazy="selectin",
     )
 
+    # The sales rep / pilot who created the quote. Eager-loaded so PDF
+    # render (sync code) can read rep.full_name + rep.email without a
+    # separate async session round-trip. Nullable because the FK is
+    # ON DELETE SET NULL — historical quotes survive rep account deletion.
+    created_by_user: Mapped["User | None"] = relationship(
+        "User",
+        foreign_keys=[created_by],
+        lazy="selectin",
+    )
+
     __table_args__ = (
         Index("idx_quotes_status_created", "status", text("created_at DESC")),
         Index("idx_quotes_customer_email", "customer_email"),
