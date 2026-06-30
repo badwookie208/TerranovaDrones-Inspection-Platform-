@@ -1,9 +1,10 @@
 # Quote system arc — sales-team-on-site PDF quoting (2026-06-30)
 
-**Status:** SCOPED. 4 load-bearing decisions resolved via AskUserQuestion;
-pricing-formula specifics deferred to PR β. PR α (this memo) ready to
-merge; PR β unblocked once founder fills the pricing-formula stubs in
-the open-questions section.
+**Status:** SCOPED + pricing formulas locked. All load-bearing decisions
+resolved via AskUserQuestion; both solar (Q1) and substation (Q2)
+tier-base formulas finalized 2026-06-30 same session. PR α (this memo)
+ready to merge; **PR β fully unblocked** and can start immediately
+after merge.
 
 **Source analysis:** session-level pivot 2026-06-30. Move #2 PR β
 (`/get-started` lead-intake form at #235) shipped on the assumption
@@ -62,9 +63,11 @@ a tablet because that's what one person can carry to a site.
 | D3 | Pricing inputs scope | **Full estimator** (vertical-specific multi-field forms — see "Quote inputs" below). Out-of-scope-for-v1-tier-pricing was rejected; full estimator is the v1 target. |
 | D4 | Persistence | **Yes — `quotes` table with status + expiry.** Status enum (`draft / sent / accepted / declined / expired`); `expires_at` default +60 days. Pairs with future status-transition workflow. |
 | D5 | Pricing formula structure | **Hybrid: auto tier-base + editable line items + manual override total.** `quote_line_items` table for the variable part. Tier base is auto-calculated from form inputs; rep can add line items (travel surcharge, multi-year discount, etc.) and override the final total. Matches on-site negotiation reality. |
-| D6 | Solar quote inputs | **Standard set (8 fields):** acreage, panel count, MW, inspection frequency, payload type (M3T / H30T), travel distance (miles), array type (tracker / fixed), vendor mix (single / multi). |
-| D7 | Substation quote inputs | **Standard set (6 fields):** bay count, voltage class, inspection frequency, NERC CIP scope (none / CEII / BCSI), UV corona add-on (yes / no), travel distance (miles). |
+| D6 | Solar quote inputs | **7 fields:** MW + inspection frequency + travel distance (formula drivers); acreage + panel count + array type + vendor mix (descriptive metadata for PDF, NOT formula drivers). Payload type dropped — see D9. |
+| D7 | Substation quote inputs | **6 fields:** substation count + inspection frequency + travel distance (formula drivers); bay count + voltage class + NERC CIP scope (descriptive metadata for PDF, NOT formula drivers — see D10). |
 | D8 | Quote expiry default | **60 days.** Configurable per-quote via the form; covers enterprise procurement cycles without being absurdly long. |
+| D9 | Solar tier-base formula | **`tier_base = (MW × $4 × years) + (inspections × $1,500) + travel_surcharge`** where `travel_surcharge = $0` (<50mi) / `$500` (50-200mi) / `$1,000` (200+mi). Payload type, array type, vendor mix do NOT enter the formula — handled as descriptive metadata + optional line items (special payload becomes a quick-add line-item template). |
+| D10 | Substation tier-base formula | **`tier_base = $2,400 (annual platform fee) + (substations × inspections × $3,500) + travel_surcharge`** with the same travel-surcharge brackets as solar. Matches the public `/pricing` tier exactly. Bay count, voltage class, NERC CIP scope, UV corona do NOT enter the formula — all handled as descriptive metadata + quick-add line-item templates rep adds per-quote. Rationale: founder doesn't have firm pricing for voltage tiers / NERC CIP brackets / per-bay multipliers yet; line-item flexibility lets reps quote each deal appropriately while quote-list data (PR δ) accumulates pricing signal. Tighten formula in a future arc once patterns emerge. |
 
 ## Quote workflow (sales-rep lifecycle)
 
@@ -126,8 +129,27 @@ Hybrid per D5. Two layers:
 
 `compute_tier_base(vertical, inputs) → Decimal`
 
-Inputs per D6 (solar) or D7 (substation). Formula stubs **OPEN
-QUESTIONS** below — founder fills before PR β starts implementation.
+Formulas locked per D9 (solar) + D10 (substation):
+
+**Solar:**
+```python
+tier_base = (mw * 4 * years) + (inspections * 1500) + travel_surcharge(miles)
+
+def travel_surcharge(miles: int) -> int:
+    if miles < 50:   return 0
+    if miles <= 200: return 500
+    return 1000
+```
+
+**Substation:**
+```python
+tier_base = 2400 + (substations * inspections * 3500) + travel_surcharge(miles)
+# travel_surcharge() same as solar
+```
+
+Both formulas match the public `/pricing` page tiers — internal
+quotes are not more expensive than the public anchor for the
+formula portion (line items + overrides may diverge per deal).
 
 ### Layer 2: line items + override (rep-driven)
 
@@ -137,6 +159,28 @@ discounts). Final `total_amount_usd` field is independently editable
 This gives the rep room to negotiate without fighting the formula.
 PDF shows the breakdown (tier base + each line item + override
 delta if any) so the customer sees what they're getting.
+
+### Quick-add line-item templates (PR γ)
+
+The form's line-item editor surfaces these as one-tap shortcuts so
+the rep doesn't retype the label every time:
+
+**Solar:**
+- Special payload (UV / multispectral / LIDAR) — $ entered per-quote
+- Multi-year discount — % or $ entered per-quote
+- Expedited turnaround — $ entered per-quote
+
+**Substation:**
+- NERC CIP compliance overhead (any classification) — $ per-quote
+- UV corona inspection add-on — $ per-quote
+- HV / EHV voltage premium — $ per-quote
+- Per-bay multiplier (when >N bays warrant) — $ per-quote
+- Multi-year discount — % or $ per-quote
+- Expedited turnaround — $ per-quote
+
+Labels are pinned in `app/services/pricing.py::QUICK_ADD_TEMPLATES`
+so PR γ frontend reads them via an endpoint or constant; future
+adjustments touch one file.
 
 ## PR decomposition
 
@@ -200,31 +244,15 @@ delta if any) so the customer sees what they're getting.
 
 ## Open questions to resolve mid-arc
 
-**Q1 (BLOCKS PR β): Solar tier-base formula.** What's the formula?
-Founder input needed. Strawman starting point from #234's public
-tiers ($4/MW/yr + $1500/inspection) is just two of the 8 inputs;
-need to know how the other 6 affect price:
+**Q1 ✅ RESOLVED:** Solar tier-base formula locked in D9.
 
-- **Payload type (M3T vs H30T):** flat $X premium for H30T? Or %?
-- **Travel distance:** $/mile beyond X-mile free zone? Tiered?
-- **Tracker vs fixed:** flight-time multiplier (e.g. tracker × 1.2)?
-- **Vendor mix (single vs multi):** QC-overhead surcharge?
-- **Acreage vs panel count:** which one drives the tier band (or both)?
-
-Recommend: founder pastes his actual current pricing thinking; I
-translate to formula + add unit tests during PR β.
-
-**Q2 (BLOCKS PR β): Substation tier-base formula.** Same shape:
-
-- **Bay count:** $/bay base?
-- **Voltage class:** transmission-HV multiplier vs distribution-MV?
-- **NERC CIP scope:** none / CEII / BCSI surcharge brackets?
-- **UV corona add-on:** flat $X per inspection?
-- **Travel distance:** same as solar?
+**Q2 ✅ RESOLVED:** Substation tier-base formula locked in D10
+(simplified to match public `/pricing` tier; surcharges handled as
+quick-add line items until real pricing data accumulates).
 
 **Q3 (BLOCKS PR γ): customer-info field set.** Strawman: name + email
 + company + location. Need anything else for v1? (phone, billing
-address, PO number, accounting contact?)
+address, PO number, accounting contact?) Cheap to add later.
 
 **Q4 (defers to PR δ): expiry-warning threshold.** 7 days is a
 strawman; founder may want different cadence (3-day urgent vs 14-day
@@ -243,10 +271,18 @@ field-sales is the primary funnel, is the web form
 Default in this arc: leave as-is. Decide post-arc once first quotes
 flow through.
 
+**Q7 (defers post-arc): substation pricing-formula tightening.**
+D10 deliberately keeps substation simple (matching public tier) with
+voltage / NERC CIP / per-bay surcharges as line items rather than
+formula. Once 10-20 substation quotes have flowed through PR δ's
+list view, patterns should emerge — at that point a follow-up arc
+can lock in per-voltage-band tiers + NERC CIP brackets + bay
+multipliers with real data anchors.
+
 ## Effort estimate
 
 - **Code:** ~2400-3100 LOC across 4 PRs (~12-20 hours session time depending on PDF template polish)
-- **Owner-driven:** ~1-2 hours for Q1+Q2 pricing-formula answers (the only PR-β blocker); the form-shape decisions are locked
+- **Owner-driven:** ✅ Q1+Q2 resolved this session; no further input needed to start PR β
 - **Owner-driven (one-time):** PDF template visual review on first PR β draft (logo placement, line-item formatting, footer disclaimer — same review surface as inspection-report.html)
 - **Sequencing:** PR α merges standalone (this memo); PR β starts once Q1+Q2 answered; PR γ depends on PR β endpoints; PR δ depends on PR γ for the create flow but PR δ list view could ship parallel to γ if needed
 
