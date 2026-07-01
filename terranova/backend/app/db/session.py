@@ -10,12 +10,14 @@ from app.core.config import get_settings
 
 _settings = get_settings()
 
-# NullPool in tests avoids cross-event-loop pool reuse under pytest-asyncio.
-_engine_kwargs: dict = dict(echo=False, future=True)
-if _settings.env == "test":
-    _engine_kwargs["poolclass"] = NullPool
-else:
-    _engine_kwargs["pool_pre_ping"] = True
+# NullPool everywhere. In tests it avoids cross-event-loop pool reuse under
+# pytest-asyncio. In prod it's the connection config that reliably talks to
+# Render's managed Postgres over TLS: the pooled engine with pool_pre_ping hit
+# "connection was closed in the middle of operation" at runtime while alembic's
+# NullPool connected fine on the identical URL/credential (2026-07-01 incident).
+# Fresh connection per checkout is acceptable at pre-pilot volume; revisit
+# pooling once traffic warrants and the root interaction is understood.
+_engine_kwargs: dict = dict(echo=False, future=True, poolclass=NullPool)
 
 # Managed Postgres (Render) requires TLS; asyncpg needs an explicit ssl
 # arg. Empty for loopback dev/test. See Settings.db_connect_args.

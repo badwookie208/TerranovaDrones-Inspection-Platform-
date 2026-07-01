@@ -32,4 +32,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --loop asyncio (not uvloop): asyncpg's TLS handshake to Render's managed
+# Postgres fails under uvloop with "connection was closed in the middle of
+# operation", while the same connection succeeds under the standard asyncio
+# loop (which alembic's pre-deploy uses). See the 2026-07-01 prod incident.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "asyncio"]
