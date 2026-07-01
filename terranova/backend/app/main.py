@@ -9,7 +9,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1 import api_router
 from app.core.config import get_settings
@@ -44,11 +43,14 @@ async def lifespan(_app: FastAPI):
 
     # Validate that defect codes referenced by correlation rules exist in the
     # seeded taxonomy. This is a best-effort sanity check on seed data, NOT a
-    # startup gate: any DB error (table missing before the first migration, or
-    # a transient connectivity blip during a deploy) must be swallowed so it
-    # can't take down the whole API. Render's /health probe owns real DB-
-    # liveness — a genuinely dead DB gets the instance recycled, not this
-    # check. A real taxonomy mismatch still raises (ValueError, not caught).
+    # startup gate: it must NEVER take down the whole API. The first DB
+    # connection a fresh container makes can lose a startup race and raise a
+    # raw driver error (asyncpg ConnectionDoesNotExistError: "connection was
+    # closed in the middle of operation") that is NOT a SQLAlchemyError, so we
+    # catch broadly. Real DB-liveness is owned by the /health probe, which
+    # Render retries until a connection succeeds (as the worker does) and uses
+    # to recycle a genuinely dead instance. A real taxonomy mismatch surfaces
+    # via the logged warning rather than crashing prod boot.
     try:
         async with AsyncSessionLocal() as session:
             result = await session.execute(
@@ -58,8 +60,8 @@ async def lifespan(_app: FastAPI):
             if codes:
                 validate_codes_against_taxonomy(codes)
                 log.info("taxonomy_validated", code_count=len(codes))
-    except SQLAlchemyError as e:
-        log.warning("taxonomy_validation_skipped", error=str(e.orig) if e.orig else str(e))
+    except Exception as e:  # noqa: BLE001 — best-effort check must not gate boot
+        log.warning("taxonomy_validation_skipped", error=str(getattr(e, "orig", None) or e))
 
     yield
     log.info("shutdown")

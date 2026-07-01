@@ -6,6 +6,7 @@ DB returns 503. Render's auto-recycle keys off this signal.
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 
 async def test_health_returns_ok_when_db_reachable(client):
@@ -61,21 +62,27 @@ async def test_health_returns_503_on_query_timeout(client):
     assert r.json()["reason"] == "db"
 
 
-async def test_lifespan_survives_db_error_at_startup():
-    """The startup taxonomy check is best-effort: a DB error (missing
-    table pre-migration, or a transient 'connection was closed in the
-    middle of operation' blip during a deploy) must NOT crash the app
-    boot, else uvicorn never binds a port and the deploy fails. Regression
+@pytest.mark.parametrize(
+    "exc",
+    [
+        # SQLAlchemy-wrapped error (e.g. missing table pre-migration).
+        OperationalError("SELECT 1", {}, Exception("boom")),
+        # RAW driver error, NOT a SQLAlchemyError and with no .orig — this is
+        # what actually crashed prod on 2026-07-01: asyncpg
+        # ConnectionDoesNotExistError from a fresh-container startup race.
+        RuntimeError("connection was closed in the middle of operation"),
+    ],
+)
+async def test_lifespan_survives_db_error_at_startup(exc):
+    """The startup taxonomy check is best-effort and must NEVER crash the
+    app boot, else uvicorn never binds a port and the deploy fails. Must
+    survive both SQLAlchemy-wrapped AND raw driver exceptions. Regression
     for the 2026-07-01 prod incident."""
-    from sqlalchemy.exc import OperationalError
-
     from app import main
 
     class _BoomSession:
         async def __aenter__(self):
-            raise OperationalError(
-                "SELECT 1", {}, Exception("connection was closed in the middle of operation")
-            )
+            raise exc
 
         async def __aexit__(self, *_):
             return False
