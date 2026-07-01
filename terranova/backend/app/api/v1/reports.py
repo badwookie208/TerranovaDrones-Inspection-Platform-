@@ -15,26 +15,6 @@ from app.services import report_job_service, report_service
 router = APIRouter(tags=["reports"])
 
 
-@router.post(
-    "/inspections/{inspection_id}/reports",
-    response_model=ReportRead,
-    status_code=status.HTTP_201_CREATED,
-)
-@limiter.limit(upload_limit)  # type: ignore[misc]
-async def generate_inspection_report(
-    request: Request,
-    inspection_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
-) -> ReportRead:
-    return await report_service.generate_report(
-        session,
-        user.organization_id,
-        inspection_id,
-        generated_by=user.id,
-    )
-
-
 @router.get(
     "/inspections/{inspection_id}/reports",
     response_model=list[ReportRead],
@@ -73,7 +53,9 @@ async def get_report(
     response_model=ReportJobEnqueueResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
+@limiter.limit(upload_limit)  # type: ignore[misc]
 async def enqueue_report_job_endpoint(
+    request: Request,
     inspection_id: UUID,
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),

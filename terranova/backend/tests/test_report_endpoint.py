@@ -142,48 +142,6 @@ async def test_generate_report_persists_versioned_row(
     assert r1.pdf_url.endswith(".pdf")
 
 
-async def test_post_report_endpoint_creates_report(
-    client, admin_headers, db, seeded_org, inspection_with_defects, monkeypatch, tmp_path
-):
-    site, insp = inspection_with_defects
-
-    # Patch the service so the route uses LocalStore + the fake writer.
-    from app.services import report_service as svc
-
-    real_generate = svc.generate_report
-    store = LocalStore(tmp_path / "uploads")
-
-    async def patched(session, org_id, inspection_id, generated_by, **kw):
-        return await real_generate(
-            session,
-            org_id=org_id,
-            inspection_id=inspection_id,
-            generated_by=generated_by,
-            store=store,
-            pdf_writer=_fake_pdf_writer,
-        )
-
-    monkeypatch.setattr(svc, "generate_report", patched)
-
-    r = await client.post(
-        f"/api/v1/inspections/{insp.id}/reports",
-        headers=admin_headers,
-    )
-    assert r.status_code == 201
-    body = r.json()
-    assert body["inspection_id"] == str(insp.id)
-    assert body["version"] == 1
-    assert body["pdf_url"].endswith(".pdf")
-
-    listing = await client.get(
-        f"/api/v1/inspections/{insp.id}/reports", headers=admin_headers
-    )
-    assert listing.status_code == 200
-    items = listing.json()
-    assert len(items) == 1
-    assert items[0]["id"] == body["id"]
-
-
 async def test_report_isolated_by_org(
     client, admin_headers, other_headers, db, seeded_org, seeded_other_org,
     inspection_with_defects,

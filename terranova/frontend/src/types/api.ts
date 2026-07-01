@@ -382,8 +382,7 @@ export interface paths {
         /** List Inspection Reports */
         get: operations["list_inspection_reports_api_v1_inspections__inspection_id__reports_get"];
         put?: never;
-        /** Generate Inspection Report */
-        post: operations["generate_inspection_report_api_v1_inspections__inspection_id__reports_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3162,37 +3161,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportRead"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    generate_inspection_report_api_v1_inspections__inspection_id__reports_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                inspection_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReportRead"];
                 };
             };
             /** @description Validation Error */
