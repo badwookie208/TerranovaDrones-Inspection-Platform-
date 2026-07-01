@@ -13,6 +13,7 @@ def init_sentry() -> None:
         return
     try:
         import sentry_sdk
+        from sentry_sdk.integrations.asyncpg import AsyncPGIntegration
         from sentry_sdk.integrations.fastapi import FastApiIntegration
         from sentry_sdk.integrations.starlette import StarletteIntegration
     except ImportError:
@@ -31,5 +32,15 @@ def init_sentry() -> None:
             FastApiIntegration(),
             StarletteIntegration(),
         ],
+        # Disable the auto-enabled asyncpg integration. sentry-sdk patches
+        # asyncpg's connect path whenever asyncpg is importable, and that
+        # wrapper mangles asyncpg's SSL negotiation against Render's managed
+        # Postgres — the SSL attempt is dropped ("connection was closed in the
+        # middle of operation") and the plaintext fallback is rejected
+        # ("SSL/TLS required"), so every runtime connection fails. alembic
+        # (no Sentry) connects fine, which is how we isolated this. We lose
+        # DB-query spans in Sentry; error capture + request tracing stay.
+        # 2026-07-01 prod incident.
+        disabled_integrations=[AsyncPGIntegration()],
     )
     log.info("sentry_initialized", env=settings.env)
