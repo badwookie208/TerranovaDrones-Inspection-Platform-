@@ -550,6 +550,11 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # design.
     ("POST", "/api/v1/leads/free-flight-request"),
     ("GET", "/api/v1/leads"),
+    # Report-jobs (async PDF render, 2026-06-30 late) — enqueue is
+    # org-scoped via _verify_inspection_in_org; poll is org-scoped via
+    # get_job. Cross-org returns 404 per the info-theoretic pattern.
+    ("POST", "/api/v1/inspections/{inspection_id}/reports/jobs"),
+    ("GET", "/api/v1/reports/jobs/{job_id}"),
     # Quotes (Quote arc PR β.1) — sales-team-on-site quote workflow.
     # All routes admin-only + intentionally cross-org: quotes pre-date
     # Organization rows (the customer typically doesn't have an account

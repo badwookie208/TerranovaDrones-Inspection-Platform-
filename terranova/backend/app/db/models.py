@@ -432,6 +432,79 @@ class Report(Base, TimestampMixin):
     __table_args__ = (Index("idx_reports_inspection", "inspection_id"),)
 
 
+class ReportJob(Base):
+    """Async PDF-render job. Enqueue → worker claims via SKIP LOCKED
+    → renders → marks completed with report_id (or failed with
+    error_message).
+
+    Status lifecycle: pending → claimed → rendering → completed | failed.
+    (`claimed` is the brief window between claim and start_of_render;
+    useful for observability, distinct from `rendering` which means
+    WeasyPrint is running.)
+
+    Multi-tenant isolation: `organization_id` denormalized here so the
+    poll endpoint can org-scope without joining through Inspection→Site
+    on every read.
+    """
+    __tablename__ = "report_jobs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    inspection_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("inspections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    requested_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # VARCHAR (not PG enum) per leads/quotes precedent — avoids the
+    # ALTER TYPE dance when new statuses are added.
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    report_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("reports.id", ondelete="SET NULL")
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Worker-lease bookkeeping (matches migration 0011).
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claimed_by: Mapped[str | None] = mapped_column(String(128))
+
+    inspection = relationship("Inspection")
+    report = relationship("Report", foreign_keys=[report_id])
+    requested_by_user = relationship("User", foreign_keys=[requested_by])
+
+    __table_args__ = (
+        # Partial index: SKIP LOCKED claim query hits this on every worker
+        # tick. Tiny hot index regardless of table growth.
+        Index(
+            "idx_report_jobs_pending",
+            "created_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index(
+            "idx_report_jobs_org_status",
+            "organization_id",
+            "status",
+            text("created_at DESC"),
+        ),
+        Index(
+            "idx_report_jobs_stuck",
+            "claimed_at",
+            postgresql_where=text("status IN ('claimed', 'rendering')"),
+        ),
+    )
+
+
 class FeedbackSubmission(Base, TimestampMixin):
     __tablename__ = "feedback_submissions"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)

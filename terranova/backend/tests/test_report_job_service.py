@@ -1,0 +1,210 @@
+"""report_job_service tests — SKIP LOCKED concurrency + state transitions.
+
+The concurrency test is the load-bearing one: without it, a bug in the
+SKIP LOCKED query would silently let two workers process the same job
++ upload two identical PDFs. Catches it deterministically.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.db.models import (
+    Inspection, InspectionStatus, Organization, Report, ReportJob, Site,
+    User, UserRole, VerticalType,
+)
+from app.db.session import AsyncSessionLocal
+from app.services import report_job_service
+
+
+async def _seed_org_site_inspection(db) -> tuple[Organization, User, Inspection]:
+    org = Organization(name="Job-Test Org", slug="job-test-org")
+    db.add(org)
+    await db.flush()
+    user = User(
+        organization_id=org.id, clerk_user_id="job-test-user",
+        email="jobuser@test.dev", full_name="Job User", role=UserRole.ADMIN,
+    )
+    db.add(user)
+    site = Site(
+        id=uuid4(), organization_id=org.id, name="Job Site",
+        vertical=VerticalType.SOLAR, capacity_mw=10.0,
+    )
+    db.add(site)
+    inspection = Inspection(
+        id=uuid4(), site_id=site.id,
+        inspection_date=datetime(2026, 7, 1, tzinfo=timezone.utc),
+        status=InspectionStatus.PROCESSED,
+    )
+    db.add(inspection)
+    await db.commit()
+    return org, user, inspection
+
+
+async def test_enqueue_creates_pending_job(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    assert job.status == "pending"
+    assert job.organization_id == org.id
+    assert job.inspection_id == insp.id
+    assert job.requested_by == user.id
+    assert job.attempt_count == 0
+
+
+async def test_claim_returns_none_on_empty_queue(db):
+    result = await report_job_service.claim_next_pending_job(db, worker_id="worker-1")
+    assert result is None
+
+
+async def test_claim_transitions_pending_to_claimed(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    claimed = await report_job_service.claim_next_pending_job(db, worker_id="worker-1")
+    assert claimed is not None
+    assert claimed.status == "claimed"
+    assert claimed.claimed_by == "worker-1"
+    assert claimed.claimed_at is not None
+    assert claimed.attempt_count == 1
+
+
+async def test_concurrent_claims_never_double_process(db, seeded_org):
+    """Load-bearing SKIP LOCKED test: spawn 5 workers claiming from a
+    queue of 3 jobs; each job should be claimed by exactly one worker.
+    Without SKIP LOCKED this races + double-processes."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    for _ in range(3):
+        await report_job_service.enqueue_report_job(
+            db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+        )
+
+    async def claim_with_own_session(worker_id: str):
+        async with AsyncSessionLocal() as session:
+            return await report_job_service.claim_next_pending_job(
+                session, worker_id=worker_id,
+            )
+
+    results = await asyncio.gather(*[
+        claim_with_own_session(f"worker-{i}") for i in range(5)
+    ])
+    claimed_jobs = [r for r in results if r is not None]
+    # Exactly 3 jobs claimed (the 3 we enqueued); 2 workers got None.
+    assert len(claimed_jobs) == 3
+    # Each job claimed by exactly one worker (no duplicates).
+    job_ids = [j.id for j in claimed_jobs]
+    assert len(set(job_ids)) == 3
+    # Each worker got a distinct job (no double-claim).
+    workers = [j.claimed_by for j in claimed_jobs]
+    assert len(set(workers)) == 3
+
+
+async def test_claim_returns_oldest_first(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    j1 = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    j2 = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    claimed = await report_job_service.claim_next_pending_job(db, worker_id="w")
+    assert claimed.id == j1.id  # FIFO
+
+
+async def test_mark_started_transitions_claimed_to_rendering(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    await report_job_service.claim_next_pending_job(db, worker_id="w")
+    await report_job_service.mark_job_started(db, job.id)
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "rendering"
+    assert refreshed.started_at is not None
+
+
+async def test_mark_completed_sets_report_id(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    # Seed a real Report so the FK on report_id resolves.
+    report = Report(
+        id=uuid4(), inspection_id=insp.id, version=1,
+        pdf_url="s3://test/dummy.pdf", template_version="v1",
+    )
+    db.add(report)
+    await db.commit()
+
+    await report_job_service.mark_job_completed(db, job.id, report.id)
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "completed"
+    assert refreshed.report_id == report.id
+    assert refreshed.completed_at is not None
+    assert refreshed.error_message is None
+
+
+async def test_mark_failed_stores_truncated_error(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    # 5KB error message; should truncate to 4000 chars.
+    await report_job_service.mark_job_failed(db, job.id, "X" * 5000)
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "failed"
+    assert refreshed.error_message is not None
+    assert len(refreshed.error_message) == 4000
+
+
+async def test_reclaim_stuck_jobs_flips_expired_leases_back_to_pending(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    await report_job_service.claim_next_pending_job(db, worker_id="crashed-worker")
+    await report_job_service.mark_job_started(db, job.id)
+    # Backdate the claim by 20 minutes to simulate a hung worker.
+    long_ago = datetime.now(timezone.utc) - timedelta(minutes=20)
+    from sqlalchemy import update
+    await db.execute(update(ReportJob).where(ReportJob.id == job.id).values(claimed_at=long_ago))
+    await db.commit()
+
+    reclaimed = await report_job_service.reclaim_stuck_jobs(db)
+    assert reclaimed == 1
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "pending"
+    assert refreshed.claimed_by is None
+    assert refreshed.claimed_at is None
+
+
+async def test_reclaim_leaves_fresh_leases_alone(db):
+    """A job claimed 30 seconds ago shouldn't be reclaimed (worker is
+    presumably still working)."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    await report_job_service.claim_next_pending_job(db, worker_id="healthy-worker")
+    reclaimed = await report_job_service.reclaim_stuck_jobs(db)
+    assert reclaimed == 0
+
+
+async def test_get_job_org_scoped(db):
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    # Same org: found.
+    same_org = await report_job_service.get_job(db, org_id=org.id, job_id=job.id)
+    assert same_org is not None
+    assert same_org.id == job.id
+    # Different org: 404-shaped (None returned).
+    other_org_id = uuid4()
+    cross = await report_job_service.get_job(db, org_id=other_org_id, job_id=job.id)
+    assert cross is None
