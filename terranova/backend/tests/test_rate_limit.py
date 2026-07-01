@@ -85,23 +85,26 @@ async def test_default_limit_allows_normal_traffic(client, seeded_org, admin_hea
 async def test_upload_limit_429s_after_five_requests(
     client, seeded_org, admin_headers,
 ):
-    """6th report-generation POST in the same minute is rejected with 429.
+    """6th report-job enqueue in the same minute is rejected with 429.
 
-    Uses the report endpoint because it's decorated with @limiter.limit(
-    upload_limit). The actual render is patched out via the fact that
-    the inspection doesn't exist -> 404, which counts against the limit
-    as well (rate-limiting happens BEFORE the route body runs)."""
+    Uses the async report-job enqueue endpoint because it's decorated
+    with @limiter.limit(upload_limit). The actual work is off-loaded to
+    the worker, but a fake inspection_id 404s before the enqueue runs;
+    that still counts against the limit (rate-limiting happens BEFORE
+    the route body). Prior to the sync-endpoint cleanup PR (2026-07-01)
+    this test hit POST /reports; migrated to /reports/jobs when the old
+    sync endpoint was removed."""
     fake_id = "00000000-0000-0000-0000-000000000000"
     # First 5 land at the route (which 404s because inspection doesn't exist).
     for _ in range(5):
         r = await client.post(
-            f"/api/v1/inspections/{fake_id}/reports", headers=admin_headers,
+            f"/api/v1/inspections/{fake_id}/reports/jobs", headers=admin_headers,
         )
         assert r.status_code in (404, 500), f"got {r.status_code}"
 
     # 6th is rejected by the limiter before the route body runs.
     r = await client.post(
-        f"/api/v1/inspections/{fake_id}/reports", headers=admin_headers,
+        f"/api/v1/inspections/{fake_id}/reports/jobs", headers=admin_headers,
     )
     assert r.status_code == 429
     assert "Rate limit exceeded" in r.json()["detail"]
@@ -125,7 +128,7 @@ async def test_disabled_limiter_allows_unlimited(
     fake_id = "00000000-0000-0000-0000-000000000000"
     for _ in range(10):  # 2x the upload limit
         r = await client.post(
-            f"/api/v1/inspections/{fake_id}/reports", headers=admin_headers,
+            f"/api/v1/inspections/{fake_id}/reports/jobs", headers=admin_headers,
         )
         # All 10 should land at the route (404), not the limiter (429).
         assert r.status_code != 429
@@ -147,13 +150,13 @@ async def test_rate_limit_response_does_not_emit_audit_row(
     # Exhaust the upload limit.
     for _ in range(5):
         await client.post(
-            f"/api/v1/inspections/{fake_id}/reports", headers=admin_headers,
+            f"/api/v1/inspections/{fake_id}/reports/jobs", headers=admin_headers,
         )
     # First 5 mutating attempts each wrote an audit row (404 is still 4xx
     # and gets recorded). The 6th must NOT add a row.
     before = (await db.execute(select(func.count(AuditLog.id)))).scalar_one()
     r = await client.post(
-        f"/api/v1/inspections/{fake_id}/reports", headers=admin_headers,
+        f"/api/v1/inspections/{fake_id}/reports/jobs", headers=admin_headers,
     )
     assert r.status_code == 429
     after = (await db.execute(select(func.count(AuditLog.id)))).scalar_one()

@@ -155,31 +155,32 @@ async def test_get_by_id_returns_404_cross_org(
 
 
 async def test_get_report_returns_404_cross_org(
-    client, two_org_world, admin_headers, other_headers,
+    client, two_org_world, seeded_other_org, admin_headers,
 ):
     """Reports are nested under inspections. Generate a report on
-    org-B's inspection, then attempt to fetch it as org-A by report ID."""
-    try:
-        gen = await client.post(
-            f"/api/v1/inspections/{two_org_world['b']['inspection_id']}/reports",
-            headers=other_headers,
-        )
-    except Exception as e:
-        pytest.skip(
-            f"report generation raised {type(e).__name__}; "
-            f"isolation check skipped (not a multi-tenant concern). {e}"
-        )
-    if gen.status_code not in (200, 201):
-        pytest.skip(
-            f"report generation returned {gen.status_code}; "
-            f"isolation check skipped (not a multi-tenant concern)"
-        )
-    report_id = gen.json().get("id")
-    if not report_id:
-        pytest.skip("report generation returned no id; skipping isolation check")
-    r = await client.get(f"/api/v1/reports/{report_id}", headers=admin_headers)
+    org-B's inspection via the service layer (the async enqueue
+    endpoint returns a job_id, not a report_id; the worker isn't
+    running in tests), then attempt to fetch it as org-A by report ID."""
+    from app.db.session import AsyncSessionLocal
+    from app.services import report_service
+
+    other_org = seeded_other_org[0]
+    async with AsyncSessionLocal() as s:
+        try:
+            report = await report_service.generate_report(
+                s,
+                org_id=other_org.id,
+                inspection_id=two_org_world["b"]["inspection_id"],
+                generated_by=None,
+            )
+        except Exception as e:
+            pytest.skip(
+                f"report generation raised {type(e).__name__}; "
+                f"isolation check skipped (not a multi-tenant concern). {e}"
+            )
+    r = await client.get(f"/api/v1/reports/{report.id}", headers=admin_headers)
     assert r.status_code == 404, (
-        f"GET /api/v1/reports/{report_id} as org-A leaked org-B report: "
+        f"GET /api/v1/reports/{report.id} as org-A leaked org-B report: "
         f"status={r.status_code}"
     )
 
@@ -488,8 +489,9 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/assets/{asset_id}"),
     ("PATCH", "/api/v1/assets/{asset_id}"),
     ("DELETE", "/api/v1/assets/{asset_id}"),
-    # Reports (nested under inspections)
-    ("POST", "/api/v1/inspections/{inspection_id}/reports"),
+    # Reports (nested under inspections). Sync POST /reports removed
+    # 2026-07-01 in the async-render cleanup PR; enqueue is on the
+    # jobs endpoint below.
     ("GET", "/api/v1/inspections/{inspection_id}/reports"),
     ("GET", "/api/v1/reports/{report_id}"),
     # Correlation (nested under sites)
