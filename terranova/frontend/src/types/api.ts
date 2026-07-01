@@ -407,6 +407,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inspections/{inspection_id}/reports/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enqueue Report Job Endpoint
+         * @description Enqueue an async PDF render. Returns 202 with the job_id — the
+         *     render happens in the worker service; poll GET /reports/jobs/{job_id}
+         *     for status.
+         */
+        post: operations["enqueue_report_job_endpoint_api_v1_inspections__inspection_id__reports_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Report Job Endpoint
+         * @description Poll for job status. Frontend calls this every ~5s while status
+         *     is pending / claimed / rendering. Cross-org fetch returns 404 per
+         *     the info-theoretic multi-tenant isolation pattern.
+         */
+        get: operations["get_report_job_endpoint_api_v1_reports_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/feedback": {
         parameters: {
             query?: never;
@@ -1575,6 +1619,53 @@ export interface components {
             total_amount_usd?: number | string | null;
             /** Notes */
             notes?: string | null;
+        };
+        /**
+         * ReportJobEnqueueResponse
+         * @description POST /api/v1/inspections/{id}/reports/jobs response — the caller
+         *     starts polling `job_id` immediately; do not echo the full row here.
+         */
+        ReportJobEnqueueResponse: {
+            /** Job Id */
+            job_id: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "claimed" | "rendering" | "completed" | "failed";
+        };
+        /**
+         * ReportJobRead
+         * @description Poll response. `report_id` populated only when status='completed';
+         *     `error_message` populated only when status='failed'.
+         */
+        ReportJobRead: {
+            /** Id */
+            id: number;
+            /**
+             * Inspection Id
+             * Format: uuid
+             */
+            inspection_id: string;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Completed At */
+            completed_at: string | null;
+            /** Error Message */
+            error_message: string | null;
+            /** Report Id */
+            report_id: string | null;
+            /** Attempt Count */
+            attempt_count: number;
+            /** Requested By */
+            requested_by: string | null;
         };
         /** ReportRead */
         ReportRead: {
@@ -3133,6 +3224,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enqueue_report_job_endpoint_api_v1_inspections__inspection_id__reports_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportJobEnqueueResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_job_endpoint_api_v1_reports_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportJobRead"];
                 };
             };
             /** @description Validation Error */

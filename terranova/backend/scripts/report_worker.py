@@ -1,7 +1,7 @@
 """Async PDF-render worker — long-running Python process that pulls
 jobs off the report_jobs Postgres queue and runs generate_report.
 
-Design (see docs/scoping/... TODO memo for full rationale):
+Design (see docs/scoping/report-render-worker-arc-2026-06-30.md for full rationale):
 - Postgres SKIP LOCKED job queue; no Redis / Celery / arq
 - Async loop: try to claim every ~5s (empty queue = idle poll)
 - On claim: mark_started → generate_report → mark_completed (or _failed)
