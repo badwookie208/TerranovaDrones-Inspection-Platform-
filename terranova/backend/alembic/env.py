@@ -49,6 +49,10 @@ async def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # Managed Postgres (Render) requires TLS; asyncpg needs an
+        # explicit ssl arg. Empty for loopback dev/test. This path runs
+        # inside the Render preDeployCommand (`alembic upgrade head`).
+        connect_args=get_settings().db_connect_args,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

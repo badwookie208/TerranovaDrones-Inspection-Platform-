@@ -4,6 +4,7 @@ Single Settings class; everything else imports from here.
 """
 from __future__ import annotations
 
+import ssl
 from functools import lru_cache
 from typing import Literal
 
@@ -44,6 +45,26 @@ class Settings(BaseSettings):
         if v.startswith("postgres://"):  # Heroku-style alias, just in case
             return "postgresql+asyncpg://" + v[len("postgres://"):]
         return v
+
+    @property
+    def db_connect_args(self) -> dict:
+        """asyncpg connect-args, adding TLS for remote (managed) Postgres.
+
+        Render's managed Postgres requires a TLS connection; asyncpg
+        connects in plaintext unless given an ``ssl`` argument and it
+        ignores libpq's ``?sslmode=`` query param, so this cannot be
+        fixed via the DATABASE_URL alone. We hand asyncpg an SSL context
+        that encrypts but skips cert/hostname verification: Render's
+        internal host (``dpg-*-a``) doesn't match the server certificate,
+        and the traffic never leaves Render's private network. Loopback
+        connections (local dev, tests, docker-compose PG) stay plaintext.
+        """
+        if "@localhost" in self.database_url or "@127.0.0.1" in self.database_url:
+            return {}
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return {"ssl": ctx}
 
     # CORS — comma-separated list of allowed origins
     cors_origins: str = "http://localhost:3000"

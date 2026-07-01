@@ -17,6 +17,12 @@ if _settings.env == "test":
 else:
     _engine_kwargs["pool_pre_ping"] = True
 
+# Managed Postgres (Render) requires TLS; asyncpg needs an explicit ssl
+# arg. Empty for loopback dev/test. See Settings.db_connect_args.
+_connect_args = _settings.db_connect_args
+if _connect_args:
+    _engine_kwargs["connect_args"] = _connect_args
+
 engine = create_async_engine(_settings.database_url, **_engine_kwargs)
 
 AsyncSessionLocal = async_sessionmaker(
