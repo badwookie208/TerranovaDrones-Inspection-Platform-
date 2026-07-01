@@ -59,3 +59,28 @@ async def test_health_returns_503_on_query_timeout(client):
 
     assert r.status_code == 503
     assert r.json()["reason"] == "db"
+
+
+async def test_lifespan_survives_db_error_at_startup():
+    """The startup taxonomy check is best-effort: a DB error (missing
+    table pre-migration, or a transient 'connection was closed in the
+    middle of operation' blip during a deploy) must NOT crash the app
+    boot, else uvicorn never binds a port and the deploy fails. Regression
+    for the 2026-07-01 prod incident."""
+    from sqlalchemy.exc import OperationalError
+
+    from app import main
+
+    class _BoomSession:
+        async def __aenter__(self):
+            raise OperationalError(
+                "SELECT 1", {}, Exception("connection was closed in the middle of operation")
+            )
+
+        async def __aexit__(self, *_):
+            return False
+
+    with patch.object(main, "AsyncSessionLocal", return_value=_BoomSession()):
+        # Must enter + exit the lifespan without propagating the error.
+        async with main.lifespan(object()):
+            pass

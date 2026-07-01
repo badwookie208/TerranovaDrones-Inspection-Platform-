@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1 import api_router
 from app.core.config import get_settings
@@ -43,7 +43,12 @@ async def lifespan(_app: FastAPI):
     log.info("startup", env=settings.env)
 
     # Validate that defect codes referenced by correlation rules exist in the
-    # seeded taxonomy. Skipped silently before the first migration runs.
+    # seeded taxonomy. This is a best-effort sanity check on seed data, NOT a
+    # startup gate: any DB error (table missing before the first migration, or
+    # a transient connectivity blip during a deploy) must be swallowed so it
+    # can't take down the whole API. Render's /health probe owns real DB-
+    # liveness — a genuinely dead DB gets the instance recycled, not this
+    # check. A real taxonomy mismatch still raises (ValueError, not caught).
     try:
         async with AsyncSessionLocal() as session:
             result = await session.execute(
@@ -53,7 +58,7 @@ async def lifespan(_app: FastAPI):
             if codes:
                 validate_codes_against_taxonomy(codes)
                 log.info("taxonomy_validated", code_count=len(codes))
-    except ProgrammingError as e:
+    except SQLAlchemyError as e:
         log.warning("taxonomy_validation_skipped", error=str(e.orig) if e.orig else str(e))
 
     yield
