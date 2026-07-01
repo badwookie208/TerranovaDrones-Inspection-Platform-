@@ -1,0 +1,234 @@
+"""Report-job service: async PDF-render queue backed by Postgres SKIP LOCKED.
+
+Design rationale (chose Postgres-only over arq/Celery/Redis):
+- Zero new infrastructure vendors — Postgres is already there
+- Job rows persist across worker restarts + are inspectable in psql
+- Polling latency (~5s) is invisible against 30-60s PDF render times
+- Solo-founder ops burden matters more than architectural purity at v1
+
+Concurrency model:
+- Multiple workers can safely claim from the same queue via
+  `SELECT ... WHERE status='pending' ORDER BY created_at FOR UPDATE
+  SKIP LOCKED LIMIT 1`. Postgres guarantees each row is claimed by
+  exactly one transaction.
+- The partial index `idx_report_jobs_pending` keeps this query O(1)
+  regardless of overall table size.
+- `claimed_at` + `claimed_by` identify the worker holding the lease.
+  `reclaim_stuck_jobs` sweeps rows where the lease exceeded the
+  render timeout budget (default 15 min) — those go back to `pending`
+  and get retried by the next worker tick.
+
+Multi-tenant isolation:
+- `organization_id` denormalized on the row so the poll endpoint can
+  scope by caller's org without joining through Inspection→Site.
+- Cross-org poll returns 404 (info-theoretic isolation per #159).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Inspection, ReportJob, Site
+
+
+_STUCK_LEASE_MINUTES = 15  # Beyond this, assume the worker crashed.
+
+
+async def enqueue_report_job(
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    inspection_id: UUID,
+    requested_by: UUID | None,
+    payload: dict | None = None,
+) -> ReportJob:
+    """Insert a new pending job. Caller MUST have verified the inspection
+    belongs to `org_id` (via the endpoint's auth dep). This function does
+    not re-check because it's called from a request already scoped."""
+    job = ReportJob(
+        inspection_id=inspection_id,
+        organization_id=org_id,
+        requested_by=requested_by,
+        status="pending",
+        payload=payload or {},
+    )
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+    return job
+
+
+async def claim_next_pending_job(
+    session: AsyncSession, *, worker_id: str
+) -> ReportJob | None:
+    """Atomically claim the oldest pending job for this worker.
+
+    Uses `FOR UPDATE SKIP LOCKED LIMIT 1` — Postgres guarantees no two
+    workers see the same row. Returns None if the queue is empty.
+
+    On success the row transitions pending → claimed with claimed_at +
+    claimed_by set. Caller runs the job then calls mark_job_started /
+    mark_job_completed / mark_job_failed.
+    """
+    # Two-statement dance: SELECT ... FOR UPDATE SKIP LOCKED to grab the
+    # row, then UPDATE it in the same transaction. commit() releases
+    # the row lock; the status transition to 'claimed' is the durable
+    # ownership marker.
+    result = await session.execute(
+        text(
+            """
+            SELECT id
+            FROM report_jobs
+            WHERE status = 'pending'
+            ORDER BY created_at
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1
+            """
+        )
+    )
+    row = result.first()
+    if row is None:
+        return None
+    job_id = row[0]
+
+    now = datetime.now(timezone.utc)
+    await session.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job_id)
+        .values(
+            status="claimed",
+            claimed_at=now,
+            claimed_by=worker_id,
+            attempt_count=ReportJob.attempt_count + 1,
+        )
+    )
+    await session.commit()
+
+    return (
+        await session.execute(select(ReportJob).where(ReportJob.id == job_id))
+    ).scalar_one()
+
+
+async def mark_job_started(session: AsyncSession, job_id: int) -> None:
+    """Called by the worker just before invoking generate_report."""
+    await session.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job_id)
+        .values(status="rendering", started_at=datetime.now(timezone.utc))
+    )
+    await session.commit()
+
+
+async def mark_job_completed(
+    session: AsyncSession, job_id: int, report_id: UUID
+) -> None:
+    """Called by the worker on successful render + upload."""
+    await session.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job_id)
+        .values(
+            status="completed",
+            report_id=report_id,
+            completed_at=datetime.now(timezone.utc),
+            error_message=None,
+        )
+    )
+    await session.commit()
+
+
+async def mark_job_failed(
+    session: AsyncSession, job_id: int, error: str
+) -> None:
+    """Called by the worker on render or upload exception."""
+    # Truncate to 4KB so an accidentally-huge stack trace can't blow
+    # up the row; the full trace should be in the worker's structured logs.
+    truncated = (error or "")[:4000]
+    await session.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job_id)
+        .values(
+            status="failed",
+            completed_at=datetime.now(timezone.utc),
+            error_message=truncated,
+        )
+    )
+    await session.commit()
+
+
+async def reclaim_stuck_jobs(
+    session: AsyncSession, *, timeout_minutes: int = _STUCK_LEASE_MINUTES
+) -> int:
+    """Reclaim jobs stuck in claimed/rendering for > timeout_minutes.
+
+    Rows go back to pending; the next worker tick will re-claim them.
+    Returns count of jobs reclaimed. Called periodically by the worker
+    (every ~60s) to recover from crashed / OOM-killed prior workers.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=timeout_minutes)
+    result = await session.execute(
+        update(ReportJob)
+        .where(
+            ReportJob.status.in_(["claimed", "rendering"]),
+            ReportJob.claimed_at < cutoff,
+        )
+        .values(
+            status="pending",
+            claimed_at=None,
+            claimed_by=None,
+        )
+    )
+    await session.commit()
+    return result.rowcount or 0
+
+
+async def get_job(
+    session: AsyncSession, *, org_id: UUID, job_id: int
+) -> ReportJob | None:
+    """Org-scoped fetch used by the poll endpoint. Returns None if the
+    job doesn't exist OR belongs to a different org (404 not 403 per
+    the multi-tenant info-theoretic pattern from #159)."""
+    return (
+        await session.execute(
+            select(ReportJob).where(
+                ReportJob.id == job_id,
+                ReportJob.organization_id == org_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def list_recent_jobs_for_org(
+    session: AsyncSession, *, org_id: UUID, limit: int = 50
+) -> list[ReportJob]:
+    """Admin observability query — most-recent-first for a specific org."""
+    return list(
+        (
+            await session.execute(
+                select(ReportJob)
+                .where(ReportJob.organization_id == org_id)
+                .order_by(ReportJob.created_at.desc())
+                .limit(limit)
+            )
+        ).scalars()
+    )
+
+
+async def _verify_inspection_in_org(
+    session: AsyncSession, *, org_id: UUID, inspection_id: UUID
+) -> Inspection:
+    """Multi-tenant check for the enqueue endpoint. Raises 404 (not 403)
+    per the info-theoretic isolation pattern."""
+    from fastapi import HTTPException, status
+
+    result = await session.execute(
+        select(Inspection)
+        .join(Site, Inspection.site_id == Site.id)
+        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+    )
+    insp = result.scalar_one_or_none()
+    if insp is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
+    return insp

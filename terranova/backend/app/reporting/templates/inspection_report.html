@@ -140,12 +140,26 @@
     </table>
   </section>
 
-  {# ===== CRITICAL FINDINGS ===== #}
-  {% for defect in critical_defects %}
+  {# ===== CRITICAL FINDINGS =====
+     Cap at top-50 to keep the report from becoming a book at utility
+     scale. Stress test on 5,000-defect sample = 746 critical = 45s
+     render + 1.35 GB RSS peak. Top-50 is the industry-standard exec-
+     summary depth; asset managers want the worst 50 findings deep-
+     dived + the full count on the summary KPIs + the complete list
+     in the Defect Inventory table. See scripts/stress_test_report_pipeline.py. #}
+  {% if critical_defects | length > 50 %}
+  <section class="page cap-notice">
+    <div class="cap-notice-body">
+      <h2>Critical Findings</h2>
+      <p>The following 50 pages present the highest-severity findings ordered by estimated annual loss. This inspection identified <strong>{{ critical_defects | length }}</strong> critical defects in total; the complete list appears in the Defect Inventory section later in this report.</p>
+    </div>
+  </section>
+  {% endif %}
+  {% for defect in critical_defects[:50] %}
   <section class="page finding-page">
     <header class="page-header">
       <span>{{ site.name }}</span>
-      <span>Critical Finding {{ loop.index }} of {{ critical_defects | length }}</span>
+      <span>Critical Finding {{ loop.index }} of {{ [critical_defects | length, 50] | min }}</span>
     </header>
     <div class="finding-header">
       <span class="severity-badge sev-{{ defect.severity }}">Severity {{ defect.severity }}</span>
