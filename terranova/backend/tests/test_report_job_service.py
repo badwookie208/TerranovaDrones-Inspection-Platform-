@@ -162,6 +162,111 @@ async def test_mark_failed_stores_truncated_error(db):
     assert len(refreshed.error_message) == 4000
 
 
+async def test_mark_completed_succeeds_for_owning_worker(db):
+    """The worker that holds the lease can complete its job."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    await report_job_service.claim_next_pending_job(db, worker_id="worker-A")
+    report = Report(
+        id=uuid4(), inspection_id=insp.id, version=1,
+        pdf_url="s3://test/dummy.pdf", template_version="v1",
+    )
+    db.add(report)
+    await db.commit()
+
+    rows = await report_job_service.mark_job_completed(
+        db, job.id, report.id, expected_worker="worker-A"
+    )
+    assert rows == 1
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "completed"
+    assert refreshed.report_id == report.id
+
+
+async def test_mark_completed_rejected_when_lease_lost(db):
+    """A zombie worker whose job was reassigned to another worker cannot
+    clobber the row — mark_completed(expected_worker=self) is a no-op."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    # worker-A claimed it, but the lease was reclaimed and re-taken by worker-B.
+    await report_job_service.claim_next_pending_job(db, worker_id="worker-A")
+    from sqlalchemy import update
+    await db.execute(
+        update(ReportJob).where(ReportJob.id == job.id).values(claimed_by="worker-B")
+    )
+    await db.commit()
+    report = Report(
+        id=uuid4(), inspection_id=insp.id, version=1,
+        pdf_url="s3://test/dummy.pdf", template_version="v1",
+    )
+    db.add(report)
+    await db.commit()
+
+    rows = await report_job_service.mark_job_completed(
+        db, job.id, report.id, expected_worker="worker-A"
+    )
+    assert rows == 0
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status != "completed"  # worker-A's stale write rejected
+    assert refreshed.report_id is None
+
+
+async def test_mark_completed_does_not_resurrect_failed_job(db):
+    """A cap-failed (terminal) job cannot be flipped to completed by a late
+    worker — protects the poison-pill guard from being undone."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    # reclaim_stuck_jobs cap-failed it: terminal + lease cleared.
+    from sqlalchemy import update
+    await db.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job.id)
+        .values(status="failed", claimed_by=None, error_message="gave up")
+    )
+    await db.commit()
+    report = Report(
+        id=uuid4(), inspection_id=insp.id, version=1,
+        pdf_url="s3://test/dummy.pdf", template_version="v1",
+    )
+    db.add(report)
+    await db.commit()
+
+    rows = await report_job_service.mark_job_completed(
+        db, job.id, report.id, expected_worker="worker-A"
+    )
+    assert rows == 0
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "failed"  # stays terminal
+
+
+async def test_mark_started_rejected_when_reassigned(db):
+    """If the lease was reassigned before mark_started, the worker aborts
+    (returns 0) instead of rendering a job it no longer owns."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    await report_job_service.claim_next_pending_job(db, worker_id="worker-A")
+    from sqlalchemy import update
+    await db.execute(
+        update(ReportJob).where(ReportJob.id == job.id).values(claimed_by="worker-B")
+    )
+    await db.commit()
+
+    rows = await report_job_service.mark_job_started(
+        db, job.id, expected_worker="worker-A"
+    )
+    assert rows == 0
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status != "rendering"
+
+
 async def test_reclaim_stuck_jobs_flips_expired_leases_back_to_pending(db):
     org, user, insp = await _seed_org_site_inspection(db)
     job = await report_job_service.enqueue_report_job(
