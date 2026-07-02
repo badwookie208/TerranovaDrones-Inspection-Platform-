@@ -12,6 +12,8 @@ export interface InspectionRow {
   site_id: string;
   inspection_date: string;
   status: string;
+  /** routine | post_commissioning */
+  inspection_type: string;
   pilot_name: string | null;
   drone_model: string | null;
   thermal_sensor: string | null;
@@ -64,6 +66,37 @@ export function useInspectionQuery(inspectionId: string | undefined) {
       const res = await (api as any).GET(`/api/v1/inspections/${inspectionId}`);
       if (res.error) throw new Error('Failed to load inspection');
       return res.data as InspectionRow;
+    },
+  });
+}
+
+/** IEC 62446-1 acceptance grade for a post-commissioning inspection.
+ * Shape mirrors AcceptanceRead (GET /api/v1/inspections/{id}/acceptance). */
+export interface InspectionAcceptance {
+  grade: 'pass' | 'conditional' | 'fail';
+  total_defects: number;
+  critical_defects: number;
+  defect_density_per_mw: number | null;
+  reasons: string[];
+}
+
+/** Fetch the acceptance grade. Only enabled for post-commissioning
+ * inspections — routine inspections don't surface an acceptance banner. */
+export function useInspectionAcceptanceQuery(
+  inspectionId: string | undefined,
+  enabled: boolean,
+) {
+  const api = useApiClient();
+  return useQuery({
+    queryKey: ['inspection', inspectionId, 'acceptance'],
+    enabled: !!inspectionId && enabled,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET(
+        `/api/v1/inspections/${inspectionId}/acceptance`,
+      );
+      if (res.error) throw new Error('Failed to load acceptance grade');
+      return res.data as InspectionAcceptance;
     },
   });
 }
