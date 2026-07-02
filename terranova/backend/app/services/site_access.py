@@ -21,6 +21,13 @@ from app.db.models import Site, User, UserSiteAssignment
 FIELD_TECH_ROLE = "field_tech"
 
 
+def ensure_site_visible(visible: set[UUID] | None, site_id: UUID) -> None:
+    """Raise 404 when a field_tech's `visible` set excludes `site_id`. No-op
+    when `visible` is None (org-wide roles). Use for site-keyed read endpoints."""
+    if visible is not None and site_id not in visible:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+
+
 async def visible_site_ids(session: AsyncSession, user) -> set[UUID] | None:
     """Site ids the user may read. None ⇒ no per-site restriction (admin /
     analyst / viewer). A set (possibly empty) ⇒ a field_tech's assigned sites."""

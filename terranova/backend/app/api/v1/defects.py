@@ -14,7 +14,7 @@ from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.defect import AssetPath, DefectCreate, DefectRead, DefectUpdate
-from app.services import defect_service
+from app.services import defect_service, site_access
 from app.services.image_utils import normalize_image_for_web
 
 router = APIRouter(prefix="/defects", tags=["defects"])
@@ -33,6 +33,7 @@ async def list_defects(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[DefectRead]:
+    visible = await site_access.visible_site_ids(session, user)
     items, total = await defect_service.list_for_org(
         session,
         user.organization_id,
@@ -45,6 +46,7 @@ async def list_defects(
         page,
         page_size,
         user_role=user.role,
+        visible_sites=visible,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -64,8 +66,10 @@ async def get_defect(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> DefectRead:
+    visible = await site_access.visible_site_ids(session, user)
     return await defect_service.get(
         session, user.organization_id, defect_id, user_role=user.role,
+        visible_sites=visible,
     )
 
 
@@ -87,7 +91,10 @@ async def get_defect_asset_path(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> AssetPath:
-    return await defect_service.get_asset_path(session, user.organization_id, defect_id)
+    visible = await site_access.visible_site_ids(session, user)
+    return await defect_service.get_asset_path(
+        session, user.organization_id, defect_id, visible_sites=visible
+    )
 
 
 _ALLOWED_PHOTO_TYPES = {

@@ -142,17 +142,23 @@ def evaluate_acceptance(
 
 
 async def compute_inspection_acceptance(
-    session: AsyncSession, *, org_id: UUID, inspection_id: UUID
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> AcceptanceResult:
     """Load an inspection's defect counts + site capacity (org-scoped) and
-    grade it. Raises 404 if the inspection isn't in the caller's org."""
-    row = (
-        await session.execute(
-            select(Site.capacity_mw)
-            .join(Inspection, Inspection.site_id == Site.id)
-            .where(Inspection.id == inspection_id, Site.organization_id == org_id)
-        )
-    ).one_or_none()
+    grade it. Raises 404 if the inspection isn't in the caller's org — or, for a
+    field_tech (`visible_sites` not None), not on an assigned site."""
+    stmt = (
+        select(Site.capacity_mw)
+        .join(Inspection, Inspection.site_id == Site.id)
+        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+    )
+    if visible_sites is not None:
+        stmt = stmt.where(Site.id.in_(visible_sites))
+    row = (await session.execute(stmt)).one_or_none()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
     capacity_mw = row[0]
