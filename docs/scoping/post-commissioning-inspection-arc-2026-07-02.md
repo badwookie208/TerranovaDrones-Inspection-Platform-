@@ -127,12 +127,14 @@ backend endpoint + a frontend PR). Key changes vs the original scope:
 
 ## Sub-decisions — resolutions
 
-- **D-sub-1 — acceptance thresholds — ⏳ STILL OPEN, needs founder numbers.**
-  Shipped with placeholder constants in `app/services/acceptance_service.py`:
-  any critical (sev ≥4) → **fail**; else density-per-MW bands (≤ 1.0 → pass;
-  ≤ 3.0 → conditional; above → fail); unknown capacity → conditional. Founder to
-  set the real bands (like the substation formula — the grading shape is stable,
-  only the constants move).
+- **D-sub-1 — acceptance thresholds — ✅ RESOLVED with founder 2026-07-02.**
+  Grade = the WORSE of two signals: (a) **any critical (sev ≥4) → CONDITIONAL**
+  (must be remediated before acceptance, but does NOT hard-fail); (b) **density
+  of ACTIONABLE defects (sev ≥3, so soiling/low-severity excluded) per MW**:
+  ≤ 1.0 → pass, ≤ 3.0 → conditional, above → fail; unknown capacity →
+  conditional. Constants in `app/services/acceptance_service.py`
+  (`_ACTIONABLE_SEVERITY`, `_DENSITY_PASS_MAX`, `_DENSITY_CONDITIONAL_MAX`) —
+  still tune the bands against real commissioning data as it accrues.
 - **D-sub-2 — template — ✅ RESOLVED: conditional section, NOT a separate file.**
   The reports are ~90% identical; a `{% if acceptance %}` block in
   `inspection_report.html` avoids a second template that would drift.

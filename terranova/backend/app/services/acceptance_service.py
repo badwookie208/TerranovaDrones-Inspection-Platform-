@@ -30,9 +30,12 @@ from app.db.models import Defect, Inspection, Site
 # A critical defect (severity >= _CRITICAL_SEVERITY) is a construction fault
 # that must be remediated before acceptance regardless of density.
 _CRITICAL_SEVERITY = 4  # 4=HIGH, 5=CRITICAL (see Defect.severity)
-_MAX_CRITICAL_FOR_PASS = 0
-# Defect density (defects per MW) bands when there are no critical defects.
-_DENSITY_PASS_MAX = 1.0          # <= this → pass
+# Density is graded on ACTIONABLE defects (severity >= _ACTIONABLE_SEVERITY),
+# not all defects — soiling / low-severity findings shouldn't push a
+# well-built site toward conditional. Thresholds set with the founder
+# 2026-07-02 (D-sub-1); still tune against real commissioning data.
+_ACTIONABLE_SEVERITY = 3
+_DENSITY_PASS_MAX = 1.0          # actionable defects/MW <= this → pass
 _DENSITY_CONDITIONAL_MAX = 3.0   # <= this → conditional; above → fail
 
 
@@ -40,6 +43,13 @@ class AcceptanceGrade(str, Enum):
     PASS = "pass"
     CONDITIONAL = "conditional"
     FAIL = "fail"
+
+
+_GRADE_ORDER = {
+    AcceptanceGrade.PASS: 0,
+    AcceptanceGrade.CONDITIONAL: 1,
+    AcceptanceGrade.FAIL: 2,
+}
 
 
 @dataclass
@@ -67,63 +77,67 @@ class AcceptanceResult:
 def evaluate_acceptance(
     *,
     total_defects: int,
+    actionable_defects: int,
     critical_defects: int,
     capacity_mw: float | None,
 ) -> AcceptanceResult:
     """Grade a post-commissioning inspection. Pure — no I/O.
 
-    Rules (in order):
-      1. Any critical defect (> _MAX_CRITICAL_FOR_PASS) → FAIL. A critical
-         construction fault must be remediated before acceptance.
-      2. No criticals, capacity unknown → CONDITIONAL (can't grade density).
-      3. No criticals → grade on defect density per MW against the bands.
+    Two independent signals; the final grade is the WORSE of the two:
+      - Critical policy: any critical defect (severity >= _CRITICAL_SEVERITY)
+        → at least CONDITIONAL. Criticals must be remediated before acceptance,
+        but do NOT hard-fail on their own — density is what fails a site.
+      - Density: ACTIONABLE-defect (severity >= _ACTIONABLE_SEVERITY) density
+        per MW against the bands (<= pass_max → PASS; <= conditional_max →
+        CONDITIONAL; above → FAIL). Unknown capacity → CONDITIONAL (manual
+        review). Low-severity findings (soiling, sev < 3) are excluded so they
+        can't push a well-built site toward conditional.
     """
     density = (
-        total_defects / capacity_mw
+        actionable_defects / capacity_mw
         if capacity_mw and capacity_mw > 0
         else None
     )
+    reasons: list[str] = []
 
-    if critical_defects > _MAX_CRITICAL_FOR_PASS:
-        reasons = [
+    # Critical policy → at most CONDITIONAL.
+    if critical_defects > 0:
+        critical_grade = AcceptanceGrade.CONDITIONAL
+        reasons.append(
             f"{critical_defects} critical defect(s) (severity ≥ "
             f"{_CRITICAL_SEVERITY}) require remediation before acceptance"
-        ]
-        if density is not None:
-            reasons.append(f"defect density {density:.2f}/MW")
-        return AcceptanceResult(
-            AcceptanceGrade.FAIL, total_defects, critical_defects, density, reasons
-        )
-
-    if density is None:
-        return AcceptanceResult(
-            AcceptanceGrade.CONDITIONAL,
-            total_defects,
-            critical_defects,
-            None,
-            ["site capacity unknown — cannot grade defect density; manual review"],
-        )
-
-    if density <= _DENSITY_PASS_MAX:
-        grade = AcceptanceGrade.PASS
-        reason = (
-            f"no critical defects; density {density:.2f}/MW within the pass "
-            f"band (≤ {_DENSITY_PASS_MAX}/MW)"
-        )
-    elif density <= _DENSITY_CONDITIONAL_MAX:
-        grade = AcceptanceGrade.CONDITIONAL
-        reason = (
-            f"no critical defects, but density {density:.2f}/MW is in the "
-            f"conditional band ({_DENSITY_PASS_MAX}–{_DENSITY_CONDITIONAL_MAX}/MW)"
         )
     else:
-        grade = AcceptanceGrade.FAIL
-        reason = (
-            f"defect density {density:.2f}/MW exceeds the acceptance limit "
-            f"({_DENSITY_CONDITIONAL_MAX}/MW)"
+        critical_grade = AcceptanceGrade.PASS
+
+    # Density grade (on actionable defects).
+    if density is None:
+        density_grade = AcceptanceGrade.CONDITIONAL
+        reasons.append(
+            "site capacity unknown — cannot grade defect density; manual review"
         )
+    elif density <= _DENSITY_PASS_MAX:
+        density_grade = AcceptanceGrade.PASS
+        reasons.append(
+            f"actionable defect density {density:.2f}/MW within the pass band "
+            f"(≤ {_DENSITY_PASS_MAX}/MW)"
+        )
+    elif density <= _DENSITY_CONDITIONAL_MAX:
+        density_grade = AcceptanceGrade.CONDITIONAL
+        reasons.append(
+            f"actionable defect density {density:.2f}/MW in the conditional band "
+            f"({_DENSITY_PASS_MAX}–{_DENSITY_CONDITIONAL_MAX}/MW)"
+        )
+    else:
+        density_grade = AcceptanceGrade.FAIL
+        reasons.append(
+            f"actionable defect density {density:.2f}/MW exceeds the acceptance "
+            f"limit ({_DENSITY_CONDITIONAL_MAX}/MW)"
+        )
+
+    grade = max((critical_grade, density_grade), key=lambda g: _GRADE_ORDER[g])
     return AcceptanceResult(
-        grade, total_defects, critical_defects, density, [reason]
+        grade, total_defects, critical_defects, density, reasons
     )
 
 
@@ -147,14 +161,18 @@ async def compute_inspection_acceptance(
         await session.execute(
             select(
                 func.count(Defect.id),
+                func.count(Defect.id).filter(Defect.severity >= _ACTIONABLE_SEVERITY),
                 func.count(Defect.id).filter(Defect.severity >= _CRITICAL_SEVERITY),
             ).where(Defect.inspection_id == inspection_id)
         )
     ).one()
-    total_defects, critical_defects = int(counts[0]), int(counts[1])
+    total_defects = int(counts[0])
+    actionable_defects = int(counts[1])
+    critical_defects = int(counts[2])
 
     return evaluate_acceptance(
         total_defects=total_defects,
+        actionable_defects=actionable_defects,
         critical_defects=critical_defects,
         capacity_mw=capacity_mw,
     )
