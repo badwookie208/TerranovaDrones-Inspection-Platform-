@@ -26,6 +26,7 @@ Multi-tenant isolation:
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 from uuid import UUID
 
 from sqlalchemy import select, text, update
@@ -35,6 +36,19 @@ from app.db.models import Inspection, ReportJob, Site
 
 
 _STUCK_LEASE_MINUTES = 15  # Beyond this, assume the worker crashed.
+_MAX_ATTEMPTS = 3  # Give up (mark failed) after this many crash-retries.
+
+
+class ReclaimOutcome(NamedTuple):
+    """Result of a reclaim sweep.
+
+    `reclaimed` = stuck jobs put back to `pending` for another attempt.
+    `failed`    = stuck jobs that exhausted `_MAX_ATTEMPTS` and were marked
+                  `failed` instead of retried (poison-pill guard).
+    """
+
+    reclaimed: int
+    failed: int
 
 
 async def enqueue_report_job(
@@ -159,21 +173,60 @@ async def mark_job_failed(
 
 
 async def reclaim_stuck_jobs(
-    session: AsyncSession, *, timeout_minutes: int = _STUCK_LEASE_MINUTES
-) -> int:
+    session: AsyncSession,
+    *,
+    timeout_minutes: int = _STUCK_LEASE_MINUTES,
+    max_attempts: int = _MAX_ATTEMPTS,
+) -> ReclaimOutcome:
     """Reclaim jobs stuck in claimed/rendering for > timeout_minutes.
 
-    Rows go back to pending; the next worker tick will re-claim them.
-    Returns count of jobs reclaimed. Called periodically by the worker
-    (every ~60s) to recover from crashed / OOM-killed prior workers.
+    Called periodically by the worker (every ~60s) to recover from crashed /
+    OOM-killed prior workers. A crash is the *only* way a job gets retried:
+    a clean render exception is caught by the worker and marked `failed`
+    (terminal), while a hard crash/OOM/SIGKILL leaves the row in
+    claimed/rendering with no terminal write, and that's what this sweep rescues.
+
+    Poison-pill guard: a render that deterministically crashes the worker
+    (e.g. OOM on a too-large report) would otherwise loop forever — claim →
+    crash → reclaim → claim → … — burning the worker's whole RAM budget each
+    time and starving every other queued job. So a stuck row that has already
+    used up `max_attempts` is marked `failed` instead of re-pended. Attempts
+    are counted at claim time, so `attempt_count == max_attempts` means the
+    job has been tried `max_attempts` times and crashed each time.
+
+    Returns a :class:`ReclaimOutcome` (reclaimed, failed).
     """
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=timeout_minutes)
-    result = await session.execute(
+    now = datetime.now(timezone.utc)
+    stuck = (
+        ReportJob.status.in_(["claimed", "rendering"]),
+        ReportJob.claimed_at < cutoff,
+    )
+
+    # Exhausted crash-retries → give up (terminal). Run first; its WHERE is
+    # disjoint from the re-pend below (attempt_count >= vs <), so ordering is
+    # only for clarity, not correctness.
+    failed_result = await session.execute(
         update(ReportJob)
-        .where(
-            ReportJob.status.in_(["claimed", "rendering"]),
-            ReportJob.claimed_at < cutoff,
+        .where(*stuck, ReportJob.attempt_count >= max_attempts)
+        .values(
+            status="failed",
+            completed_at=now,
+            error_message=(
+                f"Render did not complete after {max_attempts} attempts — the "
+                f"worker crashed or was killed (likely out-of-memory on a report "
+                f"too large to render) each time. Giving up rather than "
+                f"retrying forever."
+            ),
+            claimed_at=None,
+            claimed_by=None,
         )
+    )
+
+    # Still has attempts left → back to pending for another try.
+    repend_result = await session.execute(
+        update(ReportJob)
+        .where(*stuck, ReportJob.attempt_count < max_attempts)
         .values(
             status="pending",
             claimed_at=None,
@@ -181,7 +234,10 @@ async def reclaim_stuck_jobs(
         )
     )
     await session.commit()
-    return result.rowcount or 0
+    return ReclaimOutcome(
+        reclaimed=repend_result.rowcount or 0,
+        failed=failed_result.rowcount or 0,
+    )
 
 
 async def get_job(
