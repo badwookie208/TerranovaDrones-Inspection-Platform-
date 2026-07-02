@@ -6,6 +6,7 @@ import { ArrowLeft, ClipboardList, ExternalLink } from 'lucide-react';
 
 import { DataCard } from '@/components/data-card';
 import { InspectionReportsCard } from '@/components/reports/inspection-reports-card';
+import { PunchListCard } from '@/components/punch-list/punch-list-card';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
@@ -179,6 +180,9 @@ export default function InspectionDetailPage() {
           }}
         />
       </div>
+
+      <PunchListCard inspectionId={inspection.id} featured={isPostCommissioning} />
+
 
       <Card>
         <CardHeader className="border-b">
