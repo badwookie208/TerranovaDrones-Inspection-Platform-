@@ -17,8 +17,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.db.models import Inspection, Report, Site
+from app.db.models import Inspection, InspectionType, Report, Site
 from app.ingestion.storage import ObjectStore, make_store_from_settings
+from app.services import acceptance_service
 from app.reporting.renderer import render_pdf
 from app.reporting.view_model import build_report_view_model
 from app.schemas.report import ReportRead
@@ -64,6 +65,24 @@ async def generate_report(
         terranova_logo_url=terranova_logo_url,
     )
 
+    # Post-commissioning inspections get an IEC 62446-1 acceptance grade
+    # rendered as a banner + baseline callout; routine inspections are
+    # unchanged (no `acceptance` key → template skips the banner).
+    template_version = "v1"
+    if inspection.inspection_type == InspectionType.POST_COMMISSIONING.value:
+        acceptance = await acceptance_service.compute_inspection_acceptance(
+            session, org_id=org_id, inspection_id=inspection.id
+        )
+        view_model["acceptance"] = acceptance.to_dict()
+        template_version = "commissioning-v1"
+        log.info(
+            "acceptance_evaluated",
+            inspection_id=str(inspection.id),
+            grade=acceptance.grade.value,
+            total_defects=acceptance.total_defects,
+            critical_defects=acceptance.critical_defects,
+        )
+
     log.info(
         "report_render_start",
         inspection_id=str(inspection.id),
@@ -95,7 +114,7 @@ async def generate_report(
         version=version,
         pdf_url=pdf_url,
         generated_by=generated_by,
-        template_version="v1",
+        template_version=template_version,
     )
     session.add(report)
     await session.commit()

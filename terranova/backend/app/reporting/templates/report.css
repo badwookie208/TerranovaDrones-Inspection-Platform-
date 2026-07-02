@@ -237,3 +237,50 @@ tr:nth-child(even) td { background: #f9fafb; }
   color: #9ca3af;
   margin-top: 24pt;
 }
+
+/* ===== Post-commissioning acceptance banner (arc β.3) ===== */
+.acceptance-banner {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8pt;
+  margin-top: 10pt;
+  padding: 6pt 12pt;
+  border-radius: 6pt;
+  border: 1.5pt solid;
+}
+.acceptance-label {
+  font-size: 8pt;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.acceptance-grade {
+  font-size: 15pt;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.acceptance-detail {
+  margin: 0 0 14pt;
+  padding: 10pt 12pt;
+  border-left: 3pt solid;
+  border-radius: 4pt;
+  background: #f9fafb;
+}
+.acceptance-detail-head {
+  margin: 0 0 6pt;
+  font-size: 11pt;
+}
+.acceptance-reasons {
+  margin: 0 0 6pt;
+  padding-left: 16pt;
+  font-size: 9.5pt;
+  color: #374151;
+}
+.acceptance-note {
+  margin: 0;
+  font-size: 8.5pt;
+  color: #6b7280;
+}
+/* grade colours — pass=green, conditional=amber, fail=red */
+.acceptance-pass { border-color: #15803d; color: #15803d; }
+.acceptance-conditional { border-color: #b45309; color: #b45309; }
+.acceptance-fail { border-color: #b91c1c; color: #b91c1c; }
