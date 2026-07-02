@@ -29,7 +29,10 @@ services:
   - type: web
     name: terranova-backend
     runtime: docker
-    plan: starter  # ~$7/mo; bump to `standard` (~$25/mo) for pilot+
+    # Standard (~$25/mo, 2 GB RAM) — bumped 2026-07-02 for the 420MW pilot
+    # flight. The stress-test peak (1.35 GB RSS, scripts/stress_test_report_pipeline)
+    # OOM-kills a starter instance. Applies to the worker below too.
+    plan: standard
     rootDir: terranova/backend
     dockerfilePath: ./Dockerfile
     autoDeploy: true
@@ -47,13 +50,20 @@ services:
         value: INFO
       - key: AUTH_DEV_BYPASS
         value: "false"
-      # DATABASE_URL pulled from the managed PG above. Render exposes
-      # `connectionString` automatically; we override the dialect to
-      # asyncpg because the app uses SQLAlchemy async.
+      # DATABASE_URL is a MANUAL override set in the Render dashboard —
+      # NOT `fromDatabase`. During the 2026-07-01 outage we learned the
+      # managed PG password was rotated out-of-band via `\password`, which
+      # (on basic tier) never propagated to Render's stored copy. So
+      # `fromDatabase`/`connectionString` carries a STALE password and
+      # fails `password authentication failed`. The live value must be set
+      # by hand: asyncpg dialect + INTERNAL host `dpg-d8urtf6rnols73fkqre0-a`
+      # (NO `.oregon-postgres.render.com` suffix — the external endpoint's
+      # edge drops the TLS handshake) + real db name `terranova_jroz` (NOT
+      # `terranova`) + the LIVE password from the founder's password manager.
+      # Do NOT revert to `fromDatabase` until the password is rotated THROUGH
+      # Render. See docs/scoping/report-render-worker-arc + secrets-rotation.md.
       - key: DATABASE_URL
-        fromDatabase:
-          name: terranova-postgres
-          property: connectionString
+        sync: false
       # The rest of the env vars are sensitive — Render's dashboard
       # asks for these on first deploy. `sync: false` means the value
       # is NOT in the blueprint; Render prompts for it.
@@ -114,14 +124,14 @@ services:
   # run without OOM-killing the API. Multiple worker replicas can run
   # safely thanks to SKIP LOCKED.
   #
-  # Plan: starter for now (matches backend). BUMP TO STANDARD ($25/mo,
-  # 2 GB RAM) before the 420MW pilot flight — the stress-test peak of
-  # 1.35 GB RSS is well past starter's ~512 MB budget. Same runbook
-  # step as the backend tier bump.
+  # Standard ($25/mo, 2 GB RAM) — bumped 2026-07-02 alongside the backend
+  # for the 420MW pilot flight. The stress-test peak of 1.35 GB RSS is well
+  # past starter's ~512 MB budget, and the worker is where the heavy render
+  # actually runs, so it MUST have the headroom.
   - type: worker
     name: terranova-report-worker
     runtime: docker
-    plan: starter
+    plan: standard
     rootDir: terranova/backend
     dockerfilePath: ./Dockerfile
     dockerCommand: python scripts/report_worker.py
@@ -131,11 +141,16 @@ services:
         value: prod
       - key: LOG_LEVEL
         value: INFO
-      # Worker reads from the same managed PG as the backend.
+      # DATABASE_URL is a MANUAL override (NOT `fromDatabase`) for the same
+      # stale-password reason documented on the backend service above — the
+      # worker's `fromDatabase` default failed `password authentication
+      # failed` on every claim loop during the 2026-07-01 outage until it was
+      # given the manual value. Set it in the Render dashboard to the SAME
+      # working value as the backend (asyncpg + internal host + terranova_jroz
+      # + live password). Do NOT revert to `fromDatabase` until rotated
+      # THROUGH Render.
       - key: DATABASE_URL
-        fromDatabase:
-          name: terranova-postgres
-          property: connectionString
+        sync: false
       # Rendering pulls uploads + writes report PDFs, so it needs the
       # same S3 credentials the backend uses.
       - key: S3_ENDPOINT
