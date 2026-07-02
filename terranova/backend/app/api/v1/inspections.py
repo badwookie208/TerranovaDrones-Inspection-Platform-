@@ -69,8 +69,10 @@ async def get_inspection_acceptance(
     """IEC 62446-1 acceptance grade for an inspection (used by the frontend to
     show pass/conditional/fail on post-commissioning inspections). Org-scoped;
     404 if the inspection isn't in the caller's org."""
+    visible = await site_access.visible_site_ids(session, user)
     result = await acceptance_service.compute_inspection_acceptance(
-        session, org_id=user.organization_id, inspection_id=inspection_id
+        session, org_id=user.organization_id, inspection_id=inspection_id,
+        visible_sites=visible,
     )
     return AcceptanceRead(**result.to_dict())
 
@@ -83,8 +85,10 @@ async def download_punch_list_csv(
 ) -> Response:
     """Download the EPC punch-list (per-defect remediation list) as CSV.
     Org-scoped; 404 if the inspection isn't in the caller's org."""
+    visible = await site_access.visible_site_ids(session, user)
     csv_text, filename = await punch_list_service.build_punch_list_csv(
-        session, org_id=user.organization_id, inspection_id=inspection_id
+        session, org_id=user.organization_id, inspection_id=inspection_id,
+        visible_sites=visible,
     )
     return Response(
         content=csv_text,
@@ -100,8 +104,10 @@ async def download_punch_list_pdf(
     session: AsyncSession = Depends(get_db),
 ) -> Response:
     """Download the branded EPC punch-list as PDF. Org-scoped (404 cross-org)."""
+    visible = await site_access.visible_site_ids(session, user)
     pdf_bytes, filename = await punch_list_pdf.build_and_render_pdf(
-        session, org_id=user.organization_id, inspection_id=inspection_id
+        session, org_id=user.organization_id, inspection_id=inspection_id,
+        visible_sites=visible,
     )
     return Response(
         content=pdf_bytes,

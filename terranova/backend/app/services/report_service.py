@@ -164,9 +164,10 @@ async def delete_report(
 
 
 async def list_reports(
-    session: AsyncSession, org_id: UUID, inspection_id: UUID
+    session: AsyncSession, org_id: UUID, inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> list[ReportRead]:
-    await _load_inspection(session, org_id, inspection_id)
+    await _load_inspection(session, org_id, inspection_id, visible_sites)
     result = await session.execute(
         select(Report)
         .where(Report.inspection_id == inspection_id)
@@ -176,28 +177,35 @@ async def list_reports(
 
 
 async def get_report(
-    session: AsyncSession, org_id: UUID, report_id: UUID
+    session: AsyncSession, org_id: UUID, report_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> ReportRead:
-    result = await session.execute(
+    stmt = (
         select(Report)
         .join(Inspection, Report.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
         .where(Report.id == report_id, Site.organization_id == org_id)
     )
-    report = result.scalar_one_or_none()
+    if visible_sites is not None:
+        stmt = stmt.where(Site.id.in_(visible_sites))
+    report = (await session.execute(stmt)).scalar_one_or_none()
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
     return ReportRead.model_validate(report)
 
 
 async def _load_inspection(
-    session: AsyncSession, org_id: UUID, inspection_id: UUID
+    session: AsyncSession, org_id: UUID, inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> Inspection:
-    result = await session.execute(
+    stmt = (
         select(Inspection)
         .join(Site, Inspection.site_id == Site.id)
         .where(Inspection.id == inspection_id, Site.organization_id == org_id)
     )
+    if visible_sites is not None:
+        stmt = stmt.where(Site.id.in_(visible_sites))
+    result = await session.execute(stmt)
     insp = result.scalar_one_or_none()
     if insp is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")

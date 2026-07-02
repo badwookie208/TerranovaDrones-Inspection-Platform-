@@ -84,13 +84,15 @@ async def build_and_render_pdf(
     *,
     org_id: UUID,
     inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
     writer: Callable[[str, str | None], bytes] | None = None,
     generated_at: datetime | None = None,
 ) -> tuple[bytes, str]:
     """Gather → view-model → PDF bytes. Returns (pdf_bytes, filename).
-    Org-scoped (404 cross-org via gather_punch_list)."""
+    Org-scoped + field_tech site-scoped (404 via gather_punch_list)."""
     data = await punch_list_service.gather_punch_list(
-        session, org_id=org_id, inspection_id=inspection_id
+        session, org_id=org_id, inspection_id=inspection_id,
+        visible_sites=visible_sites,
     )
     view_model = build_punch_list_view_model(data, generated_at=generated_at)
     pdf = render_punch_list_pdf(view_model, writer=writer)

@@ -10,7 +10,7 @@ from app.middleware.auth import CurrentUser, get_current_user
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.report import ReportRead
 from app.schemas.report_job import ReportJobEnqueueResponse, ReportJobRead
-from app.services import report_job_service, report_service
+from app.services import report_job_service, report_service, site_access
 
 router = APIRouter(tags=["reports"])
 
@@ -24,8 +24,9 @@ async def list_inspection_reports(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> list[ReportRead]:
+    visible = await site_access.visible_site_ids(session, user)
     return await report_service.list_reports(
-        session, user.organization_id, inspection_id
+        session, user.organization_id, inspection_id, visible
     )
 
 
@@ -35,8 +36,9 @@ async def get_report(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> ReportRead:
+    visible = await site_access.visible_site_ids(session, user)
     return await report_service.get_report(
-        session, user.organization_id, report_id
+        session, user.organization_id, report_id, visible
     )
 
 

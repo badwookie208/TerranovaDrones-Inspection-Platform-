@@ -130,3 +130,51 @@ async def test_field_tech_inspections_scoped_to_assigned_sites(
     assert r.status_code == 200
     site_ids = {i["site_id"] for i in r.json()["items"]}
     assert site_a in site_ids and site_b not in site_ids
+
+
+async def test_field_tech_defects_scoped_to_assigned_sites(
+    client, admin_headers, seeded_org, seeded_defect_types, field_tech,
+):
+    dt = str(seeded_defect_types["hotspot_multi"].id)
+    site_a = await _make_site(client, admin_headers, "A")
+    site_b = await _make_site(client, admin_headers, "B")
+    await client.post(
+        f"/api/v1/sites/{site_a}/technicians",
+        headers=admin_headers,
+        json={"user_id": str(field_tech.id)},
+    )
+
+    async def _defect(site):
+        i = await client.post(
+            "/api/v1/inspections",
+            headers=admin_headers,
+            json={"site_id": site, "inspection_date": "2026-07-01T10:00:00Z"},
+        )
+        d = await client.post(
+            "/api/v1/defects",
+            headers=admin_headers,
+            json={
+                "inspection_id": i.json()["id"],
+                "defect_type_id": dt,
+                "severity": 4,
+                "affected_module_count": 1,
+            },
+        )
+        assert d.status_code == 201, d.text
+        return d.json()["id"]
+
+    d_a = await _defect(site_a)
+    d_b = await _defect(site_b)
+
+    # field_tech list → only the assigned site's defect.
+    r = await client.get("/api/v1/defects", headers=FIELD_TECH_HEADERS)
+    ids = {x["id"] for x in r.json()["items"]}
+    assert d_a in ids and d_b not in ids
+
+    # get: assigned 200, unassigned 404.
+    assert (
+        await client.get(f"/api/v1/defects/{d_a}", headers=FIELD_TECH_HEADERS)
+    ).status_code == 200
+    assert (
+        await client.get(f"/api/v1/defects/{d_b}", headers=FIELD_TECH_HEADERS)
+    ).status_code == 404

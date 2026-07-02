@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user
 from app.schemas.correlation import InverterDataIngestResult, SiteCorrelation
-from app.services import correlation_service
+from app.services import correlation_service, site_access
 
 router = APIRouter(prefix="/sites", tags=["correlation"])
 
@@ -43,6 +43,9 @@ async def get_site_correlation(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> SiteCorrelation:
+    site_access.ensure_site_visible(
+        await site_access.visible_site_ids(session, user), site_id
+    )
     return await correlation_service.build_correlation(
         session, user.organization_id, site_id, window_days=window_days
     )

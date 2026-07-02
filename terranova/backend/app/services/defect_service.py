@@ -125,6 +125,7 @@ async def list_for_org(
     page: int,
     page_size: int,
     user_role: str | None = None,
+    visible_sites: set[UUID] | None = None,
 ) -> tuple[list[DefectRead], int]:
     base = (
         select(Defect)
@@ -132,6 +133,8 @@ async def list_for_org(
         .join(Site, Inspection.site_id == Site.id)
         .where(Site.organization_id == org_id)
     )
+    if visible_sites is not None:
+        base = base.where(Inspection.site_id.in_(visible_sites))
     if site_id is not None:
         base = base.where(Inspection.site_id == site_id)
     if inspection_id is not None:
@@ -171,8 +174,9 @@ async def get(
     org_id: UUID,
     defect_id: UUID,
     user_role: str | None = None,
+    visible_sites: set[UUID] | None = None,
 ) -> DefectRead:
-    d = await _load(session, org_id, defect_id)
+    d = await _load(session, org_id, defect_id, visible_sites)
     # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/unknown
     # defect get 404 (same information-theoretic isolation as multi-
     # tenant boundaries — discriminating 403/404 would leak existence).
@@ -409,10 +413,11 @@ _ASSET_PATH_SQL = text(
 
 
 async def get_asset_path(
-    session: AsyncSession, org_id: UUID, defect_id: UUID
+    session: AsyncSession, org_id: UUID, defect_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> AssetPath:
     """Walk the parent_id chain from the defect's asset up to the site root."""
-    defect = await _load(session, org_id, defect_id)
+    defect = await _load(session, org_id, defect_id, visible_sites)
     if defect.asset_id is None:
         return AssetPath(defect_id=defect.id, crumbs=[])
 
@@ -483,13 +488,19 @@ async def attach_photo(
     return _to_read(defect)
 
 
-async def _load(session: AsyncSession, org_id: UUID, defect_id: UUID) -> Defect:
-    result = await session.execute(
+async def _load(
+    session: AsyncSession, org_id: UUID, defect_id: UUID,
+    visible_sites: set[UUID] | None = None,
+) -> Defect:
+    stmt = (
         select(Defect)
         .join(Inspection, Defect.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
         .where(Defect.id == defect_id, Site.organization_id == org_id)
     )
+    if visible_sites is not None:
+        stmt = stmt.where(Site.id.in_(visible_sites))
+    result = await session.execute(stmt)
     d = result.scalar_one_or_none()
     if not d:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")

@@ -61,19 +61,24 @@ def _slug(text: str) -> str:
 
 
 async def gather_punch_list(
-    session: AsyncSession, *, org_id: UUID, inspection_id: UUID
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> PunchListData:
     """Load an inspection's site/EPC header + all defect rows (org-scoped).
-    Raises 404 if the inspection isn't in the caller's org. Shared by the CSV
-    and PDF exports."""
-    header = (
-        await session.execute(
-            select(Inspection, Site, Contractor)
-            .join(Site, Inspection.site_id == Site.id)
-            .outerjoin(Contractor, Site.contractor_id == Contractor.id)
-            .where(Inspection.id == inspection_id, Site.organization_id == org_id)
-        )
-    ).first()
+    Raises 404 if the inspection isn't in the caller's org — or, for a field_tech
+    (`visible_sites` not None), not on an assigned site. Shared by CSV + PDF."""
+    stmt = (
+        select(Inspection, Site, Contractor)
+        .join(Site, Inspection.site_id == Site.id)
+        .outerjoin(Contractor, Site.contractor_id == Contractor.id)
+        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+    )
+    if visible_sites is not None:
+        stmt = stmt.where(Site.id.in_(visible_sites))
+    header = (await session.execute(stmt)).first()
     if header is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
     inspection, site, contractor = header
@@ -118,11 +123,16 @@ async def gather_punch_list(
 
 
 async def build_punch_list_csv(
-    session: AsyncSession, *, org_id: UUID, inspection_id: UUID
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
 ) -> tuple[str, str]:
     """Build the punch-list CSV. Returns (csv_text, filename)."""
     data = await gather_punch_list(
-        session, org_id=org_id, inspection_id=inspection_id
+        session, org_id=org_id, inspection_id=inspection_id,
+        visible_sites=visible_sites,
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
