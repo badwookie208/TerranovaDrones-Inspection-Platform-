@@ -107,8 +107,11 @@ async def list_for_org(
     page: int,
     page_size: int,
     vertical: str | None = None,
+    visible_sites: set[UUID] | None = None,
 ) -> tuple[list[SiteRead], int]:
     base = select(Site).where(Site.organization_id == org_id)
+    if visible_sites is not None:
+        base = base.where(Site.id.in_(visible_sites))
     if vertical is not None:
         base = base.where(Site.vertical == _vertical_from_str(vertical))
     total = (
@@ -122,7 +125,12 @@ async def list_for_org(
     return [_to_read(s) for s in result.scalars().all()], total
 
 
-async def get(session: AsyncSession, org_id: UUID, site_id: UUID) -> SiteRead:
+async def get(
+    session: AsyncSession, org_id: UUID, site_id: UUID,
+    visible_sites: set[UUID] | None = None,
+) -> SiteRead:
+    if visible_sites is not None and site_id not in visible_sites:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Site not found")
     site = await _load(session, org_id, site_id)
     return _to_read(site)
 

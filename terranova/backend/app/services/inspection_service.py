@@ -80,10 +80,13 @@ async def list_for_org(
     status_filter: str | None,
     page: int,
     page_size: int,
+    visible_sites: set[UUID] | None = None,
 ) -> tuple[list[InspectionRead], int]:
     base = select(Inspection).join(Site, Inspection.site_id == Site.id).where(
         Site.organization_id == org_id
     )
+    if visible_sites is not None:
+        base = base.where(Inspection.site_id.in_(visible_sites))
     if site_id is not None:
         base = base.where(Inspection.site_id == site_id)
     if status_filter is not None:
@@ -142,8 +145,13 @@ async def list_for_org(
     return items, total
 
 
-async def get(session: AsyncSession, org_id: UUID, inspection_id: UUID) -> InspectionRead:
+async def get(
+    session: AsyncSession, org_id: UUID, inspection_id: UUID,
+    visible_sites: set[UUID] | None = None,
+) -> InspectionRead:
     insp = await _load(session, org_id, inspection_id)
+    if visible_sites is not None and insp.site_id not in visible_sites:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
     return _to_read(insp)
 
 
