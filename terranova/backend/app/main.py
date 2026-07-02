@@ -41,43 +41,6 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     log.info("startup", env=settings.env)
 
-    # TEMP DIAGNOSTIC (2026-07-01 incident) — runs in the SERVICE process,
-    # which is where the runtime DB connection fails while alembic's pre-deploy
-    # succeeds. Tries the raw driver connect three ways and logs which works,
-    # so we can see it in the deploy logs (Render Shell won't stay up on an
-    # unhealthy instance). REMOVE once the connection is fixed.
-    try:
-        import ssl as _ssl
-
-        import asyncpg as _asyncpg
-        from sqlalchemy.engine.url import make_url as _make_url
-
-        _u = _make_url(settings.database_url)
-        log.info("db_diag_target", host=_u.host, port=_u.port, db=_u.database, user=_u.username)
-        _ctx = _ssl.create_default_context()
-        _ctx.check_hostname = False
-        _ctx.verify_mode = _ssl.CERT_NONE
-        for _name, _kw in (
-            ("ssl-context", {"ssl": _ctx}),
-            ("ssl-require", {"ssl": "require"}),
-            ("no-ssl", {}),
-        ):
-            try:
-                _c = await _asyncpg.connect(
-                    host=_u.host, port=_u.port or 5432, user=_u.username,
-                    password=_u.password, database=_u.database, timeout=10, **_kw,
-                )
-                await _c.fetchval("select 1")
-                await _c.close()
-                log.info("db_diag_result", mode=_name, result="OK")
-            except Exception as _e:  # noqa: BLE001 — diagnostic
-                log.warning(
-                    "db_diag_result", mode=_name, result="FAIL",
-                    error=f"{type(_e).__name__}: {str(_e)[:140]}",
-                )
-    except Exception as _e:  # noqa: BLE001 — diagnostic must never gate boot
-        log.warning("db_diag_error", error=f"{type(_e).__name__}: {str(_e)[:140]}")
-
     # Validate that defect codes referenced by correlation rules exist in the
     # seeded taxonomy. This is a best-effort sanity check on seed data, NOT a
     # startup gate: it must NEVER take down the whole API. The first DB
