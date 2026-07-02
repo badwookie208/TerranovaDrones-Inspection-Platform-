@@ -16,14 +16,22 @@
       <img src="{{ terranova_logo_url }}" class="logo-terranova" alt="Terranova">
     </div>
     <div class="cover-body">
-      <p class="eyebrow">Aerial Thermal Inspection Report</p>
+      <p class="eyebrow">
+        {% if acceptance %}Post-Commissioning Acceptance Inspection{% else %}Aerial Thermal Inspection Report{% endif %}
+      </p>
       <h1>{{ site.name }}</h1>
       <p class="subtitle">{{ site.capacity_mw }} MW · {{ site.location }}</p>
+      {% if acceptance %}
+      <div class="acceptance-banner acceptance-{{ acceptance.grade }}">
+        <span class="acceptance-label">Acceptance</span>
+        <span class="acceptance-grade">{{ acceptance.grade | upper }}</span>
+      </div>
+      {% endif %}
     </div>
     <div class="cover-meta">
       <div><span>Inspection Date</span><strong>{{ inspection.date | format_date }}</strong></div>
       <div><span>Report Generated</span><strong>{{ report.generated_at | format_date }}</strong></div>
-      <div><span>Methodology</span><strong>IEC 62446-3</strong></div>
+      <div><span>Methodology</span><strong>{% if acceptance %}IEC 62446-1{% else %}IEC 62446-3{% endif %}</strong></div>
       <div><span>Drone</span><strong>{{ inspection.drone_model }}</strong></div>
       <div><span>Pilot</span><strong>{{ inspection.pilot_name }}</strong></div>
       <div><span>Weather</span><strong>{{ inspection.weather_summary }}</strong></div>
@@ -37,6 +45,28 @@
       <span>Executive Summary</span>
     </header>
     <h2>Executive Summary</h2>
+
+    {% if acceptance %}
+    <div class="acceptance-detail acceptance-{{ acceptance.grade }}">
+      <p class="acceptance-detail-head">
+        IEC 62446-1 acceptance:
+        <strong>{{ acceptance.grade | upper }}</strong>
+        {% if acceptance.defect_density_per_mw is not none %}
+        · {{ acceptance.defect_density_per_mw }} defects/MW
+        {% endif %}
+      </p>
+      <ul class="acceptance-reasons">
+        {% for reason in acceptance.reasons %}
+        <li>{{ reason }}</li>
+        {% endfor %}
+      </ul>
+      <p class="acceptance-note">
+        This post-commissioning inspection establishes the site's baseline for
+        year-over-year comparison. Findings below are oriented toward EPC
+        remediation within the construction warranty window.
+      </p>
+    </div>
+    {% endif %}
 
     <div class="kpi-grid">
       <div class="kpi">
