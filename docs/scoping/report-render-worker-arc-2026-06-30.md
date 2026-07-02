@@ -176,10 +176,41 @@ the worker logs failed-at-max at error level so a poison report is visible.
 Capping at 3 also bounds the **duplicate-report** risk (`generate_report`
 makes a new Report row + S3 object every call) from unbounded to ≤3.
 2 existing reclaim tests updated + 2 new (give-up-at-max, re-pend-below-max);
-13/13 service + 38/38 report-slice green. **Known deferred low-sev
-follow-up:** a zombie worker finishing a >15-min render *after* its job was
-cap-failed can flip it back to `completed` (`mark_job_completed` doesn't guard
-on current status) — narrow window, noted for a later idempotency pass.
+13/13 service + 38/38 report-slice green. (The zombie-worker resurrection gap
+this fix noted is closed in #260 below.)
+
+### #260 — lease-guard mark_* transitions (idempotency)
+
+Closes the gap #258 flagged. `mark_job_started/completed/failed` updated the
+row unconditionally, so a slow-but-not-dead worker whose job was already
+reclaimed (re-pended or cap-failed, `claimed_by` cleared) or reprocessed by
+another worker could, on finally finishing, **resurrect a cap-failed job to
+`completed`** (undoing #258's guard) or **clobber the `report_id`** set by the
+worker that actually re-processed it. Fix: the three `mark_*` take an optional
+`expected_worker`; when passed, the update only applies to a row still
+`claimed`/`rendering` AND still `claimed_by` that worker (shared
+`_lease_guarded` helper). Because `reclaim_stuck_jobs` clears/reassigns
+`claimed_by`, a zombie worker's write becomes a no-op. Each returns rowcount;
+the worker threads its id through and acts on `0` (mark_started 0 → abort
+before rendering; mark_completed 0 → log `job_completion_rejected_lease_lost`,
+leave the row for its owner; mark_failed 0 → don't overwrite). `expected_worker
+=None` preserves unconditional behavior for direct/test callers. 4 new tests;
+24/24 service + endpoint green; operator shard passed first-try.
+
+**Remaining low-severity residuals** (separate follow-ups; not worth expanding
+either PR, tracked here):
+
+- **Orphan Report row + S3 object** if a lease is lost mid-render —
+  `generate_report` creates the Report row + uploads before completion and
+  isn't transactional with the job's terminal write, so a wasted render leaves
+  an orphan. Bounded to ≤3 by the #258 attempt cap; the job row itself now
+  points at the correct (winning) report. A real fix is render/complete
+  idempotency (e.g. dedup by `(inspection_id, job_id)` or a transactional
+  outbox) — deferred; low volume at v1.
+- **No server-side enqueue dedup** — a double-submit (double-click / retry
+  race) creates two pending jobs → two renders. Mitigated client-side by the
+  #248 disabled button; a server-side guard (return the existing non-terminal
+  job for an inspection instead of enqueuing a second) is the clean fix.
 
 ### Incident cleanup + dependency posture
 
