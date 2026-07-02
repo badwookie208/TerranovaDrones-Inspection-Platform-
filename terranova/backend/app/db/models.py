@@ -190,6 +190,30 @@ class User(Base, TimestampMixin):
     )
 
 
+class Contractor(Base, TimestampMixin):
+    """EPC / installer / O&M contractor — an org-owned record, addressee of the
+    post-commissioning punch-list. Org-scoped like Site; not yet a platform
+    user. See docs/scoping/epc-punch-list-arc-2026-07-02.md."""
+    __tablename__ = "contractors"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_name: Mapped[str | None] = mapped_column(String(255))
+    contact_email: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(64))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    sites = relationship("Site", back_populates="contractor")
+
+    __table_args__ = (
+        Index("idx_contractors_org", "organization_id"),
+    )
+
+
 class Site(Base, TimestampMixin):
     __tablename__ = "sites"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -217,8 +241,17 @@ class Site(Base, TimestampMixin):
         _pg_enum(NercCipClassification), nullable=True,
     )
     settings: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # EPC / contractor that built this site — addressee of the post-commissioning
+    # punch-list. Nullable; SET NULL on contractor delete (the site outlives the
+    # EPC record). See docs/scoping/epc-punch-list-arc-2026-07-02.md.
+    contractor_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("contractors.id", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     organization = relationship("Organization", back_populates="sites")
+    contractor = relationship("Contractor", back_populates="sites")
     assets = relationship("Asset", back_populates="site", cascade="all, delete-orphan")
     inspections = relationship("Inspection", back_populates="site", cascade="all, delete-orphan")
 

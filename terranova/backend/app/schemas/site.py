@@ -23,6 +23,8 @@ class SiteBase(BaseModel):
     # [substation].nerc_cip_classification.
     nerc_cip_classification: str | None = None
     settings: dict = Field(default_factory=dict)
+    # EPC/contractor that built this site (must belong to the caller's org).
+    contractor_id: UUID | None = None
 
 
 class SiteCreate(SiteBase):
@@ -40,6 +42,7 @@ class SiteUpdate(BaseModel):
     module_wp: int | None = Field(None, ge=0)
     nerc_cip_classification: str | None = None
     settings: dict | None = None
+    contractor_id: UUID | None = None
 
 
 class SiteRead(SiteBase):
