@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -14,7 +14,9 @@ from app.schemas.defect import (
 from app.schemas.inspection import (
     AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
 )
-from app.services import acceptance_service, defect_service, inspection_service
+from app.services import (
+    acceptance_service, defect_service, inspection_service, punch_list_service,
+)
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
 
@@ -65,6 +67,24 @@ async def get_inspection_acceptance(
         session, org_id=user.organization_id, inspection_id=inspection_id
     )
     return AcceptanceRead(**result.to_dict())
+
+
+@router.get("/{inspection_id}/punch-list.csv")
+async def download_punch_list_csv(
+    inspection_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """Download the EPC punch-list (per-defect remediation list) as CSV.
+    Org-scoped; 404 if the inspection isn't in the caller's org."""
+    csv_text, filename = await punch_list_service.build_punch_list_csv(
+        session, org_id=user.organization_id, inspection_id=inspection_id
+    )
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.patch("/{inspection_id}", response_model=InspectionRead)

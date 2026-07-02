@@ -506,6 +506,10 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # → 404 cross-org); tested in
     # test_acceptance_service.py::test_compute_acceptance_cross_org_404.
     ("GET", "/api/v1/inspections/{inspection_id}/acceptance"),
+    # EPC punch-list CSV (nested under inspections). Org scoping enforced in
+    # punch_list_service (Site.organization_id join → 404 cross-org); tested in
+    # test_punch_list.py::test_punch_list_cross_org_404.
+    ("GET", "/api/v1/inspections/{inspection_id}/punch-list.csv"),
     # Correlation (nested under sites)
     ("POST", "/api/v1/sites/{site_id}/inverter-data"),
     ("GET", "/api/v1/sites/{site_id}/correlation"),
