@@ -15,7 +15,8 @@ from app.schemas.inspection import (
     AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
 )
 from app.services import (
-    acceptance_service, defect_service, inspection_service, punch_list_service,
+    acceptance_service, defect_service, inspection_service, punch_list_pdf,
+    punch_list_service,
 )
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
@@ -83,6 +84,23 @@ async def download_punch_list_csv(
     return Response(
         content=csv_text,
         media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{inspection_id}/punch-list.pdf")
+async def download_punch_list_pdf(
+    inspection_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """Download the branded EPC punch-list as PDF. Org-scoped (404 cross-org)."""
+    pdf_bytes, filename = await punch_list_pdf.build_and_render_pdf(
+        session, org_id=user.organization_id, inspection_id=inspection_id
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
