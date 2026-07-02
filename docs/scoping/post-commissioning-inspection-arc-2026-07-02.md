@@ -1,8 +1,12 @@
 # Post-commissioning inspection arc (solar) — 2026-07-02
 
-**Status:** SCOPING (PR α = this memo). Implementation PRs β.1 → γ below, not
-yet started. Load-bearing decisions locked via AskUserQuestion; a handful of
-sub-decisions flagged to resolve mid-arc.
+**Status:** ✅ **SHIPPED — arc complete (2026-07-02).** α #264 (memo) · β.1 #265
+(inspection_type) · β.2 #266 (acceptance service) · β.3 #267 (commissioning
+report) · γ.1 #268 (acceptance endpoint) · γ.2 #269 (customer UI). End-to-end:
+an inspection marked post-commissioning is graded pass/conditional/fail against
+IEC 62446-1, the grade renders on the report + is exposed via API + shown as a
+colour-coded banner on the customer inspection page. See **As shipped** below
+for what changed vs the original plan.
 
 ## Source / why this exists
 
@@ -92,24 +96,55 @@ oriented toward "here is what the EPC must remediate before you sign off."
 
 **Arc total ~1,500 LOC across ~4 implementation PRs + this memo.**
 
-## Open sub-decisions (resolve mid-arc)
+## As shipped (2026-07-02) — deltas from the plan above
 
-- **D-sub-1 — acceptance thresholds (needs founder numbers).** Proposed v1
-  defaults for confirmation: **pass** = 0 critical (sev ≥4) defects AND
-  defect-density ≤ X/MW; **conditional** = 0 critical but density in a middle
-  band; **fail** = any critical defect OR density above the high band. DOA
-  modules / reverse-polarity strings → automatic fail. Real bands TBD by founder
-  (like the substation formula, defer firm numbers until there's signal).
-- **D-sub-2 — template: separate file vs conditional section.** Lean: a separate
-  `commissioning_report.html` for clean divergence from `inspection_report.html`,
-  sharing partials where sensible. Resolve in β.3.
-- **D-sub-3 — YoY baseline linkage.** Lean: setting `post_commissioning`
-  auto-marks the inspection as the YoY baseline for the site (it is the natural
-  reference). Confirm against the YoY arc's baseline mechanism in β.1/β.2.
-- **D-sub-4 — mutability.** Lean: `inspection_type` set at create, admin-editable
-  until the inspection is processed; locked after. Cheap guard.
-- **D-sub-5 — EPC capture.** v1: a free-text EPC/contractor field for the report
-  header. The structured EPC entity + punch-list export is the follow-on arc.
+The decomposition landed as **α → β.1 → β.2 → β.3 → γ.1 → γ.2** (γ split into a
+backend endpoint + a frontend PR). Key changes vs the original scope:
+
+- **γ split + re-scoped.** The plan's "PR γ — operator + customer surface (GUI +
+  Next.js)" was a **misscope**: `inspection_type` is a SaaS-backend concept, and
+  the operator/tnv app manages *local* inspections — it does **not** hit the SaaS
+  inspections API. So there is no Qt/CLI work. γ became **γ.1 #268** (backend
+  `GET /inspections/{id}/acceptance`) + **γ.2 #269** (Next.js display).
+- **No "type selector on create".** There is **no customer-facing inspection
+  *create* form** (inspections arrive via the processing pipeline), so γ.2 is
+  **display-only**: an acceptance banner on the inspection detail page. Setting
+  the type is via the API's create/update (β.1) — used by whatever ingests
+  inspections, not a customer form.
+- **No `inspection.acceptance_evaluated` audit event.** The backend audit log is
+  **middleware-driven per-request** (`app/middleware/audit.py`), and services
+  don't emit explicit events. The already-audited report-generation request
+  covers it; a service-level emit would break the pattern. So **no
+  `test_invariants.py` drift-guard change was needed** either. Grade
+  persistence/queryability is a follow-on.
+- **D-sub-2 → conditional section, not a separate template.** The reports are
+  ~90% identical, so a second template would just drift; the commissioning bits
+  are a `{% if acceptance %}` block in `inspection_report.html`.
+- **`openapi.json` / `api.ts` not regenerated.** The frontend uses
+  `(api as any)` + hand-maintained interfaces, not the generated types, so the
+  acceptance hook works without a regen. It's hygiene-only (no drift test) —
+  tracked as a follow-on.
+
+## Sub-decisions — resolutions
+
+- **D-sub-1 — acceptance thresholds — ⏳ STILL OPEN, needs founder numbers.**
+  Shipped with placeholder constants in `app/services/acceptance_service.py`:
+  any critical (sev ≥4) → **fail**; else density-per-MW bands (≤ 1.0 → pass;
+  ≤ 3.0 → conditional; above → fail); unknown capacity → conditional. Founder to
+  set the real bands (like the substation formula — the grading shape is stable,
+  only the constants move).
+- **D-sub-2 — template — ✅ RESOLVED: conditional section, NOT a separate file.**
+  The reports are ~90% identical; a `{% if acceptance %}` block in
+  `inspection_report.html` avoids a second template that would drift.
+- **D-sub-3 — YoY baseline linkage — ⏳ DEFERRED (not built).** Not wired in this
+  arc; a post-commissioning inspection is not yet auto-marked as the YoY
+  baseline. Follow-on.
+- **D-sub-4 — mutability — ⏳ DEFERRED (not built).** `inspection_type` is
+  create + admin-editable via PATCH; the lock-after-processed guard was not
+  added. Follow-on (cheap).
+- **D-sub-5 — EPC capture — ⏳ DEFERRED (not built).** No EPC field yet; the
+  structured EPC entity + punch-list export is the follow-on arc (was the D2
+  tier-3 the founder deferred out of v1).
 
 ## Strategic alignment
 
