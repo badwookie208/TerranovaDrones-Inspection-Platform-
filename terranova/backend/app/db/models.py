@@ -115,6 +115,16 @@ class InspectionStatus(str, Enum):
     FAILED = "failed"
 
 
+class InspectionType(str, Enum):
+    """Routine outdoor thermography (IEC TS 62446-3) vs a post-commissioning
+    acceptance inspection of a newly-built site (IEC 62446-1). Post-commissioning
+    switches the report template + turns on acceptance grading; see
+    docs/scoping/post-commissioning-inspection-arc-2026-07-02.md."""
+
+    ROUTINE = "routine"
+    POST_COMMISSIONING = "post_commissioning"
+
+
 class DefectStatus(str, Enum):
     NEW = "new"
     ACKNOWLEDGED = "acknowledged"
@@ -266,6 +276,16 @@ class Inspection(Base, TimestampMixin):
     inspection_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[InspectionStatus] = mapped_column(
         _pg_enum(InspectionStatus), default=InspectionStatus.DRAFT, nullable=False
+    )
+    # routine vs post_commissioning (values from InspectionType). VARCHAR not
+    # pg-enum (leads/quote precedent #235 — avoids the ALTER TYPE dance when
+    # adding types later). server_default 'routine' so existing rows + every
+    # current flow are unchanged.
+    inspection_type: Mapped[str] = mapped_column(
+        String(32),
+        default=InspectionType.ROUTINE.value,
+        server_default=InspectionType.ROUTINE.value,
+        nullable=False,
     )
     pilot_name: Mapped[str | None] = mapped_column(String(255))
     drone_model: Mapped[str | None] = mapped_column(String(255))

@@ -9,6 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 class InspectionBase(BaseModel):
     inspection_date: datetime
     status: str = "draft"
+    # routine | post_commissioning (see models.InspectionType). Validated
+    # service-side via _inspection_type_from_str, mirroring status.
+    inspection_type: str = "routine"
     pilot_name: str | None = Field(None, max_length=255)
     drone_model: str | None = Field(None, max_length=255)
     thermal_sensor: str | None = Field(None, max_length=255)
@@ -30,6 +33,7 @@ class InspectionCreate(InspectionBase):
 class InspectionUpdate(BaseModel):
     inspection_date: datetime | None = None
     status: str | None = None
+    inspection_type: str | None = None
     pilot_name: str | None = Field(None, max_length=255)
     drone_model: str | None = Field(None, max_length=255)
     thermal_sensor: str | None = Field(None, max_length=255)
