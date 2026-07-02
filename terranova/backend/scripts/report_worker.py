@@ -141,6 +141,20 @@ async def _process_one_job(job) -> None:
             report_id=str(report.id),
             worker=worker,
         )
+        # The render is a dead-end — the job is owned by someone else or already
+        # terminal, so this Report row is an orphan. Best-effort clean it up so
+        # it doesn't show as a duplicate in the inspection's report list.
+        try:
+            async with AsyncSessionLocal() as session:
+                await report_service.delete_report(session, report.id)
+        except Exception as exc:  # noqa: BLE001 — never crash the loop on cleanup
+            log.warning(
+                "orphan_report_cleanup_failed",
+                job_id=job.id,
+                report_id=str(report.id),
+                error=str(exc),
+                worker=worker,
+            )
 
 
 async def _reclaim_loop() -> None:

@@ -13,7 +13,7 @@ from typing import Callable
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -24,6 +24,12 @@ from app.reporting.view_model import build_report_view_model
 from app.schemas.report import ReportRead
 
 log = get_logger(__name__)
+
+
+def _report_object_key(site_id, inspection_id, report_id) -> str:
+    """Canonical object-store key for a report PDF. Single source of truth so
+    generate_report (upload) and delete_report (cleanup) always agree."""
+    return f"sites/{site_id}/inspections/{inspection_id}/reports/{report_id}.pdf"
 
 
 async def generate_report(
@@ -70,8 +76,7 @@ async def generate_report(
 
     # Upload — ObjectStore takes a local path, so spool to a tempfile.
     obj_store = store or make_store_from_settings()
-    site_id = inspection.site_id
-    key = f"sites/{site_id}/inspections/{inspection.id}/reports/{report_id}.pdf"
+    key = _report_object_key(inspection.site_id, inspection.id, report_id)
 
     with tempfile.NamedTemporaryFile("wb", suffix=".pdf", delete=False) as tmp:
         tmp.write(pdf_bytes)
@@ -96,6 +101,47 @@ async def generate_report(
     await session.commit()
     await session.refresh(report)
     return ReportRead.model_validate(report)
+
+
+async def delete_report(
+    session: AsyncSession,
+    report_id: UUID,
+    *,
+    store: ObjectStore | None = None,
+) -> bool:
+    """Delete a Report row and its object-store PDF.
+
+    Used by the worker to clean up an orphan report: if the render finished but
+    the worker had already lost its lease (job reclaimed/reassigned/failed), the
+    Report row it created is a dead-end — the job points at a different report
+    or none — so leaving it would show a duplicate in the inspection's report
+    list. Returns True if a row was deleted.
+
+    The object delete is best-effort (logged, never raises): an orphaned PDF is
+    a minor storage cost, whereas the dangling DB row is the user-visible
+    problem. Deletes the object first, then the row, so a failure never leaves a
+    row pointing at a missing PDF."""
+    report = await session.get(Report, report_id)
+    if report is None:
+        return False
+
+    inspection = await session.get(Inspection, report.inspection_id)
+    if inspection is not None:
+        key = _report_object_key(inspection.site_id, report.inspection_id, report_id)
+        obj_store = store or make_store_from_settings()
+        try:
+            obj_store.delete(key)
+        except Exception as exc:  # noqa: BLE001 — best-effort cleanup
+            log.warning(
+                "orphan_report_object_delete_failed",
+                report_id=str(report_id),
+                key=key,
+                error=str(exc),
+            )
+
+    await session.execute(delete(Report).where(Report.id == report_id))
+    await session.commit()
+    return True
 
 
 async def list_reports(

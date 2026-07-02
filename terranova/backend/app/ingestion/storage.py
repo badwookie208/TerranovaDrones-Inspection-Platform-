@@ -13,6 +13,8 @@ from typing import Protocol
 class ObjectStore(Protocol):
     def upload(self, local_path: Path, dest_key: str) -> str: ...
 
+    def delete(self, dest_key: str) -> None: ...
+
 
 class S3Store:
     """boto3-backed S3 / MinIO uploader."""
@@ -59,6 +61,10 @@ class S3Store:
         self._client.upload_file(str(local_path), self._bucket, dest_key)
         return f"s3://{self._bucket}/{dest_key}"
 
+    def delete(self, dest_key: str) -> None:
+        # delete_object is idempotent — no error if the key is already gone.
+        self._client.delete_object(Bucket=self._bucket, Key=dest_key)
+
 
 class LocalStore:
     """Filesystem-backed store; returns `file://` URIs. Used in tests and
@@ -75,6 +81,9 @@ class LocalStore:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(local_path, dest)
         return f"file://{dest.as_posix()}"
+
+    def delete(self, dest_key: str) -> None:
+        (self.root / dest_key).unlink(missing_ok=True)
 
 
 def make_store_from_settings() -> ObjectStore:
