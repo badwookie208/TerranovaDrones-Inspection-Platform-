@@ -1,9 +1,9 @@
-# EPC punch-list export arc — 2026-07-02 (SCOPING DRAFT)
+# EPC punch-list export arc — 2026-07-02
 
-**Status:** 🟡 **SCOPING DRAFT — load-bearing decisions PROPOSED, pending
-founder confirmation.** Written while the founder was away; the LBDs below are
-recommendations, not locked. Confirm D1–D5 (via AskUserQuestion) before any
-implementation PR.
+**Status:** ✅ **SCOPED — LBDs locked via AskUserQuestion 2026-07-02.**
+Implementation PRs β.1 → γ below. The founder chose the more ambitious options
+(structured Contractor entity + both CSV & branded PDF), so this is a
+full multi-PR arc, not a lightweight add-on.
 
 **Successor to:** the post-commissioning inspection arc
 (`post-commissioning-inspection-arc-2026-07-02.md`), where this was the deferred
@@ -20,45 +20,47 @@ warranty window. Today the defects live in the platform but there's no export
 framed for the EPC to work (and later verify against). A punch-list closes that
 loop and makes the acceptance report *actionable*, not just a grade.
 
-## Proposed load-bearing decisions (CONFIRM before code)
+## Load-bearing decisions (LOCKED via AskUserQuestion 2026-07-02)
 
-- **D1 — EPC/contractor capture: free-text field on Site (v1), not a structured
-  entity.** Add `epc_name` (+ maybe `epc_contact_email`) to `Site`. Rationale:
-  matches the post-commissioning arc's D-sub-5 lean; a structured EPC/Contractor
-  entity (like Customer) is only worth it once EPCs span multiple sites/portfolios
-  or need their own logins — defer until there's signal. **Alt:** structured
-  `Contractor` entity now (more upfront, enables EPC-facing views later).
-- **D2 — export format: CSV first, PDF follow-on.** CSV imports cleanly into the
-  EPC's CMMS / tracker (the actual workflow). A branded PDF punch-list is nice
-  for hand-off but secondary. **Recommend CSV in β.1; PDF as an optional γ.**
-  **Alt:** both in one PR.
-- **D3 — scope: generic per-inspection export, surfaced on commissioning.** The
-  export mechanism should work for any inspection (a defect punch-list helps
-  routine O&M too), but the button is featured on post-commissioning reports
-  where it matters most. **Alt:** restrict to post_commissioning only.
-- **D4 — columns.** Proposed: defect id · class/type · severity (1–5) · asset
+- **D1 — ✅ Structured `Contractor` entity** (not a free-text field). A dedicated
+  model like `Customer`: org-scoped, CRUD, linkable to sites/inspections. More
+  upfront plumbing, but enables EPC-facing views / portfolios / logins later.
+- **D2 — ✅ Both CSV + branded PDF.** CSV for the EPC's CMMS/tracker import; a
+  WeasyPrint branded punch-list (grouped by asset, addressed to the EPC) for
+  hand-off. Full package, shipped across two PRs.
+- **D3 — ✅ Any inspection, featured on commissioning.** The export works for any
+  inspection (routine O&M benefits too); the download is featured on
+  post-commissioning reports where it matters most.
+- **D4 — ✅ List everything, flag severity.** Include ALL defects with a severity
+  column (no soiling filter) so the EPC can filter/sort; nothing hidden from the
+  remediation list. Columns: defect id · class/type · severity (1–5) · asset
   address (INV/STR/MOD or bay path) · lat/lon · ΔT °C · recommended action ·
-  estimated annual loss · status. Confirm the set + order with the founder (EPC
-  audience).
-- **D5 — delivery: Bearer-auth'd download endpoint.** `GET
-  /api/v1/inspections/{id}/punch-list.csv` returning `text/csv` with
-  `Content-Disposition: attachment; filename="punch-list-<site>-<date>.csv"`,
-  admin-role-gated, org-scoped (404 cross-org). Frontend fetch+blob download
-  (the Bearer pattern from the quote PDF, since `<a href>` can't carry the
-  token). Add the route to `KNOWN_ISOLATION_COVERED`.
+  estimated annual loss · status.
+- **D5 — Bearer-auth'd download endpoints** (technical default). `GET
+  /api/v1/inspections/{id}/punch-list.csv` (`text/csv`) + `.pdf`
+  (`application/pdf`), `Content-Disposition: attachment`, admin-role-gated,
+  org-scoped (404 cross-org), added to `KNOWN_ISOLATION_COVERED`. Frontend
+  fetch+blob (Bearer pattern from the quote PDF).
 
-## Proposed decomposition (small-bite; ~confirm after LBDs)
+## Decomposition (small-bite)
 
-- **α** — this memo (+ LBD confirmation).
-- **β.1 — backend (~350 LOC).** `epc_name` (+contact) on Site (migration);
-  `punch_list_service.py` building the CSV from an inspection's defects (reuse
-  the defect/asset-address helpers the report view-model already has);
-  `GET /inspections/{id}/punch-list.csv` endpoint; isolation coverage; tests.
-- **β.2 — frontend (~200 LOC).** "Download EPC punch-list (CSV)" button on the
-  inspection detail / reports card (fetch+blob); featured on post-commissioning.
-  Playwright.
-- **γ (optional) — branded PDF punch-list** (~300 LOC). WeasyPrint template like
-  the quote/commissioning reports, addressed to the EPC, grouped by asset.
+- **α** — this memo. ✅
+- **β.1 — Contractor entity (~500 LOC, backend).** `Contractor` model
+  (org-scoped: name, contact_name, contact_email, phone, notes) + migration;
+  `contractor_id` nullable FK on **Site** (the EPC that built the site) +
+  migration; schemas + `contractor_service` CRUD + `/api/v1/contractors`
+  endpoints (admin-gated, org-scoped); isolation coverage; tests.
+- **β.2 — punch-list CSV (~350 LOC, backend).** `punch_list_service.py` builds
+  the CSV from an inspection's defects (reuse the report view-model's
+  defect/asset-address helpers) with the D4 columns + an EPC/site header;
+  `GET /inspections/{id}/punch-list.csv` endpoint; isolation; tests.
+- **β.3 — branded PDF punch-list (~400 LOC, backend + template).** WeasyPrint
+  template (addressed to the Site's Contractor, grouped by asset, severity-
+  flagged) like the quote/commissioning reports; `.pdf` endpoint; sample-render
+  script; tests.
+- **γ — frontend (~300 LOC).** "Download EPC punch-list" (CSV + PDF) on the
+  inspection detail / reports card via fetch+blob; featured on post-commissioning;
+  a minimal Contractor picker on the site (assign the EPC). Playwright.
 
 ## Strategic alignment
 
@@ -68,15 +70,15 @@ loop and makes the acceptance report *actionable*, not just a grade.
 - **Priority 3 (robust backend):** org-scoped + admin-gated + isolation-covered
   export endpoint; audited by the existing per-request middleware. ✅
 
-## Open questions for the founder (beyond D1–D5)
+## Remaining open questions (resolve mid-arc; non-blocking)
 
-1. Is the EPC the **buyer** here, or is the asset owner buying and handing the
-   EPC the list? (Affects whether EPCs ever get logins → D1.)
-2. Should the punch-list **exclude low-severity noise** (soiling) like the
-   acceptance density does, or list everything? (Lean: everything, but flag
-   severity so the EPC can filter.)
-3. CSV column set + any customer/EPC-specific header fields (PO number, contract
-   ref) needed for their tracker import.
+1. **EPC logins?** Is the EPC ever a platform user (own login / portfolio view),
+   or purely a record the asset-owner org manages? The structured `Contractor`
+   entity (D1) keeps this door open; v1 builds it as an org-owned record only.
+2. ✅ **Low-severity filtering** — resolved (D4): list everything, flag severity.
+3. **EPC-tracker header fields** — do any customers need PO number / contract ref
+   columns for their CMMS import? Add to the CSV header if a real EPC asks;
+   v1 ships the D4 column set.
 
 ## Reusable patterns to lean on
 
