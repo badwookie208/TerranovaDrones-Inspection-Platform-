@@ -7,7 +7,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Defect, Inspection, InspectionStatus, Report, Site
+from app.db.models import (
+    Defect, Inspection, InspectionStatus, InspectionType, Report, Site,
+)
 from app.schemas.inspection import InspectionCreate, InspectionRead, InspectionUpdate
 
 
@@ -21,12 +23,25 @@ def _status_from_str(v: str) -> InspectionStatus:
         ) from e
 
 
+def _inspection_type_from_str(v: str) -> str:
+    """Validate the inspection type and return its canonical string value
+    (the column is VARCHAR). Mirrors _status_from_str."""
+    try:
+        return InspectionType(v).value
+    except ValueError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Invalid inspection type: {v}",
+        ) from e
+
+
 def _to_read(insp: Inspection) -> InspectionRead:
     return InspectionRead(
         id=insp.id,
         site_id=insp.site_id,
         inspection_date=insp.inspection_date,
         status=insp.status.value if hasattr(insp.status, "value") else insp.status,
+        inspection_type=insp.inspection_type,
         pilot_name=insp.pilot_name,
         drone_model=insp.drone_model,
         thermal_sensor=insp.thermal_sensor,
@@ -139,7 +154,10 @@ async def create(
     data = payload.model_dump(exclude_unset=True)
     site_id = data.pop("site_id")
     status_val = _status_from_str(data.pop("status", "draft"))
-    insp = Inspection(site_id=site_id, status=status_val, **data)
+    type_val = _inspection_type_from_str(data.pop("inspection_type", "routine"))
+    insp = Inspection(
+        site_id=site_id, status=status_val, inspection_type=type_val, **data
+    )
     session.add(insp)
     await session.commit()
     await session.refresh(insp)
@@ -158,6 +176,10 @@ async def update(
         insp.status = _status_from_str(data.pop("status"))
     elif "status" in data:
         data.pop("status")
+    if "inspection_type" in data and data["inspection_type"] is not None:
+        insp.inspection_type = _inspection_type_from_str(data.pop("inspection_type"))
+    elif "inspection_type" in data:
+        data.pop("inspection_type")
     for k, v in data.items():
         setattr(insp, k, v)
     await session.commit()
