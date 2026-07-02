@@ -7,9 +7,30 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import NercCipClassification, Site, VerticalType
+from app.db.models import Contractor, NercCipClassification, Site, VerticalType
 from app.schemas.site import SiteCreate, SiteRead, SiteUpdate
 from app.services._geo import geopoint_to_ewkt, wkb_to_geopoint
+
+
+async def _validate_contractor_in_org(
+    session: AsyncSession, org_id: UUID, contractor_id: UUID | None,
+) -> None:
+    """A site's contractor must belong to the same org — the FK alone would
+    accept another org's contractor id (a cross-tenant leak)."""
+    if contractor_id is None:
+        return
+    exists = (
+        await session.execute(
+            select(Contractor.id).where(
+                Contractor.id == contractor_id,
+                Contractor.organization_id == org_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Contractor not found"
+        )
 
 
 def _vertical_from_str(v: str) -> VerticalType:
@@ -74,6 +95,7 @@ def _to_read(site: Site) -> SiteRead:
             else None
         ),
         settings=site.settings or {},
+        contractor_id=site.contractor_id,
         created_at=site.created_at,
         updated_at=site.updated_at,
     )
@@ -110,6 +132,7 @@ async def create(
 ) -> SiteRead:
     vertical = _vertical_from_str(payload.vertical)
     nerc_cip = _validate_nerc_cip_field(vertical, payload.nerc_cip_classification)
+    await _validate_contractor_in_org(session, org_id, payload.contractor_id)
     site = Site(
         organization_id=org_id,
         name=payload.name,
@@ -122,6 +145,7 @@ async def create(
         module_wp=payload.module_wp,
         nerc_cip_classification=nerc_cip,
         settings=payload.settings,
+        contractor_id=payload.contractor_id,
     )
     session.add(site)
     await session.commit()
@@ -150,6 +174,8 @@ async def update(
         site.nerc_cip_classification = _validate_nerc_cip_field(
             site.vertical, data.pop("nerc_cip_classification"),
         )
+    if "contractor_id" in data:
+        await _validate_contractor_in_org(session, org_id, data["contractor_id"])
     for k, v in data.items():
         setattr(site, k, v)
     await session.commit()
