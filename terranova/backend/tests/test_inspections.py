@@ -58,6 +58,27 @@ async def test_create_inspection_rejects_bad_type(client, admin_headers, site_id
     assert r.status_code == 422
 
 
+async def test_get_inspection_acceptance(client, admin_headers, site_id):
+    r = await client.post(
+        "/api/v1/inspections",
+        headers=admin_headers,
+        json={
+            "site_id": site_id,
+            "inspection_date": "2026-05-25T10:00:00Z",
+            "inspection_type": "post_commissioning",
+        },
+    )
+    insp_id = r.json()["id"]
+    a = await client.get(
+        f"/api/v1/inspections/{insp_id}/acceptance", headers=admin_headers
+    )
+    assert a.status_code == 200
+    body = a.json()
+    assert body["grade"] in ("pass", "conditional", "fail")
+    assert body["total_defects"] == 0
+    assert isinstance(body["reasons"], list) and body["reasons"]
+
+
 async def test_update_inspection_type(client, admin_headers, site_id):
     r = await client.post(
         "/api/v1/inspections",

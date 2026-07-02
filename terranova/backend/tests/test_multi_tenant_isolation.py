@@ -494,6 +494,11 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # jobs endpoint below.
     ("GET", "/api/v1/inspections/{inspection_id}/reports"),
     ("GET", "/api/v1/reports/{report_id}"),
+    # Acceptance grade (nested under inspections). Org scoping enforced at the
+    # service layer (compute_inspection_acceptance's Site.organization_id join
+    # → 404 cross-org); tested in
+    # test_acceptance_service.py::test_compute_acceptance_cross_org_404.
+    ("GET", "/api/v1/inspections/{inspection_id}/acceptance"),
     # Correlation (nested under sites)
     ("POST", "/api/v1/sites/{site_id}/inverter-data"),
     ("GET", "/api/v1/sites/{site_id}/correlation"),

@@ -30,6 +30,16 @@ class InspectionCreate(InspectionBase):
     site_id: UUID
 
 
+class AcceptanceRead(BaseModel):
+    """IEC 62446-1 acceptance grade for a (post-commissioning) inspection."""
+
+    grade: str  # pass | conditional | fail
+    total_defects: int
+    critical_defects: int
+    defect_density_per_mw: float | None
+    reasons: list[str]
+
+
 class InspectionUpdate(BaseModel):
     inspection_date: datetime | None = None
     status: str | None = None
