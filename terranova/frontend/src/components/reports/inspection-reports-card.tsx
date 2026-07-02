@@ -135,7 +135,11 @@ export function InspectionReportsCard({ inspection }: { inspection: InspectionIt
             disabled={isBusy}
           >
             <RefreshCw className={isBusy ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
-            {reports.length === 0 ? 'Generate report' : 'Regenerate'}
+            {isBusy
+              ? 'Generating…'
+              : reports.length === 0
+                ? 'Generate report'
+                : 'Regenerate'}
           </Button>
         </CardHeader>
 
