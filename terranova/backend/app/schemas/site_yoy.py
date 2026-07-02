@@ -22,6 +22,10 @@ class YoYInspectionPoint(BaseModel):
     critical_count: int
     estimated_annual_loss_usd: float
     severity_mix: dict[int, int]
+    # True for a post-commissioning inspection — the site's acceptance baseline
+    # (IEC 62446-1). The YoY series is chronological, so this is naturally the
+    # first point; the flag lets the frontend label it explicitly.
+    is_baseline: bool = False
 
 
 class YoYDelta(BaseModel):

@@ -42,11 +42,13 @@ async def _seed_site(db, org_id, name="Acme Solar"):
 
 async def _seed_inspection(
     db, site_id, *, days_ago: int, status=InspectionStatus.PROCESSED,
+    inspection_type: str = "routine",
 ):
     insp = Inspection(
         site_id=site_id,
         inspection_date=_utcnow() - timedelta(days=days_ago),
         status=status,
+        inspection_type=inspection_type,
     )
     db.add(insp)
     await db.flush()
@@ -291,3 +293,26 @@ async def test_requires_auth(client, db, seeded_org):
     await db.commit()
     r = await client.get(f"/api/v1/sites/{site.id}/yoy")
     assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_post_commissioning_inspection_flagged_as_baseline(
+    client, admin_headers, db, seeded_org,
+):
+    """The post-commissioning inspection is flagged is_baseline; routine
+    follow-ups are not. (The series is chronological, so the baseline is
+    naturally the first point.)"""
+    org, _, _ = seeded_org
+    site = await _seed_site(db, org.id)
+    await _seed_inspection(
+        db, site.id, days_ago=400, inspection_type="post_commissioning",
+    )
+    await _seed_inspection(db, site.id, days_ago=30, inspection_type="routine")
+    await db.commit()
+
+    r = await client.get(f"/api/v1/sites/{site.id}/yoy", headers=admin_headers)
+    assert r.status_code == 200, r.text
+    insps = r.json()["inspections"]
+    assert len(insps) == 2
+    assert insps[0]["is_baseline"] is True   # oldest = commissioning baseline
+    assert insps[1]["is_baseline"] is False  # routine follow-up
