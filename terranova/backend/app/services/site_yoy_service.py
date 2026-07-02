@@ -45,6 +45,7 @@ async def get_site_yoy(
         select(
             Inspection.id.label("inspection_id"),
             Inspection.inspection_date.label("inspection_date"),
+            Inspection.inspection_type.label("inspection_type"),
             func.count(Defect.id).label("defect_count"),
             func.count(Defect.id).filter(Defect.severity == 1).label("sev1"),
             func.count(Defect.id).filter(Defect.severity == 2).label("sev2"),
@@ -70,6 +71,7 @@ async def get_site_yoy(
         YoYInspectionPoint(
             inspection_id=r.inspection_id,
             inspection_date=r.inspection_date,
+            is_baseline=(r.inspection_type == "post_commissioning"),
             defect_count=int(r.defect_count or 0),
             critical_count=int((r.sev4 or 0) + (r.sev5 or 0)),
             estimated_annual_loss_usd=float(r.annual_loss or 0.0),
