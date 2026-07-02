@@ -44,6 +44,19 @@ async def _seed_org_site_inspection(db) -> tuple[Organization, User, Inspection]
     return org, user, inspection
 
 
+async def _add_inspection(db, site_id) -> Inspection:
+    """Add another inspection on an existing site — used by tests that need
+    multiple jobs in the queue now that enqueue dedups per inspection."""
+    insp = Inspection(
+        id=uuid4(), site_id=site_id,
+        inspection_date=datetime(2026, 7, 1, tzinfo=timezone.utc),
+        status=InspectionStatus.PROCESSED,
+    )
+    db.add(insp)
+    await db.commit()
+    return insp
+
+
 async def test_enqueue_creates_pending_job(db):
     org, user, insp = await _seed_org_site_inspection(db)
     job = await report_job_service.enqueue_report_job(
@@ -79,9 +92,13 @@ async def test_concurrent_claims_never_double_process(db, seeded_org):
     queue of 3 jobs; each job should be claimed by exactly one worker.
     Without SKIP LOCKED this races + double-processes."""
     org, user, insp = await _seed_org_site_inspection(db)
-    for _ in range(3):
+    # Distinct inspections — enqueue now dedups per inspection, so 3 jobs need
+    # 3 inspections. Still exercises SKIP LOCKED across a 3-job queue.
+    inspections = [insp, await _add_inspection(db, insp.site_id),
+                   await _add_inspection(db, insp.site_id)]
+    for i_insp in inspections:
         await report_job_service.enqueue_report_job(
-            db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+            db, org_id=org.id, inspection_id=i_insp.id, requested_by=user.id,
         )
 
     async def claim_with_own_session(worker_id: str):
@@ -106,14 +123,52 @@ async def test_concurrent_claims_never_double_process(db, seeded_org):
 
 async def test_claim_returns_oldest_first(db):
     org, user, insp = await _seed_org_site_inspection(db)
+    insp2 = await _add_inspection(db, insp.site_id)  # distinct — dedup is per-inspection
     j1 = await report_job_service.enqueue_report_job(
         db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
     )
     j2 = await report_job_service.enqueue_report_job(
-        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+        db, org_id=org.id, inspection_id=insp2.id, requested_by=user.id,
     )
     claimed = await report_job_service.claim_next_pending_job(db, worker_id="w")
-    assert claimed.id == j1.id  # FIFO
+    assert claimed.id == j1.id  # FIFO by created_at
+
+
+async def test_enqueue_dedups_active_job(db):
+    """A second enqueue while a job is in flight returns the existing job —
+    no duplicate render."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    first = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    second = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    assert second.id == first.id
+    # Only one row exists for the inspection.
+    rows = (await db.execute(
+        select(ReportJob).where(ReportJob.inspection_id == insp.id)
+    )).scalars().all()
+    assert len(rows) == 1
+
+
+async def test_enqueue_after_terminal_creates_new(db):
+    """Once the prior job is terminal (completed/failed), a new enqueue makes
+    a fresh job — dedup only collapses in-flight jobs."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    first = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    from sqlalchemy import update
+    await db.execute(
+        update(ReportJob).where(ReportJob.id == first.id).values(status="completed")
+    )
+    await db.commit()
+    second = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    assert second.id != first.id
+    assert second.status == "pending"
 
 
 async def test_mark_started_transitions_claimed_to_rendering(db):

@@ -37,6 +37,9 @@ from app.db.models import Inspection, ReportJob, Site
 
 _STUCK_LEASE_MINUTES = 15  # Beyond this, assume the worker crashed.
 _MAX_ATTEMPTS = 3  # Give up (mark failed) after this many crash-retries.
+# Non-terminal statuses — a job in any of these is "in flight" and dedups a
+# duplicate enqueue for the same inspection.
+_ACTIVE_STATUSES = ("pending", "claimed", "rendering")
 
 
 class ReclaimOutcome(NamedTuple):
@@ -59,9 +62,36 @@ async def enqueue_report_job(
     requested_by: UUID | None,
     payload: dict | None = None,
 ) -> ReportJob:
-    """Insert a new pending job. Caller MUST have verified the inspection
-    belongs to `org_id` (via the endpoint's auth dep). This function does
-    not re-check because it's called from a request already scoped."""
+    """Insert a new pending job — or return the existing in-flight job for
+    this inspection if one is already active (dedup).
+
+    Caller MUST have verified the inspection belongs to `org_id` (via the
+    endpoint's auth dep); this function does not re-check.
+
+    Dedup: a double-click / retry race would otherwise enqueue two jobs → two
+    full 45s+ renders → duplicate reports. If a non-terminal job (pending /
+    claimed / rendering) already exists for this inspection, return it instead
+    of adding a second — the endpoint's response is transparently idempotent
+    (the client just polls the returned job_id). This is a best-effort
+    application-layer check, proportionate given the frontend also disables the
+    button while a job is in flight (#248); a fully race-proof version would add
+    a partial unique index on (inspection_id) WHERE status IN (active), which
+    needs a migration (deferred)."""
+    existing = (
+        await session.execute(
+            select(ReportJob)
+            .where(
+                ReportJob.inspection_id == inspection_id,
+                ReportJob.organization_id == org_id,
+                ReportJob.status.in_(_ACTIVE_STATUSES),
+            )
+            .order_by(ReportJob.created_at)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
     job = ReportJob(
         inspection_id=inspection_id,
         organization_id=org_id,
