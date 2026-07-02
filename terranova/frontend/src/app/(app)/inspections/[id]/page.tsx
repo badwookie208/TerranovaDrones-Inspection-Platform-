@@ -8,10 +8,15 @@ import { DataCard } from '@/components/data-card';
 import { InspectionReportsCard } from '@/components/reports/inspection-reports-card';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SeverityBadge } from '@/components/ui/severity-badge';
-import { useInspectionQuery } from '@/hooks/use-inspections';
+import {
+  useInspectionAcceptanceQuery,
+  useInspectionQuery,
+  type InspectionAcceptance,
+} from '@/hooks/use-inspections';
 import { useSiteDefectsQuery } from '@/hooks/use-site-detail';
 import { useSiteQuery } from '@/hooks/use-sites';
 import { formatCurrency, formatDate, formatNumber } from '@/lib/utils';
@@ -20,6 +25,12 @@ import { toPublicUrl } from '@/lib/storage-url';
 export default function InspectionDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { data: inspection, isLoading } = useInspectionQuery(id);
+  const isPostCommissioning =
+    inspection?.inspection_type === 'post_commissioning';
+  const { data: acceptance } = useInspectionAcceptanceQuery(
+    id,
+    isPostCommissioning,
+  );
   const { data: site } = useSiteQuery(inspection?.site_id);
   const { data: defects = [] } = useSiteDefectsQuery(inspection?.site_id);
 
@@ -67,6 +78,10 @@ export default function InspectionDetailPage() {
           ) : null
         }
       />
+
+      {isPostCommissioning ? (
+        <AcceptanceBanner acceptance={acceptance} />
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <DataCard
@@ -231,5 +246,63 @@ export default function InspectionDetailPage() {
         </CardContent>
       </Card>
     </PageShell>
+  );
+}
+
+const ACCEPTANCE_STYLES: Record<
+  InspectionAcceptance['grade'],
+  { badge: string; card: string; label: string }
+> = {
+  pass: {
+    badge: 'border-emerald-600 text-emerald-700',
+    card: 'border-l-emerald-600 bg-emerald-50/60',
+    label: 'PASS',
+  },
+  conditional: {
+    badge: 'border-amber-600 text-amber-700',
+    card: 'border-l-amber-600 bg-amber-50/60',
+    label: 'CONDITIONAL',
+  },
+  fail: {
+    badge: 'border-red-600 text-red-700',
+    card: 'border-l-red-600 bg-red-50/60',
+    label: 'FAIL',
+  },
+};
+
+/** Post-commissioning acceptance banner (IEC 62446-1). Renders the
+ * pass/conditional/fail grade + the reasons that produced it. */
+function AcceptanceBanner({
+  acceptance,
+}: {
+  acceptance: InspectionAcceptance | undefined;
+}) {
+  if (!acceptance) {
+    return (
+      <div className="h-16 animate-pulse rounded-lg border border-l-4 bg-muted" />
+    );
+  }
+  const style = ACCEPTANCE_STYLES[acceptance.grade];
+  return (
+    <Card className={`border-l-4 ${style.card}`}>
+      <CardContent className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1">
+          <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            Post-Commissioning Acceptance · IEC 62446-1
+          </p>
+          <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+            {acceptance.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+        <Badge
+          variant="outline"
+          className={`shrink-0 text-sm font-bold ${style.badge}`}
+        >
+          {style.label}
+        </Badge>
+      </CardContent>
+    </Card>
   );
 }
