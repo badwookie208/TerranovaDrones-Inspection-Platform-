@@ -175,8 +175,9 @@ async def test_reclaim_stuck_jobs_flips_expired_leases_back_to_pending(db):
     await db.execute(update(ReportJob).where(ReportJob.id == job.id).values(claimed_at=long_ago))
     await db.commit()
 
-    reclaimed = await report_job_service.reclaim_stuck_jobs(db)
-    assert reclaimed == 1
+    outcome = await report_job_service.reclaim_stuck_jobs(db)
+    assert outcome.reclaimed == 1
+    assert outcome.failed == 0
     refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
     assert refreshed.status == "pending"
     assert refreshed.claimed_by is None
@@ -191,8 +192,69 @@ async def test_reclaim_leaves_fresh_leases_alone(db):
         db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
     )
     await report_job_service.claim_next_pending_job(db, worker_id="healthy-worker")
-    reclaimed = await report_job_service.reclaim_stuck_jobs(db)
-    assert reclaimed == 0
+    outcome = await report_job_service.reclaim_stuck_jobs(db)
+    assert outcome.reclaimed == 0
+    assert outcome.failed == 0
+
+
+async def test_reclaim_fails_job_after_max_attempts(db):
+    """Poison-pill guard: a job that has crashed the worker max_attempts
+    times is marked `failed` (terminal), NOT re-pended for an infinite loop."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    # Simulate a stuck lease that has already burned through all attempts.
+    long_ago = datetime.now(timezone.utc) - timedelta(minutes=20)
+    from sqlalchemy import update
+    await db.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job.id)
+        .values(
+            status="rendering",
+            claimed_by="doomed-worker",
+            claimed_at=long_ago,
+            attempt_count=report_job_service._MAX_ATTEMPTS,
+        )
+    )
+    await db.commit()
+
+    outcome = await report_job_service.reclaim_stuck_jobs(db)
+    assert outcome.failed == 1
+    assert outcome.reclaimed == 0
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "failed"
+    assert refreshed.error_message is not None
+    assert "attempts" in refreshed.error_message
+    assert refreshed.claimed_at is None
+    assert refreshed.claimed_by is None
+
+
+async def test_reclaim_repends_below_max_attempts(db):
+    """A stuck job with attempts still remaining is re-pended, not failed."""
+    org, user, insp = await _seed_org_site_inspection(db)
+    job = await report_job_service.enqueue_report_job(
+        db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
+    )
+    long_ago = datetime.now(timezone.utc) - timedelta(minutes=20)
+    from sqlalchemy import update
+    await db.execute(
+        update(ReportJob)
+        .where(ReportJob.id == job.id)
+        .values(
+            status="rendering",
+            claimed_by="crashed-worker",
+            claimed_at=long_ago,
+            attempt_count=report_job_service._MAX_ATTEMPTS - 1,
+        )
+    )
+    await db.commit()
+
+    outcome = await report_job_service.reclaim_stuck_jobs(db)
+    assert outcome.reclaimed == 1
+    assert outcome.failed == 0
+    refreshed = (await db.execute(select(ReportJob).where(ReportJob.id == job.id))).scalar_one()
+    assert refreshed.status == "pending"
 
 
 async def test_get_job_org_scoped(db):

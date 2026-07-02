@@ -127,9 +127,13 @@ async def _reclaim_loop() -> None:
     while not _shutdown.is_set():
         try:
             async with AsyncSessionLocal() as session:
-                reclaimed = await report_job_service.reclaim_stuck_jobs(session)
-            if reclaimed:
-                log.warning("stuck_jobs_reclaimed", count=reclaimed)
+                outcome = await report_job_service.reclaim_stuck_jobs(session)
+            if outcome.reclaimed:
+                log.warning("stuck_jobs_reclaimed", count=outcome.reclaimed)
+            if outcome.failed:
+                # Jobs that crashed the worker max_attempts times running —
+                # surfaced at error level so a poison report is visible.
+                log.error("stuck_jobs_failed_max_attempts", count=outcome.failed)
         except Exception as exc:  # noqa: BLE001
             log.error(
                 "reclaim_loop_error",
