@@ -16,7 +16,7 @@ from app.schemas.inspection import (
 )
 from app.services import (
     acceptance_service, defect_service, inspection_service, punch_list_pdf,
-    punch_list_service,
+    punch_list_service, site_access,
 )
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
@@ -31,8 +31,10 @@ async def list_inspections(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[InspectionRead]:
+    visible = await site_access.visible_site_ids(session, user)
     items, total = await inspection_service.list_for_org(
-        session, user.organization_id, site_id, status_, page, page_size
+        session, user.organization_id, site_id, status_, page, page_size,
+        visible_sites=visible,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -52,7 +54,10 @@ async def get_inspection(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> InspectionRead:
-    return await inspection_service.get(session, user.organization_id, inspection_id)
+    visible = await site_access.visible_site_ids(session, user)
+    return await inspection_service.get(
+        session, user.organization_id, inspection_id, visible_sites=visible
+    )
 
 
 @router.get("/{inspection_id}/acceptance", response_model=AcceptanceRead)

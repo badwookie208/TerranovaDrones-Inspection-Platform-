@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.schemas.common import Paginated
 from app.schemas.site import SiteCreate, SiteRead, SiteUpdate
-from app.services import site_service
+from app.schemas.technician import TechnicianAssign, TechnicianRead
+from app.services import site_access, site_service
 
 router = APIRouter(prefix="/sites", tags=["sites"])
 
@@ -26,8 +27,10 @@ async def list_sites(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[SiteRead]:
+    visible = await site_access.visible_site_ids(session, user)
     items, total = await site_service.list_for_org(
         session, user.organization_id, page, page_size, vertical=vertical,
+        visible_sites=visible,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -47,7 +50,42 @@ async def get_site(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> SiteRead:
-    return await site_service.get(session, user.organization_id, site_id)
+    visible = await site_access.visible_site_ids(session, user)
+    return await site_service.get(
+        session, user.organization_id, site_id, visible_sites=visible
+    )
+
+
+@router.get("/{site_id}/technicians", response_model=list[TechnicianRead])
+async def list_site_technicians(
+    site_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> list[TechnicianRead]:
+    techs = await site_access.list_technicians(session, user.organization_id, site_id)
+    return [TechnicianRead.model_validate(t) for t in techs]
+
+
+@router.post("/{site_id}/technicians", status_code=status.HTTP_204_NO_CONTENT)
+async def assign_technician(
+    site_id: UUID,
+    payload: TechnicianAssign,
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    await site_access.assign(session, user.organization_id, site_id, payload.user_id)
+
+
+@router.delete(
+    "/{site_id}/technicians/{user_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def unassign_technician(
+    site_id: UUID,
+    user_id: UUID,
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    await site_access.unassign(session, user.organization_id, site_id, user_id)
 
 
 @router.patch("/{site_id}", response_model=SiteRead)

@@ -467,6 +467,12 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/sites/{site_id}"),
     ("PATCH", "/api/v1/sites/{site_id}"),
     ("DELETE", "/api/v1/sites/{site_id}"),
+    # Technician↔site assignments (mobile Phase 0) — org-scoped via
+    # _verify_site_in_org; assignment + field_tech read enforcement tested in
+    # test_site_access.py.
+    ("GET", "/api/v1/sites/{site_id}/technicians"),
+    ("POST", "/api/v1/sites/{site_id}/technicians"),
+    ("DELETE", "/api/v1/sites/{site_id}/technicians/{user_id}"),
     # Contractors (EPC) — org-scoped CRUD; cross-org GET-by-id 404 + cross-org
     # site-assignment rejection tested in test_contractors.py.
     ("GET", "/api/v1/contractors"),

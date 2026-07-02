@@ -260,6 +260,29 @@ class Site(Base, TimestampMixin):
     )
 
 
+class UserSiteAssignment(Base):
+    """Per-site access for field_tech users (the mobile app). A field_tech sees
+    only the sites they're assigned to; other roles stay org-wide. See
+    docs/scoping/mobile-app-phase0-access-sync-2026-07-02.md."""
+    __tablename__ = "user_site_assignments"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    site_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("sites.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "site_id", name="uq_user_site_assignment"),
+        Index("idx_user_site_assignment_user", "user_id"),
+        Index("idx_user_site_assignment_site", "site_id"),
+    )
+
+
 class Asset(Base, TimestampMixin):
     __tablename__ = "assets"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
