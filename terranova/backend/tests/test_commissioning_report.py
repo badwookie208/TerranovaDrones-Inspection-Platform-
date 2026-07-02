@@ -55,10 +55,10 @@ async def _seed(db, seeded_org, *, inspection_type: str, severities, capacity_mw
 
 
 async def test_commissioning_report_renders_acceptance_fail(db, seeded_org, tmp_path):
-    # One severity-5 critical on a 100 MW site → any critical ⇒ FAIL.
+    # 40 actionable (sev 3) defects on a 10 MW site = 4.0/MW → FAIL on density.
     org, site, insp = await _seed(
         db, seeded_org, inspection_type="post_commissioning",
-        severities=[5, 2], capacity_mw=100,
+        severities=[3] * 40, capacity_mw=10,
     )
     sink: dict = {}
     async with AsyncSessionLocal() as s:
