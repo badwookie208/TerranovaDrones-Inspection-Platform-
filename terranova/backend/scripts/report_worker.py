@@ -79,9 +79,16 @@ async def _process_one_job(job) -> None:
         worker=worker,
     )
 
-    # Phase: mark_started
+    # Phase: mark_started. Guarded by worker identity — if this returns 0 the
+    # lease was already lost (job reclaimed/reassigned), so don't waste a
+    # render on a job we no longer own.
     async with AsyncSessionLocal() as session:
-        await report_job_service.mark_job_started(session, job.id)
+        started = await report_job_service.mark_job_started(
+            session, job.id, expected_worker=worker
+        )
+    if not started:
+        log.warning("job_lease_lost_before_start", job_id=job.id, worker=worker)
+        return
 
     # Phase: generate_report (the heavy lifting)
     started_at = datetime.now(timezone.utc)
@@ -113,12 +120,27 @@ async def _process_one_job(job) -> None:
             worker=worker,
         )
         async with AsyncSessionLocal() as session:
-            await report_job_service.mark_job_failed(session, job.id, error)
+            marked = await report_job_service.mark_job_failed(
+                session, job.id, error, expected_worker=worker
+            )
+        if not marked:
+            log.warning("job_failure_mark_rejected_lease_lost", job_id=job.id, worker=worker)
         return
 
-    # Phase: mark_completed
+    # Phase: mark_completed (guarded). If the lease was lost mid-render the
+    # render is wasted — the resulting Report row is an orphan — but the job
+    # row is left for whoever now owns it, not clobbered by us.
     async with AsyncSessionLocal() as session:
-        await report_job_service.mark_job_completed(session, job.id, report.id)
+        marked = await report_job_service.mark_job_completed(
+            session, job.id, report.id, expected_worker=worker
+        )
+    if not marked:
+        log.warning(
+            "job_completion_rejected_lease_lost",
+            job_id=job.id,
+            report_id=str(report.id),
+            worker=worker,
+        )
 
 
 async def _reclaim_loop() -> None:

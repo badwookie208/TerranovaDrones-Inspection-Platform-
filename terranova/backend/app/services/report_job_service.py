@@ -126,24 +126,59 @@ async def claim_next_pending_job(
     ).scalar_one()
 
 
-async def mark_job_started(session: AsyncSession, job_id: int) -> None:
-    """Called by the worker just before invoking generate_report."""
-    await session.execute(
-        update(ReportJob)
-        .where(ReportJob.id == job_id)
-        .values(status="rendering", started_at=datetime.now(timezone.utc))
+def _lease_guarded(stmt, expected_worker: str | None):
+    """Restrict a mark_* update to the row `expected_worker` still owns.
+
+    When a worker passes its identity, the transition only applies if the row
+    is still `claimed`/`rendering` (non-terminal) AND still claimed_by this
+    worker. This makes mark_* a no-op for a worker that lost its lease — e.g. a
+    slow-but-not-dead worker whose job `reclaim_stuck_jobs` already re-pended
+    (claimed_by cleared) or cap-failed (claimed_by cleared, status terminal).
+    Without it, such a zombie worker could resurrect a `failed` job to
+    `completed` or clobber the result of the worker that re-processed the job.
+
+    When `expected_worker` is None (direct/test callers), the update is
+    unconditional — preserving the original behavior.
+    """
+    if expected_worker is not None:
+        stmt = stmt.where(
+            ReportJob.claimed_by == expected_worker,
+            ReportJob.status.in_(["claimed", "rendering"]),
+        )
+    return stmt
+
+
+async def mark_job_started(
+    session: AsyncSession, job_id: int, *, expected_worker: str | None = None
+) -> int:
+    """Called by the worker just before invoking generate_report.
+
+    Returns the number of rows updated (0 = the lease was lost, so the caller
+    should abort without rendering)."""
+    result = await session.execute(
+        _lease_guarded(
+            update(ReportJob).where(ReportJob.id == job_id), expected_worker
+        ).values(status="rendering", started_at=datetime.now(timezone.utc))
     )
     await session.commit()
+    return result.rowcount or 0
 
 
 async def mark_job_completed(
-    session: AsyncSession, job_id: int, report_id: UUID
-) -> None:
-    """Called by the worker on successful render + upload."""
-    await session.execute(
-        update(ReportJob)
-        .where(ReportJob.id == job_id)
-        .values(
+    session: AsyncSession,
+    job_id: int,
+    report_id: UUID,
+    *,
+    expected_worker: str | None = None,
+) -> int:
+    """Called by the worker on successful render + upload.
+
+    Returns rows updated (0 = lease lost; the render finished but the job was
+    already reclaimed/reassigned/failed, so this completion is rejected)."""
+    result = await session.execute(
+        _lease_guarded(
+            update(ReportJob).where(ReportJob.id == job_id), expected_worker
+        ).values(
             status="completed",
             report_id=report_id,
             completed_at=datetime.now(timezone.utc),
@@ -151,25 +186,34 @@ async def mark_job_completed(
         )
     )
     await session.commit()
+    return result.rowcount or 0
 
 
 async def mark_job_failed(
-    session: AsyncSession, job_id: int, error: str
-) -> None:
-    """Called by the worker on render or upload exception."""
+    session: AsyncSession,
+    job_id: int,
+    error: str,
+    *,
+    expected_worker: str | None = None,
+) -> int:
+    """Called by the worker on render or upload exception.
+
+    Returns rows updated (0 = lease lost; don't overwrite a job that another
+    worker may have already completed)."""
     # Truncate to 4KB so an accidentally-huge stack trace can't blow
     # up the row; the full trace should be in the worker's structured logs.
     truncated = (error or "")[:4000]
-    await session.execute(
-        update(ReportJob)
-        .where(ReportJob.id == job_id)
-        .values(
+    result = await session.execute(
+        _lease_guarded(
+            update(ReportJob).where(ReportJob.id == job_id), expected_worker
+        ).values(
             status="failed",
             completed_at=datetime.now(timezone.utc),
             error_message=truncated,
         )
     )
     await session.commit()
+    return result.rowcount or 0
 
 
 async def reclaim_stuck_jobs(
