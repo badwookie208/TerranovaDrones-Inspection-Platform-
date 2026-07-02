@@ -1,8 +1,9 @@
 """EPC punch-list export — per-defect remediation list for an inspection.
 
-CSV is kept clean (column header + data rows only) so it imports cleanly into
-the EPC's CMMS/tracker; the site + EPC context rides in the filename (and the
-branded PDF in β.3). Lists ALL defects with severity flagged (D4 — no
+`gather_punch_list` is the shared data layer (used by the CSV here and the
+branded PDF in punch_list_pdf.py). CSV is kept clean (column header + data only)
+so it imports into the EPC's CMMS/tracker; the site + EPC context rides in the
+filename and the PDF header. Lists ALL defects with severity flagged (D4 — no
 low-severity filter). See docs/scoping/epc-punch-list-arc-2026-07-02.md.
 """
 from __future__ import annotations
@@ -10,6 +11,8 @@ from __future__ import annotations
 import csv
 import io
 import re
+from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -26,15 +29,43 @@ _COLUMNS = [
 ]
 
 
+@dataclass
+class PunchListRow:
+    defect_id: str
+    defect_class: str
+    severity: int
+    asset: str
+    latitude: float | None
+    longitude: float | None
+    delta_t_c: float | None
+    recommended_action: str
+    estimated_annual_loss_usd: float | None
+    status: str
+
+
+@dataclass
+class PunchListData:
+    site_name: str
+    capacity_mw: float | None
+    epc_name: str | None
+    inspection_date: datetime
+    rows: list[PunchListRow]
+
+    def filename(self, ext: str) -> str:
+        date_str = self.inspection_date.date().isoformat()
+        return f"punch-list-{_slug(self.site_name)}-{date_str}.{ext}"
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "site").lower()).strip("-") or "site"
 
 
-async def build_punch_list_csv(
+async def gather_punch_list(
     session: AsyncSession, *, org_id: UUID, inspection_id: UUID
-) -> tuple[str, str]:
-    """Build the punch-list CSV for an inspection. Returns (csv_text, filename).
-    Org-scoped; raises 404 if the inspection isn't in the caller's org."""
+) -> PunchListData:
+    """Load an inspection's site/EPC header + all defect rows (org-scoped).
+    Raises 404 if the inspection isn't in the caller's org. Shared by the CSV
+    and PDF exports."""
     header = (
         await session.execute(
             select(Inspection, Site, Contractor)
@@ -45,7 +76,7 @@ async def build_punch_list_csv(
     ).first()
     if header is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
-    inspection, site, _contractor = header
+    inspection, site, contractor = header
 
     defect_rows = (
         await session.execute(
@@ -57,29 +88,55 @@ async def build_punch_list_csv(
         )
     ).all()
 
+    rows: list[PunchListRow] = []
+    for defect, class_name, asset_ext, asset_name in defect_rows:
+        gp = wkb_to_geopoint(defect.location)
+        rows.append(PunchListRow(
+            defect_id=str(defect.id),
+            defect_class=class_name,
+            severity=defect.severity,
+            asset=asset_ext or asset_name or "",
+            latitude=gp.lat if gp else None,
+            longitude=gp.lng if gp else None,
+            delta_t_c=defect.delta_temp_c,
+            recommended_action=defect.recommended_action or "",
+            estimated_annual_loss_usd=defect.estimated_annual_loss_usd,
+            status=(
+                defect.status.value
+                if hasattr(defect.status, "value")
+                else defect.status
+            ),
+        ))
+
+    return PunchListData(
+        site_name=site.name,
+        capacity_mw=site.capacity_mw,
+        epc_name=contractor.name if contractor else None,
+        inspection_date=inspection.inspection_date,
+        rows=rows,
+    )
+
+
+async def build_punch_list_csv(
+    session: AsyncSession, *, org_id: UUID, inspection_id: UUID
+) -> tuple[str, str]:
+    """Build the punch-list CSV. Returns (csv_text, filename)."""
+    data = await gather_punch_list(
+        session, org_id=org_id, inspection_id=inspection_id
+    )
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(_COLUMNS)
-    for defect, class_name, asset_ext, asset_name in defect_rows:
-        gp = wkb_to_geopoint(defect.location)
-        status_val = (
-            defect.status.value if hasattr(defect.status, "value") else defect.status
-        )
+    for r in data.rows:
         writer.writerow([
-            str(defect.id),
-            class_name,
-            defect.severity,
-            asset_ext or asset_name or "",
-            gp.lat if gp else "",
-            gp.lng if gp else "",
-            defect.delta_temp_c if defect.delta_temp_c is not None else "",
-            defect.recommended_action or "",
-            defect.estimated_annual_loss_usd
-            if defect.estimated_annual_loss_usd is not None
+            r.defect_id, r.defect_class, r.severity, r.asset,
+            r.latitude if r.latitude is not None else "",
+            r.longitude if r.longitude is not None else "",
+            r.delta_t_c if r.delta_t_c is not None else "",
+            r.recommended_action,
+            r.estimated_annual_loss_usd
+            if r.estimated_annual_loss_usd is not None
             else "",
-            status_val,
+            r.status,
         ])
-
-    date_str = inspection.inspection_date.date().isoformat()
-    filename = f"punch-list-{_slug(site.name)}-{date_str}.csv"
-    return buf.getvalue(), filename
+    return buf.getvalue(), data.filename("csv")

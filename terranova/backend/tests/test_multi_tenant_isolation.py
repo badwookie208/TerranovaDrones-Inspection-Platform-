@@ -510,6 +510,9 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # punch_list_service (Site.organization_id join → 404 cross-org); tested in
     # test_punch_list.py::test_punch_list_cross_org_404.
     ("GET", "/api/v1/inspections/{inspection_id}/punch-list.csv"),
+    # EPC punch-list PDF — same service/scoping as the CSV; cross-org 404
+    # tested in test_punch_list.py.
+    ("GET", "/api/v1/inspections/{inspection_id}/punch-list.pdf"),
     # Correlation (nested under sites)
     ("POST", "/api/v1/sites/{site_id}/inverter-data"),
     ("GET", "/api/v1/sites/{site_id}/correlation"),

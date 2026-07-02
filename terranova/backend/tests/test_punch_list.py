@@ -59,3 +59,39 @@ async def test_punch_list_cross_org_404(
         f"/api/v1/inspections/{insp.id}/punch-list.csv", headers=other_headers
     )
     assert r.status_code == 404
+
+
+async def test_punch_list_pdf_html_renders(db, inspection_with_defect):
+    from app.services import punch_list_pdf, punch_list_service
+
+    org, _, insp = inspection_with_defect
+    data = await punch_list_service.gather_punch_list(
+        db, org_id=org.id, inspection_id=insp.id
+    )
+    vm = punch_list_pdf.build_punch_list_view_model(data)
+    html = punch_list_pdf.render_punch_list_html(vm)
+    assert "EPC Punch List" in html
+    assert "Multi-cell hotspot" in html      # defect class in the table
+    assert "Replace module" in html          # recommended action
+    assert vm["defect_count"] == 1
+    assert vm["critical_count"] == 1          # severity 4
+
+
+async def test_punch_list_pdf_download(
+    client, admin_headers, inspection_with_defect, monkeypatch,
+):
+    # Stub WeasyPrint so the endpoint works without Cairo/Pango.
+    from app.services import punch_list_pdf
+
+    monkeypatch.setattr(
+        punch_list_pdf, "_default_pdf_writer",
+        lambda html, base: b"%PDF-1.4\nstub\n%%EOF\n",
+    )
+    _, _, insp = inspection_with_defect
+    r = await client.get(
+        f"/api/v1/inspections/{insp.id}/punch-list.pdf", headers=admin_headers
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/pdf")
+    assert "attachment; filename=" in r.headers["content-disposition"]
+    assert r.content.startswith(b"%PDF")
