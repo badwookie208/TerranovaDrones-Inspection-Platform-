@@ -11,8 +11,10 @@ from app.schemas.common import Paginated
 from app.schemas.defect import (
     SubstationDefectBatchIngest, SubstationDefectBatchResult,
 )
-from app.schemas.inspection import InspectionCreate, InspectionRead, InspectionUpdate
-from app.services import defect_service, inspection_service
+from app.schemas.inspection import (
+    AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
+)
+from app.services import acceptance_service, defect_service, inspection_service
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
 
@@ -48,6 +50,21 @@ async def get_inspection(
     session: AsyncSession = Depends(get_db),
 ) -> InspectionRead:
     return await inspection_service.get(session, user.organization_id, inspection_id)
+
+
+@router.get("/{inspection_id}/acceptance", response_model=AcceptanceRead)
+async def get_inspection_acceptance(
+    inspection_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> AcceptanceRead:
+    """IEC 62446-1 acceptance grade for an inspection (used by the frontend to
+    show pass/conditional/fail on post-commissioning inspections). Org-scoped;
+    404 if the inspection isn't in the caller's org."""
+    result = await acceptance_service.compute_inspection_acceptance(
+        session, org_id=user.organization_id, inspection_id=inspection_id
+    )
+    return AcceptanceRead(**result.to_dict())
 
 
 @router.patch("/{inspection_id}", response_model=InspectionRead)
