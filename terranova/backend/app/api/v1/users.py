@@ -9,16 +9,39 @@ user row, which is loaded by `get_current_user` from the bearer token.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import User
+from app.db.models import User, UserRole
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.schemas.user import UserRead
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.get("", response_model=list[UserRead])
+async def list_users(
+    role: str | None = Query(
+        None, description="Filter by role, e.g. field_tech (for site assignment)."
+    ),
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> list[UserRead]:
+    """List the caller's org users. Admin-gated (used by the site-technicians
+    assignment UI to pick a field_tech). Org-scoped."""
+    stmt = select(User).where(User.organization_id == user.organization_id)
+    if role is not None:
+        try:
+            stmt = stmt.where(User.role == UserRole(role))
+        except ValueError as e:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, f"Invalid role: {role}"
+            ) from e
+    stmt = stmt.order_by(User.full_name)
+    rows = (await session.execute(stmt)).scalars().all()
+    return [UserRead.model_validate(u) for u in rows]
 
 
 @router.get("/me", response_model=UserRead)
