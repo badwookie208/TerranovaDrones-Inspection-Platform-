@@ -7,6 +7,7 @@ from app.api.v1 import (
     clerk_webhooks,
     contractors,
     correlation,
+    field,
     dashboard,
     defects,
     feedback,
@@ -24,6 +25,7 @@ api_router = APIRouter()
 api_router.include_router(organizations.router)
 api_router.include_router(sites.router)
 api_router.include_router(contractors.router)
+api_router.include_router(field.router)
 api_router.include_router(site_yoy.router)
 api_router.include_router(assets.router)
 api_router.include_router(inspections.router)
