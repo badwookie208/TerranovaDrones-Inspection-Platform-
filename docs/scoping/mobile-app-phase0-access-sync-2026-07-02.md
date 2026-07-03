@@ -78,6 +78,12 @@ exist yet: a **per-site access model** (who can see which site) and a
 - **D-b — delete handling.** Include `deleted_ids` tombstones in the sync
   response (needs a soft-delete or a deletions log) vs full-resnapshot on a
   version bump. Lean: tombstones for defects (the mutable set); resolve in P0.2.
+  **DONE (#286, migration 0015).** Chose a `defect_deletions` log (not soft-delete):
+  `defect_service.delete` records a tombstone (defect_id, site_id, deleted_at)
+  before deleting; sync returns tombstones with `deleted_at >= since` as
+  `deleted_ids` and folds them into the cursor high-watermark. Limitation:
+  only the explicit `DELETE /defects/{id}` path tombstones — inspection/site
+  cascade deletes rely on re-sync (a deleted site 404s the sync).
 - **D-c — cursor type.** Server `updated_at` high-watermark (simple; watch clock
   skew + same-timestamp ties) vs a monotonic sync sequence column. Lean:
   `updated_at` with a `>=` + client-side de-dup for v1; upgrade if ties bite.
