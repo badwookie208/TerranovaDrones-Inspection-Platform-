@@ -1,5 +1,5 @@
 import { ClerkLoaded, ClerkProvider } from '@clerk/clerk-expo';
-import { Slot } from 'expo-router';
+import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Text, View } from 'react-native';
 
@@ -23,7 +23,11 @@ export default function RootLayout() {
     <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
       <ClerkLoaded>
         <StatusBar style="auto" />
-        <Slot />
+        <Stack>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+          <Stack.Screen name="sites/[id]" options={{ title: 'Site' }} />
+        </Stack>
       </ClerkLoaded>
     </ClerkProvider>
   );

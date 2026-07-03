@@ -1,18 +1,22 @@
-import { useAuth, useUser } from '@clerk/clerk-expo';
-import { Redirect } from 'expo-router';
+import { useAuth } from '@clerk/clerk-expo';
+import { Link, Redirect } from 'expo-router';
 import {
   ActivityIndicator,
+  FlatList,
   Pressable,
+  RefreshControl,
   SafeAreaView,
   Text,
   View,
 } from 'react-native';
 
-/** Signed-in home. M1 is auth + shell only — the assigned-site list is M2, the
- * offline sync M3, the map + remediation M4/M5. */
+import { useAssignedSites } from '@/hooks/use-sites';
+
+/** Signed-in home: the technician's assigned sites. Tap a site to work its
+ * defects (M4). Offline mirror + sync is M3. */
 export default function HomeScreen() {
   const { isLoaded, isSignedIn, signOut } = useAuth();
-  const { user } = useUser();
+  const { sites, loading, error, refresh } = useAssignedSites();
 
   if (!isLoaded) {
     return (
@@ -27,29 +31,69 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
-      <View style={{ flex: 1, padding: 24, gap: 16 }}>
-        <Text style={{ fontSize: 22, fontWeight: '700' }}>Terranova Field</Text>
-        <Text style={{ color: '#4b5563' }}>
-          Signed in as {user?.primaryEmailAddress?.emailAddress ?? 'unknown'}.
-        </Text>
-        <Text style={{ color: '#6b7280' }}>
-          Your assigned sites will appear here (M2). Tap a site to work its
-          defects on the map, offline, and mark them resolved.
-        </Text>
-        <View style={{ flex: 1 }} />
-        <Pressable
-          onPress={() => signOut()}
-          style={{
-            borderWidth: 1,
-            borderColor: '#d1d5db',
-            borderRadius: 8,
-            paddingVertical: 12,
-            alignItems: 'center',
-          }}
-        >
-          <Text style={{ fontWeight: '600' }}>Sign out</Text>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: 20,
+          paddingTop: 12,
+          paddingBottom: 8,
+        }}
+      >
+        <Text style={{ fontSize: 22, fontWeight: '700' }}>Your sites</Text>
+        <Pressable onPress={() => signOut()} hitSlop={12}>
+          <Text style={{ color: '#6b7280' }}>Sign out</Text>
         </Pressable>
       </View>
+
+      <FlatList
+        data={sites}
+        keyExtractor={(s) => s.id}
+        contentContainerStyle={{ flexGrow: 1 }}
+        refreshControl={
+          <RefreshControl refreshing={loading} onRefresh={refresh} />
+        }
+        ListEmptyComponent={
+          <View
+            style={{
+              flex: 1,
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 32,
+            }}
+          >
+            {loading ? (
+              <ActivityIndicator />
+            ) : (
+              <Text style={{ color: '#6b7280', textAlign: 'center' }}>
+                {error ??
+                  'No sites are assigned to you yet. Ask your admin to assign you.'}
+              </Text>
+            )}
+          </View>
+        }
+        renderItem={({ item }) => (
+          <Link href={`/sites/${item.id}`} asChild>
+            <Pressable
+              style={{
+                paddingHorizontal: 20,
+                paddingVertical: 16,
+                borderBottomWidth: 0.5,
+                borderBottomColor: '#e5e7eb',
+              }}
+            >
+              <Text style={{ fontSize: 16, fontWeight: '600' }}>
+                {item.name}
+              </Text>
+              <Text style={{ color: '#6b7280', fontSize: 13, marginTop: 2 }}>
+                {item.capacity_mw != null ? `${item.capacity_mw} MW · ` : ''}
+                {item.location_text ?? item.vertical}
+              </Text>
+            </Pressable>
+          </Link>
+        )}
+      />
     </SafeAreaView>
   );
 }
