@@ -283,6 +283,27 @@ class UserSiteAssignment(Base):
     )
 
 
+class DefectDeletion(Base):
+    """Tombstone: a defect was deleted. Lets the mobile offline client prune it
+    on sync (field_sync_service returns these as `deleted_ids`). Recorded on the
+    explicit DELETE /defects/{id} path. `defect_id` is a plain UUID (not an FK —
+    the row it points at is gone). See
+    docs/scoping/mobile-app-phase0-access-sync-2026-07-02.md D-b."""
+    __tablename__ = "defect_deletions"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    defect_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    site_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("sites.id", ondelete="CASCADE"), nullable=False
+    )
+    deleted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        Index("idx_defect_deletions_site_time", "site_id", "deleted_at"),
+    )
+
+
 class Asset(Base, TimestampMixin):
     __tablename__ = "assets"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)

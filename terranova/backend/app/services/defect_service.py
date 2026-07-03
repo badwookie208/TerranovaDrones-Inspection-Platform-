@@ -22,8 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.db.models import (
-    Asset, AssetType, Defect, DefectStatus, DefectType, Inspection,
-    NercCipClassification, Site, VerticalType,
+    Asset, AssetType, Defect, DefectDeletion, DefectStatus, DefectType,
+    Inspection, NercCipClassification, Site, VerticalType,
 )
 from app.ingestion.storage import ObjectStore
 from app.schemas.defect import (
@@ -390,6 +390,13 @@ async def update(
 
 async def delete(session: AsyncSession, org_id: UUID, defect_id: UUID) -> None:
     d = await _load(session, org_id, defect_id)
+    # Tombstone so the mobile offline client can prune this defect on sync.
+    site_id = (
+        await session.execute(
+            select(Inspection.site_id).where(Inspection.id == d.inspection_id)
+        )
+    ).scalar_one()
+    session.add(DefectDeletion(defect_id=d.id, site_id=site_id))
     await session.delete(d)
     await session.commit()
 

@@ -15,7 +15,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Defect, Inspection, Site
+from app.db.models import Defect, DefectDeletion, Inspection, Site
 from app.schemas.field_sync import FieldSyncResponse
 from app.services import defect_service, inspection_service, site_service
 
@@ -50,12 +50,19 @@ async def build_sync(
         def_stmt = def_stmt.where(Defect.updated_at >= since)
     defects = list((await session.execute(def_stmt)).scalars().all())
 
-    # New high-watermark: latest updated_at across the site + returned rows
-    # (the site is always present, so this is never empty).
+    # Tombstones: defects deleted since the cursor, so the client prunes them.
+    del_stmt = select(DefectDeletion).where(DefectDeletion.site_id == site_id)
+    if since is not None:
+        del_stmt = del_stmt.where(DefectDeletion.deleted_at >= since)
+    deletions = list((await session.execute(del_stmt)).scalars().all())
+
+    # New high-watermark: latest change across the site + returned rows +
+    # deletions (the site is always present, so this is never empty).
     stamps = (
         [site.updated_at]
         + [i.updated_at for i in inspections]
         + [d.updated_at for d in defects]
+        + [x.deleted_at for x in deletions]
     )
     cursor = max(stamps)
 
@@ -64,5 +71,5 @@ async def build_sync(
         site=site_service._to_read(site),
         inspections=[inspection_service._to_read(i) for i in inspections],
         defects=[defect_service._to_read(d) for d in defects],
-        deleted_ids=[],
+        deleted_ids=[x.defect_id for x in deletions],
     )

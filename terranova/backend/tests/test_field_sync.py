@@ -117,3 +117,26 @@ async def test_sync_field_tech_requires_assignment(
     )
     r2 = await client.get(f"/api/v1/field/sites/{site}/sync", headers=FIELD_TECH_HEADERS)
     assert r2.status_code == 200
+
+
+async def test_sync_returns_tombstone_for_deleted_defect(
+    client, admin_headers, seeded_org, seeded_defect_types,
+):
+    site, _insp, d = await _seed(client, admin_headers, seeded_defect_types)
+    cursor = (
+        await client.get(f"/api/v1/field/sites/{site}/sync", headers=admin_headers)
+    ).json()["cursor"]
+
+    # Delete the defect → tombstone recorded.
+    r = await client.delete(f"/api/v1/defects/{d}", headers=admin_headers)
+    assert r.status_code == 204, r.text
+
+    body = (
+        await client.get(
+            f"/api/v1/field/sites/{site}/sync",
+            headers=admin_headers,
+            params={"since": cursor},
+        )
+    ).json()
+    assert d in body["deleted_ids"]
+    assert not any(x["id"] == d for x in body["defects"])
