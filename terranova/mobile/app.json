@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Terranova Field",
+    "slug": "terranova-field",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "terranovafield",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.terranovadrones.field"
+    },
+    "android": {
+      "package": "com.terranovadrones.field",
+      "adaptiveIcon": {
+        "backgroundColor": "#1e3a5f"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "REPLACE_WITH_EAS_PROJECT_ID"
+      }
+    }
+  }
+}
