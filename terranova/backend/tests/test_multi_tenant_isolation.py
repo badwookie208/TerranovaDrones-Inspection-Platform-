@@ -556,6 +556,9 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # can role-gate UI, but the row identity itself comes from the
     # authenticated session, not from user input.
     ("GET", "/api/v1/users/me"),
+    # Org user list (admin-gated; org-scoped by user.organization_id) — used by
+    # the site-technicians assignment UI. Tested in test_users_list.py.
+    ("GET", "/api/v1/users"),
     # Substation-defect batch ingestion. Multi-tenant isolation
     # enforced inside `defect_service.batch_ingest_substation_defects`
     # via the `Inspection JOIN Site WHERE Site.organization_id = :org`

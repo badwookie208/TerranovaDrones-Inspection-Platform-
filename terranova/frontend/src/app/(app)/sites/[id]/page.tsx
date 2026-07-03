@@ -15,6 +15,7 @@ import { SiteMap } from '@/components/site-detail/site-map';
 import { YoyPanel } from '@/components/site-detail/yoy-panel';
 import { Button } from '@/components/ui/button';
 import { useCorrelationQuery } from '@/hooks/use-correlation';
+import { useCurrentUser } from '@/hooks/use-current-user';
 import {
   useSiteDefectsQuery,
   useSiteInspectionsQuery,
@@ -36,6 +37,7 @@ export default function SiteDetailPage() {
   const [productionOverlayOn, setProductionOverlayOn] = useState(false);
 
   const { data: site, isLoading: siteLoading } = useSiteQuery(siteId);
+  const { data: me } = useCurrentUser();
   const { data: defects = [] } = useSiteDefectsQuery(siteId);
   const { data: inspections = [] } = useSiteInspectionsQuery(siteId);
   // Fetch correlation only when needed: correlation tab open OR overlay on.
@@ -251,6 +253,11 @@ export default function SiteDetailPage() {
               <Button asChild size="sm" variant="default">
                 <Link href={`/inspections?site_id=${siteId}`}>Inspect</Link>
               </Button>
+              {me?.role === 'admin' ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={`/sites/${siteId}/technicians`}>Technicians</Link>
+                </Button>
+              ) : null}
             </div>
             <div className="mt-2 flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 p-0.5">
               <TabButton active={tab === 'map'} onClick={() => setTab('map')}>
