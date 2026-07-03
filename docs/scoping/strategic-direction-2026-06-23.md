@@ -1,5 +1,9 @@
 # Strategic direction — 2026-06-23
 
+> **Extended by `strategic-direction-2026-07-03.md`** — adds Priority 4
+> (field-technician ease-of-use, for the on-site phone app). The three
+> priorities below still stand; read both memos.
+
 **Status:** owner-set strategic direction. Drives every priority call
 from now until superseded. **Read this BEFORE any other scoping memo.**
 **Date:** 2026-06-23.
