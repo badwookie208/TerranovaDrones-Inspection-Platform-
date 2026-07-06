@@ -19,10 +19,17 @@ export default function SiteScreen() {
         </Text>
 
         {detail ? (
-          <Text style={{ fontSize: 15 }}>
-            {detail.defectCount}{' '}
-            {detail.defectCount === 1 ? 'defect' : 'defects'} synced
-          </Text>
+          <View style={{ gap: 4 }}>
+            <Text style={{ fontSize: 15 }}>
+              {detail.defectCount}{' '}
+              {detail.defectCount === 1 ? 'defect' : 'defects'} synced
+            </Text>
+            {detail.pendingCount > 0 ? (
+              <Text style={{ fontSize: 13, color: '#b45309' }}>
+                {detail.pendingCount} pending upload
+              </Text>
+            ) : null}
+          </View>
         ) : syncing ? (
           <ActivityIndicator />
         ) : (
