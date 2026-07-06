@@ -1,50 +1,93 @@
 import { useAuth } from '@clerk/clerk-expo';
 import { useCallback, useEffect, useState } from 'react';
 
-import { apiGet } from '@/lib/api';
+import {
+  getLastSyncedAt,
+  getMirrorSites,
+  getSiteDetail,
+  syncAssignedSites,
+  syncSite,
+  type MirrorSite,
+  type SiteDetail,
+} from '@/lib/db/sync';
 
-export interface Site {
-  id: string;
-  name: string;
-  vertical: string;
-  capacity_mw: number | null;
-  location_text: string | null;
-}
+export type Site = MirrorSite;
 
-interface Paginated<T> {
-  items: T[];
-  total: number;
-}
-
-/** The technician's assigned sites. GET /sites is field_tech-scoped by the
- * backend (P0.1 `visible_site_ids`), so this already returns only the sites
- * the signed-in tech may work. M3 will replace the network fetch with the
- * offline SQLite mirror. */
+/** The technician's assigned sites, offline-first (M3 β.2). Renders whatever the
+ * SQLite mirror holds immediately, then syncs in the background: on success it
+ * re-reads the mirror and stamps `lastSyncedAt`; offline, it keeps showing the
+ * last synced copy with a soft notice. The mirror is filled by the Phase-0
+ * delta sync (`syncAssignedSites`). */
 export function useAssignedSites() {
   const { getToken } = useAuth();
-  const [sites, setSites] = useState<Site[]>([]);
+  const [sites, setSites] = useState<Site[]>(() => getMirrorSites());
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() =>
+    getLastSyncedAt(),
+  );
 
-  const load = useCallback(async () => {
+  const readMirror = useCallback(() => {
+    setSites(getMirrorSites());
+    setLastSyncedAt(getLastSyncedAt());
+  }, []);
+
+  const sync = useCallback(async () => {
+    setSyncing(true);
     setError(null);
     try {
       const token = await getToken();
-      const data = await apiGet<Paginated<Site>>(
-        '/api/v1/sites?page=1&page_size=200',
-        token,
-      );
-      setSites(data.items);
+      const res = await syncAssignedSites(token);
+      readMirror();
+      if (res.failedSiteIds.length > 0) {
+        setError('Some sites could not be updated. Showing the last synced copy.');
+      }
     } catch {
-      setError('Could not load your sites. Pull down to retry.');
+      setError('Offline — showing your last synced sites.');
     } finally {
-      setLoading(false);
+      setSyncing(false);
     }
-  }, [getToken]);
+  }, [getToken, readMirror]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    readMirror();
+    setLoading(false);
+    void sync();
+  }, [readMirror, sync]);
 
-  return { sites, loading, error, refresh: load };
+  return { sites, loading, syncing, error, lastSyncedAt, refresh: sync };
+}
+
+/** One site's cached detail + a background per-site sync (M3 β.2). M4 renders
+ * the geolocated-defect map on top of this; for now it proves the per-site
+ * delta lands in the mirror (defect count + last-synced time). */
+export function useSiteDetail(siteId: string) {
+  const { getToken } = useAuth();
+  const [detail, setDetail] = useState<SiteDetail | null>(() =>
+    getSiteDetail(siteId),
+  );
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const sync = useCallback(async () => {
+    setSyncing(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      await syncSite(siteId, token);
+      setDetail(getSiteDetail(siteId));
+    } catch {
+      setError('Offline — showing the last synced copy.');
+    } finally {
+      setSyncing(false);
+    }
+  }, [getToken, siteId]);
+
+  useEffect(() => {
+    setDetail(getSiteDetail(siteId));
+    void sync();
+  }, [siteId, sync]);
+
+  return { detail, syncing, error, refresh: sync };
 }

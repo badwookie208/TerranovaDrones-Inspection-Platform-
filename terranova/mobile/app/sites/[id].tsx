@@ -1,23 +1,51 @@
 import { useLocalSearchParams } from 'expo-router';
-import { SafeAreaView, Text, View } from 'react-native';
+import { ActivityIndicator, SafeAreaView, Text, View } from 'react-native';
 
-/** Placeholder site screen. M4 replaces this with the geolocated-defect map +
- * detail; M5 adds GPS navigation, mark-resolved, and resolution photos. Data
- * comes from the offline mirror synced via GET /field/sites/{id}/sync (M3). */
+import { useSiteDetail } from '@/hooks/use-sites';
+
+/** Site screen. Reads the offline mirror for this site's cached header + defect
+ * count and syncs it in the background (M3 β.2). M4 replaces the summary with
+ * the geolocated-defect map + detail; M5 adds GPS navigation, mark-resolved,
+ * and resolution photos. */
 export default function SiteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { detail, syncing, error } = useSiteDetail(id);
+
   return (
     <SafeAreaView style={{ flex: 1 }}>
       <View style={{ flex: 1, padding: 24, gap: 12 }}>
-        <Text style={{ fontSize: 16, fontWeight: '600' }}>Defects</Text>
+        <Text style={{ fontSize: 18, fontWeight: '700' }}>
+          {detail?.name ?? 'Site'}
+        </Text>
+
+        {detail ? (
+          <Text style={{ fontSize: 15 }}>
+            {detail.defectCount}{' '}
+            {detail.defectCount === 1 ? 'defect' : 'defects'} synced
+          </Text>
+        ) : syncing ? (
+          <ActivityIndicator />
+        ) : (
+          <Text style={{ color: '#6b7280' }}>
+            {error ?? 'This site has not synced yet.'}
+          </Text>
+        )}
+
         <Text style={{ color: '#6b7280' }}>
           The map of this site&apos;s faults — tap one, navigate to it, and mark
           it resolved with a photo — arrives in the next milestones (M4/M5),
-          backed by the offline sync (M3).
+          backed by this offline sync.
         </Text>
-        <Text style={{ color: '#9ca3af', fontSize: 12, marginTop: 8 }}>
-          site {id}
-        </Text>
+
+        {detail?.lastSyncedAt ? (
+          <Text style={{ color: '#9ca3af', fontSize: 12 }}>
+            Synced {new Date(detail.lastSyncedAt).toLocaleTimeString()}
+          </Text>
+        ) : null}
+        {error ? (
+          <Text style={{ color: '#b45309', fontSize: 12 }}>{error}</Text>
+        ) : null}
+        <Text style={{ color: '#9ca3af', fontSize: 12 }}>site {id}</Text>
       </View>
     </SafeAreaView>
   );

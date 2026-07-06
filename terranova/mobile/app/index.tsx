@@ -12,11 +12,21 @@ import {
 
 import { useAssignedSites } from '@/hooks/use-sites';
 
-/** Signed-in home: the technician's assigned sites. Tap a site to work its
- * defects (M4). Offline mirror + sync is M3. */
+/** Signed-in home: the technician's assigned sites. Reads the offline mirror
+ * (M3 β.2) and syncs in the background — works with no signal. Tap a site to
+ * work its defects (M4). */
 export default function HomeScreen() {
   const { isLoaded, isSignedIn, signOut } = useAuth();
-  const { sites, loading, error, refresh } = useAssignedSites();
+  const { sites, loading, syncing, error, lastSyncedAt, refresh } =
+    useAssignedSites();
+
+  const status = error
+    ? error
+    : lastSyncedAt
+      ? `Synced ${new Date(lastSyncedAt).toLocaleTimeString()}`
+      : syncing
+        ? 'Syncing…'
+        : null;
 
   if (!isLoaded) {
     return (
@@ -41,7 +51,20 @@ export default function HomeScreen() {
           paddingBottom: 8,
         }}
       >
-        <Text style={{ fontSize: 22, fontWeight: '700' }}>Your sites</Text>
+        <View>
+          <Text style={{ fontSize: 22, fontWeight: '700' }}>Your sites</Text>
+          {status ? (
+            <Text
+              style={{
+                fontSize: 12,
+                marginTop: 2,
+                color: error ? '#b45309' : '#9ca3af',
+              }}
+            >
+              {status}
+            </Text>
+          ) : null}
+        </View>
         <Pressable onPress={() => signOut()} hitSlop={12}>
           <Text style={{ color: '#6b7280' }}>Sign out</Text>
         </Pressable>
@@ -52,7 +75,7 @@ export default function HomeScreen() {
         keyExtractor={(s) => s.id}
         contentContainerStyle={{ flexGrow: 1 }}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={refresh} />
+          <RefreshControl refreshing={syncing} onRefresh={refresh} />
         }
         ListEmptyComponent={
           <View
@@ -63,7 +86,7 @@ export default function HomeScreen() {
               padding: 32,
             }}
           >
-            {loading ? (
+            {loading || syncing ? (
               <ActivityIndicator />
             ) : (
               <Text style={{ color: '#6b7280', textAlign: 'center' }}>
