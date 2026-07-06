@@ -1,0 +1,20 @@
+# EAS Build archive filter. EAS uploads the whole git repo as a tarball; this
+# monorepo is ~100 GB of unrelated data (_external, ml, sites, venvs, .git), so
+# instead of blocklisting the giants we WHITELIST just the mobile app — the only
+# thing EAS needs to build it. When present, EAS uses this file INSTEAD of
+# .gitignore, so the deps below are excluded here too (EAS reinstalls them in
+# the cloud).
+
+# Ignore everything at the repo root...
+/*
+
+# ...then re-include the path down to the mobile app.
+!/terranova/
+/terranova/*
+!/terranova/mobile/
+
+# Drop the app's reinstallable deps, build output, and local env files.
+/terranova/mobile/node_modules/
+/terranova/mobile/.expo/
+/terranova/mobile/.env.local
+/terranova/mobile/.env.*.local
