@@ -11,3 +11,22 @@ export async function apiGet<T>(path: string, token: string | null): Promise<T> 
   if (!res.ok) throw new Error(`GET ${path} failed (HTTP ${res.status})`);
   return (await res.json()) as T;
 }
+
+/** PATCH with a JSON body. Used by the outbound sync queue (M3 β.3) to replay
+ * queued field edits (e.g. mark-resolved) once back online. */
+export async function apiPatch<T>(
+  path: string,
+  body: unknown,
+  token: string | null,
+): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`PATCH ${path} failed (HTTP ${res.status})`);
+  return (await res.json()) as T;
+}

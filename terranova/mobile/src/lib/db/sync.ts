@@ -14,14 +14,16 @@
 
 import { eq, inArray, notInArray, sql } from 'drizzle-orm';
 
-import { apiGet } from '@/lib/api';
-import type { FieldSyncResponse } from '@/lib/api-types';
+import { apiGet, apiPatch } from '@/lib/api';
+import type { ApiDefect, FieldSyncResponse } from '@/lib/api-types';
 
 import { db } from './index';
 import { defectToRow, inspectionToRow, siteToRow } from './mappers';
+import { buildResolvePayload } from './outbox-payload';
 import {
   defects,
   inspections,
+  outbox,
   sites,
   syncMeta,
   type DefectRow,
@@ -81,7 +83,14 @@ export async function syncSite(siteId: string, token: string | null): Promise<st
         .run();
     }
 
+    // Defects with an un-pushed local edit queued in the outbox must not be
+    // clobbered by the server's (still stale) copy — skip them until the edit
+    // drains and the server returns the authoritative row (β.3).
+    const pendingIds = new Set(
+      tx.select({ id: outbox.defectId }).from(outbox).all().map((r) => r.id),
+    );
     for (const d of delta.defects) {
+      if (pendingIds.has(d.id)) continue;
       const row = defectToRow(d, siteId);
       tx.insert(defects)
         .values(row)
@@ -118,6 +127,11 @@ interface Paginated<T> {
  * abort the rest); a failure to even enumerate (offline) rejects so the hook
  * falls back to the last synced mirror. */
 export async function syncAssignedSites(token: string | null): Promise<SyncSummary> {
+  // Push local edits first so the pull that follows sees (and reconciles to)
+  // the server's post-edit state. Best-effort: a drain failure just leaves the
+  // items queued for the next attempt.
+  await drainOutbox(token);
+
   const list = await apiGet<Paginated<AssignedSite>>(
     '/api/v1/sites?page=1&page_size=200',
     token,
@@ -152,6 +166,83 @@ export async function syncAssignedSites(token: string | null): Promise<SyncSumma
   }
 
   return { syncedAt, syncedSiteIds, failedSiteIds };
+}
+
+// ---- Outbound mutation queue (β.3) ----
+
+/** Queue a mark-resolved edit and optimistically reflect it in the mirror so
+ * the UI updates immediately. IMPORTANT: the optimistic write deliberately does
+ * NOT bump `updated_at` — leaving it at the server's last value means the
+ * server's post-edit row (a newer `updated_at`) wins the LWW reconcile on the
+ * next pull, so a device clock ahead of the server can't strand a stale local
+ * copy. The outbox row also marks the defect as pending, which `syncSite` skips
+ * on pull. */
+export function queueResolve(defectId: string, opts?: { notes?: string | null }): void {
+  const payload = buildResolvePayload(opts);
+  db.transaction((tx) => {
+    tx.insert(outbox)
+      .values({ defectId, op: 'resolve', payload: JSON.stringify(payload) })
+      .run();
+    tx.update(defects)
+      .set({
+        status: payload.status,
+        resolvedAt: new Date().toISOString(),
+        ...(payload.notes != null ? { notes: payload.notes } : {}),
+      })
+      .where(eq(defects.id, defectId))
+      .run();
+  });
+}
+
+export interface DrainSummary {
+  pushed: number;
+  failed: number;
+}
+
+/** Replay queued edits to the server in FIFO order. On success the queue entry
+ * is dropped and the server's authoritative row is merged (LWW). On the first
+ * failure we stop — a network error means everything after it will fail too, and
+ * stopping preserves ordering for the next attempt. */
+export async function drainOutbox(token: string | null): Promise<DrainSummary> {
+  const rows = db.select().from(outbox).orderBy(outbox.id).all();
+  let pushed = 0;
+  let failed = 0;
+
+  for (const item of rows) {
+    try {
+      const payload = JSON.parse(item.payload) as unknown;
+      const updated = await apiPatch<ApiDefect>(
+        `/api/v1/defects/${item.defectId}`,
+        payload,
+        token,
+      );
+      db.transaction((tx) => {
+        tx.delete(outbox).where(eq(outbox.id, item.id)).run();
+        const existing = tx
+          .select({ siteId: defects.siteId })
+          .from(defects)
+          .where(eq(defects.id, item.defectId))
+          .get();
+        if (existing) {
+          const row = defectToRow(updated, existing.siteId);
+          tx.insert(defects)
+            .values(row)
+            .onConflictDoUpdate({ target: defects.id, set: defectSet(row), setWhere: fresherThan(defects.updatedAt) })
+            .run();
+        }
+      });
+      pushed += 1;
+    } catch {
+      db.update(outbox)
+        .set({ attempts: sql`${outbox.attempts} + 1` })
+        .where(eq(outbox.id, item.id))
+        .run();
+      failed += 1;
+      break;
+    }
+  }
+
+  return { pushed, failed };
 }
 
 // ---- Offline-first reads (sync; safe once initDb() has run) ----
@@ -191,6 +282,8 @@ export function getLastSyncedAt(): string | null {
 
 export interface SiteDetail extends MirrorSite {
   defectCount: number;
+  /** Local edits for this site's defects not yet pushed to the server (β.3). */
+  pendingCount: number;
   lastSyncedAt: string | null;
 }
 
@@ -204,6 +297,16 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
     .from(defects)
     .where(eq(defects.siteId, siteId))
     .get();
+  const pending = db
+    .select({ n: sql<number>`count(*)` })
+    .from(outbox)
+    .where(
+      inArray(
+        outbox.defectId,
+        db.select({ id: defects.id }).from(defects).where(eq(defects.siteId, siteId)),
+      ),
+    )
+    .get();
   const meta = db.select().from(syncMeta).where(eq(syncMeta.siteId, siteId)).get();
   return {
     id: site.id,
@@ -212,6 +315,7 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
     capacity_mw: site.capacityMw,
     location_text: site.locationText,
     defectCount: count?.n ?? 0,
+    pendingCount: pending?.n ?? 0,
     lastSyncedAt: meta?.lastSyncedAt ?? null,
   };
 }
