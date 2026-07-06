@@ -1,10 +1,14 @@
-/** Offline mirror entry point (M3 β.1). Opens the on-device SQLite file, runs
- * the idempotent schema bootstrap, and exposes a typed Drizzle handle for the
- * sync engine (β.2) and outbound queue (β.3) to query.
+/** Offline mirror entry point (M3 β.1/β.2). Opens the on-device SQLite file and
+ * runs the idempotent schema bootstrap AT MODULE LOAD — before anything can
+ * import `db` and read the mirror — then exposes a typed Drizzle handle for the
+ * sync engine (β.2) and outbound queue (β.3).
  *
- * `initDb()` is called once at app start (before the first mirror read). It
- * returns whether the cache was reset by a schema-version bump so the caller
- * can force a full re-sync. */
+ * Bootstrapping eagerly (rather than in an effect) matters: screens read the
+ * mirror synchronously in `useState` initializers, which run during render,
+ * before parent effects fire. Running it here guarantees the tables exist by
+ * the time any of that code executes. A schema-version bump wipes the cache
+ * here; because that clears the sync cursors too, the sync engine naturally
+ * re-pulls everything (since=null) on next connect. */
 
 import { drizzle } from 'drizzle-orm/expo-sqlite';
 import { openDatabaseSync } from 'expo-sqlite';
@@ -20,22 +24,13 @@ const sqlite = openDatabaseSync(DB_NAME);
  * table objects from `./schema`. */
 export const db = drizzle(sqlite, { schema });
 
-let bootstrapped = false;
+const bootstrapResult: BootstrapResult = bootstrap(sqlite);
 
-/** Idempotent app-start hook. Ensures the schema exists (wiping + recreating on
- * a SCHEMA_VERSION bump) and returns `{ reset }` — when true the mirror is empty
- * and the sync engine must pull a full sync. */
+/** App-start hook. Bootstrap already ran at import time; this returns its result
+ * so the root layout can react to a cache reset if it ever needs to. Idempotent
+ * and cheap to call. */
 export function initDb(): BootstrapResult {
-  const result = bootstrap(sqlite);
-  bootstrapped = true;
-  return result;
-}
-
-/** Guard for callers that must not touch the mirror before init. */
-export function assertReady(): void {
-  if (!bootstrapped) {
-    throw new Error('offline mirror used before initDb() — call it at app start');
-  }
+  return bootstrapResult;
 }
 
 export * from './schema';
