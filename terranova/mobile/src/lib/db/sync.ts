@@ -281,6 +281,10 @@ export function getLastSyncedAt(): string | null {
 }
 
 export interface SiteDetail extends MirrorSite {
+  /** Site centroid from the mirror — the map centers here (M4 β.1). Null until
+   * the site has synced a centroid. */
+  lat: number | null;
+  lng: number | null;
   defectCount: number;
   /** Local edits for this site's defects not yet pushed to the server (β.3). */
   pendingCount: number;
@@ -314,6 +318,8 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
     vertical: site.vertical,
     capacity_mw: site.capacityMw,
     location_text: site.locationText,
+    lat: site.lat,
+    lng: site.lng,
     defectCount: count?.n ?? 0,
     pendingCount: pending?.n ?? 0,
     lastSyncedAt: meta?.lastSyncedAt ?? null,

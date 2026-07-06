@@ -19,23 +19,54 @@ punch-list. See `docs/scoping/technician-mobile-app-2026-07-02.md` and
   device secure store (`src/lib/token-cache.ts`).
 - **API client stub** (`src/lib/api.ts`) — Bearer'd fetch against the backend.
 
-Not yet built (later milestones): assigned-site list (M2), offline-first SQLite
-sync against `GET /field/sites/{id}/sync` (M3), map + defect detail (M4), GPS
-nav + mark-resolved + resolution photos (M5).
+Shipped since: assigned-site list (M2), offline-first SQLite sync against
+`GET /field/sites/{id}/sync` (M3). In progress: map + defect detail (M4 — this
+adds Mapbox). Later: GPS nav + mark-resolved + resolution photos (M5).
+
+## ⚠️ From M4 on, this app needs a custom dev build — **not Expo Go**
+
+M4 adds `@rnmapbox/maps`, a **native** module. Expo Go can't load it, so local
+dev + testing run against a custom **development build** (Expo dev client). Build
+it once per device/simulator, then iterate with fast refresh as usual:
+
+```bash
+npx expo run:ios            # or: eas build --profile development --platform ios
+npx expo run:android        # local native build -> installs the dev client
+npx expo start --dev-client # then start the bundler against that dev client
+```
 
 ## Setup
 
 ```bash
 cd terranova/mobile
 npm install
-cp .env.example .env.local   # then fill in the two values
-npx expo start               # scan the QR with Expo Go, or launch a simulator
+cp .env.example .env.local   # then fill in the values (incl. the Mapbox token)
+# then build + launch the dev client (see the dev-build section above)
 ```
 
 `.env.local`:
 - `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` — from the Clerk dashboard (the **same**
   Clerk instance the web frontend uses).
 - `EXPO_PUBLIC_API_BASE_URL` — e.g. `https://api.terranovadronesplatform.com`.
+- `EXPO_PUBLIC_MAPBOX_TOKEN` — Mapbox **public** access token (runtime map tiles).
+
+## Maps / Mapbox (M4) — two tokens, founder action
+
+Mapbox needs **two different tokens**:
+- **Public access token** → `EXPO_PUBLIC_MAPBOX_TOKEN` in `.env.local`. Used at
+  runtime to fetch tiles.
+- **Secret downloads token** (scope `DOWNLOADS:READ`) → the
+  `RNMAPBOX_MAPS_DOWNLOAD_TOKEN` **environment variable** at build time. The
+  `@rnmapbox/maps` config plugin (registered in `app.json`) reads it to fetch
+  the native SDK **during the build** — so a dev/EAS build **fails to compile
+  without it**. Export it in your shell before a local `expo run:*`, or set it
+  as an EAS secret (`eas secret:create --name RNMAPBOX_MAPS_DOWNLOAD_TOKEN`).
+  Never commit it.
+
+```bash
+export RNMAPBOX_MAPS_DOWNLOAD_TOKEN=sk_...   # then build the dev client
+npx expo run:ios
+```
 
 ## Builds / release (EAS) — founder, long lead
 

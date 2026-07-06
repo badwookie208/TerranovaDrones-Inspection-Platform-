@@ -22,7 +22,8 @@
       "expo-secure-store",
       "expo-asset",
       "expo-web-browser",
-      "expo-sqlite"
+      "expo-sqlite",
+      "@rnmapbox/maps"
     ],
     "experiments": {
       "typedRoutes": true

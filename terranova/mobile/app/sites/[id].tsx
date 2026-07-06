@@ -1,12 +1,13 @@
 import { useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, SafeAreaView, Text, View } from 'react-native';
 
+import { SiteMap } from '@/components/site-map';
 import { useSiteDetail } from '@/hooks/use-sites';
 
-/** Site screen. Reads the offline mirror for this site's cached header + defect
- * count and syncs it in the background (M3 β.2). M4 replaces the summary with
- * the geolocated-defect map + detail; M5 adds GPS navigation, mark-resolved,
- * and resolution photos. */
+/** Site screen. Reads the offline mirror for this site's cached header + a
+ * satellite map centered on its centroid (M4 β.1), syncing in the background.
+ * β.2 plots the defects on the map, β.3 adds tap-to-detail, β.4 offline tiles;
+ * M5 adds GPS navigation, mark-resolved, and resolution photos. */
 export default function SiteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { detail, syncing, error } = useSiteDetail(id);
@@ -17,6 +18,8 @@ export default function SiteScreen() {
         <Text style={{ fontSize: 18, fontWeight: '700' }}>
           {detail?.name ?? 'Site'}
         </Text>
+
+        <SiteMap lat={detail?.lat ?? null} lng={detail?.lng ?? null} />
 
         {detail ? (
           <View style={{ gap: 4 }}>
@@ -39,9 +42,9 @@ export default function SiteScreen() {
         )}
 
         <Text style={{ color: '#6b7280' }}>
-          The map of this site&apos;s faults — tap one, navigate to it, and mark
-          it resolved with a photo — arrives in the next milestones (M4/M5),
-          backed by this offline sync.
+          The faults appear as pins on the map next (β.2) — tap one for detail
+          (β.3), download the area for offline use (β.4), then navigate and mark
+          it resolved (M5).
         </Text>
 
         {detail?.lastSyncedAt ? (
