@@ -27,6 +27,13 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "43249f33-fdf0-4789-aecf-ccb5539a40d4"
+      }
+    },
+    "owner": "terranova-drones-llc"
   }
 }
