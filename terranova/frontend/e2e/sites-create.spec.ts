@@ -132,6 +132,92 @@ test('vertical selector exposes solar + substation options', async ({ page }) =>
   await expect(select.locator('option[value="substation"]')).toHaveCount(1);
 });
 
-// Use the unused import so eslint doesn't flag it (TEST_SITE_ID kept for parity
-// with the other specs in case future tests want to seed mocked sites).
-void TEST_SITE_ID;
+test('create form submits latitude/longitude as the centroid', async ({ page }) => {
+  await mockCreateSiteOk(page);
+
+  await page.goto('/sites');
+  await page.getByTestId('new-site-button').click();
+  await page.getByTestId('site-name-input').fill('Created From Test');
+  await page.getByTestId('site-location-input').fill('Midland County, TX');
+  await page.getByTestId('site-lat-input').fill('31.9');
+  await page.getByTestId('site-lng-input').fill('-102.1');
+
+  const requestPromise = page.waitForRequest(
+    (req) => req.url().endsWith('/api/v1/sites') && req.method() === 'POST',
+  );
+  await page.getByTestId('create-site-submit').click();
+  const req = await requestPromise;
+  const body = JSON.parse(req.postData() ?? '{}');
+  expect(body).toMatchObject({
+    name: 'Created From Test',
+    location_text: 'Midland County, TX',
+    centroid: { lat: 31.9, lng: -102.1 },
+  });
+});
+
+test('one coordinate without the other is rejected client-side', async ({ page }) => {
+  await page.goto('/sites');
+  await page.getByTestId('new-site-button').click();
+  await page.getByTestId('site-name-input').fill('Half Located');
+  await page.getByTestId('site-lat-input').fill('31.9'); // longitude left blank
+  await page.getByTestId('create-site-submit').click();
+  await expect(page.getByTestId('create-site-error')).toBeVisible();
+  // Sheet stays open; no POST is sent.
+  await expect(page.getByTestId('create-site-sheet')).toBeVisible();
+});
+
+function mockUpdateSiteOk(page: import('@playwright/test').Page) {
+  return page.route(`**/api/v1/sites/${TEST_SITE_ID}`, (route: Route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: TEST_SITE_ID,
+        organization_id: TEST_ORG_ID,
+        name: 'Test Solar Site',
+        vertical: 'solar',
+        location_text: 'Permian Basin',
+        centroid: { lat: 31.9, lng: -102.1 },
+        capacity_mw: null,
+        commissioned_date: null,
+        module_count: null,
+        module_wp: null,
+        nerc_cip_classification: null,
+        settings: {},
+        created_at: NOW,
+        updated_at: NOW,
+      }),
+    });
+  });
+}
+
+test('editing a site opens the sheet prefilled and PATCHes the changes', async ({
+  page,
+}) => {
+  await mockUpdateSiteOk(page);
+
+  await page.goto('/sites');
+  await page.getByTestId(`edit-site-${TEST_SITE_ID}`).click();
+  await expect(page.getByRole('heading', { name: 'Edit site' })).toBeVisible();
+  // Pre-filled from the existing site.
+  await expect(page.getByTestId('site-name-input')).toHaveValue('Test Solar Site');
+
+  await page.getByTestId('site-lat-input').fill('31.9');
+  await page.getByTestId('site-lng-input').fill('-102.1');
+
+  const requestPromise = page.waitForRequest(
+    (req) =>
+      req.url().includes(`/api/v1/sites/${TEST_SITE_ID}`) &&
+      req.method() === 'PATCH',
+  );
+  await page.getByTestId('create-site-submit').click();
+  const req = await requestPromise;
+  const body = JSON.parse(req.postData() ?? '{}');
+  expect(body).toMatchObject({
+    name: 'Test Solar Site',
+    centroid: { lat: 31.9, lng: -102.1 },
+  });
+
+  await expect(page.getByTestId('create-site-sheet')).toHaveCount(0);
+});
