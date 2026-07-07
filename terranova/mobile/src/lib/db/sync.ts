@@ -361,3 +361,33 @@ export function getSiteDefects(siteId: string): MapDefect[] {
   }
   return out;
 }
+
+export interface DefectDetail {
+  id: string;
+  severity: number;
+  status: string;
+  deltaTempC: number | null;
+  thermalImageUrl: string | null;
+  rgbImageUrl: string | null;
+  recommendedAction: string | null;
+  notes: string | null;
+  resolvedAt: string | null;
+}
+
+/** Full cached detail for one defect, for the tap-to-detail sheet (M4 β.3).
+ * Null when the defect isn't in the mirror. Reads only. */
+export function getDefectDetail(defectId: string): DefectDetail | null {
+  const d = db.select().from(defects).where(eq(defects.id, defectId)).get();
+  if (!d) return null;
+  return {
+    id: d.id,
+    severity: d.severity,
+    status: d.status,
+    deltaTempC: d.deltaTempC,
+    thermalImageUrl: d.thermalImageUrl,
+    rgbImageUrl: d.rgbImageUrl,
+    recommendedAction: d.recommendedAction,
+    notes: d.notes,
+    resolvedAt: d.resolvedAt,
+  };
+}
