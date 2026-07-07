@@ -5,18 +5,25 @@ import { ActivityIndicator, SafeAreaView, Text, View } from 'react-native';
 import { DefectDetailSheet } from '@/components/defect-detail-sheet';
 import { OfflineTileButton } from '@/components/offline-tile-button';
 import { SiteMap } from '@/components/site-map';
-import { getDefectDetail } from '@/lib/db/sync';
+import { getDefectDetail, queueResolve } from '@/lib/db/sync';
 import { useSiteDetail } from '@/hooks/use-sites';
 
 /** Site screen. Reads the offline mirror for this site's cached header + a
- * satellite map with its defects as severity-colored pins (M4 β.2), syncing in
- * the background. β.3 adds tap-to-detail, β.4 the offline tile pack; M5 adds GPS
- * navigation, mark-resolved, and resolution photos. */
+ * satellite map with severity-colored defect pins (M4). Tap a pin for detail,
+ * navigate to it, or mark it resolved (M5 β.1 — queued offline). */
 export default function SiteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { detail, defects, syncing, error } = useSiteDetail(id);
+  const { detail, defects, syncing, error, reload } = useSiteDetail(id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = selectedId ? getDefectDetail(selectedId) : null;
+
+  const handleResolve = (defectId: string) => {
+    // Offline-durable: queue the resolve + optimistic mirror update, re-read the
+    // mirror so the pin/detail reflect it, and close the sheet. Syncs later.
+    queueResolve(defectId);
+    reload();
+    setSelectedId(null);
+  };
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
@@ -35,6 +42,7 @@ export default function SiteScreen() {
         <DefectDetailSheet
           defect={selected}
           onClose={() => setSelectedId(null)}
+          onResolve={handleResolve}
         />
 
         {detail?.lat != null && detail?.lng != null ? (
@@ -70,8 +78,9 @@ export default function SiteScreen() {
         )}
 
         <Text style={{ color: '#6b7280' }}>
-          Pins are colored by severity (green→red) — tap one for detail, or
-          download the area for offline use. Navigate + mark-resolved come in M5.
+          Pins are colored by severity (green→red) — tap one to navigate to it or
+          mark it resolved, or download the area for offline use. Resolution
+          photos come next (M5 β.2).
         </Text>
 
         {detail?.lastSyncedAt ? (

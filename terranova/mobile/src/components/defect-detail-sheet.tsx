@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -10,10 +11,12 @@ import {
 } from 'react-native';
 
 import type { DefectDetail } from '@/lib/db/sync';
+import { directionsUrl } from '@/lib/nav';
 
-/** Tap-to-detail sheet for a defect pin (M4 β.3). Shows the cached thermal
- * image + severity / Δtemp / recommended action / status from the mirror.
- * Read-only; M5 adds the mark-resolved action (wiring the β.3 queueResolve). */
+/** Tap-to-detail sheet for a defect pin (M4 β.3 + M5 β.1). Shows the cached
+ * thermal image + severity / Δtemp / recommended action / status, plus Navigate
+ * (GPS hand-off) and Mark-resolved actions. Mark-resolved is offline-queued via
+ * the parent (queueResolve). */
 
 const SEVERITY_COLORS = ['#9ca3af', '#22c55e', '#84cc16', '#eab308', '#f97316', '#ef4444'];
 const SEVERITY_LABELS = ['Unknown', 'Low', 'Minor', 'Moderate', 'High', 'Critical'];
@@ -28,10 +31,19 @@ function severityLabel(n: number): string {
 interface Props {
   defect: DefectDetail | null;
   onClose: () => void;
+  /** Offline-queue a mark-resolved for this defect (parent calls queueResolve
+   * + refreshes the mirror). */
+  onResolve: (defectId: string) => void;
 }
 
-export function DefectDetailSheet({ defect, onClose }: Props) {
+export function DefectDetailSheet({ defect, onClose, onResolve }: Props) {
   const [imageFailed, setImageFailed] = useState(false);
+
+  const navigate = () => {
+    if (defect?.lat != null && defect.lng != null) {
+      void Linking.openURL(directionsUrl(defect.lat, defect.lng));
+    }
+  };
 
   return (
     <Modal
@@ -93,6 +105,29 @@ export function DefectDetailSheet({ defect, onClose }: Props) {
                   value={new Date(defect.resolvedAt).toLocaleString()}
                 />
               ) : null}
+
+              <View style={styles.actions}>
+                {defect.lat != null && defect.lng != null ? (
+                  <Pressable
+                    style={[styles.actionBtn, styles.navBtn]}
+                    onPress={navigate}
+                  >
+                    <Text style={styles.navText}>Navigate</Text>
+                  </Pressable>
+                ) : null}
+                {defect.status === 'resolved' ? (
+                  <View style={[styles.actionBtn, styles.resolvedPill]}>
+                    <Text style={styles.resolvedPillText}>✓ Resolved</Text>
+                  </View>
+                ) : (
+                  <Pressable
+                    style={[styles.actionBtn, styles.resolveBtn]}
+                    onPress={() => onResolve(defect.id)}
+                  >
+                    <Text style={styles.resolveText}>Mark resolved</Text>
+                  </Pressable>
+                )}
+              </View>
             </ScrollView>
           ) : null}
         </Pressable>
@@ -146,4 +181,17 @@ const styles = StyleSheet.create({
   row: { paddingVertical: 8, borderTopWidth: 0.5, borderTopColor: '#e5e7eb' },
   rowLabel: { fontSize: 12, color: '#6b7280', marginBottom: 2 },
   rowValue: { fontSize: 15, color: '#111827' },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 8 },
+  actionBtn: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  navBtn: { backgroundColor: '#1e3a5f' },
+  navText: { color: '#ffffff', fontWeight: '600', fontSize: 15 },
+  resolveBtn: { backgroundColor: '#15803d' },
+  resolveText: { color: '#ffffff', fontWeight: '600', fontSize: 15 },
+  resolvedPill: { backgroundColor: '#dcfce7' },
+  resolvedPillText: { color: '#15803d', fontWeight: '600', fontSize: 15 },
 });

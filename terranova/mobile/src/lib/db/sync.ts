@@ -366,6 +366,9 @@ export interface DefectDetail {
   id: string;
   severity: number;
   status: string;
+  /** Location for the GPS-nav hand-off (M5); null if the defect isn't placed. */
+  lat: number | null;
+  lng: number | null;
   deltaTempC: number | null;
   thermalImageUrl: string | null;
   rgbImageUrl: string | null;
@@ -383,6 +386,8 @@ export function getDefectDetail(defectId: string): DefectDetail | null {
     id: d.id,
     severity: d.severity,
     status: d.status,
+    lat: d.lat,
+    lng: d.lng,
     deltaTempC: d.deltaTempC,
     thermalImageUrl: d.thermalImageUrl,
     rgbImageUrl: d.rgbImageUrl,
