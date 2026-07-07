@@ -221,3 +221,51 @@ test('editing a site opens the sheet prefilled and PATCHes the changes', async (
 
   await expect(page.getByTestId('create-site-sheet')).toHaveCount(0);
 });
+
+function mockDeleteSiteOk(page: import('@playwright/test').Page) {
+  return page.route(`**/api/v1/sites/${TEST_SITE_ID}`, (route: Route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    return route.fulfill({ status: 204, body: '' });
+  });
+}
+
+test('admin sees Delete and it DELETEs after confirmation', async ({ page }) => {
+  await mockDeleteSiteOk(page);
+  page.on('dialog', (d) => d.accept()); // accept the confirm()
+
+  await page.goto('/sites');
+  const del = page.getByTestId(`delete-site-${TEST_SITE_ID}`);
+  await expect(del).toBeVisible();
+
+  const requestPromise = page.waitForRequest(
+    (req) =>
+      req.url().includes(`/api/v1/sites/${TEST_SITE_ID}`) &&
+      req.method() === 'DELETE',
+  );
+  await del.click();
+  await requestPromise;
+});
+
+test('non-admin (customer) does not see the Delete action', async ({ page }) => {
+  // Override the current-user mock to a viewer role.
+  await page.route('**/api/v1/users/me', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: '00000000-0000-0000-0000-0000000000ee',
+        organization_id: TEST_ORG_ID,
+        email: 'viewer@terranova.local',
+        full_name: 'Viewer',
+        role: 'viewer',
+        created_at: NOW,
+        updated_at: NOW,
+      }),
+    }),
+  );
+
+  await page.goto('/sites');
+  // The row still renders (edit is available to all), but delete is hidden.
+  await expect(page.getByTestId(`edit-site-${TEST_SITE_ID}`)).toBeVisible();
+  await expect(page.getByTestId(`delete-site-${TEST_SITE_ID}`)).toHaveCount(0);
+});

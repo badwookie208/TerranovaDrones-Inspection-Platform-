@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { PageHeader } from '@/components/page-header';
@@ -17,7 +17,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useSitesQuery, type SiteRead } from '@/hooks/use-sites';
+import { useCurrentUser } from '@/hooks/use-current-user';
+import {
+  useDeleteSiteMutation,
+  useSitesQuery,
+  type SiteRead,
+} from '@/hooks/use-sites';
 import { formatDate, formatNumber } from '@/lib/utils';
 
 type SortKey = 'name' | 'capacity_mw' | 'module_count' | 'commissioned_date';
@@ -33,6 +38,25 @@ export default function SitesPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [createOpen, setCreateOpen] = useState(false);
   const [editSite, setEditSite] = useState<SiteRead | null>(null);
+  const { data: me } = useCurrentUser();
+  const isAdmin = me?.role === 'admin';
+  const deleteMutation = useDeleteSiteMutation();
+
+  const handleDelete = (s: SiteRead) => {
+    if (
+      !window.confirm(
+        `Delete "${s.name}"? This permanently removes the site and its inspections/defects. This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    deleteMutation.mutate(s.id, {
+      onError: (err) =>
+        window.alert(
+          err instanceof Error ? err.message : 'Failed to delete site.',
+        ),
+    });
+  };
 
   const filtered = useMemo(() => {
     const items = data?.items ?? [];
@@ -123,7 +147,7 @@ export default function SitesPage() {
                 <SortableHead label="Capacity (MW)" onClick={() => toggleSort('capacity_mw')} active={sortKey === 'capacity_mw'} dir={sortDir} />
                 <SortableHead label="Modules" onClick={() => toggleSort('module_count')} active={sortKey === 'module_count'} dir={sortDir} />
                 <SortableHead label="Commissioned" onClick={() => toggleSort('commissioned_date')} active={sortKey === 'commissioned_date'} dir={sortDir} />
-                <TableHead className="w-0 text-right">Edit</TableHead>
+                <TableHead className="w-0 text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -147,15 +171,29 @@ export default function SitesPage() {
                     {formatDate(s.commissioned_date)}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      data-testid={`edit-site-${s.id}`}
-                      onClick={() => setEditSite(s)}
-                      aria-label={`Edit ${s.name}`}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`edit-site-${s.id}`}
+                        onClick={() => setEditSite(s)}
+                        aria-label={`Edit ${s.name}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      {isAdmin ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid={`delete-site-${s.id}`}
+                          onClick={() => handleDelete(s)}
+                          disabled={deleteMutation.isPending}
+                          aria-label={`Delete ${s.name}`}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

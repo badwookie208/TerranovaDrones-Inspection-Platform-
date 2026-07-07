@@ -101,7 +101,10 @@ async def update_site(
 @router.delete("/{site_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_site(
     site_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    # Admin-only (Terranova team): removing a site is destructive and used for
+    # sites added in error or customers who didn't purchase service. Customers
+    # (analyst / viewer) and field techs cannot delete.
+    user: CurrentUser = Depends(require_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await site_service.delete(session, user.organization_id, site_id)
