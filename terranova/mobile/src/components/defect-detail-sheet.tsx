@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   Image,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -11,12 +10,17 @@ import {
 } from 'react-native';
 
 import type { DefectDetail } from '@/lib/db/sync';
-import { directionsUrl } from '@/lib/nav';
+import {
+  bearingLabel,
+  distanceMeters,
+  formatDistance,
+  type LatLng,
+} from '@/lib/nav';
 
-/** Tap-to-detail sheet for a defect pin (M4 β.3 + M5 β.1). Shows the cached
- * thermal image + severity / Δtemp / recommended action / status, plus Navigate
- * (GPS hand-off) and Mark-resolved actions. Mark-resolved is offline-queued via
- * the parent (queueResolve). */
+/** Tap-to-detail sheet for a defect pin (M4 β.3 + M5). Shows the cached thermal
+ * image + severity / Δtemp / recommended action / status, the defect's position
+ * relative to the tech (distance + bearing), and Mark-resolved / Add-photo —
+ * both offline-queued via the parent. */
 
 const SEVERITY_COLORS = ['#9ca3af', '#22c55e', '#84cc16', '#eab308', '#f97316', '#ef4444'];
 const SEVERITY_LABELS = ['Unknown', 'Low', 'Minor', 'Moderate', 'High', 'Critical'];
@@ -36,6 +40,19 @@ interface Props {
   onResolve: (defectId: string) => void;
   /** Capture + offline-queue a resolution photo (M5 β.2). */
   onAddPhoto: (defectId: string) => void;
+  /** The tech's live location, for the relative-position readout (M5). */
+  userLocation?: LatLng | null;
+}
+
+function relativePosition(
+  defect: DefectDetail,
+  userLocation: LatLng | null | undefined,
+): string | null {
+  if (defect.lat == null || defect.lng == null) return null;
+  if (!userLocation) return 'Locating you…';
+  const target = { lat: defect.lat, lng: defect.lng };
+  const dist = formatDistance(distanceMeters(userLocation, target));
+  return `${dist} ${bearingLabel(userLocation, target)} of you`;
 }
 
 export function DefectDetailSheet({
@@ -43,14 +60,9 @@ export function DefectDetailSheet({
   onClose,
   onResolve,
   onAddPhoto,
+  userLocation,
 }: Props) {
   const [imageFailed, setImageFailed] = useState(false);
-
-  const navigate = () => {
-    if (defect?.lat != null && defect.lng != null) {
-      void Linking.openURL(directionsUrl(defect.lat, defect.lng));
-    }
-  };
 
   return (
     <Modal
@@ -113,15 +125,16 @@ export function DefectDetailSheet({
                 />
               ) : null}
 
+              {relativePosition(defect, userLocation) ? (
+                <View style={styles.positionRow}>
+                  <View style={styles.youDot} />
+                  <Text style={styles.positionText}>
+                    {relativePosition(defect, userLocation)}
+                  </Text>
+                </View>
+              ) : null}
+
               <View style={styles.actions}>
-                {defect.lat != null && defect.lng != null ? (
-                  <Pressable
-                    style={[styles.actionBtn, styles.navBtn]}
-                    onPress={navigate}
-                  >
-                    <Text style={styles.navText}>Navigate</Text>
-                  </Pressable>
-                ) : null}
                 {defect.status === 'resolved' ? (
                   <View style={[styles.actionBtn, styles.resolvedPill]}>
                     <Text style={styles.resolvedPillText}>✓ Resolved</Text>
@@ -202,8 +215,21 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
   },
-  navBtn: { backgroundColor: '#1e3a5f' },
-  navText: { color: '#ffffff', fontWeight: '600', fontSize: 15 },
+  positionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  youDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#2563eb',
+    borderWidth: 2,
+    borderColor: '#ffffff',
+  },
+  positionText: { fontSize: 15, color: '#1e3a5f', fontWeight: '600' },
   resolveBtn: { backgroundColor: '#15803d' },
   resolveText: { color: '#ffffff', fontWeight: '600', fontSize: 15 },
   resolvedPill: { backgroundColor: '#dcfce7' },

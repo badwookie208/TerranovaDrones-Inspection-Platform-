@@ -9,6 +9,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { MapDefect } from '@/lib/db/sync';
 import { boundsOf, defectsToGeoJSON } from '@/lib/map-geo';
+import type { LatLng } from '@/lib/nav';
 
 /** Satellite map of a site with its geolocated defects as severity-colored pins
  * (M4 β.2). β.3 adds tap-to-detail, β.4 the offline tile pack. Coordinates are
@@ -46,15 +47,31 @@ const defectCircleStyle: CircleLayerStyle = {
   circleOpacity: 0.9,
 };
 
+// The tech's own position (M5 relative-position) — a distinct blue dot.
+const userCircleStyle: CircleLayerStyle = {
+  circleColor: '#2563eb',
+  circleRadius: 8,
+  circleStrokeWidth: 3,
+  circleStrokeColor: '#ffffff',
+};
+
 interface Props {
   lat: number | null;
   lng: number | null;
   defects?: MapDefect[];
   /** Called with the tapped defect's id (M4 β.3). */
   onSelectDefect?: (defectId: string) => void;
+  /** The tech's live location, shown as a blue dot (M5). */
+  userLocation?: LatLng | null;
 }
 
-export function SiteMap({ lat, lng, defects = [], onSelectDefect }: Props) {
+export function SiteMap({
+  lat,
+  lng,
+  defects = [],
+  onSelectDefect,
+  userLocation,
+}: Props) {
   if (lat == null || lng == null) {
     return (
       <View style={[styles.map, styles.fallback]}>
@@ -101,6 +118,22 @@ export function SiteMap({ lat, lng, defects = [], onSelectDefect }: Props) {
           }}
         >
           <CircleLayer id="defect-circles" style={defectCircleStyle} />
+        </ShapeSource>
+      ) : null}
+
+      {userLocation ? (
+        <ShapeSource
+          id="me"
+          shape={{
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'Point',
+              coordinates: [userLocation.lng, userLocation.lat],
+            },
+          }}
+        >
+          <CircleLayer id="me-circle" style={userCircleStyle} />
         </ShapeSource>
       ) : null}
     </MapView>

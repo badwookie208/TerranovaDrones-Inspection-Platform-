@@ -31,6 +31,12 @@
         {
           "cameraPermission": "Allow Terranova Field to take resolution photos of defects."
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Terranova Field to show your position relative to defects on the site map."
+        }
       ]
     ],
     "experiments": {
