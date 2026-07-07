@@ -1,4 +1,4 @@
-import { buildResolvePayload } from './outbox-payload';
+import { buildPhotoPayload, buildResolvePayload } from './outbox-payload';
 
 describe('buildResolvePayload', () => {
   it('always sets status to resolved', () => {
@@ -19,6 +19,14 @@ describe('buildResolvePayload', () => {
     expect(buildResolvePayload({ notes: '  cleaned soiling  ' })).toEqual({
       status: 'resolved',
       notes: 'cleaned soiling',
+    });
+  });
+});
+
+describe('buildPhotoPayload', () => {
+  it('wraps the local file uri', () => {
+    expect(buildPhotoPayload('file:///photos/a.jpg')).toEqual({
+      localUri: 'file:///photos/a.jpg',
     });
   });
 });

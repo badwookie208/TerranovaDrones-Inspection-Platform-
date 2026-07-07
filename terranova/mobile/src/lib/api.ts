@@ -42,3 +42,29 @@ export async function apiPatch<T>(
   if (!res.ok) throw await failure('PATCH', path, res);
   return (await res.json()) as T;
 }
+
+/** Multipart file upload. Used by the outbound queue (M5 β.2) to replay a
+ * queued resolution photo to POST /defects/{id}/photos once back online. In
+ * React Native, FormData accepts a `{ uri, name, type }` file part — the type
+ * cast bridges the browser FormData typings. Do NOT set Content-Type; fetch
+ * adds the multipart boundary. */
+export async function apiUpload<T>(
+  path: string,
+  fileUri: string,
+  token: string | null,
+  opts?: { filename?: string; contentType?: string },
+): Promise<T> {
+  const form = new FormData();
+  form.append('file', {
+    uri: fileUri,
+    name: opts?.filename ?? 'photo.jpg',
+    type: opts?.contentType ?? 'image/jpeg',
+  } as unknown as Blob);
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: form,
+  });
+  if (!res.ok) throw await failure('POST', path, res);
+  return (await res.json()) as T;
+}

@@ -34,9 +34,16 @@ interface Props {
   /** Offline-queue a mark-resolved for this defect (parent calls queueResolve
    * + refreshes the mirror). */
   onResolve: (defectId: string) => void;
+  /** Capture + offline-queue a resolution photo (M5 β.2). */
+  onAddPhoto: (defectId: string) => void;
 }
 
-export function DefectDetailSheet({ defect, onClose, onResolve }: Props) {
+export function DefectDetailSheet({
+  defect,
+  onClose,
+  onResolve,
+  onAddPhoto,
+}: Props) {
   const [imageFailed, setImageFailed] = useState(false);
 
   const navigate = () => {
@@ -128,6 +135,13 @@ export function DefectDetailSheet({ defect, onClose, onResolve }: Props) {
                   </Pressable>
                 )}
               </View>
+
+              <Pressable
+                style={styles.photoBtn}
+                onPress={() => onAddPhoto(defect.id)}
+              >
+                <Text style={styles.photoText}>＋ Add resolution photo</Text>
+              </Pressable>
             </ScrollView>
           ) : null}
         </Pressable>
@@ -194,4 +208,13 @@ const styles = StyleSheet.create({
   resolveText: { color: '#ffffff', fontWeight: '600', fontSize: 15 },
   resolvedPill: { backgroundColor: '#dcfce7' },
   resolvedPillText: { color: '#15803d', fontWeight: '600', fontSize: 15 },
+  photoBtn: {
+    marginTop: 10,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#1e3a5f',
+  },
+  photoText: { color: '#1e3a5f', fontWeight: '600', fontSize: 15 },
 });
