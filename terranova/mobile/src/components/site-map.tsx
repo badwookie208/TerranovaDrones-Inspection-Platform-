@@ -50,9 +50,11 @@ interface Props {
   lat: number | null;
   lng: number | null;
   defects?: MapDefect[];
+  /** Called with the tapped defect's id (M4 β.3). */
+  onSelectDefect?: (defectId: string) => void;
 }
 
-export function SiteMap({ lat, lng, defects = [] }: Props) {
+export function SiteMap({ lat, lng, defects = [], onSelectDefect }: Props) {
   if (lat == null || lng == null) {
     return (
       <View style={[styles.map, styles.fallback]}>
@@ -90,7 +92,14 @@ export function SiteMap({ lat, lng, defects = [] }: Props) {
       )}
 
       {hasDefects ? (
-        <ShapeSource id="defects" shape={defectsToGeoJSON(defects)}>
+        <ShapeSource
+          id="defects"
+          shape={defectsToGeoJSON(defects)}
+          onPress={(e) => {
+            const id = e.features[0]?.id;
+            if (id != null) onSelectDefect?.(String(id));
+          }}
+        >
           <CircleLayer id="defect-circles" style={defectCircleStyle} />
         </ShapeSource>
       ) : null}

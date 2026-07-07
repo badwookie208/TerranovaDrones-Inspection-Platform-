@@ -1,7 +1,10 @@
 import { useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
 import { ActivityIndicator, SafeAreaView, Text, View } from 'react-native';
 
+import { DefectDetailSheet } from '@/components/defect-detail-sheet';
 import { SiteMap } from '@/components/site-map';
+import { getDefectDetail } from '@/lib/db/sync';
 import { useSiteDetail } from '@/hooks/use-sites';
 
 /** Site screen. Reads the offline mirror for this site's cached header + a
@@ -11,6 +14,8 @@ import { useSiteDetail } from '@/hooks/use-sites';
 export default function SiteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { detail, defects, syncing, error } = useSiteDetail(id);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = selectedId ? getDefectDetail(selectedId) : null;
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
@@ -23,6 +28,12 @@ export default function SiteScreen() {
           lat={detail?.lat ?? null}
           lng={detail?.lng ?? null}
           defects={defects}
+          onSelectDefect={setSelectedId}
+        />
+
+        <DefectDetailSheet
+          defect={selected}
+          onClose={() => setSelectedId(null)}
         />
 
         {detail ? (
@@ -49,8 +60,8 @@ export default function SiteScreen() {
         )}
 
         <Text style={{ color: '#6b7280' }}>
-          Pins are colored by severity (green→red). Tapping one for detail (β.3),
-          offline download (β.4), and navigate + mark-resolved (M5) come next.
+          Pins are colored by severity (green→red) — tap one for detail. Offline
+          download (β.4) and navigate + mark-resolved (M5) come next.
         </Text>
 
         {detail?.lastSyncedAt ? (
