@@ -4,11 +4,23 @@
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? '';
 
+async function failure(
+  method: string,
+  path: string,
+  res: Response,
+): Promise<Error> {
+  // Include the server's error detail (e.g. Clerk "Invalid token" vs "User not
+  // provisioned") so failures are diagnosable instead of a bare status code.
+  const body = await res.text().catch(() => '');
+  const detail = body ? `: ${body.slice(0, 300)}` : '';
+  return new Error(`${method} ${path} failed (HTTP ${res.status})${detail}`);
+}
+
 export async function apiGet<T>(path: string, token: string | null): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  if (!res.ok) throw new Error(`GET ${path} failed (HTTP ${res.status})`);
+  if (!res.ok) throw await failure('GET', path, res);
   return (await res.json()) as T;
 }
 
@@ -27,6 +39,6 @@ export async function apiPatch<T>(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`PATCH ${path} failed (HTTP ${res.status})`);
+  if (!res.ok) throw await failure('PATCH', path, res);
   return (await res.json()) as T;
 }

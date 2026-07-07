@@ -51,10 +51,15 @@ export function useAssignedSites() {
   }, [getToken, readMirror]);
 
   useEffect(() => {
-    readMirror();
     setLoading(false);
     void sync();
-  }, [readMirror, sync]);
+    // Run the initial load + sync ONCE on mount. `sync` is deliberately not a
+    // dependency: Clerk's getToken is a fresh reference every render, so `sync`
+    // is rebuilt every render, and depending on it would re-fire this effect
+    // endlessly (Maximum update depth exceeded). Pull-to-refresh calls `sync`
+    // directly; the initial mirror data comes from the useState initializer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return { sites, loading, syncing, error, lastSyncedAt, refresh: sync };
 }
@@ -87,7 +92,10 @@ export function useSiteDetail(siteId: string) {
   useEffect(() => {
     setDetail(getSiteDetail(siteId));
     void sync();
-  }, [siteId, sync]);
+    // Re-run only when the site changes. `sync` is excluded on purpose (it's
+    // rebuilt every render via getToken); including it would loop forever.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteId]);
 
   return { detail, syncing, error, refresh: sync };
 }

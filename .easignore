@@ -1,0 +1,48 @@
+# EAS Build archive filter. EAS tars the whole git repo; this monorepo is
+# ~100 GB of data unrelated to the mobile app, so we exclude the giants to stay
+# under EAS's 2 GB limit. (Blocklist, not whitelist — EAS's ignore engine did
+# not honor directory re-includes, so a whitelist uploaded 0 bytes.)
+#
+# NOTE: when present, EAS uses this file INSTEAD of .gitignore, so the
+# reinstalled/build artifacts (node_modules, venvs, .expo) are excluded here
+# too — EAS reinstalls them in the cloud.
+
+# --- Sibling apps not needed to build the mobile app ---
+/terranova/frontend/
+/terranova/backend/
+/terranova/process_worker/
+
+# --- Repo-root giants (unrelated to the mobile build) ---
+/_external/
+/ml/
+/sites/
+/venv/
+/.git/
+/customers/
+/compliance/
+/thermography/
+/geo/
+/templates/
+/claude-skills/
+/.claude/
+/.claude-flow/
+/.swarm/
+/.audit/
+/logs/
+/ruvector.db
+
+# --- Dependencies / virtualenvs (rebuilt in the cloud) ---
+**/node_modules/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.pyc
+**/*.db
+
+# --- Build outputs + local env files ---
+**/.expo/
+**/dist/
+**/build/
+**/.gradle/
+**/.env.local
+**/.env.*.local
