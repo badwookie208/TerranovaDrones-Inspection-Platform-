@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, SafeAreaView, Text, View } from 'react-native';
 
 import { DefectDetailSheet } from '@/components/defect-detail-sheet';
+import { OfflineTileButton } from '@/components/offline-tile-button';
 import { SiteMap } from '@/components/site-map';
 import { getDefectDetail } from '@/lib/db/sync';
 import { useSiteDetail } from '@/hooks/use-sites';
@@ -36,6 +37,15 @@ export default function SiteScreen() {
           onClose={() => setSelectedId(null)}
         />
 
+        {detail?.lat != null && detail?.lng != null ? (
+          <OfflineTileButton
+            siteId={id}
+            lat={detail.lat}
+            lng={detail.lng}
+            defects={defects}
+          />
+        ) : null}
+
         {detail ? (
           <View style={{ gap: 4 }}>
             <Text style={{ fontSize: 15 }}>
@@ -60,8 +70,8 @@ export default function SiteScreen() {
         )}
 
         <Text style={{ color: '#6b7280' }}>
-          Pins are colored by severity (green→red) — tap one for detail. Offline
-          download (β.4) and navigate + mark-resolved (M5) come next.
+          Pins are colored by severity (green→red) — tap one for detail, or
+          download the area for offline use. Navigate + mark-resolved come in M5.
         </Text>
 
         {detail?.lastSyncedAt ? (
