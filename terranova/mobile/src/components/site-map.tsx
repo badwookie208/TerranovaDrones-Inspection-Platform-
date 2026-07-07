@@ -1,26 +1,58 @@
-import Mapbox, { Camera, MapView } from '@rnmapbox/maps';
+import Mapbox, {
+  Camera,
+  CircleLayer,
+  MapView,
+  ShapeSource,
+  type CircleLayerStyle,
+} from '@rnmapbox/maps';
 import { StyleSheet, Text, View } from 'react-native';
 
-/** Satellite base map centered on a site's centroid (M4 β.1). This is the bare
- * map — β.2 adds severity-colored defect markers, β.3 the tap-to-detail sheet,
- * β.4 the offline tile pack. Coordinates are [longitude, latitude] in Mapbox.
+import type { MapDefect } from '@/lib/db/sync';
+import { boundsOf, defectsToGeoJSON } from '@/lib/map-geo';
+
+/** Satellite map of a site with its geolocated defects as severity-colored pins
+ * (M4 β.2). β.3 adds tap-to-detail, β.4 the offline tile pack. Coordinates are
+ * [longitude, latitude] in Mapbox.
  *
  * NOTE: importing @rnmapbox/maps pulls in a native module, so the app must run
- * as a custom dev build (not Expo Go) from this milestone on. The runtime map
- * needs EXPO_PUBLIC_MAPBOX_TOKEN (a public access token); the native build
- * needs the separate secret downloads token (see app.config.js / README). */
+ * as a custom dev build (not Expo Go). The runtime map needs
+ * EXPO_PUBLIC_MAPBOX_TOKEN; the native build needs the separate secret
+ * downloads token (see README). */
 
 const MAPBOX_TOKEN = process.env.EXPO_PUBLIC_MAPBOX_TOKEN ?? '';
-// Safe to call at module load; a missing/empty token surfaces as an unauthorized
-// tile fetch at runtime rather than a crash.
 void Mapbox.setAccessToken(MAPBOX_TOKEN);
+
+// Severity 1 (low) → 5 (critical). One data-driven CircleLayer colors every pin
+// from its `severity` feature property (green→red; grey = unknown).
+const defectCircleStyle: CircleLayerStyle = {
+  circleColor: [
+    'match',
+    ['get', 'severity'],
+    1,
+    '#22c55e',
+    2,
+    '#84cc16',
+    3,
+    '#eab308',
+    4,
+    '#f97316',
+    5,
+    '#ef4444',
+    '#9ca3af',
+  ],
+  circleRadius: 7,
+  circleStrokeWidth: 1.5,
+  circleStrokeColor: '#ffffff',
+  circleOpacity: 0.9,
+};
 
 interface Props {
   lat: number | null;
   lng: number | null;
+  defects?: MapDefect[];
 }
 
-export function SiteMap({ lat, lng }: Props) {
+export function SiteMap({ lat, lng, defects = [] }: Props) {
   if (lat == null || lng == null) {
     return (
       <View style={[styles.map, styles.fallback]}>
@@ -31,13 +63,37 @@ export function SiteMap({ lat, lng }: Props) {
     );
   }
 
+  // Frame the camera to the defects plus the site centroid, so the whole site
+  // is visible. With no geolocated defects, just center on the centroid.
+  const hasDefects = defects.length > 0;
+  const bounds = boundsOf([{ lat, lng }, ...defects]);
+
   return (
     <MapView style={styles.map} styleURL={Mapbox.StyleURL.SatelliteStreet}>
-      <Camera
-        centerCoordinate={[lng, lat]}
-        zoomLevel={15}
-        animationMode="none"
-      />
+      {hasDefects ? (
+        <Camera
+          animationMode="none"
+          bounds={{
+            ...bounds,
+            paddingTop: 48,
+            paddingBottom: 48,
+            paddingLeft: 48,
+            paddingRight: 48,
+          }}
+        />
+      ) : (
+        <Camera
+          animationMode="none"
+          centerCoordinate={[lng, lat]}
+          zoomLevel={15}
+        />
+      )}
+
+      {hasDefects ? (
+        <ShapeSource id="defects" shape={defectsToGeoJSON(defects)}>
+          <CircleLayer id="defect-circles" style={defectCircleStyle} />
+        </ShapeSource>
+      ) : null}
     </MapView>
   );
 }

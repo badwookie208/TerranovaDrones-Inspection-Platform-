@@ -325,3 +325,39 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
     lastSyncedAt: meta?.lastSyncedAt ?? null,
   };
 }
+
+export interface MapDefect {
+  id: string;
+  lat: number;
+  lng: number;
+  severity: number;
+  status: string;
+}
+
+/** A site's geolocated defects, for map markers (M4 β.2). Defects without a
+ * location are skipped — they can't be placed on the map. Reads the mirror. */
+export function getSiteDefects(siteId: string): MapDefect[] {
+  const rows = db
+    .select({
+      id: defects.id,
+      lat: defects.lat,
+      lng: defects.lng,
+      severity: defects.severity,
+      status: defects.status,
+    })
+    .from(defects)
+    .where(eq(defects.siteId, siteId))
+    .all();
+  const out: MapDefect[] = [];
+  for (const r of rows) {
+    if (r.lat == null || r.lng == null) continue;
+    out.push({
+      id: r.id,
+      lat: r.lat,
+      lng: r.lng,
+      severity: r.severity,
+      status: r.status,
+    });
+  }
+  return out;
+}

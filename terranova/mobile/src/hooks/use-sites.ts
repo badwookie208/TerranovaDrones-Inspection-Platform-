@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   getLastSyncedAt,
   getMirrorSites,
+  getSiteDefects,
   getSiteDetail,
   syncAssignedSites,
   syncSite,
+  type MapDefect,
   type MirrorSite,
   type SiteDetail,
 } from '@/lib/db/sync';
@@ -72,8 +74,16 @@ export function useSiteDetail(siteId: string) {
   const [detail, setDetail] = useState<SiteDetail | null>(() =>
     getSiteDetail(siteId),
   );
+  const [defects, setDefects] = useState<MapDefect[]>(() =>
+    getSiteDefects(siteId),
+  );
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const readMirror = useCallback(() => {
+    setDetail(getSiteDetail(siteId));
+    setDefects(getSiteDefects(siteId));
+  }, [siteId]);
 
   const sync = useCallback(async () => {
     setSyncing(true);
@@ -81,21 +91,21 @@ export function useSiteDetail(siteId: string) {
     try {
       const token = await getToken();
       await syncSite(siteId, token);
-      setDetail(getSiteDetail(siteId));
+      readMirror();
     } catch {
       setError('Offline — showing the last synced copy.');
     } finally {
       setSyncing(false);
     }
-  }, [getToken, siteId]);
+  }, [getToken, siteId, readMirror]);
 
   useEffect(() => {
-    setDetail(getSiteDetail(siteId));
+    readMirror();
     void sync();
     // Re-run only when the site changes. `sync` is excluded on purpose (it's
     // rebuilt every render via getToken); including it would loop forever.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteId]);
 
-  return { detail, syncing, error, refresh: sync };
+  return { detail, defects, syncing, error, refresh: sync };
 }

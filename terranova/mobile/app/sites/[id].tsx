@@ -5,12 +5,12 @@ import { SiteMap } from '@/components/site-map';
 import { useSiteDetail } from '@/hooks/use-sites';
 
 /** Site screen. Reads the offline mirror for this site's cached header + a
- * satellite map centered on its centroid (M4 β.1), syncing in the background.
- * β.2 plots the defects on the map, β.3 adds tap-to-detail, β.4 offline tiles;
- * M5 adds GPS navigation, mark-resolved, and resolution photos. */
+ * satellite map with its defects as severity-colored pins (M4 β.2), syncing in
+ * the background. β.3 adds tap-to-detail, β.4 the offline tile pack; M5 adds GPS
+ * navigation, mark-resolved, and resolution photos. */
 export default function SiteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { detail, syncing, error } = useSiteDetail(id);
+  const { detail, defects, syncing, error } = useSiteDetail(id);
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
@@ -19,13 +19,20 @@ export default function SiteScreen() {
           {detail?.name ?? 'Site'}
         </Text>
 
-        <SiteMap lat={detail?.lat ?? null} lng={detail?.lng ?? null} />
+        <SiteMap
+          lat={detail?.lat ?? null}
+          lng={detail?.lng ?? null}
+          defects={defects}
+        />
 
         {detail ? (
           <View style={{ gap: 4 }}>
             <Text style={{ fontSize: 15 }}>
               {detail.defectCount}{' '}
               {detail.defectCount === 1 ? 'defect' : 'defects'} synced
+              {detail.defectCount > 0
+                ? ` · ${defects.length} on the map`
+                : ''}
             </Text>
             {detail.pendingCount > 0 ? (
               <Text style={{ fontSize: 13, color: '#b45309' }}>
@@ -42,9 +49,8 @@ export default function SiteScreen() {
         )}
 
         <Text style={{ color: '#6b7280' }}>
-          The faults appear as pins on the map next (β.2) — tap one for detail
-          (β.3), download the area for offline use (β.4), then navigate and mark
-          it resolved (M5).
+          Pins are colored by severity (green→red). Tapping one for detail (β.3),
+          offline download (β.4), and navigate + mark-resolved (M5) come next.
         </Text>
 
         {detail?.lastSyncedAt ? (
