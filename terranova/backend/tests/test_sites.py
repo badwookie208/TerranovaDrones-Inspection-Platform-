@@ -75,6 +75,24 @@ async def test_delete_site(client, seeded_org, admin_headers):
     assert r2.status_code == 404
 
 
+async def test_delete_site_forbidden_for_non_admin(
+    client, seeded_org, admin_headers, viewer_headers
+):
+    # Deleting a site is admin-only (Terranova team). A customer-role user
+    # (viewer) is rejected before anything is removed.
+    create = await client.post(
+        "/api/v1/sites",
+        headers=admin_headers,
+        json={"name": "Keep Me", "vertical": "solar"},
+    )
+    site_id = create.json()["id"]
+    r = await client.delete(f"/api/v1/sites/{site_id}", headers=viewer_headers)
+    assert r.status_code == 403
+    # The site still exists.
+    r2 = await client.get(f"/api/v1/sites/{site_id}", headers=admin_headers)
+    assert r2.status_code == 200
+
+
 async def test_cross_org_site_returns_404(
     client, seeded_org, seeded_other_org, admin_headers, other_headers
 ):

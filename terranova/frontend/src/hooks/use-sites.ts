@@ -145,3 +145,28 @@ export function useUpdateSiteMutation() {
     },
   });
 }
+
+/** Delete a site. Admin-only on the backend (require_role("admin")); the UI
+ * only surfaces the action to admins (the Terranova team). Destructive. */
+export function useDeleteSiteMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (siteId: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).DELETE(`/api/v1/sites/${siteId}`);
+      if (res.error) {
+        const msg =
+          typeof res.error === 'object' && res.error
+            ? JSON.stringify(res.error)
+            : 'Failed to delete site';
+        throw new Error(msg);
+      }
+      return siteId;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['sites'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
