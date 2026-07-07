@@ -40,3 +40,16 @@ export function boundsOf(points: { lat: number; lng: number }[]): LngLatBounds {
   }
   return { ne: [maxLng, maxLat], sw: [minLng, minLat] };
 }
+
+const clampLat = (v: number) => Math.max(-90, Math.min(90, v));
+const clampLng = (v: number) => Math.max(-180, Math.min(180, v));
+
+/** Expand a bounds box by a degree margin on every side (clamped to valid
+ * lat/lng), so an offline tile pack covers the area around a site — including
+ * single-point sites where the raw box has zero size (M4 β.4). */
+export function padBounds(b: LngLatBounds, marginDeg: number): LngLatBounds {
+  return {
+    ne: [clampLng(b.ne[0] + marginDeg), clampLat(b.ne[1] + marginDeg)],
+    sw: [clampLng(b.sw[0] - marginDeg), clampLat(b.sw[1] - marginDeg)],
+  };
+}
