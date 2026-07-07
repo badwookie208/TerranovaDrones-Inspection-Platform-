@@ -1,11 +1,18 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, SafeAreaView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  Text,
+  View,
+} from 'react-native';
 
 import { DefectDetailSheet } from '@/components/defect-detail-sheet';
 import { OfflineTileButton } from '@/components/offline-tile-button';
 import { SiteMap } from '@/components/site-map';
 import { getDefectDetail, queueResolve } from '@/lib/db/sync';
+import { captureResolutionPhoto } from '@/lib/photo';
 import { useSiteDetail } from '@/hooks/use-sites';
 
 /** Site screen. Reads the offline mirror for this site's cached header + a
@@ -23,6 +30,22 @@ export default function SiteScreen() {
     queueResolve(defectId);
     reload();
     setSelectedId(null);
+  };
+
+  const handleAddPhoto = async (defectId: string) => {
+    const result = await captureResolutionPhoto(defectId);
+    if (result === 'queued') {
+      reload();
+      Alert.alert('Photo queued', 'It will upload when you’re back online.');
+    } else if (result === 'denied') {
+      Alert.alert(
+        'Camera permission needed',
+        'Enable camera access in Settings to attach photos.',
+      );
+    } else if (result === 'error') {
+      Alert.alert('Could not add photo', 'Please try again.');
+    }
+    // 'canceled' → no-op
   };
 
   return (
@@ -43,6 +66,7 @@ export default function SiteScreen() {
           defect={selected}
           onClose={() => setSelectedId(null)}
           onResolve={handleResolve}
+          onAddPhoto={handleAddPhoto}
         />
 
         {detail?.lat != null && detail?.lng != null ? (

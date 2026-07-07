@@ -25,7 +25,13 @@
       "expo-asset",
       "expo-web-browser",
       "expo-sqlite",
-      "@rnmapbox/maps"
+      "@rnmapbox/maps",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Terranova Field to take resolution photos of defects."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

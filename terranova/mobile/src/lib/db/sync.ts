@@ -13,13 +13,14 @@
  * network fetch is awaited. */
 
 import { eq, inArray, notInArray, sql } from 'drizzle-orm';
+import * as FileSystem from 'expo-file-system/legacy';
 
-import { apiGet, apiPatch } from '@/lib/api';
+import { apiGet, apiPatch, apiUpload } from '@/lib/api';
 import type { ApiDefect, FieldSyncResponse } from '@/lib/api-types';
 
 import { db } from './index';
 import { defectToRow, inspectionToRow, siteToRow } from './mappers';
-import { buildResolvePayload } from './outbox-payload';
+import { buildPhotoPayload, buildResolvePayload } from './outbox-payload';
 import {
   defects,
   inspections,
@@ -194,15 +195,69 @@ export function queueResolve(defectId: string, opts?: { notes?: string | null })
   });
 }
 
+/** Queue a resolution photo for offline upload (M5 β.2). The photo file already
+ * lives in app storage (persisted at capture); the drain uploads it and deletes
+ * the file on success. No optimistic mirror change — the photo lands in the
+ * defect's correlation_notes server-side and shows on the next pull. */
+export function queuePhoto(defectId: string, localUri: string): void {
+  const payload = buildPhotoPayload(localUri);
+  db.insert(outbox)
+    .values({ defectId, op: 'photo', payload: JSON.stringify(payload) })
+    .run();
+}
+
 export interface DrainSummary {
   pushed: number;
   failed: number;
 }
 
-/** Replay queued edits to the server in FIFO order. On success the queue entry
- * is dropped and the server's authoritative row is merged (LWW). On the first
- * failure we stop — a network error means everything after it will fail too, and
- * stopping preserves ordering for the next attempt. */
+type OutboxItem = typeof outbox.$inferSelect;
+
+/** Replay a queued mark-resolved (PATCH) and merge the authoritative row (LWW). */
+async function pushResolve(item: OutboxItem, token: string | null): Promise<void> {
+  const payload = JSON.parse(item.payload) as unknown;
+  const updated = await apiPatch<ApiDefect>(
+    `/api/v1/defects/${item.defectId}`,
+    payload,
+    token,
+  );
+  db.transaction((tx) => {
+    tx.delete(outbox).where(eq(outbox.id, item.id)).run();
+    const existing = tx
+      .select({ siteId: defects.siteId })
+      .from(defects)
+      .where(eq(defects.id, item.defectId))
+      .get();
+    if (existing) {
+      const row = defectToRow(updated, existing.siteId);
+      tx.insert(defects)
+        .values(row)
+        .onConflictDoUpdate({ target: defects.id, set: defectSet(row), setWhere: fresherThan(defects.updatedAt) })
+        .run();
+    }
+  });
+}
+
+/** Replay a queued resolution photo (multipart upload), then drop the queue row
+ * and delete the local file. */
+async function pushPhoto(item: OutboxItem, token: string | null): Promise<void> {
+  const { localUri } = JSON.parse(item.payload) as { localUri: string };
+  await apiUpload<ApiDefect>(
+    `/api/v1/defects/${item.defectId}/photos`,
+    localUri,
+    token,
+  );
+  db.delete(outbox).where(eq(outbox.id, item.id)).run();
+  try {
+    await FileSystem.deleteAsync(localUri, { idempotent: true });
+  } catch {
+    // Best-effort cleanup — the row is already gone, so we won't re-upload.
+  }
+}
+
+/** Replay queued edits to the server in FIFO order (mark-resolved + resolution
+ * photos). On the first failure we stop — a network error means everything
+ * after it will fail too, and stopping preserves ordering for the next attempt. */
 export async function drainOutbox(token: string | null): Promise<DrainSummary> {
   const rows = db.select().from(outbox).orderBy(outbox.id).all();
   let pushed = 0;
@@ -210,27 +265,11 @@ export async function drainOutbox(token: string | null): Promise<DrainSummary> {
 
   for (const item of rows) {
     try {
-      const payload = JSON.parse(item.payload) as unknown;
-      const updated = await apiPatch<ApiDefect>(
-        `/api/v1/defects/${item.defectId}`,
-        payload,
-        token,
-      );
-      db.transaction((tx) => {
-        tx.delete(outbox).where(eq(outbox.id, item.id)).run();
-        const existing = tx
-          .select({ siteId: defects.siteId })
-          .from(defects)
-          .where(eq(defects.id, item.defectId))
-          .get();
-        if (existing) {
-          const row = defectToRow(updated, existing.siteId);
-          tx.insert(defects)
-            .values(row)
-            .onConflictDoUpdate({ target: defects.id, set: defectSet(row), setWhere: fresherThan(defects.updatedAt) })
-            .run();
-        }
-      });
+      if (item.op === 'photo') {
+        await pushPhoto(item, token);
+      } else {
+        await pushResolve(item, token);
+      }
       pushed += 1;
     } catch {
       db.update(outbox)
