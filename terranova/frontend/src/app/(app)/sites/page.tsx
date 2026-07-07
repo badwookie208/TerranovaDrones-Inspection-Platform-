@@ -1,12 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
-import { CreateSiteSheet } from '@/components/sites/create-site-sheet';
+import { SiteSheet } from '@/components/sites/create-site-sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -32,6 +32,7 @@ export default function SitesPage() {
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editSite, setEditSite] = useState<SiteRead | null>(null);
 
   const filtered = useMemo(() => {
     const items = data?.items ?? [];
@@ -80,7 +81,16 @@ export default function SitesPage() {
         }
       />
 
-      <CreateSiteSheet open={createOpen} onOpenChange={setCreateOpen} />
+      <SiteSheet
+        open={createOpen || editSite !== null}
+        site={editSite}
+        onOpenChange={(next) => {
+          if (!next) {
+            setCreateOpen(false);
+            setEditSite(null);
+          }
+        }}
+      />
 
       <div className="flex items-center gap-2">
         <Input
@@ -113,6 +123,7 @@ export default function SitesPage() {
                 <SortableHead label="Capacity (MW)" onClick={() => toggleSort('capacity_mw')} active={sortKey === 'capacity_mw'} dir={sortDir} />
                 <SortableHead label="Modules" onClick={() => toggleSort('module_count')} active={sortKey === 'module_count'} dir={sortDir} />
                 <SortableHead label="Commissioned" onClick={() => toggleSort('commissioned_date')} active={sortKey === 'commissioned_date'} dir={sortDir} />
+                <TableHead className="w-0 text-right">Edit</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -128,12 +139,23 @@ export default function SitesPage() {
                   </TableCell>
                   <TableCell className="text-muted-foreground">{s.vertical}</TableCell>
                   <TableCell className="text-muted-foreground">
-                    {s.location_text ?? '—'}
+                    {siteLocation(s)}
                   </TableCell>
                   <TableCell>{formatNumber(s.capacity_mw)}</TableCell>
                   <TableCell>{formatNumber(s.module_count)}</TableCell>
                   <TableCell className="text-muted-foreground">
                     {formatDate(s.commissioned_date)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-testid={`edit-site-${s.id}`}
+                      onClick={() => setEditSite(s)}
+                      aria-label={`Edit ${s.name}`}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
                   </TableCell>
                 </TableRow>
               ))}
@@ -143,6 +165,13 @@ export default function SitesPage() {
       )}
     </PageShell>
   );
+}
+
+function siteLocation(s: SiteRead): string {
+  if (s.location_text) return s.location_text;
+  if (s.centroid)
+    return `${s.centroid.lat.toFixed(4)}, ${s.centroid.lng.toFixed(4)}`;
+  return '—';
 }
 
 function SortableHead({

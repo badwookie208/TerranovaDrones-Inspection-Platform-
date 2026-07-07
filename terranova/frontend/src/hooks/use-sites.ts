@@ -73,11 +73,18 @@ export function useSiteQuery(siteId: string | undefined) {
   });
 }
 
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+}
+
 export interface CreateSiteInput {
   name: string;
   vertical: 'solar' | 'substation';
   capacity_mw?: number | null;
   module_count?: number | null;
+  location_text?: string | null;
+  centroid?: GeoPoint | null;
 }
 
 export function useCreateSiteMutation() {
@@ -99,6 +106,42 @@ export function useCreateSiteMutation() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sites'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
+/** Fields the edit form can change. All optional — only the ones sent are
+ * updated (backend uses exclude_unset). `siteId` selects the target. */
+export interface UpdateSiteInput {
+  siteId: string;
+  name?: string;
+  vertical?: 'solar' | 'substation';
+  capacity_mw?: number | null;
+  module_count?: number | null;
+  location_text?: string | null;
+  centroid?: GeoPoint | null;
+}
+
+export function useUpdateSiteMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ siteId, ...body }: UpdateSiteInput) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).PATCH(`/api/v1/sites/${siteId}`, { body });
+      if (res.error) {
+        const msg =
+          typeof res.error === 'object' && res.error
+            ? JSON.stringify(res.error)
+            : 'Failed to update site';
+        throw new Error(msg);
+      }
+      return res.data as SiteRead;
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ['sites'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      if (data?.id) qc.invalidateQueries({ queryKey: ['sites', data.id] });
     },
   });
 }
