@@ -42,7 +42,11 @@ services:
     # for first-deploy partial-state recovery; see scripts/recovery_wipe.py
     # docstring for usage. Once a clean deploy has succeeded, leave
     # ALEMBIC_RECOVERY_WIPE unset (or '0') so prod data is never wiped.
-    preDeployCommand: python scripts/recovery_wipe.py && alembic upgrade head
+    # Observable, fail-loud migration (scripts/migrate.py) instead of a bare
+    # `alembic upgrade head`: the bare form silently no-op'd and let prod drift
+    # 8 migrations behind (2026-07-07). migrate.py logs the target DB + current
+    # revision and aborts if DATABASE_URL resolved to the localhost fallback.
+    preDeployCommand: python scripts/recovery_wipe.py && python scripts/migrate.py
     envVars:
       - key: ENV
         value: prod
