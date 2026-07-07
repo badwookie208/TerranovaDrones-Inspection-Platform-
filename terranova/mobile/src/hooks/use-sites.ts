@@ -107,5 +107,5 @@ export function useSiteDetail(siteId: string) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteId]);
 
-  return { detail, defects, syncing, error, refresh: sync };
+  return { detail, defects, syncing, error, refresh: sync, reload: readMirror };
 }
