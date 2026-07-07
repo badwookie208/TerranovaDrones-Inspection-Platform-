@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 
+import { Logo } from '@/components/logo';
 import { useAssignedSites } from '@/hooks/use-sites';
 
 /** Signed-in home: the technician's assigned sites. Reads the offline mirror
@@ -51,7 +52,9 @@ export default function HomeScreen() {
           paddingBottom: 8,
         }}
       >
-        <View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Logo size={34} />
+          <View>
           <Text style={{ fontSize: 22, fontWeight: '700' }}>Your sites</Text>
           {status ? (
             <Text
@@ -64,6 +67,7 @@ export default function HomeScreen() {
               {status}
             </Text>
           ) : null}
+          </View>
         </View>
         <Pressable onPress={() => signOut()} hitSlop={12}>
           <Text style={{ color: '#6b7280' }}>Sign out</Text>
