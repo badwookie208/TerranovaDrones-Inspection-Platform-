@@ -14,15 +14,20 @@ import { SiteMap } from '@/components/site-map';
 import { getDefectDetail, queueResolve } from '@/lib/db/sync';
 import { captureResolutionPhoto } from '@/lib/photo';
 import { useSiteDetail } from '@/hooks/use-sites';
+import { useUserLocation } from '@/hooks/use-user-location';
 
 /** Site screen. Reads the offline mirror for this site's cached header + a
- * satellite map with severity-colored defect pins (M4). Tap a pin for detail,
- * navigate to it, or mark it resolved (M5 β.1 — queued offline). */
+ * satellite map with severity-colored defect pins (M4) and the tech's live
+ * position (M5). Tap a pin for detail + relative position, mark it resolved, or
+ * add a photo — all queued offline. */
 export default function SiteScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { detail, defects, syncing, error, reload } = useSiteDetail(id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = selectedId ? getDefectDetail(selectedId) : null;
+  const userLocation = useUserLocation(
+    detail?.lat != null && detail?.lng != null,
+  );
 
   const handleResolve = (defectId: string) => {
     // Offline-durable: queue the resolve + optimistic mirror update, re-read the
@@ -60,6 +65,7 @@ export default function SiteScreen() {
           lng={detail?.lng ?? null}
           defects={defects}
           onSelectDefect={setSelectedId}
+          userLocation={userLocation}
         />
 
         <DefectDetailSheet
@@ -67,6 +73,7 @@ export default function SiteScreen() {
           onClose={() => setSelectedId(null)}
           onResolve={handleResolve}
           onAddPhoto={handleAddPhoto}
+          userLocation={userLocation}
         />
 
         {detail?.lat != null && detail?.lng != null ? (
