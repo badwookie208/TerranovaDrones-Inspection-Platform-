@@ -13,7 +13,6 @@
  * network fetch is awaited. */
 
 import { eq, inArray, notInArray, sql } from 'drizzle-orm';
-import * as FileSystem from 'expo-file-system/legacy';
 
 import { apiGet, apiPatch, apiUpload } from '@/lib/api';
 import type { ApiDefect, FieldSyncResponse } from '@/lib/api-types';
@@ -249,6 +248,9 @@ async function pushPhoto(item: OutboxItem, token: string | null): Promise<void> 
   );
   db.delete(outbox).where(eq(outbox.id, item.id)).run();
   try {
+    // Lazy-loaded so this native module isn't touched at app start (only when a
+    // photo actually drains) — an out-of-date dev build can't crash on load.
+    const FileSystem = await import('expo-file-system/legacy');
     await FileSystem.deleteAsync(localUri, { idempotent: true });
   } catch {
     // Best-effort cleanup — the row is already gone, so we won't re-upload.
