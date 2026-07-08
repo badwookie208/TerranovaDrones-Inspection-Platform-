@@ -27,6 +27,25 @@ export interface ManagedFlightRequest {
   updated_at: string;
 }
 
+/** Customer-visible pilot fields (D6: named pilot + credentials). */
+export interface PilotSummary {
+  id: string;
+  name: string;
+  credential_level: string;
+  certifications: string[];
+  accepts_substation: boolean;
+}
+
+/** The managed-flight request on an inspection, with the pilot embedded. */
+export interface ManagedFlightRequestDetail {
+  id: string;
+  inspection_id: string;
+  status: string;
+  notes: string | null;
+  created_at: string;
+  pilot: PilotSummary;
+}
+
 /** Human labels for the D2 credential tiers. */
 export const CREDENTIAL_LABELS: Record<string, string> = {
   part107_insured: 'Part 107 · Insured',
@@ -70,6 +89,27 @@ export function useAvailablePilotsQuery(
       });
       if (res.error) throw new Error('Failed to load available pilots');
       return res.data as AvailablePilot[];
+    },
+  });
+}
+
+/**
+ * The latest managed-flight request + pilot for an inspection, or null when
+ * none. Shares the `['inspection', id]` key prefix so the request mutation's
+ * invalidation refetches this row (the pilot appears right after requesting).
+ */
+export function useManagedFlightRequestQuery(inspectionId: string | undefined) {
+  const api = useApiClient();
+  return useQuery({
+    queryKey: ['inspection', inspectionId, 'managed-flight'],
+    enabled: !!inspectionId,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET(
+        `/api/v1/inspections/${inspectionId}/managed-flight-request`,
+      );
+      if (res.error) throw new Error('Failed to load managed-flight request');
+      return (res.data as ManagedFlightRequestDetail | null) ?? null;
     },
   });
 }

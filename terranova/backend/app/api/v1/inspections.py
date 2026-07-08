@@ -16,7 +16,7 @@ from app.schemas.inspection import (
     AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
 )
 from app.schemas.managed_flight import (
-    ManagedFlightRequestCreate, ManagedFlightRequestRead,
+    ManagedFlightRequestCreate, ManagedFlightRequestDetail, ManagedFlightRequestRead,
 )
 from app.services import (
     acceptance_service, defect_service, inspection_service, managed_flight_service,
@@ -190,4 +190,22 @@ async def request_managed_flight(
     inspection must belong to the caller's org (404 otherwise)."""
     return await managed_flight_service.request_flight(
         session, user.organization_id, user.id, inspection_id, payload,
+    )
+
+
+@router.get(
+    "/{inspection_id}/managed-flight-request",
+    response_model=ManagedFlightRequestDetail | None,
+)
+async def get_managed_flight(
+    inspection_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> ManagedFlightRequestDetail | None:
+    """The latest managed-flight request + pilot for this inspection, or null.
+
+    Readable by any org member (customer-facing "who's flying my site" row).
+    Org-scoped: 404 when the inspection isn't the caller's."""
+    return await managed_flight_service.get_for_inspection(
+        session, user.organization_id, inspection_id,
     )

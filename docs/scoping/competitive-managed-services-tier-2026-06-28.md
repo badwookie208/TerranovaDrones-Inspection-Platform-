@@ -1,13 +1,15 @@
 # Competitive Move #4 — Curated pilot-network managed-services tier (2026-06-28)
 
-**Status:** ✅ **LBDs LOCKED 2026-07-08 — Phase 1 backend SHIPPING** (arc
-chosen as next after mobile-app v1 M1–M5 completed; D1–D6 resolved via
-AskUserQuestion, see table below). Backend PR α was split into two small-bite
-PRs: **PR α.1 (pilots directory + PostGIS geo-availability + seed) MERGED
-(#310)**; **PR α.2 (org-scoped dispatch/request write-flow + pilot email +
-audit + rate-limit) in review**. Next: PR β (operator GUI "Request platform
-pilot" option); PR γ/δ deferred to Phase 2.
-Prior: **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
+**Status:** ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop COMPLETE**
+(arc chosen as next after mobile-app v1 M1–M5 completed; D1–D6 resolved via
+AskUserQuestion, see table below). Shipped: **α.1 pilots directory + PostGIS
+geo-availability + seed (#310, MERGED)** · **α.2 org-scoped dispatch + pilot
+email + audit + rate-limit (#311, MERGED)** · **β web "Request a managed
+flight" on the inspection page (#312, MERGED — moved from operator Qt to web,
+see β entry)** · **γ customer-facing pilot row + GET read endpoint (in review)**.
+Only **PR δ (pilot self-service portal)** remains, deferred to Phase 2 (needed
+once the network grows past ~5 pilots; until then the founder routes manually
+by email). Prior: **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
 FROM "WAIT FOR 3 PILOTS" → "N=1 DAY-1 LAUNCH VIABLE."** Founder is
 himself a Part 107 drone pilot with 10 years in solar field service
 + substantial industry contacts. He IS pilot #1; marketplace

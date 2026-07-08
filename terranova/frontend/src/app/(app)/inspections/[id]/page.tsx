@@ -17,6 +17,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { useCurrentUser } from '@/hooks/use-current-user';
 import {
+  credentialLabel,
+  useManagedFlightRequestQuery,
+} from '@/hooks/use-pilots';
+import {
   useInspectionAcceptanceQuery,
   useInspectionQuery,
   type InspectionAcceptance,
@@ -38,6 +42,7 @@ export default function InspectionDetailPage() {
   const { data: site } = useSiteQuery(inspection?.site_id);
   const { data: defects = [] } = useSiteDefectsQuery(inspection?.site_id);
   const { data: me } = useCurrentUser();
+  const { data: managedFlight } = useManagedFlightRequestQuery(id);
   const [managedFlightOpen, setManagedFlightOpen] = useState(false);
 
   const inspectionDefects = defects.filter(
@@ -107,6 +112,25 @@ export default function InspectionDetailPage() {
 
       {isPostCommissioning ? (
         <AcceptanceBanner acceptance={acceptance} />
+      ) : null}
+
+      {managedFlight?.pilot ? (
+        <Card data-testid="managed-flight-card">
+          <CardHeader>
+            <CardTitle className="text-base">Managed flight</CardTitle>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="font-medium">{managedFlight.pilot.name}</div>
+              <div className="text-sm text-muted-foreground">
+                {credentialLabel(managedFlight.pilot.credential_level)}
+              </div>
+            </div>
+            <Badge variant="secondary">
+              {managedFlight.status.replace('_', ' ')}
+            </Badge>
+          </CardContent>
+        </Card>
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
