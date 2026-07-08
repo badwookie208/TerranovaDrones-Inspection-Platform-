@@ -1,17 +1,19 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   SafeAreaView,
   Text,
   View,
 } from 'react-native';
 
 import { DefectDetailSheet } from '@/components/defect-detail-sheet';
+import { DefectRow } from '@/components/defect-row';
 import { OfflineTileButton } from '@/components/offline-tile-button';
 import { SiteMap } from '@/components/site-map';
-import { getDefectDetail, queueResolve } from '@/lib/db/sync';
+import { getDefectDetail, queueResolve, queueUnresolve } from '@/lib/db/sync';
 import { captureResolutionPhoto } from '@/lib/photo';
 import { useSiteDetail } from '@/hooks/use-sites';
 import { useUserLocation } from '@/hooks/use-user-location';
@@ -29,12 +31,24 @@ export default function SiteScreen() {
     detail?.lat != null && detail?.lng != null,
   );
 
+  // Faults list: most severe first.
+  const sortedDefects = useMemo(
+    () => [...defects].sort((a, b) => b.severity - a.severity),
+    [defects],
+  );
+
   const handleResolve = (defectId: string) => {
     // Offline-durable: queue the resolve + optimistic mirror update, re-read the
     // mirror so the pin/detail reflect it, and close the sheet. Syncs later.
     queueResolve(defectId);
     reload();
     setSelectedId(null);
+  };
+
+  const handleUnresolve = (defectId: string) => {
+    // Revert an accidental resolve; keep the sheet open so the tech sees it flip.
+    queueUnresolve(defectId);
+    reload();
   };
 
   const handleAddPhoto = async (defectId: string) => {
@@ -55,75 +69,83 @@ export default function SiteScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
-      <View style={{ flex: 1, padding: 24, gap: 12 }}>
-        <Text style={{ fontSize: 18, fontWeight: '700' }}>
-          {detail?.name ?? 'Site'}
-        </Text>
-
-        <SiteMap
-          lat={detail?.lat ?? null}
-          lng={detail?.lng ?? null}
-          defects={defects}
-          onSelectDefect={setSelectedId}
-          userLocation={userLocation}
-        />
-
-        <DefectDetailSheet
-          defect={selected}
-          onClose={() => setSelectedId(null)}
-          onResolve={handleResolve}
-          onAddPhoto={handleAddPhoto}
-          userLocation={userLocation}
-        />
-
-        {detail?.lat != null && detail?.lng != null ? (
-          <OfflineTileButton
-            siteId={id}
-            lat={detail.lat}
-            lng={detail.lng}
-            defects={defects}
+      <FlatList
+        data={sortedDefects}
+        keyExtractor={(d) => d.id}
+        contentContainerStyle={{ padding: 24 }}
+        renderItem={({ item }) => (
+          <DefectRow
+            defect={item}
+            userLocation={userLocation}
+            onPress={() => setSelectedId(item.id)}
           />
-        ) : null}
-
-        {detail ? (
-          <View style={{ gap: 4 }}>
-            <Text style={{ fontSize: 15 }}>
-              {detail.defectCount}{' '}
-              {detail.defectCount === 1 ? 'defect' : 'defects'} synced
-              {detail.defectCount > 0
-                ? ` · ${defects.length} on the map`
-                : ''}
-            </Text>
-            {detail.pendingCount > 0 ? (
-              <Text style={{ fontSize: 13, color: '#b45309' }}>
-                {detail.pendingCount} pending upload
-              </Text>
-            ) : null}
-          </View>
-        ) : syncing ? (
-          <ActivityIndicator />
-        ) : (
-          <Text style={{ color: '#6b7280' }}>
-            {error ?? 'This site has not synced yet.'}
-          </Text>
         )}
+        ListHeaderComponent={
+          <View style={{ gap: 12, marginBottom: 8 }}>
+            <Text style={{ fontSize: 18, fontWeight: '700' }}>
+              {detail?.name ?? 'Site'}
+            </Text>
 
-        <Text style={{ color: '#6b7280' }}>
-          Pins are colored by severity (green→red) — tap one to navigate to it or
-          mark it resolved, or download the area for offline use. Resolution
-          photos come next (M5 β.2).
-        </Text>
+            <SiteMap
+              lat={detail?.lat ?? null}
+              lng={detail?.lng ?? null}
+              defects={defects}
+              onSelectDefect={setSelectedId}
+              userLocation={userLocation}
+            />
 
-        {detail?.lastSyncedAt ? (
-          <Text style={{ color: '#9ca3af', fontSize: 12 }}>
-            Synced {new Date(detail.lastSyncedAt).toLocaleTimeString()}
+            {detail?.lat != null && detail?.lng != null ? (
+              <OfflineTileButton
+                siteId={id}
+                lat={detail.lat}
+                lng={detail.lng}
+                defects={defects}
+              />
+            ) : null}
+
+            {detail ? (
+              <View style={{ gap: 4 }}>
+                <Text style={{ fontSize: 14, color: '#6b7280' }}>
+                  {detail.defectCount}{' '}
+                  {detail.defectCount === 1 ? 'defect' : 'defects'} synced
+                  {detail.lastSyncedAt
+                    ? ` · ${new Date(detail.lastSyncedAt).toLocaleTimeString()}`
+                    : ''}
+                </Text>
+                {detail.pendingCount > 0 ? (
+                  <Text style={{ fontSize: 13, color: '#b45309' }}>
+                    {detail.pendingCount} pending upload
+                  </Text>
+                ) : null}
+              </View>
+            ) : syncing ? (
+              <ActivityIndicator />
+            ) : (
+              <Text style={{ color: '#6b7280' }}>
+                {error ?? 'This site has not synced yet.'}
+              </Text>
+            )}
+
+            <Text style={{ fontSize: 16, fontWeight: '700', marginTop: 8 }}>
+              Faults ({sortedDefects.length})
+            </Text>
+          </View>
+        }
+        ListEmptyComponent={
+          <Text style={{ color: '#6b7280', paddingVertical: 8 }}>
+            No geolocated faults on this site yet.
           </Text>
-        ) : null}
-        {error ? (
-          <Text style={{ color: '#b45309', fontSize: 12 }}>{error}</Text>
-        ) : null}
-        <Text style={{ color: '#9ca3af', fontSize: 12 }}>site {id}</Text>
-      </View>
+        }
+      />
+
+      <DefectDetailSheet
+        defect={selected}
+        onClose={() => setSelectedId(null)}
+        onResolve={handleResolve}
+        onUnresolve={handleUnresolve}
+        onAddPhoto={handleAddPhoto}
+        userLocation={userLocation}
+      />
     </SafeAreaView>
   );
 }
