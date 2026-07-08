@@ -33,6 +33,7 @@ _AUDITED_METHODS = {"POST", "PATCH", "DELETE"}
 # Order matters — more specific patterns must come before less specific.
 _RESOURCE_PATTERNS: list[tuple[str, str, re.Pattern]] = [
     ("inspection-report", "/api/v1/inspections/", re.compile(r"^/api/v1/inspections/(?P<uuid>[0-9a-f-]{36})/reports")),
+    ("managed-flight-request", "/api/v1/inspections/", re.compile(r"^/api/v1/inspections/(?P<uuid>[0-9a-f-]{36})/managed-flight-request")),
     ("defect-photo", "/api/v1/defects/", re.compile(r"^/api/v1/defects/(?P<uuid>[0-9a-f-]{36})/photos")),
     ("site-inverter-data", "/api/v1/sites/", re.compile(r"^/api/v1/sites/(?P<uuid>[0-9a-f-]{36})/inverter-data")),
     ("site", "/api/v1/sites/", re.compile(r"^/api/v1/sites/(?P<uuid>[0-9a-f-]{36})")),

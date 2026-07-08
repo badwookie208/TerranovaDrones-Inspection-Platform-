@@ -611,6 +611,10 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # 404 test.
     ("GET", "/api/v1/pilots"),
     ("GET", "/api/v1/pilots/available"),
+    # Managed-flight request (Move #4 PR α.2) — org-scoped: the inspection
+    # must belong to the caller's org (Site-join → 404 cross-org). Asserted by
+    # test_managed_flight.py::test_request_cross_org_inspection_returns_404.
+    ("POST", "/api/v1/inspections/{inspection_id}/managed-flight-request"),
 }
 
 
