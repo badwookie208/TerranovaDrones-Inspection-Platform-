@@ -1,6 +1,10 @@
 # Competitive Move #4 — Curated pilot-network managed-services tier (2026-06-28)
 
-**Status:** SCOPED — **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
+**Status:** ✅ **LBDs LOCKED 2026-07-08 — Phase 1 BUILD STARTED** (arc
+chosen as next after mobile-app v1 M1–M5 completed; D1–D6 resolved via
+AskUserQuestion, see table below). Building PR α (pilots table + intake
+routing) then PR β (operator GUI option); PR γ/δ deferred to Phase 2.
+Prior: **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
 FROM "WAIT FOR 3 PILOTS" → "N=1 DAY-1 LAUNCH VIABLE."** Founder is
 himself a Part 107 drone pilot with 10 years in solar field service
 + substantial industry contacts. He IS pilot #1; marketplace
@@ -49,16 +53,16 @@ revenue-share, not an employee.
 Compared to Zeitview: a fraction of the operational cost, slower
 geographic ramp, but real positioning parity for the customer ask.
 
-## Load-bearing decisions (AskUserQuestion before code)
+## Load-bearing decisions — ✅ LOCKED 2026-07-08 (AskUserQuestion)
 
-| # | Decision | Options |
-|---|---|---|
-| D1 | Revenue model | (a) Revenue-share on pilot fee (e.g., platform takes 15-25% markup); (b) flat referral fee per intro (e.g., $200/lead); (c) marketplace listing fee (pilot pays $X/mo to be visible); (d) hybrid |
-| D2 | Quality bar for "vetted" status | (a) Part 107 + insurance floor (e.g., $1M liability) only — broad funnel; (b) Part 107 + thermal-IR-specific training (ITC Level I or II) + insurance — narrower, higher quality; (c) full ITC Level II + 50+ documented solar inspections — narrowest, most defensible quality claim |
-| D3 | Geographic launch sequence | (a) Phase 1 = founder's home region only (small, controllable); (b) Phase 1 = top-5 US solar markets (TX/CA/AZ/NC/FL); (c) Phase 1 = "wherever the first 3 vetted pilots happen to be located" — let the network shape come from supply |
-| D4 | Onboarding / vetting workflow | (a) Founder-vetted (founder personally interviews + reviews credentials); (b) Platform-vetted (intake form + automated background check + reference check); (c) Hybrid (platform intake + founder final approval) |
-| D5 | Customer presentation | (a) "Bring your own pilot OR pick from our network" (transparent, lets us pivot if marketplace under-performs); (b) "Managed flight service available" (opaque, hides the marketplace mechanic from the customer); (c) Two-tier offering (BYO is the default; managed is a paid upgrade) |
-| D6 | Pilot identity disclosure to the customer | (a) Pilot name + photo + credentials visible to the customer in the platform; (b) Anonymous ("certified pilot dispatched"); (c) Customer-choice (some customers want a relationship; some want a service) |
+| # | Decision | **Chosen** | Rationale |
+|---|---|---|---|
+| D1 | Revenue model | **(a) Revenue-share markup 15–25%** | Standard marketplace; scales with volume; schema stores `pilot_fee` + `platform_markup_pct`. Moot at N=1 (founder keeps all) but modeled for Phase 2. |
+| D2 | Quality bar for "vetted" | **(b) Part 107 + thermal-IR (ITC L1/L2) + insurance** | Defensible quality claim without an impossibly narrow funnel; fits founder's 10-yr solar/thermal background as pilot #1. Substation is a separate track (Q3). |
+| D3 | Geographic launch | **(a) Founder's home region only (Phase 1)** | Small, controllable; copy = "expanding nationally as the network grows." |
+| D4 | Onboarding / vetting | **(a) Founder-vetted** | Founder is the only pilot at N=1; personal review. Platform-intake vetting is a Phase-2/PR δ concern. |
+| D5 | Customer presentation | **(a) "BYO pilot OR pick from our network"** | Transparent (fits operator-owned-data ethos); managed flight is an equal, visible intake option; lets us pivot if the marketplace underperforms. |
+| D6 | Pilot identity disclosure | **(a) Name + photo + credentials visible** | Customer sees who's flying their site — trust + differentiation vs a faceless service; leans on founder's credentials as pilot #1. |
 
 ## PR decomposition
 

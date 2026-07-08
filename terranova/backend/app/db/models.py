@@ -214,6 +214,44 @@ class Contractor(Base, TimestampMixin):
     )
 
 
+class Pilot(Base, TimestampMixin):
+    """A curated independent Part 107 drone pilot in the managed-flight
+    marketplace (competitive Move #4).
+
+    PLATFORM-scoped, not org-scoped: pilots are shared across every customer
+    org and matched to a site by service radius. Categoricals are stored as
+    ``String`` (0012 precedent) rather than pg enums. See
+    docs/scoping/competitive-managed-services-tier-2026-06-28.md.
+    """
+    __tablename__ = "pilots"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    # D2 vetting bar: one of part107_insured | part107_ir_insured | ir_l2_expert.
+    credential_level: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="part107_ir_insured",
+    )
+    # ITC thermography levels + other certs, e.g. ["ITC-L1", "ITC-L2"].
+    certifications: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    # Home base + how far the pilot will travel to a site (for geo matching).
+    home_location: Mapped[str | None] = mapped_column(Geometry("POINT", srid=4326))
+    service_radius_km: Mapped[float] = mapped_column(Float, nullable=False, default=160.0)
+    # Q3: substation flights are a separate vetting track (NERC CIP awareness).
+    accepts_substation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # D1 revenue-share markup model (nullable until a fee is negotiated).
+    pilot_fee_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    platform_markup_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=Decimal("20"))
+    # active | inactive | pending.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+
+    # The GiST index on home_location is created automatically by geoalchemy2
+    # for the Geometry column (name: idx_pilots_home_location) under
+    # create_all, and explicitly in the 0016 migration for prod.
+    __table_args__ = (
+        Index("idx_pilots_status", "status"),
+    )
+
+
 class Site(Base, TimestampMixin):
     __tablename__ = "sites"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
