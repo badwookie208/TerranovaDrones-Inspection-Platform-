@@ -17,7 +17,9 @@ from starlette.concurrency import run_in_threadpool
 from app.db.models import Inspection, ManagedFlightRequest, Pilot, Site
 from app.schemas.managed_flight import (
     ManagedFlightRequestCreate,
+    ManagedFlightRequestDetail,
     ManagedFlightRequestRead,
+    PilotSummary,
 )
 from app.services.mailer import EmailPayload, make_mailer_from_settings
 
@@ -101,3 +103,40 @@ async def request_flight(
 
     await _notify_pilot(pilot, request)
     return ManagedFlightRequestRead.model_validate(request)
+
+
+async def get_for_inspection(
+    session: AsyncSession, org_id, inspection_id
+) -> ManagedFlightRequestDetail | None:
+    """The latest managed-flight request on an inspection (with the pilot), or
+    None if none exists. Org-scoped: 404 when the inspection isn't the
+    caller's. Readable by any org member — this is the customer-facing view."""
+    await _verify_inspection_in_org(
+        session, org_id=org_id, inspection_id=inspection_id
+    )
+    row = (
+        await session.execute(
+            select(ManagedFlightRequest, Pilot)
+            .join(Pilot, ManagedFlightRequest.pilot_id == Pilot.id)
+            .where(ManagedFlightRequest.inspection_id == inspection_id)
+            .order_by(ManagedFlightRequest.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None
+    request, pilot = row
+    return ManagedFlightRequestDetail(
+        id=request.id,
+        inspection_id=request.inspection_id,
+        status=request.status,
+        notes=request.notes,
+        created_at=request.created_at,
+        pilot=PilotSummary(
+            id=pilot.id,
+            name=pilot.name,
+            credential_level=pilot.credential_level,
+            certifications=pilot.certifications or [],
+            accepts_substation=pilot.accepts_substation,
+        ),
+    )

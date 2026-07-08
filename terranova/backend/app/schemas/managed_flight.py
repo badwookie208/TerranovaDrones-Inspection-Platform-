@@ -27,3 +27,25 @@ class ManagedFlightRequestRead(BaseModel):
     notes: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class PilotSummary(BaseModel):
+    """Customer-visible pilot fields (D6: named pilot + credentials)."""
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    name: str
+    credential_level: str
+    certifications: list[str]
+    accepts_substation: bool
+
+
+class ManagedFlightRequestDetail(BaseModel):
+    """The managed-flight request on an inspection, with the pilot embedded —
+    what the customer sees on the inspection detail page (PR γ)."""
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    inspection_id: UUID
+    status: str
+    notes: str | None
+    created_at: datetime
+    pilot: PilotSummary

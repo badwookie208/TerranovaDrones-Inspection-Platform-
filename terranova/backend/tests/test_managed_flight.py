@@ -144,3 +144,50 @@ async def test_request_viewer_forbidden(
         json={"pilot_id": pilot_id},
     )
     assert r.status_code == 403, r.text
+
+
+# --- GET (customer-facing pilot row, PR γ) ---
+
+
+async def test_get_returns_null_when_no_request(client, admin_headers, seeded_org):
+    insp_id = await _make_inspection(client, admin_headers)
+    r = await client.get(
+        f"/api/v1/inspections/{insp_id}/managed-flight-request", headers=admin_headers
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() is None
+
+
+async def test_get_returns_latest_request_with_pilot(
+    client, admin_headers, viewer_headers, seeded_org, db, capture_emails
+):
+    insp_id = await _make_inspection(client, admin_headers)
+    pilot_id = await _make_pilot(db, email="named@p.dev")
+    rp = await client.post(
+        f"/api/v1/inspections/{insp_id}/managed-flight-request",
+        headers=admin_headers,
+        json={"pilot_id": pilot_id},
+    )
+    assert rp.status_code == 201, rp.text
+
+    # A viewer (any org member) can see who's flying their site.
+    r = await client.get(
+        f"/api/v1/inspections/{insp_id}/managed-flight-request", headers=viewer_headers
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["inspection_id"] == insp_id
+    assert body["status"] == "requested"
+    assert body["pilot"]["id"] == pilot_id
+    assert body["pilot"]["name"] == "Test Pilot"
+    assert body["pilot"]["credential_level"] == "part107_ir_insured"
+
+
+async def test_get_cross_org_returns_404(
+    client, admin_headers, other_headers, seeded_org, seeded_other_org
+):
+    insp_id = await _make_inspection(client, other_headers)  # org B's inspection
+    r = await client.get(
+        f"/api/v1/inspections/{insp_id}/managed-flight-request", headers=admin_headers
+    )
+    assert r.status_code == 404, r.text

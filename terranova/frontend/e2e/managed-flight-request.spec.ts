@@ -69,6 +69,7 @@ function installMocks(page: Page, opts: { role?: string; posted?: unknown[] } = 
     if (path === `/api/v1/sites/${SITE_ID}`) return json(SITE);
     if (path === '/api/v1/pilots/available') return json([PILOT]);
     if (path === `/api/v1/inspections/${INSP_ID}/managed-flight-request`) {
+      if (req.method() === 'GET') return json(null); // no request yet (PR γ read path)
       if (req.method() === 'POST') {
         posted.push(JSON.parse(req.postData() || '{}'));
         return json(
