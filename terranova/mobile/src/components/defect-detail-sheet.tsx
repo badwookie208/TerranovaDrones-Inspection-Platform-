@@ -16,21 +16,12 @@ import {
   formatDistance,
   type LatLng,
 } from '@/lib/nav';
+import { severityColor, severityLabel } from '@/lib/severity';
 
-/** Tap-to-detail sheet for a defect pin (M4 β.3 + M5). Shows the cached thermal
+/** Tap-to-detail sheet for a defect (M4 β.3 + M5). Shows the cached thermal
  * image + severity / Δtemp / recommended action / status, the defect's position
- * relative to the tech (distance + bearing), and Mark-resolved / Add-photo —
- * both offline-queued via the parent. */
-
-const SEVERITY_COLORS = ['#9ca3af', '#22c55e', '#84cc16', '#eab308', '#f97316', '#ef4444'];
-const SEVERITY_LABELS = ['Unknown', 'Low', 'Minor', 'Moderate', 'High', 'Critical'];
-
-function severityColor(n: number): string {
-  return SEVERITY_COLORS[n] ?? SEVERITY_COLORS[0];
-}
-function severityLabel(n: number): string {
-  return SEVERITY_LABELS[n] ?? `Severity ${n}`;
-}
+ * relative to the tech (distance + bearing), and Mark-resolved / Undo /
+ * Add-photo — all offline-queued via the parent. */
 
 interface Props {
   defect: DefectDetail | null;
@@ -38,6 +29,8 @@ interface Props {
   /** Offline-queue a mark-resolved for this defect (parent calls queueResolve
    * + refreshes the mirror). */
   onResolve: (defectId: string) => void;
+  /** Offline-queue an un-resolve (revert to "new") — for an accidental tap. */
+  onUnresolve: (defectId: string) => void;
   /** Capture + offline-queue a resolution photo (M5 β.2). */
   onAddPhoto: (defectId: string) => void;
   /** The tech's live location, for the relative-position readout (M5). */
@@ -59,6 +52,7 @@ export function DefectDetailSheet({
   defect,
   onClose,
   onResolve,
+  onUnresolve,
   onAddPhoto,
   userLocation,
 }: Props) {
@@ -136,9 +130,12 @@ export function DefectDetailSheet({
 
               <View style={styles.actions}>
                 {defect.status === 'resolved' ? (
-                  <View style={[styles.actionBtn, styles.resolvedPill]}>
-                    <Text style={styles.resolvedPillText}>✓ Resolved</Text>
-                  </View>
+                  <Pressable
+                    style={[styles.actionBtn, styles.resolvedPill]}
+                    onPress={() => onUnresolve(defect.id)}
+                  >
+                    <Text style={styles.resolvedPillText}>✓ Resolved · Undo</Text>
+                  </Pressable>
                 ) : (
                   <Pressable
                     style={[styles.actionBtn, styles.resolveBtn]}

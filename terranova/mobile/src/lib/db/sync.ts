@@ -194,6 +194,25 @@ export function queueResolve(defectId: string, opts?: { notes?: string | null })
   });
 }
 
+/** Revert an accidental mark-resolved back to "new" (M5). Queues a status PATCH
+ * via the same outbox 'resolve' op and optimistically updates the mirror
+ * (status→new, resolved_at cleared). Reconciles LWW on the next pull. */
+export function queueUnresolve(defectId: string): void {
+  db.transaction((tx) => {
+    tx.insert(outbox)
+      .values({
+        defectId,
+        op: 'resolve',
+        payload: JSON.stringify({ status: 'new' }),
+      })
+      .run();
+    tx.update(defects)
+      .set({ status: 'new', resolvedAt: null })
+      .where(eq(defects.id, defectId))
+      .run();
+  });
+}
+
 /** Queue a resolution photo for offline upload (M5 β.2). The photo file already
  * lives in app storage (persisted at capture); the drain uploads it and deletes
  * the file on success. No optimistic mirror change — the photo lands in the
