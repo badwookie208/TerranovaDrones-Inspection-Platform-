@@ -85,14 +85,23 @@ geographic ramp, but real positioning parity for the customer ask.
 - Rate-limited (Tier-S3 pattern) since this is a write endpoint
 - 18-25 backend tests
 
-**PR β — operator GUI: "Use platform pilot" intake option** (~200 LOC):
-- New radio control on the AcquisitionPanel: "Self-pilot" (default)
-  / "Request platform pilot"
-- "Request platform pilot" branches to a pilot-picker dialog showing
-  available pilots in range with name / credentials / service-area
-  (matches D2 + D6 choices)
-- New audit event: `inspection.managed_flight_requested`
-- 12-15 Qt tests
+**PR β — web frontend: "Request a managed flight" on the inspection
+detail page** (~200 LOC) — **SURFACE CHANGED 2026-07-08 from operator Qt
+GUI → web frontend.** Why: the operator Qt app is local-first and has NO
+SaaS backend client / Clerk auth / backend-inspection awareness, so the
+memo's original "operator GUI calls the API" plan would require building
+a whole SaaS HTTP+auth layer into the operator app (big, on the flaky Qt
+shard, arguably wrong persona — the operator flies, the customer/admin
+schedules). The web frontend already carries Clerk auth + the API client
++ the inspection detail page (where PR γ's pilot row also lands) and the
+endpoint I built is admin-role + org-scoped + Clerk-authed — inherently a
+web consumer. Decided via AskUserQuestion.
+- "Request a managed flight" action on the web inspection detail page
+- Pilot-picker dialog: `GET /pilots/available` (site centroid) showing
+  name / credentials / distance (matches D2 + D6), then
+  `POST /inspections/{id}/managed-flight-request`
+- Admin-only affordance (mirrors the backend `require_role("admin")`)
+- Playwright tests (mock the two endpoints)
 
 **PR γ — Customer-facing pilot visibility** (~150 LOC):
 - Inspection detail page gains a "Pilot" row (matches D6 choice) +

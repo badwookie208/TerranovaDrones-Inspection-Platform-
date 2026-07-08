@@ -1,18 +1,21 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, ClipboardList, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ClipboardList, ExternalLink, Plane } from 'lucide-react';
 
 import { DataCard } from '@/components/data-card';
 import { InspectionReportsCard } from '@/components/reports/inspection-reports-card';
 import { PunchListCard } from '@/components/punch-list/punch-list-card';
+import { RequestManagedFlightSheet } from '@/components/managed-flight/request-managed-flight-sheet';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SeverityBadge } from '@/components/ui/severity-badge';
+import { useCurrentUser } from '@/hooks/use-current-user';
 import {
   useInspectionAcceptanceQuery,
   useInspectionQuery,
@@ -34,6 +37,8 @@ export default function InspectionDetailPage() {
   );
   const { data: site } = useSiteQuery(inspection?.site_id);
   const { data: defects = [] } = useSiteDefectsQuery(inspection?.site_id);
+  const { data: me } = useCurrentUser();
+  const [managedFlightOpen, setManagedFlightOpen] = useState(false);
 
   const inspectionDefects = defects.filter(
     (d) => d.inspection_id === id,
@@ -70,14 +75,34 @@ export default function InspectionDetailPage() {
         }
         actions={
           site ? (
-            <Button asChild variant="outline" size="sm">
-              <Link href={`/sites/${site.id}`}>
-                Open site
-                <ExternalLink className="h-3 w-3" />
-              </Link>
-            </Button>
+            <div className="flex items-center gap-2">
+              {me?.role === 'admin' ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setManagedFlightOpen(true)}
+                  data-testid="request-managed-flight-button"
+                >
+                  <Plane className="h-3 w-3" />
+                  Request a managed flight
+                </Button>
+              ) : null}
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/sites/${site.id}`}>
+                  Open site
+                  <ExternalLink className="h-3 w-3" />
+                </Link>
+              </Button>
+            </div>
           ) : null
         }
+      />
+
+      <RequestManagedFlightSheet
+        open={managedFlightOpen}
+        onOpenChange={setManagedFlightOpen}
+        inspectionId={id}
+        site={site ?? null}
       />
 
       {isPostCommissioning ? (
