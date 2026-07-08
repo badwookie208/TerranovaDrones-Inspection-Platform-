@@ -42,6 +42,82 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 
+# Module-level backstop: workers that refuse to join within the timeout
+# are parked here permanently so their Python wrapper is never released.
+# Destroying a QThread wrapper whose C++ thread is still running is the
+# exact crash we're preventing — a leaked reference is strictly safer
+# than std::terminate. In practice this stays empty; it only catches a
+# genuinely hung worker (a real bug, which then surfaces as a hang, not
+# a silent exit-1).
+_UNJOINED_WORKERS: list = []
+
+
+@pytest.fixture(autouse=True)
+def _join_started_workers(monkeypatch):
+    """Join every ``PipelineWorker`` QThread started in a test BEFORE its
+    Python wrapper can be garbage-collected — the actual source fix for
+    the operator-shard flake.
+
+    Signature of the flake: the whole suite PASSES, then a bare
+    ``Process completed with exit code 1`` fires with no traceback and no
+    faulthandler dump. That is Qt's ``QThread: Destroyed while thread is
+    still running`` → ``std::terminate()``. It happens because
+    ``PipelineWorker.run`` emits its terminal signal
+    (``finished_work`` / ``failed`` / ``cancelled``) one line *before*
+    ``run()`` returns. A test does ``with qtbot.waitSignal(...):
+    worker.start()``, the wait unblocks the instant the signal arrives,
+    the test asserts and returns — and the function-local ``worker``
+    refcount hits zero and CPython destroys the wrapper *synchronously at
+    function return*, while the C++ thread is still unwinding
+    (``isRunning()`` still True).
+
+    Why the existing teardown chasers (``_qt_resource_cleanup`` below and
+    ``pytest_sessionfinish``) never closed it: the wrapper is destroyed at
+    function-return, which is BEFORE any fixture/session teardown runs, so
+    by the time they walk gc for orphan threads the object — and the crash
+    — is already gone. The only place to intervene is to stop the wrapper
+    from being released while the thread runs.
+
+    This fixture wraps ``PipelineWorker.start`` to register each started
+    instance in a fixture-owned list (a strong ref that outlives the test
+    frame, so no synchronous destruction at return), then ``wait()``s each
+    at teardown. After ``wait()`` returns, ``run()`` has returned and the
+    thread has terminated, so releasing the wrapper is safe.
+
+    Inert for the sync-start worker suites (``test_process_worker.py`` /
+    ``test_ship_worker.py``): those monkeypatch the *subclass* ``start`` to
+    ``QTimer.singleShot(0, self.run)``, which wins over this base-class
+    patch by MRO and spawns no thread — nothing to track or join.
+    """
+    try:
+        from terranova_operator.workers.base import PipelineWorker
+    except ImportError:  # pragma: no cover — no-op without the operator pkg
+        yield
+        return
+
+    started: list = []
+    orig_start = PipelineWorker.start
+
+    def _tracked_start(self, *args, **kwargs):
+        started.append(self)
+        return orig_start(self, *args, **kwargs)
+
+    monkeypatch.setattr(PipelineWorker, "start", _tracked_start)
+
+    yield
+
+    for worker in started:
+        try:
+            if worker.isRunning() and not worker.wait(5000):
+                # Genuinely stuck — park it so we never destroy a running
+                # QThread. Surfaces as a leak, not a process abort.
+                _UNJOINED_WORKERS.append(worker)
+        except RuntimeError:
+            # C++ side already gone (e.g. deleteLater ran) — nothing to join.
+            continue
+    started.clear()
+
+
 @pytest.fixture(autouse=True)
 def _qt_resource_cleanup():
     """Bound Qt resource accumulation across the operator suite.
