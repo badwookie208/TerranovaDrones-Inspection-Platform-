@@ -110,14 +110,24 @@ web consumer. Decided via AskUserQuestion.
   the pilot's credential summary
 - 5-7 Playwright tests
 
-**PR δ — Pilot self-service portal** (~400 LOC, can defer):
+**PR δ — Pilot self-service portal** — ⏸ **HELD (founder decision
+2026-07-08)**: zero value at N=1 (founder is the only pilot + routes
+requests by email); revisit once the network exceeds ~5 pilots.
 - New `/pilots/` route group (separate from `/(app)/` customer +
   `/field/` field-tech)
-- Pilots log in (Clerk role: `pilot`) + see assigned dispatch
-  requests, accept/decline, mark complete
+- Pilots log in + see assigned dispatch requests, accept/decline,
+  mark complete
 - Avoids the founder being the manual dispatch router after the
   network grows past 5 pilots
 - 15-20 Playwright tests + 8-10 backend tests
+- **OPEN LOAD-BEARING DECISION when picked up — pilot auth model:**
+  pilots are platform-scoped (no `organization_id`) so they CAN'T use
+  the existing `get_current_user` (which requires an org). Two paths:
+  (A, recommended) add `clerk_user_id` to the `pilots` table + a
+  `get_current_pilot` dependency + `/pilot/*` endpoints — clean
+  separation; (B) add a `pilot` `UserRole` + a synthetic platform org
+  + User↔Pilot link — reuses auth but bends the org model (pilots leak
+  into org-member queries). Decide via AskUserQuestion before building.
 
 **Total arc: ~1050 LOC across 4 PRs**, each (except δ) in
 [[feedback-small-bite-prs]] sweet spot. PR α + β can ship before
