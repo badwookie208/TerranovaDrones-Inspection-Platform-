@@ -9,7 +9,11 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { MapDefect } from '@/lib/db/sync';
 import { boundsOf, defectsToGeoJSON } from '@/lib/map-geo';
-import type { LatLng } from '@/lib/nav';
+import { distanceMeters, type LatLng } from '@/lib/nav';
+
+// Include the tech in the camera frame only when they're near the site; a tech
+// driving in from far away shouldn't zoom the map out to a useless scale.
+const NEAR_SITE_METERS = 5000;
 
 /** Satellite map of a site with its geolocated defects as severity-colored pins
  * (M4 β.2). β.3 adds tap-to-detail, β.4 the offline tile pack. Coordinates are
@@ -82,14 +86,23 @@ export function SiteMap({
     );
   }
 
-  // Frame the camera to the defects plus the site centroid, so the whole site
-  // is visible. With no geolocated defects, just center on the centroid.
+  // Frame the camera to the site centroid + defects, plus the tech's own dot
+  // when they're on-site — so they see themselves relative to the faults. With
+  // nothing to frame, center on the centroid.
   const hasDefects = defects.length > 0;
-  const bounds = boundsOf([{ lat, lng }, ...defects]);
+  const nearby =
+    userLocation != null &&
+    distanceMeters({ lat, lng }, userLocation) <= NEAR_SITE_METERS;
+  const framePoints = [
+    { lat, lng },
+    ...defects,
+    ...(nearby && userLocation ? [userLocation] : []),
+  ];
+  const bounds = boundsOf(framePoints);
 
   return (
     <MapView style={styles.map} styleURL={Mapbox.StyleURL.SatelliteStreet}>
-      {hasDefects ? (
+      {hasDefects || nearby ? (
         <Camera
           animationMode="none"
           bounds={{
