@@ -252,6 +252,47 @@ class Pilot(Base, TimestampMixin):
     )
 
 
+class ManagedFlightRequest(Base, TimestampMixin):
+    """A customer's request to have a platform pilot fly a managed inspection
+    (Move #4 α.2).
+
+    ORG-scoped (unlike :class:`Pilot`): the request belongs to the customer
+    org, while the ``pilot_id`` it targets is platform-shared. Phase 1 routes
+    every request to the founder (pilot #1), who accepts/declines by email.
+    """
+    __tablename__ = "managed_flight_requests"
+    id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    inspection_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("inspections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # RESTRICT: a pilot with live dispatch requests can't be hard-deleted
+    # (set them inactive instead).
+    pilot_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("pilots.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    requested_by_user_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+    )
+    # requested | accepted | declined | completed | cancelled.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="requested")
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        Index("idx_managed_flight_requests_org", "organization_id"),
+        Index("idx_managed_flight_requests_inspection", "inspection_id"),
+    )
+
+
 class Site(Base, TimestampMixin):
     __tablename__ = "sites"
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)

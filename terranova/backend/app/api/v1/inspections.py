@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user, require_role
+from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.defect import (
     SubstationDefectBatchIngest, SubstationDefectBatchResult,
@@ -14,9 +15,12 @@ from app.schemas.defect import (
 from app.schemas.inspection import (
     AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
 )
+from app.schemas.managed_flight import (
+    ManagedFlightRequestCreate, ManagedFlightRequestRead,
+)
 from app.services import (
-    acceptance_service, defect_service, inspection_service, punch_list_pdf,
-    punch_list_service, site_access,
+    acceptance_service, defect_service, inspection_service, managed_flight_service,
+    punch_list_pdf, punch_list_service, site_access,
 )
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
@@ -162,4 +166,28 @@ async def ingest_substation_defects(
     """
     return await defect_service.batch_ingest_substation_defects(
         session, user.organization_id, inspection_id, payload,
+    )
+
+
+@router.post(
+    "/{inspection_id}/managed-flight-request",
+    response_model=ManagedFlightRequestRead,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit(upload_limit)  # type: ignore[misc]  # strict cost-tier: sends an email
+async def request_managed_flight(
+    request: Request,  # required positional for slowapi key extraction
+    inspection_id: UUID,
+    payload: ManagedFlightRequestCreate,
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> ManagedFlightRequestRead:
+    """Request a platform pilot to fly this inspection (Move #4).
+
+    The operator picks a pilot from ``GET /pilots/available`` and posts it
+    here; a dispatch record is created and the matched pilot is emailed. Admin
+    only — the org owner schedules the inspection team. Org-scoped: the
+    inspection must belong to the caller's org (404 otherwise)."""
+    return await managed_flight_service.request_flight(
+        session, user.organization_id, user.id, inspection_id, payload,
     )

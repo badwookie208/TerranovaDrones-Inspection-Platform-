@@ -1,9 +1,12 @@
 # Competitive Move #4 — Curated pilot-network managed-services tier (2026-06-28)
 
-**Status:** ✅ **LBDs LOCKED 2026-07-08 — Phase 1 BUILD STARTED** (arc
+**Status:** ✅ **LBDs LOCKED 2026-07-08 — Phase 1 backend SHIPPING** (arc
 chosen as next after mobile-app v1 M1–M5 completed; D1–D6 resolved via
-AskUserQuestion, see table below). Building PR α (pilots table + intake
-routing) then PR β (operator GUI option); PR γ/δ deferred to Phase 2.
+AskUserQuestion, see table below). Backend PR α was split into two small-bite
+PRs: **PR α.1 (pilots directory + PostGIS geo-availability + seed) MERGED
+(#310)**; **PR α.2 (org-scoped dispatch/request write-flow + pilot email +
+audit + rate-limit) in review**. Next: PR β (operator GUI "Request platform
+pilot" option); PR γ/δ deferred to Phase 2.
 Prior: **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
 FROM "WAIT FOR 3 PILOTS" → "N=1 DAY-1 LAUNCH VIABLE."** Founder is
 himself a Part 107 drone pilot with 10 years in solar field service
