@@ -600,6 +600,17 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/quotes/{quote_id}"),
     ("PATCH", "/api/v1/quotes/{quote_id}"),
     ("GET", "/api/v1/quotes/{quote_id}/pdf"),
+    # Pilots (managed-flight marketplace, Move #4 PR α.1) — the pilot
+    # directory is PLATFORM-scoped, not org-scoped: pilots are shared
+    # across every customer org and matched to a site by service radius.
+    # Multi-tenant N/A by design — there is no per-org pilot data to
+    # isolate; org A and org B see the identical directory (asserted by
+    # test_pilots.py::test_pilots_are_platform_shared_across_orgs). Both
+    # routes are read-only. When the org-scoped dispatch/request-flow
+    # ships (PR α.2), those endpoints WILL carry org-scoping + a cross-org
+    # 404 test.
+    ("GET", "/api/v1/pilots"),
+    ("GET", "/api/v1/pilots/available"),
 }
 
 
