@@ -90,7 +90,7 @@ qrcode==8.0
 # (Apache 2.0); the tesseract binary itself is NOT bundled — the OCR layer
 # checks pytesseract.get_tesseract_version() at call time and gracefully
 # degrades when the binary is missing.
-pdfplumber==0.11.7
+pdfplumber==0.11.10
 pytesseract==0.3.13
 
 # Customer-PDF NL chat (PR F of the customer-PDF arc;
