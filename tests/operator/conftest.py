@@ -8,15 +8,11 @@ laptop without a display. CI also sets the env var on the pytest step
 as belt-and-braces, but the assignment here makes ``pytest tests/operator``
 work locally without environment setup.
 
-Also pins ``MPLBACKEND=Agg`` (hypothesis #3 for the operator-shard
-CI flake, 2026-06-27 evening). Removes the qtagg backend from
-matplotlib's discovery chain so its atexit handler can't race with
-QApplication destruction at process exit. The AcquisitionPanel
-still uses ``FigureCanvasQTAgg`` (explicit class instantiation;
-backend choice doesn't gate it), but setting ``MPLBACKEND=Agg``
-ensures pyplot + backend-discovery code paths use the non-Qt
-backend. Compounds with #1 (drain windows + figures + GC; PR #212)
-and #2 (explicit shiboken6.delete on the QApplication; PR #222).
+Also pins ``MPLBACKEND=Agg`` so the headless test environment uses
+matplotlib's non-interactive backend. The AcquisitionPanel still uses
+``FigureCanvasQTAgg`` explicitly (backend choice doesn't gate that), but
+keeping the non-Qt backend out of pyplot + backend-discovery avoids
+pulling an interactive backend into a display-less runner.
 
 Synthetic repo fixtures
 -----------------------
@@ -34,11 +30,10 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-# Hypothesis #3 of the operator-shard CI flake. Must be set BEFORE
-# any matplotlib import in the test path — once matplotlib has
-# resolved its backend, the env var is no longer consulted.
-# `setdefault` so a deliberate dev override (e.g., debugging the
-# embedded chart visually) still wins.
+# Must be set BEFORE any matplotlib import in the test path — once
+# matplotlib has resolved its backend, the env var is no longer
+# consulted. `setdefault` so a deliberate dev override (e.g., debugging
+# the embedded chart visually) still wins.
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 
@@ -71,12 +66,12 @@ def _join_started_workers(monkeypatch):
     function return*, while the C++ thread is still unwinding
     (``isRunning()`` still True).
 
-    Why the existing teardown chasers (``_qt_resource_cleanup`` below and
-    ``pytest_sessionfinish``) never closed it: the wrapper is destroyed at
-    function-return, which is BEFORE any fixture/session teardown runs, so
-    by the time they walk gc for orphan threads the object — and the crash
-    — is already gone. The only place to intervene is to stop the wrapper
-    from being released while the thread runs.
+    Why a long line of teardown-based fixes (walking gc for orphan
+    threads at fixture/session teardown) never closed it: the wrapper is
+    destroyed at function-return, which is BEFORE any teardown runs, so by
+    the time they look the object — and the crash — is already gone. The
+    only place to intervene is to stop the wrapper from being released
+    while the thread runs.
 
     This fixture wraps ``PipelineWorker.start`` to register each started
     instance in a fixture-owned list (a strong ref that outlives the test
@@ -120,36 +115,30 @@ def _join_started_workers(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _qt_resource_cleanup():
-    """Bound Qt resource accumulation across the operator suite.
+    """Release per-test Qt resources that would otherwise accumulate.
 
-    The CI Windows runner crashes the pytest process around test N
-    (no traceback, no FAILED marker) when Qt resource handles leak
-    across many tests. Four things were observed to accumulate:
+    Two things leak across the suite if not cleared each teardown:
 
-    1. ``QThread`` instances from :class:`PipelineWorker` tests that
-       return as soon as the worker's first relevant signal arrives,
-       leaving the C++ thread still terminating. (PR #35.)
-    2. Top-level dialogs constructed in tests but never explicitly
-       closed (PR #41 customer-delete tests construct
-       ``CustomerFormDialog`` via ``_open_*_dialog`` and let it fall
-       out of scope).
-    3. ``deleteLater`` calls that don't execute until the event loop
-       processes pending events.
-    4. Matplotlib ``Figure`` instances embedded via
+    1. Top-level dialogs constructed in a test but never explicitly
+       closed (e.g. PR #41's customer-delete tests build
+       ``CustomerFormDialog`` via ``_open_*_dialog`` and let it fall out
+       of scope). ``closeAllWindows()`` + a ``processEvents()`` spin to
+       flush the resulting ``deleteLater`` queue clears them.
+    2. Matplotlib ``Figure`` instances embedded via
        :class:`FigureCanvasQTAgg` (PR #44 acquisition panel). They are
-       not top-level windows so ``closeAllWindows`` does not catch
-       them; matplotlib holds a global registry that has to be
-       explicitly cleared with ``pyplot.close("all")``.
+       not top-level windows, so ``closeAllWindows`` misses them; each
+       live canvas has to be cleared and ``deleteLater``'d explicitly.
 
-    Walking the application's children at teardown and waiting on
-    threads + closing windows + processing events + closing matplotlib
-    figures bounds the live handle backlog to at most one per test
-    regardless of how the test wired its Qt objects.
+    Worker QThreads used to be chased here too — walking gc for orphan
+    threads and ``wait()``-ing them — but that always raced: the wrapper
+    is refcount-collected at test-function return, before this teardown
+    runs. ``_join_started_workers`` above now joins every started worker
+    deterministically before its wrapper can drop, so no live thread ever
+    survives to this point.
     """
     yield
 
     try:
-        from PySide6.QtCore import QThread
         from PySide6.QtWidgets import QApplication
     except ImportError:  # pragma: no cover — fixture is no-op without Qt
         return
@@ -158,73 +147,17 @@ def _qt_resource_cleanup():
     if app is None:
         return
 
-    # Walk Qt's child tree first — covers parented workers.
-    threads: list[QThread] = list(app.findChildren(QThread))
-
-    # Then walk Python's gc to catch *unparented* QThreads. The PR #35
-    # fixture only handled parented workers; tests/operator/test_workers.py
-    # constructs PipelineWorker subclasses with no parent argument, so
-    # ``findChildren(QThread)`` does NOT see them. After ~200 such tests
-    # the orphan C++ thread shells exhaust Windows handles and the runner
-    # aborts at ~20% with no traceback (diagnosed via PR #60).
-    #
-    # Filter by ``type(obj) in qthread_classes`` (a flat set built from
-    # ``QThread.__subclasses__()`` recursively) instead of
-    # ``isinstance(obj, QThread)``. isinstance walks ``__mro__`` on each
-    # candidate and was triggering torch's deprecation-warning shim on
-    # ``torch.distributed.reduce_op`` for ~every object in gc. type()
-    # is a single lookup; set membership is O(1).
-    import gc
-
-    qthread_classes: set[type] = set()
-
-    def _collect(cls: type) -> None:
-        qthread_classes.add(cls)
-        for sub in cls.__subclasses__():
-            _collect(sub)
-
-    _collect(QThread)
-
-    seen_ids = {id(t) for t in threads}
-    for obj in gc.get_objects():
-        if type(obj) in qthread_classes and id(obj) not in seen_ids:
-            threads.append(obj)
-            seen_ids.add(id(obj))
-
-    for thread in threads:
-        try:
-            if thread.isRunning():
-                thread.wait(2000)
-        except RuntimeError:
-            # C++ object already deleted by deleteLater — nothing to wait on.
-            continue
-
     # Close any top-level dialogs / windows the test left open.
     try:
         app.closeAllWindows()
     except RuntimeError:
         pass
 
-    # Release matplotlib figures created directly via the
-    # ``Figure(...)`` constructor (what AcquisitionPanel does, since
-    # it embeds a canvas in a Qt layout rather than using pyplot).
-    # These are NOT in pyplot's global Gcf manager — they have to be
-    # cleared by walking the live FigureCanvasQTAgg widgets +
-    # calling ``figure.clear()`` + ``deleteLater``. Skipping this is
+    # Release matplotlib figures created directly via the ``Figure(...)``
+    # constructor (AcquisitionPanel embeds a canvas in a Qt layout rather
+    # than using pyplot, so these are NOT in pyplot's global Gcf manager
+    # and ``closeAllWindows`` above does not catch them). Skipping this is
     # the leak that crashed PR #47's CI around test 152.
-    #
-    # No pyplot.close("all") here — hypothesis #4a of the operator-
-    # shard CI flake (2026-06-27 evening): pyplot was previously
-    # imported here as a defensive close for tests that USED pyplot
-    # directly (none today). Importing pyplot registers its atexit
-    # handler regardless of Gcf contents; the goal is to keep
-    # pyplot OUT of the operator test path's import chain entirely
-    # so no matplotlib-side atexit ever fires. With MPLBACKEND=Agg
-    # already pinned (hypothesis #3) the Agg backend's atexit would
-    # be benign anyway, but the absent import is cleaner. A future
-    # test that uses pyplot.figure() must clean up after itself
-    # (the global close-all here was a hidden assumption that's
-    # better made explicit at the test site).
     try:
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
@@ -243,38 +176,6 @@ def _qt_resource_cleanup():
         app.processEvents()
     except RuntimeError:
         pass
-
-    # When this test left a live QThread behind, force a Python GC pass
-    # so the Python wrapper + qtbot signal-connection objects (which
-    # hold references back to the worker via their slot closures) drop
-    # their refcounts and the C++ thread shell actually frees. Without
-    # this, PR #61's gc.get_objects() walk SAW the orphan thread and
-    # waited on it but the C++ object stayed alive because Python still
-    # held the wrapper — the CI runner aborted mid-test on
-    # test_process_worker.py::test_unknown_vertical_emits_failed_value_
-    # error around 19%. Gating on ``had_threads`` keeps the common case
-    # (most tests have no live QThread at teardown) free of the gc cost
-    # — full suite went 17s → 33s when we collected unconditionally.
-    #
-    # PR #72: drop the local ``threads`` + ``seen_ids`` references
-    # BEFORE ``gc.collect()``. The PR #62 version of this gating left
-    # ``threads`` (a list of refs to every QThread the fixture found)
-    # alive in this function's frame — so gc.collect() couldn't free
-    # the Python wrappers, the C++ thread shells stayed open, and the
-    # ``test_solar_worker_runs_all_three_stages`` flake kept firing
-    # ~1-in-8 PRs even after the matrix shard. Dropping the refs
-    # before collect() lets gc actually release them; the trailing
-    # processEvents() drains any deleteLater scheduled by the C++
-    # destructors as a result.
-    had_threads = bool(threads)
-    threads.clear()
-    seen_ids.clear()
-    if had_threads:
-        gc.collect()
-        try:
-            app.processEvents()
-        except RuntimeError:
-            pass
 
 
 def _write(path: Path, contents: str) -> None:
@@ -482,130 +383,3 @@ def synthetic_repo(tmp_path: Path) -> Path:
         flight_date="2026-05-20",
     )
     return tmp_path
-
-
-# ---------------------------------------------------------------------------
-# Session-end Qt shutdown.
-#
-# Operator-shard CI hit ~5 flakes in the 2026-06-24 session with a
-# distinct signature from the historical mid-suite resource leak
-# (PRs #55, #61/#62/#72): all tests PASS through 99%, then
-# `Process completed with exit code 1` fires <20 ms later, with no
-# pytest session summary printed and no faulthandler dump (despite
-# `PYTHONFAULTHANDLER=1`). That means pytest itself dies between
-# "last test passed" and "render the summary" — almost certainly
-# PySide6's QApplication destructor racing with Python's atexit
-# handlers (matplotlib's qtagg backend, threading._shutdown, etc).
-#
-# `pytest_sessionfinish` runs INSIDE pytest's lifecycle, after all
-# tests complete but BEFORE pytest's own atexit shutdown. Cleaning
-# up Qt here is the predictable spot; whatever Qt's C++ side throws
-# becomes a controlled exception we swallow rather than the
-# wild-card "exit code 1" GitHub Actions surfaces.
-#
-# Hypothesis #1 (PR #212; 2026-06-26; INVALIDATED 2026-06-27 when
-# the same flake signature recurred on PR #221's first attempt):
-# closing windows + matplotlib figures + GC + processEvents was
-# insufficient — the QApplication Python wrapper still survived
-# until interpreter shutdown, racing with atexit handlers.
-#
-# Hypothesis #2 (this iteration; 2026-06-27 evening): explicitly
-# destroy the QApplication via shiboken6 at the END of our hook,
-# AFTER all the early cleanup. After shiboken6.delete(app):
-#   - The C++ QApplication object is destroyed NOW under pytest's
-#     control rather than during atexit
-#   - The Python wrapper is invalidated (any further access raises
-#     RuntimeError "Internal C++ object already deleted")
-#   - Subsequent atexit handlers find no live QApplication +
-#     either no-op or get a clean exception
-#
-# If this hypothesis is ALSO insufficient, the next-likely path is
-# `os._exit(exitstatus)` in pytest_unconfigure — nuclear option
-# that skips atexit entirely. But that suppresses pytest's summary
-# line which is exactly the flake signature we're trying to fix.
-# Better to keep iterating on the lifecycle than to mask it.
-# ---------------------------------------------------------------------------
-
-
-def pytest_sessionfinish(session, exitstatus):  # type: ignore[unused-argument]
-    """Drain + destroy QApplication while pytest is still in control.
-
-    Idempotent: safe to call when no QApplication exists (e.g. a dev
-    laptop running a subset of tests that never imported Qt).
-    """
-    try:
-        from PySide6.QtWidgets import QApplication
-    except ImportError:
-        return
-
-    app = QApplication.instance()
-    if app is None:
-        return
-
-    # Close any leftover top-level widgets so closeEvent finalizers run.
-    try:
-        app.closeAllWindows()
-    except RuntimeError:
-        pass
-
-    # Drain any pending deleteLater queued by closeAllWindows.
-    try:
-        app.processEvents()
-    except RuntimeError:
-        pass
-
-    # Hypothesis #4a (2026-06-27 evening): no pyplot.close("all")
-    # here. Same reasoning as the per-test fixture above — pyplot is
-    # not imported anywhere in the operator test path now that this
-    # call is gone, so its atexit handler never gets a chance to
-    # register. The defensive close ran against an empty Gcf anyway
-    # because no test uses pyplot.figure() directly. The per-test
-    # FigureCanvasQTAgg widget walk above remains the actual matplotlib
-    # cleanup mechanism for AcquisitionPanel-style direct-Figure use.
-
-    # Force Python GC so wrapper objects holding C++ Qt references drop
-    # their refcounts. The C++ destructors then run on the next event-
-    # loop spin (processEvents below) under pytest's control, not during
-    # interpreter shutdown.
-    import gc
-    gc.collect()
-
-    try:
-        app.processEvents()
-    except RuntimeError:
-        pass
-
-    # Final pass so any deleteLater queued by the GC-triggered
-    # destructors also runs while the QApplication still exists.
-    try:
-        app.processEvents()
-    except RuntimeError:
-        pass
-
-    # Hypothesis #2 (2026-06-27 evening): explicit QApplication
-    # destruction via shiboken6. Signal the event loop to exit,
-    # drain whatever quit() queues, then force-destroy the C++
-    # object NOW. After shiboken6.delete(app) returns, the Python
-    # wrapper is invalidated — don't touch `app` again.
-    try:
-        app.quit()
-    except RuntimeError:
-        pass
-
-    try:
-        app.processEvents()
-    except RuntimeError:
-        pass
-
-    try:
-        import shiboken6
-        if shiboken6.isValid(app):
-            shiboken6.delete(app)
-    except ImportError:  # pragma: no cover — PySide6 always ships shiboken6
-        pass
-    except Exception:  # pragma: no cover — best-effort; never block teardown
-        pass
-
-    # Final GC pass after the QApplication is gone — releases the
-    # Python wrappers whose C++ counterparts just got destroyed.
-    gc.collect()
