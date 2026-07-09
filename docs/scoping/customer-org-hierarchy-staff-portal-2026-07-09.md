@@ -1,0 +1,156 @@
+# Customer org hierarchy + Terranova staff oversight + customer portal (2026-07-09)
+
+**Status:** SCOPED, load-bearing decisions D1–D3 resolved via
+AskUserQuestion 2026-07-09. Not started. LARGE arc (7 PRs). PR 2 is
+security-critical (rewrites the tenant-isolation read path) and MUST get
+a `security-reviewer` pass before merge.
+
+**Driver:** Founder-set requirement, 2026-07-09 session. Customers must
+log in and see only their own company's data; a customer parent company
+(e.g. **Orsted**) owns multiple **sub-orgs** (e.g. **Permian, Sparta,
+Mockingbird**) that stay isolated from each other but roll up under the
+parent; **Terranova staff** need a cross-org oversight role to manage
+what each customer sees. Also: customers view + e-sign their own quotes;
+introduce invoices.
+
+## Current state (what exists today — verified 2026-07-09)
+
+- **Flat tenancy.** Every table carries `organization_id`; reads are
+  scoped `WHERE organization_id == caller.org`. No hierarchy: no
+  `parent_org_id`, no site-groups. Guarded by the multi-tenant isolation
+  test suite (`KNOWN_ISOLATION_COVERED` allowlist).
+- **Roles** (`UserRole` in `terranova/backend/app/db/models.py`):
+  `admin`, `analyst`, `viewer`, `field_tech`. No cross-org / staff role.
+  Founder currently operates as `admin`.
+- **Per-site scoping exists but only for `field_tech`.**
+  `app/services/site_access.py::visible_site_ids` returns assigned sites
+  for `field_tech`, `None` (org-wide) for everyone else. This is the
+  pattern the org-subtree scoping generalises.
+- **Quotes are pre-customer + org-less.** `quotes` table has NO
+  `organization_id`, no customer linkage, no accept/signature fields;
+  `status` is a VARCHAR an admin flips manually. All quote endpoints are
+  `require_role("admin")` and deliberately cross-org (a documented
+  isolation exemption because quotes predate customer orgs).
+- **No invoices.** Zero invoice/billing/payment code anywhere.
+
+## Load-bearing decisions
+
+| # | Decision | Resolution (2026-07-09) |
+|---|----------|-------------------------|
+| D1 | Sub-org granularity | **A grouping of multiple sites** — a sub-org is a container; sites live under it (not 1:1 with a site). |
+| D2 | Hierarchy model | **First-class sub-orgs** — `organizations.parent_org_id` self-FK. Permian/Sparta/Mockingbird are real Organizations with `parent_org_id = Orsted`. Reuses the existing per-org isolation unchanged *per sub-org*; parent + staff reads roll up across descendants. |
+| D3 | Staff powers | **Full read/write across all customer orgs + control customer visibility** (publish/unpublish what each customer sees). Highest power → must be tightly gated + fully audited. |
+
+### Open (resolve mid-arc, not blocking)
+
+- **Q1 — Customer role.** Reuse existing roles (customer-org `admin`
+  manages their users + signs quotes; `viewer` = read-only) vs a new
+  `customer` role. **Recommend reuse** — a customer's own admin is just
+  `admin` scoped to their org node; the new axis is staff, not customer.
+- **Q2 — Hierarchy depth.** Enforce exactly 2 levels (parent → sub-org)
+  for now vs arbitrary tree. **Recommend cap at 2** (validate on write),
+  extensible later; keeps `accessible_org_ids` a single-hop descendant
+  query.
+- **Q3 — Sites at the parent level.** Allow sites directly on a parent
+  org, or only on leaves? **Recommend allow any** — scope is always
+  "org subtree", so a parent-level site is visible to parent+staff and
+  simply has no sub-org. Existing standalone orgs stay valid unchanged.
+- **Q4 — Multi-sub-org users.** One user = one org node today. A user
+  who should see Permian + Sparta but NOT Mockingbird can't be expressed
+  without either sitting at the Orsted parent (sees all 3) or a
+  many-to-many membership table. **Recommend defer** — start 1-user /
+  1-node; add `user_org_memberships` (M:N) only if a customer needs
+  selective multi-unit access.
+- **Q5 — Invoice placement.** Line items at sub-org (where the work
+  happened) with optional consolidated billing roll-up at the parent.
+  Resolve in PR 7.
+- **Q6 — Staff storage.** `users.is_platform_staff` boolean (orthogonal
+  to `role`) vs a separate `platform_staff` table vs a Terranova-owned
+  org. **Recommend boolean flag + audit-every-action**; simplest, and
+  staff act *on* a specific target org so `audit_log.organization_id`
+  (NOT NULL) is satisfied by the target.
+
+## Data-model design
+
+- **`organizations.parent_org_id`** — nullable self-FK
+  (`ON DELETE RESTRICT`; deleting a parent with children is a 409).
+  Write-time validation: no cycles, depth ≤ 2 (Q2).
+- **`accessible_org_ids(session, user) -> set[UUID]`** — the new shared
+  enforcement helper (sibling of `visible_site_ids`):
+  - platform staff → ALL org ids (bypass);
+  - otherwise → `{user.org} ∪ {children of user.org}`.
+  Every org-scoped **read** switches from `== org` to
+  `IN accessible_org_ids`. This is the security-critical change.
+- **`users.is_platform_staff`** boolean (default False) + a
+  `require_staff` FastAPI dependency; staff writes audited.
+- **`visible_to_customer`** flag on customer-facing records
+  (defects / inspections / reports / quotes). Staff toggle; customer
+  reads filter `visible_to_customer = True`. The SaaS analog of the
+  operator app's NERC-CIP deliverable/deliverable_unpublishable gate.
+- **Quotes:** add `organization_id` (sub-org) + `accepted_at`,
+  `accepted_by`, `signature_name` (typed-signature e-sign; not a
+  cryptographic signature in v1). Migrate quote endpoints
+  `require_role("admin")` → `require_staff`.
+- **Invoices:** new `invoices` + `invoice_line_items`, org-scoped,
+  generated from an accepted quote (PR 7).
+
+## PR decomposition (small-bite; ~300–450 LOC each)
+
+1. **PR 1 — Hierarchy data model (no behavior change).** Migration
+   `parent_org_id` + cycle/depth validation + `accessible_org_ids`
+   helper + unit tests. Helper unused by endpoints yet. Backfill: all
+   existing orgs → `parent_org_id = NULL` (valid standalone/leaf).
+2. **PR 2 — Enforce subtree scoping on reads.** ⚠️ security-critical.
+   Switch org-scoped read services from `== org` to
+   `IN accessible_org_ids`. Extend the isolation suite hard: parent sees
+   children; **sibling CANNOT see sibling**; leaf sees only itself;
+   staff sees all. `security-reviewer` pass required.
+3. **PR 3 — Terranova staff role.** `is_platform_staff` + `require_staff`
+   + staff bypass in `accessible_org_ids` + audit every staff mutation +
+   migrate the admin-cross-org endpoints (quotes, leads) to
+   `require_staff`. Seed the founder as staff.
+4. **PR 4 — Sub-org management.** Create/list sub-orgs under a parent,
+   move sites between sub-orgs, assign users to a node (staff +
+   customer-admin gated). Web UI for the org tree.
+5. **PR 5 — Customer visibility gating.** `visible_to_customer` flag +
+   staff publish/unpublish controls + customer reads filtered. May split
+   per record type.
+6. **PR 6 — Quotes: org-attach + customer view/e-sign.** `organization_id`
+   on quotes; customer-scoped GET; accept/sign endpoint
+   (`accepted_at`/`accepted_by`/`signature_name`) + status transition +
+   audit; web customer quote-view + sign UI.
+7. **PR 7 — Invoices.** `invoices` + line items (org-scoped),
+   generate-from-accepted-quote, customer view, staff manage,
+   paid/unpaid status. Resolve Q5 here.
+
+**Sequencing:** 1 → 2 → 3 are the tenancy foundation and must land in
+order. 4/5 depend on 3. 6 depends on 2 (+3 for the staff-side). 7
+depends on 6. Frontend work rides PRs 4–7.
+
+## Risks / notes
+
+- **PR 2 is the blast-radius PR.** A missed query left on `== org`
+  silently over- or under-exposes data. Inventory every org-scoped read
+  first; the isolation suite is the safety net; get the security review.
+- **Breaking semantics change:** `admin` stops meaning "cross-org
+  founder" and becomes "customer-org admin." The cross-org power moves to
+  `is_platform_staff`. Migrate the founder + the quote/lead endpoints in
+  the same PR (3) so there's never a window where nobody can reach them.
+- **Prod backfill is a no-op** (all existing orgs become standalone
+  leaves) — safe, but exercise `scripts/migrate.py` observability.
+- Mobile app (`field_tech`) already subtree-agnostic (its own
+  `visible_site_ids`); confirm PR 2 composes the two filters (a
+  field_tech in a sub-org sees assigned sites within that sub-org).
+
+## Cross-references
+
+- `terranova/backend/app/db/models.py` — Organization, User, UserRole,
+  Site, Quote, QuoteLineItem
+- `terranova/backend/app/services/site_access.py` — the
+  `visible_site_ids` pattern `accessible_org_ids` generalises
+- `terranova/backend/app/api/v1/quotes.py` — admin-cross-org endpoints to
+  migrate to `require_staff` (PR 3) + extend for customer e-sign (PR 6)
+- multi-tenant isolation test suite (`KNOWN_ISOLATION_COVERED`) — the
+  drift-guard PR 2 must extend
+- `docs/scoping/mobile-app-phase0-access-sync-2026-07-02.md` — the
+  per-site access precedent this arc mirrors at the org level

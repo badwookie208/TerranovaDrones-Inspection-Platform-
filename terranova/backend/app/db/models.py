@@ -157,12 +157,31 @@ class Organization(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     logo_url: Mapped[str | None] = mapped_column(String(1024))
+    # Customer org hierarchy (parent -> sub-org). NULL = top-level/standalone
+    # org (e.g. Orsted); a set value points at the parent (e.g. Permian's
+    # parent_org_id = Orsted). Enforced depth <= 2 on write (see
+    # app/services/org_access.py). ON DELETE RESTRICT: a parent with sub-orgs
+    # can't be deleted out from under them.
+    parent_org_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     # settings: kwh_price_usd, sun_hours_per_day, module_replacement_cost_usd,
     # truck_roll_cost_usd, etc. Org-level defaults; overridden by site.settings
     settings: Mapped[dict] = mapped_column(JSONB, default=dict)
 
     users = relationship("User", back_populates="organization", cascade="all, delete-orphan")
     sites = relationship("Site", back_populates="organization", cascade="all, delete-orphan")
+    # Self-referential hierarchy. No delete cascade — the FK is RESTRICT.
+    parent = relationship(
+        "Organization", remote_side=[id], back_populates="sub_orgs"
+    )
+    sub_orgs = relationship("Organization", back_populates="parent")
+
+    __table_args__ = (
+        Index("idx_organizations_parent", "parent_org_id"),
+    )
 
 
 class User(Base, TimestampMixin):
