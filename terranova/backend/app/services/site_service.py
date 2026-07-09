@@ -199,6 +199,29 @@ async def delete(session: AsyncSession, org_id: UUID, site_id: UUID) -> None:
     await session.commit()
 
 
+async def move_to_org(
+    session: AsyncSession,
+    site_id: UUID,
+    target_org_id: UUID,
+    accessible: set[UUID],
+) -> SiteRead:
+    """Move a site to another org within the caller's accessible tree
+    (customer-org-hierarchy PR 4). Both the site's current org and the
+    target must be in `accessible` (a parent-admin's own subtree, or every
+    org for staff): 404 if the site isn't accessible, 422 if the target
+    isn't. The route authorizes the caller before calling this."""
+    site = await _load(session, accessible, site_id)
+    if target_org_id not in accessible:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Target organization not found",
+        )
+    site.organization_id = target_org_id
+    await session.commit()
+    await session.refresh(site)
+    return _to_read(site)
+
+
 async def _load(session: AsyncSession, org_ids: set[UUID], site_id: UUID) -> Site:
     result = await session.execute(
         select(Site).where(Site.id == site_id, Site.organization_id.in_(org_ids))

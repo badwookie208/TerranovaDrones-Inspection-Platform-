@@ -12,11 +12,29 @@ from app.ingestion.storage import make_store_from_settings
 from app.middleware.auth import CurrentUser, get_current_user
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
-from app.schemas.organization import OrganizationCreate, OrganizationRead, OrganizationUpdate
-from app.services import organization_service
+from app.schemas.organization import (
+    OrganizationCreate,
+    OrganizationRead,
+    OrganizationUpdate,
+    SubOrgCreate,
+)
+from app.services import org_access, organization_service
 from app.services.image_utils import normalize_image_for_web
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
+
+
+def _authorize_manage_hierarchy(user: CurrentUser, parent_org_id: UUID) -> None:
+    """A sub-org may be created/managed by Terranova staff (any parent) or by
+    the parent org's own admin. Everyone else is 403."""
+    if user.is_platform_staff:
+        return
+    if user.role == "admin" and user.organization_id == parent_org_id:
+        return
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        "Requires platform staff or the parent organization's admin",
+    )
 
 
 @router.get("", response_model=Paginated[OrganizationRead])
@@ -100,6 +118,40 @@ async def upload_my_organization_logo(
         user.organization_id,
         user.organization_id,
         OrganizationUpdate(logo_url=url),
+    )
+
+
+@router.get("/{organization_id}/sub-orgs", response_model=list[OrganizationRead])
+async def list_sub_orgs(
+    organization_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> list[OrganizationRead]:
+    """Direct sub-orgs of an org the caller can access (their own subtree, or
+    any org for staff). 404 if the org isn't in the caller's accessible set."""
+    accessible = await org_access.accessible_org_ids(session, user)
+    if organization_id not in accessible:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    return await organization_service.list_sub_orgs(session, organization_id)
+
+
+@router.post(
+    "/{parent_organization_id}/sub-orgs",
+    response_model=OrganizationRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_sub_org(
+    parent_organization_id: UUID,
+    payload: SubOrgCreate,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> OrganizationRead:
+    """Create a sub-org under a parent — Terranova staff (any parent) or the
+    parent org's own admin. Depth <= 2 and slug uniqueness are enforced
+    server-side (409 on a re-parent that would nest too deep / a dup slug)."""
+    _authorize_manage_hierarchy(user, parent_organization_id)
+    return await organization_service.create_sub_org(
+        session, parent_organization_id, payload
     )
 
 

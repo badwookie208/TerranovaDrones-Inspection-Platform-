@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.schemas.common import Paginated
-from app.schemas.site import SiteCreate, SiteRead, SiteUpdate
+from app.schemas.site import SiteCreate, SiteMove, SiteRead, SiteUpdate
 from app.schemas.technician import TechnicianAssign, TechnicianRead
 from app.services import org_access, site_access, site_service
 
@@ -110,3 +110,25 @@ async def delete_site(
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await site_service.delete(session, user.organization_id, site_id)
+
+
+@router.post("/{site_id}/move", response_model=SiteRead)
+async def move_site(
+    site_id: UUID,
+    payload: SiteMove,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> SiteRead:
+    """Move a site to another org within the caller's accessible tree — e.g.
+    an Orsted admin reassigning a site to its Permian sub-org. Terranova staff
+    (any org) or an admin (their own subtree). 404 if the site isn't
+    accessible; 422 if the target org isn't."""
+    if not (user.is_platform_staff or user.role == "admin"):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Requires platform staff or an org admin",
+        )
+    accessible = await org_access.accessible_org_ids(session, user)
+    return await site_service.move_to_org(
+        session, site_id, payload.organization_id, accessible
+    )

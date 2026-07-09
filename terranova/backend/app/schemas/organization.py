@@ -16,6 +16,12 @@ class OrganizationCreate(OrganizationBase):
     slug: str = Field(..., min_length=1, max_length=255, pattern=r"^[a-z0-9-]+$")
 
 
+class SubOrgCreate(OrganizationBase):
+    """Create a sub-org under a parent (customer-org-hierarchy PR 4). The
+    parent id comes from the path; depth/cycle rules are enforced server-side."""
+    slug: str = Field(..., min_length=1, max_length=255, pattern=r"^[a-z0-9-]+$")
+
+
 class OrganizationUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=255)
     logo_url: str | None = None
@@ -26,5 +32,6 @@ class OrganizationRead(OrganizationBase):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     slug: str
+    parent_org_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
