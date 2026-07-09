@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, require_role
+from app.middleware.auth import CurrentUser, require_staff
 from app.middleware.rate_limit import limiter
 from app.schemas.lead import LeadCreate, LeadCreateResponse, LeadList
 from app.services import lead_service
@@ -46,7 +46,7 @@ async def submit_free_flight_request(
 
 
 @router.get("", response_model=LeadList)
-async def list_leads_admin(
+async def list_leads_staff(
     status_filter: str | None = Query(
         None,
         alias="status",
@@ -54,7 +54,10 @@ async def list_leads_admin(
     ),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    _user: CurrentUser = Depends(require_role("admin")),
+    # Cross-org lead pipeline: Terranova staff only (leads span tenants and
+    # predate customer orgs). NOT require_role('admin') — a customer's own
+    # admin must not see other tenants' leads.
+    _user: CurrentUser = Depends(require_staff),
     session: AsyncSession = Depends(get_db),
 ) -> LeadList:
     return await lead_service.list_leads(

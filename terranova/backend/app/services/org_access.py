@@ -41,15 +41,19 @@ async def child_org_ids(session: AsyncSession, parent_org_id: UUID) -> set[UUID]
 
 
 async def accessible_org_ids(session: AsyncSession, user) -> set[UUID]:
-    """Org ids `user` may read: their own org + its direct sub-orgs.
+    """Org ids `user` may read.
 
+    - Terranova platform staff read across ALL orgs (the cross-org oversight
+      role) — every org id.
     - A standalone/leaf or sub-org user gets just their own org (siblings
       excluded — that's the isolation guarantee).
     - A parent-org user additionally sees every direct child.
 
-    Never empty (always contains at least the user's own org). The
-    platform-staff all-orgs bypass is added in PR 3.
+    Never empty (a non-staff user always contains at least their own org).
     """
+    if getattr(user, "is_platform_staff", False):
+        rows = await session.execute(select(Organization.id))
+        return set(rows.scalars().all())
     ids = {user.organization_id}
     ids |= await child_org_ids(session, user.organization_id)
     return ids

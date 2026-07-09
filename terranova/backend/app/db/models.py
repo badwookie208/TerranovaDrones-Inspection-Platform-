@@ -201,6 +201,12 @@ class User(Base, TimestampMixin):
     last_seen_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Terranova cross-org staff flag — orthogonal to `role`. True => reads
+    # across ALL customer orgs (see app/services/org_access.py) + may reach
+    # the cross-org quotes/leads endpoints. False for every customer user.
+    is_platform_staff: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
     organization = relationship("Organization", back_populates="users")
     __table_args__ = (
