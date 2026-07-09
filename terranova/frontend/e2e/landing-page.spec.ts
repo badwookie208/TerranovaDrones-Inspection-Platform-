@@ -5,8 +5,10 @@ import { test, expect } from '@playwright/test';
  *
  * Closes S1.2 + S2.1 from `customer-onboarding-newcomer-assessment-
  * 2026-06-28.md` plus Move #1 positioning from
- * `competitive-substation-positioning-2026-06-28.md`:
- * - Hero: solar+substation co-equal headline + founder text-only chip
+ * `competitive-substation-positioning-2026-06-28.md` (D1=solar-led,
+ * substation-strong; D5/D6=founder text-only chip only):
+ * - Hero: solar-led headline + a prominent substation wedge callout
+ *   (NERC CIP-aware + owned-data) + founder text-only chip
  * - Pillar row: solar PV / NERC CIP-aware substation / operator-owned data
  * - Operator Qt app named inside the data pillar
  * - Sign-in + sign-up pages wrapped in Terranova brand chrome
@@ -26,16 +28,32 @@ import { test, expect } from '@playwright/test';
  * arriving via referral sees before client JS boots).
  */
 
-test('landing page hero renders solar+substation co-equal headline', async ({
+test('landing page hero renders the solar-led headline', async ({
   page,
 }) => {
   const response = await page.goto('/', { waitUntil: 'commit' });
   expect(response?.status()).toBe(200);
   const html = await response?.text();
   // Server-rendered HTML must carry the hero copy so a customer hitting
-  // the URL cold sees product context before client JS boots.
-  expect(html).toMatch(/Solar and substation drone inspections/i);
+  // the URL cold sees product context before client JS boots. D1 resolved
+  // to solar-led: the headline leads with solar (near-term revenue), and
+  // substation gets its own strong wedge callout (asserted below).
+  expect(html).toMatch(/Solar drone inspections/i);
   expect(html).toMatch(/built by field techs/i);
+});
+
+test('landing page hero carries the substation owned-data wedge callout', async ({
+  page,
+}) => {
+  const response = await page.goto('/', { waitUntil: 'commit' });
+  const html = await response?.text();
+  // D1 substation-strong: even with a solar-led headline, the substation
+  // differentiator (NERC CIP-aware + plant-data-stays-with-you, the wedge
+  // full-cloud vendors structurally can't serve) sits prominently in the
+  // hero, not buried below the fold.
+  expect(html).toMatch(/Substations too/i);
+  expect(html).toMatch(/NERC CIP-aware substation inspections/i);
+  expect(html).toMatch(/no vendor-cloud legal review to get started/i);
 });
 
 test('landing page hero carries founder text-only chip', async ({ page }) => {

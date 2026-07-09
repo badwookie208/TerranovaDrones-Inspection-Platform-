@@ -1,8 +1,34 @@
 # Competitive Move #1 — Substation-first + operator-owned-data positioning (2026-06-28)
 
-**Status:** SCOPED, blocked behind Clerk-prod cutover (needs landing
-page from PR 1 of polish bundle) + needs owner sign-off on
-positioning copy.
+**Status:** SHIPPED 2026-07-09. Clerk-prod cutover long since done and
+the landing page (`terranova/frontend/src/app/page.tsx`) already existed
+(PR 1 of the polish bundle, Jun 29) with D2/D3/D4 baked in — dedicated
+operator-owned-data pillar, explicit "NERC CIP-aware substation
+inspections", and the operator Qt app named in the data pillar. So this
+arc collapsed to a hero-copy sharpening, NOT a build.
+
+**As-shipped decisions (owner, 2026-07-09 via AskUserQuestion):**
+- **D1 = solar-LED, substation-STRONG** (owner refined my "substation-led"
+  proposal → *solar*-led). Hero headline now leads solar ("Solar drone
+  inspections, built by field techs") — solar is near-term revenue — while
+  substation keeps a prominent hero **wedge callout** ("Substations too":
+  NERC CIP-aware + plant-data-stays-with-you + "no vendor-cloud legal
+  review to get started"), so substation reads as a deliberate strong
+  differentiator, not a co-listed afterthought. NOT co-equal (prior state),
+  NOT substation-first (memo D1-a).
+- **D5/D6 = keep just the founder chip.** No bio section, no photo/name
+  block. The existing hero chip ("Built by a 10-year solar field service
+  tech · Part 107 pilot") + "Talk to the founder" CTA stand as-is.
+- **No corona/UV claim** on the landing page — corona is scaffold-stage
+  (see `ml/cards/substation/corona_detector.md`, `thermography/extract/
+  substation/uv_corona.py` — vendor SDK stubbed, `NotImplementedError`),
+  explicitly barred from customer deliverables; overclaiming to NERC-CIP
+  utilities is exactly the wrong audience. Revisit corona as its own build
+  target later (sibling of the Move #3 EL arc — both hardware-dependent).
+
+Tests: `terranova/frontend/e2e/landing-page.spec.ts` updated — solar-led
+headline assertion + new substation owned-data wedge assertion (8 pass
+locally). tsc + eslint clean.
 
 **Source analysis:** competitive-landscape research session 2026-06-28
 (memory + chat history). 5 competitors surveyed: Raptor Maps,
