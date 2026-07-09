@@ -89,6 +89,9 @@ async def gather_punch_list(
             .join(DefectType, Defect.defect_type_id == DefectType.id)
             .outerjoin(Asset, Defect.asset_id == Asset.id)
             .where(Defect.inspection_id == inspection_id)
+            # Customer-visibility gate (PR 5): the punch-list is a customer
+            # deliverable — staff-hidden defects are excluded.
+            .where(Defect.visible_to_customer.is_(True))
             .order_by(Defect.severity.desc(), Defect.created_at.asc())
         )
     ).all()

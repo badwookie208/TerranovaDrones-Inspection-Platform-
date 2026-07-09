@@ -96,6 +96,7 @@ def _to_read(d: Defect) -> DefectRead:
             else None
         ),
         source_detection_id=d.source_detection_id,
+        visible_to_customer=d.visible_to_customer,
         created_at=d.created_at,
         updated_at=d.updated_at,
     )
@@ -126,6 +127,7 @@ async def list_for_org(
     page_size: int,
     user_role: str | None = None,
     visible_sites: set[UUID] | None = None,
+    is_staff: bool = False,
 ) -> tuple[list[DefectRead], int]:
     base = (
         select(Defect)
@@ -135,6 +137,10 @@ async def list_for_org(
     )
     if visible_sites is not None:
         base = base.where(Inspection.site_id.in_(visible_sites))
+    # Customer-visibility gate (PR 5): everyone except Terranova staff sees
+    # only visible-to-customer defects.
+    if not is_staff:
+        base = base.where(Defect.visible_to_customer.is_(True))
     if site_id is not None:
         base = base.where(Inspection.site_id == site_id)
     if inspection_id is not None:
@@ -175,8 +181,9 @@ async def get(
     defect_id: UUID,
     user_role: str | None = None,
     visible_sites: set[UUID] | None = None,
+    is_staff: bool = False,
 ) -> DefectRead:
-    d = await _load(session, org_ids, defect_id, visible_sites)
+    d = await _load(session, org_ids, defect_id, visible_sites, is_staff=is_staff)
     # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/unknown
     # defect get 404 (same information-theoretic isolation as multi-
     # tenant boundaries — discriminating 403/404 would leak existence).
@@ -422,9 +429,10 @@ _ASSET_PATH_SQL = text(
 async def get_asset_path(
     session: AsyncSession, org_ids: set[UUID], defect_id: UUID,
     visible_sites: set[UUID] | None = None,
+    is_staff: bool = False,
 ) -> AssetPath:
     """Walk the parent_id chain from the defect's asset up to the site root."""
-    defect = await _load(session, org_ids, defect_id, visible_sites)
+    defect = await _load(session, org_ids, defect_id, visible_sites, is_staff=is_staff)
     if defect.asset_id is None:
         return AssetPath(defect_id=defect.id, crumbs=[])
 
@@ -498,6 +506,7 @@ async def attach_photo(
 async def _load(
     session: AsyncSession, org_ids: set[UUID], defect_id: UUID,
     visible_sites: set[UUID] | None = None,
+    is_staff: bool = False,
 ) -> Defect:
     stmt = (
         select(Defect)
@@ -507,8 +516,28 @@ async def _load(
     )
     if visible_sites is not None:
         stmt = stmt.where(Site.id.in_(visible_sites))
+    # Customer-visibility gate (PR 5): non-staff can't load a hidden defect
+    # (404, same info-theoretic isolation as the org / NERC-CIP boundaries).
+    if not is_staff:
+        stmt = stmt.where(Defect.visible_to_customer.is_(True))
     result = await session.execute(stmt)
     d = result.scalar_one_or_none()
     if not d:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")
     return d
+
+
+async def set_visibility(
+    session: AsyncSession,
+    org_ids: set[UUID],
+    defect_id: UUID,
+    visible: bool,
+) -> DefectRead:
+    """Staff-only publish/unpublish of a defect to the customer (PR 5).
+    Loads with `is_staff=True` so a currently-hidden defect can be re-shown;
+    the route gates this on require_staff and passes all-org access."""
+    d = await _load(session, org_ids, defect_id, is_staff=True)
+    d.visible_to_customer = visible
+    await session.commit()
+    await session.refresh(d)
+    return _to_read(d)

@@ -169,7 +169,12 @@ async def compute_inspection_acceptance(
                 func.count(Defect.id),
                 func.count(Defect.id).filter(Defect.severity >= _ACTIONABLE_SEVERITY),
                 func.count(Defect.id).filter(Defect.severity >= _CRITICAL_SEVERITY),
-            ).where(Defect.inspection_id == inspection_id)
+            ).where(
+                Defect.inspection_id == inspection_id,
+                # Customer-visibility gate (PR 5): the acceptance grade the
+                # customer sees is computed over visible defects only.
+                Defect.visible_to_customer.is_(True),
+            )
         )
     ).one()
     total_defects = int(counts[0])

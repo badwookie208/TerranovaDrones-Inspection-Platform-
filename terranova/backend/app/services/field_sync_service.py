@@ -45,6 +45,9 @@ async def build_sync(
         select(Defect)
         .join(Inspection, Defect.inspection_id == Inspection.id)
         .where(Inspection.site_id == site_id)
+        # Customer-visibility gate (PR 5): the field tech is a customer user;
+        # staff-hidden defects must not sync to the device.
+        .where(Defect.visible_to_customer.is_(True))
     )
     if since is not None:
         def_stmt = def_stmt.where(Defect.updated_at >= since)

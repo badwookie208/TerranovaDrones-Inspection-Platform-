@@ -10,10 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
-from app.middleware.auth import CurrentUser, get_current_user, require_role
+from app.middleware.auth import (
+    CurrentUser, get_current_user, require_role, require_staff,
+)
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
-from app.schemas.defect import AssetPath, DefectCreate, DefectRead, DefectUpdate
+from app.schemas.defect import (
+    AssetPath, DefectCreate, DefectRead, DefectUpdate, DefectVisibilityUpdate,
+)
 from app.services import defect_service, org_access, site_access
 from app.services.image_utils import normalize_image_for_web
 
@@ -48,6 +52,7 @@ async def list_defects(
         page_size,
         user_role=user.role,
         visible_sites=visible,
+        is_staff=user.is_platform_staff,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -71,7 +76,7 @@ async def get_defect(
     org_ids = await org_access.accessible_org_ids(session, user)
     return await defect_service.get(
         session, org_ids, defect_id, user_role=user.role,
-        visible_sites=visible,
+        visible_sites=visible, is_staff=user.is_platform_staff,
     )
 
 
@@ -96,7 +101,26 @@ async def get_defect_asset_path(
     visible = await site_access.visible_site_ids(session, user)
     org_ids = await org_access.accessible_org_ids(session, user)
     return await defect_service.get_asset_path(
-        session, org_ids, defect_id, visible_sites=visible
+        session, org_ids, defect_id, visible_sites=visible,
+        is_staff=user.is_platform_staff,
+    )
+
+
+@router.post("/{defect_id}/visibility", response_model=DefectRead)
+async def set_defect_visibility(
+    defect_id: UUID,
+    payload: DefectVisibilityUpdate,
+    user: CurrentUser = Depends(require_staff),
+    session: AsyncSession = Depends(get_db),
+) -> DefectRead:
+    """Publish/unpublish a defect to the customer (Terranova staff only).
+    Staff can reach any defect across all orgs, so this can un-hide a defect
+    that non-staff can no longer see. Curation lever behind the
+    operator-owned-data model (the online analog of the operator app's
+    NERC-CIP deliverable gate)."""
+    org_ids = await org_access.accessible_org_ids(session, user)
+    return await defect_service.set_visibility(
+        session, org_ids, defect_id, payload.visible
     )
 
 

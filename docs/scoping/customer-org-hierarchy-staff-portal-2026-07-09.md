@@ -173,6 +173,29 @@ introduce invoices.
 5. **PR 5 — Customer visibility gating.** `visible_to_customer` flag +
    staff publish/unpublish controls + customer reads filtered. May split
    per record type.
+   **As shipped (2026-07-09) — defects:** owner decision = **visible by
+   default** (`defects.visible_to_customer` migration `0020` default `true`
+   — no data blackout on deploy) + staff can hide. `POST /defects/{id}/visibility`
+   (`require_staff`, `DefectVisibilityUpdate {visible}`) publishes/unpublishes;
+   loads with `is_staff=True` so a hidden defect can be re-shown. Reads
+   (`list_for_org` / `get` / `_load` / `get_asset_path`) gain `is_staff` —
+   non-staff filter `visible_to_customer=True` (hidden → 404 / excluded
+   from lists, same info-theoretic isolation as the org & NERC-CIP gates);
+   staff see all so they can curate. `DefectRead` exposes the flag.
+   **⚠️ Security review caught that the gate was applied only in
+   `defect_service` — hidden defects still leaked through ~10 OTHER
+   customer-facing defect read paths** (report PDF, punch-list CSV/PDF,
+   mobile field-sync, dashboard KPIs + recent-critical, inspection
+   `defect_count`, acceptance grade, YoY, weekly digest, correlation view).
+   Fixed by an **unconditional** `visible_to_customer=True` filter on every
+   one of those aggregate/deliverable/analytics queries (a hidden defect is
+   a customer-artifact exclusion regardless of viewer; staff curate via the
+   direct defect list). Uniform filter → grep-auditable. Regression guard:
+   `test_defect_visibility.py` asserts inspection `defect_count` + dashboard
+   `open_critical` drop when a defect is hidden.
+   **Deferred:** the flag on inspections / reports / quotes as first-class
+   records (defects is the primary customer finding) + a staff UI
+   for the toggle (API-only for now).
 6. **PR 6 — Quotes: org-attach + customer view/e-sign.** `organization_id`
    on quotes; customer-scoped GET; accept/sign endpoint
    (`accepted_at`/`accepted_by`/`signature_name`) + status transition +

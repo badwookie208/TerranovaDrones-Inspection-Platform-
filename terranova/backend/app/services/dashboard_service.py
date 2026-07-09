@@ -58,6 +58,7 @@ async def build_portfolio(
             .where(
                 Site.organization_id.in_(org_ids),
                 Defect.status.in_(_OPEN_STATUSES),
+                Defect.visible_to_customer.is_(True),
             )
         )
     ).scalar_one()
@@ -73,6 +74,7 @@ async def build_portfolio(
                 Site.organization_id.in_(org_ids),
                 Defect.severity >= 4,
                 Defect.status.in_(_OPEN_STATUSES),
+                Defect.visible_to_customer.is_(True),
             )
         )
     ).scalar_one()
@@ -115,6 +117,9 @@ async def build_portfolio(
             and_(
                 Defect.inspection_id == Inspection.id,
                 Defect.status.in_(_OPEN_STATUSES),
+                # Customer-visibility gate (PR 5): hidden defects don't
+                # contribute to per-site loss/critical/new counts.
+                Defect.visible_to_customer.is_(True),
             ),
         )
         .where(Site.organization_id.in_(org_ids))
@@ -170,6 +175,7 @@ async def build_portfolio(
             Site.organization_id.in_(org_ids),
             Defect.severity >= 4,
             Defect.created_at >= since,
+            Defect.visible_to_customer.is_(True),
         )
         .order_by(Defect.created_at.desc())
         .limit(20)

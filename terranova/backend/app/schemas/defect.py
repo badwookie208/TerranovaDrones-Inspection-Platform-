@@ -67,8 +67,17 @@ class DefectRead(DefectBase):
     acknowledged_at: datetime | None
     acknowledged_by: UUID | None
     resolved_at: datetime | None
+    # Customer-visibility gate (PR 5). Non-staff only ever receive
+    # visible-to-customer defects, so for them this is always True; staff
+    # see the real value (may be False for an unpublished defect).
+    visible_to_customer: bool = True
     created_at: datetime
     updated_at: datetime
+
+
+class DefectVisibilityUpdate(BaseModel):
+    """Staff toggle for a defect's customer visibility (PR 5)."""
+    visible: bool
 
 
 # ---------------------------------------------------------------------------

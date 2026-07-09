@@ -271,6 +271,9 @@ async def build_correlation(
                 .where(
                     Defect.asset_id.in_(descendant_ids),
                     Defect.status.in_(_OPEN_STATUSES),
+                    # Customer-visibility gate (PR 5): the correlation view is
+                    # customer-facing — staff-hidden defects are excluded.
+                    Defect.visible_to_customer.is_(True),
                 )
             )
             defect_rows = (await session.execute(defect_q)).all()

@@ -113,7 +113,12 @@ async def list_for_org(
         for row in (
             await session.execute(
                 select(Defect.inspection_id, func.count(Defect.id))
-                .where(Defect.inspection_id.in_(ids))
+                .where(
+                    Defect.inspection_id.in_(ids),
+                    # Customer-visibility gate (PR 5): per-inspection defect
+                    # counts exclude staff-hidden defects.
+                    Defect.visible_to_customer.is_(True),
+                )
                 .group_by(Defect.inspection_id)
             )
         ).all():
@@ -121,7 +126,11 @@ async def list_for_org(
         for row in (
             await session.execute(
                 select(Defect.inspection_id, func.count(Defect.id))
-                .where(Defect.inspection_id.in_(ids), Defect.severity >= 4)
+                .where(
+                    Defect.inspection_id.in_(ids),
+                    Defect.severity >= 4,
+                    Defect.visible_to_customer.is_(True),
+                )
                 .group_by(Defect.inspection_id)
             )
         ).all():

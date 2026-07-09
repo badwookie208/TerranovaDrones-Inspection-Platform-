@@ -564,6 +564,13 @@ class Defect(Base, TimestampMixin):
     source_detection_id: Mapped[UUID | None] = mapped_column(
         PgUUID(as_uuid=True), nullable=True,
     )
+    # Customer-visibility gate (org-hierarchy PR 5). Default True: a finding
+    # is visible to the customer as soon as it exists; Terranova staff can
+    # unpublish (set False) a specific defect (sensitive / draft / disputed).
+    # Non-staff reads filter to visible_to_customer=True; staff see all.
+    visible_to_customer: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
 
     inspection = relationship("Inspection", back_populates="defects")
     asset = relationship("Asset", back_populates="defects")
