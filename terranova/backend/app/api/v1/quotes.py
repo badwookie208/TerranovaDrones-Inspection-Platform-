@@ -20,14 +20,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, require_staff
+from app.middleware.auth import (
+    CurrentUser, get_current_user, require_role, require_staff,
+)
 from app.schemas.quote import (
+    QuoteAccept,
     QuoteCreate,
     QuoteList,
     QuoteRead,
     QuoteUpdate,
 )
-from app.services import quote_pdf, quote_service
+from app.services import org_access, quote_pdf, quote_service
 
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
@@ -58,6 +61,52 @@ async def list_quotes_endpoint(
     return await quote_service.list_quotes(
         session, status=status_filter, limit=limit, offset=offset
     )
+
+
+# ---- Customer-facing (org-scoped) — registered before /{quote_id} so the
+# literal "mine" segment isn't parsed as an int quote id. ----
+
+
+@router.get("/mine", response_model=QuoteList)
+async def list_my_quotes(
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> QuoteList:
+    """Quotes attached to the customer's org (own subtree; all orgs for staff).
+    Any org member can view; unattached quotes are never returned."""
+    org_ids = await org_access.accessible_org_ids(session, user)
+    return await quote_service.list_for_org(session, org_ids)
+
+
+@router.get("/mine/{quote_id}", response_model=QuoteRead)
+async def get_my_quote(
+    quote_id: int,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> QuoteRead:
+    org_ids = await org_access.accessible_org_ids(session, user)
+    quote = await quote_service.get_for_org(session, org_ids, quote_id)
+    if quote is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quote not found")
+    return QuoteRead.model_validate(quote)
+
+
+@router.post("/mine/{quote_id}/accept", response_model=QuoteRead)
+async def accept_my_quote(
+    quote_id: int,
+    payload: QuoteAccept,
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> QuoteRead:
+    """Customer accepts + e-signs their quote (org admin only). The quote must
+    be attached to the caller's accessible org, in 'sent' status, and unexpired
+    (404 / 409 otherwise). Records the typed signature + accepted_at/by."""
+    org_ids = await org_access.accessible_org_ids(session, user)
+    quote = await quote_service.accept_quote(
+        session, org_ids, quote_id,
+        accepted_by=user.id, signature_name=payload.signature_name,
+    )
+    return QuoteRead.model_validate(quote)
 
 
 @router.get("/{quote_id}", response_model=QuoteRead)

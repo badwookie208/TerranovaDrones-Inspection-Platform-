@@ -200,6 +200,20 @@ introduce invoices.
    on quotes; customer-scoped GET; accept/sign endpoint
    (`accepted_at`/`accepted_by`/`signature_name`) + status transition +
    audit; web customer quote-view + sign UI.
+   **Decisions (owner, 2026-07-09):** logged-in portal flow (not magic-link);
+   staff explicitly attaches a quote to a customer org (not email auto-match).
+   **PR 6 as shipped (2026-07-09) — backend:** migration `0021` adds
+   `quotes.organization_id` (nullable, staff-attached) + `accepted_at` /
+   `accepted_by` / `signature_name` (typed-signature e-sign, not cryptographic).
+   Staff attach via `QuoteCreate`/`QuoteUpdate.organization_id`. Customer
+   endpoints (org-scoped, registered before `/{quote_id}` so the literal
+   `mine` isn't parsed as an int): `GET /quotes/mine` (list attached quotes
+   in `accessible_org_ids`), `GET /quotes/mine/{id}` (404 outside the tree),
+   `POST /quotes/mine/{id}/accept` (**admin-only**; quote must be attached +
+   `sent` + unexpired → 404/409; records signature + accepted_at/by,
+   status→accepted). Audited by the generic middleware. Drift-guard (org-scoped)
+   + `test_quote_esign.py`. **Deferred to PR 6b:** the customer quote-view +
+   sign **web UI**.
 7. **PR 7 — Invoices.** `invoices` + line items (org-scoped),
    generate-from-accepted-quote, customer view, staff manage,
    paid/unpaid status. Resolve Q5 here.

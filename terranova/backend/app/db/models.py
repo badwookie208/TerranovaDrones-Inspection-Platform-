@@ -827,6 +827,22 @@ class Quote(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     pdf_s3_key: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
+    # Customer-portal attach + e-sign (org-hierarchy PR 6). NULL until staff
+    # attaches the quote to a customer org; once attached the customer can view
+    # it in the portal and accept it. accepted_* + signature_name record the
+    # typed-signature acceptance (not a cryptographic signature in v1).
+    organization_id: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    accepted_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    signature_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
     line_items: Mapped[list["QuoteLineItem"]] = relationship(
         "QuoteLineItem",

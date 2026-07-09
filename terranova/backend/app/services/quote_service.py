@@ -68,6 +68,7 @@ async def create_quote(
         total_amount_usd=total,
         expires_at=expires_at,
         notes=payload.notes.strip() if payload.notes else None,
+        organization_id=payload.organization_id,
     )
     quote.line_items = [
         QuoteLineItem(position=i, label=it.label.strip(), amount_usd=it.amount_usd)
@@ -104,6 +105,69 @@ async def list_quotes(
     return QuoteList(items=[QuoteRead.model_validate(r) for r in rows], total=total)
 
 
+async def list_for_org(
+    session: AsyncSession, org_ids: set[UUID]
+) -> QuoteList:
+    """Customer-facing: quotes attached to the caller's accessible org(s),
+    newest first. Unattached quotes (organization_id NULL) are never returned."""
+    stmt = (
+        select(Quote)
+        .where(Quote.organization_id.in_(org_ids))
+        .order_by(desc(Quote.created_at))
+    )
+    rows = (await session.execute(stmt)).scalars().unique().all()
+    return QuoteList(
+        items=[QuoteRead.model_validate(r) for r in rows], total=len(rows)
+    )
+
+
+async def get_for_org(
+    session: AsyncSession, org_ids: set[UUID], quote_id: int
+) -> Quote | None:
+    """Customer-facing single quote — only if attached to an accessible org."""
+    return (
+        await session.execute(
+            select(Quote).where(
+                Quote.id == quote_id, Quote.organization_id.in_(org_ids)
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def accept_quote(
+    session: AsyncSession,
+    org_ids: set[UUID],
+    quote_id: int,
+    *,
+    accepted_by: UUID,
+    signature_name: str,
+) -> Quote:
+    """Customer typed-signature acceptance. The quote must be attached to an
+    accessible org (404 otherwise), in `sent` status (409 — a draft isn't
+    offered yet; an already-accepted/declined quote is terminal), and not past
+    its expiry (409). Records accepted_at/by + signature_name, status→accepted."""
+    from fastapi import HTTPException, status
+
+    quote = await get_for_org(session, org_ids, quote_id)
+    if quote is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quote not found")
+    if quote.status != "sent":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Quote cannot be accepted from status '{quote.status}' (must be 'sent')",
+        )
+    if quote.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Quote has expired")
+
+    quote.status = "accepted"
+    quote.accepted_at = datetime.now(timezone.utc)
+    quote.accepted_by = accepted_by
+    quote.signature_name = signature_name.strip()
+    await session.commit()
+    await session.refresh(quote, ["line_items"])
+    return quote
+
+
 async def update_quote(
     session: AsyncSession,
     quote_id: int,
@@ -119,6 +183,8 @@ async def update_quote(
         quote.notes = payload.notes.strip() or None
     if payload.total_amount_usd is not None:
         quote.total_amount_usd = payload.total_amount_usd
+    if payload.organization_id is not None:
+        quote.organization_id = payload.organization_id
     if payload.line_items is not None:
         # Replace the full set (per docstring contract).
         quote.line_items = [
