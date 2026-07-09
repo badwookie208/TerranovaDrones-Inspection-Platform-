@@ -9,6 +9,8 @@ user row, which is loaded by `get_current_user` from the bearer token.
 """
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import User, UserRole
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user, require_role
-from app.schemas.user import UserRead
+from app.schemas.user import UserMove, UserRead
+from app.services import org_access
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -42,6 +45,43 @@ async def list_users(
     stmt = stmt.order_by(User.full_name)
     rows = (await session.execute(stmt)).scalars().all()
     return [UserRead.model_validate(u) for u in rows]
+
+
+@router.post("/{user_id}/move", response_model=UserRead)
+async def move_user(
+    user_id: UUID,
+    payload: UserMove,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> UserRead:
+    """Assign a user to another org (sub-org node) within the caller's
+    accessible tree — e.g. moving a technician down into the Permian
+    sub-org. Terranova staff (any org) or an admin (their own subtree).
+    Both the user's current org and the target must be accessible: 404 if
+    the user isn't, 422 if the target org isn't, 403 for non-admins."""
+    if not (user.is_platform_staff or user.role == "admin"):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Requires platform staff or an org admin",
+        )
+    accessible = await org_access.accessible_org_ids(session, user)
+    row = (
+        await session.execute(
+            select(User).where(
+                User.id == user_id, User.organization_id.in_(accessible)
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if payload.organization_id not in accessible:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Target organization not found"
+        )
+    row.organization_id = payload.organization_id
+    await session.commit()
+    await session.refresh(row)
+    return UserRead.model_validate(row)
 
 
 @router.get("/me", response_model=UserRead)
