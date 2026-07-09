@@ -96,6 +96,11 @@ class QuoteCreate(BaseModel):
         description="Override default expiry (60d) per memo D8.",
     )
     notes: str | None = Field(default=None, max_length=4096)
+    organization_id: UUID | None = Field(
+        default=None,
+        description="Attach the quote to a customer org so they can view/accept "
+                    "it in the portal (staff sets this; org-hierarchy PR 6).",
+    )
 
 
 class QuoteUpdate(BaseModel):
@@ -106,6 +111,14 @@ class QuoteUpdate(BaseModel):
         default=None, max_digits=12, decimal_places=2
     )
     notes: str | None = Field(default=None, max_length=4096)
+    organization_id: UUID | None = Field(
+        default=None, description="Staff attaches/re-attaches the quote to a customer org."
+    )
+
+
+class QuoteAccept(BaseModel):
+    """Customer typed-signature acceptance of a quote (org-hierarchy PR 6)."""
+    signature_name: str = Field(min_length=1, max_length=256)
 
 
 class QuoteRead(BaseModel):
@@ -125,6 +138,10 @@ class QuoteRead(BaseModel):
     expires_at: datetime
     pdf_s3_key: str | None
     notes: str | None
+    organization_id: UUID | None = None
+    accepted_at: datetime | None = None
+    accepted_by: UUID | None = None
+    signature_name: str | None = None
     line_items: list[QuoteLineItemRead]
 
     model_config = {"from_attributes": True}

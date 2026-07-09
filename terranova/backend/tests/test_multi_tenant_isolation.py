@@ -623,6 +623,15 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/quotes/{quote_id}"),
     ("PATCH", "/api/v1/quotes/{quote_id}"),
     ("GET", "/api/v1/quotes/{quote_id}/pdf"),
+    # Customer-facing quote view + e-sign (org-hierarchy PR 6) — these ARE
+    # org-scoped (unlike the staff cross-org endpoints above): a quote is only
+    # visible/acceptable once staff attach it to an org, and reads/accept
+    # filter by the caller's accessible_org_ids (404 for a quote outside the
+    # tree, 409 if not 'sent'/expired, accept is admin-only). Tested in
+    # test_quote_esign.py.
+    ("GET", "/api/v1/quotes/mine"),
+    ("GET", "/api/v1/quotes/mine/{quote_id}"),
+    ("POST", "/api/v1/quotes/mine/{quote_id}/accept"),
     # Pilots (managed-flight marketplace, Move #4 PR α.1) — the pilot
     # directory is PLATFORM-scoped, not org-scoped: pilots are shared
     # across every customer org and matched to a site by service radius.
