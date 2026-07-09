@@ -45,6 +45,11 @@ class SiteUpdate(BaseModel):
     contractor_id: UUID | None = None
 
 
+class SiteMove(BaseModel):
+    """Move a site to another org in the caller's tree (org-hierarchy PR 4)."""
+    organization_id: UUID
+
+
 class SiteRead(SiteBase):
     model_config = ConfigDict(from_attributes=True)
     id: UUID

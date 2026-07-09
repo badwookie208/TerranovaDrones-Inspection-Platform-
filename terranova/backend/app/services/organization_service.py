@@ -17,7 +17,9 @@ from app.schemas.organization import (
     OrganizationCreate,
     OrganizationRead,
     OrganizationUpdate,
+    SubOrgCreate,
 )
+from app.services.org_access import ensure_valid_parent
 
 
 def _to_read(org: Organization) -> OrganizationRead:
@@ -26,10 +28,52 @@ def _to_read(org: Organization) -> OrganizationRead:
         slug=org.slug,
         name=org.name,
         logo_url=org.logo_url,
+        parent_org_id=org.parent_org_id,
         settings=org.settings or {},
         created_at=org.created_at,
         updated_at=org.updated_at,
     )
+
+
+async def create_sub_org(
+    session: AsyncSession, parent_org_id: UUID, payload: SubOrgCreate
+) -> OrganizationRead:
+    """Create a sub-org under `parent_org_id`. Enforces depth <= 2 / no
+    cycles (ensure_valid_parent: the parent must exist and be top-level)
+    and a unique slug. The route layer authorizes the caller."""
+    await ensure_valid_parent(session, parent_org_id=parent_org_id, org_id=None)
+    dup = (
+        await session.execute(
+            select(Organization.id).where(Organization.slug == payload.slug)
+        )
+    ).scalar_one_or_none()
+    if dup is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"slug '{payload.slug}' already in use"
+        )
+    org = Organization(
+        name=payload.name,
+        slug=payload.slug,
+        logo_url=payload.logo_url,
+        settings=payload.settings,
+        parent_org_id=parent_org_id,
+    )
+    session.add(org)
+    await session.commit()
+    await session.refresh(org)
+    return _to_read(org)
+
+
+async def list_sub_orgs(
+    session: AsyncSession, parent_org_id: UUID
+) -> list[OrganizationRead]:
+    """Direct sub-orgs of `parent_org_id` (empty for a leaf/standalone org)."""
+    rows = await session.execute(
+        select(Organization)
+        .where(Organization.parent_org_id == parent_org_id)
+        .order_by(Organization.name)
+    )
+    return [_to_read(o) for o in rows.scalars().all()]
 
 
 async def list_for_user(

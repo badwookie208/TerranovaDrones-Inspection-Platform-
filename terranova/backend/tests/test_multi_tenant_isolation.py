@@ -467,6 +467,11 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/sites/{site_id}"),
     ("PATCH", "/api/v1/sites/{site_id}"),
     ("DELETE", "/api/v1/sites/{site_id}"),
+    # Site move to a sub-org (org-hierarchy PR 4) — both the site and the
+    # target org must be in the caller's accessible tree (staff → any;
+    # admin → own subtree): 404 non-accessible site, 422 non-accessible
+    # target, 403 for non-admin. Tested in test_suborg_management.py.
+    ("POST", "/api/v1/sites/{site_id}/move"),
     # Mobile sync (Phase 0 P0.2) — org-scoped + field_tech-assigned; cross-org
     # 404 tested in test_field_sync.py.
     ("GET", "/api/v1/field/sites/{site_id}/sync"),
@@ -543,6 +548,13 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/organizations/{organization_id}"),
     ("PATCH", "/api/v1/organizations/{organization_id}"),
     ("DELETE", "/api/v1/organizations/{organization_id}"),
+    # Sub-org management (org-hierarchy PR 4) — list is gated by
+    # accessible_org_ids (404 for an inaccessible parent); create is gated
+    # by _authorize_manage_hierarchy (staff or the parent-org's own admin,
+    # 403 otherwise) + depth<=2 / unique-slug (409). Cross-org 403/404/409
+    # tested in test_suborg_management.py.
+    ("GET", "/api/v1/organizations/{organization_id}/sub-orgs"),
+    ("POST", "/api/v1/organizations/{parent_organization_id}/sub-orgs"),
     # Feedback — POST-only; multi-tenant N/A (operator-facing feedback
     # is scoped at write time by the authenticated user's org).
     ("POST", "/api/v1/feedback"),

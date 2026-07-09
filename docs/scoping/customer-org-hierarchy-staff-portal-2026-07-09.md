@@ -146,6 +146,18 @@ introduce invoices.
 4. **PR 4 — Sub-org management.** Create/list sub-orgs under a parent,
    move sites between sub-orgs, assign users to a node (staff +
    customer-admin gated). Web UI for the org tree.
+   **As shipped (2026-07-09) — backend:** `POST /organizations/{parent}/sub-orgs`
+   (create; gated `_authorize_manage_hierarchy` = staff OR the parent-org's
+   own admin; `ensure_valid_parent` enforces depth<=2, unique slug → 409),
+   `GET /organizations/{id}/sub-orgs` (list; 404 if the org isn't in the
+   caller's `accessible_org_ids`), `POST /sites/{id}/move`
+   (`site_service.move_to_org` — both the site's current org and the target
+   must be in the caller's accessible set: 404 non-accessible site / 422
+   non-accessible target / 403 non-admin). `OrganizationRead` now exposes
+   `parent_org_id`. Drift-guard (`test_every_authenticated_route_has_isolation_coverage`)
+   updated with the 3 new routes. Tests: `test_suborg_management.py`.
+   **Deferred to PR 4b:** assign a user to a sub-org node (user-management
+   surface) + the **web UI for the org tree** (this PR is backend-only).
 5. **PR 5 — Customer visibility gating.** `visible_to_customer` flag +
    staff publish/unpublish controls + customer reads filtered. May split
    per record type.
