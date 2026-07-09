@@ -125,6 +125,24 @@ introduce invoices.
    + staff bypass in `accessible_org_ids` + audit every staff mutation +
    migrate the admin-cross-org endpoints (quotes, leads) to
    `require_staff`. Seed the founder as staff.
+   **As shipped (2026-07-09):** migration `0019` (`users.is_platform_staff`
+   default false) + `User` model + `CurrentUser.is_platform_staff` +
+   `require_staff` dependency (auth.py). `accessible_org_ids` staff bypass
+   = ALL org ids (staff read every tenant). Migrated all 5 quote endpoints
+   + `GET /leads` from `require_role("admin")` → `require_staff` — this
+   **closes a latent cross-org leak**: once customers get their own
+   `admin` users, `require_role("admin")` on those cross-org endpoints
+   would have exposed every tenant's quotes/leads to any customer admin.
+   Founder seed: `scripts/seed_platform_staff.py` (fail-loud if email not
+   found). Audit: the existing generic AuditMiddleware already logs staff
+   mutations (no change needed). Tests: `test_platform_staff.py` (staff
+   reads across unrelated tenants; non-staff admin still blocked) +
+   regression guards in `test_quotes_endpoint.py` / `test_leads.py` that a
+   plain admin now gets 403. Also added an autouse `_reset_rate_limiter`
+   conftest fixture (fixes cross-test slowapi 429 pollution the new
+   site-creating tests exposed). **Deferred:** staff *write*-across-orgs on
+   customer records (sites/defects) — arrives with the PR 4/5 write
+   surfaces; PR 3 gives staff read-all + the cross-org sales endpoints.
 4. **PR 4 — Sub-org management.** Create/list sub-orgs under a parent,
    move sites between sub-orgs, assign users to a node (staff +
    customer-admin gated). Web UI for the org tree.

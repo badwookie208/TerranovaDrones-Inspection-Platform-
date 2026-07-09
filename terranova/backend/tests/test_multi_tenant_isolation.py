@@ -578,9 +578,10 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # exists before any Organization row. Multi-tenant N/A: nothing to
     # isolate; the row is owned by the platform until a founder review
     # converts it to a customer.
-    # GET is admin-only + intentionally cross-org: the founder
-    # reviewing leads sees everyone's submission. Multi-tenant N/A by
-    # design.
+    # GET is staff-only (require_staff) + intentionally cross-org: the
+    # Terranova team reviewing leads sees everyone's submission. Gated on
+    # is_platform_staff, NOT require_role('admin') (a customer-org admin
+    # must not see other tenants' leads). Multi-tenant N/A by design.
     ("POST", "/api/v1/leads/free-flight-request"),
     ("GET", "/api/v1/leads"),
     # Report-jobs (async PDF render, 2026-06-30 late) — enqueue is
@@ -589,12 +590,13 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("POST", "/api/v1/inspections/{inspection_id}/reports/jobs"),
     ("GET", "/api/v1/reports/jobs/{job_id}"),
     # Quotes (Quote arc PR β.1) — sales-team-on-site quote workflow.
-    # All routes admin-only + intentionally cross-org: quotes pre-date
-    # Organization rows (the customer typically doesn't have an account
-    # when the quote is generated) and the founder reviewing quotes
-    # sees everyone's submission. Multi-tenant N/A by design — mirrors
-    # the leads admin-cross-org precedent. PDF render endpoint ships
-    # in PR β.2.
+    # All routes staff-only (require_staff) + intentionally cross-org:
+    # quotes pre-date Organization rows (the customer typically doesn't
+    # have an account when the quote is generated) and the Terranova team
+    # reviewing quotes sees everyone's submission. Gated on
+    # is_platform_staff, NOT require_role('admin') (PR 3 migration — a
+    # customer-org admin must not see other tenants' quotes). Multi-tenant
+    # N/A by design — mirrors the leads staff-cross-org precedent.
     ("POST", "/api/v1/quotes"),
     ("GET", "/api/v1/quotes"),
     ("GET", "/api/v1/quotes/{quote_id}"),

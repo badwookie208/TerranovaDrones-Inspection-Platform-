@@ -78,6 +78,19 @@ async def clean_tables():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """Reset the slowapi limiter before each test so per-IP counters don't
+    bleed across tests (the in-memory store is keyed on 127.0.0.1 for every
+    test, so site/upload POSTs otherwise accumulate toward the 60/min cap
+    and later tests spuriously 429). Rate-limit-specific tests still exercise
+    their own within-test bursts."""
+    from app.middleware.rate_limit import limiter
+
+    limiter.reset()
+    yield
+
+
 @pytest_asyncio.fixture
 async def db():
     async with AsyncSessionLocal() as session:
@@ -152,7 +165,9 @@ async def seeded_defect_types(db):
 
 @pytest_asyncio.fixture
 async def seeded_org(db):
-    """Create one org + admin + viewer. Returns (org, admin, viewer)."""
+    """Create one org + admin + viewer + a Terranova platform-staff user.
+    Returns (org, admin, viewer). Staff user (staff@test.dev, reachable via
+    `staff_headers`) is seeded too for the cross-org endpoints."""
     org = Organization(name="Test Org", slug="test-org")
     db.add(org)
     await db.flush()
@@ -170,7 +185,19 @@ async def seeded_org(db):
         full_name="Viewer",
         role=UserRole.VIEWER,
     )
-    db.add_all([admin, viewer])
+    # Terranova staff: per-org role is incidental (kept VIEWER so this user
+    # isn't an admin recipient in per-org admin queries like the weekly
+    # digest); is_platform_staff is what grants the cross-org endpoints +
+    # all-orgs read scope.
+    staff = User(
+        organization_id=org.id,
+        clerk_user_id="user_test_staff",
+        email="staff@test.dev",
+        full_name="Terranova Staff",
+        role=UserRole.VIEWER,
+        is_platform_staff=True,
+    )
+    db.add_all([admin, viewer, staff])
     await db.commit()
     await db.refresh(org)
     await db.refresh(admin)
@@ -200,6 +227,11 @@ async def seeded_other_org(db):
 @pytest.fixture
 def admin_headers():
     return {"Authorization": "Bearer dev-admin@test.dev"}
+
+
+@pytest.fixture
+def staff_headers():
+    return {"Authorization": "Bearer dev-staff@test.dev"}
 
 
 @pytest.fixture

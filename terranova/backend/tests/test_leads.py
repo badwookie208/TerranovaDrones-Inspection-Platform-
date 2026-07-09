@@ -101,8 +101,8 @@ async def test_post_is_rate_limited_after_burst(client):
         limiter.reset()
 
 
-async def test_get_requires_admin_role(
-    client, seeded_org, admin_headers, viewer_headers
+async def test_get_requires_staff(
+    client, seeded_org, admin_headers, viewer_headers, staff_headers
 ):
     # Seed a lead via the public endpoint first.
     await client.post("/api/v1/leads/free-flight-request", json=_VALID_PAYLOAD)
@@ -115,20 +115,26 @@ async def test_get_requires_admin_role(
     r_viewer = await client.get("/api/v1/leads", headers=viewer_headers)
     assert r_viewer.status_code == 403
 
-    # Admin → 200
+    # Plain customer-org admin → 403. Leads are cross-org; only Terranova
+    # staff may read the pipeline (regression guard for the admin->staff
+    # migration — a customer admin must not see other tenants' leads).
     r_admin = await client.get("/api/v1/leads", headers=admin_headers)
-    assert r_admin.status_code == 200
-    body = r_admin.json()
+    assert r_admin.status_code == 403
+
+    # Terranova staff → 200
+    r_staff = await client.get("/api/v1/leads", headers=staff_headers)
+    assert r_staff.status_code == 200
+    body = r_staff.json()
     assert body["total"] == 1
     assert body["items"][0]["name"] == "Asset Manager"
 
 
-async def test_get_returns_newest_first(client, seeded_org, admin_headers):
+async def test_get_returns_newest_first(client, seeded_org, staff_headers):
     for i in range(3):
         payload = {**_VALID_PAYLOAD, "name": f"Lead {i}"}
         await client.post("/api/v1/leads/free-flight-request", json=payload)
 
-    r = await client.get("/api/v1/leads", headers=admin_headers)
+    r = await client.get("/api/v1/leads", headers=staff_headers)
     assert r.status_code == 200
     items = r.json()["items"]
     assert len(items) == 3
@@ -137,7 +143,7 @@ async def test_get_returns_newest_first(client, seeded_org, admin_headers):
     assert items[2]["name"] == "Lead 0"
 
 
-async def test_get_filters_by_status(client, seeded_org, admin_headers, db):
+async def test_get_filters_by_status(client, seeded_org, staff_headers, db):
     await client.post("/api/v1/leads/free-flight-request", json=_VALID_PAYLOAD)
     payload2 = {**_VALID_PAYLOAD, "name": "Different Status"}
     await client.post("/api/v1/leads/free-flight-request", json=payload2)
@@ -148,12 +154,12 @@ async def test_get_filters_by_status(client, seeded_org, admin_headers, db):
     rows[0].status = "contacted"
     await db.commit()
 
-    r_new = await client.get("/api/v1/leads?status=new", headers=admin_headers)
+    r_new = await client.get("/api/v1/leads?status=new", headers=staff_headers)
     assert r_new.status_code == 200
     assert r_new.json()["total"] == 1
 
     r_contacted = await client.get(
-        "/api/v1/leads?status=contacted", headers=admin_headers
+        "/api/v1/leads?status=contacted", headers=staff_headers
     )
     assert r_contacted.status_code == 200
     assert r_contacted.json()["total"] == 1

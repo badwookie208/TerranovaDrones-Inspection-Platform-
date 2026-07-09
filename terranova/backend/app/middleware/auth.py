@@ -61,6 +61,7 @@ class CurrentUser:
     clerk_user_id: str
     email: str
     role: str
+    is_platform_staff: bool = False
 
 
 class _JWKSCache:
@@ -163,6 +164,7 @@ async def get_current_user(
         clerk_user_id=user_row.clerk_user_id,
         email=user_row.email,
         role=role_value,
+        is_platform_staff=bool(user_row.is_platform_staff),
     )
     # Expose to ASGI middleware (e.g. AuditMiddleware) that runs after the
     # route handler has resolved its dependencies.
@@ -179,3 +181,18 @@ def require_role(*allowed: str):
         return user
 
     return _checker
+
+
+async def require_staff(
+    user: CurrentUser = Depends(get_current_user),
+) -> CurrentUser:
+    """Enforce Terranova platform staff — the cross-org oversight role.
+
+    Used for endpoints that span tenants (quotes / leads, and future
+    staff-only operations). This is deliberately NOT `require_role('admin')`:
+    `admin` now means a customer's own org admin, so gating a cross-org
+    endpoint on it would let one customer's admin read another tenant's
+    data. Staff is a separate flag (`users.is_platform_staff`)."""
+    if not user.is_platform_staff:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Platform staff only")
+    return user
