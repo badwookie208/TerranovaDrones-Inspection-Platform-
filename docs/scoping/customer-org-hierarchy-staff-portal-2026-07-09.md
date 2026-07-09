@@ -212,8 +212,17 @@ introduce invoices.
    `POST /quotes/mine/{id}/accept` (**admin-only**; quote must be attached +
    `sent` + unexpired → 404/409; records signature + accepted_at/by,
    status→accepted). Audited by the generic middleware. Drift-guard (org-scoped)
-   + `test_quote_esign.py`. **Deferred to PR 6b:** the customer quote-view +
-   sign **web UI**.
+   + `test_quote_esign.py`.
+   **PR 6b as shipped (2026-07-09) — frontend:** a customer `/quotes`
+   ("My quotes") page (`hooks/use-my-quotes.ts` + `app/(app)/quotes/page.tsx`
+   + sidebar entry) — lists attached quotes with status/total; for a `sent`
+   quote an **admin** gets a "Review & sign" sheet (typed-name signature →
+   `POST /quotes/mine/{id}/accept`), then the row shows "Signed by …".
+   Viewers see no accept button. Playwright `e2e/customer-quotes.spec.ts`.
+   **Known follow-up:** the staff `/admin/quotes` nav entry is still gated
+   on `role=admin` (not `is_platform_staff`), so a customer-org admin sees
+   it and would 403 on click — needs the staff flag surfaced (deliberately
+   not in `UserRead`) or the entry moved behind a staff check.
 7. **PR 7 — Invoices.** `invoices` + line items (org-scoped),
    generate-from-accepted-quote, customer view, staff manage,
    paid/unpaid status. Resolve Q5 here.

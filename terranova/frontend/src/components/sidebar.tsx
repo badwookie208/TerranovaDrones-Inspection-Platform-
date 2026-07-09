@@ -36,6 +36,7 @@ const NAV: ReadonlyArray<NavItem> = [
   { href: '/substations', label: 'Substations', icon: Zap },
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
   { href: '/reports', label: 'Reports', icon: FileText },
+  { href: '/quotes', label: 'My quotes', icon: FileSpreadsheet },
   { href: '/admin/quotes', label: 'Quotes', icon: FileSpreadsheet, roles: ['admin'] },
   { href: '/audit', label: 'Audit log', icon: History, roles: ['admin'] },
   { href: '/settings', label: 'Settings', icon: Settings },
