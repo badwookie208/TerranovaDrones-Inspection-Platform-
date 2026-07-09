@@ -1,0 +1,173 @@
+"""Invoice service — customer invoicing (org-hierarchy PR 7).
+
+Org-scoped: customers see invoices for their accessible orgs; staff manage
+across all orgs. Optionally generated from an accepted quote. Manual
+paid/unpaid status (no payment processor in v1).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID
+
+from fastapi import HTTPException, status as http_status
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Invoice, InvoiceLineItem, Quote
+from app.schemas.invoice import (
+    InvoiceCreate,
+    InvoiceLineItemCreate,
+    InvoiceList,
+    InvoiceRead,
+)
+
+
+def _number(invoice_id: int) -> str:
+    return f"INV-{invoice_id:05d}"
+
+
+def _to_read(inv: Invoice) -> InvoiceRead:
+    return InvoiceRead(
+        id=inv.id,
+        number=_number(inv.id),
+        organization_id=inv.organization_id,
+        quote_id=inv.quote_id,
+        status=inv.status,
+        amount_total_usd=inv.amount_total_usd,
+        issued_at=inv.issued_at,
+        due_at=inv.due_at,
+        paid_at=inv.paid_at,
+        notes=inv.notes,
+        created_by=inv.created_by,
+        created_at=inv.created_at,
+        updated_at=inv.updated_at,
+        line_items=inv.line_items,
+    )
+
+
+def _sum(items: list[InvoiceLineItemCreate]) -> Decimal:
+    return sum((it.amount_usd for it in items), Decimal("0.00"))
+
+
+async def create_invoice(
+    session: AsyncSession, payload: InvoiceCreate, *, created_by: UUID | None
+) -> Invoice:
+    total = (
+        payload.amount_total_usd
+        if payload.amount_total_usd is not None
+        else _sum(payload.line_items)
+    )
+    inv = Invoice(
+        organization_id=payload.organization_id,
+        amount_total_usd=total,
+        due_at=payload.due_at,
+        notes=payload.notes.strip() if payload.notes else None,
+        created_by=created_by,
+    )
+    inv.line_items = [
+        InvoiceLineItem(position=i, label=it.label.strip(), amount_usd=it.amount_usd)
+        for i, it in enumerate(payload.line_items)
+    ]
+    session.add(inv)
+    await session.commit()
+    await session.refresh(inv, ["line_items"])
+    return inv
+
+
+async def create_from_quote(
+    session: AsyncSession, quote_id: int, *, created_by: UUID | None
+) -> Invoice:
+    """Generate an invoice from an accepted, org-attached quote — copies the
+    org, total, and line items. 404 if no such quote; 409 if not accepted or
+    not attached to an org."""
+    quote = (
+        await session.execute(select(Quote).where(Quote.id == quote_id))
+    ).scalar_one_or_none()
+    if quote is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Quote not found")
+    if quote.organization_id is None:
+        raise HTTPException(
+            http_status.HTTP_409_CONFLICT,
+            "Quote is not attached to a customer org",
+        )
+    if quote.status != "accepted":
+        raise HTTPException(
+            http_status.HTTP_409_CONFLICT,
+            f"Quote must be accepted to invoice (status '{quote.status}')",
+        )
+    inv = Invoice(
+        organization_id=quote.organization_id,
+        quote_id=quote.id,
+        amount_total_usd=quote.total_amount_usd,
+        created_by=created_by,
+    )
+    inv.line_items = [
+        InvoiceLineItem(position=li.position, label=li.label, amount_usd=li.amount_usd)
+        for li in quote.line_items
+    ]
+    session.add(inv)
+    await session.commit()
+    await session.refresh(inv, ["line_items"])
+    return inv
+
+
+async def list_all(
+    session: AsyncSession, *, status: str | None = None, limit: int = 100, offset: int = 0
+) -> InvoiceList:
+    """Staff cross-org list."""
+    stmt = select(Invoice)
+    count_stmt = select(func.count()).select_from(Invoice)
+    if status:
+        stmt = stmt.where(Invoice.status == status)
+        count_stmt = count_stmt.where(Invoice.status == status)
+    stmt = stmt.order_by(desc(Invoice.created_at)).limit(limit).offset(offset)
+    rows = (await session.execute(stmt)).scalars().unique().all()
+    total = (await session.execute(count_stmt)).scalar_one()
+    return InvoiceList(items=[_to_read(r) for r in rows], total=total)
+
+
+async def list_for_org(session: AsyncSession, org_ids: set[UUID]) -> InvoiceList:
+    """Customer-facing list — invoices for the caller's accessible org(s)."""
+    stmt = (
+        select(Invoice)
+        .where(Invoice.organization_id.in_(org_ids))
+        .order_by(desc(Invoice.created_at))
+    )
+    rows = (await session.execute(stmt)).scalars().unique().all()
+    return InvoiceList(items=[_to_read(r) for r in rows], total=len(rows))
+
+
+async def get_for_org(
+    session: AsyncSession, org_ids: set[UUID], invoice_id: int
+) -> Invoice | None:
+    return (
+        await session.execute(
+            select(Invoice).where(
+                Invoice.id == invoice_id, Invoice.organization_id.in_(org_ids)
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def set_status(
+    session: AsyncSession, invoice_id: int, new_status: str
+) -> Invoice | None:
+    """Staff status transition. Stamps issued_at on first 'sent', paid_at on
+    'paid'; clears paid_at when moved off 'paid'."""
+    inv = (
+        await session.execute(select(Invoice).where(Invoice.id == invoice_id))
+    ).scalar_one_or_none()
+    if inv is None:
+        return None
+    now = datetime.now(timezone.utc)
+    if new_status == "sent" and inv.issued_at is None:
+        inv.issued_at = now
+    if new_status == "paid":
+        inv.paid_at = now
+    elif inv.status == "paid" and new_status != "paid":
+        inv.paid_at = None
+    inv.status = new_status
+    await session.commit()
+    await session.refresh(inv, ["line_items"])
+    return inv

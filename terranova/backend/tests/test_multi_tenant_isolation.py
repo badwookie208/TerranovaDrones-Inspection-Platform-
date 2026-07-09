@@ -632,6 +632,17 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/quotes/mine"),
     ("GET", "/api/v1/quotes/mine/{quote_id}"),
     ("POST", "/api/v1/quotes/mine/{quote_id}/accept"),
+    # Invoices (org-hierarchy PR 7). Staff cross-org management (create,
+    # from-quote, list, status PATCH) is require_staff — multi-tenant N/A by
+    # design, like quotes/leads. The customer /mine reads ARE org-scoped
+    # (filter by accessible_org_ids → 404 outside the tree). Tested in
+    # test_invoices.py.
+    ("POST", "/api/v1/invoices"),
+    ("POST", "/api/v1/invoices/from-quote/{quote_id}"),
+    ("GET", "/api/v1/invoices"),
+    ("PATCH", "/api/v1/invoices/{invoice_id}"),
+    ("GET", "/api/v1/invoices/mine"),
+    ("GET", "/api/v1/invoices/mine/{invoice_id}"),
     # Pilots (managed-flight marketplace, Move #4 PR α.1) — the pilot
     # directory is PLATFORM-scoped, not org-scoped: pilots are shared
     # across every customer org and matched to a site by service radius.
