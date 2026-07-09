@@ -75,7 +75,7 @@ async def _verify_site_in_org(
 
 async def list_for_org(
     session: AsyncSession,
-    org_id: UUID,
+    org_ids: set[UUID],
     site_id: UUID | None,
     status_filter: str | None,
     page: int,
@@ -83,7 +83,7 @@ async def list_for_org(
     visible_sites: set[UUID] | None = None,
 ) -> tuple[list[InspectionRead], int]:
     base = select(Inspection).join(Site, Inspection.site_id == Site.id).where(
-        Site.organization_id == org_id
+        Site.organization_id.in_(org_ids)
     )
     if visible_sites is not None:
         base = base.where(Inspection.site_id.in_(visible_sites))
@@ -146,10 +146,10 @@ async def list_for_org(
 
 
 async def get(
-    session: AsyncSession, org_id: UUID, inspection_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> InspectionRead:
-    insp = await _load(session, org_id, inspection_id)
+    insp = await _load(session, org_ids, inspection_id)
     if visible_sites is not None and insp.site_id not in visible_sites:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
     return _to_read(insp)
@@ -178,7 +178,8 @@ async def update(
     inspection_id: UUID,
     payload: InspectionUpdate,
 ) -> InspectionRead:
-    insp = await _load(session, org_id, inspection_id)
+    # Writes stay scoped to the caller's own org (PR 2 policy).
+    insp = await _load(session, {org_id}, inspection_id)
     data = payload.model_dump(exclude_unset=True)
     if "status" in data and data["status"] is not None:
         insp.status = _status_from_str(data.pop("status"))
@@ -196,18 +197,18 @@ async def update(
 
 
 async def delete(session: AsyncSession, org_id: UUID, inspection_id: UUID) -> None:
-    insp = await _load(session, org_id, inspection_id)
+    insp = await _load(session, {org_id}, inspection_id)
     await session.delete(insp)
     await session.commit()
 
 
 async def _load(
-    session: AsyncSession, org_id: UUID, inspection_id: UUID
+    session: AsyncSession, org_ids: set[UUID], inspection_id: UUID
 ) -> Inspection:
     result = await session.execute(
         select(Inspection)
         .join(Site, Inspection.site_id == Site.id)
-        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+        .where(Inspection.id == inspection_id, Site.organization_id.in_(org_ids))
     )
     insp = result.scalar_one_or_none()
     if not insp:

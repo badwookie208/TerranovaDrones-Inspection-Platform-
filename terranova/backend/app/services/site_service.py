@@ -103,13 +103,13 @@ def _to_read(site: Site) -> SiteRead:
 
 async def list_for_org(
     session: AsyncSession,
-    org_id: UUID,
+    org_ids: set[UUID],
     page: int,
     page_size: int,
     vertical: str | None = None,
     visible_sites: set[UUID] | None = None,
 ) -> tuple[list[SiteRead], int]:
-    base = select(Site).where(Site.organization_id == org_id)
+    base = select(Site).where(Site.organization_id.in_(org_ids))
     if visible_sites is not None:
         base = base.where(Site.id.in_(visible_sites))
     if vertical is not None:
@@ -126,12 +126,12 @@ async def list_for_org(
 
 
 async def get(
-    session: AsyncSession, org_id: UUID, site_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], site_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> SiteRead:
     if visible_sites is not None and site_id not in visible_sites:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Site not found")
-    site = await _load(session, org_id, site_id)
+    site = await _load(session, org_ids, site_id)
     return _to_read(site)
 
 
@@ -167,7 +167,9 @@ async def update(
     site_id: UUID,
     payload: SiteUpdate,
 ) -> SiteRead:
-    site = await _load(session, org_id, site_id)
+    # Writes stay scoped to the caller's own org — a parent-org admin can
+    # read a sub-org's site but not mutate it (PR 2 policy; revisit in PR 4).
+    site = await _load(session, {org_id}, site_id)
     data = payload.model_dump(exclude_unset=True)
     if "vertical" in data:
         site.vertical = _vertical_from_str(data.pop("vertical"))
@@ -192,14 +194,14 @@ async def update(
 
 
 async def delete(session: AsyncSession, org_id: UUID, site_id: UUID) -> None:
-    site = await _load(session, org_id, site_id)
+    site = await _load(session, {org_id}, site_id)
     await session.delete(site)
     await session.commit()
 
 
-async def _load(session: AsyncSession, org_id: UUID, site_id: UUID) -> Site:
+async def _load(session: AsyncSession, org_ids: set[UUID], site_id: UUID) -> Site:
     result = await session.execute(
-        select(Site).where(Site.id == site_id, Site.organization_id == org_id)
+        select(Site).where(Site.id == site_id, Site.organization_id.in_(org_ids))
     )
     site = result.scalar_one_or_none()
     if not site:

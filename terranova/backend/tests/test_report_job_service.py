@@ -422,11 +422,13 @@ async def test_get_job_org_scoped(db):
     job = await report_job_service.enqueue_report_job(
         db, org_id=org.id, inspection_id=insp.id, requested_by=user.id,
     )
-    # Same org: found.
-    same_org = await report_job_service.get_job(db, org_id=org.id, job_id=job.id)
+    # Same org (in the accessible set): found.
+    same_org = await report_job_service.get_job(db, org_ids={org.id}, job_id=job.id)
     assert same_org is not None
     assert same_org.id == job.id
-    # Different org: 404-shaped (None returned).
+    # Different org outside the accessible set: 404-shaped (None returned).
     other_org_id = uuid4()
-    cross = await report_job_service.get_job(db, org_id=other_org_id, job_id=job.id)
+    cross = await report_job_service.get_job(
+        db, org_ids={other_org_id}, job_id=job.id
+    )
     assert cross is None

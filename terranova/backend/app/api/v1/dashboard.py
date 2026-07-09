@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user
 from app.schemas.dashboard import PortfolioDashboard
-from app.services import dashboard_service
+from app.services import dashboard_service, org_access
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -26,6 +26,5 @@ async def get_portfolio(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> PortfolioDashboard:
-    return await dashboard_service.build_portfolio(
-        session, user.organization_id, since
-    )
+    org_ids = await org_access.accessible_org_ids(session, user)
+    return await dashboard_service.build_portfolio(session, org_ids, since)

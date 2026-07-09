@@ -44,7 +44,8 @@ async def generate_report(
     terranova_logo_url: str = "",
 ) -> ReportRead:
     """Build view model → render PDF → upload → persist Report row."""
-    inspection = await _load_inspection(session, org_id, inspection_id)
+    # Report generation is a write — scoped to the caller's own org (PR 2).
+    inspection = await _load_inspection(session, {org_id}, inspection_id)
 
     # Compute next version
     max_version = (
@@ -164,10 +165,10 @@ async def delete_report(
 
 
 async def list_reports(
-    session: AsyncSession, org_id: UUID, inspection_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> list[ReportRead]:
-    await _load_inspection(session, org_id, inspection_id, visible_sites)
+    await _load_inspection(session, org_ids, inspection_id, visible_sites)
     result = await session.execute(
         select(Report)
         .where(Report.inspection_id == inspection_id)
@@ -177,14 +178,14 @@ async def list_reports(
 
 
 async def get_report(
-    session: AsyncSession, org_id: UUID, report_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], report_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> ReportRead:
     stmt = (
         select(Report)
         .join(Inspection, Report.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
-        .where(Report.id == report_id, Site.organization_id == org_id)
+        .where(Report.id == report_id, Site.organization_id.in_(org_ids))
     )
     if visible_sites is not None:
         stmt = stmt.where(Site.id.in_(visible_sites))
@@ -195,13 +196,13 @@ async def get_report(
 
 
 async def _load_inspection(
-    session: AsyncSession, org_id: UUID, inspection_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> Inspection:
     stmt = (
         select(Inspection)
         .join(Site, Inspection.site_id == Site.id)
-        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+        .where(Inspection.id == inspection_id, Site.organization_id.in_(org_ids))
     )
     if visible_sites is not None:
         stmt = stmt.where(Site.id.in_(visible_sites))

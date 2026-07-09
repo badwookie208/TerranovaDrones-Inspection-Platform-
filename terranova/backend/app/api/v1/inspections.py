@@ -20,7 +20,7 @@ from app.schemas.managed_flight import (
 )
 from app.services import (
     acceptance_service, defect_service, inspection_service, managed_flight_service,
-    punch_list_pdf, punch_list_service, site_access,
+    org_access, punch_list_pdf, punch_list_service, site_access,
 )
 
 router = APIRouter(prefix="/inspections", tags=["inspections"])
@@ -36,8 +36,9 @@ async def list_inspections(
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[InspectionRead]:
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     items, total = await inspection_service.list_for_org(
-        session, user.organization_id, site_id, status_, page, page_size,
+        session, org_ids, site_id, status_, page, page_size,
         visible_sites=visible,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
@@ -59,8 +60,9 @@ async def get_inspection(
     session: AsyncSession = Depends(get_db),
 ) -> InspectionRead:
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await inspection_service.get(
-        session, user.organization_id, inspection_id, visible_sites=visible
+        session, org_ids, inspection_id, visible_sites=visible
     )
 
 

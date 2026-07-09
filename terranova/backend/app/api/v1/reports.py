@@ -10,7 +10,7 @@ from app.middleware.auth import CurrentUser, get_current_user
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.report import ReportRead
 from app.schemas.report_job import ReportJobEnqueueResponse, ReportJobRead
-from app.services import report_job_service, report_service, site_access
+from app.services import org_access, report_job_service, report_service, site_access
 
 router = APIRouter(tags=["reports"])
 
@@ -25,8 +25,9 @@ async def list_inspection_reports(
     session: AsyncSession = Depends(get_db),
 ) -> list[ReportRead]:
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await report_service.list_reports(
-        session, user.organization_id, inspection_id, visible
+        session, org_ids, inspection_id, visible
     )
 
 
@@ -37,8 +38,9 @@ async def get_report(
     session: AsyncSession = Depends(get_db),
 ) -> ReportRead:
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await report_service.get_report(
-        session, user.organization_id, report_id, visible
+        session, org_ids, report_id, visible
     )
 
 
@@ -86,8 +88,9 @@ async def get_report_job_endpoint(
     """Poll for job status. Frontend calls this every ~5s while status
     is pending / claimed / rendering. Cross-org fetch returns 404 per
     the info-theoretic multi-tenant isolation pattern."""
+    org_ids = await org_access.accessible_org_ids(session, user)
     job = await report_job_service.get_job(
-        session, org_id=user.organization_id, job_id=job_id
+        session, org_ids=org_ids, job_id=job_id
     )
     if job is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report job not found")
