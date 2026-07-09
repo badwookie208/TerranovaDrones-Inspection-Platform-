@@ -888,3 +888,71 @@ class QuoteLineItem(Base):
     __table_args__ = (
         Index("idx_quote_line_items_quote_position", "quote_id", "position"),
     )
+
+
+class Invoice(Base):
+    """Customer invoice — org-scoped, optionally generated from an accepted
+    quote (org-hierarchy PR 7). Lives at the sub-org level; a parent org sees
+    its children's invoices via accessible_org_ids (Q5). Manual paid/unpaid
+    tracking — no payment processor in v1. The human-readable invoice number
+    is derived from `id` at the schema layer (INV-000NN)."""
+    __tablename__ = "invoices"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # Nullable: an invoice can be raised manually or from an accepted quote.
+    quote_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("quotes.id", ondelete="SET NULL"), nullable=True
+    )
+    # draft | sent | paid | void
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    amount_total_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+    line_items: Mapped[list["InvoiceLineItem"]] = relationship(
+        "InvoiceLineItem",
+        back_populates="invoice",
+        order_by="InvoiceLineItem.position",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    __table_args__ = (
+        Index("idx_invoices_org", "organization_id"),
+    )
+
+
+class InvoiceLineItem(Base):
+    """Per-invoice line item."""
+    __tablename__ = "invoice_line_items"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    invoice_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str] = mapped_column(String(256), nullable=False)
+    amount_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    invoice: Mapped["Invoice"] = relationship("Invoice", back_populates="line_items")
+
+    __table_args__ = (
+        Index("idx_invoice_line_items_invoice_position", "invoice_id", "position"),
+    )

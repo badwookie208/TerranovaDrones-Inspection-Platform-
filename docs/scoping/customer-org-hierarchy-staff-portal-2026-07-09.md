@@ -217,6 +217,18 @@ introduce invoices.
 7. **PR 7 — Invoices.** `invoices` + line items (org-scoped),
    generate-from-accepted-quote, customer view, staff manage,
    paid/unpaid status. Resolve Q5 here.
+   **Q5 resolved:** invoices live at the **sub-org** level
+   (`invoices.organization_id`); a parent sees children's invoices via the
+   subtree read (`accessible_org_ids`) — no separate consolidated entity.
+   **PR 7 as shipped (2026-07-09) — backend:** migration `0022` adds
+   `invoices` + `invoice_line_items` (org-scoped; `quote_id` nullable; manual
+   `draft/sent/paid/void` status — no payment processor v1; number derived
+   from `id` = `INV-000NN`). Staff (`require_staff`, cross-org): `POST
+   /invoices`, `POST /invoices/from-quote/{id}` (copies an accepted+attached
+   quote → 409 otherwise), `GET /invoices`, `PATCH /invoices/{id}` (status;
+   stamps issued_at/paid_at). Customer (org-scoped): `GET /invoices/mine`,
+   `GET /invoices/mine/{id}` (404 outside tree). Drift-guard + `test_invoices.py`.
+   **Deferred to PR 7b:** the customer invoice-view web UI + invoice PDF.
 
 **Sequencing:** 1 → 2 → 3 are the tenancy foundation and must land in
 order. 4/5 depend on 3. 6 depends on 2 (+3 for the staff-side). 7

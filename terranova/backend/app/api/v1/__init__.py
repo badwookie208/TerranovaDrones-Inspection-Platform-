@@ -12,6 +12,7 @@ from app.api.v1 import (
     defects,
     feedback,
     inspections,
+    invoices,
     leads,
     organizations,
     pilots,
@@ -40,4 +41,5 @@ api_router.include_router(users.router)
 api_router.include_router(leads.router)
 api_router.include_router(pilots.router)
 api_router.include_router(quotes.router)
+api_router.include_router(invoices.router)
 api_router.include_router(clerk_webhooks.router)
