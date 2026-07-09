@@ -5,6 +5,7 @@ import { Upload } from 'lucide-react';
 import { useRef } from 'react';
 import { toast } from 'sonner';
 
+import { OrgStructureCard } from '@/components/org-structure-card';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Button } from '@/components/ui/button';
@@ -120,6 +121,8 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <OrgStructureCard />
 
       <Card>
         <CardHeader>
