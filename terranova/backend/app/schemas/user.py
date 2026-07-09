@@ -15,3 +15,8 @@ class UserRead(BaseModel):
     role: str
     created_at: datetime
     updated_at: datetime
+
+
+class UserMove(BaseModel):
+    """Assign a user to another org node in the caller's tree (org-hierarchy PR 4b)."""
+    organization_id: UUID

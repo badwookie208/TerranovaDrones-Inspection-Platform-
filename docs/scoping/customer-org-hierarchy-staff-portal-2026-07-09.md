@@ -156,8 +156,20 @@ introduce invoices.
    non-accessible target / 403 non-admin). `OrganizationRead` now exposes
    `parent_org_id`. Drift-guard (`test_every_authenticated_route_has_isolation_coverage`)
    updated with the 3 new routes. Tests: `test_suborg_management.py`.
-   **Deferred to PR 4b:** assign a user to a sub-org node (user-management
-   surface) + the **web UI for the org tree** (this PR is backend-only).
+   Split into follow-ups: **PR 4b** (assign-user-to-node backend) + **PR 4c**
+   (org-tree web UI).
+   **PR 4b as shipped (2026-07-09):** `POST /users/{user_id}/move`
+   (`UserMove` schema) — assign a user to another org node in the caller's
+   accessible tree. Gated staff-or-admin; both the user's current org and
+   the target must be accessible (404 non-accessible user / 422
+   non-accessible target / 403 non-admin). Drift-guard + `test_user_assignment.py`.
+   **PR 4c as shipped (2026-07-09) — frontend:** an "Organization structure"
+   card on `/settings` (`components/org-structure-card.tsx` +
+   `hooks/use-org-hierarchy.ts`) — lists the sub-org tree and, for admins,
+   an inline create-sub-org form (name → client-slugified). Playwright
+   `e2e/org-structure.spec.ts` (create flow + non-admin form hidden).
+   **Still deferred:** move-site / move-user UI controls (backend exists;
+   the settings card shows the tree + create only for now).
 5. **PR 5 — Customer visibility gating.** `visible_to_customer` flag +
    staff publish/unpublish controls + customer reads filtered. May split
    per record type.

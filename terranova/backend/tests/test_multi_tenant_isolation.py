@@ -574,6 +574,11 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # Org user list (admin-gated; org-scoped by user.organization_id) — used by
     # the site-technicians assignment UI. Tested in test_users_list.py.
     ("GET", "/api/v1/users"),
+    # Assign a user to a sub-org node (org-hierarchy PR 4b) — both the user's
+    # current org and the target must be in the caller's accessible tree
+    # (staff → any; admin → own subtree): 404 non-accessible user, 422
+    # non-accessible target, 403 non-admin. Tested in test_user_assignment.py.
+    ("POST", "/api/v1/users/{user_id}/move"),
     # Substation-defect batch ingestion. Multi-tenant isolation
     # enforced inside `defect_service.batch_ingest_substation_defects`
     # via the `Inspection JOIN Site WHERE Site.organization_id = :org`
