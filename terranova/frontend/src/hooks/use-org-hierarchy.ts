@@ -59,3 +59,68 @@ export function useCreateSubOrgMutation(parentOrgId: string | undefined) {
       qc.invalidateQueries({ queryKey: ['sub-orgs', parentOrgId] }),
   });
 }
+
+export interface OrgUser {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: string;
+  organization_id: string;
+}
+
+/** Users in the caller's org (GET /users) — for the assign-to-sub-org picker. */
+export function useOrgUsersQuery() {
+  const api = useApiClient();
+  return useQuery({
+    queryKey: ['org-users'],
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET('/api/v1/users');
+      if (res.error) throw new Error('Failed to load users');
+      return res.data as OrgUser[];
+    },
+  });
+}
+
+function _moveError(res: { error?: unknown }, fallback: string): never {
+  const detail =
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (res.error as any)?.detail ?? fallback;
+  throw new Error(typeof detail === 'string' ? detail : fallback);
+}
+
+/** Move a site to another org node (POST /sites/{id}/move). */
+export function useMoveSiteMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { siteId: string; organizationId: string }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).POST(
+        `/api/v1/sites/${input.siteId}/move`,
+        { body: { organization_id: input.organizationId } },
+      );
+      if (res.error) _moveError(res, 'Failed to move site');
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['sites'] }),
+  });
+}
+
+/** Move a user to another org node (POST /users/{id}/move). */
+export function useMoveUserMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { userId: string; organizationId: string }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).POST(
+        `/api/v1/users/${input.userId}/move`,
+        { body: { organization_id: input.organizationId } },
+      );
+      if (res.error) _moveError(res, 'Failed to move user');
+      return res.data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['org-users'] }),
+  });
+}
