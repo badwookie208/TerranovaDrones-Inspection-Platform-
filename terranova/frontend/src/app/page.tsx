@@ -75,14 +75,29 @@ export default function Home() {
           className="text-4xl font-semibold tracking-tight lg:text-5xl"
           data-testid="landing-hero-headline"
         >
-          Solar and substation drone inspections,
+          Solar drone inspections,
           <br className="hidden sm:inline" /> built by field techs.
         </h1>
         <p className="mt-4 max-w-2xl text-lg text-muted-foreground">
-          Catch hot spots and bushing faults before they cost you a truck roll.
-          Findings ranked by financial impact, reports your asset team can act
-          on the same day.
+          Catch hot spots before they cost you a truck roll — findings ranked by
+          dollars recovered, and reports your asset team can act on the same day.
         </p>
+        <div
+          className="mt-8 max-w-2xl rounded-lg border border-primary/30 bg-primary/5 p-4"
+          data-testid="landing-substation-wedge"
+        >
+          <div className="flex items-center gap-2 text-primary">
+            <Zap className="h-4 w-4" />
+            <span className="text-xs font-semibold uppercase tracking-wider">
+              Substations too
+            </span>
+          </div>
+          <p className="mt-2 text-sm text-muted-foreground">
+            NERC CIP-aware substation inspections where your plant data stays on
+            your own machines — no vendor-cloud legal review to get started. A
+            compliance posture full-cloud platforms can&apos;t offer.
+          </p>
+        </div>
         <div className="mt-8 flex flex-wrap gap-3">
           <Button asChild size="lg">
             <Link href="/sign-up">Get started</Link>
