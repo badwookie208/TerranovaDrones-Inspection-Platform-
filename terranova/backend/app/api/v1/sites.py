@@ -10,7 +10,7 @@ from app.middleware.auth import CurrentUser, get_current_user, require_role
 from app.schemas.common import Paginated
 from app.schemas.site import SiteCreate, SiteRead, SiteUpdate
 from app.schemas.technician import TechnicianAssign, TechnicianRead
-from app.services import site_access, site_service
+from app.services import org_access, site_access, site_service
 
 router = APIRouter(prefix="/sites", tags=["sites"])
 
@@ -28,8 +28,9 @@ async def list_sites(
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[SiteRead]:
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     items, total = await site_service.list_for_org(
-        session, user.organization_id, page, page_size, vertical=vertical,
+        session, org_ids, page, page_size, vertical=vertical,
         visible_sites=visible,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
@@ -51,8 +52,9 @@ async def get_site(
     session: AsyncSession = Depends(get_db),
 ) -> SiteRead:
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await site_service.get(
-        session, user.organization_id, site_id, visible_sites=visible
+        session, org_ids, site_id, visible_sites=visible
     )
 
 

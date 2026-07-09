@@ -115,7 +115,7 @@ async def _verify_inspection_in_org(
 
 async def list_for_org(
     session: AsyncSession,
-    org_id: UUID,
+    org_ids: set[UUID],
     site_id: UUID | None,
     inspection_id: UUID | None,
     severity_min: int | None,
@@ -131,7 +131,7 @@ async def list_for_org(
         select(Defect)
         .join(Inspection, Defect.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
-        .where(Site.organization_id == org_id)
+        .where(Site.organization_id.in_(org_ids))
     )
     if visible_sites is not None:
         base = base.where(Inspection.site_id.in_(visible_sites))
@@ -171,12 +171,12 @@ async def list_for_org(
 
 async def get(
     session: AsyncSession,
-    org_id: UUID,
+    org_ids: set[UUID],
     defect_id: UUID,
     user_role: str | None = None,
     visible_sites: set[UUID] | None = None,
 ) -> DefectRead:
-    d = await _load(session, org_id, defect_id, visible_sites)
+    d = await _load(session, org_ids, defect_id, visible_sites)
     # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/unknown
     # defect get 404 (same information-theoretic isolation as multi-
     # tenant boundaries — discriminating 403/404 would leak existence).
@@ -361,7 +361,7 @@ async def update(
     payload: DefectUpdate,
     actor_user_id: UUID,
 ) -> DefectRead:
-    d = await _load(session, org_id, defect_id)
+    d = await _load(session, {org_id}, defect_id)
     data = payload.model_dump(exclude_unset=True)
 
     if "status" in data and data["status"] is not None:
@@ -389,7 +389,7 @@ async def update(
 
 
 async def delete(session: AsyncSession, org_id: UUID, defect_id: UUID) -> None:
-    d = await _load(session, org_id, defect_id)
+    d = await _load(session, {org_id}, defect_id)
     # Tombstone so the mobile offline client can prune this defect on sync.
     site_id = (
         await session.execute(
@@ -420,11 +420,11 @@ _ASSET_PATH_SQL = text(
 
 
 async def get_asset_path(
-    session: AsyncSession, org_id: UUID, defect_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], defect_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> AssetPath:
     """Walk the parent_id chain from the defect's asset up to the site root."""
-    defect = await _load(session, org_id, defect_id, visible_sites)
+    defect = await _load(session, org_ids, defect_id, visible_sites)
     if defect.asset_id is None:
         return AssetPath(defect_id=defect.id, crumbs=[])
 
@@ -456,7 +456,7 @@ async def attach_photo(
     Storage key: sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}{suffix}
     where {n} is the count of existing field_photo notes + 1.
     """
-    defect = await _load(session, org_id, defect_id)
+    defect = await _load(session, {org_id}, defect_id)
 
     # Resolve site_id for the path
     site_id = (
@@ -496,14 +496,14 @@ async def attach_photo(
 
 
 async def _load(
-    session: AsyncSession, org_id: UUID, defect_id: UUID,
+    session: AsyncSession, org_ids: set[UUID], defect_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> Defect:
     stmt = (
         select(Defect)
         .join(Inspection, Defect.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
-        .where(Defect.id == defect_id, Site.organization_id == org_id)
+        .where(Defect.id == defect_id, Site.organization_id.in_(org_ids))
     )
     if visible_sites is not None:
         stmt = stmt.where(Site.id.in_(visible_sites))

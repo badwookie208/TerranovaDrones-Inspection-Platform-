@@ -105,6 +105,22 @@ introduce invoices.
    `IN accessible_org_ids`. Extend the isolation suite hard: parent sees
    children; **sibling CANNOT see sibling**; leaf sees only itself;
    staff sees all. `security-reviewer` pass required.
+   **As shipped (2026-07-09):** scoped to the CORE customer surfaces —
+   `site` / `inspection` / `defect` / `report` / `report_job` /
+   `dashboard` read services + routes — plus the API-level isolation
+   suite (`tests/test_org_hierarchy_isolation.py`). Reads take
+   `org_ids: set[UUID]` and filter `.organization_id.in_(org_ids)`;
+   the route computes `accessible_org_ids`. **Writes stay own-org**
+   (`_load(session, {org_id}, …)`) — a parent admin reads but can't
+   mutate a child (test-pinned). Key safety property: the change only
+   ever EXPANDS a caller's scope to their own descendants, so it cannot
+   create a sibling/cross-tenant leak. **Deferred to PR 2b (safe —
+   under-exposed, no leak):** the peripheral reads
+   `acceptance_service`, `punch_list_service` / `punch_list_pdf`,
+   `managed_flight_service`, `contractor_service`, `asset_service`,
+   `audit_log_service`, `site_yoy_service` still filter `== org` — a
+   parent simply doesn't yet roll those up. `list_recent_jobs_for_org`
+   (unrouted) already converted.
 3. **PR 3 — Terranova staff role.** `is_platform_staff` + `require_staff`
    + staff bypass in `accessible_org_ids` + audit every staff mutation +
    migrate the admin-cross-org endpoints (quotes, leads) to

@@ -1,7 +1,9 @@
-"""Portfolio dashboard aggregations — scoped to a single organization.
+"""Portfolio dashboard aggregations — scoped to the caller's org subtree.
 
-All queries join through Site.organization_id; the route layer enforces that
-org via the authenticated user, so callers can't peek across tenants.
+All queries join through Site.organization_id; the route layer passes the
+accessible org set (own org + sub-orgs) via the authenticated user, so a
+parent org's dashboard rolls up its sub-orgs while callers can't peek across
+tenants (siblings excluded).
 """
 from __future__ import annotations
 
@@ -32,7 +34,7 @@ _OPEN_STATUSES = (
 
 async def build_portfolio(
     session: AsyncSession,
-    org_id: UUID,
+    org_ids: set[UUID],
     since: datetime | None,
 ) -> PortfolioDashboard:
     now = datetime.now(timezone.utc)
@@ -42,7 +44,7 @@ async def build_portfolio(
     # 1. Sites count
     total_sites = (
         await session.execute(
-            select(func.count(Site.id)).where(Site.organization_id == org_id)
+            select(func.count(Site.id)).where(Site.organization_id.in_(org_ids))
         )
     ).scalar_one()
 
@@ -54,7 +56,7 @@ async def build_portfolio(
             .join(Inspection, Defect.inspection_id == Inspection.id)
             .join(Site, Inspection.site_id == Site.id)
             .where(
-                Site.organization_id == org_id,
+                Site.organization_id.in_(org_ids),
                 Defect.status.in_(_OPEN_STATUSES),
             )
         )
@@ -68,7 +70,7 @@ async def build_portfolio(
             .join(Inspection, Defect.inspection_id == Inspection.id)
             .join(Site, Inspection.site_id == Site.id)
             .where(
-                Site.organization_id == org_id,
+                Site.organization_id.in_(org_ids),
                 Defect.severity >= 4,
                 Defect.status.in_(_OPEN_STATUSES),
             )
@@ -82,7 +84,7 @@ async def build_portfolio(
             .select_from(Inspection)
             .join(Site, Inspection.site_id == Site.id)
             .where(
-                Site.organization_id == org_id,
+                Site.organization_id.in_(org_ids),
                 Inspection.status == InspectionStatus.PROCESSED,
                 Inspection.inspection_date >= thirty_days_ago,
             )
@@ -115,7 +117,7 @@ async def build_portfolio(
                 Defect.status.in_(_OPEN_STATUSES),
             ),
         )
-        .where(Site.organization_id == org_id)
+        .where(Site.organization_id.in_(org_ids))
         .group_by(Site.id, Site.name, Site.capacity_mw)
         .order_by(desc("annual_loss"))
         .limit(50)
@@ -146,7 +148,7 @@ async def build_portfolio(
         .select_from(Inspection)
         .join(Site, Inspection.site_id == Site.id)
         .where(
-            Site.organization_id == org_id,
+            Site.organization_id.in_(org_ids),
             Inspection.status == InspectionStatus.PROCESSED,
             Inspection.updated_at >= since,
         )
@@ -165,7 +167,7 @@ async def build_portfolio(
         .join(Inspection, Defect.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
         .where(
-            Site.organization_id == org_id,
+            Site.organization_id.in_(org_ids),
             Defect.severity >= 4,
             Defect.created_at >= since,
         )
@@ -184,7 +186,7 @@ async def build_portfolio(
         .join(Inspection, Report.inspection_id == Inspection.id)
         .join(Site, Inspection.site_id == Site.id)
         .where(
-            Site.organization_id == org_id,
+            Site.organization_id.in_(org_ids),
             Report.created_at >= since,
         )
         .order_by(Report.created_at.desc())

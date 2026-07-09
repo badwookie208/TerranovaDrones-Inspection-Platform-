@@ -315,30 +315,31 @@ async def reclaim_stuck_jobs(
 
 
 async def get_job(
-    session: AsyncSession, *, org_id: UUID, job_id: int
+    session: AsyncSession, *, org_ids: set[UUID], job_id: int
 ) -> ReportJob | None:
-    """Org-scoped fetch used by the poll endpoint. Returns None if the
-    job doesn't exist OR belongs to a different org (404 not 403 per
-    the multi-tenant info-theoretic pattern from #159)."""
+    """Org-subtree-scoped fetch used by the poll endpoint. Returns None if the
+    job doesn't exist OR is outside the caller's accessible org set (404 not
+    403 per the multi-tenant info-theoretic pattern from #159)."""
     return (
         await session.execute(
             select(ReportJob).where(
                 ReportJob.id == job_id,
-                ReportJob.organization_id == org_id,
+                ReportJob.organization_id.in_(org_ids),
             )
         )
     ).scalar_one_or_none()
 
 
 async def list_recent_jobs_for_org(
-    session: AsyncSession, *, org_id: UUID, limit: int = 50
+    session: AsyncSession, *, org_ids: set[UUID], limit: int = 50
 ) -> list[ReportJob]:
-    """Admin observability query — most-recent-first for a specific org."""
+    """Admin observability query — most-recent-first across the caller's
+    accessible org set (own org + sub-orgs)."""
     return list(
         (
             await session.execute(
                 select(ReportJob)
-                .where(ReportJob.organization_id == org_id)
+                .where(ReportJob.organization_id.in_(org_ids))
                 .order_by(ReportJob.created_at.desc())
                 .limit(limit)
             )
