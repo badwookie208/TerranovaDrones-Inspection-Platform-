@@ -154,6 +154,9 @@ async def build_report_view_model(
             select(Defect, DefectType)
             .join(DefectType, Defect.defect_type_id == DefectType.id)
             .where(Defect.inspection_id == insp.id)
+            # Customer-visibility gate (PR 5): the report is the customer's
+            # deliverable — staff-hidden defects are never rendered into it.
+            .where(Defect.visible_to_customer.is_(True))
             .order_by(Defect.severity.desc(), Defect.created_at.desc())
         )
     ).all()
@@ -204,7 +207,11 @@ async def build_report_view_model(
     if prev is not None:
         prev_defects = (
             await session.execute(
-                select(Defect).where(Defect.inspection_id == prev.id)
+                select(Defect)
+                .where(Defect.inspection_id == prev.id)
+                # Customer-visibility gate (PR 5): prior-inspection comparison
+                # in the customer report also excludes hidden defects.
+                .where(Defect.visible_to_customer.is_(True))
             )
         ).scalars().all()
         prev_total = len(prev_defects)

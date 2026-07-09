@@ -504,6 +504,10 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # POST /api/v1/defects/{defect_id}/photos handled by an existing
     # cross-tenant test in test_defect_photo_endpoint.py.
     ("POST", "/api/v1/defects/{defect_id}/photos"),
+    # Customer-visibility toggle (org-hierarchy PR 5) — require_staff (staff
+    # span all orgs by design); a non-staff caller is 403. Publish/unpublish
+    # a defect from the customer's view. Tested in test_defect_visibility.py.
+    ("POST", "/api/v1/defects/{defect_id}/visibility"),
     # Assets
     ("GET", "/api/v1/assets"),
     ("POST", "/api/v1/assets"),

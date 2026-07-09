@@ -18,7 +18,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Defect, Inspection, InspectionStatus, Site
@@ -57,7 +57,15 @@ async def get_site_yoy(
             ).label("annual_loss"),
         )
         .select_from(Inspection)
-        .outerjoin(Defect, Defect.inspection_id == Inspection.id)
+        .outerjoin(
+            Defect,
+            and_(
+                Defect.inspection_id == Inspection.id,
+                # Customer-visibility gate (PR 5): YoY per-severity counts +
+                # annual-loss exclude staff-hidden defects.
+                Defect.visible_to_customer.is_(True),
+            ),
+        )
         .where(
             Inspection.site_id == site_id,
             Inspection.status == InspectionStatus.PROCESSED,

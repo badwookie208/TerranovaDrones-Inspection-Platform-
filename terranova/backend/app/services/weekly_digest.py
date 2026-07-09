@@ -76,6 +76,9 @@ async def compute_org_stats(
             Site.organization_id == org_id,
             Defect.created_at >= window_start,
             Defect.created_at < window_end,
+            # Customer-visibility gate (PR 5): the customer's weekly digest
+            # counts + loss exclude staff-hidden defects.
+            Defect.visible_to_customer.is_(True),
         )
     )
 
@@ -99,6 +102,7 @@ async def compute_org_stats(
                 Site.organization_id == org_id,
                 Defect.created_at >= window_start,
                 Defect.created_at < window_end,
+                Defect.visible_to_customer.is_(True),
             )
         )
     ).scalar_one()
@@ -153,6 +157,9 @@ async def compute_org_stats(
                 Site.organization_id == org_id,
                 Defect.created_at >= window_start,
                 Defect.created_at < window_end,
+                # Customer-visibility gate (PR 5): the top-sites loss ranking
+                # in the customer digest excludes staff-hidden defects too.
+                Defect.visible_to_customer.is_(True),
             )
             .group_by(Site.name)
             .order_by(func.sum(Defect.estimated_annual_loss_usd).desc())
