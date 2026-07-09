@@ -168,8 +168,16 @@ introduce invoices.
    `hooks/use-org-hierarchy.ts`) — lists the sub-org tree and, for admins,
    an inline create-sub-org form (name → client-slugified). Playwright
    `e2e/org-structure.spec.ts` (create flow + non-admin form hidden).
-   **Still deferred:** move-site / move-user UI controls (backend exists;
-   the settings card shows the tree + create only for now).
+   **PR 8 (follow-up, 2026-07-09) shipped the move-site / move-user UI:** an
+   "Assign to a sub-organization" card on `/settings`
+   (`components/assign-to-suborg-card.tsx` + `useMoveSiteMutation` /
+   `useMoveUserMutation` / `useOrgUsersQuery` in `use-org-hierarchy.ts`) —
+   admin-only, shown once a sub-org exists; pick a site/person + a target
+   sub-org → `POST /sites|users/{id}/move`. Playwright
+   `e2e/assign-to-suborg.spec.ts`. (Moving items already IN a sub-org needs
+   subtree-aware `GET /users`/`/sites` list pickers — the current pickers
+   list the parent org's own items, which covers the primary "move down into
+   a sub-org" flow.)
 5. **PR 5 — Customer visibility gating.** `visible_to_customer` flag +
    staff publish/unpublish controls + customer reads filtered. May split
    per record type.

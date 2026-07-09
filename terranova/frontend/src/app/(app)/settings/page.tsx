@@ -5,6 +5,7 @@ import { Upload } from 'lucide-react';
 import { useRef } from 'react';
 import { toast } from 'sonner';
 
+import { AssignToSubOrgCard } from '@/components/assign-to-suborg-card';
 import { OrgStructureCard } from '@/components/org-structure-card';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
@@ -123,6 +124,8 @@ export default function SettingsPage() {
       </Card>
 
       <OrgStructureCard />
+
+      <AssignToSubOrgCard />
 
       <Card>
         <CardHeader>
