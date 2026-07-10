@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   BarChart3,
   ClipboardList,
+  Banknote,
   FileSpreadsheet,
   FileText,
   HelpCircle,
@@ -43,6 +44,7 @@ const NAV: ReadonlyArray<NavItem> = [
   { href: '/reports', label: 'Reports', icon: FileText },
   { href: '/quotes', label: 'My quotes', icon: FileSpreadsheet },
   { href: '/admin/quotes', label: 'Quotes', icon: FileSpreadsheet, staffOnly: true },
+  { href: '/admin/invoices', label: 'Billing', icon: Banknote, staffOnly: true },
   { href: '/invoices', label: 'Invoices', icon: Receipt },
   { href: '/audit', label: 'Audit log', icon: History, roles: ['admin'] },
   { href: '/settings', label: 'Settings', icon: Settings },
