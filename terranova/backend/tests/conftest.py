@@ -38,6 +38,7 @@ from app.db.models import (  # noqa: E402
     Base,
     DefectType,
     Organization,
+    Pilot,
     User,
     UserRole,
     VerticalType,
@@ -222,6 +223,30 @@ async def seeded_other_org(db):
     await db.commit()
     await db.refresh(org)
     return org, user
+
+
+@pytest_asyncio.fixture
+async def seeded_pilot(db):
+    """An active marketplace pilot with a linked Clerk identity, reachable via
+    `pilot_headers` (dev-pilot- bypass). West Texas home base so the geo-match
+    tests and the seeded-site fixtures line up. Returns the Pilot row."""
+    pilot = Pilot(
+        name="Pat Pilot",
+        email="pilot@test.dev",
+        clerk_user_id="pilot_test_clerk",
+        home_location="SRID=4326;POINT(-102.1 31.9)",
+        service_radius_km=300.0,
+        status="active",
+    )
+    db.add(pilot)
+    await db.commit()
+    await db.refresh(pilot)
+    return pilot
+
+
+@pytest.fixture
+def pilot_headers():
+    return {"Authorization": "Bearer dev-pilot-pilot@test.dev"}
 
 
 @pytest.fixture

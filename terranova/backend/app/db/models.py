@@ -252,6 +252,11 @@ class Pilot(Base, TimestampMixin):
     id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    # Clerk subject the pilot authenticates as in the self-service portal
+    # (`get_current_pilot`, auth Model A — PR δ.1). Nullable + unique: a pilot
+    # exists (seeded by email) before its login is provisioned; NULLs are
+    # distinct in Postgres so many unlinked pilots coexist.
+    clerk_user_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     # D2 vetting bar: one of part107_insured | part107_ir_insured | ir_l2_expert.
     credential_level: Mapped[str] = mapped_column(
         String(32), nullable=False, default="part107_ir_insured",
