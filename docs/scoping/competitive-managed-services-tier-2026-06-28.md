@@ -9,9 +9,13 @@ Option A** (AskUserQuestion 2026-07-10): add `pilots.clerk_user_id` + a separate
 never leak into org-member queries; the founder's one Clerk account maps to both
 his staff `User` and his `Pilot` row. (Option B — a `pilot` UserRole + synthetic
 org — rejected: bends the org model, more isolation surface.) **δ decomposed
-into 3 stacked PRs** (small-bite): **δ.1** backend auth foundation
-(`clerk_user_id` migration + `get_current_pilot` + `GET /pilot/me` +
-`GET /pilot/requests`, security-reviewer gate) → **δ.2** backend actions
+into 3 stacked PRs** (small-bite): **δ.1 SHIPPED (#333, in CI 2026-07-10)** —
+backend auth foundation (migration 0023 `pilots.clerk_user_id` nullable+unique;
+`get_current_pilot` dep w/ `dev-pilot-<email>` bypass + active-only gate;
+`GET /pilot/me` + `GET /pilot/requests` scoped to caller's `pilot_id`, newest-
+first + `?status=` filter; isolation drift-guard entries; **security-reviewer
+gate PASSED no findings**; migration round-trips on scratch PostGIS; full suite
+556 green) → **δ.2** backend actions
 (`POST /pilot/requests/{id}/accept|decline|complete` state machine + pilot audit
 events) → **δ.3** frontend `/pilots/` portal (login + queue + accept/decline/
 complete, Playwright). Prior: ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop
