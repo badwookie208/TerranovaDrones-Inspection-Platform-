@@ -27,14 +27,17 @@ logger = structlog.get_logger(__name__)
 
 
 async def _verify_inspection_in_org(
-    session: AsyncSession, *, org_id, inspection_id
+    session: AsyncSession, *, org_ids, inspection_id
 ) -> Inspection:
-    """404 (not 403) when the inspection isn't in the caller's org."""
+    """404 (not 403) when the inspection isn't in the caller's accessible orgs."""
     insp = (
         await session.execute(
             select(Inspection)
             .join(Site, Inspection.site_id == Site.id)
-            .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+            .where(
+                Inspection.id == inspection_id,
+                Site.organization_id.in_(org_ids),
+            )
         )
     ).scalar_one_or_none()
     if insp is None:
@@ -85,8 +88,9 @@ async def request_flight(
     inspection_id,
     payload: ManagedFlightRequestCreate,
 ) -> ManagedFlightRequestRead:
+    # Write path — scoped to the caller's own org.
     await _verify_inspection_in_org(
-        session, org_id=org_id, inspection_id=inspection_id
+        session, org_ids={org_id}, inspection_id=inspection_id
     )
     pilot = await _active_pilot(session, payload.pilot_id)
 
@@ -106,13 +110,13 @@ async def request_flight(
 
 
 async def get_for_inspection(
-    session: AsyncSession, org_id, inspection_id
+    session: AsyncSession, org_ids, inspection_id
 ) -> ManagedFlightRequestDetail | None:
     """The latest managed-flight request on an inspection (with the pilot), or
-    None if none exists. Org-scoped: 404 when the inspection isn't the
-    caller's. Readable by any org member — this is the customer-facing view."""
+    None if none exists. Org-subtree-scoped: 404 when the inspection isn't in
+    the caller's accessible orgs. Readable by any org member — customer-facing."""
     await _verify_inspection_in_org(
-        session, org_id=org_id, inspection_id=inspection_id
+        session, org_ids=org_ids, inspection_id=inspection_id
     )
     row = (
         await session.execute(

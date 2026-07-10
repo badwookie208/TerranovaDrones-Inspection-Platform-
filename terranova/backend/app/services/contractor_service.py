@@ -22,9 +22,9 @@ def _to_read(c: Contractor) -> ContractorRead:
 
 
 async def list_for_org(
-    session: AsyncSession, org_id: UUID, page: int, page_size: int,
+    session: AsyncSession, org_ids: set[UUID], page: int, page_size: int,
 ) -> tuple[list[ContractorRead], int]:
-    base = select(Contractor).where(Contractor.organization_id == org_id)
+    base = select(Contractor).where(Contractor.organization_id.in_(org_ids))
     total = (
         await session.execute(select(func.count()).select_from(base.subquery()))
     ).scalar_one()
@@ -37,9 +37,9 @@ async def list_for_org(
 
 
 async def get(
-    session: AsyncSession, org_id: UUID, contractor_id: UUID
+    session: AsyncSession, org_ids: set[UUID], contractor_id: UUID
 ) -> ContractorRead:
-    return _to_read(await _load(session, org_id, contractor_id))
+    return _to_read(await _load(session, org_ids, contractor_id))
 
 
 async def create(
@@ -60,7 +60,7 @@ async def update(
     contractor_id: UUID,
     payload: ContractorUpdate,
 ) -> ContractorRead:
-    contractor = await _load(session, org_id, contractor_id)
+    contractor = await _load(session, {org_id}, contractor_id)
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(contractor, k, v)
     await session.commit()
@@ -71,18 +71,18 @@ async def update(
 async def delete(
     session: AsyncSession, org_id: UUID, contractor_id: UUID
 ) -> None:
-    contractor = await _load(session, org_id, contractor_id)
+    contractor = await _load(session, {org_id}, contractor_id)
     await session.delete(contractor)
     await session.commit()
 
 
 async def _load(
-    session: AsyncSession, org_id: UUID, contractor_id: UUID
+    session: AsyncSession, org_ids: set[UUID], contractor_id: UUID
 ) -> Contractor:
     result = await session.execute(
         select(Contractor).where(
             Contractor.id == contractor_id,
-            Contractor.organization_id == org_id,
+            Contractor.organization_id.in_(org_ids),
         )
     )
     contractor = result.scalar_one_or_none()

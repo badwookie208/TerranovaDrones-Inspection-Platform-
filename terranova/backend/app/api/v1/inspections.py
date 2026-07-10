@@ -76,8 +76,9 @@ async def get_inspection_acceptance(
     show pass/conditional/fail on post-commissioning inspections). Org-scoped;
     404 if the inspection isn't in the caller's org."""
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     result = await acceptance_service.compute_inspection_acceptance(
-        session, org_id=user.organization_id, inspection_id=inspection_id,
+        session, org_ids=org_ids, inspection_id=inspection_id,
         visible_sites=visible,
     )
     return AcceptanceRead(**result.to_dict())
@@ -92,8 +93,9 @@ async def download_punch_list_csv(
     """Download the EPC punch-list (per-defect remediation list) as CSV.
     Org-scoped; 404 if the inspection isn't in the caller's org."""
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     csv_text, filename = await punch_list_service.build_punch_list_csv(
-        session, org_id=user.organization_id, inspection_id=inspection_id,
+        session, org_ids=org_ids, inspection_id=inspection_id,
         visible_sites=visible,
     )
     return Response(
@@ -111,8 +113,9 @@ async def download_punch_list_pdf(
 ) -> Response:
     """Download the branded EPC punch-list as PDF. Org-scoped (404 cross-org)."""
     visible = await site_access.visible_site_ids(session, user)
+    org_ids = await org_access.accessible_org_ids(session, user)
     pdf_bytes, filename = await punch_list_pdf.build_and_render_pdf(
-        session, org_id=user.organization_id, inspection_id=inspection_id,
+        session, org_ids=org_ids, inspection_id=inspection_id,
         visible_sites=visible,
     )
     return Response(
@@ -208,6 +211,7 @@ async def get_managed_flight(
 
     Readable by any org member (customer-facing "who's flying my site" row).
     Org-scoped: 404 when the inspection isn't the caller's."""
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await managed_flight_service.get_for_inspection(
-        session, user.organization_id, inspection_id,
+        session, org_ids, inspection_id,
     )

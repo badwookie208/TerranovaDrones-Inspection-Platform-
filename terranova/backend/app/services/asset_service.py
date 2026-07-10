@@ -131,7 +131,7 @@ async def _verify_site_in_org(
 
 async def list_for_org(
     session: AsyncSession,
-    org_id: UUID,
+    org_ids: set[UUID],
     site_id: UUID | None,
     parent_id: UUID | None,
     asset_type: str | None,
@@ -139,7 +139,7 @@ async def list_for_org(
     page_size: int,
 ) -> tuple[list[AssetRead], int]:
     base = select(Asset).join(Site, Asset.site_id == Site.id).where(
-        Site.organization_id == org_id
+        Site.organization_id.in_(org_ids)
     )
     if site_id is not None:
         base = base.where(Asset.site_id == site_id)
@@ -159,8 +159,8 @@ async def list_for_org(
     return [_to_read(a) for a in result.scalars().all()], total
 
 
-async def get(session: AsyncSession, org_id: UUID, asset_id: UUID) -> AssetRead:
-    asset = await _load(session, org_id, asset_id)
+async def get(session: AsyncSession, org_ids: set[UUID], asset_id: UUID) -> AssetRead:
+    asset = await _load(session, org_ids, asset_id)
     return _to_read(asset)
 
 
@@ -206,7 +206,7 @@ async def update(
     asset_id: UUID,
     payload: AssetUpdate,
 ) -> AssetRead:
-    asset = await _load(session, org_id, asset_id)
+    asset = await _load(session, {org_id}, asset_id)
     data = payload.model_dump(exclude_unset=True)
     if "asset_type" in data and data["asset_type"] is not None:
         asset.asset_type = _asset_type_from_str(data.pop("asset_type"))
@@ -244,16 +244,16 @@ async def update(
 
 
 async def delete(session: AsyncSession, org_id: UUID, asset_id: UUID) -> None:
-    asset = await _load(session, org_id, asset_id)
+    asset = await _load(session, {org_id}, asset_id)
     await session.delete(asset)
     await session.commit()
 
 
-async def _load(session: AsyncSession, org_id: UUID, asset_id: UUID) -> Asset:
+async def _load(session: AsyncSession, org_ids: set[UUID], asset_id: UUID) -> Asset:
     result = await session.execute(
         select(Asset)
         .join(Site, Asset.site_id == Site.id)
-        .where(Asset.id == asset_id, Site.organization_id == org_id)
+        .where(Asset.id == asset_id, Site.organization_id.in_(org_ids))
     )
     asset = result.scalar_one_or_none()
     if not asset:

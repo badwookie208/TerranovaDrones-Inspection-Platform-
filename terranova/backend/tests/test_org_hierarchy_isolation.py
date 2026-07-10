@@ -183,3 +183,40 @@ async def test_parent_cannot_mutate_child_site(client, hierarchy):
         headers=_hdr("orsted-admin@t.dev"),
     )
     assert delete.status_code == 404
+
+
+# ---- Peripheral endpoints also roll up (PR 2b) ---------------------------
+
+
+async def test_parent_rolls_up_child_contractor(client, hierarchy):
+    """A peripheral read (contractors) rolls up to the parent post-PR-2b: a
+    contractor created in the Permian sub-org is visible to the Orsted parent
+    but NOT to the Sparta sibling or an unrelated tenant."""
+    made = await client.post(
+        "/api/v1/contractors",
+        headers=_hdr("permian-admin@t.dev"),
+        json={"name": "Permian EPC"},
+    )
+    assert made.status_code == 201, made.text
+    cid = made.json()["id"]
+
+    # Parent sees it (roll-up).
+    parent = await client.get(
+        "/api/v1/contractors", headers=_hdr("orsted-admin@t.dev")
+    )
+    assert cid in {c["id"] for c in parent.json()["items"]}
+    assert (
+        await client.get(f"/api/v1/contractors/{cid}", headers=_hdr("orsted-admin@t.dev"))
+    ).status_code == 200
+
+    # Sibling + unrelated tenant do NOT.
+    sibling = await client.get(
+        "/api/v1/contractors", headers=_hdr("sparta-admin@t.dev")
+    )
+    assert cid not in {c["id"] for c in sibling.json()["items"]}
+    assert (
+        await client.get(f"/api/v1/contractors/{cid}", headers=_hdr("sparta-admin@t.dev"))
+    ).status_code == 404
+    assert (
+        await client.get(f"/api/v1/contractors/{cid}", headers=_hdr("other-admin@t.dev"))
+    ).status_code == 404

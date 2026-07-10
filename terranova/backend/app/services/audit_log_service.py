@@ -20,7 +20,7 @@ from app.schemas.audit_log import AuditLogList, AuditLogRead
 
 async def query_audit_log(
     session: AsyncSession,
-    organization_id: UUID,
+    org_ids: set[UUID],
     *,
     since: datetime | None = None,
     until: datetime | None = None,
@@ -31,7 +31,7 @@ async def query_audit_log(
     offset: int = 0,
 ) -> AuditLogList:
     """Page through the org-scoped audit log. Most-recent first."""
-    filters = [AuditLog.organization_id == organization_id]
+    filters = [AuditLog.organization_id.in_(org_ids)]
     if since is not None:
         filters.append(AuditLog.timestamp >= since)
     if until is not None:
@@ -65,15 +65,16 @@ async def query_audit_log(
 
 async def get_audit_log_entry(
     session: AsyncSession,
-    organization_id: UUID,
+    org_ids: set[UUID],
     entry_id: int,
 ) -> AuditLogRead | None:
-    """Single-entry drill-down. Returns None if missing or cross-org —
-    the route layer turns that into a 404 (per the multi-tenant
-    isolation pattern: 404 not 403 to avoid leaking existence)."""
+    """Single-entry drill-down. Returns None if missing or outside the
+    caller's accessible orgs — the route layer turns that into a 404 (per
+    the multi-tenant isolation pattern: 404 not 403 to avoid leaking
+    existence)."""
     stmt = select(AuditLog).where(
         AuditLog.id == entry_id,
-        AuditLog.organization_id == organization_id,
+        AuditLog.organization_id.in_(org_ids),
     )
     row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:

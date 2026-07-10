@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, require_role
 from app.schemas.audit_log import AuditLogList, AuditLogRead
-from app.services import audit_log_service
+from app.services import audit_log_service, org_access
 
 router = APIRouter(prefix="/audit-log", tags=["audit-log"])
 
@@ -32,9 +32,10 @@ async def list_audit_log(
     user: CurrentUser = Depends(require_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> AuditLogList:
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await audit_log_service.query_audit_log(
         session,
-        user.organization_id,
+        org_ids,
         since=since,
         until=until,
         resource_type=resource_type,
@@ -51,8 +52,9 @@ async def get_audit_log_entry(
     user: CurrentUser = Depends(require_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> AuditLogRead:
+    org_ids = await org_access.accessible_org_ids(session, user)
     entry = await audit_log_service.get_audit_log_entry(
-        session, user.organization_id, entry_id
+        session, org_ids, entry_id
     )
     if entry is None:
         # 404 (not 403) per the multi-tenant pattern — discriminating 403/404
