@@ -676,6 +676,15 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # (platform-scoped), verified by ::test_requests_visible_across_customer_orgs.
     ("GET", "/api/v1/pilot/me"),
     ("GET", "/api/v1/pilot/requests"),
+    # Pilot lifecycle actions (Move #4 PR δ.2) — same pilot-scoping axis: each
+    # action loads the request WHERE pilot_id == the authenticated pilot (404
+    # otherwise, so a pilot can't act on — or even confirm the existence of —
+    # another pilot's request), then guards the state machine (409 on an
+    # illegal transition). Asserted by test_pilot_actions.py
+    # (::test_action_on_other_pilots_request_404 + the transition-guard tests).
+    ("POST", "/api/v1/pilot/requests/{request_id}/accept"),
+    ("POST", "/api/v1/pilot/requests/{request_id}/decline"),
+    ("POST", "/api/v1/pilot/requests/{request_id}/complete"),
 }
 
 
