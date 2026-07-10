@@ -6,9 +6,11 @@ their own org's invoices. Customer routes (`/mine...`) are registered before
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import Organization
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user, require_staff
 from app.schemas.invoice import (
@@ -17,7 +19,7 @@ from app.schemas.invoice import (
     InvoiceRead,
     InvoiceStatusUpdate,
 )
-from app.services import invoice_service, org_access
+from app.services import invoice_pdf, invoice_service, org_access
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -86,6 +88,32 @@ async def get_my_invoice(
     if inv is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
     return invoice_service._to_read(inv)
+
+
+@router.get("/mine/{invoice_id}/pdf")
+async def get_my_invoice_pdf(
+    invoice_id: int,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """Render + stream the customer's invoice as a PDF. Org-scoped (404
+    outside the caller's accessible tree). Render-on-demand, no cache."""
+    org_ids = await org_access.accessible_org_ids(session, user)
+    inv = await invoice_service.get_for_org(session, org_ids, invoice_id)
+    if inv is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
+    org_name = (
+        await session.execute(
+            select(Organization.name).where(Organization.id == inv.organization_id)
+        )
+    ).scalar_one_or_none() or "Customer"
+    pdf_bytes = invoice_pdf.render_invoice_pdf(inv, bill_to=org_name)
+    filename = f"invoice-INV-{inv.id:05d}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 
 @router.patch("/{invoice_id}", response_model=InvoiceRead)

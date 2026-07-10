@@ -643,6 +643,10 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("PATCH", "/api/v1/invoices/{invoice_id}"),
     ("GET", "/api/v1/invoices/mine"),
     ("GET", "/api/v1/invoices/mine/{invoice_id}"),
+    # Invoice PDF (org-hierarchy PR 10) — org-scoped via get_for_org
+    # (accessible_org_ids), 404 outside the caller's tree. Tested in
+    # test_invoice_pdf.py.
+    ("GET", "/api/v1/invoices/mine/{invoice_id}/pdf"),
     # Pilots (managed-flight marketplace, Move #4 PR α.1) — the pilot
     # directory is PLATFORM-scoped, not org-scoped: pilots are shared
     # across every customer org and matched to a site by service radius.

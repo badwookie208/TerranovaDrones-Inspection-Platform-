@@ -253,7 +253,15 @@ introduce invoices.
    quote → 409 otherwise), `GET /invoices`, `PATCH /invoices/{id}` (status;
    stamps issued_at/paid_at). Customer (org-scoped): `GET /invoices/mine`,
    `GET /invoices/mine/{id}` (404 outside tree). Drift-guard + `test_invoices.py`.
-   **Deferred to PR 7b:** the customer invoice-view web UI + invoice PDF.
+   **Deferred to PR 7b:** the customer invoice-view web UI (shipped #325).
+   **Invoice PDF SHIPPED (PR 10, 2026-07-09):** `app/services/invoice_pdf.py`
+   (mirrors quote_pdf — WeasyPrint lazy, injectable `writer` for CI) +
+   `app/reporting/templates/invoice.html` (reuses quote.css) +
+   `GET /invoices/mine/{id}/pdf` (org-scoped via `get_for_org` → 404 outside
+   tree; bill-to = the invoice's org name) + a "PDF" download button on the
+   customer `/invoices` page (blob-download w/ Bearer, mirrors admin quotes).
+   Tests: `test_invoice_pdf.py` (HTML content + endpoint 200 application/pdf +
+   cross-org 404) + `customer-invoices.spec.ts` (PDF button fires the fetch).
 
 **Sequencing:** 1 → 2 → 3 are the tenancy foundation and must land in
 order. 4/5 depend on 3. 6 depends on 2 (+3 for the staff-side). 7

@@ -73,6 +73,30 @@ test('customer sees their invoices with number + status', async ({ page }) => {
   await expect(page.getByTestId('invoice-row-2')).toContainText('sent');
 });
 
+test('PDF button fetches the invoice PDF endpoint', async ({ page }) => {
+  await mockUsersMe(page, 'viewer');
+  await mockInvoices(page, [invoice(1, 'sent')]);
+  await page.route('**/api/v1/invoices/mine/1/pdf', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/pdf',
+      body: '%PDF-STUB',
+    }),
+  );
+
+  await page.goto('/invoices');
+  await expect(page.getByTestId('customer-invoices-page')).toBeVisible({
+    timeout: 10_000,
+  });
+  const [req] = await Promise.all([
+    page.waitForRequest(
+      (r) => /\/invoices\/mine\/1\/pdf$/.test(r.url()) && r.method() === 'GET',
+    ),
+    page.getByTestId('invoice-pdf-1').click(),
+  ]);
+  expect(req.url()).toContain('/invoices/mine/1/pdf');
+});
+
 test('empty state renders when there are no invoices', async ({ page }) => {
   await mockUsersMe(page, 'viewer');
   await mockInvoices(page, []);
