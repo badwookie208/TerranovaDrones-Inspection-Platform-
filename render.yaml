@@ -37,16 +37,20 @@ services:
     dockerfilePath: ./Dockerfile
     autoDeploy: true
     healthCheckPath: /health
-    # Pre-deploy: optional recovery wipe (no-op unless ALEMBIC_RECOVERY_WIPE=1)
-    # → alembic upgrade head. The recovery wipe is a one-time escape hatch
-    # for first-deploy partial-state recovery; see scripts/recovery_wipe.py
-    # docstring for usage. Once a clean deploy has succeeded, leave
-    # ALEMBIC_RECOVERY_WIPE unset (or '0') so prod data is never wiped.
-    # Observable, fail-loud migration (scripts/migrate.py) instead of a bare
-    # `alembic upgrade head`: the bare form silently no-op'd and let prod drift
-    # 8 migrations behind (2026-07-07). migrate.py logs the target DB + current
-    # revision and aborts if DATABASE_URL resolved to the localhost fallback.
-    preDeployCommand: python scripts/recovery_wipe.py && python scripts/migrate.py
+    # Pre-deploy: run the observable, fail-loud migration (scripts/migrate.py =
+    # alembic upgrade head + logs target DB & revision, aborts on the localhost
+    # fallback).
+    #
+    # MUST be a SINGLE command — NOT a `&&` chain. Render does NOT run the
+    # Pre-Deploy Command through a shell, so `a && b` is passed as argv to `a`
+    # and `b` is silently dropped. That is exactly how prod drifted 8 migrations
+    # behind undetected (found 2026-07-10): the old
+    # `recovery_wipe.py && migrate.py` ran recovery_wipe (a no-op that exits 0)
+    # and NEVER reached migrate.py, yet still reported "Pre-deploy complete!".
+    # recovery_wipe.py is a one-time manual recovery escape hatch (set
+    # ALEMBIC_RECOVERY_WIPE=1 + deploy, then unset) — run it by hand when
+    # needed; it must never sit in the every-deploy chain.
+    preDeployCommand: python scripts/migrate.py
     envVars:
       - key: ENV
         value: prod
