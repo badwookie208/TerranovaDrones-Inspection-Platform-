@@ -1,9 +1,9 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BarChart3,
   ClipboardList,
   Banknote,
   FileSpreadsheet,
@@ -71,8 +71,15 @@ export function Sidebar() {
   return (
     <aside className="hidden lg:flex h-screen w-60 shrink-0 flex-col border-r border-border bg-card">
       <div className="flex items-center gap-2 px-6 py-5">
-        <BarChart3 className="h-6 w-6 text-primary" />
-        <span className="font-semibold tracking-tight">Terranova</span>
+        <Image
+          src="/logo.png"
+          alt="Terranova Drones"
+          width={28}
+          height={28}
+          className="shrink-0"
+          priority
+        />
+        <span className="font-semibold tracking-tight">Terranova Drones</span>
       </div>
 
       <nav className="flex-1 space-y-1 px-3">
