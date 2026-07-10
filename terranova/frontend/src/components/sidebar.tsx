@@ -11,6 +11,7 @@ import {
   HelpCircle,
   History,
   LayoutDashboard,
+  Plane,
   Receipt,
   Settings,
   Sun,
@@ -21,6 +22,10 @@ import { cn } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { UserMenu } from '@/components/user-menu';
 import { useCurrentUser } from '@/hooks/use-current-user';
+import { useIsPilotQuery } from '@/hooks/use-pilot-portal';
+
+const NAV_ITEM_CLASS =
+  'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors';
 
 type NavItem = {
   href: string;
@@ -54,6 +59,7 @@ const NAV: ReadonlyArray<NavItem> = [
 export function Sidebar() {
   const pathname = usePathname();
   const { data: user } = useCurrentUser();
+  const { data: isPilot } = useIsPilotQuery();
   const role = user?.role;
   const isStaff = user?.is_platform_staff ?? false;
 
@@ -90,7 +96,7 @@ export function Sidebar() {
               key={href}
               href={href}
               className={cn(
-                'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                NAV_ITEM_CLASS,
                 active
                   ? 'bg-secondary text-foreground'
                   : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
@@ -101,6 +107,26 @@ export function Sidebar() {
             </Link>
           );
         })}
+
+        {/* Pilot portal — shown only for accounts that are also marketplace
+            pilots (gated on /pilot/me). The portal is a separate persona
+            surface with its own layout, so this is the one link into it from
+            the customer app. */}
+        {isPilot && (
+          <Link
+            href="/pilots"
+            data-testid="nav-pilot-portal"
+            className={cn(
+              NAV_ITEM_CLASS,
+              pathname.startsWith('/pilots')
+                ? 'bg-secondary text-foreground'
+                : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+            )}
+          >
+            <Plane className="h-4 w-4" />
+            Pilot portal
+          </Link>
+        )}
       </nav>
 
       <div className="border-t border-border p-3 space-y-1">

@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 
@@ -37,7 +38,17 @@ export default function PilotsLayout({ children }: { children: React.ReactNode }
   return (
     <div className="min-h-[100dvh] bg-background" data-testid="pilots-root">
       <header className="flex items-center justify-between border-b border-border px-4 py-3">
-        <span className="text-sm font-semibold">TerranovaDrones · Pilot portal</span>
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <Image
+            src="/logo.png"
+            alt="Terranova Drones"
+            width={22}
+            height={22}
+            className="shrink-0"
+            priority
+          />
+          Terranova Drones · Pilot portal
+        </span>
         <Button
           variant="outline"
           size="sm"
