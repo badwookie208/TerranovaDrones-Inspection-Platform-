@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
-import { ArrowLeft, Compass, Mail, Sparkles } from 'lucide-react';
+import Image from 'next/image';
+import { ArrowLeft, Mail, Sparkles } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,9 +20,16 @@ export default function GetStartedThanksPage() {
       <header className="border-b">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <Link href="/" className="flex items-center gap-2 text-primary">
-            <Compass className="h-5 w-5" />
+            <Image
+              src="/logo.png"
+              alt="Terranova Drones"
+              width={24}
+              height={24}
+              className="shrink-0"
+              priority
+            />
             <span className="text-sm font-semibold tracking-tight">
-              Terranova
+              Terranova Drones
             </span>
           </Link>
           <nav className="flex items-center gap-2">
@@ -80,7 +88,7 @@ export default function GetStartedThanksPage() {
 
       <footer className="border-t">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <span>&copy; Terranova</span>
+          <span>&copy; Terranova Drones</span>
           <div className="flex flex-wrap items-center gap-4">
             <Link href="/pricing" className="hover:text-foreground">
               Pricing

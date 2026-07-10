@@ -1,5 +1,6 @@
+import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowLeft, Compass } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { SignIn } from '@clerk/nextjs';
 
 export default function SignInPage() {
@@ -13,8 +14,15 @@ export default function SignInPage() {
         className="flex items-center gap-2 text-primary"
         data-testid="auth-chrome-brand"
       >
-        <Compass className="h-5 w-5" />
-        <span className="text-sm font-semibold tracking-tight">Terranova</span>
+        <Image
+          src="/logo.png"
+          alt="Terranova Drones"
+          width={24}
+          height={24}
+          className="shrink-0"
+          priority
+        />
+        <span className="text-sm font-semibold tracking-tight">Terranova Drones</span>
       </Link>
       <SignIn afterSignInUrl="/dashboard" />
       <Link
