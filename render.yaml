@@ -82,8 +82,9 @@ services:
       - key: CLERK_WEBHOOK_SIGNING_SECRET
         sync: false
       - key: CORS_ORIGINS
-        # Comma-separated; set to the frontend's Render URL after the
-        # frontend service is up. See deploy runbook.
+        # Comma-separated allowed origins. Prod value (set in the dashboard):
+        # https://app.terranovadronesplatform.com — the frontend's custom
+        # domain (NOT a *.onrender.com URL). See deploy runbook.
         sync: false
       - key: S3_ENDPOINT
         sync: false
@@ -189,8 +190,11 @@ services:
       # the Render dashboard. NEXT_PUBLIC_* are inlined at build time
       # so a rebuild is required after any change.
       - key: NEXT_PUBLIC_API_BASE_URL
-        # Set to https://terranova-backend.onrender.com after the
-        # backend service is up; see runbook.
+        # Prod value (set in the dashboard): https://api.terranovadronesplatform.com
+        # — the terranova-backend service's custom domain. NOT
+        # terranova-backend.onrender.com: that onrender subdomain is a
+        # DIFFERENT, unrelated service (the onrender.com namespace is global
+        # first-come), so our Docker service got the custom domain instead.
         sync: false
       - key: NEXT_PUBLIC_AUTH_DEV_BYPASS
         value: "false"
