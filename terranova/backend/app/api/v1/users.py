@@ -9,6 +9,7 @@ user row, which is loaded by `get_current_user` from the bearer token.
 """
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -29,12 +30,28 @@ async def list_users(
     role: str | None = Query(
         None, description="Filter by role, e.g. field_tech (for site assignment)."
     ),
+    scope: Literal["own", "subtree"] = Query(
+        "own",
+        description=(
+            "'own' (default) returns only the caller's own org — used by the "
+            "site-technicians picker. 'subtree' returns the caller's full "
+            "accessible tree (own org + direct sub-orgs) — used by the "
+            "assign-to-sub-org move picker so a user already in a sub-org "
+            "stays selectable. Always bounded by accessible_org_ids."
+        ),
+    ),
     user: CurrentUser = Depends(require_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> list[UserRead]:
-    """List the caller's org users. Admin-gated (used by the site-technicians
-    assignment UI to pick a field_tech). Org-scoped."""
-    stmt = select(User).where(User.organization_id == user.organization_id)
+    """List users the caller may pick from. Admin-gated. Scoped to the
+    caller's own org by default, or the full accessible subtree when
+    ``scope=subtree`` (still bounded by ``accessible_org_ids`` — never wider
+    than the caller's own descendants)."""
+    if scope == "subtree":
+        org_ids = await org_access.accessible_org_ids(session, user)
+    else:
+        org_ids = {user.organization_id}
+    stmt = select(User).where(User.organization_id.in_(org_ids))
     if role is not None:
         try:
             stmt = stmt.where(User.role == UserRole(role))

@@ -183,6 +183,24 @@ introduce invoices.
    subtree-aware `GET /users`/`/sites` list pickers — the current pickers
    list the parent org's own items, which covers the primary "move down into
    a sub-org" flow.)
+
+   **Subtree-aware move pickers SHIPPED (follow-up, 2026-07-09):** the move
+   pickers now span the whole accessible tree, so an item already in a
+   sub-org can be moved up to the parent or across to a sibling. Backend:
+   `GET /users` gained `scope: Literal["own","subtree"] = "own"` (own-org
+   default preserves the site-technicians picker; `scope=subtree` lists
+   `accessible_org_ids` — security-reviewed clean, still bounded, never
+   another tenant). `GET /sites` already subtree-scoped (PR 2), so no site
+   backend change. Frontend (`assign-to-suborg-card.tsx`): `useOrgUsersQuery`
+   passes `scope=subtree`; each source option is labeled with its current
+   org (`Name — OrgName`); the target dropdown offers `{parent org} ∪
+   sub-orgs` minus the item's current org ("Orsted (parent)" tagged), so a
+   move is always a real relocation. Selecting a source resets the target.
+   Tests: `test_user_list_scope.py` (own vs subtree, no cross-tenant leak,
+   invalid-scope 422) + rewritten `e2e/assign-to-suborg.spec.ts` (down /
+   up-to-parent / labels / sibling-target-excludes-self). No migration; no
+   new route (drift-guard unchanged). Also corrected a stale PR-1-era
+   docstring in `org_access.py` (claimed the staff bypass was future work).
 5. **PR 5 — Customer visibility gating.** `visible_to_customer` flag +
    staff publish/unpublish controls + customer reads filtered. May split
    per record type.
