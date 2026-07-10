@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Activity,
-  Compass,
   Lock,
   Mail,
   ShieldCheck,
@@ -44,9 +44,16 @@ export default function Home() {
       <header className="border-b">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-2 text-primary">
-            <Compass className="h-5 w-5" />
+            <Image
+              src="/logo.png"
+              alt="Terranova Drones"
+              width={24}
+              height={24}
+              className="shrink-0"
+              priority
+            />
             <span className="text-sm font-semibold tracking-tight">
-              Terranova
+              Terranova Drones
             </span>
           </div>
           <nav className="flex items-center gap-2">
@@ -227,8 +234,14 @@ export default function Home() {
       <footer className="border-t">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-primary">
-            <Compass className="h-4 w-4" />
-            <span className="font-semibold">Terranova</span>
+            <Image
+              src="/logo.png"
+              alt="Terranova Drones"
+              width={20}
+              height={20}
+              className="shrink-0"
+            />
+            <span className="font-semibold">Terranova Drones</span>
             <span className="text-muted-foreground">
               · Drone inspections for solar and substations
             </span>

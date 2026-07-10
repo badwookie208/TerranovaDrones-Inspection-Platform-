@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { ArrowLeft, FileQuestion } from 'lucide-react';
+import Image from 'next/image';
+import { ArrowLeft } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,8 +25,14 @@ export default function NotFound() {
       <Card className="w-full max-w-md">
         <CardHeader>
           <div className="flex items-center gap-2 text-primary">
-            <FileQuestion className="h-5 w-5" />
-            <span className="text-xs uppercase tracking-wider">Terranova</span>
+            <Image
+              src="/logo.png"
+              alt="Terranova Drones"
+              width={20}
+              height={20}
+              className="shrink-0"
+            />
+            <span className="text-xs uppercase tracking-wider">Terranova Drones</span>
           </div>
           <CardTitle className="mt-2">Page not found</CardTitle>
           <CardDescription>
