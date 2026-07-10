@@ -273,6 +273,21 @@ introduce invoices.
    customer own-org views leave it None). Tests: `test_invoices.py::test_staff_list_includes_org_name`
    + `admin-invoices.spec.ts` (generate-from-quote + status change).
 
+   **Staff defect-visibility toggle UI SHIPPED (PR 12, 2026-07-09):** the
+   defect detail page (`/defects/[id]`) now carries a staff-only hide/show
+   control in the header, gated on `useCurrentUser().is_platform_staff`. It
+   calls the existing `POST /defects/{id}/visibility` (require_staff, from
+   PR 5) via `useSetDefectVisibilityMutation(defectId)` in `use-site-detail.ts`
+   (plain `useApiClient` — no offline queue; desktop staff surface). Button
+   reads "Hide from customer" when visible / "Show to customer" when hidden;
+   a "Hidden from customer" outline badge renders next to the severity chip
+   while a defect is hidden (staff-only). `DefectRead.visible_to_customer?`
+   added to the shared interface. Non-staff never receive the control (and
+   never receive hidden defects anyway — the PR 5 read-path filter). No
+   backend change. Tests: `defect-visibility.spec.ts` (hide → POST
+   {visible:false}; hidden-state badge + Show label; non-staff sees no
+   control). FE-only PR; verified via tsc + eslint + playwright locally.
+
 **Sequencing:** 1 → 2 → 3 are the tenancy foundation and must land in
 order. 4/5 depend on 3. 6 depends on 2 (+3 for the staff-side). 7
 depends on 6. Frontend work rides PRs 4–7.
