@@ -1,4 +1,5 @@
-"""One-off: seed the founder as pilot #1 in the managed-flight marketplace.
+"""One-off: seed the founder as pilot #1 in the managed-flight marketplace,
+and link his Clerk identity so he can sign into the pilot self-service portal.
 
 Phase 1 of Move #4 launches N=1 — the founder (Part 107, 10-yr solar/thermal)
 is the only pilot; requests route to him. Run manually in the Render shell:
@@ -12,6 +13,18 @@ Override the defaults with env vars before running:
     FOUNDER_PILOT_RADIUS_KM,                # how far he'll travel
     FOUNDER_PILOT_SUBSTATION               # "true" if substation-cleared
 
+Portal login (Move #4 PR δ): the portal authenticates via `get_current_pilot`,
+which matches `pilots.clerk_user_id` against the signed-in Clerk subject. This
+script links that automatically — by default it reads the founder's existing
+Clerk id from the `users` row with the same email (his one Clerk account maps
+to both his staff User and his Pilot, per auth Model A). Override the linkage:
+
+    FOUNDER_USER_EMAIL          # user row to copy the clerk_user_id FROM
+                                # (default: FOUNDER_PILOT_EMAIL)
+    FOUNDER_PILOT_CLERK_USER_ID # set the clerk_user_id verbatim (skips lookup)
+
+If no Clerk id can be resolved the pilot is still seeded, but the script warns
+that portal login won't work until it's linked (re-run once the user exists).
 Idempotent: keyed on email — re-running updates the existing row rather than
 inserting a duplicate. See docs/scoping/competitive-managed-services-tier-2026-06-28.md.
 """
@@ -22,7 +35,7 @@ import os
 
 from sqlalchemy import select
 
-from app.db.models import Pilot
+from app.db.models import Pilot, User
 from app.db.session import AsyncSessionLocal
 
 NAME = os.environ.get("FOUNDER_PILOT_NAME", "TerranovaDrones (founder)")
@@ -32,6 +45,22 @@ LAT = float(os.environ.get("FOUNDER_PILOT_LAT", "31.9"))
 LNG = float(os.environ.get("FOUNDER_PILOT_LNG", "-102.1"))
 RADIUS_KM = float(os.environ.get("FOUNDER_PILOT_RADIUS_KM", "500"))
 SUBSTATION = os.environ.get("FOUNDER_PILOT_SUBSTATION", "true").lower() == "true"
+# Portal-login linkage (PR δ).
+CLERK_USER_ID = os.environ.get("FOUNDER_PILOT_CLERK_USER_ID")
+USER_EMAIL = os.environ.get("FOUNDER_USER_EMAIL", EMAIL)
+
+
+async def _resolve_clerk_user_id(s) -> tuple[str | None, str]:
+    """Return (clerk_user_id, how) — verbatim from env, else from the User row
+    with USER_EMAIL, else (None, reason)."""
+    if CLERK_USER_ID:
+        return CLERK_USER_ID, "FOUNDER_PILOT_CLERK_USER_ID env"
+    user = (
+        await s.execute(select(User).where(User.email == USER_EMAIL))
+    ).scalar_one_or_none()
+    if user is None:
+        return None, f"no users row with email {USER_EMAIL!r}"
+    return user.clerk_user_id, f"users row {USER_EMAIL!r}"
 
 
 async def main() -> int:
@@ -49,12 +78,24 @@ async def main() -> int:
         pilot.accepts_substation = SUBSTATION
         pilot.status = "active"
 
+        clerk_id, how = await _resolve_clerk_user_id(s)
+        if clerk_id:
+            pilot.clerk_user_id = clerk_id
+
         if existing is None:
             s.add(pilot)
         await s.commit()
 
         verb = "updated" if existing else "seeded"
         print(f"{verb} founder pilot: {NAME} <{EMAIL}> @ ({LAT},{LNG}) r={RADIUS_KM}km")
+        if clerk_id:
+            print(f"  portal login LINKED — clerk_user_id from {how}")
+        else:
+            print(
+                f"  WARNING: portal login NOT linked ({how}). The pilot is "
+                f"active but can't sign into /pilots until clerk_user_id is set. "
+                f"Re-run once the user exists, or pass FOUNDER_PILOT_CLERK_USER_ID."
+            )
     return 0
 
 
