@@ -29,6 +29,9 @@ export interface DefectRead {
   acknowledged_at: string | null;
   acknowledged_by: string | null;
   resolved_at: string | null;
+  /** Customer-visibility gate (PR 5). Staff can toggle; non-staff only ever
+   * receive visible defects, so for them this is always true. */
+  visible_to_customer?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -164,6 +167,28 @@ export function useDefectMutation(siteId: string | undefined) {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['defects', 'by-site', siteId] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
+/** Staff-only: publish/unpublish a defect to the customer
+ * (POST /defects/{id}/visibility). require_staff on the backend. */
+export function useSetDefectVisibilityMutation(defectId: string) {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (visible: boolean) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).POST(
+        `/api/v1/defects/${defectId}/visibility`,
+        { body: { visible } },
+      );
+      if (res.error) throw new Error('Failed to change visibility');
+      return res.data as DefectRead;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['defect', defectId] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });

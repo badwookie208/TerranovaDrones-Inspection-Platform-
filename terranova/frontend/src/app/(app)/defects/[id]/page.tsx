@@ -2,18 +2,21 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Download, ExternalLink, MapPin } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, Eye, EyeOff, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { ImageSwiper } from '@/components/field/image-swiper';
 import { PageShell } from '@/components/page-shell';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SeverityBadge } from '@/components/ui/severity-badge';
+import { useCurrentUser } from '@/hooks/use-current-user';
 import { useDefectByIdQuery } from '@/hooks/use-inspections';
 import {
   useAssetPathQuery,
   useDefectMutation,
+  useSetDefectVisibilityMutation,
   type DefectRead,
 } from '@/hooks/use-site-detail';
 import { cn, formatCurrency } from '@/lib/utils';
@@ -61,6 +64,20 @@ function DefectDetailContent({
   pathData: ReturnType<typeof useAssetPathQuery>['data'];
 }) {
   const mutation = useDefectMutation(undefined);
+  const { data: me } = useCurrentUser();
+  const isStaff = me?.is_platform_staff ?? false;
+  const isHidden = defect.visible_to_customer === false;
+  const visibility = useSetDefectVisibilityMutation(defect.id);
+
+  const handleToggleVisibility = () => {
+    visibility.mutate(isHidden, {
+      onSuccess: () =>
+        toast.success(
+          isHidden ? 'Now visible to the customer' : 'Hidden from the customer',
+        ),
+      onError: (e) => toast.error((e as Error).message),
+    });
+  };
 
   const handleStatusChange = (newStatus: string) => {
     mutation.mutate(
@@ -132,6 +149,11 @@ function DefectDetailContent({
             <span className="font-mono text-xs text-muted-foreground">
               {defect.id.slice(0, 8)}
             </span>
+            {isStaff && isHidden && (
+              <Badge variant="outline" data-testid="defect-hidden-badge">
+                Hidden from customer
+              </Badge>
+            )}
           </div>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">
             {defect.recommended_action ?? '(no recommended action)'}
@@ -145,6 +167,27 @@ function DefectDetailContent({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {isStaff && (
+            <Button
+              onClick={handleToggleVisibility}
+              variant="outline"
+              size="sm"
+              disabled={visibility.isPending}
+              data-testid="defect-visibility-toggle"
+            >
+              {isHidden ? (
+                <>
+                  <Eye className="h-4 w-4" />
+                  Show to customer
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-4 w-4" />
+                  Hide from customer
+                </>
+              )}
+            </Button>
+          )}
           <Button onClick={handleExport} variant="outline" size="sm">
             <Download className="h-4 w-4" />
             Export work order
