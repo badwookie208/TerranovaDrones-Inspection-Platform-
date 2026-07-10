@@ -44,6 +44,27 @@ export function usePilotMeQuery() {
   });
 }
 
+/**
+ * Whether the signed-in account is ALSO a marketplace pilot — used to gate the
+ * "Pilot portal" nav link so only pilot-linked accounts see it. A non-pilot
+ * gets 401/403 from /pilot/me; we treat that as `false` rather than an error
+ * (no retry, no toast). Requires an actual pilot object (`id`) so a catch-all
+ * 200 can't be mistaken for a pilot.
+ */
+export function useIsPilotQuery() {
+  const api = usePilotApiClient();
+  return useQuery({
+    queryKey: ['pilot', 'is-pilot'],
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).GET('/api/v1/pilot/me');
+      return !res.error && !!(res.data as PilotMe | undefined)?.id;
+    },
+  });
+}
+
 export function usePilotRequestsQuery() {
   const api = usePilotApiClient();
   return useQuery({

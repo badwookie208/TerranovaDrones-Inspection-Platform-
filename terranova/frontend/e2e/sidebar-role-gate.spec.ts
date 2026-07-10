@@ -54,6 +54,35 @@ async function stubAuthenticatedPage(page: Page) {
       body: JSON.stringify({}),
     }),
   );
+  // The sidebar checks /pilot/me to decide whether to show the Pilot-portal
+  // link. Default: this account is NOT a pilot (401), so the link is hidden.
+  // Pilot-specific tests override this route before navigating.
+  await page.route('**/api/v1/pilot/me', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'no' } }),
+    }),
+  );
+}
+
+/** A pilot profile from GET /pilot/me — has an `id`, which the gate requires. */
+function mockPilotMe(page: Page) {
+  return page.route('**/api/v1/pilot/me', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: '00000000-0000-0000-0000-0000000000f1',
+        name: 'Pat Pilot',
+        email: 'admin@test.dev',
+        credential_level: 'part107_ir_insured',
+        certifications: ['ITC-L1'],
+        accepts_substation: false,
+        status: 'active',
+      }),
+    }),
+  );
 }
 
 test.beforeEach(async ({ page }) => {
@@ -116,4 +145,27 @@ test('viewer does NOT see the Quotes nav entry', async ({ page }) => {
 
   await expect(page.getByRole('link', { name: /Dashboard/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Quotes/ })).toHaveCount(0);
+});
+
+test('an account that is ALSO a pilot sees the Pilot portal nav link', async ({
+  page,
+}) => {
+  await mockUsersMe(page, 'admin');
+  await mockPilotMe(page); // /pilot/me returns a pilot profile → link shows
+  await page.goto('/dashboard');
+
+  const link = page.getByTestId('nav-pilot-portal');
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('href', '/pilots');
+});
+
+test('a non-pilot account does NOT see the Pilot portal nav link', async ({
+  page,
+}) => {
+  // Default stub: /pilot/me → 401, so the gate keeps the link hidden.
+  await mockUsersMe(page, 'admin');
+  await page.goto('/dashboard');
+
+  await expect(page.getByRole('link', { name: /Dashboard/ })).toBeVisible();
+  await expect(page.getByTestId('nav-pilot-portal')).toHaveCount(0);
 });
