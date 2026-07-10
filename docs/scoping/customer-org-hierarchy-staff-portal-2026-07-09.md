@@ -114,13 +114,18 @@ introduce invoices.
    (`_load(session, {org_id}, …)`) — a parent admin reads but can't
    mutate a child (test-pinned). Key safety property: the change only
    ever EXPANDS a caller's scope to their own descendants, so it cannot
-   create a sibling/cross-tenant leak. **Deferred to PR 2b (safe —
-   under-exposed, no leak):** the peripheral reads
-   `acceptance_service`, `punch_list_service` / `punch_list_pdf`,
-   `managed_flight_service`, `contractor_service`, `asset_service`,
-   `audit_log_service`, `site_yoy_service` still filter `== org` — a
-   parent simply doesn't yet roll those up. `list_recent_jobs_for_org`
-   (unrouted) already converted.
+   create a sibling/cross-tenant leak.
+   **PR 2b (SHIPPED 2026-07-09) — finished the roll-up:** converted the
+   remaining peripheral read paths from `== org` to `.in_(accessible_org_ids)`
+   so a parent rolls up children on EVERY read surface: `contractor_service`
+   (list/get), `asset_service` (list/get), `audit_log_service` (list + get),
+   `site_yoy_service`, `acceptance_service`, `punch_list_service` /
+   `punch_list_pdf`, `managed_flight_service.get_for_inspection`. Writes stay
+   own-org (`_load(session, {org_id}, …)` / `request_flight` verifies `{org_id}`).
+   Internal caller `report_service` (post-commissioning acceptance grade) passes
+   `{org_id}` (write path). Test: `test_org_hierarchy_isolation.py::test_parent_rolls_up_child_contractor`
+   (parent sees child's contractor; sibling + unrelated 404). Same safe-expansion
+   property as PR 2. `list_recent_jobs_for_org` (unrouted) was already converted.
 3. **PR 3 — Terranova staff role.** `is_platform_staff` + `require_staff`
    + staff bypass in `accessible_org_ids` + audit every staff mutation +
    migrate the admin-cross-org endpoints (quotes, leads) to

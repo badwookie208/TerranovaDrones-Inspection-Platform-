@@ -144,17 +144,18 @@ def evaluate_acceptance(
 async def compute_inspection_acceptance(
     session: AsyncSession,
     *,
-    org_id: UUID,
+    org_ids: set[UUID],
     inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> AcceptanceResult:
-    """Load an inspection's defect counts + site capacity (org-scoped) and
-    grade it. Raises 404 if the inspection isn't in the caller's org — or, for a
-    field_tech (`visible_sites` not None), not on an assigned site."""
+    """Load an inspection's defect counts + site capacity (org-subtree-scoped)
+    and grade it. Raises 404 if the inspection isn't in the caller's accessible
+    orgs — or, for a field_tech (`visible_sites` not None), not on an assigned
+    site."""
     stmt = (
         select(Site.capacity_mw)
         .join(Inspection, Inspection.site_id == Site.id)
-        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+        .where(Inspection.id == inspection_id, Site.organization_id.in_(org_ids))
     )
     if visible_sites is not None:
         stmt = stmt.where(Site.id.in_(visible_sites))

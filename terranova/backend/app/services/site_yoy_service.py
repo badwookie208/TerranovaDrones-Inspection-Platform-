@@ -27,14 +27,14 @@ from app.schemas.site_yoy import SiteYoY, YoYDelta, YoYInspectionPoint
 
 async def get_site_yoy(
     session: AsyncSession,
-    organization_id: UUID,
+    org_ids: set[UUID],
     site_id: UUID,
 ) -> SiteYoY:
     site = (
         await session.execute(
             select(Site).where(
                 Site.id == site_id,
-                Site.organization_id == organization_id,
+                Site.organization_id.in_(org_ids),
             )
         )
     ).scalar_one_or_none()

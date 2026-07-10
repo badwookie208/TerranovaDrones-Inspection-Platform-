@@ -66,7 +66,7 @@ async def test_punch_list_pdf_html_renders(db, inspection_with_defect):
 
     org, _, insp = inspection_with_defect
     data = await punch_list_service.gather_punch_list(
-        db, org_id=org.id, inspection_id=insp.id
+        db, org_ids={org.id}, inspection_id=insp.id
     )
     vm = punch_list_pdf.build_punch_list_view_model(data)
     html = punch_list_pdf.render_punch_list_html(vm)

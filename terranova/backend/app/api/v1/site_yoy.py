@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user
 from app.schemas.site_yoy import SiteYoY
-from app.services import site_access, site_yoy_service
+from app.services import org_access, site_access, site_yoy_service
 
 router = APIRouter(prefix="/sites", tags=["site-yoy"])
 
@@ -32,6 +32,7 @@ async def get_site_yoy(
     site_access.ensure_site_visible(
         await site_access.visible_site_ids(session, user), site_id
     )
+    org_ids = await org_access.accessible_org_ids(session, user)
     return await site_yoy_service.get_site_yoy(
-        session, user.organization_id, site_id,
+        session, org_ids, site_id,
     )

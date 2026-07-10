@@ -72,7 +72,7 @@ async def generate_report(
     template_version = "v1"
     if inspection.inspection_type == InspectionType.POST_COMMISSIONING.value:
         acceptance = await acceptance_service.compute_inspection_acceptance(
-            session, org_id=org_id, inspection_id=inspection.id
+            session, org_ids={org_id}, inspection_id=inspection.id
         )
         view_model["acceptance"] = acceptance.to_dict()
         template_version = "commissioning-v1"

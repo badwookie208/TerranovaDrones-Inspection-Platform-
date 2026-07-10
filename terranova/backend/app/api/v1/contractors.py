@@ -11,7 +11,7 @@ from app.schemas.common import Paginated
 from app.schemas.contractor import (
     ContractorCreate, ContractorRead, ContractorUpdate,
 )
-from app.services import contractor_service
+from app.services import contractor_service, org_access
 
 router = APIRouter(prefix="/contractors", tags=["contractors"])
 
@@ -23,8 +23,9 @@ async def list_contractors(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[ContractorRead]:
+    org_ids = await org_access.accessible_org_ids(session, user)
     items, total = await contractor_service.list_for_org(
-        session, user.organization_id, page, page_size
+        session, org_ids, page, page_size
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -44,7 +45,8 @@ async def get_contractor(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> ContractorRead:
-    return await contractor_service.get(session, user.organization_id, contractor_id)
+    org_ids = await org_access.accessible_org_ids(session, user)
+    return await contractor_service.get(session, org_ids, contractor_id)
 
 
 @router.patch("/{contractor_id}", response_model=ContractorRead)

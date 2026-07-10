@@ -143,7 +143,7 @@ async def test_compute_acceptance_pass(db):
     org, insp, dt = await _seed(db, capacity_mw=10)
     await _add_defects(db, insp.id, dt.id, [2, 3])  # 2 defects, 0 critical → 0.2/MW
     r = await acceptance_service.compute_inspection_acceptance(
-        db, org_id=org.id, inspection_id=insp.id
+        db, org_ids={org.id}, inspection_id=insp.id
     )
     assert r.grade is AcceptanceGrade.PASS
     assert r.total_defects == 2
@@ -156,7 +156,7 @@ async def test_compute_acceptance_conditional_on_critical(db):
     org, insp, dt = await _seed(db, capacity_mw=100)
     await _add_defects(db, insp.id, dt.id, [5, 2])  # one severity-5 critical
     r = await acceptance_service.compute_inspection_acceptance(
-        db, org_id=org.id, inspection_id=insp.id
+        db, org_ids={org.id}, inspection_id=insp.id
     )
     assert r.grade is AcceptanceGrade.CONDITIONAL
     assert r.critical_defects == 1
@@ -168,7 +168,7 @@ async def test_compute_acceptance_fail_on_actionable_density(db):
     org, insp, dt = await _seed(db, capacity_mw=10)
     await _add_defects(db, insp.id, dt.id, [3] * 40)
     r = await acceptance_service.compute_inspection_acceptance(
-        db, org_id=org.id, inspection_id=insp.id
+        db, org_ids={org.id}, inspection_id=insp.id
     )
     assert r.grade is AcceptanceGrade.FAIL
     assert r.critical_defects == 0
@@ -180,7 +180,7 @@ async def test_compute_acceptance_soiling_excluded(db):
     org, insp, dt = await _seed(db, capacity_mw=10)
     await _add_defects(db, insp.id, dt.id, [2] * 30)
     r = await acceptance_service.compute_inspection_acceptance(
-        db, org_id=org.id, inspection_id=insp.id
+        db, org_ids={org.id}, inspection_id=insp.id
     )
     assert r.grade is AcceptanceGrade.PASS
     assert r.total_defects == 30
@@ -191,6 +191,6 @@ async def test_compute_acceptance_cross_org_404(db):
     _, insp, _ = await _seed(db, capacity_mw=10)
     with pytest.raises(HTTPException) as exc:
         await acceptance_service.compute_inspection_acceptance(
-            db, org_id=uuid4(), inspection_id=insp.id
+            db, org_ids={uuid4()}, inspection_id=insp.id
         )
     assert exc.value.status_code == 404

@@ -9,7 +9,7 @@ from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user
 from app.schemas.asset import AssetCreate, AssetRead, AssetUpdate
 from app.schemas.common import Paginated
-from app.services import asset_service
+from app.services import asset_service, org_access
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -24,8 +24,9 @@ async def list_assets(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[AssetRead]:
+    org_ids = await org_access.accessible_org_ids(session, user)
     items, total = await asset_service.list_for_org(
-        session, user.organization_id, site_id, parent_id, asset_type, page, page_size
+        session, org_ids, site_id, parent_id, asset_type, page, page_size
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -45,7 +46,8 @@ async def get_asset(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> AssetRead:
-    return await asset_service.get(session, user.organization_id, asset_id)
+    org_ids = await org_access.accessible_org_ids(session, user)
+    return await asset_service.get(session, org_ids, asset_id)
 
 
 @router.patch("/{asset_id}", response_model=AssetRead)

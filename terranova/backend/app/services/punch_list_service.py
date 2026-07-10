@@ -63,7 +63,7 @@ def _slug(text: str) -> str:
 async def gather_punch_list(
     session: AsyncSession,
     *,
-    org_id: UUID,
+    org_ids: set[UUID],
     inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> PunchListData:
@@ -74,7 +74,7 @@ async def gather_punch_list(
         select(Inspection, Site, Contractor)
         .join(Site, Inspection.site_id == Site.id)
         .outerjoin(Contractor, Site.contractor_id == Contractor.id)
-        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+        .where(Inspection.id == inspection_id, Site.organization_id.in_(org_ids))
     )
     if visible_sites is not None:
         stmt = stmt.where(Site.id.in_(visible_sites))
@@ -128,13 +128,13 @@ async def gather_punch_list(
 async def build_punch_list_csv(
     session: AsyncSession,
     *,
-    org_id: UUID,
+    org_ids: set[UUID],
     inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
 ) -> tuple[str, str]:
     """Build the punch-list CSV. Returns (csv_text, filename)."""
     data = await gather_punch_list(
-        session, org_id=org_id, inspection_id=inspection_id,
+        session, org_ids=org_ids, inspection_id=inspection_id,
         visible_sites=visible_sites,
     )
     buf = io.StringIO()
