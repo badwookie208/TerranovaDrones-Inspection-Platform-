@@ -63,6 +63,43 @@ async def _resolve_clerk_user_id(s) -> tuple[str | None, str]:
     return user.clerk_user_id, f"users row {USER_EMAIL!r}"
 
 
+async def _print_link_candidates(s) -> None:
+    """When the link can't be resolved, list the users rows the founder could
+    link to — so the operator can copy the right FOUNDER_USER_EMAIL instead of
+    guessing. Platform-staff accounts first (the founder is staff), then a few
+    others as a fallback. Only accounts WITH a clerk_user_id can be linked."""
+    staff = (
+        await s.execute(
+            select(User)
+            .where(User.is_platform_staff.is_(True), User.clerk_user_id.isnot(None))
+            .order_by(User.email)
+        )
+    ).scalars().all()
+    others = (
+        await s.execute(
+            select(User)
+            .where(User.is_platform_staff.is_(False), User.clerk_user_id.isnot(None))
+            .order_by(User.email)
+            .limit(10)
+        )
+    ).scalars().all()
+
+    if not staff and not others:
+        print("  (no users rows with a clerk_user_id exist yet — sign into the "
+              "web app once as the founder, then re-run this script.)")
+        return
+
+    print("  Candidate accounts to link — re-run with FOUNDER_USER_EMAIL set to one:")
+    if staff:
+        print("    platform staff (most likely the founder):")
+        for u in staff:
+            print(f"      FOUNDER_USER_EMAIL={u.email!r}")
+    if others:
+        print("    other accounts:")
+        for u in others:
+            print(f"      FOUNDER_USER_EMAIL={u.email!r}")
+
+
 async def main() -> int:
     async with AsyncSessionLocal() as s:
         existing = (
@@ -93,8 +130,12 @@ async def main() -> int:
         else:
             print(
                 f"  WARNING: portal login NOT linked ({how}). The pilot is "
-                f"active but can't sign into /pilots until clerk_user_id is set. "
-                f"Re-run once the user exists, or pass FOUNDER_PILOT_CLERK_USER_ID."
+                f"active but can't sign into /pilots until clerk_user_id is set."
+            )
+            await _print_link_candidates(s)
+            print(
+                "  (or pass FOUNDER_PILOT_CLERK_USER_ID=user_xxx verbatim from "
+                "the Clerk dashboard.)"
             )
     return 0
 
