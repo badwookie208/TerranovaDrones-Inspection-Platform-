@@ -24,6 +24,7 @@ import { useApiClient } from '@/lib/api';
 
 interface OrgRead {
   id: string;
+  name: string;
 }
 
 function useMyOrgQuery() {
@@ -57,14 +58,32 @@ export function AssignToSubOrgCard() {
   const [userTarget, setUserTarget] = useState('');
 
   // Only meaningful for an admin once at least one sub-org exists.
-  if (me?.role !== 'admin' || !subOrgs || subOrgs.length === 0) return null;
+  if (me?.role !== 'admin' || !org || !subOrgs || subOrgs.length === 0)
+    return null;
 
   const sites = sitesPage?.items ?? [];
-  const targetOptions = subOrgs.map((s) => (
-    <option key={s.id} value={s.id}>
-      {s.name}
-    </option>
-  ));
+  // All nodes an item can live in: the parent org plus every sub-org. Moves
+  // may go down into a sub-org, back up to the parent, or across to a sibling
+  // — the backend accepts any node in accessible_org_ids.
+  const allNodes = [{ id: org.id, name: org.name }, ...subOrgs];
+  const orgNameById = new Map(allNodes.map((n) => [n.id, n.name]));
+  const nodeLabel = (orgId: string) => orgNameById.get(orgId) ?? 'Unknown org';
+
+  // Target options exclude the item's current org so a move is always a real
+  // relocation (and the backend never gets a same-org no-op).
+  const targetOptionsFor = (currentOrgId: string | undefined) =>
+    allNodes
+      .filter((n) => n.id !== currentOrgId)
+      .map((n) => (
+        <option key={n.id} value={n.id}>
+          {n.id === org.id ? `${n.name} (parent)` : n.name}
+        </option>
+      ));
+
+  const selectedSiteOrg = sites.find((s) => s.id === siteId)?.organization_id;
+  const selectedUserOrg = (users ?? []).find(
+    (u) => u.id === userId,
+  )?.organization_id;
 
   const onMoveSite = async () => {
     if (!siteId || !siteTarget) {
@@ -75,6 +94,7 @@ export function AssignToSubOrgCard() {
       await moveSite.mutateAsync({ siteId, organizationId: siteTarget });
       toast.success('Site moved.');
       setSiteId('');
+      setSiteTarget('');
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -89,6 +109,7 @@ export function AssignToSubOrgCard() {
       await moveUser.mutateAsync({ userId, organizationId: userTarget });
       toast.success('User moved.');
       setUserId('');
+      setUserTarget('');
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -99,7 +120,8 @@ export function AssignToSubOrgCard() {
       <CardHeader>
         <CardTitle className="text-lg">Assign to a sub-organization</CardTitle>
         <CardDescription>
-          Move a site or a person into one of your sub-organizations.
+          Move a site or a person between your organization and its
+          sub-organizations. Each item shows the org it&apos;s currently in.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -111,12 +133,15 @@ export function AssignToSubOrgCard() {
             className={SELECT_CLASS}
             data-testid="move-site-select"
             value={siteId}
-            onChange={(e) => setSiteId(e.target.value)}
+            onChange={(e) => {
+              setSiteId(e.target.value);
+              setSiteTarget('');
+            }}
           >
             <option value="">Select a site…</option>
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {s.name} — {nodeLabel(s.organization_id)}
               </option>
             ))}
           </select>
@@ -127,7 +152,7 @@ export function AssignToSubOrgCard() {
             onChange={(e) => setSiteTarget(e.target.value)}
           >
             <option value="">Move to…</option>
-            {targetOptions}
+            {targetOptionsFor(selectedSiteOrg)}
           </select>
           <Button
             size="sm"
@@ -147,12 +172,15 @@ export function AssignToSubOrgCard() {
             className={SELECT_CLASS}
             data-testid="move-user-select"
             value={userId}
-            onChange={(e) => setUserId(e.target.value)}
+            onChange={(e) => {
+              setUserId(e.target.value);
+              setUserTarget('');
+            }}
           >
             <option value="">Select a person…</option>
             {(users ?? []).map((u) => (
               <option key={u.id} value={u.id}>
-                {u.full_name || u.email}
+                {u.full_name || u.email} — {nodeLabel(u.organization_id)}
               </option>
             ))}
           </select>
@@ -163,7 +191,7 @@ export function AssignToSubOrgCard() {
             onChange={(e) => setUserTarget(e.target.value)}
           >
             <option value="">Move to…</option>
-            {targetOptions}
+            {targetOptionsFor(selectedUserOrg)}
           </select>
           <Button
             size="sm"

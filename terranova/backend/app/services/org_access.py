@@ -5,10 +5,9 @@ of `app/services/site_access.py::visible_site_ids`): the set of org ids a
 user may read = their own org plus its direct sub-orgs. Sibling sub-orgs
 stay isolated from each other; a sub-org user sees only their own org.
 
-PR 1 wires the helper + validation only — no endpoint consumes it yet
-(subtree enforcement on reads is PR 2). The platform-staff bypass
-(staff -> ALL orgs) lands in PR 3; until then every user is scoped to
-their own subtree.
+The read paths (sites, defects, users, etc.) consume this helper for
+subtree enforcement; the platform-staff bypass (staff -> ALL orgs) is
+live below. A non-staff user is always scoped to their own subtree.
 
 Depth is capped at 2 (parent -> sub-org): `ensure_valid_parent` rejects
 deeper nesting on write, which keeps `accessible_org_ids` a single-hop

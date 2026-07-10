@@ -68,14 +68,19 @@ export interface OrgUser {
   organization_id: string;
 }
 
-/** Users in the caller's org (GET /users) — for the assign-to-sub-org picker. */
+/** Users across the caller's accessible tree (GET /users?scope=subtree) — for
+ * the assign-to-sub-org move picker, so a user already IN a sub-org stays
+ * selectable (and can be moved up or across). The own-org default of GET
+ * /users is left to the technician-assignment picker. */
 export function useOrgUsersQuery() {
   const api = useApiClient();
   return useQuery({
-    queryKey: ['org-users'],
+    queryKey: ['org-users', 'subtree'],
     queryFn: async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const res = await (api as any).GET('/api/v1/users');
+      const res = await (api as any).GET('/api/v1/users', {
+        params: { query: { scope: 'subtree' } },
+      });
       if (res.error) throw new Error('Failed to load users');
       return res.data as OrgUser[];
     },
