@@ -14,7 +14,11 @@ import { signInAsDevUser } from './fixtures/auth';
 
 const NOW = new Date().toISOString();
 
-function mockUsersMe(page: Page, role: 'admin' | 'viewer' | 'analyst' | 'field_tech') {
+function mockUsersMe(
+  page: Page,
+  role: 'admin' | 'viewer' | 'analyst' | 'field_tech',
+  isStaff: boolean = false,
+) {
   return page.route('**/api/v1/users/me', (route: Route) =>
     route.fulfill({
       status: 200,
@@ -25,6 +29,7 @@ function mockUsersMe(page: Page, role: 'admin' | 'viewer' | 'analyst' | 'field_t
         email: `${role}@test.dev`,
         full_name: role,
         role,
+        is_platform_staff: isStaff,
         created_at: NOW,
         updated_at: NOW,
       }),
@@ -84,11 +89,25 @@ test('analyst does NOT see the Audit log nav entry', async ({ page }) => {
   await expect(page.getByRole('link', { name: /Audit log/ })).toHaveCount(0);
 });
 
-test('admin sees the Quotes nav entry', async ({ page }) => {
-  await mockUsersMe(page, 'admin');
+test('platform staff sees the cross-org Quotes nav entry', async ({ page }) => {
+  await mockUsersMe(page, 'admin', true);
   await page.goto('/dashboard');
 
+  // The staff-only "Quotes" entry (/admin/quotes). /Quotes/ is case-sensitive
+  // so it matches "Quotes" but not the customer "My quotes" entry.
   await expect(page.getByRole('link', { name: /Quotes/ })).toBeVisible();
+});
+
+test('non-staff admin does NOT see the cross-org Quotes nav entry', async ({
+  page,
+}) => {
+  // Regression: /admin/quotes is require_staff, so a customer-org admin must
+  // not see it (it would 403 on click). Gated on is_platform_staff, not role.
+  await mockUsersMe(page, 'admin', false);
+  await page.goto('/dashboard');
+
+  await expect(page.getByRole('link', { name: /Dashboard/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Quotes/ })).toHaveCount(0);
 });
 
 test('viewer does NOT see the Quotes nav entry', async ({ page }) => {

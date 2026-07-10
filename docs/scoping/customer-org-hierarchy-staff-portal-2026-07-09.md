@@ -232,10 +232,13 @@ introduce invoices.
    quote an **admin** gets a "Review & sign" sheet (typed-name signature →
    `POST /quotes/mine/{id}/accept`), then the row shows "Signed by …".
    Viewers see no accept button. Playwright `e2e/customer-quotes.spec.ts`.
-   **Known follow-up:** the staff `/admin/quotes` nav entry is still gated
-   on `role=admin` (not `is_platform_staff`), so a customer-org admin sees
-   it and would 403 on click — needs the staff flag surfaced (deliberately
-   not in `UserRead`) or the entry moved behind a staff check.
+   **Follow-up FIXED (PR 9, 2026-07-09):** the staff `/admin/quotes` nav
+   entry was `role=admin`-gated, so a customer-org admin saw it + 403'd on
+   click. PR 9 adds read-only `is_platform_staff` to `UserRead` (safe — the
+   flag is never settable via a request body, only read) + `CurrentUser`
+   (frontend) + a `staffOnly` NavItem gate; `/admin/quotes` now hides unless
+   `is_platform_staff`. Tests: `test_users_list.py::test_users_me_exposes_platform_staff_flag`
+   + `sidebar-role-gate.spec.ts` (staff sees it; non-staff admin doesn't).
 7. **PR 7 — Invoices.** `invoices` + line items (org-scoped),
    generate-from-accepted-quote, customer view, staff manage,
    paid/unpaid status. Resolve Q5 here.

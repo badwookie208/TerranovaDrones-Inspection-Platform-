@@ -10,6 +10,8 @@ export interface CurrentUser {
   email: string;
   full_name: string | null;
   role: 'admin' | 'analyst' | 'viewer' | 'field_tech';
+  /** Terranova cross-org staff — gates staff-only surfaces (e.g. /admin/quotes). */
+  is_platform_staff: boolean;
   created_at: string;
   updated_at: string;
 }
