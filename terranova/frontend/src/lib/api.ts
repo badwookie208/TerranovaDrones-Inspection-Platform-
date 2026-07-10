@@ -34,3 +34,38 @@ export function useApiClient(): ApiClient {
     return client;
   }, [getToken]);
 }
+
+/**
+ * API client for the pilot self-service portal (Move #4 PR δ.3).
+ *
+ * Pilots authenticate through the backend's `get_current_pilot` dependency
+ * (auth Model A), which — in dev-bypass mode — expects a `dev-pilot-<email>`
+ * token rather than the shared app's `dev-<email>`. In Clerk mode the pilot's
+ * real JWT already resolves to their Pilot row on the backend, so it passes
+ * through unchanged. Only the dev token is rewritten.
+ */
+export function usePilotApiClient(): ApiClient {
+  const { getToken, mode } = useAppAuth();
+
+  return useMemo(() => {
+    const client = createClient<paths>({ baseUrl: API_BASE_URL });
+
+    client.use({
+      async onRequest({ request }) {
+        let token = await getToken();
+        if (
+          token &&
+          mode === 'dev' &&
+          token.startsWith('dev-') &&
+          !token.startsWith('dev-pilot-')
+        ) {
+          token = `dev-pilot-${token.slice('dev-'.length)}`;
+        }
+        if (token) request.headers.set('Authorization', `Bearer ${token}`);
+        return request;
+      },
+    });
+
+    return client;
+  }, [getToken, mode]);
+}

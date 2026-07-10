@@ -24,8 +24,19 @@ double-click can't double-transition; explicit **pilot audit row** per action
 sees the pilot's response in their own audit feed, `user_id=None`); 12 action
 tests + isolation drift-guard entries; **security-reviewer PASSED** (no
 blockers; the flagged self-race TOCTOU was then closed by the row lock); full
-suite 568 green → **δ.3** frontend `/pilots/` portal (login + queue + accept/
-decline/complete, Playwright). Prior: ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop
+suite 568 green → **δ.3 SHIPPED (#335, stacked on #334, 2026-07-10)** — frontend
+`/pilots/` portal: new route group (own auth-gate layout, no customer chrome) +
+`use-pilot-portal.ts` hooks + `usePilotApiClient` (rewrites the dev token
+`dev-<email>`→`dev-pilot-<email>`; Clerk-mode JWT passes through). Queue page
+lists the pilot's requests with status-gated Accept/Decline (from `requested`)
+and Mark-complete (from `accepted`); terminal states show no actions. `/pilots`
+added to the middleware protected routes. 9 Playwright tests (mocked endpoints,
+mutable state so an action refetches into the new status) + tsc + eslint clean.
+**ARC δ COMPLETE — pilot self-service portal shipped end-to-end (δ.1 auth +
+δ.2 actions + δ.3 portal).** NOTE (deferred, non-blocking): a pilot signing in
+via Clerk could trip the clerk webhook that provisions a customer `User` row —
+irrelevant at N=1 (founder's one Clerk id already maps to both his staff User
+and his Pilot), revisit when recruiting real pilots. Prior: ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop
 COMPLETE** (D1–D6 resolved via AskUserQuestion, see table below). Shipped:
 **α.1 pilots directory + PostGIS geo-availability + seed (#310, MERGED)** ·
 **α.2 org-scoped dispatch + pilot email + audit + rate-limit (#311, MERGED)** ·

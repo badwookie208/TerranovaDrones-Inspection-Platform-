@@ -10,6 +10,7 @@ const isProtectedRoute = createRouteMatcher([
   '/reports(.*)',
   '/settings(.*)',
   '/field(.*)',
+  '/pilots(.*)',
 ]);
 
 // Construct once; if dev bypass is on we never call it.
