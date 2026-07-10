@@ -262,6 +262,16 @@ introduce invoices.
    customer `/invoices` page (blob-download w/ Bearer, mirrors admin quotes).
    Tests: `test_invoice_pdf.py` (HTML content + endpoint 200 application/pdf +
    cross-org 404) + `customer-invoices.spec.ts` (PDF button fires the fetch).
+   **Staff invoice-management UI SHIPPED (PR 11, 2026-07-09):** `/admin/invoices`
+   (staffOnly nav, `Billing`) — lists all invoices (staff cross-org) with a
+   per-row status control (draft/sent/paid/void → `PATCH /invoices/{id}`) and
+   an "accepted quotes to invoice" section that generates an invoice from an
+   accepted quote (`POST /invoices/from-quote/{id}`). Hooks in
+   `use-admin-invoices.ts` (reuses `useQuotesListQuery({status:'accepted'})`).
+   Backend enrichment: `InvoiceRead.organization_name` (populated only on the
+   staff `list_all` via a bulk org-name lookup — no relationship/lazy-load;
+   customer own-org views leave it None). Tests: `test_invoices.py::test_staff_list_includes_org_name`
+   + `admin-invoices.spec.ts` (generate-from-quote + status change).
 
 **Sequencing:** 1 → 2 → 3 are the tenancy foundation and must land in
 order. 4/5 depend on 3. 6 depends on 2 (+3 for the staff-side). 7

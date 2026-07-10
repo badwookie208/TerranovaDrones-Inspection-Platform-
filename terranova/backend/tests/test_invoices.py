@@ -161,3 +161,18 @@ async def test_non_staff_cannot_patch_status(client, seeded_org, staff_headers, 
         f"/api/v1/invoices/{iid}", headers=admin_headers, json={"status": "paid"}
     )
     assert r.status_code == 403
+
+
+async def test_staff_list_includes_org_name(client, seeded_org, staff_headers):
+    """The staff cross-org invoice list carries organization_name so invoices
+    are identifiable in the admin UI (PR 11)."""
+    org, _, _ = seeded_org
+    await client.post(
+        "/api/v1/invoices", headers=staff_headers,
+        json={"organization_id": str(org.id),
+              "line_items": [{"label": "x", "amount_usd": "10.00"}]},
+    )
+    lst = await client.get("/api/v1/invoices", headers=staff_headers)
+    assert lst.status_code == 200
+    names = {x["organization_name"] for x in lst.json()["items"]}
+    assert org.name in names

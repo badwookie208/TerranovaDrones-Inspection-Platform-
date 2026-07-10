@@ -14,7 +14,7 @@ from fastapi import HTTPException, status as http_status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Invoice, InvoiceLineItem, Quote
+from app.db.models import Invoice, InvoiceLineItem, Organization, Quote
 from app.schemas.invoice import (
     InvoiceCreate,
     InvoiceLineItemCreate,
@@ -124,7 +124,23 @@ async def list_all(
     stmt = stmt.order_by(desc(Invoice.created_at)).limit(limit).offset(offset)
     rows = (await session.execute(stmt)).scalars().unique().all()
     total = (await session.execute(count_stmt)).scalar_one()
-    return InvoiceList(items=[_to_read(r) for r in rows], total=total)
+    items = [_to_read(r) for r in rows]
+    # Enrich the staff cross-org list with org names so invoices are
+    # identifiable (bulk lookup — avoids an N+1 / lazy-load per row).
+    org_ids = {r.organization_id for r in rows}
+    if org_ids:
+        names = dict(
+            (
+                await session.execute(
+                    select(Organization.id, Organization.name).where(
+                        Organization.id.in_(org_ids)
+                    )
+                )
+            ).all()
+        )
+        for it in items:
+            it.organization_name = names.get(it.organization_id)
+    return InvoiceList(items=items, total=total)
 
 
 async def list_for_org(session: AsyncSession, org_ids: set[UUID]) -> InvoiceList:

@@ -54,6 +54,9 @@ class InvoiceRead(BaseModel):
     id: int
     number: str
     organization_id: UUID
+    # Populated on the staff cross-org list so invoices are identifiable;
+    # None on the customer's own-org views (they know their org).
+    organization_name: str | None = None
     quote_id: int | None
     status: str
     amount_total_usd: Decimal
