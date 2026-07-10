@@ -1,8 +1,11 @@
 'use client';
 
+import { Download } from 'lucide-react';
+
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Table,
   TableBody,
@@ -11,7 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useMyInvoicesQuery } from '@/hooks/use-my-invoices';
+import { type MyInvoice, useMyInvoicesQuery } from '@/hooks/use-my-invoices';
+import { API_BASE_URL } from '@/lib/api';
+import { useAppAuth } from '@/lib/auth';
 
 const STATUS_VARIANT: Record<
   string,
@@ -38,6 +43,25 @@ function fmtDate(s: string | null): string {
 
 export default function CustomerInvoicesPage() {
   const { data: invoices, isLoading } = useMyInvoicesQuery();
+  const { getToken } = useAppAuth();
+
+  async function downloadPdf(inv: MyInvoice) {
+    const token = await getToken();
+    const res = await fetch(
+      `${API_BASE_URL}/api/v1/invoices/mine/${inv.id}/pdf`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${inv.number}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <PageShell>
@@ -56,12 +80,13 @@ export default function CustomerInvoicesPage() {
               <TableHead>Issued</TableHead>
               <TableHead>Due</TableHead>
               <TableHead>Paid</TableHead>
+              <TableHead className="text-right">PDF</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-sm text-muted-foreground">
+                <TableCell colSpan={7} className="text-sm text-muted-foreground">
                   Loading…
                 </TableCell>
               </TableRow>
@@ -78,12 +103,23 @@ export default function CustomerInvoicesPage() {
                   <TableCell>{fmtDate(inv.issued_at)}</TableCell>
                   <TableCell>{fmtDate(inv.due_at)}</TableCell>
                   <TableCell>{fmtDate(inv.paid_at)}</TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid={`invoice-pdf-${inv.id}`}
+                      onClick={() => downloadPdf(inv)}
+                    >
+                      <Download className="h-4 w-4" />
+                      PDF
+                    </Button>
+                  </TableCell>
                 </TableRow>
               ))
             ) : (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={7}
                   className="text-sm text-muted-foreground"
                   data-testid="invoices-empty"
                 >

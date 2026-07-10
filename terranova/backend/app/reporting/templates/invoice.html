@@ -1,0 +1,109 @@
+{# Invoice PDF template (org-hierarchy PR 10). Reuses quote.css for brand
+   styling. Drift-guard: build_invoice_view_model in
+   app/services/invoice_pdf.py pins the dict shape — keep the line_items
+   loop + invoice.* keys intact. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Invoice {{ invoice.number }} — {{ bill_to }}</title>
+  <link rel="stylesheet" href="quote.css">
+</head>
+<body>
+
+  {# ===== HEADER ===== #}
+  <header class="page-header">
+    <div class="brand">
+      <img src="terranova-drones-logo.png" alt="Terranova Drones" class="brand-logo">
+    </div>
+    <div class="header-meta">
+      <p class="quote-label">Invoice</p>
+      <p class="quote-number">{{ invoice.number }}</p>
+      <p class="quote-issued">
+        {% if invoice.issued_at %}Issued {{ invoice.issued_at.strftime('%b %d, %Y') }}{% else %}Draft{% endif %}
+      </p>
+    </div>
+  </header>
+
+  {# ===== PARTIES ===== #}
+  <section class="parties">
+    <div class="party-block">
+      <p class="party-label">From</p>
+      <p class="party-name">{{ company.name }}</p>
+      <p class="party-detail">{{ company.fallback_email }}</p>
+      <p class="party-detail">{{ company.website }}</p>
+    </div>
+    <div class="party-block">
+      <p class="party-label">Bill to</p>
+      <p class="party-name">{{ bill_to }}</p>
+    </div>
+    <div class="party-block party-block-meta">
+      <p class="party-label">Details</p>
+      <p class="party-detail">
+        <span class="meta-key">Status</span>
+        <span class="meta-value">{{ invoice.status|capitalize }}</span>
+      </p>
+      {% if invoice.due_at %}
+      <p class="party-detail">
+        <span class="meta-key">Due</span>
+        <span class="meta-value">{{ invoice.due_at.strftime('%b %d, %Y') }}</span>
+      </p>
+      {% endif %}
+      {% if invoice.paid_at %}
+      <p class="party-detail">
+        <span class="meta-key">Paid</span>
+        <span class="meta-value">{{ invoice.paid_at.strftime('%b %d, %Y') }}</span>
+      </p>
+      {% endif %}
+    </div>
+  </section>
+
+  {# ===== CHARGES ===== #}
+  <section class="section">
+    <h2 class="section-heading">Charges</h2>
+    <table class="pricing-table">
+      <thead>
+        <tr>
+          <th class="col-label">Line item</th>
+          <th class="col-amount">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for li in line_items %}
+        <tr class="{% if li.is_credit %}credit{% else %}charge{% endif %}">
+          <td>{{ li.label }}</td>
+          <td class="amount">{{ li.amount_display }}</td>
+        </tr>
+        {% endfor %}
+        {% if not line_items %}
+        <tr class="charge">
+          <td>Inspection services</td>
+          <td class="amount">{{ invoice.total_display }}</td>
+        </tr>
+        {% endif %}
+      </tbody>
+      <tfoot>
+        <tr class="total-row">
+          <th class="total-label">Total due</th>
+          <th class="amount total-amount">{{ invoice.total_display }}</th>
+        </tr>
+      </tfoot>
+    </table>
+  </section>
+
+  {# ===== NOTES ===== #}
+  {% if invoice.notes %}
+  <section class="section terms-section">
+    <h2 class="section-heading">Notes</h2>
+    <p>{{ invoice.notes }}</p>
+  </section>
+  {% endif %}
+
+  {# ===== FOOTER ===== #}
+  <footer class="page-footer">
+    <p class="footer-brand">Terranova Drones LLC · Aerial thermal inspections for solar &amp; substations</p>
+    <p class="footer-meta">{{ company.fallback_email }} · {{ company.website }} · Generated {{ generated_at.strftime('%b %d, %Y') }}</p>
+  </footer>
+
+</body>
+</html>
