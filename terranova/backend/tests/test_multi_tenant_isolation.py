@@ -664,6 +664,18 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # ::test_get_cross_org_returns_404.
     ("POST", "/api/v1/inspections/{inspection_id}/managed-flight-request"),
     ("GET", "/api/v1/inspections/{inspection_id}/managed-flight-request"),
+    # Pilot self-service portal (Move #4 PR δ.1) — authenticated by
+    # `get_current_pilot` (a PLATFORM-scoped pilot identity, NOT
+    # `get_current_user`), so the org-based cross-tenant model doesn't apply.
+    # The isolation axis here is PILOT-scoping: every read is filtered to the
+    # authenticated pilot's own `pilot_id`, so a pilot sees only their own
+    # dispatch queue and never another pilot's. Asserted by
+    # test_pilot_portal.py::test_requests_scoped_to_pilot_not_leaking_other_pilot
+    # (+ auth-rejection tests for user tokens / unknown / inactive pilots).
+    # Pilots deliberately see their dispatches across ALL customer orgs
+    # (platform-scoped), verified by ::test_requests_visible_across_customer_orgs.
+    ("GET", "/api/v1/pilot/me"),
+    ("GET", "/api/v1/pilot/requests"),
 }
 
 

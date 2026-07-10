@@ -1,15 +1,26 @@
 # Competitive Move #4 — Curated pilot-network managed-services tier (2026-06-28)
 
-**Status:** ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop COMPLETE**
-(arc chosen as next after mobile-app v1 M1–M5 completed; D1–D6 resolved via
-AskUserQuestion, see table below). Shipped: **α.1 pilots directory + PostGIS
-geo-availability + seed (#310, MERGED)** · **α.2 org-scoped dispatch + pilot
-email + audit + rate-limit (#311, MERGED)** · **β web "Request a managed
-flight" on the inspection page (#312, MERGED — moved from operator Qt to web,
-see β entry)** · **γ customer-facing pilot row + GET read endpoint (in review)**.
-Only **PR δ (pilot self-service portal)** remains, deferred to Phase 2 (needed
-once the network grows past ~5 pilots; until then the founder routes manually
-by email). Prior: **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
+**Status:** 🔨 **PHASE 2 IN PROGRESS 2026-07-10 — PR δ (pilot self-service
+portal) picked up.** Building ahead of recruitment: the portal is table-stakes
+to onboard pilot #2, and the dispatch email already says "Log in to accept or
+decline" (a link with no destination until δ ships). **δ auth model LOCKED =
+Option A** (AskUserQuestion 2026-07-10): add `pilots.clerk_user_id` + a separate
+`get_current_pilot` dependency + `/pilot/*` endpoints — clean separation, pilots
+never leak into org-member queries; the founder's one Clerk account maps to both
+his staff `User` and his `Pilot` row. (Option B — a `pilot` UserRole + synthetic
+org — rejected: bends the org model, more isolation surface.) **δ decomposed
+into 3 stacked PRs** (small-bite): **δ.1** backend auth foundation
+(`clerk_user_id` migration + `get_current_pilot` + `GET /pilot/me` +
+`GET /pilot/requests`, security-reviewer gate) → **δ.2** backend actions
+(`POST /pilot/requests/{id}/accept|decline|complete` state machine + pilot audit
+events) → **δ.3** frontend `/pilots/` portal (login + queue + accept/decline/
+complete, Playwright). Prior: ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop
+COMPLETE** (D1–D6 resolved via AskUserQuestion, see table below). Shipped:
+**α.1 pilots directory + PostGIS geo-availability + seed (#310, MERGED)** ·
+**α.2 org-scoped dispatch + pilot email + audit + rate-limit (#311, MERGED)** ·
+**β web "Request a managed flight" on the inspection page (#312, MERGED — moved
+from operator Qt to web, see β entry)** · **γ customer-facing pilot row + GET
+read endpoint (#313, MERGED)**. Prior: **STATUS UPDATED 2026-06-28 POST-FOUNDER-CONTEXT
 FROM "WAIT FOR 3 PILOTS" → "N=1 DAY-1 LAUNCH VIABLE."** Founder is
 himself a Part 107 drone pilot with 10 years in solar field service
 + substantial industry contacts. He IS pilot #1; marketplace

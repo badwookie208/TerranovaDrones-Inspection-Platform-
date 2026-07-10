@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
-from app.db.models import User
+from app.db.models import Pilot, User
 from app.db.session import get_db
 
 
@@ -170,6 +170,77 @@ async def get_current_user(
     # route handler has resolved its dependencies.
     request.state.user = user
     return user
+
+
+@dataclass(frozen=True)
+class CurrentPilot:
+    """The authenticated marketplace pilot (Move #4 PR δ.1, auth Model A).
+
+    Distinct from :class:`CurrentUser`: a pilot is platform-scoped (no
+    ``organization_id``), so pilot endpoints depend on ``get_current_pilot``
+    and never touch org-member queries.
+    """
+    id: UUID
+    email: str
+    name: str
+    status: str
+
+
+async def get_current_pilot(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> CurrentPilot:
+    """Authenticate a marketplace pilot for the self-service portal.
+
+    Mirrors :func:`get_current_user` but resolves a :class:`Pilot` (by
+    ``clerk_user_id``) instead of a ``User`` — pilots are platform-scoped and
+    have no org. Dev-bypass token form is ``dev-pilot-<email>`` (distinct from
+    the user bypass ``dev-<email>`` so a user token can't authenticate as a
+    pilot). Only ``active`` pilots may sign in; ``pending``/``inactive`` get 403.
+    """
+    token = _extract_bearer(request)
+    if not token:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing bearer token")
+
+    pilot_row: Pilot | None = None
+
+    if settings.auth_dev_bypass and token.startswith("dev-"):
+        # Dev-bypass token. Only `dev-pilot-<email>` is a pilot credential;
+        # any other `dev-` token (e.g. a `dev-<email>` user token) is not,
+        # and must not fall through to the Clerk JWKS path.
+        if not token.startswith("dev-pilot-"):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not a pilot token")
+        email = token.removeprefix("dev-pilot-")
+        result = await session.execute(select(Pilot).where(Pilot.email == email))
+        pilot_row = result.scalar_one_or_none()
+    else:
+        try:
+            claims = await _decode_clerk_jwt(token, settings)
+        except jwt.PyJWTError as e:
+            log.warning("pilot_jwt_decode_failed", error=str(e))
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from e
+        clerk_user_id = claims.get("sub")
+        if not clerk_user_id:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token missing sub")
+        result = await session.execute(
+            select(Pilot).where(Pilot.clerk_user_id == clerk_user_id)
+        )
+        pilot_row = result.scalar_one_or_none()
+
+    if pilot_row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Pilot not provisioned")
+    if pilot_row.status != "active":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Pilot account not active")
+
+    pilot = CurrentPilot(
+        id=pilot_row.id,
+        email=pilot_row.email,
+        name=pilot_row.name,
+        status=pilot_row.status,
+    )
+    request.state.pilot = pilot
+    return pilot
 
 
 def require_role(*allowed: str):
