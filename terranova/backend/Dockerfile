@@ -32,8 +32,14 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 EXPOSE 8000
 
-# --loop asyncio (not uvloop): asyncpg's TLS handshake to Render's managed
-# Postgres fails under uvloop with "connection was closed in the middle of
-# operation", while the same connection succeeds under the standard asyncio
-# loop (which alembic's pre-deploy uses). See the 2026-07-01 prod incident.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "asyncio"]
+# Entrypoint migrates the DB to head, then execs uvicorn (see scripts/start.py).
+# This is the belt-and-suspenders guarantee that the schema is at head before
+# serving — Render's no-shell pre-deploy execution silently dropped the
+# migration for weeks, so we no longer rely on pre-deploy alone. The report
+# worker overrides this CMD via render.yaml `dockerCommand`, so only the web
+# service migrates (no two-service race).
+#
+# uvicorn (inside start.py) uses --loop asyncio (not uvloop): asyncpg's TLS
+# handshake to Render's managed Postgres fails under uvloop with "connection
+# was closed in the middle of operation". See the 2026-07-01 prod incident.
+CMD ["python", "scripts/start.py"]
