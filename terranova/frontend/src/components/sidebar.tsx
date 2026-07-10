@@ -29,6 +29,10 @@ type NavItem = {
   // Hiding (vs. 403-on-click) per the fresh-hire UX bar in
   // docs/scoping/strategic-direction-2026-06-23.md.
   roles?: ReadonlyArray<'admin' | 'analyst' | 'viewer' | 'field_tech'>;
+  // Terranova platform staff only (cross-org tooling). Gated on
+  // is_platform_staff, NOT `role` — those endpoints are require_staff, so a
+  // customer-org admin must not see the entry (it would 403 on click).
+  staffOnly?: boolean;
 };
 
 const NAV: ReadonlyArray<NavItem> = [
@@ -38,7 +42,7 @@ const NAV: ReadonlyArray<NavItem> = [
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
   { href: '/reports', label: 'Reports', icon: FileText },
   { href: '/quotes', label: 'My quotes', icon: FileSpreadsheet },
-  { href: '/admin/quotes', label: 'Quotes', icon: FileSpreadsheet, roles: ['admin'] },
+  { href: '/admin/quotes', label: 'Quotes', icon: FileSpreadsheet, staffOnly: true },
   { href: '/invoices', label: 'Invoices', icon: Receipt },
   { href: '/audit', label: 'Audit log', icon: History, roles: ['admin'] },
   { href: '/settings', label: 'Settings', icon: Settings },
@@ -49,13 +53,18 @@ export function Sidebar() {
   const pathname = usePathname();
   const { data: user } = useCurrentUser();
   const role = user?.role;
+  const isStaff = user?.is_platform_staff ?? false;
 
-  // While the role is loading, omit role-gated entries — better to
+  // While the user is loading, omit role/staff-gated entries — better to
   // briefly hide and reveal than to flash a forbidden 403 panel for
   // viewers who clicked through.
-  const visibleNav = NAV.filter((item) =>
-    item.roles === undefined ? true : role !== undefined && item.roles.includes(role),
-  );
+  const visibleNav = NAV.filter((item) => {
+    if (item.staffOnly && !isStaff) return false;
+    if (item.roles !== undefined) {
+      return role !== undefined && item.roles.includes(role);
+    }
+    return true;
+  });
 
   return (
     <aside className="hidden lg:flex h-screen w-60 shrink-0 flex-col border-r border-border bg-card">

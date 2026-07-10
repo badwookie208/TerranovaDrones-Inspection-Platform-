@@ -39,3 +39,17 @@ async def test_list_users_bad_role_422(client, admin_headers, seeded_org):
         "/api/v1/users", headers=admin_headers, params={"role": "nope"}
     )
     assert r.status_code == 422
+
+
+async def test_users_me_exposes_platform_staff_flag(
+    client, seeded_org, admin_headers, staff_headers
+):
+    """GET /users/me carries is_platform_staff so the frontend can hide
+    staff-only surfaces (e.g. the cross-org /admin/quotes nav). PR 9."""
+    me_admin = await client.get("/api/v1/users/me", headers=admin_headers)
+    assert me_admin.status_code == 200
+    assert me_admin.json()["is_platform_staff"] is False
+
+    me_staff = await client.get("/api/v1/users/me", headers=staff_headers)
+    assert me_staff.status_code == 200
+    assert me_staff.json()["is_platform_staff"] is True

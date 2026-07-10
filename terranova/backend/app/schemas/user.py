@@ -13,6 +13,11 @@ class UserRead(BaseModel):
     email: str
     full_name: str | None
     role: str
+    # Read-only Terranova-staff flag — lets the frontend hide staff-only
+    # surfaces (e.g. the cross-org /admin/quotes nav) from customer users.
+    # Only settable via the DB / seed script (never a request body), so
+    # exposing it read-only carries no escalation risk.
+    is_platform_staff: bool = False
     created_at: datetime
     updated_at: datetime
 
