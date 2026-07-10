@@ -82,8 +82,9 @@ services:
       - key: CLERK_WEBHOOK_SIGNING_SECRET
         sync: false
       - key: CORS_ORIGINS
-        # Comma-separated; set to the frontend's Render URL after the
-        # frontend service is up. See deploy runbook.
+        # Comma-separated allowed origins. Prod value (set in the dashboard):
+        # https://app.terranovadronesplatform.com — the frontend's custom
+        # domain (NOT a *.onrender.com URL). See deploy runbook.
         sync: false
       - key: S3_ENDPOINT
         sync: false
