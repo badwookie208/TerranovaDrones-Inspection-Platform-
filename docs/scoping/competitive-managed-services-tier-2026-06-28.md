@@ -15,10 +15,17 @@ backend auth foundation (migration 0023 `pilots.clerk_user_id` nullable+unique;
 `GET /pilot/me` + `GET /pilot/requests` scoped to caller's `pilot_id`, newest-
 first + `?status=` filter; isolation drift-guard entries; **security-reviewer
 gate PASSED no findings**; migration round-trips on scratch PostGIS; full suite
-556 green) → **δ.2** backend actions
-(`POST /pilot/requests/{id}/accept|decline|complete` state machine + pilot audit
-events) → **δ.3** frontend `/pilots/` portal (login + queue + accept/decline/
-complete, Playwright). Prior: ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop
+556 green) → **δ.2 SHIPPED (#334, stacked on #333, 2026-07-10)** — backend
+actions: `POST /pilot/requests/{id}/accept|decline|complete` state machine
+(accept/decline from `requested`; complete from `accepted`; illegal transition
+→ 409; other-pilot/unknown → 404), row-locked (`with_for_update`) so a
+double-click can't double-transition; explicit **pilot audit row** per action
+(`actor_type='pilot'`, `organization_id`=request's customer org so the customer
+sees the pilot's response in their own audit feed, `user_id=None`); 12 action
+tests + isolation drift-guard entries; **security-reviewer PASSED** (no
+blockers; the flagged self-race TOCTOU was then closed by the row lock); full
+suite 568 green → **δ.3** frontend `/pilots/` portal (login + queue + accept/
+decline/complete, Playwright). Prior: ✅ **LBDs LOCKED 2026-07-08 — Phase 1 request loop
 COMPLETE** (D1–D6 resolved via AskUserQuestion, see table below). Shipped:
 **α.1 pilots directory + PostGIS geo-availability + seed (#310, MERGED)** ·
 **α.2 org-scoped dispatch + pilot email + audit + rate-limit (#311, MERGED)** ·
