@@ -15,14 +15,20 @@ which are also intentionally cross-org or self-only).
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, require_staff
 from app.middleware.rate_limit import limiter
-from app.schemas.lead import LeadCreate, LeadCreateResponse, LeadList
+from app.schemas.lead import (
+    LeadCreate,
+    LeadCreateResponse,
+    LeadList,
+    LeadRead,
+    LeadUpdate,
+)
 from app.services import lead_service
 
 
@@ -62,4 +68,18 @@ async def list_leads_staff(
 ) -> LeadList:
     return await lead_service.list_leads(
         session, status=status_filter, limit=limit, offset=offset
+    )
+
+
+@router.patch("/{lead_id}", response_model=LeadRead)
+async def triage_lead(
+    payload: LeadUpdate,
+    lead_id: int = Path(..., ge=1),
+    # Staff-only, like GET: leads are the cross-tenant pipeline, so a customer's
+    # own admin must never triage another tenant's lead.
+    user: CurrentUser = Depends(require_staff),
+    session: AsyncSession = Depends(get_db),
+) -> LeadRead:
+    return await lead_service.update_lead(
+        session, lead_id, payload, reviewer_id=user.id
     )

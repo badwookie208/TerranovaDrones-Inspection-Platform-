@@ -9,6 +9,8 @@ leads sees everyone's submission. Both are documented exemptions in
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from sqlalchemy import select
 
 from app.db.models import Lead
@@ -163,3 +165,144 @@ async def test_get_filters_by_status(client, seeded_org, staff_headers, db):
     )
     assert r_contacted.status_code == 200
     assert r_contacted.json()["total"] == 1
+
+
+# ---------- PATCH /leads/{id} triage ----------
+
+
+async def _seed_one_lead(client, db) -> int:
+    await client.post("/api/v1/leads/free-flight-request", json=_VALID_PAYLOAD)
+    row = (await db.execute(select(Lead))).scalar_one()
+    return row.id
+
+
+async def test_patch_updates_status_and_note(client, seeded_org, staff_headers, db):
+    lead_id = await _seed_one_lead(client, db)
+
+    r = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "contacted", "reviewer_note": "Called, sending a quote."},
+        headers=staff_headers,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "contacted"
+    assert body["reviewer_note"] == "Called, sending a quote."
+    # Reviewer stamp is set.
+    assert body["reviewed_by"] is not None
+    assert body["reviewed_at"] is not None
+
+    # Persisted.
+    row = (await db.execute(select(Lead))).scalar_one()
+    assert row.status == "contacted"
+    assert row.reviewer_note == "Called, sending a quote."
+    assert row.reviewed_by is not None
+
+
+async def test_patch_status_only_leaves_note_untouched(
+    client, seeded_org, staff_headers, db
+):
+    lead_id = await _seed_one_lead(client, db)
+    await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"reviewer_note": "first note"},
+        headers=staff_headers,
+    )
+    r = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "qualified"},
+        headers=staff_headers,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "qualified"
+    assert body["reviewer_note"] == "first note"  # untouched
+
+
+async def test_patch_requires_staff(
+    client, seeded_org, admin_headers, viewer_headers, staff_headers, db
+):
+    lead_id = await _seed_one_lead(client, db)
+    patch = {"status": "contacted"}
+
+    assert (await client.patch(f"/api/v1/leads/{lead_id}", json=patch)).status_code == 401
+    assert (
+        await client.patch(
+            f"/api/v1/leads/{lead_id}", json=patch, headers=viewer_headers
+        )
+    ).status_code == 403
+    # A plain customer-org admin must not triage the cross-tenant pipeline.
+    assert (
+        await client.patch(
+            f"/api/v1/leads/{lead_id}", json=patch, headers=admin_headers
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"/api/v1/leads/{lead_id}", json=patch, headers=staff_headers
+        )
+    ).status_code == 200
+
+
+async def test_patch_unknown_lead_404(client, seeded_org, staff_headers):
+    r = await client.patch(
+        "/api/v1/leads/999999", json={"status": "contacted"}, headers=staff_headers
+    )
+    assert r.status_code == 404
+
+
+async def test_patch_invalid_status_422(client, seeded_org, staff_headers, db):
+    lead_id = await _seed_one_lead(client, db)
+    r = await client.patch(
+        f"/api/v1/leads/{lead_id}",
+        json={"status": "bogus"},
+        headers=staff_headers,
+    )
+    assert r.status_code == 422
+
+
+# ---------- new-lead notification (best-effort) ----------
+
+
+async def test_new_lead_emails_notification_when_configured(client, monkeypatch):
+    """When LEAD_NOTIFICATION_EMAIL is set, submitting a lead best-effort emails
+    the recipient. The public POST still succeeds regardless."""
+    from app.services import lead_service as ls
+
+    sent: list = []
+
+    class _Recorder:
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(
+        ls,
+        "get_settings",
+        lambda: SimpleNamespace(lead_notification_email="ops@terranova.test"),
+    )
+    monkeypatch.setattr(ls, "make_mailer_from_settings", lambda *a, **k: _Recorder())
+
+    r = await client.post("/api/v1/leads/free-flight-request", json=_VALID_PAYLOAD)
+    assert r.status_code == 201
+    assert len(sent) == 1
+    assert sent[0].to == "ops@terranova.test"
+    assert "Asset Manager" in sent[0].subject
+
+
+async def test_new_lead_no_email_when_recipient_blank(client, monkeypatch, db):
+    """Default (blank recipient) → no mail attempted, submission still succeeds."""
+    from app.services import lead_service as ls
+
+    called = {"n": 0}
+
+    def _boom(*a, **k):
+        called["n"] += 1
+        raise AssertionError("mailer must not be built when recipient is blank")
+
+    # get_settings default has lead_notification_email="" in the test env.
+    monkeypatch.setattr(ls, "make_mailer_from_settings", _boom)
+
+    r = await client.post("/api/v1/leads/free-flight-request", json=_VALID_PAYLOAD)
+    assert r.status_code == 201
+    assert called["n"] == 0
+    assert (await db.execute(select(Lead))).scalar_one() is not None

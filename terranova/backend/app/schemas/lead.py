@@ -48,6 +48,17 @@ class LeadRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+LeadStatus = Literal["new", "contacted", "qualified", "converted", "declined"]
+
+
+class LeadUpdate(BaseModel):
+    """Staff triage of a lead. Both fields optional so a caller can set the
+    status, add a note, or both. An empty patch is a no-op."""
+
+    status: LeadStatus | None = None
+    reviewer_note: str | None = Field(default=None, max_length=4096)
+
+
 class LeadList(BaseModel):
     items: list[LeadRead]
     total: int
