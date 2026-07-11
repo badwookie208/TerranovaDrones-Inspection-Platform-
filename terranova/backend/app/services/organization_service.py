@@ -1,8 +1,10 @@
 """Organization CRUD.
 
 Organizations are the multi-tenant root. A user can only see their own org
-(read/update/delete). Creating an org is an admin/onboarding flow — exposed
-here for completeness but in production it'd be gated behind a different path.
+(read/update/delete). Creating a top-level org is a Terranova onboarding action
+and is gated to platform staff at the route (`require_staff` on
+`POST /organizations`); customer-facing sub-org creation has its own
+staff-or-parent-admin gate on `/sub-orgs`.
 """
 from __future__ import annotations
 

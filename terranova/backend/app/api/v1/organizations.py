@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import CurrentUser, get_current_user, require_staff
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.organization import (
@@ -53,7 +53,11 @@ async def list_organizations(
 @router.post("", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED)
 async def create_organization(
     payload: OrganizationCreate,
-    _user: CurrentUser = Depends(get_current_user),
+    # Creating a top-level customer Organization is a Terranova onboarding
+    # action — platform staff only. Previously gated on get_current_user, which
+    # let ANY authenticated user (even a customer VIEWER) create a top-level org.
+    # Sub-orgs have their own (staff-or-parent-admin) gate via /sub-orgs.
+    _user: CurrentUser = Depends(require_staff),
     session: AsyncSession = Depends(get_db),
 ) -> OrganizationRead:
     return await organization_service.create(session, payload)
