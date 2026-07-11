@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # Clerk dashboard's webhook endpoint. Required in prod; if blank, the
     # webhook handler logs a warning per request and skips signature checks.
     clerk_webhook_signing_secret: str = ""
+    # Clerk Backend API secret (`sk_live_…`). Used to send customer invitations
+    # during in-app onboarding. Blank in dev/CI → invitations are skipped (the
+    # onboard flow still creates the org + pending user, just doesn't email).
+    clerk_secret_key: str = ""
 
     # Storage (S3 / MinIO)
     s3_endpoint: str = ""

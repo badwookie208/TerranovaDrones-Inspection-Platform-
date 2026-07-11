@@ -192,7 +192,12 @@ class User(Base, TimestampMixin):
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
     )
-    clerk_user_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    # Nullable: a "pending" user (in-app onboarding) exists before their Clerk
+    # account does — seeded by email, then linked on first verified sign-in by
+    # upsert_user_from_clerk. UNIQUE still holds (NULLs are distinct in PG).
+    clerk_user_id: Mapped[str | None] = mapped_column(
+        String(255), unique=True, nullable=True
+    )
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     full_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[UserRole] = mapped_column(_pg_enum(UserRole), default=UserRole.VIEWER, nullable=False)
