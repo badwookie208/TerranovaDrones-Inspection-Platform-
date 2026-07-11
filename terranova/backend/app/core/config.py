@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     smtp_from: str = "Terranova <noreply@terranova.dev>"
     digest_dashboard_url: str = "http://localhost:3000/dashboard"
+    # Where "new lead" notifications go (a prospect submitting the "Request an
+    # inspection" form). Blank → no email is attempted (dev/CI); set to the
+    # founder/ops inbox in prod. Delivery is best-effort — a mail failure never
+    # blocks the public submission.
+    lead_notification_email: str = ""
 
     # Audit log — 90 days is the NERC CIP CIP-007-6 R4 "accessible" minimum
     # and the documented default in audit-logging-arc-2026-06-23.md. Bump per
