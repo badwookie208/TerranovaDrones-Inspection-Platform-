@@ -47,7 +47,7 @@ export default function PricingPage() {
               <Link href="/sign-in">Sign in</Link>
             </Button>
             <Button asChild size="sm">
-              <Link href="/sign-up">Get started</Link>
+              <Link href="/get-started">Request an inspection</Link>
             </Button>
           </nav>
         </div>
@@ -129,7 +129,7 @@ export default function PricingPage() {
                 </p>
               </div>
               <Button asChild className="w-full">
-                <Link href="/sign-up">Get started</Link>
+                <Link href="/get-started">Request an inspection</Link>
               </Button>
             </CardContent>
           </Card>
@@ -175,7 +175,7 @@ export default function PricingPage() {
                 </p>
               </div>
               <Button asChild className="w-full">
-                <Link href="/sign-up">Get started</Link>
+                <Link href="/get-started">Request an inspection</Link>
               </Button>
             </CardContent>
           </Card>
@@ -235,9 +235,10 @@ export default function PricingPage() {
                 Who runs the inspection?
               </h3>
               <p className="mt-2 text-sm text-muted-foreground">
-                Your inspection crew, using our desktop operator app. The
-                crew flies; we host your dashboard and reports. Your plant
-                data stays in your environment.
+                We do. Terranova&apos;s Part 107 crew flies your site with our
+                operator app and delivers ranked findings and reports to your
+                portal. Raw imagery is processed on-site; only findings and
+                reports reach the cloud. You never operate anything.
               </p>
             </div>
             <div>

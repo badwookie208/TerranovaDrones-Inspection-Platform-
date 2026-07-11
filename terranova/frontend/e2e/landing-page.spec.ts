@@ -8,10 +8,13 @@ import { test, expect } from '@playwright/test';
  * `competitive-substation-positioning-2026-06-28.md` (D1=solar-led,
  * substation-strong; D5/D6=founder text-only chip only):
  * - Hero: solar-led headline + a prominent substation wedge callout
- *   (NERC CIP-aware + owned-data) + founder text-only chip
- * - Pillar row: solar PV / NERC CIP-aware substation / operator-owned data
- * - Operator Qt app named inside the data pillar
- * - Sign-in + sign-up pages wrapped in Terranova brand chrome
+ *   (NERC CIP-aware + small-cloud-footprint) + founder text-only chip
+ * - Pillar row: solar PV / NERC CIP-aware substation / controlled local
+ *   processing
+ * - Operator app named inside the data pillar, framed as Terranova-operated
+ *   (managed service — the customer never runs it)
+ * - Sign-in wrapped in Terranova brand chrome; /sign-up is an invite-only
+ *   notice (no self-serve registration)
  *
  * Playwright runs with NEXT_PUBLIC_AUTH_DEV_BYPASS=true so a fresh page
  * load at `/` would normally redirect to /dev-login. The page short-
@@ -48,12 +51,12 @@ test('landing page hero carries the substation owned-data wedge callout', async 
   const response = await page.goto('/', { waitUntil: 'commit' });
   const html = await response?.text();
   // D1 substation-strong: even with a solar-led headline, the substation
-  // differentiator (NERC CIP-aware + plant-data-stays-with-you, the wedge
-  // full-cloud vendors structurally can't serve) sits prominently in the
-  // hero, not buried below the fold.
+  // differentiator (NERC CIP-aware + a small cloud footprint from on-site
+  // processing — the wedge full-cloud vendors structurally can't serve) sits
+  // prominently in the hero, not buried below the fold.
   expect(html).toMatch(/Substations too/i);
   expect(html).toMatch(/NERC CIP-aware substation inspections/i);
-  expect(html).toMatch(/no vendor-cloud legal review to get started/i);
+  expect(html).toMatch(/small cloud footprint/i);
 });
 
 test('landing page hero carries founder text-only chip', async ({ page }) => {
@@ -71,24 +74,30 @@ test('landing page substation pillar names NERC CIP explicitly', async ({
   expect(html).toMatch(/NERC CIP-aware substation inspections/i);
 });
 
-test('landing page data pillar names the operator desktop app', async ({
+test('landing page data pillar frames Terranova as the operator', async ({
   page,
 }) => {
   const response = await page.goto('/', { waitUntil: 'commit' });
   const html = await response?.text();
-  // Memo D4=a: explicitly mention the Qt app so the customer
-  // understands the architectural split (field crew runs operator app,
-  // customer sees dashboard).
-  expect(html).toMatch(/field crew/i);
+  // Managed-service framing: Terranova runs the (proprietary) desktop operator
+  // app on-site; the customer only sees the portal. Guards against the copy
+  // regressing to the old "your crew runs it / your data on your machines"
+  // self-operated narrative.
   expect(html).toMatch(/desktop operator app/i);
+  expect(html).toMatch(/We run the inspection/i);
 });
 
-test('landing page CTAs link to sign-up + sign-in + help', async ({ page }) => {
+test('landing page CTAs link to request-an-inspection + sign-in + help', async ({
+  page,
+}) => {
   const response = await page.goto('/', { waitUntil: 'commit' });
   const html = await response?.text();
-  expect(html).toMatch(/href="\/sign-up"/);
+  // No self-serve sign-up: the primary CTA is "request an inspection"
+  // (lead capture), not a registration form.
+  expect(html).toMatch(/href="\/get-started"/);
   expect(html).toMatch(/href="\/sign-in"/);
   expect(html).toMatch(/href="\/help"/);
+  expect(html).not.toMatch(/href="\/sign-up"/);
 });
 
 test('sign-in page is wrapped in Terranova brand chrome', async ({ page }) => {
@@ -104,9 +113,17 @@ test('sign-in page is wrapped in Terranova brand chrome', async ({ page }) => {
   expect(html).toMatch(/Terranova/);
 });
 
-test('sign-up page is wrapped in Terranova brand chrome', async ({ page }) => {
+test('sign-up page is an invite-only notice, not a registration form', async ({
+  page,
+}) => {
   const response = await page.goto('/sign-up', { waitUntil: 'commit' });
   const html = await response?.text();
+  // Brand chrome is still present…
   expect(html).toMatch(/Back to home/i);
   expect(html).toMatch(/Terranova/);
+  // …but there's no self-serve registration — it routes to request-an-
+  // inspection / sign-in instead (Terranova is a proprietary managed service).
+  expect(html).toMatch(/Access is by invitation/i);
+  expect(html).toMatch(/href="\/get-started"/);
+  expect(html).toMatch(/href="\/sign-in"/);
 });
