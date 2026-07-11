@@ -605,6 +605,12 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # must not see other tenants' leads). Multi-tenant N/A by design.
     ("POST", "/api/v1/leads/free-flight-request"),
     ("GET", "/api/v1/leads"),
+    # In-app customer onboarding (customer-onboarding-2026-07-11.md PR 3) —
+    # staff-only (require_staff) + inherently cross-org: it CREATES a new
+    # customer org + its first (pending) user. There is no caller org to
+    # isolate against; the whole point is to mint a new tenant. Multi-tenant
+    # N/A by design, mirroring the leads/quotes staff-cross-org precedent.
+    ("POST", "/api/v1/onboarding/customer"),
     # Report-jobs (async PDF render, 2026-06-30 late) — enqueue is
     # org-scoped via _verify_inspection_in_org; poll is org-scoped via
     # get_job. Cross-org returns 404 per the info-theoretic pattern.
