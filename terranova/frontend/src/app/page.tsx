@@ -64,7 +64,7 @@ export default function Home() {
               <Link href="/sign-in">Sign in</Link>
             </Button>
             <Button asChild size="sm">
-              <Link href="/sign-up">Get started</Link>
+              <Link href="/get-started">Request an inspection</Link>
             </Button>
           </nav>
         </div>
@@ -86,8 +86,9 @@ export default function Home() {
           <br className="hidden sm:inline" /> built by field techs.
         </h1>
         <p className="mt-4 max-w-2xl text-lg text-muted-foreground">
-          Catch hot spots before they cost you a truck roll — findings ranked by
-          dollars recovered, and reports your asset team can act on the same day.
+          We fly your site and hand back findings ranked by dollars recovered —
+          hot spots caught before they cost you a truck roll, and reports your
+          asset team can act on the same day. You just sign in and read them.
         </p>
         <div
           className="mt-8 max-w-2xl rounded-lg border border-primary/30 bg-primary/5 p-4"
@@ -100,14 +101,15 @@ export default function Home() {
             </span>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            NERC CIP-aware substation inspections where your plant data stays on
-            your own machines — no vendor-cloud legal review to get started. A
-            compliance posture full-cloud platforms can&apos;t offer.
+            NERC CIP-aware substation inspections with a deliberately small cloud
+            footprint — we process the raw plant imagery on-site and sync only
+            ranked findings and reports to your portal. A posture full-cloud
+            platforms can&apos;t match.
           </p>
         </div>
         <div className="mt-8 flex flex-wrap gap-3">
           <Button asChild size="lg">
-            <Link href="/sign-up">Get started</Link>
+            <Link href="/get-started">Request an inspection</Link>
           </Button>
           <Button asChild size="lg" variant="outline">
             <Link href="/pricing">See pricing</Link>
@@ -136,10 +138,10 @@ export default function Home() {
               </CardTitle>
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground">
-              IEC TS 62446-3 thermal classification end-to-end: drone capture,
-              orthomosaic, defect detection, financial-impact ranking, customer
-              report. The highest-recovery findings sit at the top of your
-              dashboard — not buried in a 200-page PDF.
+              IEC TS 62446-3 thermal classification end-to-end: we fly the site,
+              build the orthomosaic, detect defects, and rank findings by
+              financial impact. The highest-recovery findings sit at the top of
+              your dashboard — not buried in a 200-page PDF.
             </CardContent>
           </Card>
 
@@ -160,8 +162,9 @@ export default function Home() {
               data-testid="landing-nerc-cip-copy"
             >
               Asset classifications honored per-bay. Audit log retained. Bay
-              queue ranked by max severity so your field crew walks the worst
-              bay first. Your plant data stays with you, not in our cloud.
+              queue ranked by max severity so the worst bay is walked first. Raw
+              plant imagery is processed on-site; only findings and reports reach
+              your portal.
             </CardContent>
           </Card>
 
@@ -170,22 +173,22 @@ export default function Home() {
               <div className="flex items-center gap-2 text-primary">
                 <Lock className="h-5 w-5" />
                 <span className="text-xs uppercase tracking-wider">
-                  Your data
+                  Data handling
                 </span>
               </div>
               <CardTitle className="mt-2 text-xl">
-                Your plant data stays with you
+                Controlled local processing
               </CardTitle>
             </CardHeader>
             <CardContent
               className="text-sm text-muted-foreground"
               data-testid="landing-operator-data-copy"
             >
-              Inspections are run from your field crew&apos;s laptop using our
-              desktop operator app. You see ranked findings and reports here.
-              Raw thermal imagery, asset hierarchies, and audit logs never
-              leave your environment — no vendor-cloud legal review required
-              to get started.
+              We run the inspection on our desktop operator app on-site. Raw
+              thermal imagery, asset hierarchies, and full audit logs are
+              processed locally — only ranked findings and the customer report
+              sync to the portal you sign in to. A minimal cloud footprint by
+              design.
             </CardContent>
           </Card>
         </div>
@@ -202,15 +205,15 @@ export default function Home() {
                 </span>
               </div>
               <h2 className="mt-2 text-2xl font-semibold tracking-tight">
-                Field crew runs the inspection. You see the results.
+                We fly the inspection. You see the results.
               </h2>
               <p className="mt-4 text-sm text-muted-foreground">
-                Your inspection crew flies the site with our desktop operator
-                app. It handles flight planning, thermal capture, defect
-                detection, and report generation locally. When the flight is
-                done, ranked findings and the customer report sync to your
-                dashboard here. You never wait for someone else&apos;s server
-                to process your data.
+                Our Part 107 crew flies your site with our desktop operator app.
+                It handles flight planning, thermal capture, defect detection,
+                and report generation on-site. When the flight is done, ranked
+                findings and the customer report sync to your dashboard here. You
+                don&apos;t operate anything, and you don&apos;t wait in a
+                processing queue.
               </p>
             </div>
             <div className="rounded-lg border bg-muted/30 p-6 text-sm text-muted-foreground">
