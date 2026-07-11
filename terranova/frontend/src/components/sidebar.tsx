@@ -16,6 +16,7 @@ import {
   Receipt,
   Settings,
   Sun,
+  UserPlus,
   Zap,
 } from 'lucide-react';
 
@@ -52,6 +53,7 @@ const NAV: ReadonlyArray<NavItem> = [
   { href: '/admin/leads', label: 'Leads', icon: Inbox, staffOnly: true },
   { href: '/admin/quotes', label: 'Quotes', icon: FileSpreadsheet, staffOnly: true },
   { href: '/admin/invoices', label: 'Billing', icon: Banknote, staffOnly: true },
+  { href: '/admin/onboarding', label: 'Onboard', icon: UserPlus, staffOnly: true },
   { href: '/invoices', label: 'Invoices', icon: Receipt },
   { href: '/audit', label: 'Audit log', icon: History, roles: ['admin'] },
   { href: '/settings', label: 'Settings', icon: Settings },
