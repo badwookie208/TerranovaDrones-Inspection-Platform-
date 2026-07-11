@@ -1,22 +1,23 @@
-"""Handle Clerk webhook events: user.created, user.updated, user.deleted.
+"""Handle Clerk webhook events: user / organization / membership.
 
 Signature verification uses svix (Clerk's webhook delivery is svix under the
 hood). When `CLERK_WEBHOOK_SIGNING_SECRET` is blank, signature checks are
 skipped and a warning is logged — acceptable in dev, never in prod.
 
-Org assignment is the tricky part. Clerk doesn't ship the customer's
-business org with `user.created` by default — that's a separate
-`organization.created` / `organizationMembership.created` event. For v1, new
-users are attached to the *first* Organization row in the database, with a
-loud warning when there's more than one. A real onboarding flow would either:
-  - drive the User row from `organizationMembership.created` instead, or
-  - parse the user's email domain and map to a known org, or
-  - leave the user "unattached" and require an admin to assign them.
+Provisioning model (Terranova is a proprietary managed service — access is
+granted explicitly, never by the mere existence of a Clerk account):
+  - `user.created` / `user.updated` only LINK or UPDATE a pre-existing `User`
+    row (`upsert_user_from_clerk`). An unrecognized identity is a logged no-op.
+    They never create org access — that would let anyone who self-registers in
+    Clerk land inside an existing customer's org (the old, removed behavior:
+    "attach the new user to the first Organization row").
+  - The legitimate way a `User` row is born is `organizationMembership.created`
+    (`upsert_membership_from_clerk`), which carries the real org from Clerk, or
+    an admin/seed action.
 """
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -72,17 +73,44 @@ def verify_signature(headers: dict[str, str], body: bytes) -> None:
         raise WebhookSignatureError(str(e)) from e
 
 
-def _extract_primary_email(user_data: dict[str, Any]) -> str | None:
-    """Clerk user.* payloads have `email_addresses: [...]` + `primary_email_address_id`."""
+def _primary_email_address(user_data: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the primary `email_addresses[]` entry (the full object), or None.
+
+    Clerk user.* payloads carry `email_addresses: [{id, email_address,
+    verification: {status}}, ...]` + `primary_email_address_id`.
+    """
     primary_id = user_data.get("primary_email_address_id")
     addrs = user_data.get("email_addresses") or []
     if primary_id:
         for a in addrs:
             if a.get("id") == primary_id:
-                return a.get("email_address")
+                return a
     if addrs:
-        return addrs[0].get("email_address")
+        return addrs[0]
     return None
+
+
+def _extract_primary_email(user_data: dict[str, Any]) -> str | None:
+    addr = _primary_email_address(user_data)
+    return addr.get("email_address") if addr else None
+
+
+def _primary_email_is_verified(user_data: dict[str, Any]) -> bool:
+    """True only if Clerk reports the primary email as `verification.status ==
+    "verified"`.
+
+    Gates the email-fallback adoption below: rebinding a pre-provisioned row
+    (which may be ADMIN / platform-staff) to an incoming Clerk account on an
+    email match is safe only because the attacker can't complete Clerk sign-up
+    for an address they don't control. Don't take that on faith — if a flow
+    ever surfaces an unverified primary email (Backend-API-created users, admin
+    invites, a future social/username sign-up), an unverified match must NOT
+    adopt an existing row, or it becomes account takeover.
+    """
+    addr = _primary_email_address(user_data)
+    if not addr:
+        return False
+    return (addr.get("verification") or {}).get("status") == "verified"
 
 
 def _extract_full_name(user_data: dict[str, Any]) -> str | None:
@@ -92,28 +120,24 @@ def _extract_full_name(user_data: dict[str, Any]) -> str | None:
     return name or None
 
 
-async def _resolve_default_org(session: AsyncSession) -> UUID | None:
-    """Pick the org to attach a new user to. Logs a warning if ambiguous."""
-    result = await session.execute(
-        select(Organization.id).order_by(Organization.created_at.asc())
-    )
-    rows = result.scalars().all()
-    if not rows:
-        log.warning("clerk_webhook_no_org_skipping_user_create")
-        return None
-    if len(rows) > 1:
-        log.warning(
-            "clerk_webhook_multi_org_using_first",
-            org_count=len(rows),
-            chosen=str(rows[0]),
-        )
-    return rows[0]
-
-
 async def upsert_user_from_clerk(
     session: AsyncSession, user_data: dict[str, Any]
 ) -> User | None:
-    """Apply a Clerk user.* payload to our DB. Idempotent."""
+    """Apply a Clerk ``user.created`` / ``user.updated`` payload to our DB.
+
+    **Only ever links or updates a pre-existing ``User`` row — never creates
+    one.** Terranova is a proprietary managed service: a customer's access is
+    provisioned explicitly (an ``organizationMembership.created`` event, which
+    carries the real org from Clerk — see :func:`upsert_membership_from_clerk` —
+    or an admin/seed action), never by the mere existence of a Clerk account.
+
+    This is what closes the self-provisioning hole: previously a fresh
+    ``user.created`` was attached to the *oldest* Organization as VIEWER, so
+    anyone who self-registered via Clerk landed inside an existing customer's
+    org with read access. Now an unrecognized identity is a logged no-op, and
+    ``get_current_user`` 401s ("User not provisioned") until Terranova grants
+    access. Idempotent.
+    """
     clerk_user_id = user_data.get("id")
     if not clerk_user_id:
         log.warning("clerk_webhook_user_payload_missing_id")
@@ -130,7 +154,7 @@ async def upsert_user_from_clerk(
     full_name = _extract_full_name(user_data)
 
     # Find by clerk_user_id first (canonical) — falls back to email match so a
-    # cross-Clerk-environment re-signup (e.g. dev-tier row already exists with
+    # cross-Clerk-environment re-signup (e.g. a seeded row already exists with
     # the same email but a different clerk_user_id) adopts the existing row
     # instead of failing the users.email unique constraint.
     result = await session.execute(
@@ -138,45 +162,42 @@ async def upsert_user_from_clerk(
     )
     existing = result.scalar_one_or_none()
     if existing is None:
-        result = await session.execute(select(User).where(User.email == email))
-        existing = result.scalar_one_or_none()
-        if existing is not None:
-            existing.clerk_user_id = clerk_user_id
+        # Email fallback: adopt a pre-provisioned row (rebinding its
+        # clerk_user_id). Only when Clerk reports the primary email verified —
+        # otherwise an unverified match could hijack a seeded ADMIN/staff row.
+        if not _primary_email_is_verified(user_data):
+            log.info(
+                "clerk_webhook_user_unverified_email_no_adopt",
+                clerk_user_id=clerk_user_id,
+            )
+        else:
+            result = await session.execute(
+                select(User).where(User.email == email)
+            )
+            existing = result.scalar_one_or_none()
+            if existing is not None:
+                existing.clerk_user_id = clerk_user_id
 
-    if existing:
-        existing.email = email
-        if full_name is not None:
-            existing.full_name = full_name
-        await session.commit()
-        await session.refresh(existing)
+    if existing is None:
+        # No provisioned row for this identity — do NOT create one. A Clerk
+        # account with no Terranova-granted access stays access-less.
         log.info(
-            "clerk_webhook_user_updated",
+            "clerk_webhook_user_unprovisioned_noop",
             clerk_user_id=clerk_user_id,
-            user_id=str(existing.id),
         )
-        return existing
-
-    org_id = await _resolve_default_org(session)
-    if org_id is None:
         return None
 
-    user = User(
-        organization_id=org_id,
-        clerk_user_id=clerk_user_id,
-        email=email,
-        full_name=full_name,
-        role=UserRole.VIEWER,
-    )
-    session.add(user)
+    existing.email = email
+    if full_name is not None:
+        existing.full_name = full_name
     await session.commit()
-    await session.refresh(user)
+    await session.refresh(existing)
     log.info(
-        "clerk_webhook_user_created",
+        "clerk_webhook_user_updated",
         clerk_user_id=clerk_user_id,
-        user_id=str(user.id),
-        organization_id=str(org_id),
+        user_id=str(existing.id),
     )
-    return user
+    return existing
 
 
 async def delete_user_from_clerk(

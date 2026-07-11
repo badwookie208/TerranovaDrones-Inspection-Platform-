@@ -195,13 +195,26 @@ async def test_unknown_event_type_returns_200_noop(client):
 # ---------- user.created idempotency across Clerk environments ----------
 
 
-def _user_created_payload(clerk_user_id: str, email: str, email_id: str = "idn_1"):
+def _user_created_payload(
+    clerk_user_id: str,
+    email: str,
+    email_id: str = "idn_1",
+    verified: bool = True,
+):
     return {
         "type": "user.created",
         "data": {
             "id": clerk_user_id,
             "primary_email_address_id": email_id,
-            "email_addresses": [{"id": email_id, "email_address": email}],
+            "email_addresses": [
+                {
+                    "id": email_id,
+                    "email_address": email,
+                    "verification": {
+                        "status": "verified" if verified else "unverified"
+                    },
+                }
+            ],
             "first_name": "Test",
             "last_name": "User",
         },
@@ -241,6 +254,51 @@ async def test_user_created_adopts_existing_row_when_email_matches(client, db):
     assert len(rows) == 1
     assert rows[0].clerk_user_id == "user_clerk_prod_tier"
     assert rows[0].full_name == "Test User"
+
+
+async def test_user_created_unverified_email_does_not_adopt_row(client, db):
+    """An UNVERIFIED primary email must NOT adopt a pre-provisioned row. The
+    email-fallback rebinds clerk_user_id onto an existing (possibly ADMIN /
+    platform-staff) row — safe only when Clerk has verified the address.
+    Guards against a flow that surfaces an unverified email becoming account
+    takeover.
+    """
+    org = Organization(name="Acme", slug="acme-solar")
+    db.add(org)
+    await db.commit()
+    db.add(
+        User(
+            organization_id=org.id,
+            clerk_user_id="user_clerk_seeded_admin",
+            email="admin@acme.com",
+            full_name="Seeded Admin",
+            role=UserRole.ADMIN,
+        )
+    )
+    await db.commit()
+
+    r = await _post_event(
+        client,
+        _user_created_payload(
+            "user_clerk_attacker", "admin@acme.com", verified=False
+        ),
+    )
+    assert r.status_code == 200
+    assert r.json()["user_id"] is None
+
+    # The seeded row is untouched — clerk_user_id NOT rebound to the attacker.
+    row = (
+        await db.execute(select(User).where(User.email == "admin@acme.com"))
+    ).scalar_one()
+    assert row.clerk_user_id == "user_clerk_seeded_admin"
+    assert row.role == UserRole.ADMIN
+    # And no new row was created for the attacker identity.
+    attacker = (
+        await db.execute(
+            select(User).where(User.clerk_user_id == "user_clerk_attacker")
+        )
+    ).scalar_one_or_none()
+    assert attacker is None
 
 
 async def test_user_updated_by_clerk_user_id_still_updates_same_row(client, db):
@@ -285,7 +343,13 @@ async def test_user_updated_by_clerk_user_id_still_updates_same_row(client, db):
     assert rows[0].role == UserRole.ANALYST  # role untouched by user.* events
 
 
-async def test_user_created_with_fresh_identity_inserts_new_row(client, db):
+async def test_user_created_with_fresh_identity_does_not_provision(client, db):
+    """A ``user.created`` for an identity we've never provisioned must NOT
+    create a User row. Terranova is a proprietary managed service — access is
+    granted explicitly (membership event / admin), never by the mere existence
+    of a Clerk account. This is the fix for the self-provisioning hole where a
+    stranger's signup was auto-attached to the oldest org as VIEWER.
+    """
     db.add(Organization(name="Acme", slug="acme-solar"))
     await db.commit()
 
@@ -294,11 +358,11 @@ async def test_user_created_with_fresh_identity_inserts_new_row(client, db):
         _user_created_payload("user_clerk_new", "newcomer@example.com"),
     )
     assert r.status_code == 200
+    assert r.json()["user_id"] is None
 
     row = (
         await db.execute(
             select(User).where(User.clerk_user_id == "user_clerk_new")
         )
-    ).scalar_one()
-    assert row.email == "newcomer@example.com"
-    assert row.role == UserRole.VIEWER
+    ).scalar_one_or_none()
+    assert row is None
