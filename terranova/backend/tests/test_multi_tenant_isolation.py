@@ -599,12 +599,14 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # exists before any Organization row. Multi-tenant N/A: nothing to
     # isolate; the row is owned by the platform until a founder review
     # converts it to a customer.
-    # GET is staff-only (require_staff) + intentionally cross-org: the
-    # Terranova team reviewing leads sees everyone's submission. Gated on
-    # is_platform_staff, NOT require_role('admin') (a customer-org admin
-    # must not see other tenants' leads). Multi-tenant N/A by design.
+    # GET + PATCH (triage) are staff-only (require_staff) + intentionally
+    # cross-org: the Terranova team reviewing leads sees + triages everyone's
+    # submission. Gated on is_platform_staff, NOT require_role('admin') (a
+    # customer-org admin must not see/triage other tenants' leads). Multi-tenant
+    # N/A by design.
     ("POST", "/api/v1/leads/free-flight-request"),
     ("GET", "/api/v1/leads"),
+    ("PATCH", "/api/v1/leads/{lead_id}"),
     # In-app customer onboarding (customer-onboarding-2026-07-11.md PR 3) —
     # staff-only (require_staff) + inherently cross-org: it CREATES a new
     # customer org + its first (pending) user. There is no caller org to
