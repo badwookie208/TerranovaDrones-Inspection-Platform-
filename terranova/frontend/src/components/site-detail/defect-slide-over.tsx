@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { SeverityBadge } from '@/components/ui/severity-badge';
+import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import { track } from '@/lib/analytics';
 import { cn, formatCurrency } from '@/lib/utils';
 import { useAssetPathQuery, useDefectMutation, type DefectRead } from '@/hooks/use-site-detail';
@@ -28,6 +29,10 @@ const STATUS_OPTIONS = [
 
 export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) {
   const { data: pathData } = useAssetPathQuery(defect.id);
+  const { data: me } = useCurrentUser();
+  // Editing status/notes is a data write — admin/analyst/staff only (mirrors
+  // the backend require_staff_or_role gate). Viewers see it read-only.
+  const canWrite = canEditData(me);
   const mutation = useDefectMutation(siteId);
   const [notes, setNotes] = useState(defect.notes ?? '');
 
@@ -44,7 +49,7 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
       const detail = (e as CustomEvent<{ kind: 'acknowledge' | 'export' }>).detail;
       if (!detail) return;
       if (detail.kind === 'acknowledge') {
-        if (defect.status !== 'acknowledged') {
+        if (canWrite && defect.status !== 'acknowledged') {
           handleStatusChange('acknowledged');
         }
       } else if (detail.kind === 'export') {
@@ -231,19 +236,28 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
           >
             Status
           </label>
-          <select
-            id="defect-status"
-            value={defect.status}
-            onChange={(e) => handleStatusChange(e.target.value)}
-            disabled={mutation.isPending}
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm capitalize disabled:opacity-50"
-          >
-            {STATUS_OPTIONS.map((s) => (
-              <option key={s} value={s}>
-                {s.replace('_', ' ')}
-              </option>
-            ))}
-          </select>
+          {canWrite ? (
+            <select
+              id="defect-status"
+              value={defect.status}
+              onChange={(e) => handleStatusChange(e.target.value)}
+              disabled={mutation.isPending}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm capitalize disabled:opacity-50"
+            >
+              {STATUS_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s.replace('_', ' ')}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p
+              id="defect-status"
+              className="rounded-md border border-input bg-muted/40 px-3 py-2 text-sm capitalize"
+            >
+              {defect.status.replace('_', ' ')}
+            </p>
+          )}
         </div>
 
         {/* Notes */}
@@ -254,24 +268,35 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
           >
             Notes
           </label>
-          <textarea
-            id="defect-notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Operator notes, field tech findings, vendor RMA refs…"
-            rows={4}
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-          />
-          <div className="mt-2 flex justify-end">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleSaveNotes}
-              disabled={mutation.isPending || notes === (defect.notes ?? '')}
+          {canWrite ? (
+            <>
+              <textarea
+                id="defect-notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Operator notes, field tech findings, vendor RMA refs…"
+                rows={4}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+              <div className="mt-2 flex justify-end">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSaveNotes}
+                  disabled={mutation.isPending || notes === (defect.notes ?? '')}
+                >
+                  Save notes
+                </Button>
+              </div>
+            </>
+          ) : (
+            <p
+              id="defect-notes"
+              className="min-h-[2.5rem] whitespace-pre-wrap rounded-md border border-input bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
             >
-              Save notes
-            </Button>
-          </div>
+              {defect.notes?.trim() ? defect.notes : 'No notes.'}
+            </p>
+          )}
         </div>
       </div>
 

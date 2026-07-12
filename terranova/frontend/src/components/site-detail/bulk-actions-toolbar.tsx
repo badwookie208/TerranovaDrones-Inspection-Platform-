@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useBulkDefectMutation } from '@/hooks/use-bulk-defects';
 import type { DefectRead } from '@/hooks/use-site-detail';
+import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import { track } from '@/lib/analytics';
 import { formatCurrency } from '@/lib/utils';
 
@@ -17,6 +18,10 @@ interface Props {
 
 export function BulkActionsToolbar({ siteId, selected, onClear }: Props) {
   const mutation = useBulkDefectMutation(siteId);
+  const { data: me } = useCurrentUser();
+  // Bulk status changes are data writes (admin/analyst/staff). Viewers keep
+  // selection + CSV export (read/consume actions).
+  const canWrite = canEditData(me);
 
   const totalLoss = selected.reduce(
     (sum, d) => sum + (d.estimated_annual_loss_usd ?? 0),
@@ -96,24 +101,28 @@ export function BulkActionsToolbar({ siteId, selected, onClear }: Props) {
         ({formatCurrency(totalLoss)} annual loss)
       </span>
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={apply('acknowledged', 'Acknowledged')}
-        disabled={mutation.isPending}
-      >
-        <ShieldCheck className="h-4 w-4" />
-        Acknowledge
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={apply('resolved', 'Resolved')}
-        disabled={mutation.isPending}
-      >
-        <CheckCircle2 className="h-4 w-4" />
-        Resolve
-      </Button>
+      {canWrite ? (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={apply('acknowledged', 'Acknowledged')}
+            disabled={mutation.isPending}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Acknowledge
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={apply('resolved', 'Resolved')}
+            disabled={mutation.isPending}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Resolve
+          </Button>
+        </>
+      ) : null}
       <Button size="sm" variant="outline" onClick={exportCsv}>
         <Download className="h-4 w-4" />
         Export CSV

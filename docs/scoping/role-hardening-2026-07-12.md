@@ -1,6 +1,8 @@
 # Role Hardening — customer portal authorization
 
-**Status:** In progress — PR 1 (backend authz gates) open 2026-07-12.
+**Status:** In progress — PR 1 (backend authz gates) merged; PR 2 (frontend
+write-control gating) open 2026-07-12; PR 3 (forbidden panels + dev-hint fix)
+pending.
 **Started:** 2026-07-12. Second "portal depth" arc, after the notifications hub.
 
 ## Why
@@ -60,13 +62,17 @@ are used by the customer web app + tests only.
   - Left unchanged (already correctly gated): DELETE `/sites` (admin-only, #296);
     move/sub-org endpoints (staff-or-admin enforced in-body); defect visibility
     (staff); quote accept (admin); managed flight (admin); technicians (admin).
-- **PR 2 — frontend polish.** Hide the now-gated controls from viewers
-  (New-site/Edit buttons, defect status select + bulk actions, SCADA upload,
-  logo upload) using a `canEditData(me)` helper (`is_platform_staff || role in
-  {admin,analyst}`); add friendly forbidden panels to `/admin/leads`,
-  `/admin/invoices`, `/admin/onboarding` (match `/admin/quotes`); fix the
-  unconditional `terranova-ingest` dev-hint leak at `sites/[id]/page.tsx:~334`
-  (gate on `NODE_ENV`).
+- **PR 2 — frontend write-control gating.** Hide the now-gated controls from
+  viewers via a `canEditData(me)` helper (`is_platform_staff || role in
+  {admin,analyst}`) in use-current-user.ts: New-site/Edit buttons
+  (sites/page.tsx), defect status select + notes editor (defect-slide-over,
+  read-only view for viewers), bulk acknowledge/resolve (bulk-actions-toolbar,
+  keeps CSV export), SCADA upload (scada-upload-button returns null), logo
+  upload (settings). Playwright: `role-write-controls.spec.ts`.
+- **PR 3 — frontend UX correctness.** Friendly forbidden panels on
+  `/admin/leads`, `/admin/invoices`, `/admin/onboarding` (match
+  `/admin/quotes`); fix the unconditional `terranova-ingest` dev-hint leak at
+  `sites/[id]/page.tsx:~334` (gate on `NODE_ENV`).
 
 ## Notes
 

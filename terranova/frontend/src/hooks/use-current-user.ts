@@ -55,3 +55,16 @@ export function useUpdateNotificationPreferencesMutation() {
     },
   });
 }
+
+/**
+ * Whether the user may perform org-scoped DATA writes — create/edit sites,
+ * change defect status, upload SCADA/logo. Mirrors the backend
+ * `require_staff_or_role("admin","analyst")` gate: Terranova staff or an
+ * own-org admin/analyst may write; viewers and field techs are read-only on
+ * the web. Returns false while the user is still loading (undefined) so we
+ * hide write controls rather than flash then revoke them.
+ */
+export function canEditData(me: CurrentUser | undefined): boolean {
+  if (!me) return false;
+  return me.is_platform_staff || me.role === 'admin' || me.role === 'analyst';
+}
