@@ -87,17 +87,25 @@ class LocalStore:
 
 
 def make_store_from_settings() -> ObjectStore:
-    """Build the right store from Settings. Falls back to LocalStore when S3 is unset."""
+    """Build the right store from Settings. Falls back to LocalStore when S3 is unset.
+
+    Every S3 setting is `.strip()`-ed: env vars pasted into a dashboard often
+    carry a trailing space/newline, and botocore rejects an endpoint URL with
+    whitespace outright (`ValueError: Invalid endpoint`), which would 500 every
+    upload (logos, defect photos, report images).
+    """
     from app.core.config import get_settings
 
     s = get_settings()
-    if not s.s3_endpoint or not s.s3_bucket:
+    endpoint = (s.s3_endpoint or "").strip()
+    bucket = (s.s3_bucket or "").strip()
+    if not endpoint or not bucket:
         import tempfile
         return LocalStore(Path(tempfile.gettempdir()) / "terranova-uploads")
     return S3Store(
-        bucket=s.s3_bucket,
-        endpoint_url=s.s3_endpoint or None,
-        region=s.s3_region,
-        access_key=s.s3_access_key or None,
-        secret_key=s.s3_secret_key or None,
+        bucket=bucket,
+        endpoint_url=endpoint,
+        region=(s.s3_region or "").strip() or "us-east-1",
+        access_key=(s.s3_access_key or "").strip() or None,
+        secret_key=(s.s3_secret_key or "").strip() or None,
     )
