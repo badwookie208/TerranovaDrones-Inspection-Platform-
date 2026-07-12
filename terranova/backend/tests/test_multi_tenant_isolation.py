@@ -558,6 +558,9 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/notifications"),
     ("GET", "/api/v1/notifications/unread-count"),
     ("POST", "/api/v1/notifications/mark-read"),
+    # Documents hub — derived aggregation, org+site-scoped via
+    # accessible_org_ids + visible_site_ids (covered by test_documents.py).
+    ("GET", "/api/v1/documents"),
     # Organizations
     ("GET", "/api/v1/organizations"),
     ("POST", "/api/v1/organizations"),
@@ -660,6 +663,7 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # test_quote_esign.py.
     ("GET", "/api/v1/quotes/mine"),
     ("GET", "/api/v1/quotes/mine/{quote_id}"),
+    ("GET", "/api/v1/quotes/mine/{quote_id}/pdf"),
     ("POST", "/api/v1/quotes/mine/{quote_id}/accept"),
     # Invoices (org-hierarchy PR 7). Staff cross-org management (create,
     # from-quote, list, status PATCH) is require_staff — multi-tenant N/A by

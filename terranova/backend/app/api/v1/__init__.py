@@ -10,6 +10,7 @@ from app.api.v1 import (
     field,
     dashboard,
     defects,
+    documents,
     feedback,
     inspections,
     invoices,
@@ -37,6 +38,7 @@ api_router.include_router(inspections.router)
 api_router.include_router(defects.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(notifications.router)
+api_router.include_router(documents.router)
 api_router.include_router(correlation.router)
 api_router.include_router(reports.router)
 api_router.include_router(feedback.router)
