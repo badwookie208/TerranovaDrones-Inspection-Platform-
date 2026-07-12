@@ -17,7 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useCurrentUser } from '@/hooks/use-current-user';
+import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import {
   useDeleteSiteMutation,
   useSitesQuery,
@@ -40,6 +40,9 @@ export default function SitesPage() {
   const [editSite, setEditSite] = useState<SiteRead | null>(null);
   const { data: me } = useCurrentUser();
   const isAdmin = me?.role === 'admin';
+  // Create/edit are admin/analyst/staff (mirrors the backend
+  // require_staff_or_role gate); delete stays admin-only.
+  const canWrite = canEditData(me);
   const deleteMutation = useDeleteSiteMutation();
 
   const handleDelete = (s: SiteRead) => {
@@ -95,13 +98,15 @@ export default function SitesPage() {
         title="Sites"
         description="Solar plants and inspection sites in your portfolio."
         actions={
-          <Button
-            data-testid="new-site-button"
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus className="h-4 w-4" />
-            New site
-          </Button>
+          canWrite ? (
+            <Button
+              data-testid="new-site-button"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="h-4 w-4" />
+              New site
+            </Button>
+          ) : undefined
         }
       />
 
@@ -172,15 +177,17 @@ export default function SitesPage() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid={`edit-site-${s.id}`}
-                        onClick={() => setEditSite(s)}
-                        aria-label={`Edit ${s.name}`}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
+                      {canWrite ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid={`edit-site-${s.id}`}
+                          onClick={() => setEditSite(s)}
+                          aria-label={`Edit ${s.name}`}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                      ) : null}
                       {isAdmin ? (
                         <Button
                           variant="ghost"

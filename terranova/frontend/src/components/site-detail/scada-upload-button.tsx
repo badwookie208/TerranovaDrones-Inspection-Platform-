@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { useScadaUploadMutation } from '@/hooks/use-correlation';
+import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -25,6 +26,7 @@ export function ScadaUploadButton({
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const mutation = useScadaUploadMutation(siteId);
+  const { data: me } = useCurrentUser();
 
   const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -47,6 +49,10 @@ export function ScadaUploadButton({
       if (inputRef.current) inputRef.current.value = '';
     }
   };
+
+  // SCADA upload is a data write (admin/analyst/staff) — hide entirely for
+  // read-only viewers/field techs.
+  if (!canEditData(me)) return null;
 
   return (
     <>

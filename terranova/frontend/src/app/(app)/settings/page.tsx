@@ -12,6 +12,7 @@ import { PageShell } from '@/components/page-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
+  canEditData,
   useCurrentUser,
   useUpdateNotificationPreferencesMutation,
 } from '@/hooks/use-current-user';
@@ -45,6 +46,10 @@ function useMyOrgQuery() {
 export default function SettingsPage() {
   const { email, mode } = useAppAuth();
   const { data: org } = useMyOrgQuery();
+  const { data: me } = useCurrentUser();
+  // Logo is org branding — a data write (admin/analyst/staff). Viewers see the
+  // current logo read-only.
+  const canWrite = canEditData(me);
   const uploadMutation = useOrgLogoUploadMutation();
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -100,29 +105,33 @@ export default function SettingsPage() {
                 <dt className="text-muted-foreground">Slug</dt>
                 <dd className="font-mono text-xs">{org?.slug ?? '—'}</dd>
               </dl>
-              <input
-                ref={inputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/svg+xml,image/webp"
-                onChange={handleUpload}
-                className="hidden"
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => inputRef.current?.click()}
-                disabled={uploadMutation.isPending}
-              >
-                <Upload className="h-4 w-4" />
-                {uploadMutation.isPending
-                  ? 'Uploading…'
-                  : logoUrl
-                    ? 'Replace logo'
-                    : 'Upload logo'}
-              </Button>
-              <p className="text-xs text-muted-foreground">
-                PNG, JPG, SVG, or WebP · up to 5 MB.
-              </p>
+              {canWrite ? (
+                <>
+                  <input
+                    ref={inputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                    onChange={handleUpload}
+                    className="hidden"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => inputRef.current?.click()}
+                    disabled={uploadMutation.isPending}
+                  >
+                    <Upload className="h-4 w-4" />
+                    {uploadMutation.isPending
+                      ? 'Uploading…'
+                      : logoUrl
+                        ? 'Replace logo'
+                        : 'Upload logo'}
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    PNG, JPG, SVG, or WebP · up to 5 MB.
+                  </p>
+                </>
+              ) : null}
             </div>
           </div>
         </CardContent>
