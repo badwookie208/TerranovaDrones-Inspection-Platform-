@@ -60,7 +60,7 @@ export default function GetStartedPage() {
         setSubmitState('error');
         setErrorMessage(
           process.env.NODE_ENV === 'production'
-            ? "We couldn't record your request. Please try again, or email us directly at hello@terranovadronesplatform.com."
+            ? "We couldn't record your request. Please try again, or email us directly at info@terranovadrones.com."
             : `API returned ${res.status}: ${await res.text()}`,
         );
         return;
@@ -262,11 +262,11 @@ export default function GetStartedPage() {
               Help
             </Link>
             <a
-              href="mailto:hello@terranovadronesplatform.com"
+              href="mailto:info@terranovadrones.com"
               className="inline-flex items-center gap-1 hover:text-foreground"
             >
               <Mail className="h-3.5 w-3.5" />
-              hello@terranovadronesplatform.com
+              info@terranovadrones.com
             </a>
           </div>
         </div>

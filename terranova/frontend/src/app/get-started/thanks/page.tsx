@@ -97,11 +97,11 @@ export default function GetStartedThanksPage() {
               Help
             </Link>
             <a
-              href="mailto:hello@terranovadronesplatform.com"
+              href="mailto:info@terranovadrones.com"
               className="inline-flex items-center gap-1 hover:text-foreground"
             >
               <Mail className="h-3.5 w-3.5" />
-              hello@terranovadronesplatform.com
+              info@terranovadrones.com
             </a>
           </div>
         </div>
