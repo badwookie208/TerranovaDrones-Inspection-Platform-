@@ -170,18 +170,40 @@ services:
       # THROUGH Render.
       - key: DATABASE_URL
         sync: false
-      # Rendering pulls uploads + writes report PDFs, so it needs the
-      # same S3 credentials the backend uses.
+      # Rendering pulls uploads + writes report PDFs (private `reports/`
+      # prefix), so it needs the SAME S3 credentials the backend uses.
+      # Inherit them from terranova-backend via `fromService`/`envVarKey`
+      # so the values live in ONE place and can't drift. Previously these
+      # were `sync: false` and their values were never entered on this
+      # service, so the worker silently fell back to ephemeral LocalStore
+      # (async report PDFs weren't persisted to S3). NOTE: `fromService`
+      # resolves at deploy time — the existing worker needs a one-time
+      # blueprint re-sync in the Render dashboard for this to take effect.
       - key: S3_ENDPOINT
-        sync: false
+        fromService:
+          type: web
+          name: terranova-backend
+          envVarKey: S3_ENDPOINT
       - key: S3_REGION
-        sync: false
+        fromService:
+          type: web
+          name: terranova-backend
+          envVarKey: S3_REGION
       - key: S3_BUCKET
-        sync: false
+        fromService:
+          type: web
+          name: terranova-backend
+          envVarKey: S3_BUCKET
       - key: S3_ACCESS_KEY
-        sync: false
+        fromService:
+          type: web
+          name: terranova-backend
+          envVarKey: S3_ACCESS_KEY
       - key: S3_SECRET_KEY
-        sync: false
+        fromService:
+          type: web
+          name: terranova-backend
+          envVarKey: S3_SECRET_KEY
       # Sentry captures render-failure exceptions from the worker.
       - key: SENTRY_DSN
         sync: false
