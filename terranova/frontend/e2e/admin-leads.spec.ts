@@ -110,3 +110,16 @@ test('staff saves a reviewer note (PATCH)', async ({ page }) => {
     reviewer_note: 'Called, sending a quote.',
   });
 });
+
+test('Convert deep-links to the onboarding form prefilled from the lead', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto('/admin/leads');
+  const convert = page.getByTestId('lead-convert-1');
+  await expect(convert).toBeVisible({ timeout: 10_000 });
+  const href = await convert.getAttribute('href');
+  expect(href).toContain('/admin/onboarding?');
+  expect(href).toContain('email=am%40example-utility.com');
+  expect(href).toContain('lead_id=1');
+});
