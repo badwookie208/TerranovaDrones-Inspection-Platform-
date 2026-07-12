@@ -62,3 +62,50 @@ async def test_returns_correct_user_when_two_orgs_exist(
     assert body["id"] == str(admin_b.id)
     assert body["organization_id"] == str(org_b.id)
     assert body["email"] == "other@test.dev"
+
+
+@pytest.mark.asyncio
+async def test_weekly_digest_opt_in_defaults_true(client, seeded_org, admin_headers):
+    """New users are opted in by default (server_default true)."""
+    r = await client.get("/api/v1/users/me", headers=admin_headers)
+    assert r.json()["weekly_digest_opt_in"] is True
+
+
+@pytest.mark.asyncio
+async def test_patch_me_toggles_weekly_digest_opt_in(
+    client, seeded_org, admin_headers
+):
+    """PATCH /users/me flips the digest preference and it persists to GET."""
+    r = await client.patch(
+        "/api/v1/users/me",
+        headers=admin_headers,
+        json={"weekly_digest_opt_in": False},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["weekly_digest_opt_in"] is False
+
+    # Persisted — a fresh read reflects it.
+    again = await client.get("/api/v1/users/me", headers=admin_headers)
+    assert again.json()["weekly_digest_opt_in"] is False
+
+
+@pytest.mark.asyncio
+async def test_patch_me_omitted_field_is_noop(client, seeded_org, admin_headers):
+    """An empty PATCH body leaves the preference unchanged (only present
+    fields are applied)."""
+    await client.patch(
+        "/api/v1/users/me",
+        headers=admin_headers,
+        json={"weekly_digest_opt_in": False},
+    )
+    r = await client.patch("/api/v1/users/me", headers=admin_headers, json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["weekly_digest_opt_in"] is False
+
+
+@pytest.mark.asyncio
+async def test_patch_me_unauthenticated_returns_401(client, seeded_org):
+    r = await client.patch(
+        "/api/v1/users/me", json={"weekly_digest_opt_in": False}
+    )
+    assert r.status_code == 401
