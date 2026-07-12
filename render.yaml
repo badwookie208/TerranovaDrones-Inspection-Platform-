@@ -85,6 +85,11 @@ services:
         sync: false
       - key: CLERK_WEBHOOK_SIGNING_SECRET
         sync: false
+      # Clerk Backend API secret (sk_live_…) — used by in-app customer
+      # onboarding to send invitations. MUST be on the BACKEND (the onboarding
+      # endpoint runs here), not just the frontend. Blank → invites are skipped.
+      - key: CLERK_SECRET_KEY
+        sync: false
       - key: CORS_ORIGINS
         # Comma-separated allowed origins. Prod value (set in the dashboard):
         # https://app.terranovadronesplatform.com — the frontend's custom
@@ -116,6 +121,11 @@ services:
       - key: SLACK_FEEDBACK_WEBHOOK_URL
         sync: false
       - key: DIGEST_DASHBOARD_URL
+        sync: false
+      # Where new-lead ("Request an inspection") notifications are emailed.
+      # Blank → no email attempted (mailer needs SMTP_* too). Set to the
+      # founder/ops inbox in the dashboard.
+      - key: LEAD_NOTIFICATION_EMAIL
         sync: false
       # Rate-limit defaults from #169. Override per env if needed.
       - key: RATE_LIMIT_ENABLED
