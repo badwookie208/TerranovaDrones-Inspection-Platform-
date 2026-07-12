@@ -109,6 +109,29 @@ async def accept_my_quote(
     return QuoteRead.model_validate(quote)
 
 
+@router.get("/mine/{quote_id}/pdf")
+async def get_my_quote_pdf(
+    quote_id: int,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """Render + stream the customer's own quote as a PDF. Org-scoped (404
+    outside the caller's accessible tree). Any org member may download — a
+    read/consume action. Render-on-demand, no cache (mirrors the staff route).
+    Registered before /{quote_id} so 'mine' isn't parsed as an int id."""
+    org_ids = await org_access.accessible_org_ids(session, user)
+    quote = await quote_service.get_for_org(session, org_ids, quote_id)
+    if quote is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quote not found")
+    pdf_bytes = quote_pdf.render_quote_pdf(quote)
+    filename = f"quote-{quote.created_at.year}-{quote.id:04d}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
 @router.get("/{quote_id}", response_model=QuoteRead)
 async def get_quote_endpoint(
     quote_id: int,
