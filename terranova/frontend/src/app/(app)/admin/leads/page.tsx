@@ -4,9 +4,11 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
+import { StaffForbidden } from '@/components/admin/staff-forbidden';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
+import { useCurrentUser } from '@/hooks/use-current-user';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -56,6 +58,7 @@ function fmtDate(iso: string): string {
 
 export default function AdminLeadsPage() {
   const [filter, setFilter] = useState<LeadStatus | 'all'>('all');
+  const { data: me, isLoading: meLoading } = useCurrentUser();
   const { data, isLoading } = useLeadsQuery(filter);
   const triage = useTriageLeadMutation();
 
@@ -83,6 +86,10 @@ export default function AdminLeadsPage() {
       toast.error((err as Error).message);
     }
   };
+
+  // Non-staff who navigate directly here get a friendly panel, not an empty
+  // table (the sidebar hides the entry, but there's no route-level guard).
+  if (!meLoading && me && !me.is_platform_staff) return <StaffForbidden />;
 
   return (
     <PageShell>

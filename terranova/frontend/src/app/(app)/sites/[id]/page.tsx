@@ -331,8 +331,17 @@ export default function SiteDetailPage() {
             <div className="pointer-events-auto max-w-md rounded-md border border-border/60 bg-background/90 p-4 text-center text-sm shadow-sm backdrop-blur">
               <p className="font-medium">No defects yet for this site.</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Run <code>terranova-ingest</code> against a Terra output folder or
-                wait for the next inspection.
+                {process.env.NODE_ENV !== 'production' ? (
+                  <>
+                    Run <code>terranova-ingest</code> against a Terra output
+                    folder or wait for the next inspection.
+                  </>
+                ) : (
+                  <>
+                    Defects will appear here once your inspection coordinator
+                    processes a flight for this site.
+                  </>
+                )}
               </p>
             </div>
           </div>

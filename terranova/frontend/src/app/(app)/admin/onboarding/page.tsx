@@ -4,6 +4,8 @@ import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 
+import { StaffForbidden } from '@/components/admin/staff-forbidden';
+import { useCurrentUser } from '@/hooks/use-current-user';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Button } from '@/components/ui/button';
@@ -196,6 +198,10 @@ function OnboardForm() {
 }
 
 export default function AdminOnboardingPage() {
+  const { data: me, isLoading: meLoading } = useCurrentUser();
+
+  if (!meLoading && me && !me.is_platform_staff) return <StaffForbidden />;
+
   return (
     <PageShell>
       <PageHeader

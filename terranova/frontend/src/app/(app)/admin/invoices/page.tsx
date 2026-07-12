@@ -3,10 +3,12 @@
 import { FilePlus } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { StaffForbidden } from '@/components/admin/staff-forbidden';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useCurrentUser } from '@/hooks/use-current-user';
 import {
   Card,
   CardContent,
@@ -44,6 +46,7 @@ function money(v: string): string {
 }
 
 export default function AdminInvoicesPage() {
+  const { data: me, isLoading: meLoading } = useCurrentUser();
   const { data: invoices } = useAdminInvoicesQuery();
   const { data: acceptedQuotesPage } = useQuotesListQuery({ status: 'accepted' });
   const acceptedQuotes = acceptedQuotesPage?.items ?? [];
@@ -67,6 +70,8 @@ export default function AdminInvoicesPage() {
       toast.error((err as Error).message);
     }
   };
+
+  if (!meLoading && me && !me.is_platform_staff) return <StaffForbidden />;
 
   return (
     <PageShell>
