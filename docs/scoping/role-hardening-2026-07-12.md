@@ -1,8 +1,8 @@
 # Role Hardening — customer portal authorization
 
-**Status:** In progress — PR 1 (backend authz gates) merged; PR 2 (frontend
-write-control gating) open 2026-07-12; PR 3 (forbidden panels + dev-hint fix)
-pending.
+**Status:** Feature-complete — PR 1 (backend authz gates) + PR 2 (frontend
+write-control gating) merged; PR 3 (forbidden panels + dev-hint fix) open
+2026-07-12. All decisions shipped as designed.
 **Started:** 2026-07-12. Second "portal depth" arc, after the notifications hub.
 
 ## Why
