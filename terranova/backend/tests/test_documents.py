@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
 import pytest_asyncio
 
 from app.db.models import (
@@ -194,17 +195,28 @@ async def test_viewer_can_list_documents(client, viewer_headers, docs_world):
     assert r.json()["total"] == 4
 
 
-async def test_customer_can_download_own_quote_pdf(
-    client, admin_headers, other_headers, docs_world, seeded_other_org
+async def test_customer_quote_pdf_cross_org_404(
+    client, other_headers, docs_world, seeded_other_org
 ):
-    """The new /quotes/mine/{id}/pdf route: own org downloads (200 PDF), another
-    tenant gets 404."""
+    """Cross-org download of the new /quotes/mine/{id}/pdf route is 404. Runs
+    everywhere — the 404 fires (org-scope miss) before any PDF render, so no
+    weasyprint needed."""
     q_id = docs_world["quote"].id
-    ok = await client.get(f"/api/v1/quotes/mine/{q_id}/pdf", headers=admin_headers)
-    assert ok.status_code == 200, ok.text
-    assert ok.headers["content-type"] == "application/pdf"
-
     cross = await client.get(
         f"/api/v1/quotes/mine/{q_id}/pdf", headers=other_headers
     )
     assert cross.status_code == 404
+
+
+async def test_customer_can_download_own_quote_pdf(
+    client, admin_headers, docs_world
+):
+    """Own-org quote download renders a PDF. Skipped where weasyprint (a heavy
+    system-lib dep) isn't installed — e.g. the ubuntu backend CI shard; every
+    other PDF-render path is likewise unexercised there."""
+    pytest.importorskip("weasyprint")
+
+    q_id = docs_world["quote"].id
+    ok = await client.get(f"/api/v1/quotes/mine/{q_id}/pdf", headers=admin_headers)
+    assert ok.status_code == 200, ok.text
+    assert ok.headers["content-type"] == "application/pdf"
