@@ -265,7 +265,9 @@ test('non-admin (customer) does not see the Delete action', async ({ page }) => 
   );
 
   await page.goto('/sites');
-  // The row still renders (edit is available to all), but delete is hidden.
-  await expect(page.getByTestId(`edit-site-${TEST_SITE_ID}`)).toBeVisible();
+  // Since the role-hardening arc a viewer is read-only: the row renders, but
+  // both Edit (admin/analyst/staff) and Delete (admin) are hidden.
+  await expect(page.getByRole('link', { name: 'Test Solar Site' })).toBeVisible();
+  await expect(page.getByTestId(`edit-site-${TEST_SITE_ID}`)).toHaveCount(0);
   await expect(page.getByTestId(`delete-site-${TEST_SITE_ID}`)).toHaveCount(0);
 });
