@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { toast } from 'sonner';
 
 import { PageHeader } from '@/components/page-header';
@@ -123,6 +124,7 @@ export default function AdminLeadsPage() {
               <TableHead>Site</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Note</TableHead>
+              <TableHead className="text-right">Onboard</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -196,12 +198,37 @@ export default function AdminLeadsPage() {
                       </Button>
                     </div>
                   </TableCell>
+                  <TableCell className="text-right">
+                    {lead.status === 'converted' ? (
+                      <span
+                        className="text-xs text-muted-foreground"
+                        data-testid={`lead-converted-${lead.id}`}
+                      >
+                        Converted
+                      </span>
+                    ) : (
+                      // Deep-link to the onboarding form with the prospect's
+                      // details prefilled (staff still fills the company name);
+                      // lead_id flows through so onboarding marks it converted.
+                      <Button asChild size="sm" data-testid={`lead-convert-${lead.id}`}>
+                        <Link
+                          href={`/admin/onboarding?${new URLSearchParams({
+                            email: lead.email,
+                            name: lead.name,
+                            lead_id: String(lead.id),
+                          }).toString()}`}
+                        >
+                          Convert
+                        </Link>
+                      </Button>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))
             ) : (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={7}
                   className="text-sm text-muted-foreground"
                   data-testid="admin-leads-empty"
                 >
