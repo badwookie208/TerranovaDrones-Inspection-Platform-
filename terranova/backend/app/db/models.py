@@ -212,6 +212,14 @@ class User(Base, TimestampMixin):
     is_platform_staff: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+    # Watermark for the in-app notifications feed (app/services/
+    # notification_service.py). A derived notification (completed inspection /
+    # critical defect / new report) is "unread" when its event timestamp is
+    # newer than this. NULL = the feed was never opened, so everything counts
+    # as unread. Bumped to now() by POST /notifications/mark-read.
+    notifications_read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     organization = relationship("Organization", back_populates="users")
     __table_args__ = (
