@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
-from app.middleware.auth import CurrentUser, get_current_user, require_staff
+from app.middleware.auth import (
+    CurrentUser,
+    get_current_user,
+    require_staff,
+    require_staff_or_role,
+)
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.organization import (
@@ -81,7 +86,8 @@ _ALLOWED_LOGO_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/svg+xml", 
 async def upload_my_organization_logo(
     request: Request,
     file: UploadFile = File(...),
-    user: CurrentUser = Depends(get_current_user),
+    # Org branding write: admin/analyst or staff (viewers read-only).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> OrganizationRead:
     """Upload an organization logo; flows into report cover pages.
@@ -172,7 +178,11 @@ async def get_organization(
 async def update_organization(
     organization_id: UUID,
     payload: OrganizationUpdate,
-    user: CurrentUser = Depends(get_current_user),
+    # Renaming / re-slugging / rewriting an org's settings is a
+    # tenant-provisioning action — Terranova staff only. A customer's own admin
+    # must NOT be able to rename their org (matches staff-only org creation).
+    # Still scoped to the caller's own org by the service.
+    user: CurrentUser = Depends(require_staff),
     session: AsyncSession = Depends(get_db),
 ) -> OrganizationRead:
     return await organization_service.update(
@@ -183,7 +193,10 @@ async def update_organization(
 @router.delete("/{organization_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_organization(
     organization_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    # Deleting an org cascades to all its sites/inspections/defects — a
+    # destructive tenant-provisioning action, Terranova staff ONLY. Previously
+    # any authenticated user (incl. a viewer) could wipe their own tenant.
+    user: CurrentUser = Depends(require_staff),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await organization_service.delete(session, user.organization_id, organization_id)

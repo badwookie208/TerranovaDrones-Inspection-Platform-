@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
 from app.middleware.auth import (
-    CurrentUser, get_current_user, require_role, require_staff,
+    CurrentUser,
+    get_current_user,
+    require_role,
+    require_staff,
+    require_staff_or_role,
 )
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
@@ -60,7 +64,9 @@ async def list_defects(
 @router.post("", response_model=DefectRead, status_code=status.HTTP_201_CREATED)
 async def create_defect(
     payload: DefectCreate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: admin/analyst or staff. (Bulk ingestion writes directly via
+    # the pipeline, not this endpoint.)
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> DefectRead:
     return await defect_service.create(session, user.organization_id, payload)
@@ -84,7 +90,10 @@ async def get_defect(
 async def update_defect(
     defect_id: UUID,
     payload: DefectUpdate,
-    user: CurrentUser = Depends(get_current_user),
+    # Editing defect status/notes is a data write — admin/analyst or staff.
+    # Viewers and field techs are read-only (matches the read-only posture
+    # asserted in inspections.py and the field_tech/admin-only photo upload).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> DefectRead:
     return await defect_service.update(
@@ -193,7 +202,8 @@ async def upload_defect_photo(
 @router.delete("/{defect_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_defect(
     defect_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    # Destructive: deleting an operator-curated defect is admin (or staff) only.
+    user: CurrentUser = Depends(require_staff_or_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await defect_service.delete(session, user.organization_id, defect_id)

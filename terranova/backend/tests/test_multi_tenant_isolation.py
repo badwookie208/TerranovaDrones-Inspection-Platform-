@@ -412,34 +412,45 @@ async def test_get_organization_by_id_cross_org_returns_404(
     )
 
 
-async def test_patch_organization_by_id_cross_org_returns_404(
-    client, seeded_org, seeded_other_org, admin_headers,
+async def test_patch_organization_by_id_cross_org_blocked(
+    client, seeded_org, seeded_other_org, admin_headers, staff_headers,
 ):
+    """Cross-org org PATCH must never succeed. Since the role-hardening arc,
+    PATCH /organizations is staff-only, so a customer admin is blocked by role
+    (403) before the org boundary; a staff caller (whose scope is their own
+    org) still gets 404 on another tenant's org — the boundary itself holds."""
     other_org, _ = seeded_other_org
-    r = await client.patch(
-        f"/api/v1/organizations/{other_org.id}",
-        headers=admin_headers,
-        json={"name": "Hijacked"},
+    body = {"name": "Hijacked"}
+    admin_r = await client.patch(
+        f"/api/v1/organizations/{other_org.id}", headers=admin_headers, json=body
     )
-    assert r.status_code == 404, (
-        f"PATCH /api/v1/organizations/{other_org.id} as org-A "
-        f"returned {r.status_code}; cross-org PATCH on the org "
-        f"boundary itself must be 404. body={r.text[:300]}"
+    assert admin_r.status_code == 403, admin_r.text
+    staff_r = await client.patch(
+        f"/api/v1/organizations/{other_org.id}", headers=staff_headers, json=body
+    )
+    assert staff_r.status_code == 404, (
+        f"staff cross-org PATCH returned {staff_r.status_code}; the org "
+        f"boundary itself must be 404. body={staff_r.text[:300]}"
     )
 
 
-async def test_delete_organization_by_id_cross_org_returns_404(
-    client, seeded_org, seeded_other_org, admin_headers,
+async def test_delete_organization_by_id_cross_org_blocked(
+    client, seeded_org, seeded_other_org, admin_headers, staff_headers,
 ):
+    """Cross-org org DELETE must never succeed (the catastrophic failure mode is
+    silently deleting the wrong tenant). Customer admin → 403 (staff-only gate);
+    staff → 404 (scoped to their own org)."""
     other_org, _ = seeded_other_org
-    r = await client.delete(
+    admin_r = await client.delete(
         f"/api/v1/organizations/{other_org.id}", headers=admin_headers,
     )
-    assert r.status_code == 404, (
-        f"DELETE /api/v1/organizations/{other_org.id} as org-A "
-        f"returned {r.status_code}; cross-org DELETE on the org "
-        f"boundary itself must be 404 (the catastrophic failure mode "
-        f"is silently accepting + deleting the wrong tenant's org)."
+    assert admin_r.status_code == 403, admin_r.text
+    staff_r = await client.delete(
+        f"/api/v1/organizations/{other_org.id}", headers=staff_headers,
+    )
+    assert staff_r.status_code == 404, (
+        f"staff cross-org DELETE returned {staff_r.status_code}; the org "
+        f"boundary itself must be 404. body={staff_r.text[:300]}"
     )
 
 

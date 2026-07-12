@@ -28,15 +28,72 @@ async def test_list_organizations_returns_only_caller_org(
     assert body["items"][0]["slug"] == "test-org"
 
 
-async def test_patch_organization_updates_name(client, seeded_org, admin_headers):
+async def test_patch_organization_requires_staff(
+    client, seeded_org, admin_headers, viewer_headers, staff_headers
+):
+    """Renaming an org is a tenant-provisioning action — staff only. Regression
+    guard: it used to be get_current_user, so any authed user (incl. a viewer)
+    could rename their org."""
     org, _, _ = seeded_org
+    body = {"name": "Renamed"}
+
+    # Customer viewer + customer admin → 403 (the closed hole).
+    assert (
+        await client.patch(
+            f"/api/v1/organizations/{org.id}", headers=viewer_headers, json=body
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"/api/v1/organizations/{org.id}", headers=admin_headers, json=body
+        )
+    ).status_code == 403
+
+    # Terranova staff → 200.
     r = await client.patch(
-        f"/api/v1/organizations/{org.id}",
-        headers=admin_headers,
-        json={"name": "Renamed"},
+        f"/api/v1/organizations/{org.id}", headers=staff_headers, json=body
     )
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
     assert r.json()["name"] == "Renamed"
+
+
+async def test_delete_organization_requires_staff(
+    client, seeded_org, admin_headers, viewer_headers, staff_headers, db
+):
+    """Deleting an org cascades to all its data — staff only. Regression guard
+    for the highest-severity hole: any authed user (incl. a viewer) could
+    permanently wipe their own tenant via a direct API call."""
+    from sqlalchemy import func, select
+
+    from app.db.models import Organization
+
+    org, _, _ = seeded_org
+
+    # Customer viewer + customer admin → 403; org still present.
+    assert (
+        await client.delete(
+            f"/api/v1/organizations/{org.id}", headers=viewer_headers
+        )
+    ).status_code == 403
+    assert (
+        await client.delete(
+            f"/api/v1/organizations/{org.id}", headers=admin_headers
+        )
+    ).status_code == 403
+    still_there = (
+        await db.execute(
+            select(func.count()).select_from(Organization).where(
+                Organization.id == org.id
+            )
+        )
+    ).scalar_one()
+    assert still_there == 1
+
+    # Terranova staff (whose own org IS this one) → 204.
+    r = await client.delete(
+        f"/api/v1/organizations/{org.id}", headers=staff_headers
+    )
+    assert r.status_code == 204, r.text
 
 
 async def test_create_organization_requires_staff(
