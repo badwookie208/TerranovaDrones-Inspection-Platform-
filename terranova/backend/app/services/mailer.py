@@ -65,20 +65,36 @@ class SMTPMailer:
             msg.set_content(payload.text_body)
         msg.add_alternative(payload.html_body, subtype="html")
 
-        with smtplib.SMTP(self._s.smtp_host, self._s.smtp_port, timeout=15) as server:
-            server.ehlo()
-            if self._s.smtp_starttls:
-                ctx = ssl.create_default_context()
-                server.starttls(context=ctx)
+        # Port 465 = implicit SSL/TLS (SMTPS) — the connection is encrypted from
+        # the first byte, so use SMTP_SSL (NOT SMTP + STARTTLS). This is what
+        # cPanel / most shared hosts recommend as the "secure" outgoing port.
+        # Any other port (587, 25) = plaintext connect then optional STARTTLS.
+        if self._s.smtp_port == 465:
+            ctx = ssl.create_default_context()
+            with smtplib.SMTP_SSL(
+                self._s.smtp_host, self._s.smtp_port, timeout=15, context=ctx
+            ) as server:
+                if self._s.smtp_username and self._s.smtp_password:
+                    server.login(self._s.smtp_username, self._s.smtp_password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(
+                self._s.smtp_host, self._s.smtp_port, timeout=15
+            ) as server:
                 server.ehlo()
-            if self._s.smtp_username and self._s.smtp_password:
-                server.login(self._s.smtp_username, self._s.smtp_password)
-            server.send_message(msg)
+                if self._s.smtp_starttls:
+                    ctx = ssl.create_default_context()
+                    server.starttls(context=ctx)
+                    server.ehlo()
+                if self._s.smtp_username and self._s.smtp_password:
+                    server.login(self._s.smtp_username, self._s.smtp_password)
+                server.send_message(msg)
         log.info(
             "mailer_smtp_sent",
             to=payload.to,
             subject=payload.subject,
             host=self._s.smtp_host,
+            port=self._s.smtp_port,
         )
 
 
