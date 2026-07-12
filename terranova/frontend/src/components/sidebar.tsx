@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  Bell,
   ClipboardList,
   Banknote,
   FileSpreadsheet,
@@ -25,6 +26,7 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { UserMenu } from '@/components/user-menu';
 import { useCurrentUser } from '@/hooks/use-current-user';
 import { useIsPilotQuery } from '@/hooks/use-pilot-portal';
+import { useUnreadNotificationsCountQuery } from '@/hooks/use-notifications';
 
 const NAV_ITEM_CLASS =
   'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors';
@@ -45,6 +47,7 @@ type NavItem = {
 
 const NAV: ReadonlyArray<NavItem> = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/notifications', label: 'Notifications', icon: Bell },
   { href: '/sites', label: 'Sites', icon: Sun },
   { href: '/substations', label: 'Substations', icon: Zap },
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
@@ -64,6 +67,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const { data: user } = useCurrentUser();
   const { data: isPilot } = useIsPilotQuery();
+  const { data: unreadCount = 0 } = useUnreadNotificationsCountQuery();
   const role = user?.role;
   const isStaff = user?.is_platform_staff ?? false;
 
@@ -95,6 +99,7 @@ export function Sidebar() {
       <nav className="flex-1 space-y-1 px-3">
         {visibleNav.map(({ href, label, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(href + '/');
+          const showBadge = href === '/notifications' && unreadCount > 0;
           return (
             <Link
               key={href}
@@ -107,7 +112,16 @@ export function Sidebar() {
               )}
             >
               <Icon className="h-4 w-4" />
-              {label}
+              <span className="flex-1">{label}</span>
+              {showBadge && (
+                <span
+                  data-testid="nav-notifications-badge"
+                  aria-label={`${unreadCount} unread notifications`}
+                  className="ml-auto min-w-5 rounded-full bg-primary px-1.5 py-0.5 text-center text-xs font-semibold text-primary-foreground"
+                >
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
             </Link>
           );
         })}
