@@ -6,7 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user, require_role
+from app.middleware.auth import (
+    CurrentUser,
+    get_current_user,
+    require_role,
+    require_staff_or_role,
+)
 from app.schemas.common import Paginated
 from app.schemas.site import SiteCreate, SiteMove, SiteRead, SiteUpdate
 from app.schemas.technician import TechnicianAssign, TechnicianRead
@@ -39,7 +44,9 @@ async def list_sites(
 @router.post("", response_model=SiteRead, status_code=status.HTTP_201_CREATED)
 async def create_site(
     payload: SiteCreate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: customer admin/analyst or Terranova staff. Viewers/field
+    # techs are read-only (delete stays admin-only below).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> SiteRead:
     return await site_service.create(session, user.organization_id, payload)
@@ -94,7 +101,8 @@ async def unassign_technician(
 async def update_site(
     site_id: UUID,
     payload: SiteUpdate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: customer admin/analyst or Terranova staff (viewers read-only).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> SiteRead:
     return await site_service.update(session, user.organization_id, site_id, payload)

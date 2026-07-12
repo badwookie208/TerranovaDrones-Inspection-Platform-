@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import (
+    CurrentUser,
+    get_current_user,
+    require_staff_or_role,
+)
 from app.schemas.correlation import InverterDataIngestResult, SiteCorrelation
 from app.services import correlation_service, site_access
 
@@ -21,7 +25,8 @@ router = APIRouter(prefix="/sites", tags=["correlation"])
 async def upload_inverter_data(
     site_id: UUID,
     file: UploadFile = File(..., description="SCADA CSV export"),
-    user: CurrentUser = Depends(get_current_user),
+    # SCADA upload is a data write — admin/analyst or staff (viewers read-only).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> InverterDataIngestResult:
     if file.size is not None and file.size > 50 * 1024 * 1024:

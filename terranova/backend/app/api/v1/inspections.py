@@ -6,7 +6,12 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user, require_role
+from app.middleware.auth import (
+    CurrentUser,
+    get_current_user,
+    require_role,
+    require_staff_or_role,
+)
 from app.middleware.rate_limit import limiter, upload_limit
 from app.schemas.common import Paginated
 from app.schemas.defect import (
@@ -47,7 +52,9 @@ async def list_inspections(
 @router.post("", response_model=InspectionRead, status_code=status.HTTP_201_CREATED)
 async def create_inspection(
     payload: InspectionCreate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: admin/analyst or staff (viewers read-only). Bulk ingestion
+    # writes directly via the pipeline, not this endpoint.
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> InspectionRead:
     return await inspection_service.create(session, user.organization_id, payload)
@@ -129,7 +136,8 @@ async def download_punch_list_pdf(
 async def update_inspection(
     inspection_id: UUID,
     payload: InspectionUpdate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: admin/analyst or staff (viewers read-only).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> InspectionRead:
     return await inspection_service.update(
@@ -140,7 +148,8 @@ async def update_inspection(
 @router.delete("/{inspection_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_inspection(
     inspection_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    # Destructive: admin or staff only.
+    user: CurrentUser = Depends(require_staff_or_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await inspection_service.delete(session, user.organization_id, inspection_id)

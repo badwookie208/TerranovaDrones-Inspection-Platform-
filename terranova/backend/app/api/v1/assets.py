@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.middleware.auth import CurrentUser, get_current_user
+from app.middleware.auth import (
+    CurrentUser,
+    get_current_user,
+    require_staff_or_role,
+)
 from app.schemas.asset import AssetCreate, AssetRead, AssetUpdate
 from app.schemas.common import Paginated
 from app.services import asset_service, org_access
@@ -34,7 +38,8 @@ async def list_assets(
 @router.post("", response_model=AssetRead, status_code=status.HTTP_201_CREATED)
 async def create_asset(
     payload: AssetCreate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: admin/analyst or staff (viewers read-only).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> AssetRead:
     return await asset_service.create(session, user.organization_id, payload)
@@ -54,7 +59,8 @@ async def get_asset(
 async def update_asset(
     asset_id: UUID,
     payload: AssetUpdate,
-    user: CurrentUser = Depends(get_current_user),
+    # Data write: admin/analyst or staff (viewers read-only).
+    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
     session: AsyncSession = Depends(get_db),
 ) -> AssetRead:
     return await asset_service.update(session, user.organization_id, asset_id, payload)
@@ -63,7 +69,8 @@ async def update_asset(
 @router.delete("/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_asset(
     asset_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    # Destructive: admin or staff only.
+    user: CurrentUser = Depends(require_staff_or_role("admin")),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     await asset_service.delete(session, user.organization_id, asset_id)

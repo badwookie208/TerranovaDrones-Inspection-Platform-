@@ -244,12 +244,36 @@ async def get_current_pilot(
 
 
 def require_role(*allowed: str):
-    """Dependency factory: enforce one of the given roles on the route."""
+    """Dependency factory: enforce one of the given roles on the route.
+
+    Checks ONLY `user.role` — a platform-staff caller whose own-org role isn't
+    in `allowed` is rejected. Use `require_staff_or_role` for org-scoped writes
+    that Terranova staff also perform on a customer's behalf."""
 
     async def _checker(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
         if user.role not in allowed:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
         return user
+
+    return _checker
+
+
+def require_staff_or_role(*allowed: str):
+    """Dependency factory: allow Terranova platform staff OR a caller whose
+    own-org `role` is one of `allowed`.
+
+    This is the gate for org-scoped DATA writes (sites, defects, inspections,
+    assets, SCADA, org logo): a customer's own admin/analyst edits their data,
+    and Terranova staff — who operate the platform and manage every tenant's
+    data on the customer's behalf (e.g. setting a site centroid via the web) —
+    must also pass. `viewer` and `field_tech` are read-only on these. The write
+    is still org-scoped by the service layer, so staff access stays bounded to
+    the record's own org (staff already read across all orgs)."""
+
+    async def _checker(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if user.is_platform_staff or user.role in allowed:
+            return user
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
 
     return _checker
 
