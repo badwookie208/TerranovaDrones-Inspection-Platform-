@@ -541,6 +541,12 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/sites/{site_id}/yoy"),
     # Dashboard (single endpoint — covered by test_dashboard.py)
     ("GET", "/api/v1/dashboard/portfolio"),
+    # Notifications feed — derived, org-scoped via accessible_org_ids
+    # (covered by test_notifications.py). /unread-count and /mark-read
+    # resolve to the caller's own org/user by definition.
+    ("GET", "/api/v1/notifications"),
+    ("GET", "/api/v1/notifications/unread-count"),
+    ("POST", "/api/v1/notifications/mark-read"),
     # Organizations
     ("GET", "/api/v1/organizations"),
     ("POST", "/api/v1/organizations"),

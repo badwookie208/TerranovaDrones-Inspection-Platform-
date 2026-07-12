@@ -14,6 +14,7 @@ from app.api.v1 import (
     inspections,
     invoices,
     leads,
+    notifications,
     onboarding,
     organizations,
     pilot_portal,
@@ -35,6 +36,7 @@ api_router.include_router(assets.router)
 api_router.include_router(inspections.router)
 api_router.include_router(defects.router)
 api_router.include_router(dashboard.router)
+api_router.include_router(notifications.router)
 api_router.include_router(correlation.router)
 api_router.include_router(reports.router)
 api_router.include_router(feedback.router)
