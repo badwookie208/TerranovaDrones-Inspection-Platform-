@@ -11,9 +11,14 @@ import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  useCurrentUser,
+  useUpdateNotificationPreferencesMutation,
+} from '@/hooks/use-current-user';
 import { useOrgLogoUploadMutation } from '@/hooks/use-org-logo';
 import { useApiClient } from '@/lib/api';
 import { useAppAuth } from '@/lib/auth';
+import { cn } from '@/lib/utils';
 import { toPublicUrl } from '@/lib/storage-url';
 
 interface OrgRead {
@@ -127,6 +132,8 @@ export default function SettingsPage() {
 
       <AssignToSubOrgCard />
 
+      <NotificationsCard />
+
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Account</CardTitle>
@@ -144,5 +151,79 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
     </PageShell>
+  );
+}
+
+/**
+ * Weekly-digest opt-out. The digest email is only sent to org admins
+ * (weekly_digest.py), so the card is admin-only — showing it to a viewer who
+ * never receives the email would be misleading. Reads/writes the caller's own
+ * `weekly_digest_opt_in` via PATCH /users/me.
+ */
+function NotificationsCard() {
+  const { data: me } = useCurrentUser();
+  const prefs = useUpdateNotificationPreferencesMutation();
+
+  // Only admins receive the digest — hide the control for everyone else.
+  if (me && me.role !== 'admin') return null;
+
+  const optIn = me?.weekly_digest_opt_in ?? true;
+  const disabled = me === undefined || prefs.isPending;
+
+  const handleToggle = async () => {
+    try {
+      await prefs.mutateAsync({ weekly_digest_opt_in: !optIn });
+      toast.success(
+        !optIn
+          ? 'Weekly digest email turned on'
+          : 'Weekly digest email turned off',
+      );
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg">Notifications</CardTitle>
+        <CardDescription>
+          Control the emails Terranova sends you. In-app notifications always
+          appear under Notifications.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium">Weekly digest email</p>
+            <p className="text-xs text-muted-foreground">
+              A Monday summary of new inspections, critical defects, and reports
+              across your portfolio.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={optIn}
+            aria-label="Weekly digest email"
+            data-testid="weekly-digest-toggle"
+            onClick={handleToggle}
+            disabled={disabled}
+            className={cn(
+              'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors',
+              optIn ? 'bg-primary' : 'bg-muted',
+              disabled && 'cursor-not-allowed opacity-60',
+            )}
+          >
+            <span
+              className={cn(
+                'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                optIn ? 'translate-x-6' : 'translate-x-1',
+              )}
+            />
+          </button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

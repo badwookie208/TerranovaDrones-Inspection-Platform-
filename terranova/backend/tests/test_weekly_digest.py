@@ -189,6 +189,21 @@ async def test_run_weekly_digest_dispatches_to_admin(db, weekly_world):
     assert "Site A" in sent.html_body
 
 
+async def test_run_weekly_digest_skips_opted_out_admin(db, weekly_world):
+    """An admin who opted out of the digest gets no email, and the org is NOT
+    miscounted as skipped-no-admins (it still has an admin)."""
+    admin = weekly_world["admin"]
+    admin.weekly_digest_opt_in = False
+    await db.commit()
+
+    mailer = RecorderMailer()
+    result = await run_weekly_digest(db, mailer=mailer)
+    assert result.orgs_processed == 1
+    assert result.orgs_skipped_no_admins == 0  # org still has an admin
+    assert result.emails_sent == 0  # the only admin opted out
+    assert mailer.sent == []
+
+
 async def test_run_weekly_digest_skips_org_with_no_admins(db):
     """Org with zero ADMIN users gets skipped (not blocking the dispatch)."""
     from app.db.models import Organization, User, UserRole

@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
 
@@ -12,6 +12,8 @@ export interface CurrentUser {
   role: 'admin' | 'analyst' | 'viewer' | 'field_tech';
   /** Terranova cross-org staff — gates staff-only surfaces (e.g. /admin/quotes). */
   is_platform_staff: boolean;
+  /** Whether Terranova emails this user the weekly digest (settings toggle). */
+  weekly_digest_opt_in: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -30,5 +32,26 @@ export function useCurrentUser() {
     // The role rarely changes mid-session; cache aggressively so every
     // role-gated nav check doesn't refetch.
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+/**
+ * Update the current user's notification preferences (PATCH /users/me).
+ * Currently just the weekly-digest opt-out. Invalidates the cached
+ * current-user so the settings toggle reflects the persisted value.
+ */
+export function useUpdateNotificationPreferencesMutation() {
+  const api = useApiClient();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (prefs: { weekly_digest_opt_in: boolean }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).PATCH('/api/v1/users/me', { body: prefs });
+      if (res.error) throw new Error('Failed to update preferences');
+      return res.data as CurrentUser;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['current-user'] });
+    },
   });
 }

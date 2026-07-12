@@ -220,6 +220,13 @@ class User(Base, TimestampMixin):
     notifications_read_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Per-user opt-out for the weekly digest email (app/services/
+    # weekly_digest.py). Default true (opted in) — the digest still only sends
+    # to org ADMINs; an admin who opts out is skipped in the send loop while
+    # the org's "has admins" check is unaffected.
+    weekly_digest_opt_in: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
 
     organization = relationship("Organization", back_populates="users")
     __table_args__ = (

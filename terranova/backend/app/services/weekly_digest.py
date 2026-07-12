@@ -265,6 +265,12 @@ async def run_weekly_digest(
 
         stats = await compute_org_stats(session, org.id, window_start, window_end)
         for admin in admins:
+            # Per-user opt-out: skip admins who turned the digest off in their
+            # settings. The org's "has admins" check above is unaffected, so an
+            # org isn't miscounted as skipped-no-admins just because its admins
+            # opted out.
+            if not admin.weekly_digest_opt_in:
+                continue
             greeting = (admin.full_name or admin.email).split()[0]
             html = render_digest_html(
                 stats=stats,

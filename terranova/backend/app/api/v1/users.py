@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import User, UserRole
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user, require_role
-from app.schemas.user import UserMove, UserRead
+from app.schemas.user import UserMove, UserPreferencesUpdate, UserRead
 from app.services import org_access
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -113,4 +113,23 @@ async def get_me(
     """
     result = await session.execute(select(User).where(User.id == user.id))
     row = result.scalar_one()
+    return UserRead.model_validate(row)
+
+
+@router.patch("/me", response_model=UserRead)
+async def update_me(
+    payload: UserPreferencesUpdate,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> UserRead:
+    """Update the caller's own notification preferences. Self-scoped — only the
+    caller's row is loaded and mutated, so there is no cross-tenant surface.
+    Only fields present in the body are applied."""
+    row = (
+        await session.execute(select(User).where(User.id == user.id))
+    ).scalar_one()
+    if payload.weekly_digest_opt_in is not None:
+        row.weekly_digest_opt_in = payload.weekly_digest_opt_in
+    await session.commit()
+    await session.refresh(row)
     return UserRead.model_validate(row)

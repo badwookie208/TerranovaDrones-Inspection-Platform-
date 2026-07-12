@@ -1,7 +1,8 @@
 # Customer Notifications Hub
 
-**Status:** In progress — PR 1 (backend feed) merged; PR 2 (frontend page +
-sidebar badge) open 2026-07-12.
+**Status:** Feature-complete — PR 1 (backend feed) + PR 2 (frontend page +
+sidebar badge) merged; PR 3 (weekly-digest opt-out) open 2026-07-12. All three
+locked decisions shipped as designed.
 **Arc owner:** founder (solo).
 **Started:** 2026-07-12. Follows the customer-portal-depth investigation.
 
