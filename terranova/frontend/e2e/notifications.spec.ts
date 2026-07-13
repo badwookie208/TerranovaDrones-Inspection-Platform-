@@ -194,3 +194,105 @@ test('empty state when there are no notifications', async ({ page }) => {
   await expect(page.getByTestId('nav-notifications-badge')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Mark all read/ })).toBeDisabled();
 });
+
+function feedItem(kind: string, n: number, read = true) {
+  return {
+    kind,
+    timestamp: NOW,
+    site_id: '00000000-0000-0000-0000-0000000000a1',
+    site_name: 'Permian A',
+    target_id: `t-${n}`,
+    description: `Event ${n} (${kind})`,
+    read,
+  };
+}
+
+test('kind filter narrows the feed to one type', async ({ page }) => {
+  await page.route('**/api/v1/notifications/unread-count', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ unread_count: 2 }),
+    }),
+  );
+  await page.route('**/api/v1/notifications?*', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(UNREAD_FEED),
+    }),
+  );
+
+  await page.goto('/notifications');
+  await expect(page.getByText('Severity 5 defect detected')).toBeVisible();
+  await expect(page.getByText('Inspection completed')).toBeVisible();
+
+  // Filter to critical defects only — the other two kinds drop out.
+  await page
+    .getByTestId('notification-filter-critical_defect_detected')
+    .click();
+  await expect(page.getByText('Severity 5 defect detected')).toBeVisible();
+  await expect(page.getByText('Inspection completed')).toHaveCount(0);
+  await expect(page.getByText('Report v1 generated')).toHaveCount(0);
+
+  // Back to "All" restores the full feed.
+  await page.getByTestId('notification-filter-all').click();
+  await expect(page.getByText('Inspection completed')).toBeVisible();
+});
+
+test('Load more fetches the next page, then disappears', async ({ page }) => {
+  await page.route('**/api/v1/notifications/unread-count', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ unread_count: 0 }),
+    }),
+  );
+  // Page 0 returns a full page (30) → there IS a next page. Page 30 returns a
+  // short page (2) → the feed ends and "Load more" goes away.
+  await page.route('**/api/v1/notifications?*', (route) => {
+    const offset = Number(
+      new URL(route.request().url()).searchParams.get('offset') ?? '0',
+    );
+    const items =
+      offset === 0
+        ? Array.from({ length: 30 }, (_, i) =>
+            feedItem('inspection_completed', i),
+          )
+        : [
+            feedItem('inspection_completed', 100),
+            feedItem('inspection_completed', 101),
+          ];
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items,
+        unread_count: 0,
+        read_at: NOW,
+        limit: 30,
+        offset,
+      }),
+    });
+  });
+
+  await page.goto('/notifications');
+  await expect(
+    page.getByText('Event 0 (inspection_completed)'),
+  ).toBeVisible();
+
+  const loadMore = page.getByTestId('notifications-load-more');
+  await expect(loadMore).toBeVisible();
+  // Second-page item not present until we load it.
+  await expect(
+    page.getByText('Event 100 (inspection_completed)'),
+  ).toHaveCount(0);
+
+  await loadMore.click();
+
+  await expect(
+    page.getByText('Event 100 (inspection_completed)'),
+  ).toBeVisible();
+  // Short second page → no more pages → button gone.
+  await expect(loadMore).toHaveCount(0);
+});

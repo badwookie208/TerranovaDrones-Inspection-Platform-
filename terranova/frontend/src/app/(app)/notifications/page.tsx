@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ClipboardCheck, FileText } from 'lucide-react';
 
@@ -8,10 +9,24 @@ import { PageShell } from '@/components/page-shell';
 import { cn } from '@/lib/utils';
 import {
   useMarkNotificationsReadMutation,
-  useNotificationsQuery,
+  useNotificationsInfiniteQuery,
   type NotificationItem,
   type NotificationKind,
 } from '@/hooks/use-notifications';
+
+const KIND_LABELS: Record<NotificationKind, string> = {
+  inspection_completed: 'Inspections',
+  critical_defect_detected: 'Critical defects',
+  report_generated: 'Reports',
+};
+
+// 'all' + the three kinds, in the order the filter chips render.
+const FILTERS: Array<NotificationKind | 'all'> = [
+  'all',
+  'inspection_completed',
+  'critical_defect_detected',
+  'report_generated',
+];
 
 const ICONS: Record<NotificationKind, React.ReactNode> = {
   inspection_completed: <ClipboardCheck className="h-4 w-4 text-primary" />,
@@ -31,11 +46,24 @@ const LINK_FOR_KIND: Record<NotificationKind, (item: NotificationItem) => string
 };
 
 export default function NotificationsPage() {
-  const { data, isLoading, error } = useNotificationsQuery();
+  const {
+    data,
+    isLoading,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useNotificationsInfiniteQuery();
   const markRead = useMarkNotificationsReadMutation();
+  const [kindFilter, setKindFilter] = useState<NotificationKind | 'all'>('all');
 
-  const items = data?.items ?? [];
-  const unread = data?.unread_count ?? 0;
+  const pages = data?.pages ?? [];
+  const allItems = pages.flatMap((p) => p.items);
+  const unread = pages[0]?.unread_count ?? 0;
+  const items =
+    kindFilter === 'all'
+      ? allItems
+      : allItems.filter((i) => i.kind === kindFilter);
 
   return (
     <PageShell>
@@ -75,48 +103,112 @@ export default function NotificationsPage() {
         <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
           {(error as Error).message}
         </div>
-      ) : items.length === 0 ? (
+      ) : allItems.length === 0 ? (
         <NotificationsEmptyState />
       ) : (
-        <ul className="space-y-2" role="list" data-testid="notifications-list">
-          {items.map((item) => (
-            <li key={`${item.kind}:${item.target_id}`}>
-              <Link
-                href={LINK_FOR_KIND[item.kind](item)}
-                data-read={item.read}
+        <div className="space-y-4">
+          <div
+            className="flex flex-wrap gap-2"
+            role="group"
+            aria-label="Filter notifications by type"
+            data-testid="notification-filters"
+          >
+            {FILTERS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                data-testid={`notification-filter-${k}`}
+                aria-pressed={kindFilter === k}
+                onClick={() => setKindFilter(k)}
                 className={cn(
-                  'flex items-start gap-3 rounded-md border p-3 transition-colors',
-                  item.read
-                    ? 'border-transparent hover:bg-muted/40'
-                    : 'border-border bg-secondary/40 hover:bg-secondary/60',
+                  'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                  kindFilter === k
+                    ? 'border-primary bg-primary/10 text-foreground'
+                    : 'border-border text-muted-foreground hover:bg-secondary/60',
                 )}
               >
-                {!item.read && (
-                  <span
-                    aria-label="Unread"
-                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
-                  />
-                )}
-                <span className={cn('mt-0.5', item.read && 'ml-5')}>
-                  {ICONS[item.kind]}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p
+                {k === 'all' ? 'All' : KIND_LABELS[k]}
+              </button>
+            ))}
+          </div>
+
+          {items.length === 0 ? (
+            <p
+              data-testid="notifications-filter-empty"
+              className="rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground"
+            >
+              No{' '}
+              {KIND_LABELS[kindFilter as NotificationKind].toLowerCase()} in the
+              loaded notifications.
+              {hasNextPage ? ' Load more to keep looking.' : ''}
+            </p>
+          ) : (
+            <ul
+              className="space-y-2"
+              role="list"
+              data-testid="notifications-list"
+            >
+              {items.map((item) => (
+                <li key={`${item.kind}:${item.target_id}`}>
+                  <Link
+                    href={LINK_FOR_KIND[item.kind](item)}
+                    data-read={item.read}
                     className={cn(
-                      'truncate text-sm',
-                      item.read ? 'font-medium text-muted-foreground' : 'font-semibold',
+                      'flex items-start gap-3 rounded-md border p-3 transition-colors',
+                      item.read
+                        ? 'border-transparent hover:bg-muted/40'
+                        : 'border-border bg-secondary/40 hover:bg-secondary/60',
                     )}
                   >
-                    {item.description}
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {item.site_name} · {relativeTime(item.timestamp)}
-                  </p>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
+                    {!item.read && (
+                      <span
+                        aria-label="Unread"
+                        className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                      />
+                    )}
+                    <span className={cn('mt-0.5', item.read && 'ml-5')}>
+                      {ICONS[item.kind]}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={cn(
+                          'truncate text-sm',
+                          item.read
+                            ? 'font-medium text-muted-foreground'
+                            : 'font-semibold',
+                        )}
+                      >
+                        {item.description}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {item.site_name} · {relativeTime(item.timestamp)}
+                      </p>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {hasNextPage && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                data-testid="notifications-load-more"
+                onClick={() => fetchNextPage()}
+                disabled={isFetchingNextPage}
+                className={cn(
+                  'rounded-md border border-border px-4 py-1.5 text-sm font-medium transition-colors',
+                  isFetchingNextPage
+                    ? 'cursor-not-allowed text-muted-foreground'
+                    : 'text-foreground hover:bg-secondary/60',
+                )}
+              >
+                {isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </PageShell>
   );
