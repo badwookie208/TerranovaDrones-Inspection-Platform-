@@ -14,7 +14,7 @@ tifffile==2026.5.15
 rasterio==1.5.0
 shapely==2.1.2
 pyproj==3.7.2
-geopandas==1.1.3
+geopandas==1.1.4
 exifread==3.5.1
 
 # ML inference (CPU build for laptop, GPU builds installable separately)
