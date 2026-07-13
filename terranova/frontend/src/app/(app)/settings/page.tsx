@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 
 import { AssignToSubOrgCard } from '@/components/assign-to-suborg-card';
 import { OrgStructureCard } from '@/components/org-structure-card';
+import { TeamCard } from '@/components/settings/team-card';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Button } from '@/components/ui/button';
@@ -136,6 +137,8 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <TeamCard />
 
       <OrgStructureCard />
 
