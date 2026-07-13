@@ -35,6 +35,38 @@ the low end, an older O&M site higher.
 before flying the rest** — a pipeline bug then costs one block of rework, not
 420 MW of it.
 
+## Site: Permian Basin, Ector County (~420 MW) — read from the satellite view
+
+Center ≈ **32.1052, -102.5574** (West Texas, near Odessa; section roads
+SW 8000 / SW CR-8000 / SW 3001). From the imagery:
+
+- **Blocked layout — confirms block-first.** The array is built as discrete
+  road-bounded sections: a large contiguous field to the **NE/E** (subdivided
+  into sub-blocks, extending off-frame) and a separate **SW cluster** of blocks.
+  Each road/gap boundary is a natural R1/R2 carve line.
+- **Single-axis trackers (long continuous rows).** Trackers move, so **flight
+  timing vs. sun angle** affects the hotspot ΔT signal — schedule thermal lines
+  inside the IEC-compliant irradiance/time window, not "whenever."
+- **Active oil & gas woven through the site.** The scattered pads / tank
+  batteries / spur roads are live Permian O&G — the solar was built *around*
+  existing wells, so blocks are **irregular with undeveloped interior gaps**.
+  Flight-ops consequences to plan for:
+  - **Obstacles + keep-outs** — pumpjacks, tank batteries, possible flares;
+    NOTAMs + keep-out radii around active facilities.
+  - **Irregular carves** — size R1 to a *road-bounded section*, not a nominal
+    rectangle.
+  - **Shared access** — lease roads carry O&G traffic; coordinate ground access.
+
+**Recommended R1 carve:** one self-contained, road-bounded block in the **SW
+cluster** (visually the most discrete/isolated group) — fly it, process it,
+review the deliverable, then scale into the larger NE/E field for R2.
+
+**To size each block in MW** (pins the ladder's MW column to reality): the
+project's **published nameplate (MW-AC + DC) + block/inverter count**, or a rough
+**boundary polygon** to measure (hand to the thermography-engineer agent —
+rasterio/geopandas). Until then the ladder's MW figures are footprint estimates
+at ~7 acres/MW-DC.
+
 ## The pipeline each round exercises (real components)
 
 ```
@@ -121,12 +153,16 @@ needs multiple *different* sites — see that arc's memo.)
 
 ## Open questions (resolve before R1)
 
-1. **Site sectioning** — inverter-block MW size sets the ideal R1 carve.
+1. **Per-block MW** — the imagery answers *sectioning* (discrete road-bounded
+   blocks; see the Site section), but the ladder still needs the **nameplate
+   (MW-AC + DC) + block/inverter count** to size R1 exactly.
 2. **Real engagement vs test access** — optimize for a customer deliverable, or
    for platform validation? (Changes the tenant + the acceptance-report posture.)
 3. **Who flies** — single M3T crew vs drone-in-a-box vs fixed-wing thermal; sets
    the per-block flight time + how the staging maps to field days.
 4. **Terra throughput** — one job per block, or a single site-wide ortho?
+5. **O&G overflight** — keep-out radii / approvals around active wells + tank
+   batteries, and shared lease-road access (see the Site section).
 
 ## Cross-references
 
