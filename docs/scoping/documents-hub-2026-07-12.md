@@ -1,6 +1,7 @@
 # Documents Hub
 
-**Status:** In progress — PR 1 (backend aggregation endpoint) open 2026-07-12.
+**Status:** Feature-complete — PR 1 (backend aggregation endpoint) merged; PR 2
+(frontend `/documents` page) open 2026-07-12.
 **Started:** 2026-07-12. Third "portal depth" arc (after notifications hub +
 role hardening).
 
