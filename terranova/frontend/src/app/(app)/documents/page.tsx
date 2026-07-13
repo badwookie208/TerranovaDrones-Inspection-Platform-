@@ -14,6 +14,7 @@ import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   useDocumentsQuery,
   type DocumentKind,
@@ -51,10 +52,19 @@ export default function DocumentsPage() {
   const { data, isLoading, error } = useDocumentsQuery();
   const { getToken } = useAppAuth();
   const [filter, setFilter] = useState<DocumentKind | 'all'>('all');
+  const [search, setSearch] = useState('');
   const [downloading, setDownloading] = useState<string | null>(null);
 
   const items = data?.items ?? [];
-  const shown = filter === 'all' ? items : items.filter((d) => d.kind === filter);
+  const q = search.trim().toLowerCase();
+  const shown = items
+    .filter((d) => filter === 'all' || d.kind === filter)
+    .filter(
+      (d) =>
+        !q ||
+        d.title.toLowerCase().includes(q) ||
+        (d.site_name ?? '').toLowerCase().includes(q),
+    );
 
   // A stable per-row key (the download_url is unique per document).
   const rowKey = (d: DocumentRow) => `${d.kind}:${d.download_url}`;
@@ -102,6 +112,16 @@ export default function DocumentsPage() {
       <PageHeader
         title="Documents"
         description="Every report, punch list, invoice, and quote for your portfolio in one place."
+      />
+
+      <Input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search by title or site…"
+        className="max-w-sm"
+        data-testid="documents-search"
+        aria-label="Search documents"
       />
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter by type">
@@ -153,6 +173,7 @@ export default function DocumentsPage() {
                   <p className="truncate text-sm font-medium">{doc.title}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {KIND_META[doc.kind].label}
+                    {doc.version != null ? ` · v${doc.version}` : ''}
                     {doc.site_name ? ` · ${doc.site_name}` : ''} ·{' '}
                     {fmtDate(doc.date)}
                   </p>
@@ -185,7 +206,7 @@ function DocumentsEmptyState({ hasAny }: { hasAny: boolean }) {
   return (
     <div className="rounded-lg border border-dashed border-border bg-card/40 p-12 text-center text-sm text-muted-foreground">
       {hasAny
-        ? 'No documents of this type yet.'
+        ? 'No documents match your search or filter.'
         : "Your reports, punch lists, invoices, and quotes will appear here as your inspection coordinator produces them."}
     </div>
   );
