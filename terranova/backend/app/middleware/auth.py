@@ -155,6 +155,11 @@ async def get_current_user(
     if user_row is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not provisioned")
 
+    # Soft-deactivated users can't act (an org admin turned them off). 403 —
+    # the credential is valid but access is revoked (mirrors inactive pilots).
+    if not user_row.is_active:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Account deactivated")
+
     await _touch_last_seen(session, user_row)
 
     role_value = user_row.role.value if hasattr(user_row.role, "value") else user_row.role
