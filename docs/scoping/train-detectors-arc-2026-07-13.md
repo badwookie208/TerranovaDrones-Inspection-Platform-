@@ -1,0 +1,155 @@
+# Train-the-Detectors Arc — bring in-house defect detection to production
+
+**Status:** SCOPED — decision-pending, NOT started. This memo frames the
+load-bearing decisions (D1–D6) for an AskUserQuestion pass before any code.
+**Date:** 2026-07-13. **Domain:** solar + substation ML (`ml/inference/*`).
+
+## The one-paragraph reframe
+
+This is **not a greenfield ML build**. The training infrastructure is already
+built and *proven end-to-end*: a working training loop, an eval harness with a
+hard "no fabricated metrics" rule, a model registry with a
+`scaffold → candidate → shadow → prod` lifecycle + a gate that blocks anything
+below `prod` from customer deliverables, dataset ADRs, and provenance manifests.
+`HotspotUNet` is already trained on real public data (IRSAD) and sits at
+`0.2.0-candidate`. So the arc is "advance the candidate detectors across the
+prod line and stand up the rest" — and the long pole is **data + validation,
+not ML engineering**.
+
+## Why this exists (and why it's an investment, not a gap-fix)
+
+Today the platform does NOT detect raw anomalies in-house. Production solar
+defects come from **DJI Terra** (a commercial tool): a flight is processed in
+Terra → Terra exports thermal anomalies → the backend ingests them
+(`app/ingestion/pipeline.py` via `scan_terra_folder` + `parse_defects`) and does
+the valuable part — classify into the IEC TS 62446-3 taxonomy (`tnv/classify.py`),
+assign severity, map to modules, compute estimated $ loss, report. Substation
+defects are **batch-ingested** (`POST /inspections/{id}/substation-defects`,
+`defect_service.batch_ingest_substation_defects`), operator/external-provided.
+
+So the product works without in-house detection. Training the detectors buys:
+- **(a) Terra independence** — remove the per-flight dependency + cost on a
+  commercial tool (which is a competitor — Raptor Maps).
+- **(b) Full-stack ownership / differentiation** — "our own detection model."
+- **(c) Capabilities Terra does poorly** — soiling, substation corona/partial-
+  discharge, component classification.
+
+It is an investment weighed against customer-facing features, and its
+prod-promotion loop is **gated on real customer flight data the platform doesn't
+have yet** (see Blockers). Do NOT rush it speculatively.
+
+## Current state (grounded — verified 2026-07-13)
+
+Registry (`ml/inference/solar/thermal/_version.py`): stages
+`scaffold | candidate | shadow | prod`; downstream must refuse to publish any
+`SolarDetection.model_version` whose stage is not `prod`.
+
+| Detector | Stage | Reality |
+|---|---|---|
+| **HotspotUNet** (solar) | `0.2.0-candidate` | Trained synthetic → IRSAD (real, MIT, 20K chips; ADR-0001) → also evaluated on a 2nd real set (Mendeley/Pruthviraj). Pixel F1 ≈ **0.73** on positive-class chips — but on **weak labels** (thresholded masks, not hand-drawn), which the card says is NOT a basis for `-shadow`. Checkpoints + `training_run_irsad.json` + MANIFEST present. |
+| **PatternClassifier** (solar) | `0.1.0-scaffold` | `raise NotImplementedError("weights not yet trained")`. Second-stage refiner on hotspot; a cheap geometric prior currently overrides it. |
+| **SoilingDetector** (solar) | `0.1.0-scaffold` | `NotImplementedError`. No dataset chosen yet. |
+| **Component classifier** (substation) | started | HuggingFace `andrzejdd` dataset + adapter + eval script + a `checkpoints/component` dir. Furthest substation head. |
+| **ThermalAnomaly / Corona / Vegetation** (substation) | scaffold | `NotImplementedError`. Corona needs **UV-camera data** → hardware-gated (ties to Move #3 EL). |
+
+What already exists to reuse: adapters (`scripts/adapt_irsad_to_npz.py`,
+`adapt_huggingface_andrzejdd_to_npz.py`, synthetic generators), training scripts
+(`scripts/train_solar_hotspot_irsad.py`), eval scripts
+(`scripts/eval_solar_hotspot_*`, `eval_substation_component_*`), the eval harness
+(`ml/eval/solar/thermal/evaluate.py`), and the ADR + model-card process.
+
+What does NOT exist yet: **any shadow-mode runner** (grep confirms only the
+registry references the stage), hand-annotated ground-truth eval sets, a
+radiometric-calibration path, and any wiring of `ml/inference` into the
+production backend ingestion (Terra is the only production path today).
+
+## Load-bearing decisions (resolve via AskUserQuestion when picked up)
+
+| # | Decision | Options (recommendation) |
+|---|---|---|
+| **D1** | Ground-truth labeling for the eval sets (the prod gate needs real, not weak, labels) | (a) In-house operator draws polygons on real ortho tiles [slow but free, builds a private asset]; (b) Labeling vendor [$; faster]; (c) **Use Terra output as pseudo-ground-truth for shadow comparison + a small hand-labeled "gold" set to calibrate** — RECOMMEND (c): pragmatic, you already ingest Terra, and a few hundred gold tiles set the honest threshold. |
+| **D2** | Validation / promotion oracle | (a) Compare in-house vs **Terra** on real flights, promote when it matches/beats Terra (Terra as practical oracle — but Terra isn't perfect truth); (b) Compare vs **hand-labeled ground truth** only (rigorous, slower); (c) **Both — Terra for volume/shadow, gold set for the honest metric that gates prod** — RECOMMEND (c). |
+| **D3** | Radiometric path (severity/loss keys off absolute ΔT; current checkpoints are non-radiometric normalized intensity) | (a) Retrain on radiometric ΔT tiles; (b) Keep the intensity model + compute ΔT/severity in a separate calibrated post-step from the radiometric ortho — RECOMMEND (b) for v1 (decouples detection quality from calibration; matches the existing `thermography/extract` radiometric path). |
+| **D4** | Scope + sequencing | (a) **Solar-only first** — push hotspot to prod, then pattern + soiling; (b) Solar + substation-component in parallel; (c) Everything incl. corona — RECOMMEND (a): hotspot is furthest, highest-value, and corona is hardware-blocked. |
+| **D5** | Prod-promotion timing vs customer data | (a) Build the shadow harness + advance candidates on public data NOW, but **formally gate `-prod` promotion until real inspection volume exists**; (b) wait entirely until first customers — RECOMMEND (a): the enabling software + candidate improvements don't need customers; only the honest prod metric does. |
+| **D6** | Primary goal (shapes head priority) | (a) **Terra replacement** (cost/independence → hotspot first); (b) **Terra augmentation** (soiling + substation corona, which Terra lacks → differentiation); (c) both, phased — RECOMMEND (c) with (a) first. |
+
+## Phase decomposition (each phase = its own small-bite arc)
+
+- **Phase 0 — shadow-mode harness + gate enforcement** (software, no customer
+  impact, no new data). Run the in-house detector *alongside* Terra on ingested
+  flights, log both to a comparison store, surface nothing to customers. Wire
+  the registry's scaffold/candidate gate into `tnv/detect.py` / the backend so a
+  non-`prod` detection can never reach a deliverable. **The enabler; safest
+  first PR; unblocks everything.**
+- **Phase 1 — HotspotUNet → `shadow` → `prod`**: build a small hand-labeled gold
+  eval set (D1), run the eval harness for an honest supervised metric, add the
+  radiometric severity post-step (D3), shadow-compare vs Terra (D2), promote when
+  criteria met.
+- **Phase 2 — remaining solar heads** (PatternClassifier, SoilingDetector):
+  choose datasets, train via the proven hotspot recipe, eval, shadow, promote.
+  Parallelizable.
+- **Phase 3 — substation** (component first — data exists; then thermal-anomaly;
+  **corona gated on UV-camera hardware** → coordinate with Move #3 EL).
+- **Cutover** — flip promoted (`-prod`) detectors into production ingestion with
+  Terra as fallback/comparator; keep Terra as the baseline until a detector
+  demonstrably beats it.
+
+## Dependencies + blockers
+
+- **Real customer flight data** — prerequisite for honest `-prod` promotion (per
+  ADR-0001's "real customer-site flight evaluation" follow-up). Platform is
+  pre-first-paying-customer, so prod promotion is **gated on inspection volume**
+  arriving (same shape as other "wait for customers" items). Candidate-quality
+  work on public data is NOT blocked.
+- **Labeling capacity** (D1) — time or $ for the gold eval set.
+- **Substation corona = hardware** (UV camera / Ofil/CoroCAM data) → gated, ties
+  to Move #3 EL's hardware track.
+- **Compute** — training these small UNets/classifiers is cheap (already done
+  locally); no cloud-GPU dependency at current data scale.
+
+## Governance (cv-ml hard rules — non-negotiable)
+
+- **No fabricated metrics** — every number in a model card or customer
+  deliverable must come from a real run of `ml/eval/.../evaluate.py` against
+  documented ground truth (enforced by the harness's own docstring).
+- **Scaffold/candidate gate** — nothing below `-prod` may appear in a customer
+  deliverable; the promotion criteria live in each model card.
+- **Dataset license + provenance** — every training source needs an ADR with
+  license verified + a MANIFEST (the IRSAD/ADR-0001 pattern).
+
+## Strategic alignment + anti-priorities
+
+- **Priority 1 (solar + substation focus):** direct — this deepens both. **Solar
+  + substation ONLY.** The methane/agriculture heads are also scaffolded but are
+  strategic anti-priorities (no new investment) — do NOT train them in this arc.
+- **Priority 3 (robust backend):** the shadow harness + gate enforcement +
+  registry discipline all reinforce it.
+- **Anti-priority within this arc:** don't chase a fancier architecture
+  (chip-classifier + tile-segmenter, two-stage pretrain) before the simple
+  candidate→prod path is proven; don't promote on weak labels; don't train
+  methane/ag.
+
+## Effort estimate (rough)
+
+- **Phase 0** (shadow harness + gate): ~1 focused arc, pure software, no data.
+- **Phase 1** (hotspot→prod): ML work is days; the **gold-label eval set + real-
+  flight shadow loop is the real cost** (weeks + labeling effort/$; partly gated
+  on customer flights).
+- **Phases 2–3**: per head, days of ML *if* the dataset exists; substation corona
+  blocked on hardware.
+- **Bottom line:** the code is the small part. **Data acquisition + honest
+  validation is the arc.**
+
+## Cross-references
+
+- `ADR-0001-solar-hotspot-irsad-dataset.md` (dataset choice + provenance),
+  `ADR-0002-substation-thermal-anomaly-dataset-format.md`
+- `ml/inference/solar/thermal/_version.py` (registry + stage gate),
+  `ml/eval/solar/thermal/evaluate.py` (no-fabricated-metrics rule)
+- `ml/cards/solar/thermal/*.md`, `ml/cards/substation/*.md` (per-head promotion
+  criteria)
+- Move #3 EL (`competitive-el-inspection-arc-2026-06-28.md`) — shares the
+  substation UV/corona hardware dependency
+- `docs/scoping/strategic-direction-2026-06-23.md` (solar+substation focus this
+  arc respects)
