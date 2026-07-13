@@ -105,6 +105,23 @@ def test_render_html_produces_doctype_and_site_name():
     assert "Test Site" in html
 
 
+def test_render_html_shows_truncation_notes_at_scale():
+    # At utility scale the view model caps the rendered lists but the summary
+    # aggregates carry the true totals. The template must surface both caps.
+    import copy
+
+    vm = copy.deepcopy(_MIN_VM)
+    vm["summary"]["total_defects"] = 30000  # > len(all_defects) == 2
+    vm["summary"]["critical_defects"] = 900  # > 50 → cap notice fires
+
+    html = render_html(vm)
+    # Inventory truncation note (true total from summary, not len(all_defects)).
+    assert "Showing the top 2 of 30000 defects" in html
+    # Critical-findings cap notice uses the true total, not the capped list.
+    assert "900" in html
+    assert "critical defects in total" in html
+
+
 def test_render_html_includes_critical_defect_details():
     html = render_html(_MIN_VM)
     assert "Multi-cell hotspot" in html
