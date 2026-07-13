@@ -261,6 +261,23 @@ classification, production-loss salvage — and writes
 per-anomaly thumbnails. A live progress bar shows the per-stage
 status; cancel returns the pipeline to its pre-run state.
 
+### Internal: shadow comparison (optional, not customer-facing)
+
+After a solar run you can optionally shadow-compare the in-house
+detector against DJI Terra on the same flight to see how close the
+(non-`prod`) detector is getting — purely an internal validation
+instrument that surfaces nothing to the customer:
+
+```
+tnv shadow <site_dir> --terra <terra_output_folder>
+```
+
+It reads `analysis/raw_anomalies.json` (from `tnv detect`) + the
+Terra folder, writes `analysis/shadow_comparison.json`, and emits a
+`shadow.comparison_written` audit event. See
+[shadow-comparison.md](shadow-comparison.md). Opt-in — a normal run
+never triggers it.
+
 ### Substation
 
 **In the operator GUI**: same **New Inspection → Process** panel.

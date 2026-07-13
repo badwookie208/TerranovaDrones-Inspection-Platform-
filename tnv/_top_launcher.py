@@ -127,6 +127,14 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv saas-audit <subcmd>",
         walkthrough="docs/scoping/audit-logging-arc-2026-06-23.md",
     ),
+    # Appended LAST so existing numbered picks in the launcher stay stable.
+    _Entry(
+        name="shadow",
+        category="Status",
+        summary="In-house-vs-Terra shadow comparison (internal validation)",
+        next_cmd="python -m tnv shadow <site_dir> --terra <terra_folder>",
+        walkthrough="docs/operator/shadow-comparison.md",
+    ),
 )
 
 
@@ -147,6 +155,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "dashboard":       ("tnv.dashboard",           "cli"),
     "audit-dashboard": ("tnv.audit_dashboard.cli", "cli"),
     "saas-audit":      ("tnv.saas_audit_cli",      "cli"),
+    "shadow":          ("tnv.shadow_runner",       "cli"),
 }
 
 
