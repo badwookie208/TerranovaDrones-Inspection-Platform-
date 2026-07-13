@@ -8,7 +8,14 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import func, select
 
-from app.db.models import Defect, Inspection, InspectionStatus, Site, VerticalType
+from app.db.models import (
+    Defect,
+    Inspection,
+    InspectionStatus,
+    InspectionType,
+    Site,
+    VerticalType,
+)
 from app.db.session import AsyncSessionLocal
 from app.ingestion.pipeline import run_ingestion
 from app.ingestion.storage import LocalStore
@@ -84,6 +91,83 @@ async def test_pipeline_creates_new_inspection_when_id_omitted(
         )
     # Inspection was created (id is set)
     assert result.inspection_id is not None
+
+
+async def test_pipeline_defaults_to_routine_inspection_type(
+    db, site, seeded_full_taxonomy, tmp_path
+):
+    """No inspection_type passed → the created inspection stays 'routine'
+    (backend acceptance grading does NOT fire)."""
+    store = LocalStore(tmp_path / "uploads")
+    async with AsyncSessionLocal() as session:
+        result = await run_ingestion(
+            session, folder=FIXTURE_DIR, site_id=site.id,
+            inspection_id=None, store=store,
+        )
+    insp = (
+        await db.execute(select(Inspection).where(Inspection.id == result.inspection_id))
+    ).scalar_one()
+    assert insp.inspection_type == InspectionType.ROUTINE.value
+
+
+async def test_pipeline_commissioning_marks_post_commissioning(
+    db, site, seeded_full_taxonomy, tmp_path
+):
+    """`--commissioning` (inspection_type=POST_COMMISSIONING) types the created
+    inspection as post_commissioning — the linchpin that turns on the shipped
+    IEC 62446-1 acceptance grading/banner/report for a commissioning flight."""
+    store = LocalStore(tmp_path / "uploads")
+    async with AsyncSessionLocal() as session:
+        result = await run_ingestion(
+            session, folder=FIXTURE_DIR, site_id=site.id,
+            inspection_id=None, store=store,
+            inspection_type=InspectionType.POST_COMMISSIONING,
+        )
+    insp = (
+        await db.execute(select(Inspection).where(Inspection.id == result.inspection_id))
+    ).scalar_one()
+    assert insp.inspection_type == InspectionType.POST_COMMISSIONING.value
+
+
+async def test_pipeline_commissioning_retypes_existing_inspection(
+    db, site, seeded_full_taxonomy, tmp_path
+):
+    """Attaching to an existing inspection with commissioning set re-types it."""
+    import datetime as _dt
+
+    insp = Inspection(
+        site_id=site.id,
+        status=InspectionStatus.DRAFT,
+        inspection_date=_dt.datetime.now(),
+    )
+    db.add(insp)
+    await db.commit()
+    await db.refresh(insp)
+
+    store = LocalStore(tmp_path / "uploads")
+    async with AsyncSessionLocal() as session:
+        await run_ingestion(
+            session, folder=FIXTURE_DIR, site_id=site.id,
+            inspection_id=insp.id, store=store,
+            inspection_type=InspectionType.POST_COMMISSIONING,
+        )
+    async with AsyncSessionLocal() as fresh:
+        refreshed = (
+            await fresh.execute(select(Inspection).where(Inspection.id == insp.id))
+        ).scalar_one()
+        assert refreshed.inspection_type == InspectionType.POST_COMMISSIONING.value
+
+
+def test_cli_parses_commissioning_flag():
+    """The --commissioning flag parses (default off)."""
+    from uuid import uuid4
+
+    from app.ingestion.cli import parse_args
+
+    sid = str(uuid4())
+    base = ["--folder", ".", "--site-id", sid]
+    assert parse_args(base).commissioning is False
+    assert parse_args(base + ["--commissioning"]).commissioning is True
 
 
 async def test_pipeline_uses_existing_inspection(

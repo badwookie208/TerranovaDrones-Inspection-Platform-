@@ -1,6 +1,13 @@
 # Competitive Move #5 — Construction + commissioning lifecycle extension (2026-06-28)
 
-**Status:** SCOPED — founder greenlit during PR #228 review.
+**Status:** SCOPED — founder greenlit during PR #228 review. **⚠️ PHASE 1
+SUPERSEDED 2026-07-12** by `docs/scoping/commissioning-acceptance-phase1-2026-07-12.md`
+— the `post-commissioning-inspection-arc-2026-07-02` shipped most of Phase 1's
+customer surface (IEC **62446-1** acceptance grading/banner/report, `InspectionType`
+enum) AFTER this memo was written. Reconciled plan: keep 62446-1 (not the 62446-2
+below — a scoping-stage error), reuse `inspection_type` (no site `stage` tag), and
+build only the real gap (ingestion `--commissioning` flag → operator wizard →
+customer list-filter + dashboard KPI). Phase 2 (construction) unchanged.
 Promoted from "candidate Move #5" to scoped move. Phase 1 (commissioning
 thermal acceptance) can ship in parallel with Moves #1/#2/#4 once
 Clerk-prod cutover lands. Phase 2 (construction progress monitoring)
