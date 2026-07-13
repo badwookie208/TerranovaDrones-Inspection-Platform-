@@ -27,6 +27,7 @@ from app.db.models import (
     DefectType,
     Inspection,
     InspectionStatus,
+    InspectionType,
     Site,
     VerticalType,
 )
@@ -63,7 +64,16 @@ async def run_ingestion(
     site_id: UUID,
     inspection_id: UUID | None,
     store: ObjectStore,
+    inspection_type: InspectionType | None = None,
 ) -> IngestionResult:
+    """Ingest a Terra folder into an inspection.
+
+    `inspection_type` (optional): when set, stamps the created/attached
+    inspection's type — pass `POST_COMMISSIONING` for a commissioning-acceptance
+    flight so the backend's acceptance grading + banner + report section fire.
+    When None, a new inspection keeps the `routine` default and an existing one
+    is left unchanged.
+    """
     terra = scan_terra_folder(folder)
     log.info(
         "terra_folder_scanned",
@@ -93,11 +103,17 @@ async def run_ingestion(
                 raise NoResultFound(
                     f"Inspection {inspection_id} not found on site {site_id}"
                 )
+            if inspection_type is not None:
+                inspection.inspection_type = inspection_type.value
         else:
+            new_kwargs = {}
+            if inspection_type is not None:
+                new_kwargs["inspection_type"] = inspection_type.value
             inspection = Inspection(
                 site_id=site_id,
                 inspection_date=datetime.now(timezone.utc),
                 status=InspectionStatus.PROCESSING,
+                **new_kwargs,
             )
             session.add(inspection)
             await session.flush()

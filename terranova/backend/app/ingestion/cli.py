@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 from app.core.logging import configure_logging, get_logger
+from app.db.models import InspectionType
 from app.db.session import AsyncSessionLocal
 from app.ingestion.pipeline import run_ingestion
 from app.ingestion.storage import make_store_from_settings
@@ -38,6 +39,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Attach defects to this existing inspection. Otherwise a new one is created.",
     )
+    parser.add_argument(
+        "--commissioning",
+        action="store_true",
+        help=(
+            "Mark this as a post-commissioning acceptance flight (IEC 62446-1). "
+            "The inspection is typed 'post_commissioning', which turns on "
+            "acceptance grading + the acceptance banner/report section. Omit for "
+            "routine O&M (IEC TS 62446-3)."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -53,6 +64,9 @@ async def _main(args: argparse.Namespace) -> int:
                 site_id=args.site_id,
                 inspection_id=args.inspection_id,
                 store=store,
+                inspection_type=(
+                    InspectionType.POST_COMMISSIONING if args.commissioning else None
+                ),
             )
         except Exception as e:
             log.exception("ingestion_failed", error=str(e))
