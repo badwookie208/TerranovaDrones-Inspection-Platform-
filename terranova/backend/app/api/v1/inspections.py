@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -121,10 +121,20 @@ async def download_punch_list_pdf(
     """Download the branded EPC punch-list as PDF. Org-scoped (404 cross-org)."""
     visible = await site_access.visible_site_ids(session, user)
     org_ids = await org_access.accessible_org_ids(session, user)
-    pdf_bytes, filename = await punch_list_pdf.build_and_render_pdf(
-        session, org_ids=org_ids, inspection_id=inspection_id,
-        visible_sites=visible,
-    )
+    try:
+        pdf_bytes, filename = await punch_list_pdf.build_and_render_pdf(
+            session, org_ids=org_ids, inspection_id=inspection_id,
+            visible_sites=visible,
+        )
+    except punch_list_pdf.PunchListTooLargeForPdf as exc:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=(
+                f"This punch list has {exc.count} defects — too large to render as "
+                "a PDF. Download the CSV export (punch-list.csv) instead; it is the "
+                "complete per-defect list."
+            ),
+        ) from exc
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
