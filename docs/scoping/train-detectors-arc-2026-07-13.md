@@ -1,8 +1,51 @@
 # Train-the-Detectors Arc — bring in-house defect detection to production
 
-**Status:** SCOPED — decision-pending, NOT started. This memo frames the
-load-bearing decisions (D1–D6) for an AskUserQuestion pass before any code.
-**Date:** 2026-07-13. **Domain:** solar + substation ML (`ml/inference/*`).
+**Status:** **Phase 0 COMPLETE + merged (#377–#380); arc PAUSED — all remaining
+work is hardware/data-gated.** The D1–D6 decisions below still hold, but two
+"gaps" this memo implied were buildable turned out otherwise on reading the code
+(see the Phase-0 postscript). **Date:** 2026-07-13. **Domain:** solar +
+substation ML (`ml/inference/*`).
+
+> ## Phase 0 postscript (2026-07-13, after shipping the harness) — READ BEFORE reopening
+>
+> Phase 0 (shadow-mode harness + gate enforcement) shipped: **#377** publishability
+> gate at the deliverable boundary, **#378** comparison core `tnv/shadow.py`
+> (Terra as reference oracle), **#379** faithful port of the backend Terra parser
+> into `tnv/terra_ingest.py` (the operator package is import-isolated from
+> `terranova.backend`), **#380** the `tnv shadow` runner + `analysis/shadow_comparison.json`.
+>
+> **Two corrections to this memo's framing, verified by reading the code:**
+>
+> 1. **D3's "radiometric ΔT post-step" is a NO-OP on the production ortho path.**
+>    `detect()` passes `temp_array = extraction.data`, which on the
+>    `validated_ortho` path is a *validated radiometric orthomosaic in °C*
+>    (Terra/Pix4D radiometrics baked in), and `hotspot_unet.detect` samples
+>    peak/baseline straight from it — so `delta_t_c` is **already a real
+>    radiometric ΔT** (and ΔT is relative, so emissivity/atmospheric error
+>    largely cancels). The `[10,50]°C remap` in the model card is a **training-
+>    data adapter** for the non-radiometric IRSAD chips, *not* the inference path;
+>    it affects the model's **detection quality** (where it fires), which is the
+>    D1/D2 fine-tune concern — gated on real customer flights. The shadow harness's
+>    ΔT metrics are meaningful on the ortho path.
+>
+> 2. **The R-JPEG `_invert_dji_radiometric` is code-complete, not a stub.** It
+>    lives in `thermography/extract/substation/thermal.py` (shared with solar
+>    `rjpeg.py`): SDK loader, `_build_dji_measurement_params` (pure + tested),
+>    pressure scaling, provenance, capture-time, and the deliberate
+>    `NotImplementedError`-when-SDK-absent guard are all implemented and tested
+>    (tests mock the SDK). The **only** unimplemented piece is `_run_dji_inversion`'s
+>    native ctypes call sequence, **deliberately deferred to "PR ε'"** because it
+>    needs the native `libdirp` binary (DJI developer-portal download, not pip)
+>    **and** real DJI R-JPEG fixtures to validate. Latent bug to fix when it's lit
+>    up: the docstring says `dirp_measure` returns *uint16* decikelvin but the
+>    outline uses `c_int16`/`np.int16`. Do **not** write it blind — unvalidatable
+>    native code risks silently-wrong temperatures → wrong severity → wrong reports.
+>
+> **Net:** the arc's remaining work is gated on (a) real customer flight volume
+> for the honest `-prod` metric + detection-quality fine-tune, and (b) the DJI
+> Thermal SDK binary + real R-JPEGs for the per-frame inversion. Phase 0 is the
+> clean paused boundary. **Lesson: these were validation-gated, not
+> implementation-gaps — read the code before scoping ML "next" work.**
 
 ## The one-paragraph reframe
 
