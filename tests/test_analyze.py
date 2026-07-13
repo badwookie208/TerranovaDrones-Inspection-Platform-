@@ -26,7 +26,13 @@ from pathlib import Path
 import pytest
 
 from tnv import analyze as analyze_mod
-from tnv.analyze import _load_raw_anomalies, _load_site_cfg, cli, run
+from tnv.analyze import (
+    _load_raw_anomalies,
+    _load_site_cfg,
+    _read_publishability,
+    cli,
+    run,
+)
 from tnv.classify import RawAnomaly
 
 
@@ -330,3 +336,88 @@ def test_cli_happy_path_returns_0_and_prints_json(monkeypatch, tmp_path, capsys)
     out = capsys.readouterr().out
     payload = json.loads(out)
     assert payload["anomaly_count"] == 2
+
+
+# --------------------------------------------------------------------------- #
+# Publishability gate (Phase 0, train-detectors arc)                          #
+# --------------------------------------------------------------------------- #
+
+
+def _write_detect_summary(site_dir: Path, *, unpublishable: bool, reasons=None) -> None:
+    (site_dir / "analysis").mkdir(parents=True, exist_ok=True)
+    (site_dir / "analysis" / "detect_summary.json").write_text(
+        json.dumps(
+            {
+                "detection_count": 2,
+                "unpublishable": unpublishable,
+                "unpublishable_reasons": reasons or [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_read_publishability_missing_summary_is_publishable(tmp_path) -> None:
+    # No detect_summary.json (Terra / hand-crafted path) => publishable.
+    assert _read_publishability(tmp_path) == (False, [])
+
+
+def test_read_publishability_malformed_is_publishable(tmp_path) -> None:
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "detect_summary.json").write_text("{not json", encoding="utf-8")
+    assert _read_publishability(tmp_path) == (False, [])
+
+
+def test_read_publishability_reads_unpublishable_and_reasons(tmp_path) -> None:
+    _write_detect_summary(
+        tmp_path, unpublishable=True, reasons=["non-prod model: hotspot_unet-0.2.0-candidate"]
+    )
+    unpub, reasons = _read_publishability(tmp_path)
+    assert unpub is True
+    assert reasons == ["non-prod model: hotspot_unet-0.2.0-candidate"]
+
+
+def test_run_publishable_exports_to_deliverable(tmp_path) -> None:
+    site_dir = _make_site(tmp_path)  # no detect_summary => publishable
+    result = run(site_dir)
+    assert result["unpublishable"] is False
+    assert result["deliverable_dir"].endswith("deliverable")
+    assert (site_dir / "deliverable").is_dir()
+    assert not (site_dir / "deliverable_unpublishable").exists()
+    # Exports actually landed in deliverable/.
+    for p in result["exports"].values():
+        assert Path(p).is_file()
+        assert "deliverable_unpublishable" not in p
+
+
+def test_run_unpublishable_reroutes_and_writes_readme(tmp_path) -> None:
+    site_dir = _make_site(tmp_path)
+    _write_detect_summary(
+        site_dir, unpublishable=True, reasons=["non-prod model: hotspot_unet-0.2.0-candidate"]
+    )
+    result = run(site_dir)
+
+    assert result["unpublishable"] is True
+    assert result["deliverable_dir"].endswith("deliverable_unpublishable")
+    # Exports went to the quarantine dir, NOT the customer deliverable/.
+    reroute = site_dir / "deliverable_unpublishable"
+    assert reroute.is_dir()
+    assert not (site_dir / "deliverable").exists()
+    for p in result["exports"].values():
+        assert Path(p).is_file()
+        assert "deliverable_unpublishable" in p
+    # README explains the gate + carries the reason.
+    readme = reroute / "README.txt"
+    assert readme.is_file()
+    body = readme.read_text(encoding="utf-8")
+    assert "NOT FOR CUSTOMER DELIVERY" in body
+    assert "hotspot_unet-0.2.0-candidate" in body
+
+
+def test_run_publishable_when_detect_summary_says_publishable(tmp_path) -> None:
+    site_dir = _make_site(tmp_path)
+    _write_detect_summary(site_dir, unpublishable=False)
+    result = run(site_dir)
+    assert result["unpublishable"] is False
+    assert (site_dir / "deliverable").is_dir()
+    assert not (site_dir / "deliverable_unpublishable").exists()
