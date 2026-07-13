@@ -1,6 +1,7 @@
 # Team Management (customer self-service)
 
-**Status:** In progress — PR 1 (backend) open 2026-07-12.
+**Status:** Feature-complete — PR 1 (backend) merged; PR 2 (Settings Team card)
+open 2026-07-12.
 **Started:** 2026-07-12. Fourth "portal depth" arc.
 
 ## Why
