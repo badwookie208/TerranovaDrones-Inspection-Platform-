@@ -16,9 +16,10 @@ Design notes
 ------------
 * **Common shape.** Both inputs are :class:`tnv.classify.RawAnomaly`
   (``id``/``lat``/``lon``/``delta_t_c`` + optional module ids). The in-house side
-  arrives via :meth:`SolarDetection.to_raw_anomaly`; the Terra side via the
-  ingestion parser. Comparing on this locked shape keeps the harness detector-
-  agnostic.
+  arrives via :meth:`SolarDetection.to_raw_anomaly` (ΔT always a finite float);
+  the Terra side via the ingestion parser, where ``delta_t_c`` may be ``None``
+  for non-thermal defects. Comparing on this locked shape keeps the harness
+  detector-agnostic.
 * **Terra is the reference, not truth.** D2 in the scoping memo picks Terra as
   the *practical* oracle for volume/shadow while a hand-labeled gold set gives the
   honest metric that gates ``prod``. So the numbers here are framed as
@@ -57,24 +58,37 @@ class MatchedPair:
     in_house_id: str
     terra_id: str
     distance_m: float
-    #: Signed ΔT (°C) reported by each detector for this anomaly.
-    delta_t_in_house: float
-    delta_t_terra: float
+    #: Signed ΔT (°C) each detector reported. The Terra side may be ``None``:
+    #: Terra exports non-thermal defects (string outage, soiling) with no ΔT, and
+    #: the harness compares against ALL Terra defects. The in-house side is always
+    #: a finite float (``SolarDetection`` validates it).
+    delta_t_in_house: Optional[float]
+    delta_t_terra: Optional[float]
 
     @property
-    def delta_t_abs_error(self) -> float:
-        """Absolute disagreement in reported ΔT (°C). Severity keys off ΔT, so a
-        matched *location* with a large ΔT gap is still a meaningful divergence."""
+    def delta_t_comparable(self) -> bool:
+        """True only when both detectors reported a ΔT for this matched anomaly."""
+        return self.delta_t_in_house is not None and self.delta_t_terra is not None
+
+    @property
+    def delta_t_abs_error(self) -> Optional[float]:
+        """Absolute disagreement in reported ΔT (°C), or ``None`` when either
+        detector gave no ΔT for this anomaly — so a missing Terra ΔT can never
+        pollute the ΔT aggregates. Severity keys off ΔT, so a matched *location*
+        with a large ΔT gap is still a meaningful divergence."""
+        if self.delta_t_in_house is None or self.delta_t_terra is None:
+            return None
         return abs(self.delta_t_in_house - self.delta_t_terra)
 
     def to_dict(self) -> dict:
+        err = self.delta_t_abs_error
         return {
             "in_house_id": self.in_house_id,
             "terra_id": self.terra_id,
             "distance_m": round(self.distance_m, 3),
             "delta_t_in_house": self.delta_t_in_house,
             "delta_t_terra": self.delta_t_terra,
-            "delta_t_abs_error": round(self.delta_t_abs_error, 3),
+            "delta_t_abs_error": None if err is None else round(err, 3),
         }
 
 
@@ -126,22 +140,30 @@ class ShadowComparison:
         return 2 * p * r / (p + r)
 
     @property
+    def n_delta_comparable(self) -> int:
+        """Matched pairs where BOTH detectors reported a ΔT — the population the
+        ΔT aggregates below are computed over (a matched non-thermal Terra defect
+        with no ΔT is excluded)."""
+        return sum(1 for m in self.matched if m.delta_t_comparable)
+
+    @property
     def delta_t_mae(self) -> Optional[float]:
-        """Mean absolute ΔT disagreement over matched pairs. ``None`` if nothing
-        matched."""
-        if not self.matched:
+        """Mean absolute ΔT disagreement over ΔT-comparable matched pairs.
+        ``None`` if no matched pair has a ΔT on both sides."""
+        errs = [m.delta_t_abs_error for m in self.matched if m.delta_t_comparable]
+        if not errs:
             return None
-        return sum(m.delta_t_abs_error for m in self.matched) / len(self.matched)
+        return sum(errs) / len(errs)
 
     @property
     def delta_t_bias(self) -> Optional[float]:
-        """Mean *signed* (in-house − Terra) ΔT over matched pairs — a systematic
-        offset if consistently non-zero. ``None`` if nothing matched."""
-        if not self.matched:
+        """Mean *signed* (in-house − Terra) ΔT over ΔT-comparable matched pairs —
+        a systematic offset if consistently non-zero. ``None`` if no matched pair
+        has a ΔT on both sides."""
+        pairs = [m for m in self.matched if m.delta_t_comparable]
+        if not pairs:
             return None
-        return sum(
-            m.delta_t_in_house - m.delta_t_terra for m in self.matched
-        ) / len(self.matched)
+        return sum(m.delta_t_in_house - m.delta_t_terra for m in pairs) / len(pairs)
 
     def to_dict(self) -> dict:
         """JSON-serialisable snapshot for the comparison store. Rates are rounded
@@ -156,6 +178,7 @@ class ShadowComparison:
                 "in_house": self.n_in_house,
                 "terra": self.n_terra,
                 "matched": self.n_matched,
+                "delta_comparable": self.n_delta_comparable,
                 "only_in_house": len(self.only_in_house),
                 "only_terra": len(self.only_terra),
             },
@@ -185,6 +208,13 @@ def compare_detections(
     ``tolerance_m`` is considered, shortest distances claimed first, and no
     detection is matched twice. The result carries exact counts plus the
     ``*_vs_terra`` agreement rates.
+
+    ΔT (``delta_t_c``) may be ``None`` on the Terra side — Terra exports
+    non-thermal defects (string outage, soiling) without a ΔT, and the harness
+    compares against all of them. Matching is purely spatial, so those defects
+    still match / count as ``only_terra`` normally; they are excluded only from
+    the ΔT aggregates (``delta_t_mae`` / ``delta_t_bias``), which never see a
+    fabricated ΔT.
 
     :param in_house: the in-house detector's raw anomalies for the flight.
     :param terra: DJI Terra's raw anomalies for the *same* flight.

@@ -22,7 +22,9 @@ from tnv.shadow import (
 )
 
 
-def _a(id_: str, lat: float, lon: float, dt: float = 10.0) -> RawAnomaly:
+def _a(id_: str, lat: float, lon: float, dt: float | None = 10.0) -> RawAnomaly:
+    # dt=None models a non-thermal Terra defect (string outage / soiling) that
+    # carries no ΔT. RawAnomaly is a plain dataclass, so None constructs fine.
     return RawAnomaly(id=id_, lat=lat, lon=lon, delta_t_c=dt)
 
 
@@ -166,6 +168,67 @@ def test_delta_t_bias_signed_cancels():
 def test_matched_pair_abs_error_property():
     p = MatchedPair("i", "t", 1.0, delta_t_in_house=9.0, delta_t_terra=12.5)
     assert p.delta_t_abs_error == pytest.approx(3.5)
+    assert p.delta_t_comparable is True
+
+
+# --------------------------------------------------------------------------- #
+# Optional ΔT (Terra non-thermal defects carry no ΔT)                         #
+# --------------------------------------------------------------------------- #
+
+def test_missing_terra_delta_t_matches_spatially_but_skips_delta_stats():
+    # A non-thermal Terra defect (dt=None) at the same spot as an in-house
+    # detection still MATCHES (matching is spatial) but is excluded from the ΔT
+    # aggregates — no fabricated 0.0 pollutes MAE/bias.
+    ih = [_a("i1", 31.9, -102.1, dt=12.0), _a("i2", 31.91, -102.11, dt=8.0)]
+    terra = [_a("t1", 31.9, -102.1, dt=None), _a("t2", 31.91, -102.11, dt=6.0)]
+
+    r = compare_detections(ih, terra)
+
+    assert r.n_matched == 2            # both matched spatially
+    assert r.n_delta_comparable == 1   # only the second pair has ΔT on both sides
+    assert r.delta_t_mae == pytest.approx(2.0)   # |8-6|, the None pair skipped
+    assert r.delta_t_bias == pytest.approx(2.0)
+    # The matched pair with a missing Terra ΔT reports None, not 0.
+    m1 = next(m for m in r.matched if m.terra_id == "t1")
+    assert m1.delta_t_terra is None
+    assert m1.delta_t_abs_error is None
+    assert m1.delta_t_comparable is False
+
+
+def test_all_matched_pairs_missing_delta_t_yields_none_aggregates():
+    ih = [_a("i1", 31.9, -102.1, dt=12.0)]
+    terra = [_a("t1", 31.9, -102.1, dt=None)]
+
+    r = compare_detections(ih, terra)
+
+    assert r.n_matched == 1
+    assert r.n_delta_comparable == 0
+    assert r.delta_t_mae is None
+    assert r.delta_t_bias is None
+
+
+def test_non_thermal_terra_defect_counts_as_only_terra_when_unmatched():
+    # A far-away non-thermal Terra defect is a normal only_terra miss.
+    ih = [_a("i1", 31.9, -102.1, dt=12.0)]
+    terra = [_a("t1", 31.80, -102.0, dt=None)]  # ~11 km away
+
+    r = compare_detections(ih, terra)
+
+    assert r.n_matched == 0
+    assert r.only_terra == ["t1"]
+    assert r.recall_vs_terra == 0.0
+
+
+def test_to_dict_reports_delta_comparable_and_null_delta():
+    ih = [_a("i1", 31.9, -102.1, dt=12.0)]
+    terra = [_a("t1", 31.9, -102.1, dt=None)]
+    d = compare_detections(ih, terra).to_dict()
+
+    assert d["counts"]["matched"] == 1
+    assert d["counts"]["delta_comparable"] == 0
+    assert d["agreement_vs_terra"]["delta_t_mae"] is None
+    assert d["matched"][0]["delta_t_terra"] is None
+    assert d["matched"][0]["delta_t_abs_error"] is None
 
 
 # --------------------------------------------------------------------------- #
@@ -178,7 +241,7 @@ def test_to_dict_shape_and_null_passthrough():
 
     assert d["tolerance_m"] == DEFAULT_TOLERANCE_M
     assert d["counts"] == {
-        "in_house": 0, "terra": 1, "matched": 0,
+        "in_house": 0, "terra": 1, "matched": 0, "delta_comparable": 0,
         "only_in_house": 0, "only_terra": 1,
     }
     # Undefined precision serialises as JSON null, not 0.
