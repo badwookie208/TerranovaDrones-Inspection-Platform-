@@ -429,6 +429,8 @@ KNOWN_EVENT_TYPES: frozenset[str] = frozenset(
         "aircraft_profile.updated",
         "aircraft_profile.decommissioned",
         "acquisition.aircraft_profile_applied",
+        "commissioning.acceptance_started",
+        "commissioning.acceptance_signed_off",
     }
 )
 
