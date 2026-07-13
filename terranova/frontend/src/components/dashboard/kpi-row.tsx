@@ -1,9 +1,9 @@
 'use client';
 
-import { AlertTriangle, ClipboardCheck, DollarSign, Sun } from 'lucide-react';
+import { AlertTriangle, ClipboardCheck, DollarSign, ShieldCheck, Sun } from 'lucide-react';
 
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { formatCurrency, formatNumber } from '@/lib/utils';
+import { cn, formatCurrency, formatNumber } from '@/lib/utils';
 import type { PortfolioDashboard } from '@/hooks/use-dashboard';
 
 interface Props {
@@ -50,7 +50,66 @@ export function KpiRow({ data, isLoading }: Props) {
           icon={<ClipboardCheck className="h-4 w-4" />}
         />
       </div>
+      {/* Commissioning (IEC 62446-1) acceptance — only shown when the org has
+          at least one commissioning flight. */}
+      {(data.acceptance?.total ?? 0) > 0 ? (
+        <AcceptanceCard acceptance={data.acceptance} />
+      ) : null}
     </div>
+  );
+}
+
+function AcceptanceCard({
+  acceptance,
+}: {
+  acceptance: PortfolioDashboard['acceptance'];
+}) {
+  const { total, passed, conditional, failed } = acceptance;
+  return (
+    <Card data-testid="acceptance-kpi">
+      <CardContent className="flex flex-wrap items-center gap-x-6 gap-y-2 py-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-primary" />
+          <span className="text-sm font-medium">
+            Commissioning acceptance · IEC 62446-1
+          </span>
+        </div>
+        <span className="text-sm text-muted-foreground">
+          {formatNumber(total)} flight{total === 1 ? '' : 's'}
+        </span>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <AcceptancePill label="Pass" count={passed} tone="pass" />
+          <AcceptancePill label="Conditional" count={conditional} tone="conditional" />
+          <AcceptancePill label="Fail" count={failed} tone="fail" />
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function AcceptancePill({
+  label,
+  count,
+  tone,
+}: {
+  label: string;
+  count: number;
+  tone: 'pass' | 'conditional' | 'fail';
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span
+        className={cn(
+          'h-2 w-2 rounded-full',
+          tone === 'pass' && 'bg-green-500',
+          tone === 'conditional' && 'bg-amber-500',
+          tone === 'fail' && 'bg-severity-5',
+        )}
+      />
+      <span className={cn(count > 0 && tone === 'fail' && 'font-semibold text-severity-5')}>
+        {formatNumber(count)} {label}
+      </span>
+    </span>
   );
 }
 

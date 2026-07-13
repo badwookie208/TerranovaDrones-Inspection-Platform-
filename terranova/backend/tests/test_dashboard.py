@@ -10,6 +10,7 @@ from app.db.models import (
     DefectStatus,
     Inspection,
     InspectionStatus,
+    InspectionType,
     Report,
     Site,
     VerticalType,
@@ -157,6 +158,49 @@ async def test_portfolio_recent_activity_includes_events(
     assert "inspection_completed" in kinds
     assert "critical_defect_detected" in kinds
     assert "report_generated" in kinds
+
+
+async def test_portfolio_acceptance_rollup_zero_without_commissioning(
+    client, admin_headers, dashboard_world
+):
+    """No commissioning flights → acceptance summary is all-zero (the frontend
+    hides the KPI)."""
+    r = await client.get("/api/v1/dashboard/portfolio", headers=admin_headers)
+    acc = r.json()["acceptance"]
+    assert acc == {"total": 0, "passed": 0, "conditional": 0, "failed": 0}
+
+
+async def test_portfolio_acceptance_rollup_counts_commissioning(
+    client, admin_headers, seeded_org, db
+):
+    """A clean post_commissioning inspection (no defects) grades PASS and shows
+    in the acceptance rollup."""
+    org, _, _ = seeded_org
+    site = Site(
+        organization_id=org.id,
+        name="Commissioning Site",
+        vertical=VerticalType.SOLAR,
+        capacity_mw=100,
+    )
+    db.add(site)
+    await db.flush()
+    db.add(
+        Inspection(
+            site_id=site.id,
+            inspection_date=datetime.now(timezone.utc),
+            status=InspectionStatus.PROCESSED,
+            inspection_type=InspectionType.POST_COMMISSIONING.value,
+        )
+    )
+    await db.commit()
+
+    acc = (
+        await client.get("/api/v1/dashboard/portfolio", headers=admin_headers)
+    ).json()["acceptance"]
+    assert acc["total"] == 1
+    assert acc["passed"] == 1  # zero defects → PASS
+    assert acc["conditional"] == 0
+    assert acc["failed"] == 0
 
 
 async def test_portfolio_isolated_per_org(
