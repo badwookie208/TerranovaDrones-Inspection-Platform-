@@ -29,14 +29,21 @@ export default function InspectionsListPage() {
   }, [sitesData]);
 
   const [search, setSearch] = useState('');
+  // Lifecycle filter: commissioning (IEC 62446-1 acceptance) vs routine O&M.
+  const [typeFilter, setTypeFilter] = useState<'all' | 'routine' | 'post_commissioning'>(
+    'all',
+  );
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    const list = [...inspections].sort(
+    let list = [...inspections].sort(
       (a, b) =>
         new Date(b.inspection_date).getTime() -
         new Date(a.inspection_date).getTime(),
     );
+    if (typeFilter !== 'all') {
+      list = list.filter((i) => i.inspection_type === typeFilter);
+    }
     if (!q) return list;
     return list.filter((i) => {
       const siteName = sitesById.get(i.site_id) ?? '';
@@ -47,7 +54,13 @@ export default function InspectionsListPage() {
         (i.pilot_name ?? '').toLowerCase().includes(q)
       );
     });
-  }, [inspections, search, sitesById]);
+  }, [inspections, search, sitesById, typeFilter]);
+
+  const TYPE_FILTERS: Array<{ value: typeof typeFilter; label: string }> = [
+    { value: 'all', label: 'All' },
+    { value: 'routine', label: 'Routine' },
+    { value: 'post_commissioning', label: 'Commissioning' },
+  ];
 
   return (
     <PageShell>
@@ -56,13 +69,32 @@ export default function InspectionsListPage() {
         description="Every drone flight, its processing status, and a roll-up of defects + reports."
       />
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           placeholder="Filter by site, status, drone, pilot…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="max-w-sm"
         />
+        <div className="flex gap-1" role="tablist" aria-label="Filter by type">
+          {TYPE_FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              role="tab"
+              aria-selected={typeFilter === f.value}
+              onClick={() => setTypeFilter(f.value)}
+              className={cn(
+                'rounded-full border px-3 py-1 text-xs transition-colors',
+                typeFilter === f.value
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border text-muted-foreground hover:bg-secondary/60',
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
         <span className="text-xs text-muted-foreground">
           {filtered.length}
           {inspections.length !== filtered.length ? ` of ${inspections.length}` : ''}
@@ -117,7 +149,18 @@ export default function InspectionsListPage() {
                       </Link>
                     </TableCell>
                     <TableCell>
-                      <StatusBadge status={i.status} />
+                      <div className="flex flex-wrap items-center gap-1">
+                        <StatusBadge status={i.status} />
+                        {i.inspection_type === 'post_commissioning' ? (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] uppercase tracking-wider"
+                            data-testid={`commissioning-badge-${i.id}`}
+                          >
+                            Commissioning
+                          </Badge>
+                        ) : null}
+                      </div>
                     </TableCell>
                     <TableCell className="text-muted-foreground text-xs">
                       <div>{i.drone_model ?? '—'}</div>
