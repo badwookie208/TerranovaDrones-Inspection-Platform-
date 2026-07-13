@@ -1,6 +1,11 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
 import type { ActivityKind } from '@/hooks/use-dashboard';
@@ -34,18 +39,29 @@ export interface NotificationFeed {
   offset: number;
 }
 
-export function useNotificationsQuery(limit = 30) {
+/**
+ * Paginated notifications feed. Each page requests `pageSize` items at the
+ * running offset; `getNextPageParam` stops when a page returns fewer than
+ * `pageSize` (the backend caps `limit` at 100). The aggregate `unread_count`
+ * + `read_at` are the same on every page, so callers read them from page 0.
+ */
+export function useNotificationsInfiniteQuery(pageSize = 30) {
   const api = useApiClient();
-  return useQuery({
-    queryKey: ['notifications', 'feed', limit],
-    queryFn: async (): Promise<NotificationFeed> => {
+  return useInfiniteQuery({
+    queryKey: ['notifications', 'feed', pageSize],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }): Promise<NotificationFeed> => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const res = await (api as any).GET('/api/v1/notifications', {
-        params: { query: { limit } },
+        params: { query: { limit: pageSize, offset: pageParam } },
       });
       if (res.error) throw new Error('Failed to load notifications');
       return res.data as NotificationFeed;
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.items.length < pageSize
+        ? undefined
+        : lastPage.offset + lastPage.items.length,
   });
 }
 
