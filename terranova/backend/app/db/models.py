@@ -212,6 +212,12 @@ class User(Base, TimestampMixin):
     is_platform_staff: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+    # Soft-deactivation for customer team management. False => the user can't
+    # sign in (get_current_user 403s) but their row + history are preserved and
+    # they can be reactivated. Backfilled true for every existing user.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
     # Watermark for the in-app notifications feed (app/services/
     # notification_service.py). A derived notification (completed inspection /
     # critical defect / new report) is "unread" when its event timestamp is

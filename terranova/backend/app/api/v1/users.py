@@ -13,14 +13,23 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.db.models import User, UserRole
 from app.db.session import get_db
 from app.middleware.auth import CurrentUser, get_current_user, require_role
-from app.schemas.user import UserMove, UserPreferencesUpdate, UserRead
+from app.schemas.user import (
+    UserInvite,
+    UserInviteResponse,
+    UserManageUpdate,
+    UserMove,
+    UserPreferencesUpdate,
+    UserRead,
+)
 from app.services import org_access
+from app.services.clerk_admin import ClerkInviteError, send_customer_invitation
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -130,6 +139,116 @@ async def update_me(
     ).scalar_one()
     if payload.weekly_digest_opt_in is not None:
         row.weekly_digest_opt_in = payload.weekly_digest_opt_in
+    await session.commit()
+    await session.refresh(row)
+    return UserRead.model_validate(row)
+
+
+@router.post(
+    "/invite",
+    response_model=UserInviteResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_user(
+    payload: UserInvite,
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> UserInviteResponse:
+    """Invite a teammate into the caller's OWN org (admin self-service).
+
+    Creates a pending user (clerk_user_id NULL — linked on first verified
+    sign-in) with the chosen role, then best-effort sends a Clerk invitation.
+    409 if the email already belongs to a user. Tenancy lives in our DB, so the
+    row is the source of truth; a failed Clerk invite still creates the member
+    and reports `invited=False` so the admin can resend."""
+    email = str(payload.email).strip().lower()
+    if (
+        await session.execute(select(User.id).where(User.email == email))
+    ).scalar_one_or_none() is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"a user with email '{email}' already exists",
+        )
+    new_user = User(
+        organization_id=user.organization_id,
+        clerk_user_id=None,
+        email=email,
+        full_name=payload.full_name,
+        role=UserRole(payload.role),
+        is_platform_staff=False,
+    )
+    session.add(new_user)
+    await session.commit()
+    await session.refresh(new_user)
+
+    invited = False
+    invite_error: str | None = None
+    try:
+        invited = await send_customer_invitation(email, settings)
+    except ClerkInviteError as e:
+        invite_error = str(e)
+
+    return UserInviteResponse(
+        user=UserRead.model_validate(new_user),
+        invited=invited,
+        invite_error=invite_error,
+    )
+
+
+@router.patch("/{user_id}", response_model=UserRead)
+async def manage_user(
+    user_id: UUID,
+    payload: UserManageUpdate,
+    user: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> UserRead:
+    """Change a teammate's role and/or active status. Admin, caller's OWN org
+    only (404 for another tenant's user). Cannot manage platform staff, and
+    cannot demote or deactivate the LAST active admin (org-lockout guard)."""
+    row = (
+        await session.execute(
+            select(User).where(
+                User.id == user_id,
+                User.organization_id == user.organization_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if row.is_platform_staff:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Cannot manage platform staff"
+        )
+
+    new_role = UserRole(payload.role) if payload.role is not None else row.role
+    new_active = (
+        payload.is_active if payload.is_active is not None else row.is_active
+    )
+
+    # Org-lockout guard: block a change that would leave the org with no active
+    # admin (demoting or deactivating the current sole active admin).
+    removes_admin = row.role == UserRole.ADMIN and row.is_active and (
+        new_role != UserRole.ADMIN or not new_active
+    )
+    if removes_admin:
+        active_admins = (
+            await session.execute(
+                select(func.count(User.id)).where(
+                    User.organization_id == user.organization_id,
+                    User.role == UserRole.ADMIN,
+                    User.is_active.is_(True),
+                )
+            )
+        ).scalar_one()
+        if active_admins <= 1:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Cannot remove the organization's last active admin",
+            )
+
+    row.role = new_role
+    row.is_active = new_active
     await session.commit()
     await session.refresh(row)
     return UserRead.model_validate(row)
