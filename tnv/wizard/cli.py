@@ -81,6 +81,39 @@ def cli(argv: list[str] | None = None) -> int:
              "--allow-noncompliant; recorded to the audit log.",
     )
 
+    commissioning_parser = subparsers.add_parser(
+        "commissioning-acceptance",
+        help="Record a post-commissioning acceptance flight (IEC 62446-1) — "
+             "writes the [commissioning] block to an existing site.toml.",
+        description=(
+            "Record a post-commissioning acceptance flight into the "
+            "[commissioning] block of <site_dir>/site.toml (energization date, "
+            "EPC contractor, acceptance conditions). Gates on the IEC 62446-1 "
+            "acceptance-thermography prerequisites (energized array + adequate "
+            "irradiance); refuses to write on failure unless --allow-noncompliant "
+            "is passed with a reason. Emits commissioning.acceptance_started + "
+            "commissioning.acceptance_signed_off audit events. The acceptance "
+            "GRADE is computed platform-side after ingesting the flight with "
+            "`terranova-ingest --commissioning`."
+        ),
+    )
+    commissioning_parser.add_argument(
+        "site_dir", type=Path,
+        help="Site directory (must contain site.toml).",
+    )
+    commissioning_parser.add_argument(
+        "--allow-noncompliant",
+        action="store_true",
+        help="Permit the wizard to record the acceptance flight even when the "
+             "IEC 62446-1 prerequisites fail. Requires --bypass-reason.",
+    )
+    commissioning_parser.add_argument(
+        "--bypass-reason",
+        default="",
+        help="Why the acceptance-prerequisite override was authorized. Required "
+             "with --allow-noncompliant; recorded to the audit log.",
+    )
+
     site_parser = subparsers.add_parser(
         "site",
         help=(
@@ -333,6 +366,8 @@ def cli(argv: list[str] | None = None) -> int:
         return _run_picker()
     if args.subcommand == "preflight":
         return _run_preflight(args)
+    if args.subcommand == "commissioning-acceptance":
+        return _run_commissioning_acceptance(args)
     if args.subcommand == "site":
         return _run_site(args)
     if args.subcommand == "substation":
@@ -396,6 +431,63 @@ def _run_preflight(args) -> int:
     print(f"\nwrote {len(result.fields_written)} field(s) to {result.site_toml_path}")
     for field_name in result.fields_written:
         print(f"  - {field_name}")
+    return 0
+
+
+def _run_commissioning_acceptance(args) -> int:
+    from tnv.audit_log import emit as audit_emit
+    from tnv.wizard.commissioning_acceptance import run_wizard
+
+    if args.allow_noncompliant and not args.bypass_reason.strip():
+        print(
+            "error: --allow-noncompliant requires --bypass-reason",
+            file=sys.stderr,
+        )
+        return 2
+
+    if not args.site_dir.is_dir():
+        print(
+            f"error: site_dir is not a directory: {args.site_dir}",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        result = run_wizard(
+            args.site_dir,
+            allow_noncompliant=args.allow_noncompliant,
+            bypass_reason=args.bypass_reason,
+            audit_emit=audit_emit,
+        )
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nwizard aborted; nothing written.", file=sys.stderr)
+        return 130
+
+    if not result.written:
+        print(
+            "\nSTOP: acceptance prerequisites not satisfied (IEC 62446-1).",
+            file=sys.stderr,
+        )
+        for failure in result.gate.failures:
+            print(f"  - {failure}", file=sys.stderr)
+        print(
+            "\nTo record the flight anyway, re-run with:\n"
+            '  --allow-noncompliant --bypass-reason "<why the override is '
+            'authorized>"',
+            file=sys.stderr,
+        )
+        return 1
+
+    print(f"\nwrote {len(result.fields_written)} field(s) to {result.site_toml_path}")
+    for field_name in result.fields_written:
+        print(f"  - {field_name}")
+    print(
+        "\nNext: ingest the flight with "
+        "`terranova-ingest --commissioning ...` to compute the acceptance grade."
+    )
     return 0
 
 
@@ -670,6 +762,12 @@ _PICKER_TABLE: tuple[tuple[str, str, str, str], ...] = (
         "aircraft",
         "Manage aircraft calibration profiles (per-serial defaults)",
         "tnv wizard aircraft",
+        "docs/operator/wizard-family.md",
+    ),
+    (
+        "commissioning-acceptance",
+        "Record a post-commissioning acceptance flight (IEC 62446-1)",
+        "tnv wizard commissioning-acceptance <site_dir>",
         "docs/operator/wizard-family.md",
     ),
 )

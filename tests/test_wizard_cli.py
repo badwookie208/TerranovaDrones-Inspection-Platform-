@@ -64,6 +64,7 @@ def test_format_picker_menu_includes_decision_question() -> None:
         ("3", "substation"),
         ("4", "preflight"),
         ("5", "aircraft"),
+        ("6", "commissioning-acceptance"),
     ],
 )
 def test_resolve_pick_numbered(raw: str, expected_name: str) -> None:
@@ -83,6 +84,7 @@ def test_resolve_pick_numbered(raw: str, expected_name: str) -> None:
         ("substation", "substation"),
         ("preflight", "preflight"),
         ("aircraft", "aircraft"),
+        ("commissioning-acceptance", "commissioning-acceptance"),
         ("CUSTOMER", "customer"),
         ("  Site  ", "site"),
         ("AIRCRAFT", "aircraft"),
@@ -98,7 +100,7 @@ def test_resolve_pick_named_case_insensitive(
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "0", "6", "99", "x", "site-bootstrap", "preflight-gate", "   "],
+    ["", "0", "7", "99", "x", "site-bootstrap", "preflight-gate", "   "],
 )
 def test_resolve_pick_rejects_garbage(raw: str) -> None:
     assert cli_module._resolve_pick(raw) is None
@@ -205,6 +207,7 @@ def test_picker_table_covers_all_documented_subcommands() -> None:
     """
     expected = {
         "preflight", "customer", "site", "substation", "aircraft",
+        "commissioning-acceptance",
     }
     picker_names = {row[0] for row in cli_module._PICKER_TABLE}
     assert picker_names == expected

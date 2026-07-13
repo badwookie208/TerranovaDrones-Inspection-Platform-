@@ -1,6 +1,7 @@
 # Commissioning Acceptance — Phase 1 (Move #5, reality-reconciled)
 
-**Status:** In progress — PR 1 (ingestion linchpin) open 2026-07-12.
+**Status:** Phase 1 COMPLETE — PR 1 (ingest flag), PR 2 (list filter/badge),
+PR 3 (dashboard KPI) merged; PR 4 (operator wizard) open 2026-07-13.
 **Supersedes the Phase-1 plan in** `competitive-construction-commissioning-extension-2026-06-28.md`
 **(Move #5), which was written before the `post-commissioning-inspection-arc-2026-07-02` shipped.**
 
@@ -49,15 +50,20 @@ undone work is (a) the connective tissue and (b) the operator workflow.
   commissioning) + a dashboard "Acceptance status" KPI keyed off
   `inspection_type==post_commissioning` (+ the existing acceptance grade).
   Playwright.
-- **PR 3 — operator workflow (`tnv`).** `tnv wizard commissioning-acceptance`:
-  a local IEC 62446-1 acceptance gate (hard-gate + `--allow-noncompliant`/
-  `--bypass-reason` audited override, mirroring `tnv wizard preflight`), a
-  `[commissioning]` block in `site.toml` (energization date, EPC contractor),
-  and 3 audit events (`commissioning.acceptance_started` / `.acceptance_signed_off`
-  / `.defects_categorized`). Touches `tnv/wizard/cli.py` (subparser + dispatch +
-  `_PICKER_TABLE`), `tnv/wizard/site.py` writer, `tnv/audit_log.py`
-  `KNOWN_EVENT_TYPES`, `tests/test_invariants.py` drift-guard, and
-  `docs/operator/wizard-family.md`.
+- **PR 4 — operator workflow (`tnv`).** `tnv wizard commissioning-acceptance`
+  (new module `tnv/wizard/commissioning_acceptance.py`): a local IEC 62446-1
+  acceptance-prerequisite gate (energized array + irradiance ≥ 600 W/m²) with
+  the `--allow-noncompliant`/`--bypass-reason` audited override (mirrors
+  `preflight`), writes a `[commissioning]` block to `site.toml`, and emits
+  **2** audit events — `commissioning.acceptance_started` +
+  `.acceptance_signed_off` (the memo's 3rd, `.defects_categorized`, was dropped:
+  the wizard records + gates, it doesn't process defects, and a never-emitted
+  event would be dead weight in the drift-guarded registry). Touched
+  `tnv/wizard/cli.py` (subparser + dispatch + `_PICKER_TABLE`, appended LAST to
+  keep the picker's 1–5 numbering stable), `tnv/audit_log.py`
+  `KNOWN_EVENT_TYPES`, `tests/test_invariants.py` + `tests/test_wizard_cli.py`
+  drift-guards, and `docs/operator/wizard-family.md`. No `site.py` change needed
+  (the wizard writes its own `[commissioning]` block).
 
 ## Deferred / unchanged
 

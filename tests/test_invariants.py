@@ -1098,7 +1098,24 @@ def test_audit_log_known_event_types_documented():
     "distance_to_target_m"]``) so an audit-dashboard query can answer
     "did the operator hand-edit any of the autofilled values before
     submitting?" by comparing this event's payload to a downstream
-    field-level diff."""
+    field-level diff.
+    The 44th + 45th events are ``commissioning.acceptance_started`` +
+    ``commissioning.acceptance_signed_off`` (added 2026-07-13 by Move #5
+    Phase 1, the commissioning-acceptance arc). Emitted by
+    :func:`tnv.wizard.commissioning_acceptance.run_wizard`: ``_started``
+    on entry (so an aborted attempt still leaves a trace) and
+    ``_signed_off`` on a successful write of the ``[commissioning]``
+    block. Both are site-scoped operator actions emitted via the
+    injected ``audit_emit`` seam (production: :func:`tnv.audit_log.emit`)
+    to the site audit log; severity ``info``. The ``_signed_off`` payload
+    carries ``acceptance_standard`` (``"IEC 62446-1"``), ``fields_written``,
+    ``gate_ok`` + ``gate_failures`` (the acceptance-prerequisite check:
+    energized array + irradiance >= 600 W/m^2), ``noncompliant_override``,
+    ``confirmed_by``, and ``energization_date`` — so a compliance query can
+    tell whether an acceptance flight was signed off under a prerequisite
+    override. The acceptance GRADE itself is NOT in these events; it's
+    computed platform-side after ``terranova-ingest --commissioning`` types
+    the inspection ``post_commissioning``."""
     expected = {
         "pipeline.run_started",
         "pipeline.run_completed",
@@ -1143,6 +1160,8 @@ def test_audit_log_known_event_types_documented():
         "aircraft_profile.updated",
         "aircraft_profile.decommissioned",
         "acquisition.aircraft_profile_applied",
+        "commissioning.acceptance_started",
+        "commissioning.acceptance_signed_off",
     }
     assert KNOWN_EVENT_TYPES == expected, (
         f"KNOWN_EVENT_TYPES mismatch.\n"

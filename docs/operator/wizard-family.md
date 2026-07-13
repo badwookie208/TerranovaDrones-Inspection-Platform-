@@ -1,6 +1,6 @@
 # Wizard family rollup
 
-The platform ships five operator-facing wizards. **In the
+The platform ships six operator-facing wizards. **In the
 operator GUI**, each one is reachable from the left-rail
 navigation; the table below maps the wizard → GUI panel + the
 matching shim-form CLI for scripted use. This page is the
@@ -8,12 +8,13 @@ landing spot for "which wizard do I run?" + the cross-wizard
 cascade story + the consistent UX patterns that hold across
 the family.
 
-Four of the wizards (`customer` / `site` / `substation` /
-`preflight`) are **one-shot scaffolders** that create or fill a
-fresh TOML block. The fifth (`aircraft`) is a **CRUD manager**
-for the operator's drone-fleet calibration profiles (G7 arc;
-PR β adds the matching GUI screen). The shape difference is
-called out in the "Audit-event emission" section below.
+Five of the wizards (`customer` / `site` / `substation` /
+`preflight` / `commissioning-acceptance`) are **one-shot
+scaffolders** that create or fill a fresh TOML block. The sixth
+(`aircraft`) is a **CRUD manager** for the operator's drone-fleet
+calibration profiles (G7 arc; PR β adds the matching GUI screen).
+The shape difference is called out in the "Audit-event emission"
+section below.
 
 The individual walkthroughs are the source of truth for any one
 wizard's prompts + flags + troubleshooting. This rollup is the
@@ -33,6 +34,7 @@ map.
 | `site` | **New Inspection → Customer & Site** (vertical = solar) | New `sites/<short_id>/` for **solar PV** | Day-of-flight, before pre-flight | [site-bootstrap.md](site-bootstrap.md) |
 | `substation` | **New Inspection → Customer & Site** (vertical = substation) | New `sites/<short_id>/` for **substation** | Day-of-flight, before pre-flight | [substation-bootstrap.md](substation-bootstrap.md) |
 | `preflight` | **New Inspection → Acquisition conditions** | Fills `[pre_flight_gate]` + `[acquisition]` on an **existing** `site.toml` | Just before flight, with paper `PRE-FLIGHT-INTAKE.md` in hand | (See the preflight section of [`how-to-run.md`](how-to-run.md#transcribe-the-pre-flight-checklist)) |
+| `commissioning-acceptance` | (CLI today) | Fills `[commissioning]` on an **existing** `site.toml` (IEC 62446-1 acceptance flight) | On a post-commissioning acceptance flight, before ingesting with `terranova-ingest --commissioning` | (See "Commissioning-acceptance wizard" below) |
 | `aircraft` | **Aircraft** (PR β of the G7 arc; CLI today) | Manages per-aircraft calibration profiles in `config/aircraft_profiles.toml` (CRUD, not scaffolding) | Whenever the fleet changes — new drone, factory cal, NUC | (See "Aircraft profile wizard" below + [`wizard-family.md`](wizard-family.md#aircraft-profile-wizard)) |
 
 ---
@@ -45,6 +47,7 @@ map.
 | Start a new solar PV inspection | **New Inspection → Customer & Site** (vertical = solar) | `tnv wizard site` |
 | Start a new substation inspection | **New Inspection → Customer & Site** (vertical = substation) | `tnv wizard substation` |
 | Transcribe the field-side pre-flight checklist | **New Inspection → Acquisition conditions** | `tnv wizard preflight <site_dir>` |
+| Record a post-commissioning acceptance flight (IEC 62446-1) | (CLI today) | `tnv wizard commissioning-acceptance <site_dir>` |
 | Add / update / decommission a drone in my fleet | **Aircraft** (PR β) | `tnv wizard aircraft` (interactive picker) |
 | Bootstrap a site for a customer we haven't onboarded yet | **New customer…** first, **then** the matching New Inspection flow | `tnv wizard customer` first, **then** the matching site wizard |
 | Re-flight an existing solar PV site at a new date | **New Inspection → Customer & Site** for the same customer + new flight date | `tnv wizard site` (the new `short_id` lands at `<customer>-<site>-<new-date>`; same `location_id` enables YoY trending) |
@@ -295,6 +298,47 @@ tnv audit-dashboard query `
     --since 2026-06-01
 ```
 </details>
+
+---
+
+## Commissioning-acceptance wizard
+
+Records a **post-commissioning acceptance flight** (IEC 62446-1)
+into the `[commissioning]` block of an existing `site.toml`
+(energization date, EPC contractor, acceptance conditions). Like
+`preflight`, it writes against an existing `site.toml` and doesn't
+scaffold a directory.
+
+**Acceptance-prerequisite gate.** The wizard refuses to record the
+flight when the IEC 62446-1 acceptance-thermography prerequisites
+fail — the array must be **energized** and irradiance must be
+**≥ 600 W/m²** (below that, a thermal signature isn't valid
+evidence). Override with `--allow-noncompliant --bypass-reason
+"<why>"`; the override + reason land on the audit log for compliance
+review (same hard-gate-with-audited-override pattern as `preflight`).
+
+**Division of labour with the platform.** This wizard does the local
+record-keeping + the condition gate; the acceptance **grade**
+(pass / conditional / fail per IEC 62446-1) is computed platform-side
+after you ingest the flight with `terranova-ingest --commissioning`,
+which types the inspection `post_commissioning` and turns on the
+acceptance banner + report section + the dashboard "Acceptance status"
+KPI.
+
+**Audit events.** `commissioning.acceptance_started` on entry (so an
+aborted attempt still leaves a trace) and
+`commissioning.acceptance_signed_off` on a successful write — both to
+`<site_dir>/analysis/audit_log.jsonl`.
+
+```powershell
+# Record an acceptance flight (prompts for the [commissioning] fields).
+tnv wizard commissioning-acceptance sites/<short_id>
+
+# Record despite a failed prerequisite (e.g. a documented low-irradiance
+# winter acceptance), with the reason on the audit trail.
+tnv wizard commissioning-acceptance sites/<short_id> `
+    --allow-noncompliant --bypass-reason "owner-authorized winter acceptance"
+```
 
 ---
 
