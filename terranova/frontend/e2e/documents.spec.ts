@@ -116,6 +116,37 @@ test('lists every document type and filters by kind', async ({ page }) => {
   await expect(page.getByText('EPC punch list')).toHaveCount(0);
 });
 
+test('shows the version for documents that have one', async ({ page }) => {
+  await page.goto('/documents');
+  // The report is v2; the metadata line reads "Report · v2 · Permian A · …".
+  // The title "Inspection report v2" has no middot, so "· v2" is unique to the
+  // metadata badge.
+  await expect(page.getByText(/· v2/).first()).toBeVisible();
+});
+
+test('search filters by title and by site name', async ({ page }) => {
+  await page.goto('/documents');
+  await expect(page.getByTestId('documents-list')).toBeVisible();
+
+  const search = page.getByTestId('documents-search');
+
+  // By title — only the invoice matches "invoice".
+  await search.fill('invoice');
+  await expect(page.getByText('Invoice INV-00001')).toBeVisible();
+  await expect(page.getByText('Inspection report v2')).toHaveCount(0);
+  await expect(page.getByText('EPC punch list')).toHaveCount(0);
+
+  // By site name — both Permian A docs match; the invoice (no site) drops.
+  await search.fill('permian');
+  await expect(page.getByText('Inspection report v2')).toBeVisible();
+  await expect(page.getByText('EPC punch list')).toBeVisible();
+  await expect(page.getByText('Invoice INV-00001')).toHaveCount(0);
+
+  // Clearing the search restores the full list.
+  await search.fill('');
+  await expect(page.getByText('Invoice INV-00001')).toBeVisible();
+});
+
 test('an api_pdf document bearer-fetches its render-on-demand route', async ({
   page,
 }) => {
