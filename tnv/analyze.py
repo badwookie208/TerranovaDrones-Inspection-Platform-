@@ -12,9 +12,18 @@ Inputs expected in <site_dir>/:
 Outputs written:
     analysis/anomalies.json              - list of ClassifiedAnomaly dicts (for report)
     analysis/summary.json                - aggregated summary (for report)
-    deliverable/<id>-anomalies.xlsx
+    deliverable/<id>-anomalies.xlsx      - customer punch-list (publishable runs)
     deliverable/<id>-anomalies.geojson
     deliverable/<id>-anomalies.kml
+    deliverable_unpublishable/           - same exports + README.txt when the
+                                           in-house detector's model is non-prod
+                                           (publishability gate; see detect_summary.json)
+
+Publishability gate: when analysis/detect_summary.json (written by tnv.detect)
+marks the run unpublishable — the in-house model is scaffold/candidate, not
+`-prod` — the punch-list exports are routed to deliverable_unpublishable/ instead
+of deliverable/, so a non-prod detection can never reach a customer. A run with
+no detect_summary (Terra / hand-crafted raw_anomalies) is publishable.
 
 Run as module:
     python -m tnv.analyze <site_dir>
@@ -124,13 +133,26 @@ def run(site_dir: Path) -> dict:
     )
     summary_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    # 4. Export punchlist formats. XLSX de-dups to primary-only per
+    # 4. Publishability gate (Phase 0, train-detectors arc). The in-house
+    # detector records its publishability decision in analysis/detect_summary.json
+    # (written by tnv.detect); a non-prod model (scaffold/candidate) MUST NOT reach
+    # a customer deliverable. When unpublishable, route the punch-list exports to
+    # deliverable_unpublishable/ with a README instead of deliverable/ (mirrors
+    # tnv.methane's reroute). No detect_summary — the Terra / hand-crafted
+    # raw_anomalies path has no in-house model to gate — => publishable, normal
+    # export. This is the customer-facing barrier the tnv.detect docstring
+    # describes; before this it was computed-but-never-enforced.
+    unpublishable, gate_reasons = _read_publishability(site_dir)
+    deliverable_dir = site_dir / (
+        "deliverable_unpublishable" if unpublishable else "deliverable"
+    )
+    deliverable_dir.mkdir(parents=True, exist_ok=True)
+
+    # 5. Export punchlist formats. XLSX de-dups to primary-only per
     # cluster (the per-row "Cluster size" column tells O&M how many
     # adjacent-frame observations the primary represents); geojson +
     # kml keep all records since they're per-coordinate spatial files
     # and a cluster's constituents represent distinct frame positions.
-    deliverable_dir = site_dir / "deliverable"
-    deliverable_dir.mkdir(parents=True, exist_ok=True)
     primary_only = [a for a in classified if a.is_cluster_primary]
     exports = export_all(
         classified,
@@ -141,11 +163,16 @@ def run(site_dir: Path) -> dict:
         site_dir=site_dir,
         xlsx_primary_only=primary_only,
     )
+    if unpublishable:
+        _write_unpublishable_readme(deliverable_dir, gate_reasons)
+        _emit_gate_fired(site_dir, cfg, gate_reasons)
 
     return {
         "anomalies_json": str(anomalies_json),
         "summary_json": str(summary_json),
         "exports": {k: str(v) for k, v in exports.items()},
+        "deliverable_dir": str(deliverable_dir),
+        "unpublishable": unpublishable,
         "anomaly_count": summary["anomaly_count"],
         "annual_loss_usd": summary["annual_revenue_loss_usd"],
     }
@@ -173,6 +200,71 @@ def _apply_clustering(
 
     _emit_clustered(site_dir, cfg, classified, clusters)
     return clusters
+
+
+def _read_publishability(site_dir: Path) -> tuple[bool, list[str]]:
+    """Read the in-house detector's publishability decision from
+    ``analysis/detect_summary.json`` (written by :mod:`tnv.detect`).
+
+    Returns ``(unpublishable, reasons)``. A missing or malformed summary means
+    **publishable** — the Terra / hand-crafted ``raw_anomalies.json`` path has no
+    in-house model to gate, and Terra is the production detection source.
+    """
+    summary_path = site_dir / "analysis" / "detect_summary.json"
+    if not summary_path.is_file():
+        return False, []
+    try:
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, ValueError):
+        return False, []
+    if not isinstance(data, dict):
+        return False, []
+    reasons = data.get("unpublishable_reasons", [])
+    return bool(data.get("unpublishable", False)), list(reasons or [])
+
+
+def _write_unpublishable_readme(export_dir: Path, reasons: list[str]) -> None:
+    """Drop a README.txt in the rerouted export dir explaining the gate."""
+    reason_block = (
+        "\n".join(f"  - {r}" for r in reasons)
+        if reasons
+        else "  - (no reasons recorded)"
+    )
+    (export_dir / "README.txt").write_text(
+        "NOT FOR CUSTOMER DELIVERY.\n\n"
+        "These punch-list exports came from an in-house detector run whose model\n"
+        "is not yet promoted to the '-prod' stage, so they were routed here\n"
+        "(deliverable_unpublishable/) instead of deliverable/. Publishing a\n"
+        "non-prod detection to a customer is barred by the model-version registry\n"
+        "gate (see ml/inference/solar/thermal/_version.py). Reasons:\n\n"
+        f"{reason_block}\n\n"
+        "Once the detector is promoted to -prod (per its model-card promotion\n"
+        "criteria), re-run `tnv analyze` and the exports will land in deliverable/.\n",
+        encoding="utf-8",
+    )
+
+
+def _emit_gate_fired(site_dir: Path, cfg: dict, reasons: list[str]) -> None:
+    """Best-effort audit emit for the deliverable-boundary publishability gate."""
+    try:
+        detect_cfg = cfg.get("detect", {}) if isinstance(cfg.get("detect"), dict) else {}
+        _audit_emit(
+            site_dir=site_dir,
+            tenant_id=str(detect_cfg.get("tenant_id", "")),
+            site_id=str(detect_cfg.get("site_id", "")),
+            mission_id=str(detect_cfg.get("mission_id", "")),
+            domain="solar",
+            actor="tnv.analyze.run",
+            event_type="publishability.gate_fired",
+            severity="warning",
+            details={
+                "stage": "deliverable_export",
+                "unpublishable_reasons": reasons,
+                "rerouted_to": "deliverable_unpublishable",
+            },
+        )
+    except Exception:  # pragma: no cover — best-effort
+        pass
 
 
 def _emit_clustered(
