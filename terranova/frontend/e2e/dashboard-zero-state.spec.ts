@@ -179,3 +179,46 @@ test('prod-facing zero-state copy is NOT shown under next dev', async ({
     PROD_RECENT_ACTIVITY_COPY,
   );
 });
+
+test('commissioning acceptance KPI renders with the grade breakdown', async ({
+  page,
+}) => {
+  await mockUsersMe(page);
+  await mockDashboardPortfolio(page, {
+    total_sites: 3,
+    total_annual_loss_usd: 1000,
+    open_critical_defects: 1,
+    inspections_last_30_days: 2,
+    needs_attention: [],
+    recent_activity: [],
+    acceptance: { total: 2, passed: 1, conditional: 0, failed: 1 },
+    since: NOW,
+  });
+
+  await page.goto('/dashboard');
+  const kpi = page.getByTestId('acceptance-kpi');
+  await expect(kpi).toBeVisible({ timeout: 10_000 });
+  await expect(kpi).toContainText('IEC 62446-1');
+  await expect(kpi).toContainText('1 Pass');
+  await expect(kpi).toContainText('1 Fail');
+});
+
+test('acceptance KPI is hidden when there are no commissioning flights', async ({
+  page,
+}) => {
+  await mockUsersMe(page);
+  await mockDashboardPortfolio(page, {
+    total_sites: 3,
+    total_annual_loss_usd: 1000,
+    open_critical_defects: 1,
+    inspections_last_30_days: 2,
+    needs_attention: [],
+    recent_activity: [],
+    acceptance: { total: 0, passed: 0, conditional: 0, failed: 0 },
+    since: NOW,
+  });
+
+  await page.goto('/dashboard');
+  await expect(page.getByText('Sites monitored')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('acceptance-kpi')).toHaveCount(0);
+});

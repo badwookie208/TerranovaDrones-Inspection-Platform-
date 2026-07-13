@@ -18,10 +18,18 @@ from app.db.models import (
     DefectStatus,
     Inspection,
     InspectionStatus,
+    InspectionType,
     Report,
     Site,
 )
-from app.schemas.dashboard import ActivityItem, PortfolioDashboard, SiteAttention
+from app.schemas.dashboard import (
+    AcceptanceSummary,
+    ActivityItem,
+    PortfolioDashboard,
+    SiteAttention,
+)
+from app.services import acceptance_service
+from app.services.acceptance_service import AcceptanceGrade
 
 
 _OPEN_STATUSES = (
@@ -241,6 +249,40 @@ async def build_portfolio(
     activity.sort(key=lambda a: a.timestamp, reverse=True)
     activity = activity[:15]
 
+    # 7. Commissioning (IEC 62446-1) acceptance rollup. Commissioning flights
+    # are rare per org, so grading each is cheap; the frontend hides the KPI
+    # when total == 0.
+    commissioning_ids = (
+        await session.execute(
+            select(Inspection.id)
+            .join(Site, Inspection.site_id == Site.id)
+            .where(
+                Site.organization_id.in_(org_ids),
+                Inspection.inspection_type
+                == InspectionType.POST_COMMISSIONING.value,
+            )
+        )
+    ).scalars().all()
+    passed = conditional = failed = 0
+    for iid in commissioning_ids:
+        grade = (
+            await acceptance_service.compute_inspection_acceptance(
+                session, org_ids=org_ids, inspection_id=iid
+            )
+        ).grade
+        if grade == AcceptanceGrade.PASS:
+            passed += 1
+        elif grade == AcceptanceGrade.CONDITIONAL:
+            conditional += 1
+        else:
+            failed += 1
+    acceptance = AcceptanceSummary(
+        total=len(commissioning_ids),
+        passed=passed,
+        conditional=conditional,
+        failed=failed,
+    )
+
     return PortfolioDashboard(
         total_sites=int(total_sites),
         total_annual_loss_usd=float(total_loss),
@@ -248,5 +290,6 @@ async def build_portfolio(
         inspections_last_30_days=int(inspections_30d),
         needs_attention=needs_attention,
         recent_activity=activity,
+        acceptance=acceptance,
         since=since,
     )

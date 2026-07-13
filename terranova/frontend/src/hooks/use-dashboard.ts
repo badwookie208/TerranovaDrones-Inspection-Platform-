@@ -28,6 +28,13 @@ export interface ActivityItem {
   description: string;
 }
 
+export interface AcceptanceSummary {
+  total: number;
+  passed: number;
+  conditional: number;
+  failed: number;
+}
+
 export interface PortfolioDashboard {
   total_sites: number;
   total_annual_loss_usd: number;
@@ -35,6 +42,7 @@ export interface PortfolioDashboard {
   inspections_last_30_days: number;
   needs_attention: SiteAttention[];
   recent_activity: ActivityItem[];
+  acceptance: AcceptanceSummary;
   since: string;
 }
 

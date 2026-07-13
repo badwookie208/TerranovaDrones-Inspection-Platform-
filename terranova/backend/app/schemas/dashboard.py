@@ -38,6 +38,15 @@ class ActivityItem(BaseModel):
     description: str
 
 
+class AcceptanceSummary(BaseModel):
+    """Commissioning (IEC 62446-1) acceptance rollup across the portfolio. The
+    frontend hides the KPI when `total == 0` (no commissioning flights)."""
+    total: int
+    passed: int
+    conditional: int
+    failed: int
+
+
 class PortfolioDashboard(BaseModel):
     total_sites: int
     total_annual_loss_usd: float
@@ -45,4 +54,5 @@ class PortfolioDashboard(BaseModel):
     inspections_last_30_days: int
     needs_attention: list[SiteAttention]
     recent_activity: list[ActivityItem]
+    acceptance: AcceptanceSummary
     since: datetime
