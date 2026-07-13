@@ -23,7 +23,7 @@ hand-labeled gold set.
 ## Run
 
 ```
-python -m tnv shadow <site_dir> --terra <terra_output_folder> [--tolerance-m 5.0]
+tnv shadow <site_dir> --terra <terra_output_folder> [--tolerance-m 5.0]
 ```
 
 - `--terra` — the Terra output folder (required).

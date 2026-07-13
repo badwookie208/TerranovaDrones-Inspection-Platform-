@@ -27,7 +27,14 @@ _OPERATOR_DOCS_DIR = _REPO_ROOT / "docs" / "operator"
 # references are load-bearing — they document the per-module CLI
 # column in the surface table. Operators debugging cross-surface
 # need this reference. See D2 in the scoping memo.
-EXEMPT_DOCS: frozenset[str] = frozenset({"migration.md"})
+#
+# `shadow-comparison.md` documents `tnv shadow`, an internal
+# validation instrument (train-detectors Phase 0) for the founder/
+# dev/QA audience, not the daily-flow operator — it has no customer
+# GUI counterpart (there is nothing to replace with a GUI). Same
+# spirit as the migration.md exemption: a CLI-tool reference doc
+# outside the GUI-first daily-operator sweep.
+EXEMPT_DOCS: frozenset[str] = frozenset({"migration.md", "shadow-comparison.md"})
 
 
 def _list_operator_docs() -> list[Path]:
@@ -45,13 +52,14 @@ def _list_non_exempt_operator_docs() -> list[Path]:
 def test_operator_docs_surface_count_unchanged():
     """If a new operator doc is added or renamed, this fails loudly
     so the GUI-replaces-CLI arc's drift-guard can be extended to
-    cover it. The current count is 10 docs (9 in-scope + 1 exempt).
+    cover it. The current count is 11 docs (9 in-scope + 2 exempt:
+    migration.md + shadow-comparison.md).
     """
     docs = _list_operator_docs()
     names = sorted(p.name for p in docs)
-    assert len(docs) == 10, (
+    assert len(docs) == 11, (
         f"Operator-docs surface changed (now {len(docs)} files, "
-        f"expected 10). Update EXEMPT_DOCS and the per-doc activation "
+        f"expected 11). Update EXEMPT_DOCS and the per-doc activation "
         f"list in this file. Current files: {names}"
     )
 
