@@ -64,6 +64,16 @@ function mockQuotes(page: Page, store: Array<Record<string, unknown>>) {
       body: JSON.stringify(q),
     });
   });
+  // Customer quote PDF stream. Registered before the broad list route; its
+  // URL (/mine/{id}/pdf) is disjoint from the list glob (ends in /mine) so
+  // order is belt-and-suspenders.
+  page.route('**/api/v1/quotes/mine/*/pdf', (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/pdf',
+      body: '%PDF-1.4 test quote',
+    }),
+  );
   return page.route('**/api/v1/quotes/mine', (route: Route) =>
     route.fulfill({
       status: 200,
@@ -110,6 +120,54 @@ test('admin sees quotes and accepts a sent one', async ({ page }) => {
 
   // After the mutation invalidates + refetches, #101 shows as signed.
   await expect(page.getByTestId('quote-row-101')).toContainText('Jane Buyer');
+});
+
+test('any customer can view the quote PDF before signing', async ({ page }) => {
+  const store: Array<Record<string, unknown>> = [quote(301, 'sent')];
+  // A viewer (can't sign) can still download the PDF — it's a read action.
+  await mockUsersMe(page, 'viewer');
+  await mockQuotes(page, store);
+
+  await page.goto('/quotes');
+  await expect(page.getByTestId('customer-quotes-page')).toBeVisible({
+    timeout: 10_000,
+  });
+
+  // The per-row "View PDF" button streams the customer PDF endpoint.
+  const [rowReq] = await Promise.all([
+    page.waitForRequest(
+      (r) =>
+        /\/quotes\/mine\/301\/pdf$/.test(r.url()) && r.method() === 'GET',
+    ),
+    page.getByTestId('view-quote-pdf-301').click(),
+  ]);
+  expect(rowReq.url()).toContain('/quotes/mine/301/pdf');
+});
+
+test('admin can review the quote PDF from inside the sign sheet', async ({
+  page,
+}) => {
+  const store: Array<Record<string, unknown>> = [quote(401, 'sent')];
+  await mockUsersMe(page, 'admin');
+  await mockQuotes(page, store);
+
+  await page.goto('/quotes');
+  await expect(page.getByTestId('customer-quotes-page')).toBeVisible({
+    timeout: 10_000,
+  });
+
+  await page.getByTestId('accept-quote-401').click();
+  await expect(page.getByTestId('sign-quote-sheet')).toBeVisible();
+
+  // The review-before-sign link inside the sheet hits the same PDF endpoint.
+  const [sheetReq] = await Promise.all([
+    page.waitForRequest(
+      (r) =>
+        /\/quotes\/mine\/401\/pdf$/.test(r.url()) && r.method() === 'GET',
+    ),
+    page.getByTestId('sign-sheet-view-pdf').click(),
+  ]);
+  expect(sheetReq.url()).toContain('/quotes/mine/401/pdf');
 });
 
 test('viewer cannot accept (no sign button)', async ({ page }) => {

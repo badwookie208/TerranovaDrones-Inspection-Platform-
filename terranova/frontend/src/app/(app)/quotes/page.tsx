@@ -1,9 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { PenLine } from 'lucide-react';
+import { FileText, PenLine } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { API_BASE_URL } from '@/lib/api';
+import { useAppAuth } from '@/lib/auth';
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
@@ -55,11 +57,36 @@ export default function CustomerQuotesPage() {
   const { data: user } = useCurrentUser();
   const { data: quotes, isLoading } = useMyQuotesQuery();
   const accept = useAcceptQuoteMutation();
+  const { getToken } = useAppAuth();
 
   const [active, setActive] = useState<MyQuote | null>(null);
   const [signature, setSignature] = useState('');
 
   const isAdmin = user?.role === 'admin';
+
+  // Let a customer read the actual quote (line items, scope, expiry) before
+  // e-signing — the /quotes list only shows the total. Streams the org-scoped
+  // customer PDF (GET /quotes/mine/{id}/pdf); mirrors the invoices download.
+  async function viewQuotePdf(q: MyQuote) {
+    const token = await getToken();
+    const res = await fetch(
+      `${API_BASE_URL}/api/v1/quotes/mine/${q.id}/pdf`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!res.ok) {
+      toast.error('Could not load the quote PDF. Please try again.');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `quote-${q.id}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   const onSign = async () => {
     if (!active) return;
@@ -115,25 +142,36 @@ export default function CustomerQuotesPage() {
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right">
-                    {q.status === 'accepted' && q.signature_name ? (
-                      <span className="text-xs text-muted-foreground">
-                        Signed by {q.signature_name}
-                      </span>
-                    ) : q.status === 'sent' && isAdmin ? (
+                    <div className="flex items-center justify-end gap-2">
                       <Button
+                        variant="outline"
                         size="sm"
-                        data-testid={`accept-quote-${q.id}`}
-                        onClick={() => {
-                          setActive(q);
-                          setSignature('');
-                        }}
+                        data-testid={`view-quote-pdf-${q.id}`}
+                        onClick={() => viewQuotePdf(q)}
                       >
-                        <PenLine className="h-4 w-4" />
-                        Review &amp; sign
+                        <FileText className="h-4 w-4" />
+                        View PDF
                       </Button>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
+                      {q.status === 'accepted' && q.signature_name ? (
+                        <span className="text-xs text-muted-foreground">
+                          Signed by {q.signature_name}
+                        </span>
+                      ) : q.status === 'sent' && isAdmin ? (
+                        <Button
+                          size="sm"
+                          data-testid={`accept-quote-${q.id}`}
+                          onClick={() => {
+                            setActive(q);
+                            setSignature('');
+                          }}
+                        >
+                          <PenLine className="h-4 w-4" />
+                          Review &amp; sign
+                        </Button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))
@@ -169,6 +207,22 @@ export default function CustomerQuotesPage() {
             </SheetDescription>
           </SheetHeader>
           <div className="space-y-4 p-4">
+            {active && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                data-testid="sign-sheet-view-pdf"
+                onClick={() => viewQuotePdf(active)}
+              >
+                <FileText className="h-4 w-4" />
+                View full quote (PDF)
+              </Button>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Review the full quote before signing — line items, scope, and
+              expiry are in the PDF.
+            </p>
             <div className="space-y-1.5">
               <Label htmlFor="signature">Full name (your signature)</Label>
               <Input
