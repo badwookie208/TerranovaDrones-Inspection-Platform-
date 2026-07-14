@@ -177,19 +177,19 @@
      summary depth; asset managers want the worst 50 findings deep-
      dived + the full count on the summary KPIs + the complete list
      in the Defect Inventory table. See scripts/stress_test_report_pipeline.py. #}
-  {% if critical_defects | length > 50 %}
+  {% if summary.critical_defects > 50 %}
   <section class="page cap-notice">
     <div class="cap-notice-body">
       <h2>Critical Findings</h2>
-      <p>The following 50 pages present the highest-severity findings ordered by estimated annual loss. This inspection identified <strong>{{ critical_defects | length }}</strong> critical defects in total; the complete list appears in the Defect Inventory section later in this report.</p>
+      <p>The following 50 pages present the highest-severity findings ordered by estimated annual loss. This inspection identified <strong>{{ summary.critical_defects }}</strong> critical defects in total; the complete list appears in the Defect Inventory section later in this report.</p>
     </div>
   </section>
   {% endif %}
-  {% for defect in critical_defects[:50] %}
+  {% for defect in critical_defects %}
   <section class="page finding-page">
     <header class="page-header">
       <span>{{ site.name }}</span>
-      <span>Critical Finding {{ loop.index }} of {{ [critical_defects | length, 50] | min }}</span>
+      <span>Critical Finding {{ loop.index }} of {{ critical_defects | length }}</span>
     </header>
     <div class="finding-header">
       <span class="severity-badge sev-{{ defect.severity }}">Severity {{ defect.severity }}</span>
@@ -283,6 +283,9 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if summary.total_defects > all_defects | length %}
+    <p class="inventory-note">Showing the top {{ all_defects | length }} of {{ summary.total_defects }} defects by severity. The complete inventory is available in the punch-list export.</p>
+    {% endif %}
   </section>
 
   {# ===== METHODOLOGY ===== #}

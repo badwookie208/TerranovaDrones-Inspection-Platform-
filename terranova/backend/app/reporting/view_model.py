@@ -35,6 +35,21 @@ _OPEN_STATUSES = (
 )
 
 
+# Cap the per-defect detail rendered into the PDF so a utility-scale inspection
+# (tens of thousands of defects) can't OOM the WeasyPrint worker. The summary
+# aggregates (counts, loss, by-block rollup, top actions) still reflect ALL
+# defects; only the imagery-inlined critical pages + the inventory table are
+# bounded. The exhaustive per-defect list is the punch-list CSV export.
+# See scripts/stress_test_report_pipeline.py.
+#
+# The template already renders only the first 50 critical pages, but the view
+# model was inlining (fetch + decode + base64) images for EVERY critical defect
+# — thousands of blocking S3 fetches the template then discarded. Capping the
+# inlined list here is the actual fix.
+MAX_INLINE_CRITICAL_DEFECTS = 50  # imagery-inlined critical-finding pages
+MAX_INVENTORY_ROWS = 1000  # rows in the summary Defect Inventory table
+
+
 # Batch ascent: for each leaf asset_id, return the chain id|external_id|name
 # ordered root-first as a single delimited string. One round-trip.
 _BATCH_PATH_SQL = text(
@@ -390,13 +405,19 @@ async def build_report_view_model(
             "template_version": template_version,
         },
         "summary": summary,
+        # Bounded: only the top MAX_INLINE_CRITICAL_DEFECTS get imagery inlined
+        # (critical_defects is already severity-desc ordered). summary.critical_defects
+        # carries the true total for the template's "N in total" copy.
         "critical_defects": [
             _defect_to_template(d, inline_images=True)
-            for d in defects_view
-            if d.severity >= 4
+            for d in critical_defects[:MAX_INLINE_CRITICAL_DEFECTS]
         ],
+        # Bounded: the inventory table shows the top MAX_INVENTORY_ROWS by
+        # severity; summary.total_defects carries the true total and the punch
+        # list is the exhaustive export.
         "all_defects": [
-            _defect_to_template(d, inline_images=False) for d in defects_view
+            _defect_to_template(d, inline_images=False)
+            for d in defects_view[:MAX_INVENTORY_ROWS]
         ],
         "previous_inspection": prev_view,
         "has_scada": has_scada,
