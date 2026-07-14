@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -31,7 +32,7 @@ from app.db.models import (
     Site,
     VerticalType,
 )
-from app.ingestion.asset_matcher import match_defect_to_asset
+from app.ingestion.asset_matcher import match_defects_to_assets_batch
 from app.ingestion.financials import FinancialAssumptions, compute_loss
 from app.ingestion.storage import ObjectStore
 from app.ingestion.terra_parser import (
@@ -156,16 +157,23 @@ async def run_ingestion(
         total_power = 0.0
         total_usd = 0.0
 
+        # First pass: keep only defects with a known type, and collect their
+        # points for ONE batched spatial match (the per-defect matcher was a
+        # 2-query-per-defect N+1 — ~56k round-trips at utility scale).
+        valid: list[tuple[Any, str]] = []  # (parsed_defect, taxonomy code)
         for pd in parsed_defects:
             code = map_terra_type(pd.terra_type)
             if code is None or code not in taxonomy:
                 log.warning("unknown_defect_type", terra_type=pd.terra_type)
                 skipped += 1
                 continue
+            valid.append((pd, code))
 
-            asset_id = await match_defect_to_asset(
-                session, site.id, pd.latitude, pd.longitude
-            )
+        asset_ids = await match_defects_to_assets_batch(
+            session, site.id, [(pd.latitude, pd.longitude) for (pd, _c) in valid]
+        )
+
+        for (pd, code), asset_id in zip(valid, asset_ids):
             if asset_id is not None:
                 mapped += 1
             else:
@@ -175,22 +183,23 @@ async def run_ingestion(
             total_power += power_kw
             total_usd += annual_usd
 
-            defect = Defect(
-                inspection_id=inspection.id,
-                asset_id=asset_id,
-                defect_type_id=taxonomy[code].id,
-                severity=pd.severity,
-                status=DefectStatus.NEW,
-                location=f"SRID=4326;POINT({pd.longitude} {pd.latitude})",
-                delta_temp_c=pd.delta_temp_c,
-                affected_module_count=pd.affected_modules,
-                thermal_image_url=pd.thermal_image_url,
-                rgb_image_url=pd.rgb_image_url,
-                estimated_power_loss_kw=power_kw,
-                estimated_annual_loss_usd=annual_usd,
-                confidence=pd.confidence,
+            session.add(
+                Defect(
+                    inspection_id=inspection.id,
+                    asset_id=asset_id,
+                    defect_type_id=taxonomy[code].id,
+                    severity=pd.severity,
+                    status=DefectStatus.NEW,
+                    location=f"SRID=4326;POINT({pd.longitude} {pd.latitude})",
+                    delta_temp_c=pd.delta_temp_c,
+                    affected_module_count=pd.affected_modules,
+                    thermal_image_url=pd.thermal_image_url,
+                    rgb_image_url=pd.rgb_image_url,
+                    estimated_power_loss_kw=power_kw,
+                    estimated_annual_loss_usd=annual_usd,
+                    confidence=pd.confidence,
+                )
             )
-            session.add(defect)
             inserted += 1
 
         inspection.status = InspectionStatus.PROCESSED

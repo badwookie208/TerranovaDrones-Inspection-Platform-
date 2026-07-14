@@ -7,7 +7,10 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from app.db.models import Asset, AssetType, Site, VerticalType
-from app.ingestion.asset_matcher import match_defect_to_asset
+from app.ingestion.asset_matcher import (
+    match_defect_to_asset,
+    match_defects_to_assets_batch,
+)
 
 
 @pytest_asyncio.fixture
@@ -138,3 +141,53 @@ async def test_match_ignores_non_module_assets(db, seeded_org):
         db, site.id, lat=36.0, lng=-115.5, radius_meters=10.0
     )
     assert asset_id is None
+
+
+# --- batch matcher (readiness #3: removes the per-defect N+1) -----------------
+
+async def test_batch_match_semantics_and_order(db, site_with_modules):
+    site, mods = site_with_modules
+    points = [
+        (36.0, -115.5),           # inside MOD-A polygon → contains
+        (36.0100045, -115.5100),  # ~0.5 m from MOD-B → nearest within radius
+        (37.0, -114.0),           # far → None
+    ]
+    result = await match_defects_to_assets_batch(
+        db, site.id, points, radius_meters=5.0
+    )
+    assert result == [mods["A"].id, mods["B"].id, None]
+
+
+async def test_batch_match_agrees_with_single_matcher(db, site_with_modules):
+    site, _mods = site_with_modules
+    points = [
+        (36.0, -115.5),
+        (36.0100045, -115.5100),
+        (37.0, -114.0),
+        (36.01, -115.51),  # exactly on MOD-B → nearest at distance 0
+    ]
+    batch = await match_defects_to_assets_batch(
+        db, site.id, points, radius_meters=5.0
+    )
+    single = [
+        await match_defect_to_asset(
+            db, site.id, lat=lat, lng=lng, radius_meters=5.0
+        )
+        for (lat, lng) in points
+    ]
+    assert batch == single
+
+
+async def test_batch_match_chunking_preserves_order(db, site_with_modules):
+    # chunk_size=1 forces one query per point; order must survive across chunks.
+    site, mods = site_with_modules
+    points = [(36.0, -115.5), (37.0, -114.0), (36.01, -115.51)]
+    result = await match_defects_to_assets_batch(
+        db, site.id, points, radius_meters=5.0, chunk_size=1
+    )
+    assert result == [mods["A"].id, None, mods["B"].id]
+
+
+async def test_batch_match_empty_returns_empty(db, site_with_modules):
+    site, _ = site_with_modules
+    assert await match_defects_to_assets_batch(db, site.id, []) == []
