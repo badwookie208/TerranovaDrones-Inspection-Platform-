@@ -103,12 +103,15 @@ needs multiple *different* sites — see that arc's memo.)
 
 ## Pre-flight checks — do these BEFORE the real flight
 
-- [ ] **Report pipeline at the expected scale.** Run the stress test at R1's,
-      then R2's, then R3's anomaly estimate — critically **above the 10,000
-      default** for the full site:
-      `python scripts/stress_test_report_pipeline.py --scales 1000,5000,10000,30000`
-      Watch the reported RSS peak; if it OOMs/timeouts at 30k, the full-site
-      report render needs a fix (chunking / streaming) **before** R3.
+- [x] **Report pipeline at the expected scale — VERIFIED (code) 2026-07-13.**
+      Ran `python scripts/stress_test_report_pipeline.py --scales 1000,5000,10000,30000`
+      (real WeasyPrint + Postgres) after the #389 cap landed. Result holds flat:
+      **30k defects → 6.4 s render, +121 MB RSS, 0.3 MB PDF, 50 critical rendered**
+      (vs the pre-fix prediction of 1.35 GB RSS at just 5k). RSS + render time do
+      not grow with N. ⚠️ Still **re-run on the real R3 dataset / on prod** before
+      the full-site run — the local harness didn't decode images (a Windows
+      `file://` quirk), so image-decode memory wasn't exercised (bounded by the
+      50-image cap regardless).
 - [ ] **S3 headroom** — thermal + rgb orthos for a 420 MW site are tens of GB;
       confirm the bucket + the report-worker's `fromService` S3 vars are live
       (the #354 fix needs the one-time Render blueprint re-sync).
