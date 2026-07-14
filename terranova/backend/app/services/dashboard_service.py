@@ -28,8 +28,12 @@ from app.schemas.dashboard import (
     PortfolioDashboard,
     SiteAttention,
 )
-from app.services import acceptance_service
-from app.services.acceptance_service import AcceptanceGrade
+from app.services.acceptance_service import (
+    _ACTIONABLE_SEVERITY,
+    _CRITICAL_SEVERITY,
+    AcceptanceGrade,
+    evaluate_acceptance,
+)
 
 
 _OPEN_STATUSES = (
@@ -249,26 +253,44 @@ async def build_portfolio(
     activity.sort(key=lambda a: a.timestamp, reverse=True)
     activity = activity[:15]
 
-    # 7. Commissioning (IEC 62446-1) acceptance rollup. Commissioning flights
-    # are rare per org, so grading each is cheap; the frontend hides the KPI
-    # when total == 0.
-    commissioning_ids = (
+    # 7. Commissioning (IEC 62446-1) acceptance rollup. ONE grouped query over
+    # every POST_COMMISSIONING inspection in the org subtree — total / actionable
+    # / critical visible-defect counts + site capacity — then grade each in
+    # Python via the pure `evaluate_acceptance` (was an N+1 that ran
+    # `compute_inspection_acceptance`, two counts, per inspection on this hot
+    # portfolio request). The frontend hides the KPI when total == 0.
+    _visible = Defect.visible_to_customer.is_(True)
+    acc_rows = (
         await session.execute(
-            select(Inspection.id)
+            select(
+                Inspection.id,
+                Site.capacity_mw,
+                func.count(Defect.id).filter(_visible),
+                func.count(Defect.id).filter(
+                    and_(_visible, Defect.severity >= _ACTIONABLE_SEVERITY)
+                ),
+                func.count(Defect.id).filter(
+                    and_(_visible, Defect.severity >= _CRITICAL_SEVERITY)
+                ),
+            )
+            .select_from(Inspection)
             .join(Site, Inspection.site_id == Site.id)
+            .outerjoin(Defect, Defect.inspection_id == Inspection.id)
             .where(
                 Site.organization_id.in_(org_ids),
                 Inspection.inspection_type
                 == InspectionType.POST_COMMISSIONING.value,
             )
+            .group_by(Inspection.id, Site.capacity_mw)
         )
-    ).scalars().all()
+    ).all()
     passed = conditional = failed = 0
-    for iid in commissioning_ids:
-        grade = (
-            await acceptance_service.compute_inspection_acceptance(
-                session, org_ids=org_ids, inspection_id=iid
-            )
+    for _iid, capacity_mw, total, actionable, critical in acc_rows:
+        grade = evaluate_acceptance(
+            total_defects=int(total),
+            actionable_defects=int(actionable),
+            critical_defects=int(critical),
+            capacity_mw=capacity_mw,
         ).grade
         if grade == AcceptanceGrade.PASS:
             passed += 1
@@ -277,7 +299,7 @@ async def build_portfolio(
         else:
             failed += 1
     acceptance = AcceptanceSummary(
-        total=len(commissioning_ids),
+        total=len(acc_rows),
         passed=passed,
         conditional=conditional,
         failed=failed,

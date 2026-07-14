@@ -203,6 +203,47 @@ async def test_portfolio_acceptance_rollup_counts_commissioning(
     assert acc["failed"] == 0
 
 
+async def test_portfolio_acceptance_rollup_mixed_grades(
+    client, admin_headers, seeded_org, seeded_defect_types, db
+):
+    """Two commissioning inspections graded independently in ONE grouped query:
+    the clean one PASSes; the one with a critical defect grades CONDITIONAL.
+    Exercises the GROUP BY + per-row grading that replaced the N+1."""
+    org, _, _ = seeded_org
+    site = Site(
+        organization_id=org.id, name="Comm Site",
+        vertical=VerticalType.SOLAR, capacity_mw=100,
+    )
+    db.add(site)
+    await db.flush()
+    clean = Inspection(
+        site_id=site.id, inspection_date=datetime.now(timezone.utc),
+        status=InspectionStatus.PROCESSED,
+        inspection_type=InspectionType.POST_COMMISSIONING.value,
+    )
+    with_critical = Inspection(
+        site_id=site.id, inspection_date=datetime.now(timezone.utc),
+        status=InspectionStatus.PROCESSED,
+        inspection_type=InspectionType.POST_COMMISSIONING.value,
+    )
+    db.add_all([clean, with_critical])
+    await db.flush()
+    db.add(Defect(
+        inspection_id=with_critical.id,
+        defect_type_id=seeded_defect_types["hotspot_multi"].id,
+        severity=5, status=DefectStatus.NEW, visible_to_customer=True,
+    ))
+    await db.commit()
+
+    acc = (
+        await client.get("/api/v1/dashboard/portfolio", headers=admin_headers)
+    ).json()["acceptance"]
+    assert acc["total"] == 2
+    assert acc["passed"] == 1       # the clean inspection
+    assert acc["conditional"] == 1  # critical defect, low density → CONDITIONAL
+    assert acc["failed"] == 0
+
+
 async def test_portfolio_isolated_per_org(
     client, admin_headers, dashboard_world, seeded_other_org, other_headers
 ):
