@@ -111,6 +111,20 @@ async def test_lists_all_four_kinds_newest_first(client, admin_headers, docs_wor
     assert kinds == ["report", "quote", "invoice", "punch_list"]
 
 
+async def test_list_documents_capped_to_most_recent(
+    db, seeded_org, docs_world, monkeypatch
+):
+    # The hub stays bounded as documents accumulate — with the cap shrunk to 2,
+    # only the two most-recent of the four seeded docs come back, newest-first.
+    from app.services import document_service
+
+    monkeypatch.setattr(document_service, "MAX_DOCUMENTS", 2)
+    org, _, _ = seeded_org
+    rows = await document_service.list_documents(db, {org.id}, None)
+    assert len(rows) == 2
+    assert [r.kind for r in rows] == ["report", "quote"]
+
+
 async def test_download_urls_and_kinds(client, admin_headers, docs_world):
     items = (
         await client.get("/api/v1/documents", headers=admin_headers)

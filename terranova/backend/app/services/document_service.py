@@ -33,6 +33,13 @@ def _scope_sites(stmt: Select, visible_sites: set[UUID] | None) -> Select:
     return stmt
 
 
+# Cap each source query AND the merged result at the most-recent N, so the
+# documents hub stays bounded as an account accumulates documents over its
+# lifetime (the audit's readiness #5). The hub searches/filters client-side over
+# this list, so this is a generous most-recent window, not user-facing pagination.
+MAX_DOCUMENTS = 500
+
+
 async def _report_rows(
     session: AsyncSession, org_ids: set[UUID], visible_sites: set[UUID] | None
 ) -> list[DocumentRow]:
@@ -50,7 +57,13 @@ async def _report_rows(
         .join(Site, Inspection.site_id == Site.id)
         .where(Site.organization_id.in_(org_ids))
     )
-    rows = (await session.execute(_scope_sites(stmt, visible_sites))).all()
+    rows = (
+        await session.execute(
+            _scope_sites(stmt, visible_sites)
+            .order_by(Report.created_at.desc())
+            .limit(MAX_DOCUMENTS)
+        )
+    ).all()
     return [
         DocumentRow(
             kind="report",
@@ -92,7 +105,13 @@ async def _punch_list_rows(
             Site.name,
         )
     )
-    rows = (await session.execute(_scope_sites(stmt, visible_sites))).all()
+    rows = (
+        await session.execute(
+            _scope_sites(stmt, visible_sites)
+            .order_by(Inspection.inspection_date.desc())
+            .limit(MAX_DOCUMENTS)
+        )
+    ).all()
     return [
         DocumentRow(
             kind="punch_list",
@@ -113,7 +132,10 @@ async def _invoice_rows(
 ) -> list[DocumentRow]:
     rows = (
         await session.execute(
-            select(Invoice).where(Invoice.organization_id.in_(org_ids))
+            select(Invoice)
+            .where(Invoice.organization_id.in_(org_ids))
+            .order_by(Invoice.created_at.desc())
+            .limit(MAX_DOCUMENTS)
         )
     ).scalars().all()
     return [
@@ -134,7 +156,10 @@ async def _quote_rows(
 ) -> list[DocumentRow]:
     rows = (
         await session.execute(
-            select(Quote).where(Quote.organization_id.in_(org_ids))
+            select(Quote)
+            .where(Quote.organization_id.in_(org_ids))
+            .order_by(Quote.created_at.desc())
+            .limit(MAX_DOCUMENTS)
         )
     ).scalars().all()
     return [
@@ -168,4 +193,4 @@ async def list_documents(
     if kind in (None, "quote"):
         rows += await _quote_rows(session, org_ids)
     rows.sort(key=lambda d: d.date, reverse=True)
-    return rows
+    return rows[:MAX_DOCUMENTS]
