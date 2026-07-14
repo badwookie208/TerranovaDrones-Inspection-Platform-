@@ -119,17 +119,26 @@ needs multiple *different* sites — see that arc's memo.)
       lands in a real customer's portal; multi-tenant isolation
       (`accessible_org_ids` / `visible_site_ids`) is the guardrail.
 
-## Where the pipeline will strain (watch these as you scale up)
+## Where the pipeline strains — AUDITED 2026-07-13 (performance-reviewer)
 
-| Surface | Risk at scale | Canary / mitigation |
+A code-level audit of the ingestion → deliverable path found five real scale
+bottlenecks; the three HIGH ones are now **fixed** (shipped before any flight):
+
+| Surface | Finding | Status |
 |---|---|---|
-| Report render | OOM / timeout at ~10k+ defects | Stress test above; the worker exists for this — verify it's used, not the sync path |
-| Ortho upload | tens of GB to S3, slow / partial | Watch `run_ingestion` upload logs; retry/resume |
-| DB write volume | ~10k–28k defect rows + thumbnails | Batch inserts; watch write latency |
-| Thumbnail generation | per-anomaly crop × tens of thousands | Time-box; consider deferring/streaming |
-| Dashboard aggregation | portfolio/acceptance KPIs over a huge site | Watch query time on `/dashboard` + the acceptance KPI |
-| Punch-list synthesis | very large synthesized list | Verify pagination + PDF render survive |
-| Customer portal lists | documents/notifications/invoices at volume | The just-shipped pagination (#383) + filters help; verify |
+| **Report render** | Loaded *every* defect into one WeasyPrint doc + inlined an image per critical defect → worker OOM at ~30k → job fails after retries → **customer report never arrives** | ✅ **FIXED #389** — cap imagery to top-50 critical + inventory to 1000 rows; aggregates still cover all defects; punch-list CSV stays exhaustive |
+| **Punch-list PDF** | Rendered synchronously on the HTTP request over all defects → gateway timeout + OOM | ✅ **FIXED #390** — hard-cap → 413 pointing at the scale-safe CSV export |
+| **Ingestion match** | `match_defect_to_asset` per defect (2 PostGIS queries) → ~56k sequential round-trips | ✅ **FIXED #391** — batched via `unnest` CTE, one query per 1000 points |
+| **Dashboard acceptance** | N+1 (2·N queries) over commissioning inspections on the hot portfolio request | 🟡 MEDIUM — follow-up: single grouped query |
+| **Documents hub** | Unbounded aggregation + Python sort, no pagination | 🟡 LOW — grows over account lifetime, not defect-scale; follow-up: paginate |
+
+**Confirmed safe at scale (no action):** defect-list pagination, `_batch_asset_paths`
+(one CTE, not N+1), notifications feed, the portfolio SQL aggregates, and the
+report *queue* mechanism (SKIP-LOCKED).
+
+Still watch operationally (not code-fixable here): **ortho upload** (tens of GB
+to S3 — watch `run_ingestion` logs) and **thumbnail generation** if enabled at
+volume. And run the stress test above at 30k before R3.
 
 ## Success criteria
 
