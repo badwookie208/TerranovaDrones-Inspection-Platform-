@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 import pytest_asyncio
 
 from app.db.models import (
@@ -95,3 +96,33 @@ async def test_punch_list_pdf_download(
     assert r.headers["content-type"].startswith("application/pdf")
     assert "attachment; filename=" in r.headers["content-disposition"]
     assert r.content.startswith(b"%PDF")
+
+
+async def test_build_and_render_pdf_raises_when_too_large(
+    db, inspection_with_defect, monkeypatch,
+):
+    # Force the cap below the seeded defect count so the sync-render guard fires
+    # before WeasyPrint is ever invoked (no OOM/timeout at utility scale).
+    from app.services import punch_list_pdf
+
+    monkeypatch.setattr(punch_list_pdf, "PUNCH_LIST_PDF_MAX_ROWS", 0)
+    org, _, insp = inspection_with_defect
+    with pytest.raises(punch_list_pdf.PunchListTooLargeForPdf):
+        await punch_list_pdf.build_and_render_pdf(
+            db, org_ids={org.id}, inspection_id=insp.id
+        )
+
+
+async def test_punch_list_pdf_returns_413_when_too_large(
+    client, admin_headers, inspection_with_defect, monkeypatch,
+):
+    from app.services import punch_list_pdf
+
+    monkeypatch.setattr(punch_list_pdf, "PUNCH_LIST_PDF_MAX_ROWS", 0)
+    _, _, insp = inspection_with_defect
+    r = await client.get(
+        f"/api/v1/inspections/{insp.id}/punch-list.pdf", headers=admin_headers
+    )
+    assert r.status_code == 413
+    # Points the caller at the scale-safe CSV export (app error envelope).
+    assert "punch-list.csv" in r.json()["error"]["message"]

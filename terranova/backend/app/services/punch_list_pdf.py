@@ -79,6 +79,25 @@ def render_punch_list_pdf(
     return use(html, str(TEMPLATES_DIR))
 
 
+# The punch-list PDF is rendered synchronously on the request thread (WeasyPrint).
+# At utility scale (tens of thousands of defects) that single table would blow the
+# request timeout and risk OOM, pinning an event-loop worker. Hard-cap it and point
+# the caller at the CSV export, which streams cheaply and is the exhaustive
+# per-defect artifact anyway. (A future async-job variant could lift the cap.)
+PUNCH_LIST_PDF_MAX_ROWS = 2000
+
+
+class PunchListTooLargeForPdf(Exception):
+    """Punch list has too many rows to render as a synchronous PDF."""
+
+    def __init__(self, count: int, limit: int) -> None:
+        self.count = count
+        self.limit = limit
+        super().__init__(
+            f"Punch list has {count} defects (PDF limit {limit}); use the CSV export."
+        )
+
+
 async def build_and_render_pdf(
     session: AsyncSession,
     *,
@@ -89,11 +108,17 @@ async def build_and_render_pdf(
     generated_at: datetime | None = None,
 ) -> tuple[bytes, str]:
     """Gather → view-model → PDF bytes. Returns (pdf_bytes, filename).
-    Org-subtree-scoped + field_tech site-scoped (404 via gather_punch_list)."""
+    Org-subtree-scoped + field_tech site-scoped (404 via gather_punch_list).
+
+    Raises :class:`PunchListTooLargeForPdf` when the punch list exceeds
+    ``PUNCH_LIST_PDF_MAX_ROWS`` — the endpoint maps that to 413 + a pointer to
+    the CSV export."""
     data = await punch_list_service.gather_punch_list(
         session, org_ids=org_ids, inspection_id=inspection_id,
         visible_sites=visible_sites,
     )
+    if len(data.rows) > PUNCH_LIST_PDF_MAX_ROWS:
+        raise PunchListTooLargeForPdf(len(data.rows), PUNCH_LIST_PDF_MAX_ROWS)
     view_model = build_punch_list_view_model(data, generated_at=generated_at)
     pdf = render_punch_list_pdf(view_model, writer=writer)
     return pdf, data.filename("pdf")
