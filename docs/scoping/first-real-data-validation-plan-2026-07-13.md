@@ -1,8 +1,12 @@
 # First real-data validation — staged, block-first plan
 
-**Status:** ACTIVE plan. **Date:** 2026-07-13. **Motivating case:** access to a
-**~420 MW** utility solar site. **Owner action** (field ops + Terra processing);
-this doc is the playbook + platform-side checklist.
+**Status:** ACTIVE plan. **Date:** 2026-07-13. **Updated 2026-07-14** with the
+authoritative engineering site plan (owner supplied the Ørsted/Blattner overall
+site plan PDF + field-map photos). **Motivating case:** access to the **420 MW-AC
+/ 520 MW-DC "2W Permian Solar Project"** — Ørsted (owner) · Blattner Energy (EPC)
+· Ulteig (engineer), **Andrews County, TX** (site straddles the Andrews/Ector line;
+Andrews is the title-block county). **Owner action** (field ops + Terra
+processing); this doc is the playbook + platform-side checklist.
 
 ## Framing — this is a platform stress-test, not just a solar inspection
 
@@ -20,25 +24,52 @@ and the anomaly count (~9k–28k at 1–3%) **exceeds the current report-pipelin
 stress-test ceiling of 10,000** (`scripts/stress_test_report_pipeline.py`). Carve
 a representative block first, prove correctness cheaply, then scale up.
 
-## The staging ladder
+## Authoritative site facts (from the Ørsted/Blattner overall site plan, 2026-07-14)
+
+The engineering site plan PROJECT INFORMATION table pins every figure the ladder
+was estimating. **These numbers are internally consistent** (46,618 strings ÷ 135
+inverters = 345 strings/block × 28 modules/string = 9,676 modules/block ✓):
+
+- **420 MW-AC / 520.05 MW-DC**, DC/AC ratio 1.238.
+- **135 inverter blocks** = the field map's numbered blocks **001–135** (each block
+  carries one inverter marker → clean 1:1). Inverters: 135 × GE LV5+ 3266 kVA.
+- **1,306,304 modules total** (mixed: JA 390 W 225,652 + JA 395 W 334,208 +
+  Jinko 400 W 376,984 + Jinko 405 W 369,460), 46,618 strings × 28 modules.
+- **Single-axis trackers.** Azimuth JA 180° / Jinko 166°; GCR 0.32 (JA) / 0.38
+  (Jinko). Two module vendors in distinct sections ("Jinko Cutover" / "Jinko Fence
+  Rd" on the map) → a fully representative validation eventually samples both.
+
+**Per inverter block (the R1 unit):** **~3.11 MW-AC · ~3.85 MW-DC · ~9,676 modules
+(~345 strings) · ~97–290 anomalies** at 1–3%.
+
+## The staging ladder (pinned to the authoritative numbers)
 
 | Round | Scope | ~Modules | ~Anomalies¹ | Primary goal |
 |---|---|---|---|---|
-| **R1** | one inverter block / section, **~10–25 MW** | ~22k–55k | ~250–1,600 | **Correctness** end-to-end; surface pipeline bugs cheaply |
-| **R2** | a larger section, **~50–100 MW** | ~110k–220k | ~1,300–6,600 | **Scale** — find the memory/timeout/perf limits |
-| **R3** | full site, **~420 MW** | ~900k–1M | ~9k–28k | Full-site run once R1+R2 hold |
+| **R1** | **1 inverter block** (~3.1 MW-AC) | ~9,700 | ~100–290 | **Correctness** end-to-end; surface pipeline bugs cheaply |
+| **R2** | ~16–32 blocks, **~50–100 MW-AC** | ~155k–310k | ~1,500–9,300 | **Scale** — find the memory/timeout/perf limits |
+| **R3** | full site, **135 blocks / 420 MW-AC** | **1,306,304** | **~13k–39k** | Full-site run once R1+R2 hold |
 
 ¹ At a typical 1–3% thermal-anomaly rate; a commissioning-fresh site will be at
 the low end, an older O&M site higher.
 
+⚠️ **R3 anomaly ceiling revised UP.** The full site is **1.31M modules → ~13k–39k
+anomalies**, above the plan's original 9k–28k estimate (which assumed 900k–1M
+modules). **Run the stress test to `--scales …,40000` before R3**, not 30000 (see
+Pre-flight). The 30k run already showed render time + RSS flat vs N, so 40k is
+expected to hold — but confirm it.
+
 **Even within a single field campaign, process R1's data through the platform
-before flying the rest** — a pipeline bug then costs one block of rework, not
-420 MW of it.
+before flying the rest** — a pipeline bug then costs one 3-MW block of rework, not
+420 MW of it. Because a block is only ~3 MW, R1 is *cheaper* than first assumed:
+a single block, a few hundred anomalies, minutes of Terra + pipeline time.
 
-## Site: Permian Basin, Ector County (~420 MW) — read from the satellite view
+## Site: 2W Permian Solar, Andrews County TX (~420 MW) — from the site plan + field map
 
-Center ≈ **32.1052, -102.5574** (West Texas, near Odessa; section roads
-SW 8000 / SW CR-8000 / SW 3001). From the imagery:
+Center ≈ **32.1052, -102.5574** (West Texas; northern boundary is **SW 8000 Rd**;
+site straddles the Andrews/Ector county line). Blocks are on a lettered street grid
+(East/West/Central 1st–11th St, Makers Mark Way, JA Ring Rd, Jack Daniels Way). From
+the authoritative site plan + the field-map photos:
 
 - **Blocked layout — confirms block-first.** The array is built as discrete
   road-bounded sections: a large contiguous field to the **NE/E** (subdivided
@@ -51,21 +82,29 @@ SW 8000 / SW CR-8000 / SW 3001). From the imagery:
   batteries / spur roads are live Permian O&G — the solar was built *around*
   existing wells, so blocks are **irregular with undeveloped interior gaps**.
   Flight-ops consequences to plan for:
-  - **Obstacles + keep-outs** — pumpjacks, tank batteries, possible flares;
-    NOTAMs + keep-out radii around active facilities.
-  - **Irregular carves** — size R1 to a *road-bounded section*, not a nominal
+  - **Keep-out features (authoritative — from the site-plan legend):** *Oil Pad
+    Sites (DO NOT DISTURB)*, *Active Well Roads* (blue on the plan), and the
+    pipeline ROWs crossing the site — **DCP, Centurion, Enterprise, Plains** — plus
+    *Nonparticipating (do not disturb)* parcels. These are the NOTAM / keep-out
+    radii and the no-overfly-descend zones; the pads sit in the array's interior
+    gaps. "Oil Access 1/2 Rd" are the shared lease roads.
+  - **Irregular carves** — size R1 to a *road-bounded block*, not a nominal
     rectangle.
   - **Shared access** — lease roads carry O&G traffic; coordinate ground access.
 
-**Recommended R1 carve:** one self-contained, road-bounded block in the **SW
-cluster** (visually the most discrete/isolated group) — fly it, process it,
-review the deliverable, then scale into the larger NE/E field for R2.
+**Recommended R1 carve — the detached southern cluster.** The field map shows a
+**fully detached, self-fenced rectangle at the south** (blocks **116–123**, ~8
+inverter blocks ≈ 25 MW-AC), bounded by East 4th/5th/6th St and SW-1501 Rd and
+physically separated from the main field — the single most discrete, road-bounded
+group with the fewest interior O&G pads. **Fly ONE block inside it for R1** (e.g.
+its SW-corner block ~3.1 MW-AC, ~9.7k modules, ~100–290 anomalies), process it,
+review the deliverable, then expand to the rest of 116–123 as an R2 section. Owner
+picks the exact block on ground-access grounds; the platform side is
+block-agnostic.
 
-**To size each block in MW** (pins the ladder's MW column to reality): the
-project's **published nameplate (MW-AC + DC) + block/inverter count**, or a rough
-**boundary polygon** to measure (hand to the thermography-engineer agent —
-rasterio/geopandas). Until then the ladder's MW figures are footprint estimates
-at ~7 acres/MW-DC.
+**Per-block MW — RESOLVED (2026-07-14).** The site plan gives 135 inverter blocks
+= the numbered blocks 001–135 → ~3.11 MW-AC / ~3.85 MW-DC / ~9,676 modules each
+(see Authoritative site facts above). No polygon measurement needed.
 
 ## The pipeline each round exercises (real components)
 
@@ -108,10 +147,12 @@ needs multiple *different* sites — see that arc's memo.)
       (real WeasyPrint + Postgres) after the #389 cap landed. Result holds flat:
       **30k defects → 6.4 s render, +121 MB RSS, 0.3 MB PDF, 50 critical rendered**
       (vs the pre-fix prediction of 1.35 GB RSS at just 5k). RSS + render time do
-      not grow with N. ⚠️ Still **re-run on the real R3 dataset / on prod** before
-      the full-site run — the local harness didn't decode images (a Windows
-      `file://` quirk), so image-decode memory wasn't exercised (bounded by the
-      50-image cap regardless).
+      not grow with N. ⚠️ Now that the authoritative module count is known (1.31M
+      → **~13k–39k anomalies at R3**, above the earlier 9k–28k estimate), **re-run
+      to `--scales …,40000`** and on the real R3 dataset / on prod before the
+      full-site run — the local harness didn't decode images (a Windows `file://`
+      quirk), so image-decode memory wasn't exercised (bounded by the 50-image cap
+      regardless).
 - [ ] **S3 headroom** — thermal + rgb orthos for a 420 MW site are tens of GB;
       confirm the bucket + the report-worker's `fromService` S3 vars are live
       (the #354 fix needs the one-time Render blueprint re-sync).
@@ -142,7 +183,8 @@ report *queue* mechanism (SKIP-LOCKED).
 
 Still watch operationally (not code-fixable here): **ortho upload** (tens of GB
 to S3 — watch `run_ingestion` logs) and **thumbnail generation** if enabled at
-volume. And run the stress test above at 30k before R3.
+volume. And run the stress test above at **40k** before R3 (1.31M modules → up to
+~39k anomalies; see the ladder note).
 
 ## Success criteria
 
@@ -166,16 +208,17 @@ volume. And run the stress test above at 30k before R3.
 
 ## Open questions (resolve before R1)
 
-1. **Per-block MW** — the imagery answers *sectioning* (discrete road-bounded
-   blocks; see the Site section), but the ladder still needs the **nameplate
-   (MW-AC + DC) + block/inverter count** to size R1 exactly.
+1. ~~**Per-block MW**~~ — ✅ **RESOLVED 2026-07-14** from the site plan: 135
+   inverter blocks (001–135), ~3.11 MW-AC / ~9,676 modules each. R1 = 1 block.
 2. **Real engagement vs test access** — optimize for a customer deliverable, or
    for platform validation? (Changes the tenant + the acceptance-report posture.)
 3. **Who flies** — single M3T crew vs drone-in-a-box vs fixed-wing thermal; sets
    the per-block flight time + how the staging maps to field days.
 4. **Terra throughput** — one job per block, or a single site-wide ortho?
-5. **O&G overflight** — keep-out radii / approvals around active wells + tank
-   batteries, and shared lease-road access (see the Site section).
+5. **O&G overflight** — keep-out features now enumerated from the site-plan legend
+   (oil pad sites, active well roads, DCP/Centurion/Enterprise/Plains pipeline ROWs,
+   nonparticipating parcels; see the Site section). Still owner-side: the actual
+   **keep-out radii / NOTAMs / lease-road access approvals** for the R1 block.
 
 ## Cross-references
 
