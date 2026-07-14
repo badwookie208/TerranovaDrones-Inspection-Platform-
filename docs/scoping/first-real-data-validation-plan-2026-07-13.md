@@ -122,15 +122,16 @@ needs multiple *different* sites — see that arc's memo.)
 ## Where the pipeline strains — AUDITED 2026-07-13 (performance-reviewer)
 
 A code-level audit of the ingestion → deliverable path found five real scale
-bottlenecks; the three HIGH ones are now **fixed** (shipped before any flight):
+bottlenecks; **all five are now fixed** (shipped before any flight — the three
+HIGH ones were the flight-blockers, the two MEDIUM/LOW followed):
 
 | Surface | Finding | Status |
 |---|---|---|
 | **Report render** | Loaded *every* defect into one WeasyPrint doc + inlined an image per critical defect → worker OOM at ~30k → job fails after retries → **customer report never arrives** | ✅ **FIXED #389** — cap imagery to top-50 critical + inventory to 1000 rows; aggregates still cover all defects; punch-list CSV stays exhaustive |
 | **Punch-list PDF** | Rendered synchronously on the HTTP request over all defects → gateway timeout + OOM | ✅ **FIXED #390** — hard-cap → 413 pointing at the scale-safe CSV export |
 | **Ingestion match** | `match_defect_to_asset` per defect (2 PostGIS queries) → ~56k sequential round-trips | ✅ **FIXED #391** — batched via `unnest` CTE, one query per 1000 points |
-| **Dashboard acceptance** | N+1 (2·N queries) over commissioning inspections on the hot portfolio request | 🟡 MEDIUM — follow-up: single grouped query |
-| **Documents hub** | Unbounded aggregation + Python sort, no pagination | 🟡 LOW — grows over account lifetime, not defect-scale; follow-up: paginate |
+| **Dashboard acceptance** | N+1 (2·N queries) over commissioning inspections on the hot portfolio request | ✅ **FIXED #393** — one grouped query + grade in Python |
+| **Documents hub** | Unbounded aggregation + Python sort, no pagination | ✅ **FIXED #394** — cap each source + merged result at the most-recent 500 (keeps client-side search) |
 
 **Confirmed safe at scale (no action):** defect-list pagination, `_batch_asset_paths`
 (one CTE, not N+1), notifications feed, the portfolio SQL aggregates, and the
