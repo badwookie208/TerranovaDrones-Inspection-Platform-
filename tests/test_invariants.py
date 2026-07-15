@@ -1128,6 +1128,7 @@ def test_audit_log_known_event_types_documented():
         "calibration.iec_validity_warning",
         "calibration.atmospheric_transmittance_resolved",
         "extraction.radiometric_inverted",
+        "rtk_gate.bypassed",
         "site.run_indexed",
         "analysis.repeat_anomalies_matched",
         "analysis.yoy_panel_rendered",

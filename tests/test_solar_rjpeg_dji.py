@@ -852,3 +852,217 @@ def test_extract_frame_yields_rtk_lost_flag(monkeypatch, tmp_path):
     ))
     assert len(extractions) == 1
     assert "rtk_lost" in extractions[0].quality_flags
+
+
+# --------------------------------------------------------------------------- #
+# Real-shape EXIF parsing (PR ε'.1)                                            #
+# --------------------------------------------------------------------------- #
+#
+# THE BUG THESE LOCK DOWN: `tnv.ingest._read_exif` returns
+# `{str(k): str(v) for k, v in tags.items()}` — every value STRINGIFIED. The
+# `_TagStub` / `_RatioStub` shapes used earlier in this file are a shape
+# `_read_exif` can never emit, so `_coerce_gps_dms` returned None for every real
+# frame and `rjpeg_frame` extraction died on frame 1 with "GPS coordinates
+# required ... missing or unparseable" — while the coordinates sat in the file
+# the whole time. Green tests over the wrong mock shape proved nothing.
+#
+# These use the EXACT strings a real DJI M3T frame produces (verified against
+# DJI_20260714124708_0001_T.JPG from the 2026-07-14 Permian flight), so they
+# fail if the production shape ever stops parsing.
+
+#: Verbatim from a real M3T R-JPEG via tnv.ingest._read_exif.
+_REAL_EXIF_STRINGS = {
+    "GPS GPSLatitude": "[32, 5, 292671/5000]",
+    "GPS GPSLatitudeRef": "N",
+    "GPS GPSLongitude": "[102, 35, 241457/5000]",
+    "GPS GPSLongitudeRef": "W",
+    "GPS GPSAltitude": "478599/500",
+}
+
+
+def test_coerce_gps_dms_parses_the_stringified_shape_read_exif_returns():
+    """The production shape. This is the regression that mattered."""
+    from thermography.extract.solar.rjpeg import _coerce_gps_dms
+
+    lat = _coerce_gps_dms(_REAL_EXIF_STRINGS["GPS GPSLatitude"], ref="N")
+    lon = _coerce_gps_dms(_REAL_EXIF_STRINGS["GPS GPSLongitude"], ref="W")
+    # 32 deg 5' 58.5342" N, 102 deg 35' 48.2914" W — the 2W Permian site.
+    assert lat == pytest.approx(32.099593, abs=1e-5)
+    assert lon == pytest.approx(-102.596748, abs=1e-5)
+
+
+def test_coerce_gps_dms_still_parses_the_exifread_object_shape():
+    """The IfdTag path stays supported for any caller reading exifread directly."""
+    from thermography.extract.solar.rjpeg import _coerce_gps_dms
+
+    tag = _TagStub([_RatioStub(32, 1), _RatioStub(5, 1), _RatioStub(292671, 5000)])
+    assert _coerce_gps_dms(tag, ref="N") == pytest.approx(32.099593, abs=1e-5)
+
+
+def test_coerce_gps_dms_ref_flips_sign_on_the_string_shape():
+    from thermography.extract.solar.rjpeg import _coerce_gps_dms
+
+    north = _coerce_gps_dms("[32, 5, 292671/5000]", ref="N")
+    south = _coerce_gps_dms("[32, 5, 292671/5000]", ref="S")
+    assert south == pytest.approx(-north)
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "not a list", "[32, 5]", "[]", "[a, b, c]", "[32, 5, 1/0]"]
+)
+def test_coerce_gps_dms_rejects_junk_without_raising(raw):
+    """Unparseable -> None (the caller then skips the frame loudly), never a
+    wrong coordinate and never an exception mid-iteration."""
+    from thermography.extract.solar.rjpeg import _coerce_gps_dms
+
+    assert _coerce_gps_dms(raw, ref="N") is None
+
+
+def test_coerce_float_parses_a_stringified_rational():
+    """GPSAltitude arrives as "478599/500". float() chokes on it, so this
+    silently returned None -> `or 0.0` -> 957 m of West-Texas elevation recorded
+    as sea level, with nothing to notice."""
+    from thermography.extract.solar.rjpeg import _coerce_float
+
+    assert _coerce_float("478599/500") == pytest.approx(957.198)
+
+
+def test_coerce_float_parses_a_plain_stringified_float():
+    """XMP values arrive as signed decimal strings, e.g. "+30.566"."""
+    from thermography.extract.solar.rjpeg import _coerce_float
+
+    assert _coerce_float("+30.566") == pytest.approx(30.566)
+    assert _coerce_float("-89.90") == pytest.approx(-89.90)
+
+
+def test_pose_from_exif_on_the_real_string_shape():
+    """End-to-end on exactly what a real frame yields: a pose, with an altitude
+    that isn't silently zero."""
+    from thermography.extract.solar.rjpeg import _pose_from_exif
+
+    pose = _pose_from_exif(dict(_REAL_EXIF_STRINGS))
+    assert pose is not None
+    assert pose.lat_deg == pytest.approx(32.099593, abs=1e-5)
+    assert pose.lon_deg == pytest.approx(-102.596748, abs=1e-5)
+    assert pose.alt_m_wgs84 == pytest.approx(957.198, abs=0.01)
+
+
+# --------------------------------------------------------------------------- #
+# XMP reading (PR ε'.1) — exifread ignores the segment entirely                 #
+# --------------------------------------------------------------------------- #
+
+#: Trimmed from a real M3T frame's XMP packet (2103 bytes on the real file).
+_REAL_XMP = (
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+    ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+    '  <rdf:Description rdf:about="" xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/"\n'
+    '    drone-dji:AbsoluteAltitude="+957.198"\n'
+    '    drone-dji:RelativeAltitude="+30.566"\n'
+    '    drone-dji:GimbalRollDegree="+0.00"\n'
+    '    drone-dji:GimbalYawDegree="+89.50"\n'
+    '    drone-dji:GimbalPitchDegree="-89.90"\n'
+    '    drone-dji:FlightRollDegree="+1.20"\n'
+    '    drone-dji:FlightYawDegree="+89.30"\n'
+    '    drone-dji:FlightPitchDegree="-0.60"\n'
+    '    drone-dji:GpsStatus="Normal"/>\n'
+    ' </rdf:RDF>\n'
+    '</x:xmpmeta>'
+)
+
+
+def _write_jpeg_with_xmp(tmp_path, xmp, name="DJI_0001_T.JPG"):
+    """A file shaped enough like a real R-JPEG for the packet scan: JPEG magic,
+    the XMP packet, then filler standing in for image data."""
+    p = tmp_path / name
+    p.write_bytes(b"\xff\xd8\xff\xe1" + xmp.encode("utf-8") + b"\x00" * 2048)
+    return p
+
+
+def test_read_xmp_tags_extracts_dji_attributes(tmp_path):
+    """The tags this module's distance + pose depend on, which exifread never
+    surfaced. Values verbatim from the real 2026-07-14 Permian frame."""
+    from thermography.extract.solar.rjpeg import read_xmp_tags
+
+    tags = read_xmp_tags(_write_jpeg_with_xmp(tmp_path, _REAL_XMP))
+    assert tags["drone-dji:RelativeAltitude"] == "+30.566"
+    assert tags["drone-dji:GimbalPitchDegree"] == "-89.90"
+    assert tags["drone-dji:FlightYawDegree"] == "+89.30"
+    assert tags["drone-dji:AbsoluteAltitude"] == "+957.198"
+
+
+def test_read_xmp_tags_handles_the_element_form(tmp_path):
+    """Some firmwares write elements rather than attributes."""
+    from thermography.extract.solar.rjpeg import read_xmp_tags
+
+    xmp = (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        "<drone-dji:RelativeAltitude>+30.566</drone-dji:RelativeAltitude>"
+        "</x:xmpmeta>"
+    )
+    tags = read_xmp_tags(_write_jpeg_with_xmp(tmp_path, xmp))
+    assert tags["drone-dji:RelativeAltitude"] == "+30.566"
+
+
+@pytest.mark.parametrize(
+    "content, label",
+    [
+        (b"\xff\xd8\xff\xe0no xmp here at all", "no packet"),
+        (b"\xff\xd8<x:xmpmeta truncated with no closing tag", "unterminated"),
+        (b"", "empty file"),
+    ],
+)
+def test_read_xmp_tags_degrades_to_empty_never_raises(tmp_path, content, label):
+    """Best-effort contract: a frame without a readable packet degrades exactly
+    as it did before XMP support existed. Never raises mid-iteration over
+    ~2,000 frames."""
+    from thermography.extract.solar.rjpeg import read_xmp_tags
+
+    p = tmp_path / "f.JPG"
+    p.write_bytes(content)
+    assert read_xmp_tags(p) == {}
+
+
+def test_read_xmp_tags_missing_file_is_empty(tmp_path):
+    from thermography.extract.solar.rjpeg import read_xmp_tags
+
+    assert read_xmp_tags(tmp_path / "does-not-exist.JPG") == {}
+
+
+def test_read_xmp_scan_is_bounded(tmp_path):
+    """The scan reads a bounded prefix, not the whole file — ~2,000 frames at
+    ~2 MB each. A packet beyond the window is simply not found (degrades), which
+    is the right trade: DJI writes XMP into the JPEG header."""
+    from thermography.extract.solar.rjpeg import read_xmp_tags, _XMP_SCAN_BYTES
+
+    p = tmp_path / "late.JPG"
+    p.write_bytes(b"\x00" * (_XMP_SCAN_BYTES + 10) + _REAL_XMP.encode("utf-8"))
+    assert read_xmp_tags(p) == {}
+
+
+def test_read_exif_merges_xmp_with_exif(tmp_path, monkeypatch):
+    """The merge is the point: `_pose_from_exif` and `_per_frame_distance_m`
+    read GPS (EXIF) and drone-dji (XMP) out of ONE dict."""
+    import thermography.extract.solar.rjpeg as rjpeg_mod
+    import tnv.ingest as ingest_mod
+
+    p = _write_jpeg_with_xmp(tmp_path, _REAL_XMP)
+    monkeypatch.setattr(ingest_mod, "_read_exif", lambda _p: dict(_REAL_EXIF_STRINGS))
+    merged = rjpeg_mod.read_exif(p)
+    assert merged["GPS GPSLatitude"] == "[32, 5, 292671/5000]"      # EXIF half
+    assert merged["drone-dji:RelativeAltitude"] == "+30.566"        # XMP half
+
+
+def test_per_frame_distance_uses_real_xmp_relative_altitude(tmp_path, monkeypatch):
+    """The payoff. Without the XMP merge this fell through to DJI's 5.0 m
+    embedded default instead of the true 30.566 m standoff — worth ~2.8 C of
+    absolute temperature on a real frame."""
+    import thermography.extract.solar.rjpeg as rjpeg_mod
+    import tnv.ingest as ingest_mod
+    from thermography.extract.solar.rjpeg import _per_frame_distance_m
+
+    p = _write_jpeg_with_xmp(tmp_path, _REAL_XMP)
+    monkeypatch.setattr(ingest_mod, "_read_exif", lambda _p: dict(_REAL_EXIF_STRINGS))
+    exif = rjpeg_mod.read_exif(p)
+    distance, source = _per_frame_distance_m(exif, intake_distance_m=None)
+    assert distance == pytest.approx(30.566)
+    assert source == "exif"
