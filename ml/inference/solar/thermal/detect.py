@@ -112,19 +112,48 @@ def _get_head(head_key: str) -> Any:
 
 
 def _combine_model_versions(
-    originating: str, refining: Optional[str]
+    originating: str,
+    refining: Optional[str] = None,
+    *,
+    segmenting: Optional[str] = None,
 ) -> str:
-    """Combine originating + refining model_version into a single string.
+    """Compose a record's ``model_version`` from every model that shaped it.
 
-    Returns ``f"{originating}+refine:{refining}"`` if ``refining`` is set,
-    else ``originating`` unchanged. This is the only deviation from the
-    canonical ``"<name>-<semver>-<stage>"`` format; downstream scaffold-stage
-    parsers must split on ``"+"`` and check the originating (left) component
-    for stage gating.
+    Returns ``originating``, plus ``"+refine:<refining>"`` and
+    ``"+segment:<segmenting>"`` for whichever roles are supplied. This is the
+    only deviation from the canonical ``"<name>-<semver>-<stage>"`` format.
+
+    **This function is the publishability gate's only sense organ.**
+    ``tnv.detect._is_publishable_model_version`` splits on ``"+"`` and requires
+    **every** component to carry a ``-prod`` suffix — so a model whose version
+    reaches this function is gated, and **a model whose version does not reach it
+    is not gated at all**. (An earlier version of this docstring said downstream
+    parsers "check the originating (left) component"; that understated it — every
+    component is checked, including refiners and upstream segmenters.)
+
+    ``segmenting`` exists for the crop-to-module arc
+    (``docs/scoping/crop-to-module-arc-2026-07-15.md``), where a module segmenter
+    runs *upstream* of the heads and therefore emits no ``SolarDetection`` of its
+    own. Without stamping, such a component is **invisible to the gate**: a
+    ``-scaffold`` segmenter could decide which pixels every ``-prod`` head ever
+    sees, and the run would still be marked publishable. Worse, a module the
+    segmenter misses is never classified, emits nothing, and so cannot appear in
+    any count of what went wrong.
+
+    ⚠️ **Stamping is therefore mandatory, and a convention you must remember is a
+    convention that gets forgotten.** When the crop-to-module path lands, the
+    segmenter version must arrive here via a **keyword-only parameter with no
+    default** — the same discipline working-agreement #2 applies to
+    ``tenant_id``/``site_id``/``mission_id``, where omission is a ``TypeError`` at
+    the boundary rather than a silent hole. Passing ``segmenting=None`` must mean
+    "no segmenter ran", never "I forgot".
     """
-    if refining is None or not refining.strip():
-        return originating
-    return f"{originating}+refine:{refining}"
+    out = originating
+    if refining is not None and refining.strip():
+        out = f"{out}+refine:{refining}"
+    if segmenting is not None and segmenting.strip():
+        out = f"{out}+segment:{segmenting}"
+    return out
 
 
 # --------------------------------------------------------------------------- #

@@ -638,14 +638,34 @@ def _cross_check(label: str, toml_val: str, provenance_val: str) -> None:
 def _is_publishable_model_version(mv: str) -> bool:
     """Return True iff every component of ``mv`` carries a publishable stage suffix.
 
-    The model_version string emitted by the solar orchestrator can be in two forms:
+    ``mv`` is a ``"+"``-joined list of components. Each is
+    ``"name-semver-stage"``, optionally carrying a ``"<role>:"`` prefix:
 
     - Plain originating-head: ``"hotspot_unet-0.1.0-scaffold"``
     - Refined: ``"hotspot_unet-0.1.0-scaffold+refine:pattern_classifier-0.1.0-scaffold"``
+    - Segmented (crop-to-module arc):
+      ``"hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-scaffold"``
 
-    For a record to be publishable, BOTH the originating head AND any refiner
-    must end in a suffix from ``PUBLISHABLE_STAGE_SUFFIXES``. A prod-stage
-    head refined by a scaffold-stage classifier is NOT publishable.
+    **EVERY component must carry a publishable stage suffix** — the originating
+    head, any refiner, and any *upstream* component such as a module segmenter. A
+    prod head refined by a scaffold classifier is not publishable; neither is a
+    prod head fed by a scaffold segmenter.
+
+    **The check is role-prefix-agnostic by construction** — the suffix test runs
+    on the component, and a ``"<role>:"`` prefix cannot change what a string
+    *ends with*. That is load-bearing, not incidental: it is what lets a new
+    upstream component (the crop-to-module segmenter,
+    ``docs/scoping/crop-to-module-arc-2026-07-15.md``) be gated the day it is
+    first stamped, with no change here. **Do not "tighten" this into an
+    allow-list of known role prefixes** — an unrecognised role would then be
+    silently skipped, and a skipped component is an ungated one. Locked by
+    ``tests/test_detect.py``.
+
+    ⚠️ **This gate only sees what is STAMPED into a record's model_version.** A
+    component that emits no ``SolarDetection`` — a segmenter, say — is invisible
+    here unless its version is composed in via
+    ``ml.inference.solar.thermal.detect._combine_model_versions``. **The
+    stamping, not this function, is the weak link.**
 
     Examples (with ``PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)``):
         ``"hotspot_unet-0.1.0-prod"`` -> True
@@ -653,12 +673,17 @@ def _is_publishable_model_version(mv: str) -> bool:
         ``"hotspot_unet-0.1.0-prod+refine:pattern_classifier-0.1.0-prod"`` -> True
         ``"hotspot_unet-0.1.0-prod+refine:pattern_classifier-0.1.0-scaffold"`` -> False
         ``"hotspot_unet-0.1.0-scaffold+refine:pattern_classifier-0.1.0-prod"`` -> False
+        ``"hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-scaffold"`` -> False
     """
-    # Split on "+" — each component is "name-semver-stage" optionally prefixed by "refine:".
+    # Split on "+" — each component is "name-semver-stage", optionally "<role>:"-prefixed.
     components = mv.split("+")
     for component in components:
-        # Strip the "refine:" prefix if present (refiner components carry it).
-        stage_carrier = component[len("refine:"):] if component.startswith("refine:") else component
+        # Strip any "<role>:" prefix (refine:, segment:, ...). Cosmetic for a
+        # suffix check — a prefix can't change the ending — but it keeps the
+        # intent legible and survives a future stage test that isn't a suffix.
+        # rpartition returns ("", "", component) when there is no ":", so an
+        # unprefixed component falls through unchanged.
+        _role, _, stage_carrier = component.rpartition(":")
         if not any(stage_carrier.endswith(s) for s in PUBLISHABLE_STAGE_SUFFIXES):
             return False
     return True

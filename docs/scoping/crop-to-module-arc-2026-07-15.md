@@ -36,6 +36,33 @@ It also pays three debts at once:
 **hard prerequisite**. Nothing detects until segmentation works. And a missed module
 is a silently un-inspected module — see the gate gap below.
 
+> ## ✅ Phase 0(a) RESOLVED 2026-07-15 — stamp the segmenter into `model_version`
+>
+> Owner's call: compose the segmenter version into the record's `model_version` as
+> a `segment:` component, so the **existing** gate catches it.
+>
+> **It already works — with no behaviour change.** The gate's suffix test is
+> **prefix-agnostic by construction**: a `"<role>:"` prefix cannot alter what a
+> string *ends with*, so `"hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-scaffold"`
+> was correctly rejected before anything was written. That property was
+> **accidental, untested, and undocumented** — a plausible "tighten the parser to
+> known roles" refactor would silently skip unrecognised roles, and **a skipped
+> component is an ungated one**. It is now documented and locked by
+> `tests/test_detect.py` (mutation-checked: the allow-list refactor fails 5 tests).
+>
+> `_combine_model_versions` grows a `segmenting=` role and its docstring's stale
+> claim is fixed — it said downstream parsers "check the originating (left)
+> component", when in fact **every** component is checked.
+>
+> **⚠️ The mechanism was never the weak link — the STAMPING is.** Nothing yet
+> forces the segmenter version to reach `_combine_model_versions`; forget it and
+> the gate is blind again, silently. **When Phase 3 lands, the segmenter version
+> must arrive via a keyword-only parameter with NO default** — the discipline
+> working-agreement #2 already applies to `tenant_id`/`site_id`/`mission_id`, where
+> omission is a `TypeError` at the boundary rather than a silent hole.
+> `segmenting=None` must mean "no segmenter ran", never "I forgot". **That
+> enforcement is the open half of Phase 0(a) and lands with the crop path.**
+
 ## 🔴 The gap that must be settled first: the publishability gate is blind here
 
 `tnv/detect.py::_build_unpublishable_reasons` iterates **emitted records** and reads

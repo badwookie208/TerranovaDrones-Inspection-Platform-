@@ -937,3 +937,102 @@ def test_cli_default_force_false(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr("sys.argv", ["prog", str(site_dir)])
     assert cli() == 0
     assert call_log["force"] is False
+
+
+# --------------------------------------------------------------------------- #
+# The gate must see UPSTREAM components (crop-to-module arc)                    #
+# --------------------------------------------------------------------------- #
+#
+# WHY THESE EXIST: the crop-to-module architecture
+# (docs/scoping/crop-to-module-arc-2026-07-15.md) puts a module segmenter
+# UPSTREAM of the detection heads. An upstream component emits no
+# SolarDetection, so `_build_unpublishable_reasons` — which iterates emitted
+# records — is structurally blind to it. The agreed answer is to STAMP the
+# segmenter version into model_version as a `segment:` component so the existing
+# gate catches it.
+#
+# The gate already handles that correctly, because its suffix test is
+# prefix-agnostic. That property is LOAD-BEARING and was ACCIDENTAL — nothing
+# tested or documented it, and a plausible future "tighten the parser to known
+# role prefixes" refactor would silently re-blind the gate for any unrecognised
+# role. These tests turn the accident into a guarantee.
+
+
+@pytest.mark.parametrize(
+    "mv, expected, why",
+    [
+        # A scaffold segmenter must block a prod head — it decides which pixels
+        # the head ever sees.
+        ("hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-scaffold", False,
+         "scaffold segmenter upstream of a prod head"),
+        ("hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-candidate", False,
+         "candidate segmenter upstream of a prod head"),
+        # All-prod is the only publishable combination.
+        ("hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-prod", True,
+         "head and segmenter both prod"),
+        # A non-prod head is still blocked regardless of the segmenter.
+        ("hotspot_unet-0.1.0-candidate+segment:module_unet-0.1.0-prod", False,
+         "candidate head, prod segmenter"),
+        # All three roles at once — the shape crop-to-module + refine produces.
+        ("hotspot_unet-0.1.0-prod+refine:pattern_classifier-0.1.0-prod"
+         "+segment:module_unet-0.1.0-prod", True,
+         "head + refiner + segmenter, all prod"),
+        ("hotspot_unet-0.1.0-prod+refine:pattern_classifier-0.1.0-prod"
+         "+segment:module_unet-0.1.0-scaffold", False,
+         "head + refiner prod, segmenter scaffold"),
+    ],
+)
+def test_gate_sees_upstream_segmenter_components(mv, expected, why):
+    assert _is_publishable_model_version(mv) is expected, why
+
+
+def test_gate_is_role_prefix_agnostic_by_construction():
+    """An UNKNOWN role prefix must still be gated, not skipped.
+
+    This is the anti-regression that matters. If someone "tightens" the parser
+    into an allow-list of known roles (`refine:`, `segment:`), any future or
+    misspelled role would fall through UNCHECKED — and a skipped component is an
+    ungated one. The gate must fail closed on roles it has never heard of.
+    """
+    # A role nobody has implemented yet, at a non-prod stage: must NOT publish.
+    assert _is_publishable_model_version(
+        "hotspot_unet-0.1.0-prod+calibrate:some_future_thing-0.1.0-scaffold"
+    ) is False
+    # Same role at prod: must publish. (Fails closed, not closed-forever.)
+    assert _is_publishable_model_version(
+        "hotspot_unet-0.1.0-prod+calibrate:some_future_thing-0.1.0-prod"
+    ) is True
+
+
+def test_gate_unprefixed_components_still_work():
+    """rpartition(':') returns ('', '', s) with no colon — an unprefixed
+    component must fall through unchanged, not become empty."""
+    assert _is_publishable_model_version("hotspot_unet-0.1.0-prod") is True
+    assert _is_publishable_model_version("hotspot_unet-0.1.0-scaffold") is False
+
+
+def test_unpublishable_reason_names_the_scaffold_segmenter() -> None:
+    """The operator must be told WHICH component blocked publication — "something
+    upstream was scaffold" is not actionable at 2am."""
+    mv = "hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-scaffold"
+    reasons = _build_unpublishable_reasons(
+        rich_records=[_fake_detection(mv)],
+        seen_extractor_versions={"solar-0.1.0-prod"},
+        union_quality_flags=set(),
+        total_extractions=1,
+    )
+    assert any("module_unet-0.1.0-scaffold" in r for r in reasons), reasons
+
+
+def test_all_prod_with_segmenter_is_publishable() -> None:
+    """The positive case: a fully-prod chain including the segmenter publishes.
+    Without this, a gate that blocks everything would look like it works."""
+    reasons = _build_unpublishable_reasons(
+        rich_records=[_fake_detection(
+            "hotspot_unet-0.1.0-prod+segment:module_unet-0.1.0-prod"
+        )],
+        seen_extractor_versions={"solar-0.1.0-prod"},
+        union_quality_flags=set(),
+        total_extractions=1,
+    )
+    assert reasons == []
