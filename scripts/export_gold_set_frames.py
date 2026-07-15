@@ -161,6 +161,14 @@ def main() -> int:
     ap.add_argument("--out-dir", required=True, type=Path)
     ap.add_argument("--every", type=int, default=_DEFAULT_EVERY)
     ap.add_argument(
+        "--label-unit", choices=("affected_module", "panel_row"),
+        default="affected_module",
+        help="What the labeller draws, recorded in the manifest. "
+             "affected_module: one polygon per DEFECTIVE module (gold set). "
+             "panel_row: one polygon per PANEL ROW (module segmentation, ADR-0032) "
+             "- module instances come from subdividing the row.",
+    )
+    ap.add_argument(
         "--scale", choices=("shared", "per-frame"), default="shared",
         help="shared: one °C scale across the sample (defect/gold-set labelling). "
              "per-frame: normalise each frame to its own p1-p99 (module-segmentation "
@@ -266,7 +274,7 @@ def main() -> int:
         },
         "flights": [str(d) for d in a.frames_dir],
         "coordinate_frame": "pixel",
-        "label_unit": "affected_module",
+        "label_unit": a.label_unit,
         "detections_drawn": False,
         "frames": records,
     }
@@ -277,11 +285,25 @@ def main() -> int:
     print(f"\nwrote {len(records)} frame pairs to {a.out_dir}")
     if missing_pairs:
         print(f"  WARNING: {missing_pairs} frames had no _V pair - thermal only")
-    print("  manifest.json records the shared colour scale; the labels are only")
-    print("  interpretable against it.")
-    print("\nNext: load the thermal/ dir into CVAT, label ONE POLYGON PER AFFECTED")
-    print("MODULE (not per blob), and export. Do not look at the detector's output")
-    print("first — blind labelling is what makes recall measurable.")
+    if a.scale == "shared":
+        print("  manifest.json records the shared colour scale; the labels are only")
+        print("  interpretable against it.")
+    else:
+        print("  manifest.json records each frame's own render scale; a polygon is")
+        print("  only interpretable against the render it was drawn on.")
+    print("")
+    print("Next: load the thermal/ dir into CVAT and label, then export.")
+    if a.label_unit == "affected_module":
+        print("  Unit: ONE POLYGON PER AFFECTED MODULE (not per blob).")
+        print("  Do NOT look at the detector's output first - blind labelling is")
+        print("  what makes recall measurable rather than only precision.")
+    else:
+        print("  Unit: ONE POLYGON PER PANEL ROW (~6/frame), NOT per module.")
+        print("  Module instances come from subdividing each row along its long")
+        print("  axis using the site plan's pitch - see ADR-0032.")
+        print("  Trace the ROW, hot spots included: the mask must come from")
+        print("  STRUCTURE, never temperature. The row's own shadow is COLDER than")
+        print("  the panels, so 'cold = panel' is not merely risky here - it is wrong.")
     return 0
 
 
