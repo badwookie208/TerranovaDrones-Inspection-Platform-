@@ -7,9 +7,10 @@ R1 Permian validation.
 
 ## Why this exists now
 
-`tnv detect` ran on real customer data for the first time on 2026-07-15 and
-produced 260 raw detections over 20 real Permian frames. **We have no way to know
-whether any of them are real.**
+`tnv detect` ran on **all 1,973 real Permian frames** on 2026-07-15 — 1,973/1,973
+extracted, 15m41s, 477 ms/frame, no crash — and produced **24,462 detections**
+(12,432 hotspot, 12,030 soiling). **We have no way to know whether any of them are
+real**, and the evidence below says most of them are not.
 
 That was always going to be true, but it used to be somebody else's problem: the
 train-detectors arc planned to score the in-house detector against **DJI Terra as
@@ -21,6 +22,95 @@ So the gold set is no longer the "proper but expensive" option. **It is the only
 option.** It is the thing that turns `hotspot_unet-0.2.0-candidate` into something
 that could ever be `-prod`, and the only thing standing between us and shipping
 detections nobody has checked.
+
+## What the full run actually showed (2026-07-15)
+
+Two **distinct** failure modes surfaced. Keeping them apart is the whole point of
+this section, because only one of them is the gold set's job.
+
+### Failure mode 1 — the detector appears to over-fire by ~an order of magnitude
+
+Your own site plan (from Ørsted's documentation) predicts **100–290 anomalies per
+block** of 9,676 modules → **13,500–39,150 for the entire 420 MW / 1.31 M-module
+site**.
+
+This flight imaged somewhere between ~2 and ~10 blocks' worth of array (1,973
+frames × ~4.5 m advance ≈ 8.9 km of path at a ~28 m swath; the exact figure depends
+on line spacing we haven't reconstructed). It produced **11,285 unique anomalies at
+the production dedup tolerance** — roughly what the **whole site** is predicted to
+have, from a small fraction of it. Even at the most forgiving 10 m tolerance it is
+770, still several times the top-end prediction for the ground covered.
+
+The ΔT distribution agrees:
+
+| ΔT | share of 24,462 |
+|---|---|
+| median | **7.32 °C** |
+| ≥ 5 °C | 79.0% |
+| **≥ 10 °C** | **18.8%** |
+| ≥ 15 °C | 1.7% |
+| ≥ 20 °C | 0.2% |
+
+Industry practice treats **ΔT ≥ 10 K** as an actionable hotspot. **79% of
+detections sit below that.** The detector looks like it is firing on thermal
+texture, not defects. (Max ΔT is 59.18 °C — that tail is probably real signal, or a
+genuinely hot object like an inverter or a vehicle.)
+
+**Caveat, and it is the same caveat as everything else today:** this is *inference
+from priors* (expected defect rate, IEC ΔT convention), not measurement. It is a
+strong hunch, not a number. **Converting it into a number is exactly what the gold
+set is for.** Do not quote "the detector over-fires 40×" as a fact; it is currently
+somewhere between ~4× and ~50× and we cannot narrow it without labels.
+
+### Failure mode 2 — the anomaly COUNT is tolerance-determined, not data-determined
+
+This one is **not** a detector problem and the gold set will **not** fix it.
+
+Unique-anomaly count as a function of the dedup tolerance, on the same 24,462
+detections:
+
+| tolerance | unique | dedup ratio |
+|---|---|---|
+| 0.5 m | 22,761 | 1.1× |
+| 1.0 m | 18,932 | 1.3× |
+| **2.0 m** ← `cluster_anomalies` default | **11,285** | 2.2× |
+| 3.0 m | 6,588 | 3.7× |
+| 5.0 m | 2,748 | 8.9× |
+| 10.0 m | 770 | 31.8× |
+
+**A 15× swing between 2 m and 10 m.** The count that would headline any inspection
+report is set by a parameter, not by the plant.
+
+The cause is the **no-RTK decision, and it has a cost we had not articulated**.
+`tnv/cluster.py` merges at `DEFAULT_SPATIAL_TOLERANCE_M = 2.0` and its own docstring
+justifies that by assuming *"adjacent-frame overlap at 40m AGL with 80% side overlap
+covers ~0.2m steps"*. That assumption holds for an RTK flight. **This flight has
+1–3 m GPS error — larger than the merge tolerance itself.** So:
+
+- the same physical defect seen across ~5 frames scatters *wider* than the merge
+  radius → **under-merges** → count inflates;
+- genuinely distinct neighbouring modules ~1–2 m apart fall *inside* it →
+  **over-merges** → count deflates and two defects become one.
+
+Both at once, unpredictably. **This is a much stronger argument for the RTK module
+than "coordinates are 1–3 m off"** — without RTK, cross-frame dedup does not work,
+so the anomaly count is unreliable no matter how good the detector gets.
+
+### Why this sharpens the gold-set design
+
+**A per-frame, pixel-space gold set sidesteps failure mode 2 entirely.** Labelling
+and matching inside a single frame never touches GPS, so detection quality can be
+measured honestly *today*, on a non-RTK flight, while the count problem stays open.
+
+That is a second, independent argument for the pixel-space recommendation below —
+and it means this arc must be explicit about its own scope:
+
+- **The gold set answers:** does the detector fire on real defects? (precision) What
+  does it miss? (recall) At what ΔT threshold does precision become acceptable?
+- **The gold set does NOT answer:** is the anomaly *count* right? That needs RTK, or
+  a fundamentally different dedup (e.g. frame-to-frame feature matching rather than
+  GPS proximity). **Separate arc. Do not let a good F1 be read as a trustworthy
+  count.**
 
 ## The contract already exists — and has never been used
 
@@ -115,19 +205,30 @@ The flight is 1,973 frames at 80/80 overlap. Consecutive frames advance ~20% of 
 spatially independent. Every 50th frame is ~225 m apart — comfortably independent,
 and spreads ~39 frames across the whole ~8.9 km flight path.
 
-**~39 frames is roughly the right number:**
+**~39 frames is roughly the right number** (revised against the full-run numbers,
+which are better evidence than the 20-frame extrapolation):
 
-- The 20-frame smoke run gave 260 raw detections ≈ 13/frame, but at ~5× overlap
-  that is **~2.6 unique anomalies per independent frame**.
-- 39 independent frames ≈ **~100 ground-truth anomalies**.
-- **Precision** at ±10% (95% CI, p≈0.7) needs n ≈ 81 labelled detections. 39 frames
-  yields ~500 raw detections — ample.
-- **Recall** ±~9% at ~100 GT anomalies. Enough for a first honest figure; not
-  enough to split by defect class.
+- The full run gives **24,462 detections / 1,973 frames = 12.4 detections per
+  frame**. 39 frames → **~484 predictions** for the matcher to adjudicate.
+- **Precision** at ±10% (95% CI) needs n ≈ 81 predictions. 484 is ample — precision
+  will be the *tightly*-bounded number, which is convenient, because if failure
+  mode 1 is real then precision is the number that will be embarrassing.
+- **Recall** is the binding constraint, and its size depends on the true anomaly
+  count per frame — which is exactly what we don't know. If the detector really
+  over-fires ~10×, true anomalies are ~1–2 per frame → 39 frames ≈ **40–80 GT
+  anomalies** → recall ±~10–15%. Adequate for a first figure; **not** enough to
+  split by defect class.
+- **If GT comes in far below ~40**, extend the sample (every 25th frame → ~79
+  frames) rather than reporting a recall with a CI wider than the estimate.
 
-**Effort: ~39 frames × 3–5 min ≈ 2–3.5 hours** of labelling. That is the real cost
-and it is one afternoon, which is why this is worth doing rather than deferring
-again.
+**Crucially, nobody adjudicates 484 detections by hand.** Label the GT blind, then
+`hotspot_instance_f1` derives precision *and* recall by Hungarian matching. The
+human cost is exhaustive GT labelling only.
+
+**Effort: ~39 frames × 3–5 min ≈ 2–3.5 hours.** One afternoon, which is why this is
+worth doing rather than deferring again — especially now that the full run suggests
+the answer may be "this detector is not usable", which is a cheap thing to find out
+and an expensive thing to discover after shipping.
 
 **The sample must be systematic (every Nth), never cherry-picked.** Picking
 interesting-looking frames is how you get a flattering number that means nothing.
@@ -223,6 +324,17 @@ Say that out loud in the model card when the row is added.
    imagery** (the site plan is already kept out of the repo). Crops of a customer's
    array are customer data. Committing `.gt.json` polygons may be fine; committing
    crops probably is not. Needs a call before Phase 1 writes anything.
+7. **Should the gold set also fix a ΔT operating threshold?** 79% of detections are
+   below the 10 K industry convention. A gold set makes precision-vs-ΔT plottable,
+   so the honest output may be less "F1 = x" and more "at ΔT ≥ N, precision is
+   acceptable and recall costs you M%". That is arguably a *more useful* deliverable
+   than a single F1, and it is nearly free once labels exist. It also raises whether
+   ΔT thresholding belongs in the model or in `tnv/classify.py` severity.
+8. **Does the count problem block `-prod` independently of the gold set?** Failure
+   mode 2 means the anomaly count is unreliable on any non-RTK flight regardless of
+   detector quality. If a customer deliverable leads with a count, then a good F1
+   is **necessary but not sufficient** for `-prod`. Someone should decide whether
+   `-prod` promotion is gated on RTK, on a dedup rework, or neither.
 
 ## Related
 
