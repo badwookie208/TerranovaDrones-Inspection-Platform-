@@ -53,7 +53,7 @@ said *75 ft AGL (~23 m), ~3.3 cm/px*; `drone-dji:RelativeAltitude` reads
   it and its inspection was deleted.
 
 Everything below is **local-first** (local DB + LocalStore). Prod/customer-portal
-walk is a separate, deliberate step (see §5).
+walk is a separate, deliberate step (see §6).
 
 ## 1. Pre-Terra gate — run on the raw DJI frames (before any processing)
 
@@ -106,11 +106,20 @@ bypass        = true
 bypass_reason = "M3T flown without the RTK module; ~1-3 m GPS knowingly accepted"
 ```
 
-> **Status 2026-07-15:** run on a 20-frame subset — **20/20 frames extract**
-> (real °C, real GPS, real 30.566 m per-frame distance from XMP), `rtk_lost`
-> correctly downgrades, `gsd_unknown` clears. **0 detections**, blocked solely on
-> `irradiance_too_low`. See "Still yours to decide" — it needs your numbers, not
-> more code.
+> ## ✅ R1 RESULT — full run completed 2026-07-15
+>
+> **All 1,973 frames: 1,973/1,973 extracted, 15m41s, 477 ms/frame, exit 0, no
+> crash** across ~4 GB of SD-card reads. Real °C, real GPS, real per-frame
+> 30.566 m distance from XMP, real nadir pose. `rtk_lost` → `rtk_absent_acknowledged`,
+> `gsd_unknown` cleared, run correctly marked **UNPUBLISHABLE** (candidate model +
+> non-prod extractor). **The mechanism is proven end to end.**
+>
+> **24,462 detections** (12,432 hotspot, 12,030 soiling) — and they are **not
+> credible**. See §5.
+>
+> Note: `irradiance_w_per_m2 = 0` blocked every frame on the first attempt. `0`
+> means *measured zero*; **omit the key** to mean "unknown" (soft
+> `irradiance_unknown`, detection runs). See `preflight-iec-intake-gap-2026-07-15.md`.
 ```bash
 tnv detect <site_dir>     # HotspotUNet over real °C → analysis/raw_anomalies.json
 tnv analyze <site_dir>
@@ -131,11 +140,70 @@ there; do not promote the model to `prod` to make the gate quiet.
 That oracle does not exist (see the correction memo). The harness will run against
 synthetic Terra data and report meaningless agreement numbers. **Don't.**
 
-Validating detection quality without an oracle is now an open problem — likely
-manual review of block 001's detections against the raw imagery. That's the honest
-version of "review before continuing", and it's a scoping question, not a step.
+Validating detection quality without an oracle is now an open problem — and after
+the full run it is the *central* one (§5). **Scoped in
+`docs/scoping/gold-set-arc-2026-07-15.md`**: a hand-labelled, per-frame,
+pixel-space gold set feeding the already-existing (and never-used)
+`ml/eval/solar/thermal/evaluate.py` contract. Do NOT re-point `tnv shadow` at it —
+point-haversine matching at a 5 m tolerance is meaningless when GPS error is 1-3 m.
 
-## 5. (Deliberate, later) prod + customer-portal walk
+## 5. What R1 actually found — read this before trusting any number
+
+**Proven:** the mechanism. Real R-JPEG → real °C → real GPS/pose/distance →
+HotspotUNet, 1,973/1,973 frames, no crash. That was the gated unknown and it is
+gone.
+
+**Not proven, and looking bad:** the detections. Two **distinct** problems —
+keeping them apart matters, because they have different fixes.
+
+### 5a. The detector appears to over-fire by ~an order of magnitude
+
+The site plan predicts **100–290 anomalies per block** → **13,500–39,150 for the
+entire 420 MW / 1.31 M-module site**. This flight imaged ~2–10 blocks' worth of
+array and produced **11,285 unique anomalies at the production dedup tolerance** —
+about what the *whole site* should have.
+
+ΔT agrees: **median 7.32 °C; 79% of detections below the 10 K industry hotspot
+convention**; only 1.7% above 15 °C. That looks like firing on thermal texture, not
+defects. And **12,030 of 24,462 came from `soiling_detector-0.1.0-scaffold`** — half
+the output is from a model that isn't a model.
+
+⚠️ **This is a hunch, not a measurement.** It is inference from priors (expected
+defect rate, IEC ΔT convention) — the exact move that produced this arc's other
+failures. The over-firing factor is somewhere between ~4× and ~50× and **cannot be
+narrowed without labels**. Converting it to a number is what
+`gold-set-arc-2026-07-15.md` is for. Do not quote a factor as fact.
+
+### 5b. The anomaly COUNT is tolerance-determined, not data-determined
+
+Unique anomalies from the same 24,462 detections, by dedup tolerance:
+
+| tolerance | unique |
+|---|---|
+| 1.0 m | 18,932 |
+| **2.0 m** ← `cluster_anomalies` default | **11,285** |
+| 3.0 m | 6,588 |
+| 5.0 m | 2,748 |
+| 10.0 m | 770 |
+
+**A 15× swing.** The number that would headline an inspection report is set by a
+parameter, not by the plant.
+
+**Cause: the no-RTK decision, and this is a cost we had not articulated.**
+`tnv/cluster.py` merges at 2.0 m, justified by its docstring assuming *"~0.2 m
+frame-to-frame steps"* — true for an RTK flight. **This flight's GPS error is 1–3 m,
+larger than the merge tolerance itself**, so it under-merges (one defect across ~5
+frames scatters wider than the radius → count inflates) *and* over-merges (distinct
+neighbouring modules ~1–2 m apart fall inside it → two defects become one), at once
+and unpredictably.
+
+**This is a far stronger argument for the RTK module than "coordinates are 1–3 m
+off": without RTK, cross-frame dedup does not work, so the anomaly count is
+unreliable no matter how good the detector gets.** A gold set will not fix it —
+that is a separate arc (RTK, or dedup by frame-to-frame feature matching rather
+than GPS proximity).
+
+## 6. (Deliberate, later) prod + customer-portal walk
 
 The local pass proves **correctness**. To also close the standing "never
 browser-walked on real prod data" gap, repeat against **prod** under an isolated
@@ -189,5 +257,5 @@ PY
   `terra-premise-correction-2026-07-15.md`).
 - **Asset tree** — none seeded, so defects stay `unmapped`. Fine for validation;
   seed a module tree later if you want per-module mapping.
-- **Detection validation without an oracle** — see §4. Open question.
-- **Prod portal walk** — §5, when you're ready.
+- **Detection validation without an oracle** — see §4 + §5. Now scoped in `gold-set-arc-2026-07-15.md`.
+- **Prod portal walk** — §6, when you're ready.
