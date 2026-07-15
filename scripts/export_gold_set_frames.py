@@ -17,9 +17,17 @@ Design decisions worth knowing
 ------------------------------
 * **No detections are drawn.** The labeller must not see the model's output before
   labelling — anchoring on it turns recall into precision. Label blind, compare after.
-* **One fixed temperature scale across the whole sample**, computed from the real
-  °C and recorded in the manifest. Per-frame autoscaling would make identical
-  hardware look different from frame to frame and silently bias the labelling.
+* **Two scaling modes, because the two jobs genuinely disagree** (``--scale``):
+  * ``shared`` (default) — one fixed °C scale across the whole sample, recorded in
+    the manifest. Right for **defect/gold-set labelling**, where identical hardware
+    must look identical frame-to-frame or the labeller is silently biased, and where
+    a polygon is only interpretable against a known scale.
+  * ``per-frame`` — each frame normalised to its own p1–p99. Right for **module
+    segmentation labelling**, for two reasons: it maximises structural contrast
+    (which is all a row polygon needs), and it matches the per-frame-normalised
+    training tiles from ADR-0032. A shared scale across seasons would crush both
+    flights: July runs 22.5–53.6 °C and January −2.9–40.5 °C, so one scale spanning
+    both leaves each frame using half the range.
 * **Systematic sampling (every Nth), never cherry-picked.** At 80/80 overlap frames
   advance ~4.5 m, so frames ≥5 apart are spatially independent; the default of 50
   (~225 m) is comfortably clear of that and spreads the sample over the whole path.
@@ -54,6 +62,13 @@ _SCALE_PCTL = (1.0, 99.0)
 
 #: Default sampling stride. See "systematic sampling" above.
 _DEFAULT_EVERY = 50
+
+# NOTE — console output is ASCII-only on purpose. This is a Windows operator
+# platform and the default console codepage is cp1252, which has no U+26A0 ("!"
+# in a triangle) and no arrows. Printing one raises UnicodeEncodeError, which
+# means a decorated warning CRASHES AT THE MOMENT IT FIRES — the one moment it
+# had a job to do. (Degree sign U+00B0 is in cp1252 and is fine.) Locked by
+# tests/test_export_gold_set_frames.py.
 
 
 def _sha256(path: Path) -> str:
@@ -139,15 +154,37 @@ def _render_thermal(data, vmin: float, vmax: float, out: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--frames-dir", required=True, type=Path)
+    ap.add_argument(
+        "--frames-dir", required=True, type=Path, action="append",
+        help="Folder of DJI frames. Repeat to sample ACROSS flights — see below.",
+    )
     ap.add_argument("--out-dir", required=True, type=Path)
     ap.add_argument("--every", type=int, default=_DEFAULT_EVERY)
+    ap.add_argument(
+        "--scale", choices=("shared", "per-frame"), default="shared",
+        help="shared: one °C scale across the sample (defect/gold-set labelling). "
+             "per-frame: normalise each frame to its own p1-p99 (module-segmentation "
+             "labelling; matches the ADR-0032 tile encoding).",
+    )
     a = ap.parse_args()
 
     _refuse_if_inside_repo(a.out_dir)
 
-    frames = _sample_frames(a.frames_dir, a.every)
-    print(f"sampling every {a.every}th frame -> {len(frames)} frames")
+    # Sampling across flights is how the corpus stops being validated at one sun
+    # angle. The two Permian flights differ in season, time, tracker tilt, flight
+    # heading AND absolute temperature range (a January panel is colder than July
+    # ground) — which is exactly the variation a structure-based segmenter must
+    # survive, and exactly what one flight cannot teach. See ADR-0032.
+    frames: list[Path] = []
+    records_src: dict[str, str] = {}
+    for d in a.frames_dir:
+        got = _sample_frames(d, a.every)
+        print(f"  {d}: every {a.every}th -> {len(got)} frames")
+        for g in got:
+            records_src[g.stem] = str(d)
+        frames.extend(got)
+    print(f"sampling every {a.every}th frame -> {len(frames)} frames "
+          f"across {len(a.frames_dir)} flight(s)")
 
     thermal_dir = a.out_dir / "thermal"
     rgb_dir = a.out_dir / "rgb"
@@ -161,11 +198,20 @@ def main() -> int:
         celsius[f.stem] = _celsius_for(f)
         if i % 10 == 0 or i == len(frames):
             print(f"  {i}/{len(frames)}")
-    stacked = np.concatenate([v.ravel() for v in celsius.values()])
-    vmin = float(np.percentile(stacked, _SCALE_PCTL[0]))
-    vmax = float(np.percentile(stacked, _SCALE_PCTL[1]))
-    print(f"  shared scale: {vmin:.2f} .. {vmax:.2f} °C "
-          f"(p{_SCALE_PCTL[0]:g}..p{_SCALE_PCTL[1]:g} over {len(frames)} frames)")
+    if a.scale == "shared":
+        stacked = np.concatenate([v.ravel() for v in celsius.values()])
+        vmin = float(np.percentile(stacked, _SCALE_PCTL[0]))
+        vmax = float(np.percentile(stacked, _SCALE_PCTL[1]))
+        print(f"  shared scale: {vmin:.2f} .. {vmax:.2f} °C "
+              f"(p{_SCALE_PCTL[0]:g}..p{_SCALE_PCTL[1]:g} over {len(frames)} frames)")
+        if (vmax - vmin) > 35.0:
+            print("  WARNING: that is a very wide shared scale - are you mixing seasons? "
+                  "For module-segmentation labelling use --scale per-frame; a scale "
+                  "spanning two seasons leaves every frame using half the range.")
+    else:
+        vmin = vmax = None  # resolved per frame below
+        print(f"  per-frame scale: each frame normalised to its own "
+              f"p{_SCALE_PCTL[0]:g}..p{_SCALE_PCTL[1]:g}")
 
     # --- pass 2: render + pair + manifest.
     print("pass 2/2: rendering...")
@@ -173,8 +219,13 @@ def main() -> int:
     missing_pairs = 0
     for f in frames:
         data = celsius[f.stem]
+        if a.scale == "per-frame":
+            f_vmin = float(np.percentile(data, _SCALE_PCTL[0]))
+            f_vmax = float(np.percentile(data, _SCALE_PCTL[1]))
+        else:
+            f_vmin, f_vmax = vmin, vmax
         t_out = thermal_dir / f"{f.stem}.png"
-        _render_thermal(data, vmin, vmax, t_out)
+        _render_thermal(data, f_vmin, f_vmax, t_out)
 
         rgb_src = _rgb_pair_for(f)
         rgb_out = None
@@ -195,19 +246,25 @@ def main() -> int:
             "shape": [int(data.shape[0]), int(data.shape[1])],
             "temp_min_c": float(data.min()),
             "temp_max_c": float(data.max()),
+            # The scale this frame was RENDERED at. A polygon is only
+            # interpretable against the render it was drawn on.
+            "render_vmin_c": f_vmin,
+            "render_vmax_c": f_vmax,
+            "source_flight": Path(records_src[f.stem]).name,
         })
 
     manifest = {
         "schema_version": 1,
-        "frames_dir": str(a.frames_dir),
-        "every_nth": a.every,
+                "every_nth": a.every,
         "n_frames": len(records),
         # The scale is recorded because the labels are only interpretable against
         # it — a polygon drawn on a differently-scaled render means something else.
         "colour_scale": {
-            "vmin_c": vmin, "vmax_c": vmax,
+            "mode": a.scale,
+            "vmin_c": vmin, "vmax_c": vmax,   # null when mode == "per-frame"
             "percentiles": list(_SCALE_PCTL), "colormap": "inferno",
         },
+        "flights": [str(d) for d in a.frames_dir],
         "coordinate_frame": "pixel",
         "label_unit": "affected_module",
         "detections_drawn": False,
@@ -219,7 +276,7 @@ def main() -> int:
 
     print(f"\nwrote {len(records)} frame pairs to {a.out_dir}")
     if missing_pairs:
-        print(f"  ⚠ {missing_pairs} frames had no _V pair — thermal only")
+        print(f"  WARNING: {missing_pairs} frames had no _V pair - thermal only")
     print("  manifest.json records the shared colour scale; the labels are only")
     print("  interpretable against it.")
     print("\nNext: load the thermal/ dir into CVAT, label ONE POLYGON PER AFFECTED")
