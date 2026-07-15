@@ -1,5 +1,19 @@
 """DJI Terra output parsing — operator-side port of the backend parser.
 
+.. warning::
+
+   **This parser has no real producer.** DJI Terra has no PV thermal inspection
+   capability in any version — it never emits a defect CSV. The format parsed
+   here was inferred, never observed; the fixture it was built against
+   (``terranova/backend/tests/fixtures/terra_sample/``) is self-described as
+   synthetic. See ``docs/scoping/terra-premise-correction-2026-07-15.md``.
+
+   Kept in place pending a decision on whether to re-point it at a real
+   third-party defect export or delete it. **Do not build on it, and do not read
+   its green tests as evidence that Terra ingestion works** — they prove the
+   parser reads what we imagined, not what exists. Production defect detection is
+   in-house (``ml/inference/*`` via ``source_type="rjpeg_frame"``).
+
 Faithful port of ``terranova/backend/app/ingestion/terra_parser.py`` into the
 operator package. The operator (``tnv``/``ml``) is import-isolated from the
 backend — they run in separate venvs and ``tnv`` never imports
