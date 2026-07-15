@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -207,8 +208,8 @@ def extract_thermal_frame(
             continue
 
         # --- Radiometric inversion ---
-        # PR β' of the SDK-shim arc wired the flir branch; dji + workswell
-        # still raise NotImplementedError until PR γ' (SDK bindings).
+        # PR β' wired the flir branch; PR γ'/ε' wired dji end-to-end.
+        # workswell still raises NotImplementedError (no public binding).
         reflected_temp = calibration.get(
             "reflected_apparent_temp_c", ambient.air_temp_c
         )
@@ -486,9 +487,9 @@ def _invert_radiometric(
                 ) / (ε * τ_atm * τ_optics)
 
     The full equation is in IEC 60584-2 / FLIR's published Planck-based
-    model. R, B, F, O are read from EXIF (FLIR via :mod:`flirpy`) or via
-    the DJI Thermal SDK (PR γ' of the SDK-shim arc — currently
-    `NotImplementedError`).
+    model. R, B, F, O are read from EXIF (FLIR via :mod:`flirpy`); the DJI
+    path doesn't expose them — the SDK does the inversion internally and
+    hands back °C (PR γ'/ε' of the SDK-shim arc).
 
     The operator-supplied environment values (emissivity, distance,
     ambient/reflected temp, RH, pressure) override whatever the camera
@@ -632,10 +633,19 @@ def _build_dji_measurement_params(
     internals. ``0.0`` / negative / ``None`` pressure skips the scaling.
 
     Pure function — testable without touching the real SDK.
+
     Distance ``None`` is the PR α's "operator didn't enter a value"
-    sentinel from intake; in that case we pass 0.0 to the SDK which
-    falls back to DJI's embedded default distance from the per-image
-    metadata.
+    sentinel from intake, normalised here to ``0.0``. **0.0 means UNSET,
+    not "zero metres", and is never sent to the SDK as-is** —
+    :func:`_run_dji_inversion` substitutes the value embedded in the
+    R-JPEG.
+
+    (Until PR ε' this docstring claimed 0.0 made the SDK "fall back to
+    DJI's embedded default distance". Measured against the real binary
+    on 2026-07-15: it does not. ``dirp_set_measurement_params`` rejects
+    0.0 outright with ``DIRP_ERROR_INVALID_PARAMS`` (-3), so every frame
+    of a no-distance flight would have failed. The fallback is real now
+    because we perform it ourselves.)
 
     PR γ.5 of the SDK-shim arc reuses this helper from the solar
     per-frame R-JPEG path — see
@@ -659,6 +669,217 @@ def _build_dji_measurement_params(
     }
 
 
+# ---------------------------------------------------------------------------
+# Native libdirp binary resolution (PR ε' of the SDK-shim arc)
+# ---------------------------------------------------------------------------
+# The pip `dji_thermal_sdk` package is ctypes scaffolding only — it carries no
+# native code. DJI's `libdirp` binary must be loaded and handed to the wrapper
+# via `set_dirp_dll(...)` before any `dirp_*` call resolves (the wrapper looks
+# functions up off a module-global it initialises to "").
+#
+# Operator posture (strategic priority #2 — a fresh hire with no computer
+# experience must be able to run this; no env vars in the operator flow): probe
+# the DJI Thermal Analysis Tool install, which ships libdirp alongside the
+# helper DLLs it needs. An operator processing DJI thermal data has DTAT
+# installed already, so the common case needs zero setup. An explicit path in
+# ~/.tnv/dji_sdk.toml overrides the probe for anyone using the standalone SDK
+# download from DJI's developer portal instead.
+#
+# Licence posture unchanged (see requirements-dji.txt): we never redistribute
+# the binary. We load whatever DJI-licensed copy is already on the machine.
+
+#: Native radiometric binary filename per ``sys.platform``.
+_LIBDIRP_FILENAMES: dict[str, str] = {
+    "win32": "libdirp.dll",
+    "linux": "libdirp.so",
+    "darwin": "libdirp.dylib",
+}
+
+#: Home-relative globs probed for a DTAT-bundled libdirp, in priority order.
+#: The DTAT major version is globbed (``Tool *``) so an upgrade doesn't silently
+#: break discovery. Windows-only by design: these are the layouts we have
+#: actually observed. On other platforms discovery finds nothing and the
+#: operator supplies a path via ~/.tnv/dji_sdk.toml — an honest "we don't know"
+#: beats probing invented paths.
+_DTAT_LIBDIRP_GLOBS: tuple[str, ...] = (
+    "AppData/Local/DJI Thermal Analysis Tool */resources/app/dist/electron"
+    "/renderer/dll_lib/x64-release/libdirp.dll",
+    "AppData/Local/DJI Thermal Analysis Tool */resources/app/node_modules/dtat"
+    "/dll_lib/x64-release/libdirp.dll",
+)
+
+
+def _dji_sdk_config_path() -> Path:
+    """Return ``~/.tnv/dji_sdk.toml`` — the operator's optional libdirp override.
+
+    Machine-level, not site-level: which copy of a native binary this box has is
+    a property of the box, not of the site being processed. Same OS-user-level
+    posture (and directory) as ``tnv.last_aircraft_cache``.
+    """
+    return Path.home() / ".tnv" / "dji_sdk.toml"
+
+
+def _configured_libdirp_path() -> Optional[Path]:
+    """Read ``libdirp_path`` from ~/.tnv/dji_sdk.toml, or ``None``.
+
+    **No file means "not configured"** → fall through to auto-discovery.
+    **A file we can't parse means "configured wrong"** → raise, don't guess. An
+    operator only writes this file to pin a *specific* SDK build; silently
+    downgrading them to whatever DTAT happens to bundle would attribute every
+    temperature in the report to a binary they didn't choose. Same reasoning as
+    the configured-but-missing path in :func:`_resolve_libdirp_path`: a typo the
+    operator can't see must not become a number they trust.
+
+    The unparseable cases are more varied than they look. TOML basic strings
+    take backslash escapes, so the *natural* Windows paste —
+    ``libdirp_path = "C:\\Users\\me\\libdirp.dll"`` — is a TOMLDecodeError on
+    ``\\U``; and a file Notepad saved as "Unicode" is UTF-16, which surfaces as
+    UnicodeDecodeError from ``tomllib``'s internal decode. Catching ``ValueError``
+    covers both (TOMLDecodeError and UnicodeDecodeError are each subclasses).
+    """
+    import tomllib
+
+    path = _dji_sdk_config_path()
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise NotImplementedError(
+            f"Could not read the DJI SDK config at {path}: {exc}. "
+            "Fix or delete the file. Note a Windows path needs forward slashes "
+            "or a literal (single-quoted) TOML string, and the file must be "
+            "UTF-8:\n"
+            "    libdirp_path = 'C:\\path\\to\\libdirp.dll'"
+        ) from exc
+    raw = data.get("libdirp_path")
+    if not raw or not isinstance(raw, str):
+        return None
+    return Path(raw.strip())
+
+
+def _dtat_version_key(path: Path) -> tuple[int, ...]:
+    """Sort key extracting DTAT's numeric version from an install path.
+
+    ``"DJI Thermal Analysis Tool 10"`` must beat ``"...Tool 3"``. A plain
+    lexicographic sort gets that backwards the day DJI ships v10, silently
+    pinning us to the older binary — so key on the parsed integers instead.
+    Unparseable → ``(-1,)``, sorting below any real version.
+    """
+    import re
+
+    for part in reversed(path.parts):
+        m = re.search(r"Tool\s+(\d+(?:\.\d+)*)", part)
+        if m:
+            return tuple(int(n) for n in m.group(1).split("."))
+    return (-1,)
+
+
+def _discover_libdirp_path() -> Optional[Path]:
+    """Probe known DJI Thermal Analysis Tool installs for a bundled libdirp.
+
+    Returns the highest-versioned hit, or ``None`` when nothing is found. The
+    choice must be deterministic when several DTAT versions are installed: an
+    older libdirp may predate ``dirp_measure_ex``, and the wrapper's lookup
+    failure for a missing symbol surfaces as an opaque ``TypeError`` nowhere
+    near our error surface.
+    """
+    if sys.platform != "win32":
+        return None
+    home = Path.home()
+    for pattern in _DTAT_LIBDIRP_GLOBS:
+        try:
+            hits = sorted(home.glob(pattern), key=_dtat_version_key)
+        except OSError:  # pragma: no cover — unreadable dir mid-walk
+            continue
+        if hits:
+            return hits[-1]
+    return None
+
+
+def _resolve_libdirp_path() -> Path:
+    """Locate the native libdirp binary: config override → DTAT auto-discovery.
+
+    Raises ``NotImplementedError`` with an actionable, GUI-first hint when it
+    can't be found — same clean not-installed error surface the rest of this
+    module keeps. Lifted into its own helper so tests can force either posture
+    without depending on what happens to be installed on the test machine.
+    """
+    configured = _configured_libdirp_path()
+    if configured is not None:
+        if configured.is_file():
+            return configured
+        raise NotImplementedError(
+            f"DJI Thermal SDK native binary (libdirp) not found at "
+            f"{configured} — the path configured in {_dji_sdk_config_path()}. "
+            "Fix the `libdirp_path` value or delete it to fall back to "
+            "auto-discovery of a DJI Thermal Analysis Tool install."
+        )
+
+    discovered = _discover_libdirp_path()
+    if discovered is not None:
+        logger.info("Using DTAT-bundled libdirp at %s", discovered)
+        return discovered
+
+    expected = _LIBDIRP_FILENAMES.get(sys.platform, "libdirp")
+    raise NotImplementedError(
+        "DJI Thermal SDK native binary (libdirp) is required to read "
+        "temperatures out of DJI R-JPEGs, and none was found. Either:\n"
+        "  (a) install the DJI Thermal Analysis Tool — it bundles the binary "
+        "and is auto-detected, no further setup; or\n"
+        f"  (b) download the DJI Thermal SDK from DJI's developer portal and "
+        f"point us at its {expected} by creating "
+        f"{_dji_sdk_config_path()} containing:\n"
+        f'      libdirp_path = "/full/path/to/{expected}"\n'
+        "See requirements-dji.txt."
+    )
+
+
+def _load_native_libdirp(path: Path):
+    """Load the native binary and return the ctypes handle.
+
+    Swap point for tests. On Windows the binary sits beside helper DLLs it
+    imports (libv_dirp, libv_girp, …); loading by absolute path lets the loader
+    resolve them from that same directory.
+
+    A file existing is not the same as a file loading: an arch mismatch
+    (WinError 193) or a dependent DLL that antivirus quarantined (WinError 126)
+    raises ``OSError`` from deep in ctypes. Re-raised as ``NotImplementedError``
+    so the operator gets this module's actionable error surface rather than a
+    bare loader code mid-flight.
+    """
+    import ctypes
+
+    try:
+        return ctypes.cdll.LoadLibrary(str(path))
+    except OSError as exc:
+        raise NotImplementedError(
+            f"Found the DJI Thermal SDK native binary at {path} but could not "
+            f"load it: {exc}. It may be the wrong architecture (we need x64), "
+            "or one of the helper libraries it needs alongside it "
+            "(libv_dirp, libv_girp, …) may be missing or quarantined."
+        ) from exc
+
+
+def _ensure_dirp_dll_loaded(dji_sdk) -> None:
+    """Make sure the wrapper has a native binary registered, loading one if not.
+
+    The wrapper resolves every ``dirp_*`` call off its module-global
+    ``_libdirp``, which it initialises to ``""`` — a clean falsy "not yet
+    loaded" sentinel we key on, so a second call is a no-op and repeated frames
+    don't reload the DLL.
+    """
+    if getattr(dji_sdk, "_libdirp", ""):
+        return
+    # Resolve + load BEFORE touching the sdk object, so a missing binary raises
+    # the actionable NotImplementedError rather than whatever the sdk handle
+    # happens to do. (Python evaluates the callable of a call expression before
+    # its arguments, so the one-liner form reported the wrong failure first.)
+    lib = _load_native_libdirp(_resolve_libdirp_path())
+    dji_sdk.set_dirp_dll(lib)
+
+
 def _load_dji_sdk_handle():
     """Lazy + swappable loader for the DJI Thermal SDK's
     :mod:`dji_thermal_sdk.dji_sdk` module.
@@ -675,13 +896,9 @@ def _load_dji_sdk_handle():
     an install hint.
 
     NOTE: this loader returns the Python wrapper module only — it does
-    NOT verify the native ``libdirp`` binary has been configured via
-    ``set_dirp_dll(...)``. The actual SDK call inside
-    :func:`_invert_dji_radiometric` will fail at runtime if the native
-    binary isn't loaded; a follow-up enhancement could probe + raise
-    earlier, but the current posture matches the operator's two-step
-    install workflow (pip + binary download) and surfaces the binary
-    failure at the natural integration boundary.
+    NOT touch the native ``libdirp`` binary. Registering that is
+    :func:`_ensure_dirp_dll_loaded`'s job, called from
+    :func:`_run_dji_inversion` at the point of first use.
     """
     from dji_thermal_sdk import dji_sdk as dji_sdk_module
     return dji_sdk_module
@@ -699,10 +916,9 @@ def _invert_dji_radiometric(
     """DJI-specific inversion via :mod:`dji_thermal_sdk`.
 
     Calls the C API in sequence: ``dirp_create_from_rjpeg`` →
-    ``dirp_set_measurement_params`` → ``dirp_measure`` → ``dirp_destroy``.
-    DJI's ``dirp_measure`` returns ``uint16`` decikelvin (each LSB
-    represents 0.1 °C above 0 K); convert to ``float32`` °C via
-    ``data_uint16 / 10.0 - 273.15``.
+    ``dirp_get_rjpeg_resolution`` → ``dirp_set_measurement_params`` →
+    ``dirp_measure_ex`` → ``dirp_destroy`` (see :func:`_run_dji_inversion`).
+    ``dirp_measure_ex`` yields float32 °C directly.
 
     Returns ``(data_celsius_float32_HxW, planck_constants_dict,
     capture_t_utc)`` — same shape as :func:`_invert_flir_radiometric`
@@ -715,11 +931,14 @@ def _invert_dji_radiometric(
 
     Lifted into its own function so tests can monkeypatch it without
     needing the native DJI binary or a real DJI R-JPEG fixture.
-    Real-data validation deferred to PR ε' per the sourcing plan.
+
+    **Validated against real data at PR ε'** (2026-07-15): a 640×512 M3T frame
+    from the 2026-07-14 Permian flight inverted to 22.46–53.59 °C, and the
+    float32 and int16-deci-Celsius APIs agreed to within one quantization step.
 
     Raises ``NotImplementedError`` with an install hint when
-    ``dji_thermal_sdk`` isn't importable or the native binary isn't
-    configured; preserves the substation extractor's clean error
+    ``dji_thermal_sdk`` isn't importable or no native binary can be
+    found; preserves the substation extractor's clean error
     surface from the not-installed posture.
 
     PR γ.5 of the SDK-shim arc reuses this helper from
@@ -732,10 +951,12 @@ def _invert_dji_radiometric(
     except ImportError as exc:
         raise NotImplementedError(
             "DJI Thermal SDK binding required for substation thermal "
-            "inversion. Install via `pip install -r requirements-dji.txt` "
-            "AND download the native DJI Thermal SDK binary from DJI's "
-            "developer portal (see requirements-dji.txt for the two-step "
-            "process; SDK-shim arc PR γ'; "
+            "inversion. Install via `pip install -r requirements-dji.txt`. "
+            "That alone is not enough — it is a ctypes wrapper with no native "
+            "code. The native libdirp binary is auto-detected when the DJI "
+            "Thermal Analysis Tool is installed; otherwise download the SDK "
+            "from DJI's developer portal and configure the path (see "
+            "requirements-dji.txt; SDK-shim arc PR γ'/ε'; "
             "docs/scoping/sdk-shim-arc-2026-06-05.md)."
         ) from exc
 
@@ -746,62 +967,313 @@ def _invert_dji_radiometric(
         reflected_apparent_temp_c=reflected_apparent_temp_c,
         pressure_hpa=pressure_hpa,
     )
-    data_celsius = _run_dji_inversion(dji_sdk, image_file, measurement)
+    data_celsius, applied_provenance = _run_dji_inversion(
+        dji_sdk, image_file, measurement
+    )
     provenance = {
         "vendor": "dji",
         "sdk_module": dji_sdk.__name__ if hasattr(dji_sdk, "__name__") else "dji_thermal_sdk.dji_sdk",
+        # What the SDK was ACTUALLY given, and where each value came from
+        # (operator / embedded / clamped). The operator's request and the
+        # measurement's inputs are not always the same thing, and the report's
+        # IEC TS 62446-3 provenance should record the latter.
+        **applied_provenance,
     }
     capture_t_utc = _capture_time_from_image_exif(image_file)
     return data_celsius, provenance, capture_t_utc
 
 
-def _run_dji_inversion(dji_sdk, image_file: Path, measurement: dict):
-    """Per-image SDK call sequence — lifted into its own helper so
-    tests can hand-roll a mock dji_sdk module + capture the
-    measurement-params payload + return a known °C array, without
-    needing the native DLL loaded.
+#: The four measurement-params fields we set, in the SDK struct's own order.
+_DJI_PARAM_FIELDS: tuple[str, ...] = ("distance", "humidity", "emissivity", "reflection")
 
-    The real DJI Thermal SDK call sequence does ctypes-buffer
-    bookkeeping (``dirp_create_from_rjpeg`` takes raw bytes; the
-    output is sized via ``dirp_get_rjpeg_resolution`` then filled
-    by ``dirp_measure``). The mock used in tests substitutes the
-    whole helper rather than the individual ctypes calls — keeps
-    the test isolated from the buffer-bookkeeping detail until PR
-    ε' validates against real DJI fixtures.
+# ---------------------------------------------------------------------------
+# Our own ctypes layouts — do NOT use the pip wrapper's (PR ε')
+# ---------------------------------------------------------------------------
+# `dji_thermal_sdk==0.0.2` declares both measurement structs TOO SMALL. Measured
+# against the real libdirp (DTAT 3) on 2026-07-15 with a poisoned over-allocated
+# buffer:
+#
+#   dirp_measurement_params_t        wrapper says 16 B; SDK writes 20 B
+#   dirp_measurement_params_range_t  wrapper says 32 B; SDK writes 40 B
+#
+# There is an undocumented FIFTH field — ambient temperature (embedded value
+# 25.0 °C; range [-40, 80]) — that the wrapper omits entirely. Passing the
+# wrapper's range struct to `dirp_get_measurement_params_range` overflows the
+# stack by 8 bytes and reliably **segfaults on the next SDK call**; the call
+# itself returns DIRP_SUCCESS with plausible values, so the corruption is
+# invisible at the call site. That was reproduced and bisected, not theorised.
+#
+# We keep the wrapper's *function* bindings (they're just ctypes lookups) and
+# supply our own layouts. Padding is deliberate: the SDK writes as much as its
+# real struct holds regardless of what we allocated, so an over-allocated buffer
+# is the only thing standing between a future field and another stack smash. We
+# only ever read/write the leading fields we've verified.
+#
+# Ambient does NOT affect the measurement — swept across its whole valid range
+# (-20 → 80 °C) the output temperatures were identical to 0.0000 °C. So we
+# allocate it and leave it alone rather than plumbing it through.
+
+#: Slack floats appended to every measurement struct. 16 floats (64 B) is far
+#: past the SDK's real 20 B / 40 B, so an SDK that grows a field writes into
+#: padding instead of the stack.
+_DJI_STRUCT_PAD_FLOATS = 16
+
+#: Ambient (°C) to hand the SDK when the frame won't report its own. Matches the
+#: value DJI embeds by default. Inert — ambient does not move the measurement —
+#: so this is about never passing uninitialised memory, not about physics.
+_DJI_AMBIENT_FALLBACK_C = 25.0
+
+
+def _dji_params_struct_cls():
+    """Correctly-sized ``dirp_measurement_params_t`` (5 real floats + padding)."""
+    import ctypes
+
+    class _DjiMeasurementParams(ctypes.Structure):
+        _fields_ = [
+            ("distance", ctypes.c_float),
+            ("humidity", ctypes.c_float),
+            ("emissivity", ctypes.c_float),
+            ("reflection", ctypes.c_float),
+            # 5th field the wrapper omits. The SDK reads it on set and writes it
+            # on get; it does not influence the measured temperatures.
+            ("ambient", ctypes.c_float),
+            ("_pad", ctypes.c_float * _DJI_STRUCT_PAD_FLOATS),
+        ]
+
+    return _DjiMeasurementParams
+
+
+def _dji_range_struct_cls():
+    """Correctly-sized ``dirp_measurement_params_range_t`` (5 min/max + padding)."""
+    import ctypes
+
+    class _MinMax(ctypes.Structure):
+        _fields_ = [("min", ctypes.c_float), ("max", ctypes.c_float)]
+
+    class _DjiMeasurementParamsRange(ctypes.Structure):
+        _fields_ = [
+            ("distance", _MinMax),
+            ("humidity", _MinMax),
+            ("emissivity", _MinMax),
+            ("reflection", _MinMax),
+            ("ambient", _MinMax),  # the 5th pair the wrapper omits → the smash
+            ("_pad", ctypes.c_float * _DJI_STRUCT_PAD_FLOATS),
+        ]
+
+    return _DjiMeasurementParamsRange
+
+
+def _dji_embedded_params(dji_sdk, handle) -> dict:
+    """Read the measurement params DJI embedded in this R-JPEG at capture.
+
+    This is what "fall back to the embedded default" actually requires — the SDK
+    won't do it for us. On a real M3T frame from the 2026-07-14 Permian flight
+    these read distance=5.0, humidity=50.0, emissivity=0.95, reflection=25.0.
+
+    Returns ``{}`` when the SDK won't tell us, which leaves the operator's own
+    values (and the range clamp) to stand on their own.
     """
-    # Real implementation outline (lit up at PR ε' with native DLL):
-    #
-    #   h = dji_sdk.DIRP_HANDLE()
-    #   data = image_file.read_bytes()
-    #   ret = dji_sdk.dirp_create_from_rjpeg(data, len(data), ctypes.byref(h))
-    #   if ret != dji_sdk.DIRP_SUCCESS: raise RuntimeError(...)
-    #   try:
-    #       params = dji_sdk.dirp_measurement_params_t(
-    #           distance=measurement["distance"],
-    #           humidity=measurement["humidity"],
-    #           emissivity=measurement["emissivity"],
-    #           reflection=measurement["reflection"],
-    #       )
-    #       dji_sdk.dirp_set_measurement_params(h, ctypes.byref(params))
-    #       resolution = dji_sdk.dirp_resolution_t()
-    #       dji_sdk.dirp_get_rjpeg_resolution(h, ctypes.byref(resolution))
-    #       n_pixels = resolution.width * resolution.height
-    #       raw_uint16 = (ctypes.c_int16 * n_pixels)()
-    #       dji_sdk.dirp_measure(h, raw_uint16, ctypes.sizeof(raw_uint16))
-    #       arr = np.frombuffer(raw_uint16, dtype=np.int16).reshape(
-    #           resolution.height, resolution.width)
-    #       return (arr.astype(np.float32) / 10.0 - 273.15)
-    #   finally:
-    #       dji_sdk.dirp_destroy(ctypes.byref(h))
-    #
-    # Tests monkeypatch this whole function to return a synthetic
-    # °C array; the integration with the C API surfaces at PR ε'.
-    raise NotImplementedError(
-        "DJI Thermal SDK native binary (libdirp) is required for the "
-        "raw inversion call sequence. Configure via "
-        "`dji_thermal_sdk.dji_sdk.set_dirp_dll(...)` after downloading "
-        "the binary from DJI's developer portal — see requirements-dji.txt."
+    import ctypes
+
+    params = _dji_params_struct_cls()()
+    if (
+        dji_sdk.dirp_get_measurement_params(handle, ctypes.byref(params))
+        != dji_sdk.DIRP_SUCCESS
+    ):
+        return {}
+    out = {f: float(getattr(params, f)) for f in _DJI_PARAM_FIELDS}
+    # Ambient is read back so we can hand the SDK its own value on `set` rather
+    # than inventing one. It doesn't affect the measurement (verified across its
+    # full range) but round-tripping it is free and honest.
+    out["ambient"] = float(params.ambient)
+    return out
+
+
+def _dji_param_ranges(dji_sdk, handle) -> dict:
+    """Ask the binary for each param's valid range, rather than hardcoding it.
+
+    The installed libdirp reports distance [1.0, 25.0] m, humidity [1, 100] %,
+    emissivity [0.1, 1.0], reflection [-40, 100] °C. Queried rather than baked in
+    so a future SDK that widens a range isn't silently clamped to yesterday's
+    limits.
+
+    Returns ``{}`` when unavailable — we then skip clamping and let
+    ``dirp_set_measurement_params`` reject a bad value loudly.
+    """
+    import ctypes
+
+    ranges = _dji_range_struct_cls()()
+    if (
+        dji_sdk.dirp_get_measurement_params_range(handle, ctypes.byref(ranges))
+        != dji_sdk.DIRP_SUCCESS
+    ):
+        return {}
+    out = {}
+    for field in _DJI_PARAM_FIELDS:
+        sub = getattr(ranges, field)
+        out[field] = (float(sub.min), float(sub.max))
+    return out
+
+
+def _resolve_dji_measurement(dji_sdk, handle, measurement: dict, *, image_name: str):
+    """Overlay the operator's values on the R-JPEG's embedded ones, then clamp
+    each to the SDK's advertised range.
+
+    Precedence per field: **operator value → embedded value → clamp**. Only
+    ``distance`` carries an "unset" sentinel (0.0, from
+    :func:`_build_dji_measurement_params`); the other three always arrive from
+    intake.
+
+    Clamping rather than failing is deliberate. DJI caps distance at 25 m, which
+    is DJI's model limit and not a physical one — a switchyard standoff can
+    exceed it, and hard-failing every frame would mean no inspection at all. ΔT
+    is a *relative* measurement, so an atmospheric correction computed at 25 m
+    instead of 40 m largely cancels between the hotspot and its baseline. The
+    substitution is logged and recorded in provenance, never silent.
+
+    Returns ``(resolved_params, sources)`` where ``sources`` labels each field
+    ``operator`` / ``embedded`` / ``…+clamped`` for the audit record.
+    """
+    embedded = _dji_embedded_params(dji_sdk, handle)
+    ranges = _dji_param_ranges(dji_sdk, handle)
+
+    resolved: dict = {}
+    sources: dict = {}
+    for field in _DJI_PARAM_FIELDS:
+        value = float(measurement[field])
+        source = "operator"
+
+        # 0.0 == "operator didn't enter a distance" (never a real standoff).
+        if field == "distance" and value == 0.0:
+            if field in embedded:
+                value = embedded[field]
+                source = "embedded"
+            else:
+                source = "unset"
+
+        lo_hi = ranges.get(field)
+        if lo_hi is not None:
+            lo, hi = lo_hi
+            if not (lo <= value <= hi):
+                clamped = min(max(value, lo), hi)
+                logger.warning(
+                    "DJI %s=%.3f is outside the SDK's valid range [%.3f, %.3f] "
+                    "for %s — clamping to %.3f. ΔT is relative so the effect "
+                    "largely cancels, but the absolute temperatures carry this "
+                    "approximation.",
+                    field, value, lo, hi, image_name, clamped,
+                )
+                value = clamped
+                source += "+clamped"
+
+        resolved[field] = value
+        sources[field] = source
+
+    # Ambient: pure passthrough of the frame's own value. Not operator-settable,
+    # and verified not to move the measured temperatures — we carry it only so
+    # the SDK reads a real value from our struct rather than uninitialised
+    # memory (which is what the wrapper's undersized layout caused).
+    resolved["ambient"] = embedded.get("ambient", _DJI_AMBIENT_FALLBACK_C)
+    return resolved, sources
+
+
+def _run_dji_inversion(dji_sdk, image_file: Path, measurement: dict):
+    """Per-image SDK call sequence → float32 (H, W) °C array.
+
+    Sequence: ``dirp_create_from_rjpeg`` → ``dirp_get_rjpeg_resolution`` →
+    ``dirp_set_measurement_params`` → ``dirp_measure_ex`` → ``dirp_destroy``.
+
+    **Uses ``dirp_measure_ex``, which writes float32 °C directly** — no unit
+    conversion, so no opportunity to get one wrong. (Its sibling ``dirp_measure``
+    returns int16 **deci-Celsius**: ``°C = raw / 10.0``, with **no Kelvin term**.
+    An earlier draft of this docstring claimed uint16 *deci-Kelvin* and its
+    outline subtracted 273.15 — that was wrong by ~273 °C and would have yielded
+    around −236 °C for a warm panel. Both APIs were validated against a real M3T
+    frame from the 2026-07-14 Permian flight: they agree to 0.099 °C, exactly the
+    deci-Celsius quantization step.)
+
+    Lifted into its own helper so tests can hand-roll a mock ``dji_sdk`` module,
+    capture the measurement-params payload, and return a known °C array without
+    the native DLL. The mock substitutes at this boundary rather than at the
+    individual ctypes calls.
+
+    Raises ``NotImplementedError`` (via :func:`_resolve_libdirp_path`) when no
+    native binary can be found, and ``RuntimeError`` when the SDK rejects a call
+    — never a silently-wrong temperature array.
+    """
+    import ctypes
+
+    _ensure_dirp_dll_loaded(dji_sdk)
+
+    def _check(ret, call: str) -> None:
+        if ret != dji_sdk.DIRP_SUCCESS:
+            raise RuntimeError(
+                f"DJI Thermal SDK {call} failed (ret={ret}) for {image_file.name}"
+            )
+
+    raw = image_file.read_bytes()
+    buffer = ctypes.create_string_buffer(raw, len(raw))
+    # A fresh handle per image. NOTE: the wrapper's module-level `DIRP_HANDLE`
+    # is an *instance*, not a class — calling it would raise, and sharing it
+    # across frames would be a data race waiting to happen.
+    handle = ctypes.c_void_p()
+    _check(
+        dji_sdk.dirp_create_from_rjpeg(buffer, len(raw), ctypes.byref(handle)),
+        "dirp_create_from_rjpeg",
     )
+    try:
+        resolution = dji_sdk.dirp_resolution_t()
+        _check(
+            dji_sdk.dirp_get_rjpeg_resolution(handle, ctypes.byref(resolution)),
+            "dirp_get_rjpeg_resolution",
+        )
+        width, height = int(resolution.width), int(resolution.height)
+        if width <= 0 or height <= 0:
+            raise RuntimeError(
+                f"DJI Thermal SDK reported a nonsensical resolution "
+                f"{width}x{height} for {image_file.name}"
+            )
+
+        applied, sources = _resolve_dji_measurement(
+            dji_sdk, handle, measurement, image_name=image_file.name
+        )
+        # Our layout, not the wrapper's 16-byte one — the SDK reads 20 bytes.
+        params = _dji_params_struct_cls()(
+            distance=ctypes.c_float(applied["distance"]),
+            humidity=ctypes.c_float(applied["humidity"]),
+            emissivity=ctypes.c_float(applied["emissivity"]),
+            reflection=ctypes.c_float(applied["reflection"]),
+            ambient=ctypes.c_float(applied["ambient"]),
+        )
+        _check(
+            dji_sdk.dirp_set_measurement_params(handle, ctypes.byref(params)),
+            "dirp_set_measurement_params",
+        )
+
+        temps = (ctypes.c_float * (width * height))()
+        _check(
+            dji_sdk.dirp_measure_ex(handle, temps, ctypes.sizeof(temps)),
+            "dirp_measure_ex",
+        )
+        # .copy() is load-bearing: frombuffer is a view onto `temps`, which is
+        # freed when this frame returns.
+        data_celsius = (
+            np.frombuffer(temps, dtype=np.float32).reshape(height, width).copy()
+        )
+        return data_celsius, {
+            "measurement_applied": applied,
+            "measurement_sources": sources,
+        }
+    finally:
+        # Takes the handle directly — NOT byref.
+        # Log rather than raise: this runs in a finally, so raising here would
+        # mask whatever real error sent us down this path. But a leak that
+        # compounds over ~2,000 frames a flight shouldn't be invisible either.
+        if dji_sdk.dirp_destroy(handle) != dji_sdk.DIRP_SUCCESS:
+            logger.warning(
+                "DJI Thermal SDK dirp_destroy failed for %s — native handle "
+                "leaked", image_file.name,
+            )
 
 
 def _capture_time_from_image_exif(image_file: Path) -> datetime:
