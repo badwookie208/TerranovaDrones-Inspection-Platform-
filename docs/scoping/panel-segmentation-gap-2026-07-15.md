@@ -1,9 +1,25 @@
 # The detector has no idea where the panels are — and never did
 
-**Status:** **FINDING + SCOPING.** The finding is settled and measured. The fix is
-scoped, **not** decided — the options below have real trade-offs and one of them is
-architectural. **Date:** 2026-07-15. **Domain:** `ml/inference/solar/thermal/`,
-`tnv/detect.py`, R1 Permian validation.
+**Status:** **FINDING (settled + measured). FIX NOW DECIDED — see below.**
+**Date:** 2026-07-15. **Domain:** `ml/inference/solar/thermal/`, `tnv/detect.py`,
+R1 Permian validation.
+
+> ## ✅ RESOLVED — owner chose **option 5: crop-to-module → classify** (2026-07-15)
+>
+> Not the full-frame mask. A mask fixes the *content* mismatch and **leaves the ~10×
+> scale mismatch untouched**; crop-to-module fixes both, because a cropped module
+> resized to 256×256 **is** the training distribution. It also makes `module_id` fall
+> out naturally and aligns production with the gold set's per-module label unit.
+>
+> **Module segmentation is therefore a hard prerequisite, not a filter** — and the
+> approach chosen is to **train a module segmentation model** (option 4), not
+> classical CV. Full scoping, conventions, phases and open questions:
+> **`docs/scoping/crop-to-module-arc-2026-07-15.md`**.
+>
+> 🔴 **That memo also records a gap found while scoping: the publishability gate is
+> structurally blind to an upstream segmenter** (it reads `model_version` off emitted
+> records; a segmenter emits none). A `-scaffold` segmenter could decide which pixels
+> every `-prod` head ever sees. **Settle that before building.**
 
 ## The finding
 

@@ -1,0 +1,172 @@
+# Crop-to-module → classify — the architecture the detector always needed
+
+**Status:** **DECIDED (architecture) + SCOPED (execution).** The architecture is the
+owner's call, 2026-07-15. The execution below is proposals with recommendations;
+the open questions are real, and **one of them is a security-shaped gap that should
+be settled before any of this ships**. **Date:** 2026-07-15. **Domain:**
+`ml/inference/solar/thermal/`, `ml/training/solar/thermal/`, `tnv/detect.py`.
+
+## The decision
+
+**Production solar detection becomes: segment modules → crop each module →
+classify the crop.** Not: run a full-frame U-Net and mask afterwards.
+
+This is option 5 of `panel-segmentation-gap-2026-07-15.md`, chosen over the cheap
+full-frame mask. The reasoning:
+
+**HotspotUNet was trained on one module filling a 256×256 input.** Feeding it full
+640×512 frames where a module is ~25×50 px is not a masking oversight — it is using
+the model in a shape it was never built for, and it is why 100% of 24,462 real
+detections landed on hot desert. A mask fixes the *content* mismatch (no more
+ground) but **leaves the ~10× scale mismatch untouched**. Crop-to-module fixes both,
+because a cropped module resized to 256×256 **is** the training distribution.
+
+It also pays three debts at once:
+
+* **`module_id` falls out naturally.** Today every detection has `module_id=None`
+  and ingestion reports `mapped=0`. If detection *is* per-module, identity is not a
+  post-hoc georeference join — it is the unit of work. This also retires the
+  reserved-and-never-implemented `PANEL_GRID_SUPPLIED` flag.
+* **It matches the gold set's chosen label unit** (one polygon per affected module)
+  and the containment matcher, so evaluation and production finally agree on what
+  an anomaly *is*.
+* **It matches IEC reporting**, which is per-module. You replace a module, not a blob.
+
+**Cost, stated plainly:** module segmentation stops being a filter and becomes a
+**hard prerequisite**. Nothing detects until segmentation works. And a missed module
+is a silently un-inspected module — see the gate gap below.
+
+## 🔴 The gap that must be settled first: the publishability gate is blind here
+
+`tnv/detect.py::_build_unpublishable_reasons` iterates **emitted records** and reads
+`d.model_version` (`:680-690`). `_is_publishable_model_version` (`:638`) requires
+every component to end in `-prod`.
+
+**A segmenter upstream of the heads emits no `SolarDetection`. Its version string
+never reaches the gate. The gate is structurally incapable of seeing it.**
+
+So a `-scaffold` segmenter could decide **which pixels every `-prod` head ever
+sees**, and the run would be marked publishable. That inverts the gate's whole
+purpose. And the failure is the worst kind: a module the segmenter misses is never
+classified, produces no detection, and therefore **cannot appear in any count of
+what went wrong**. It is invisible by construction.
+
+There is no precedent to copy. `_is_publishable_extractor_version` (`:667`) gates
+the *extractor* version, so the machinery for "a non-record-emitting component
+blocks publication" exists in spirit — but nothing covers an upstream model.
+
+**This should be decided before the segmenter is built, not after.** Options: extend
+the gate with a segmenter-version check mirroring the extractor one; or stamp the
+segmenter version into every `SolarDetection.model_version` as another `+refine:`-
+style component so the existing gate catches it for free (the parser already splits
+on `+` and strips prefixes). The second is cheaper and reuses a tested path.
+
+## What the real data says (read before designing the segmenter)
+
+From the 2026-07-14 Permian flight, at 4.4 cm/px:
+
+* **The scene is three-way, not two.** Hot sunlit desert (~55–70 °C, bright and
+  heavily textured) · **the shadow under each tracker row is the COLDEST thing in
+  frame** (~28–32 °C) · modules are **mid** (~40–45 °C).
+* ⚠️ **So "panels are cold" is not merely dangerous, it is factually wrong.** The
+  shadow is colder than the panels. A temperature-threshold mask fails twice: it
+  deletes the hotspots *and* selects the shadow.
+* **Module boundaries are crisply resolvable** — clear dark inter-module lines,
+  modules ~25 px across, rows rectilinear. Instance segmentation is feasible on
+  this data.
+* **Single-axis trackers.** This flight was ~12:47 local (near solar noon) so rows
+  are near-horizontal. **A morning or afternoon flight will present a different
+  tilt, foreshortening, and shadow geometry.** Any segmenter validated only on this
+  flight is validated at one sun angle.
+
+## Approach: train a module segmentation model (owner's call, 2026-07-15)
+
+Chosen over classical CV. Classical (edges → rows → periodic subdivision) is a day's
+work and brittle across tracker angle, season, soiling, and site; a learned
+segmenter is the site-general answer and **the labels are cheap** — "is this a
+module" is unambiguous, fast to draw, and needs no thermography expertise, unlike
+defect labels.
+
+### Conventions it must follow (all established; do not invent)
+
+| Concern | Established convention |
+|---|---|
+| Framework | torch 2.12 (`requirements.txt:21`). No TF, no `segmentation_models_pytorch`. |
+| Architecture | **Hand-rolled U-Net, copy-pasted per domain — deliberately.** `_version.py:34-42` documents the choice: "the cost is six lines of duplication; the benefit is package-level isolation between domains." Three already exist (`hotspot_unet`, `crop_stress_segmenter`, `ogi_plume_unet`). Copy the blocks; do not import across domains. |
+| Data on disk | `ml/training/solar/thermal/data/<corpus>_v1/{train,val}/tile_*.npz`, each `{image: float32 HxW, mask: uint8 HxW}` + `MANIFEST.json` at corpus root. **Never committed** (`.gitignore:10-11`); re-creatable from a `scripts/adapt_*_to_npz.py`. |
+| Trainer | Two layers: in-package trainer with **no `__main__`** + a `scripts/train_*.py` driver owning `main()`. AdamW + CosineAnnealingLR + AMP, seed 42. |
+| Checkpoints | `ml/training/solar/thermal/checkpoints/<name>-<semver>-<stage>.pt`. **Committed** (~30 MB for a base_channels=32 U-Net); per-epoch `epoch_*.pt` gitignored. |
+| Model contract | `from_pretrained(weights_path=None)` → module-relative default, `torch.load(weights_only=True)`, `.eval()`; **never** silently random-init. Keyword-only `tenant_id`/`site_id`/`mission_id` with no defaults (working agreement #2). |
+| Card | Convention-by-example (`hotspot_unet.md`) — no template exists. Metrics **only** from `ml/eval/solar/thermal/evaluate.py`. |
+| Promotion | `docs/templates/candidate-promotion-checklist.md` is binding. |
+| New dataset | **Needs a new ADR** (next free: **ADR-0032**), with license verified verbatim on the host page at commit time. Our labels are self-generated from customer imagery, which is a *different* licensing question than IRSAD's — see open Q5. |
+
+### The shape problem it creates
+
+**There is no slot for a non-head model.** Every model under `ml/inference/**` emits
+`SolarDetection` records stamped with a `head_key`, is registered in
+`_version.py::MODEL_VERSION_REGISTRY`, and is dispatched by `_construct_head`
+(`detect.py:53-86`, which raises on unknown keys). `crop_stress_segmenter` *sounds*
+like a preprocessing segmenter and is not — it is a detection head (`head_key=
+"crop_stress"`).
+
+A model that returns **masks, not detections** has no existing home. That is a real
+design decision, not a naming one, and it is entangled with the gate gap above.
+
+## Proposed phases
+
+**Phase 0 — settle the gate gap and the component shape.** Both are architectural
+and both are cheap to decide and expensive to retrofit. Nothing else should start.
+
+**Phase 1 — labels.** Export frames (`scripts/export_gold_set_frames.py` already
+does this: every Nth, fixed shared °C scale, `_V` pair, refuses to write in-repo),
+label modules in CVAT, import to npz tiles via a new `scripts/adapt_*_to_npz.py`.
+**Label more frames than the gold set's 40** — segmentation wants coverage of tracker
+angles and row geometry, not statistical independence. **Include frames from other
+flights and sun angles if any exist**, or accept the single-sun-angle caveat loudly.
+
+**Phase 2 — train + eval the segmenter.** Instance or semantic-plus-subdivision (open
+Q1). Its own metrics, its own card, its own ADR, `-candidate` stage.
+
+**Phase 3 — rewire detect to crop-then-classify.** `source_type="rjpeg_frame"` grows
+a segment → crop → resize-to-256 → per-module `predict` path. Emit one detection per
+*defective* module with a real `module_id`.
+
+**Phase 4 — NOW the gold set is informative.** `gold-set-arc-2026-07-15.md` unblocks:
+per-module labels + containment matching finally score a per-module detector. This is
+the first honest precision/recall number the platform will ever have.
+
+## Open questions
+
+1. **Instance segmentation, or semantic mask + geometric subdivision?** Modules are
+   periodic within a row, so a "panel row" semantic mask plus periodic subdivision may
+   be far cheaper than instance seg — and more robust, since it exploits the regularity
+   instead of relearning it. But it assumes uniform module pitch and breaks at row
+   ends, gaps, and the interior O&G pads the site plan flags.
+2. **Does crop-to-module actually fix HotspotUNet?** It aligns the input distribution;
+   it does **not** guarantee the model is any good — IRSAD's weak, MAD-threshold-
+   synthesised masks are still what it learned from (`adapt_irsad_to_npz.py:165`), and
+   the model card is explicit that a hand-annotated set is the only honest measure.
+   **This arc removes an excuse, not necessarily a defect.** Phase 4 is what answers it.
+3. **What happens to the soiling + pattern scaffolds?** They produced 12,030 of 24,462
+   detections. Are they in scope for crop-to-module, or should they be disabled until
+   they are real models? Running scaffolds in production at all deserves a decision.
+4. **How is a missed module surfaced?** A module the segmenter misses is silently
+   un-inspected and cannot appear in any defect count. Coverage ("we inspected N of M
+   modules in frame") probably needs to become a first-class, reported number — this is
+   the same class of problem as the gate gap.
+5. **Licensing/ADR for self-labelled customer imagery.** ADR-0001 pattern assumes a
+   public dataset with a verifiable licence. Our labels derive from **confidential
+   Ørsted imagery**. What exactly is committed — masks only? Does ADR-0032 record a
+   customer-data provenance instead of a licence? Settle before Phase 1 writes tiles.
+6. **One sun angle.** Everything we know is from 12:47 local on one July day. Tracker
+   tilt changes row geometry through the day. What is the honest scope caveat, and does
+   it gate `-prod` independently?
+
+## Related
+
+- `panel-segmentation-gap-2026-07-15.md` — the finding that forced this; option 5 chosen
+- `gold-set-arc-2026-07-15.md` — blocked until Phase 3; its design already assumes per-module
+- `r1-permian-validation-runbook-2026-07-14.md` §5 — the run that exposed it
+- `ml/cards/solar/thermal/hotspot_unet.md` — documents the single-module-crop input distribution
+- `docs/templates/candidate-promotion-checklist.md` — binding for any new `-candidate.pt`
