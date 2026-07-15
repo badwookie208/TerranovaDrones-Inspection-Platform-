@@ -1,9 +1,9 @@
 # Crop-to-module → classify — the architecture the detector always needed
 
-**Status:** **DECIDED (architecture) + SCOPED (execution).** The architecture is the
-owner's call, 2026-07-15. The execution below is proposals with recommendations;
-the open questions are real, and **one of them is a security-shaped gap that should
-be settled before any of this ships**. **Date:** 2026-07-15. **Domain:**
+**Status:** **DECIDED (architecture) + PHASE 0 SETTLED + SCOPED (execution).** The
+architecture is the owner's call, 2026-07-15; Phase 0(a) and 0(b) are both decided
+(#405 + the decision box below). The remaining execution is proposals with
+recommendations and the open questions are real. **Date:** 2026-07-15. **Domain:**
 `ml/inference/solar/thermal/`, `ml/training/solar/thermal/`, `tnv/detect.py`.
 
 ## The decision
@@ -140,10 +140,67 @@ like a preprocessing segmenter and is not — it is a detection head (`head_key=
 A model that returns **masks, not detections** has no existing home. That is a real
 design decision, not a naming one, and it is entangled with the gate gap above.
 
+> ## ✅ Phase 0(b) DECIDED 2026-07-15 — the segmenter is a PEER, not a head
+>
+> **`ModuleSegmenter` lives at `ml/inference/solar/thermal/models/module_segmenter.py`,
+> is registered in `MODEL_VERSION_REGISTRY` under a `"segment"` key, is constructed by
+> its own `_get_segmenter()` singleton (NOT `_construct_head`), is called by the solar
+> orchestrator `ml/inference/solar/thermal/detect.py::detect()` before the heads, and
+> its version is stamped into every emitted detection via
+> `_combine_model_versions(segmenting=...)` (already built, #405).**
+>
+> **Why — each point is evidence, not taste:**
+>
+> * **It must NOT be a head.** A module is not a defect. Making it emit
+>   `SolarDetection` to buy gate coverage would turn **every module into a
+>   "detection"** and corrupt every count the platform reports. That alone decides it.
+> * **It cannot live in `thermography/`.** That layer never imports `ml/` (verified).
+>   A torch model in the extractor inverts the layering. Note the consequence: the
+>   reserved `panel_grid_unresolved` flag (`thermography/extract/solar/quality.py:66`)
+>   can be *raised* by the extractor but never *resolved* there — it stays a feedback
+>   channel, not a home.
+> * **A non-head registry entry has precedent.** `flight_ops/_version.py::
+>   MODEL_VERSION_REGISTRY` holds `AdapterVersion` for **drivers** (dji_msdk, mavlink,
+>   skydio) keyed by a `REGISTRY_KEY` class attribute. The registry pattern already
+>   generalises past heads; solar simply hasn't used it that way yet.
+> * **Adding a key to solar's registry is safe.** Solar reads it only by explicit key
+>   (`tnv/detect.py:1367-1369`, `ml/inference/solar/thermal/detect.py`). It never
+>   iterates.
+>
+> **⚠️ The trap this decision must defuse.** `tnv/agriculture.py:774` **does** iterate
+> its registry — `{head: str(REGISTRY[head]) for head in REGISTRY}`, commented *"all
+> heads"*. **In agriculture, the registry MEANS heads.** Once solar's registry holds a
+> non-head key, anyone copying that idiom across silently relabels the segmenter as a
+> head in `model_versions_would_have_used`. Assumed-but-unstated invariants are exactly
+> what cost this arc four separate bugs today.
+>
+> **So the decision carries two obligations, and they are not optional:**
+>
+> 1. **Add an explicit `HEAD_KEYS: frozenset[str]` to
+>    `ml/inference/solar/thermal/_version.py`.** "Which registry keys are heads" becomes
+>    a stated fact with one source of truth, instead of "every key, presumably".
+>    Anything wanting the heads asks `HEAD_KEYS`; anything wanting versions asks the
+>    registry.
+> 2. **Lock it with a drift guard** asserting the exact key set and that
+>    `HEAD_KEYS ⊆ MODEL_VERSION_REGISTRY` — so adding a model forces a deliberate
+>    choice about whether it is a head, rather than inheriting one by default.
+>
+> **Also:** `model_versions_would_have_used` (`tnv/detect.py:1367`) must gain the
+> segmenter. A run summary that omits the model deciding which pixels were ever looked
+> at is not a summary of that run.
+>
+> **Rejected alternatives.** *Make it a head* — corrupts defect counts (above).
+> *A separate `SEGMENTER_VERSION_REGISTRY`* — semantically tidier, but a second
+> mechanism to keep in sync for one entry, and `HEAD_KEYS` buys the same clarity for
+> less. *Host it in `thermography/`* — layering violation.
+
 ## Proposed phases
 
-**Phase 0 — settle the gate gap and the component shape.** Both are architectural
-and both are cheap to decide and expensive to retrofit. Nothing else should start.
+**Phase 0 — ✅ BOTH SETTLED 2026-07-15.** (a) stamp the segmenter version as a
+`segment:` component (#405 — mechanism locked + tested; the *enforcement*, a
+keyword-only param with no default, lands with Phase 3). (b) the segmenter is a
+**peer component, not a head** — see the decision box above, including the two
+non-optional obligations (`HEAD_KEYS` + its drift guard). **Phase 1 may start.**
 
 **Phase 1 — labels.** Export frames (`scripts/export_gold_set_frames.py` already
 does this: every Nth, fixed shared °C scale, `_V` pair, refuses to write in-repo),
