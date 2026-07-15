@@ -1,9 +1,35 @@
 # Scoping — a hand-labelled gold set for the in-house solar hotspot detector
 
-**Status:** **SCOPED, not built.** Decisions below are *proposals with
-recommendations*, not settled calls — the open questions at the end are real.
-**Date:** 2026-07-15. **Domain:** `ml/eval/solar/thermal/`, `ml/inference/solar/`,
-R1 Permian validation.
+**Status:** **SCOPED — then BLOCKED the same day on a prerequisite nobody knew was
+missing.** Decisions below are *proposals with recommendations*; the open questions
+at the end are real. **Date:** 2026-07-15. **Domain:** `ml/eval/solar/thermal/`,
+`ml/inference/solar/`, R1 Permian validation.
+
+> ## ⛔ BLOCKED — build panel segmentation first
+>
+> Hours after this was written, one look at a rendered frame showed **the detector
+> fires exclusively on hot desert ground: 100% of 24,462 detections have a peak
+> ≥ 51.2 °C against a scene p99 of 51.8 °C. Not one is on a panel.** There is **no
+> panel segmentation anywhere in the platform**, and HotspotUNet was trained on
+> single-module crops (100% panel, one module filling 256×256) while production
+> feeds it full frames of mostly-ground where a module is ~25×50 px — a content
+> *and* ~10× scale mismatch. See **`panel-segmentation-gap-2026-07-15.md`**.
+>
+> **The design here survives intact** — per-module labels, pixel space, containment
+> matching, the sampling, the sizing. What changes is **timing**: labelling 40
+> frames for 3 hours to learn that a ground-detector scores ~0 on panels is
+> spending an afternoon to confirm one image. **Return here once the detector is
+> looking at panels.**
+>
+> Phase 1 shipped and is reusable regardless — `scripts/export_gold_set_frames.py`.
+> Its cheap cousin is now the likely unblock: **panel/not-panel labels cost far less
+> than defect labels** (unambiguous, fast, no thermography expertise) and can reuse
+> this exact export + CVAT pipeline. That is option 4 in the panel-segmentation memo.
+>
+> **Correction carried here too:** the "~140 anomalies/block ≈ the site plan's
+> 100–290" cross-check quoted in the *Why this exists now* section below was a
+> **coincidence**. The detector was finding desert. A number agreeing with your
+> prior is not evidence.
 
 ## Why this exists now
 
