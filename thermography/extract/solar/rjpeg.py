@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -105,12 +106,81 @@ _DJI_IR_INTRINSICS_MM_UM: dict[str, tuple[float, float]] = {
 # Surface tnv's EXIF helper here so downstream code can stay inside the
 # solar package while still benefiting from the canonical audit-grade reader.
 
+#: How far into the file to scan for the XMP packet. DJI writes XMP as an APP1
+#: segment in the JPEG header, within the first few KB; 512 KB is generous slack
+#: while keeping the read bounded (a frame is ~2 MB and there are ~2,000 of them).
+_XMP_SCAN_BYTES = 512 * 1024
+
+_XMP_START = b"<x:xmpmeta"
+_XMP_END = b"</x:xmpmeta>"
+
+#: `drone-dji:Name="value"` — DJI writes its tags as rdf:Description attributes.
+_XMP_ATTR_RE = re.compile(r'\b(drone-dji:[A-Za-z0-9_]+)\s*=\s*"([^"]*)"')
+#: `<drone-dji:Name>value</drone-dji:Name>` — element form, seen on some firmwares.
+_XMP_ELEM_RE = re.compile(r"<(drone-dji:[A-Za-z0-9_]+)>([^<]*)</\1>")
+
+
+def read_xmp_tags(path: Path | str) -> dict:
+    """Read DJI's ``drone-dji:*`` XMP tags from an R-JPEG.
+
+    Returns a flat ``{tag: stringified value}`` dict — deliberately the same
+    contract as :func:`tnv.ingest._read_exif`, so the two merge cleanly and the
+    existing ``_coerce_*`` helpers work unchanged on the result.
+
+    **Why this exists.** ``exifread`` does not parse the XMP segment at all, so
+    every ``drone-dji:*`` tag was simply absent from what
+    ``tnv.ingest._read_exif`` returned — and this module keys its per-frame
+    distance and its whole gimbal/yaw pose off exactly those tags. On real
+    frames from the 2026-07-14 Permian flight the data is right there in the
+    file (``RelativeAltitude=+30.566``, ``GimbalPitchDegree=-89.90``,
+    ``FlightYawDegree=+89.30``) while we fell back to DJI's 5.0 m embedded
+    default distance and a fabricated 0.0 yaw. Distance is worth ~2.8 °C of
+    absolute temperature.
+
+    Best-effort by contract: an unreadable file, a missing packet, or malformed
+    XML yields ``{}``, and the caller degrades exactly as it did before this
+    existed. Never raises.
+    """
+    try:
+        with open(path, "rb") as f:
+            blob = f.read(_XMP_SCAN_BYTES)
+    except OSError:
+        return {}
+
+    start = blob.find(_XMP_START)
+    if start == -1:
+        return {}
+    end = blob.find(_XMP_END, start)
+    if end == -1:
+        return {}
+
+    packet = blob[start:end + len(_XMP_END)].decode("utf-8", "replace")
+    tags: dict = {}
+    for pattern in (_XMP_ATTR_RE, _XMP_ELEM_RE):
+        for name, value in pattern.findall(packet):
+            tags[name] = value.strip()
+    return tags
+
+
 def read_exif(path: Path | str) -> dict:
-    """Read EXIF / XMP tags from an R-JPEG. Thin wrapper around
-    ``tnv.ingest._read_exif`` so callers don't have to reach into a private
-    module name."""
+    """Read EXIF **and** DJI XMP tags from an R-JPEG.
+
+    Thin wrapper around ``tnv.ingest._read_exif`` (so callers don't reach into a
+    private module name), merged with :func:`read_xmp_tags`.
+
+    The XMP merge is not decoration: exifread ignores the XMP segment, so
+    without it every ``drone-dji:*`` tag this module depends on is missing. This
+    docstring claimed "EXIF / XMP" long before anything here read XMP.
+
+    EXIF keys win on collision — exifread's are the audit-grade reader's own
+    output, and the two namespaces don't currently overlap anyway.
+    """
     from tnv.ingest import _read_exif as _tnv_read_exif
-    return _tnv_read_exif(Path(path))
+
+    path = Path(path)
+    merged = dict(read_xmp_tags(path))
+    merged.update(_tnv_read_exif(path))
+    return merged
 
 
 # ---------------------------------------------------------------------------
@@ -138,11 +208,23 @@ class RJPEGExtractionParams:
         If True, frames that fail EXIF parsing are logged and skipped
         rather than raising. Used by batch extraction to keep going past
         the occasional corrupt file. Default False — fail loud.
+    rtk_gate_bypass : bool
+        The site declares it is flown WITHOUT an RTK module (``[rtk_gate]``
+        in site.toml). The blocking ``rtk_lost`` flag is downgraded to the
+        soft ``rtk_absent_acknowledged`` — recorded, not silenced, so the
+        ~1-3 m GPS accuracy still reaches the deliverable's provenance.
+
+        Default False: RTK-lost blocks, because on an RTK-equipped flight a
+        lost fix means the geolocation silently degraded mid-mission and the
+        module addressing can't be trusted. That is a genuinely different
+        situation from a drone that never had RTK at all, which is what this
+        flag exists to express.
     """
 
     output_dtype: str = "float32"
     distance_m_override: Optional[float] = None
     skip_bad_exif: bool = False
+    rtk_gate_bypass: bool = False
 
 
 def extract_frame(
@@ -209,7 +291,6 @@ def extract_frame(
     from tnv.ingest import (
         KNOWN_THERMAL_CAMERAS,
         _camera_model_from_exif,
-        _read_exif as _tnv_read_exif,
     )
 
     for raw in image_paths:
@@ -229,9 +310,11 @@ def extract_frame(
             "distance_m_override": params.distance_m_override,
         }
 
-        # --- (1) EXIF audit via tnv.ingest's reader.
+        # --- (1) EXIF audit via tnv.ingest's reader, merged with DJI's XMP.
+        # The XMP half carries RelativeAltitude (per-frame distance) and the
+        # gimbal/yaw pose; exifread doesn't see that segment at all.
         try:
-            exif = _tnv_read_exif(path)
+            exif = read_exif(path)
         except Exception:
             if params.skip_bad_exif:
                 continue
@@ -379,7 +462,18 @@ def extract_frame(
             frame_quality_flags.append(nuc_flag)
         rtk_flag = quality.check_rtk(pose)
         if rtk_flag:
-            frame_quality_flags.append(rtk_flag)
+            # A site flown deliberately without RTK declares it once in
+            # site.toml, and the blocking `rtk_lost` becomes the soft,
+            # on-the-record `rtk_absent_acknowledged`. The flag is DOWNGRADED,
+            # never dropped: the deliverable still says these coordinates are
+            # ~1-3 m GPS, not centimetre RTK. Without this an entire non-RTK
+            # flight is unprocessable — every frame hard-blocked — which is the
+            # right default and the wrong answer when the operator knowingly
+            # flew a drone with no RTK module.
+            if params.rtk_gate_bypass:
+                frame_quality_flags.append("rtk_absent_acknowledged")
+            else:
+                frame_quality_flags.append(rtk_flag)
 
         # --- (7) Yield the canonical SolarThermalExtraction record.
         yield SolarThermalExtraction(
@@ -630,28 +724,86 @@ def _coerce_float(raw) -> float | None:
             return float(values)
         except (TypeError, ValueError):
             pass
+    # The production shape (see _coerce_gps_dms): tnv.ingest._read_exif
+    # stringifies every tag, so a rational arrives as "478599/500" and a ratio
+    # list as "[123, 10]". float() chokes on both. Missing this silently zeroed
+    # GPSAltitude (`_coerce_float(...) or 0.0`) on every real frame — 957 m of
+    # West-Texas elevation read as sea level, with no error to notice.
+    text = str(raw).strip()
+    if text.startswith("[") and text.endswith("]"):
+        tokens = [t for t in text[1:-1].split(",") if t.strip()]
+        if not tokens:
+            return None
+        text = tokens[0].strip()
     try:
-        return float(str(raw).strip())
-    except (TypeError, ValueError):
+        return _parse_ratio_token(text)
+    except (TypeError, ValueError, ZeroDivisionError):
         return None
+
+
+def _parse_ratio_token(token: str) -> float:
+    """Parse one component of a stringified EXIF ratio list.
+
+    exifread renders each component either as a plain integer (``32``) or as
+    an unreduced rational (``292671/5000``). Raises ValueError/ZeroDivisionError
+    on anything else, for the caller to catch.
+    """
+    token = token.strip()
+    if "/" in token:
+        num, _, den = token.partition("/")
+        return float(num) / float(den)
+    return float(token)
 
 
 def _coerce_gps_dms(raw, *, ref: str) -> float | None:
-    """Convert an EXIF GPS coordinate (deg, min, sec) ratio list to
-    decimal degrees. The reference char (``N`` / ``S`` / ``E`` /
-    ``W``) flips the sign for southern / western coordinates.
+    """Convert an EXIF GPS coordinate (deg, min, sec) to decimal degrees.
+
+    The reference char (``N`` / ``S`` / ``E`` / ``W``) flips the sign for
+    southern / western coordinates.
+
+    Accepts BOTH shapes this is fed in practice:
+
+    * **A stringified list** — ``"[32, 5, 292671/5000]"``. This is what
+      production actually delivers: :func:`tnv.ingest._read_exif` flattens every
+      exifread tag with ``str(v)`` ("return a flat dict of stringified tag ->
+      value"), so the object form never survives to this function.
+    * **An exifread ``IfdTag``** — ``.values`` being a list of Ratio objects with
+      ``.num`` / ``.den``. Kept for any caller that reads exifread directly.
+
+    Until PR ε'.1 only the object form was handled, so **every real frame
+    returned None here** → no pose → `rjpeg_frame` extraction raised
+    "GPS coordinates required ... missing or unparseable" on frame 1. The
+    coordinates were in the file the whole time; we just couldn't read the shape
+    our own EXIF reader hands us. The tests missed it because their fake
+    `_read_exif` returns tag *objects* — a shape `_read_exif` cannot emit.
     """
     if raw is None:
         return None
+
+    parts: list[float] = []
     values = getattr(raw, "values", None)
-    if not isinstance(values, (list, tuple)) or len(values) < 3:
-        return None
-    try:
-        deg = float(values[0].num) / float(values[0].den)
-        minutes = float(values[1].num) / float(values[1].den)
-        seconds = float(values[2].num) / float(values[2].den)
-    except (TypeError, AttributeError, ValueError, ZeroDivisionError):
-        return None
+    if isinstance(values, (list, tuple)) and len(values) >= 3:
+        # exifread IfdTag: list of Ratio(num, den).
+        try:
+            parts = [
+                float(v.num) / float(v.den) for v in values[:3]
+            ]
+        except (TypeError, AttributeError, ValueError, ZeroDivisionError):
+            return None
+    else:
+        # The production shape: "[32, 5, 292671/5000]".
+        text = str(raw).strip()
+        if not (text.startswith("[") and text.endswith("]")):
+            return None
+        tokens = [t for t in text[1:-1].split(",") if t.strip()]
+        if len(tokens) < 3:
+            return None
+        try:
+            parts = [_parse_ratio_token(t) for t in tokens[:3]]
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+
+    deg, minutes, seconds = parts
     decimal = deg + (minutes / 60.0) + (seconds / 3600.0)
     if ref.strip().upper() in ("S", "W"):
         decimal = -decimal

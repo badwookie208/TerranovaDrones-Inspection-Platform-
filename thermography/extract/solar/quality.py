@@ -81,6 +81,14 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
     "saturated",
     # --- Pose / nav -------------------------------------------------------
     "rtk_lost",
+    "rtk_absent_acknowledged",     # site declares [rtk_gate] in site.toml — the
+                                   # aircraft has NO RTK module and ~1-3 m GPS is
+                                   # knowingly accepted. SOFT by design: it records
+                                   # an operator decision, and is a different fact
+                                   # from `rtk_lost`, which means an RTK-equipped
+                                   # flight silently LOST its fix mid-mission.
+                                   # Downgraded, never dropped — the deliverable
+                                   # must still say the coordinates are GPS-grade.
     "gps_dropout",
     "imu_glitch",
     # --- Ortho path-specific ----------------------------------------------

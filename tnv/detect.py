@@ -178,6 +178,38 @@ def _require_detect_cfg(cfg: dict) -> dict:
     return dcfg
 
 
+def _resolve_rtk_gate(cfg: dict) -> dict:
+    """Project the ``[rtk_gate]`` block from a parsed site.toml.
+
+    Mirrors the ``[pre_flight_gate]`` bypass shape (:mod:`tnv.preflight`) —
+    ``bypass`` + ``bypass_reason`` — because it is the same kind of statement:
+    the operator knowingly accepting a condition the gate would otherwise
+    refuse, on the record.
+
+    ``rtk_lost`` blocks by default and should: on an RTK-equipped flight it
+    means the fix silently degraded mid-mission and the module addressing can't
+    be trusted. But an aircraft with **no RTK module at all** trips it on every
+    frame, making the whole flight unprocessable — which is the wrong answer
+    when the operator chose that aircraft deliberately. Declaring it here
+    downgrades the flag to the soft ``rtk_absent_acknowledged``; it is never
+    dropped, so the deliverable still records GPS-grade (~1-3 m) coordinates.
+
+    A bypass without a reason is refused. The reason is the entire point — it is
+    what an auditor reads when they ask why a non-RTK flight was published.
+    """
+    block = cfg.get("rtk_gate") or {}
+    bypass = bool(block.get("bypass", False))
+    reason = str(block.get("bypass_reason", "") or "").strip()
+    if bypass and not reason:
+        raise KeyError(
+            "[rtk_gate].bypass = true requires a [rtk_gate].bypass_reason in "
+            "site.toml — record WHY this site is flown without RTK (e.g. "
+            '"M3T has no RTK module; ~1-3 m GPS accepted for defect finding"). '
+            "The reason is what an auditor reads to justify the accuracy claim."
+        )
+    return {"bypass": bypass, "bypass_reason": reason}
+
+
 def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
     """
     Build a SolarAmbient from [acquisition] (or a manual override if
@@ -989,10 +1021,29 @@ def _run_detect_body(
             rjpeg_paths = sorted(frames_dir.glob("*.[Jj][Pp][Gg]"))
 
         # PR γ — plumb [acquisition].distance_to_target_m through to the
-        # extractor so the SDK consumes the operator's nominal AGL when
-        # the binding lands. Until then RJPEGExtractionParams stores it for
-        # provenance; the SDK boundary still raises NotImplementedError.
-        extract_params = RJPEGExtractionParams(distance_m_override=distance_m)
+        # extractor so the SDK consumes the operator's nominal AGL. Note the
+        # per-frame EXIF/XMP RelativeAltitude takes precedence over this
+        # mission-level value where present (see _per_frame_distance_m).
+        rtk_gate = _resolve_rtk_gate(cfg)
+        if rtk_gate["bypass"]:
+            # On the record before a single frame is read: this run knowingly
+            # accepts ~1-3 m GPS geolocation instead of centimetre RTK.
+            logger.warning(
+                "rtk_gate.bypassed: site declares no RTK module; `rtk_lost` "
+                "will be downgraded to `rtk_absent_acknowledged` for every "
+                "frame. Reason: %s",
+                rtk_gate["bypass_reason"],
+            )
+            _audit_emit(
+                **_audit_common,
+                event_type="rtk_gate.bypassed",
+                severity="warning",
+                details=dict(rtk_gate),
+            )
+        extract_params = RJPEGExtractionParams(
+            distance_m_override=distance_m,
+            rtk_gate_bypass=rtk_gate["bypass"],
+        )
 
         extraction_iter = extract_rjpeg(
             image_paths=rjpeg_paths,
