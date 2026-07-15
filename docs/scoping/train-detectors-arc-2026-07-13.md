@@ -1,10 +1,48 @@
 # Train-the-Detectors Arc — bring in-house defect detection to production
 
-**Status:** **Phase 0 COMPLETE + merged (#377–#380); arc PAUSED — all remaining
-work is hardware/data-gated.** The D1–D6 decisions below still hold, but two
-"gaps" this memo implied were buildable turned out otherwise on reading the code
-(see the Phase-0 postscript). **Date:** 2026-07-13. **Domain:** solar +
-substation ML (`ml/inference/*`).
+**Status:** **UN-PAUSED 2026-07-15 — now CRITICAL PATH, not an investment arc.**
+Phase 0 COMPLETE + merged (#377–#380). **Date:** 2026-07-13; **materially
+corrected 2026-07-15**. **Domain:** solar + substation ML (`ml/inference/*`).
+
+> ## ⛔ 2026-07-15 — this memo's core premise is FALSE. Read this first.
+>
+> This memo asserts that production defects come from **DJI Terra**, and frames
+> the whole arc as moving in-house ML from `candidate` toward `prod`, validated
+> against Terra as the reference oracle.
+>
+> **DJI Terra has no PV thermal inspection capability in any version. It never
+> emits a defect CSV. There is no Terra oracle, and there never was.** The
+> evidence — DJI's own function matrix, the installed 5.2.8 binary, a real flight
+> processed through it, and the repo's own self-described-synthetic fixture — is
+> in **`docs/scoping/terra-premise-correction-2026-07-15.md`**.
+>
+> **What inverts:**
+> - **In-house HotspotUNet is not a someday-replacement for Terra. It is the only
+>   detector we have.** The arc is the critical path to having *any* production
+>   detection — which is why it un-pauses.
+> - **D2's "Terra as the practical oracle" is void**, and with it the
+>   Terra-validation gate. `tnv/shadow.py` + `tnv shadow` (#378, #380) have
+>   nothing real to compare against. **Validating detection quality without an
+>   oracle is now an open problem** — likely manual review against raw imagery to
+>   start.
+> - **PR ε' is the critical path**: `dirp_measure_ex` → real °C per frame →
+>   `source_type="rjpeg_frame"` → HotspotUNet is the *entire* detection chain.
+>   Its `libdirp` blocker is **gone** — DJI Thermal Analysis Tool 3 ships the
+>   binary, and the °C formula was validated on a real 2026-07-14 Permian frame
+>   on 2026-07-15 (22.46–53.59 °C). `dirp_measure` returns int16 **deci-Celsius**,
+>   ÷10, **no Kelvin term** — the postscript's outline below that subtracts 273.15
+>   is wrong by ~273°. Prefer `dirp_measure_ex` (float32 °C directly).
+> - **Still genuinely gated:** honest `-prod` promotion metrics on flight volume;
+>   substation corona (UV camera).
+>
+> The D1–D6 decisions below are preserved as written for provenance. **Read every
+> "Terra" in them as a phantom.** Phase 0 shipped CI-green because every test
+> mocked or synthesized the Terra side — green over invented fixtures proves only
+> that the code parses what we imagined.
+
+The D1–D6 decisions below still hold *except where the correction above voids
+them*, and two "gaps" this memo implied were buildable turned out otherwise on
+reading the code (see the Phase-0 postscript).
 
 > ## Phase 0 postscript (2026-07-13, after shipping the harness) — READ BEFORE reopening
 >

@@ -1,5 +1,24 @@
 """Shadow-mode detection comparison — in-house detector vs DJI Terra.
 
+.. warning::
+
+   **The oracle this harness compares against does not exist.** DJI Terra has no
+   PV thermal inspection capability in any version, so it never produces the
+   defect set the ``terra`` side of :func:`compare_detections` expects. Every
+   ``*_vs_terra`` metric below is therefore unreachable on real data; the harness
+   was only ever dress-rehearsed against *synthetic* Terra input, which is
+   precisely why nothing caught this. See
+   ``docs/scoping/terra-premise-correction-2026-07-15.md``.
+
+   The in-house detector is not a candidate replacement for Terra — **it is the
+   only detector we have.** Validating its detection quality without an oracle is
+   an open problem, not a solved one. Do not run this harness expecting a
+   meaningful number, and do not gate a ``prod`` promotion on its output.
+
+   Kept in place pending a decision on whether to re-point it at a real
+   third-party detector or delete it. The comparison core itself is sound and
+   detector-agnostic — only the assumed reference is wrong.
+
 Phase 0 of the train-detectors arc (``docs/scoping/train-detectors-arc-2026-07-13.md``).
 This is the *comparison core*: a pure function that takes two sets of raw
 anomalies on the **same flight** — the in-house detector's output and DJI
