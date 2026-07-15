@@ -23,8 +23,21 @@ thermal flight from the 2W Permian Solar Project (Andrews County, TX).
 
 **The flight (in hand):** `D:\DCIM\DJI_202607141238_005_Create-Area-Route8` —
 1,973 `_T` + 1,973 `_V` frames, M3T, 640×512, 2026-07-14 12:47–13:10.
-Flight params: **75 ft AGL (~23 m), ~3.3 cm/px thermal, Iron palette, M3T
-radiometric.** Inspection type = **routine O&M** (NOT commissioning).
+Inspection type = **routine O&M** (NOT commissioning).
+
+**Flight params — CORRECTED 2026-07-15 from the frames' own XMP (authoritative):
+~100 ft AGL (30.566 m)**, Iron palette, M3T radiometric. ⚠️ This runbook first
+said *75 ft AGL (~23 m), ~3.3 cm/px*; `drone-dji:RelativeAltitude` reads
+**+30.566** on frame 1, so 100 ft is what was actually flown. Two consequences:
+
+- **Thermal GSD is ~4.4 cm/px, not ~3.3.** Still inside IEC TS 62446-3's 5 cm/px
+  ceiling, but with much less headroom than the old figure implied — the
+  `gsd_too_coarse` flag fires above 5 cm/px, so a higher pass would breach it.
+- **30.566 m exceeds DJI's 25 m distance cap.** The SDK's own advertised range
+  for `dirp_set_measurement_params` is [1, 25] m, so the inversion clamps to 25 m
+  and warns per frame. ΔT is relative so the effect largely cancels, but the
+  absolute temperatures carry that approximation. Flying nearer the planned 75 ft
+  would sit inside the SDK's range.
 
 ## ✅ Already staged (local dev, this machine)
 
@@ -71,7 +84,8 @@ is the tool to evaluate. That's a separate scoping question; §3 needs no ortho.
 
 ## 3. The route — in-house detection per frame (no ortho, no Terra)
 
-Requires **PR ε'** (`_run_dji_inversion` wired to the DJI Thermal SDK). Given that:
+Requires **PR ε'** (`_run_dji_inversion` wired to the DJI Thermal SDK, #399) and
+**PR ε'.1** (real EXIF/XMP parsing + `[rtk_gate]`). Given those:
 
 ```toml
 # site.toml
@@ -80,7 +94,23 @@ source_type = "rjpeg_frame"
 
 [detect.rjpeg_frame]
 frames_dir = "D:/DCIM/DJI_202607141238_005_Create-Area-Route8"
+
+# This M3T has no RTK module — its XMP carries no RtkFlag and GpsStatus is
+# "Normal" — so the blocking `rtk_lost` fires on every frame and the whole
+# flight is unprocessable without this. The flag is DOWNGRADED to the soft
+# `rtk_absent_acknowledged`, never dropped: the deliverable still records
+# ~1-3 m GPS coordinates rather than centimetre RTK. A bypass without a
+# reason is refused.
+[rtk_gate]
+bypass        = true
+bypass_reason = "M3T flown without the RTK module; ~1-3 m GPS knowingly accepted"
 ```
+
+> **Status 2026-07-15:** run on a 20-frame subset — **20/20 frames extract**
+> (real °C, real GPS, real 30.566 m per-frame distance from XMP), `rtk_lost`
+> correctly downgrades, `gsd_unknown` clears. **0 detections**, blocked solely on
+> `irradiance_too_low`. See "Still yours to decide" — it needs your numbers, not
+> more code.
 ```bash
 tnv detect <site_dir>     # HotspotUNet over real °C → analysis/raw_anomalies.json
 tnv analyze <site_dir>
@@ -140,9 +170,23 @@ PY
 - **Site financials** — ballpark West-Texas values seeded (kwh $0.035, 5.5 sun-h,
   $250 module / $400 truck-roll). Correct them if you want accurate $-loss numbers
   (`scripts/seed_validation_tenant.py` → `SITE_SETTINGS`, then rerun).
-- **[acquisition] IEC params** — record irradiance / wind / ambient / reflected-temp
-  at flight time (for the report's IEC TS 62446-3 provenance). The flight's EXIF
-  carries no emissivity/reflected-temp, so these are operator-supplied or defaulted.
+- **🔴 [acquisition] IEC params — THE ONE BLOCKER between us and detections.**
+  A `tnv detect` run on 20 real frames (2026-07-15) extracted **20/20 frames
+  successfully** and then produced **0 detections**, because `irradiance_too_low`
+  hard-blocks every frame: irradiance was not recorded at flight time and IEC TS
+  62446-3 wants **≥600 W/m²**. Supply the measured values and detection runs:
+  - `irradiance_w_per_m2` — **blocking**. Plane-of-array if you have it.
+  - `ambient_c_takeoff` / `ambient_c_landing` — currently trips `ambient_too_cold`
+    (soft) because they're 0.
+  - `wind_avg_m_per_s` / `wind_gust_m_per_s` — `wind_too_high` is blocking above
+    the threshold, so a real value matters.
+  - `reflected_temp_c` and `emissivity` — emissivity currently falls back to the
+    IEC default and raises `calibration.iec_validity_warning`; the frames' EXIF
+    carries neither.
+
+  Do **not** substitute estimates: a modelled number in an IEC field is exactly
+  the failure this arc already paid for once (see
+  `terra-premise-correction-2026-07-15.md`).
 - **Asset tree** — none seeded, so defects stay `unmapped`. Fine for validation;
   seed a module tree later if you want per-module mapping.
 - **Detection validation without an oracle** — see §4. Open question.
