@@ -156,7 +156,31 @@ gone.
 **Not proven, and looking bad:** the detections. Two **distinct** problems —
 keeping them apart matters, because they have different fixes.
 
-### 5a. The detector appears to over-fire by ~an order of magnitude
+> ## ⛔ 5a IS WRONG AND TOO KIND — corrected 2026-07-15, same day
+>
+> **The detector does not "over-fire by ~4–50×". It fires EXCLUSIVELY on the
+> ground.** 100% of 24,462 detections have a peak temp **≥ 51.2 °C**; the scene's
+> p99 is 51.8 °C; the panels are the **coolest** large objects in frame (~28–45 °C,
+> the dark strips in any render). **Precision on panels is ≈ 0. Not one detection
+> is on a panel.**
+>
+> Cause: HotspotUNet was trained on IRSAD **single-module crops** — 100% panel, one
+> module resized 24×40 → 256×256 so it fills the input — and is fed full 640×512
+> frames of mostly-desert in which a module is ~25×50 px. That is a **content
+> mismatch and a ~10× scale mismatch**, either one fatal. **Nothing masks the
+> frame: no panel segmentation exists anywhere in the platform.** Full evidence and
+> options: **`docs/scoping/panel-segmentation-gap-2026-07-15.md`**.
+>
+> **Also void: the "~140 anomalies/block ≈ the site plan's 100–290" cross-check**
+> from the 20-frame smoke run **was a COINCIDENCE.** It was hedged at the time as
+> "consistency, not validation" — correctly — and it was still false comfort for
+> several hours while the detector was finding desert. **A number that agrees with
+> your prior is not evidence.**
+>
+> 5a is preserved verbatim below, because how a wrong conclusion got reached is
+> worth being able to re-read.
+
+### 5a. ~~The detector appears to over-fire by ~an order of magnitude~~ — WRONG, see above
 
 The site plan predicts **100–290 anomalies per block** → **13,500–39,150 for the
 entire 420 MW / 1.31 M-module site**. This flight imaged ~2–10 blocks' worth of
