@@ -306,49 +306,84 @@ Also refuted along the way: **ground contamination at crop edges** (the rim is *
 than the core, p50 −1.48 °C — it is the inter-module shadow, not desert) and **"the model
 never saw negatives"** (IRSAD training is **91.4% all-zero masks**).
 
-### 🔴 THE ACTUAL ROOT CAUSE — the model is evaluated in PIXELS and consumed in MODULES
+### ❌❌ RETRACTION 2026-07-16 — my "actual root cause" was ALSO wrong (my harness bug)
 
-`eval_irsad_held_out.json` reports two numbers. The headline is
-`pixel_micro_metrics_**positive_classes_only**.f1 = 0.734` — computed *only over chips
-that already contain a defect*, so **it cannot see a false positive on a healthy module by
-construction**. The second is `negative_classes_false_positive_rate.fp_rate = **0.0407**`,
-which reads as reassuring — 4% — until you notice its unit. **4.07% of PIXELS** on a
-256×256 chip is **~2,600 false-positive pixels per healthy module**, and the platform's
-decision rule is `region.area >= HOTSPOT_MIN_PIXELS`, where `HOTSPOT_MIN_PIXELS = 4`.
+**I claimed:** HotspotUNet "fires on everything", per-module precision = the base rate,
+zero module-level information, reproducible on IRSAD's own val. **That was an artifact of
+my own test harness.** I called `model.forward()` with the **raw npz array**, skipping the
+normalisation `predict()` applies. Fed raw input the model saturates — logit *minimum*
+`+1.83`, every pixel "hotspot" — which is not a property of the model, it is a property of
+feeding it an input it never sees in production. The tell was there and I ran past it: the
+result was *identical* at threshold 0.9999 and a 1024-px minimum blob, and it contradicted
+the card's own 4.07%. **A number that confirms the prior is the one to distrust.**
 
-Measured directly on **IRSAD's own held-out val split**, in the unit the product actually
-uses (does this module produce any blob ≥ 4 px?):
+Two wrong root causes in a row, both of them mine. What follows is measured with the
+preprocessing the model actually receives.
 
-| | |
-|---|---|
-| healthy chips that fired anyway | **525 / 525 = 100.0%** |
-| defect chips that fired | 75 / 75 = 100.0% |
-| **per-module precision** | **12.5%** — *exactly the base rate* (75/600) |
+### ✅ THE SWEEP, DONE CORRECTLY — 999 IRSAD held-out val chips, scored per MODULE
 
-**The model fires on everything.** At the module level it carries **zero information**:
-recall 100%, precision = chance. That is not a distribution-shift problem and not a
-Permian problem — **it reproduces on the training corpus's own held-out data**, and it has
-been true since the checkpoint shipped.
+Base rate 31.3% (313 defective / 686 healthy). **A detector that fires on everything scores
+precision 31.3%, recall 100%, F1 47.7%** — that is the number to beat.
 
-It also retro-explains the original finding. A model that highlights the hottest region of
-whatever it is handed will find desert in a desert frame and a busbar in a module crop.
-Crop-to-module did exactly what it promised; the head was never the kind of thing that
-could be fixed by giving it better input.
+**as-served** — `(x - median) / (1.4826*MAD)`, what `predict()` does:
 
-**Mechanism (likely, not yet proven):** `hotspot_train` uses focal-Tversky at α=0.7/β=0.3
-— tuned so *"a missed hotspot is a missed defect"*, i.e. it punishes false negatives
-~2.3× harder than false positives. Against 91.4% negatives the cheapest way to satisfy
-that loss is to fire everywhere. The 0.5 decision threshold was never swept against a
-module-level precision/recall curve, because no such curve was ever computed.
+| thresh | min_px | fires on healthy | recall | precision | F1 |
+|---|---|---|---|---|---|
+| 0.5 | 4 | 18.4% | 53.7% | **57.1%** | **55.4%** |
+| 0.9 | 4 | 18.2% | 53.4% | 57.2% | 55.2% |
+| 0.999 | 256 | 16.2% | 47.0% | 57.0% | 51.5% |
 
-**What this changes:**
-- **The gold set is no longer the blocker for knowing the head is unusable** — IRSAD's own
-  val split says so today, for free.
-- **`-prod` needs a module-level metric in the model card**, not a pixel one. A number
-  measured in a unit the product does not consume is not a safety property.
-- The honest next experiment is cheap: **sweep the decision threshold and report
-  module-level precision/recall on IRSAD val**. If no threshold buys usable precision, the
-  head needs retraining (loss + negative weighting), not tuning.
+**Findings:**
+1. **The model has real but weak skill** — F1 55.4% against a fire-on-everything baseline
+   of 47.7%. It is *not* information-free. My retracted claim was wrong.
+2. **The threshold is NOT the lever.** From 0.5 → 0.999 F1 moves 55.4% → 54.6%; precision
+   is pinned near 57% across four orders of magnitude of threshold and 2.5 of blob size.
+   **There is no operating point that buys usable precision.** The sweep answers its
+   question: tuning cannot save this checkpoint. Retraining is the only route.
+3. **~57% precision / ~54% recall is not a product.** Every other flagged module is healthy,
+   and it misses half the real ones.
+
+### 🔴 A REAL BUG, found while fixing my own — TRAIN/SERVE PREPROCESSING MISMATCH
+
+`hotspot_train.py:98` feeds `image - image.mean()`, under a comment saying it mean-subtracts
+*"so the input distribution matches the `HotspotUNet.predict` adapter's pre-normalisation
+step."* **It does not match.** `predict()` computes `(x - median) / (1.4826*MAD)` — a
+different centre **and** a per-chip rescale the trainer never applies.
+
+The same val chips, fed **as-trained** (mean-sub):
+
+| | as-served (median+MAD) | as-trained (mean-sub) |
+|---|---|---|
+| pixel fp_rate on healthy @0.5 | 0.68% | **3.65%** |
+| fires on healthy (module) | 18.4% | 70.7% |
+| recall | 53.7% | 98.4% |
+| precision | **57.1%** | 38.8% |
+
+**The card's reported 4.07% reproduces on the as-trained arm (3.65%) and not on the served
+arm (0.68%) — so the published evaluation measured the training path, not the production
+path.** Every number in that model card describes a preprocessing pipeline production does
+not run.
+
+Note the twist: **serving is the better of the two** (57.1% vs 38.8% precision) — the
+mismatch is not why the model is weak, and "fix the mismatch" is not a free win. But a card
+whose metrics were computed through a different input transform than the served one is not
+evidence about the served model, whichever direction it errs.
+
+### What this leaves standing
+
+- **The card's headline `f1 = 0.734` is `positive_classes_only`** — computed only over chips
+  that already contain a defect, so **it cannot see a false positive on a healthy module by
+  construction**. Still true, still a real gap: the honest as-served number is **F1 55.4% at
+  57.1% precision**.
+- **The card's fp_rate is a PIXEL rate; the product consumes a MODULE verdict** (`any blob
+  >= HOTSPOT_MIN_PIXELS`, and `HOTSPOT_MIN_PIXELS = 4`). Still true, still a real gap.
+- **`-prod` needs a module-level metric, measured through `predict()`.** A number computed
+  in a unit the product does not consume, through a transform the product does not run, is
+  not a safety property.
+- **The 58% Permian flag rate is still UNEXPLAINED.** As-served fires on 18.4% of *healthy
+  IRSAD* modules; Permian flags 58%. Permian is out-of-distribution (different site, camera,
+  climate, sun angle) and **we have no labels there** — so its true precision is unknown.
+  **The gold set is the blocker again.** I was wrong to say it wasn't.
 
 ### Bug found by running it (fixed in part 2)
 
