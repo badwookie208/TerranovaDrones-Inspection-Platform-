@@ -3,13 +3,32 @@ Train HotspotUNet on the IRSAD-adapted dataset.
 
 Produces a candidate checkpoint at::
 
-    ml/training/solar/thermal/checkpoints/hotspot_unet-0.2.0-candidate.pt
+    ml/training/solar/thermal/checkpoints/hotspot_unet-0.4.0-candidate.pt
 
-(0.2.0 minor-bumped from the synthetic 0.1.0: dataset changed from
-``synthetic_v1`` to ``irsad_v1``.) The stage suffix is provisional
-``-candidate`` at training time; the model card promotion to ``-shadow``
-is gated on the post-training eval metrics meeting the criteria
-documented in ``ml/cards/solar/thermal/hotspot_unet.md``.
+⚠️ **This script no longer reproduces 0.2.0, and 0.2.0 is not reproducible from
+HEAD at all.** On 2026-07-16 the trainer's input transform was corrected: it had
+applied ``image - image.mean()`` beneath a comment claiming that matched
+``HotspotUNet.predict``'s pre-normalisation, while ``predict`` computed
+``(x - median) / (1.4826 * MAD)``. Training now calls ``HotspotUNet.normalise``,
+the same function ``predict`` calls, so the two cannot drift again. That is a
+different input distribution, so this run produces a **different model** — it gets
+a **new version** rather than silently overwriting the shipped 0.2.0 checkpoint
+with something the name no longer describes.
+
+0.4.0, not 0.3.0: that minor is taken by the in-progress class-aware workstream
+(``train_solar_hotspot_irsad_class_aware.py``, ``hotspot_unet-0.3.0a-diagnostic.pt``).
+Minor bump per ``_version.py``: same corpus, changed input pipeline.
+
+The archived ``hotspot_unet-0.2.0-candidate.pt`` stays on disk as the lineage
+record. To rebuild it you need the pre-2026-07-16 trainer.
+
+The stage suffix is provisional ``-candidate`` at training time; promotion to
+``-shadow`` is gated on the post-training eval metrics meeting the criteria in
+``ml/cards/solar/thermal/hotspot_unet.md`` and on
+``docs/templates/candidate-promotion-checklist.md``. **Evaluate through
+``predict()`` and report a MODULE-level metric** — the pixel-level,
+positive-chips-only numbers on 0.2.0's card were measured through the trainer's
+transform and describe a pipeline production never ran.
 
 This trains from RANDOM init (not from the synthetic checkpoint). The
 clean lineage matters for the model card story — "trained on IRSAD" is
@@ -43,7 +62,7 @@ from ml.training.solar.thermal.hotspot_train import (  # noqa: E402
 
 DATA_ROOT = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "data" / "irsad_v1"
 CKPT_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "checkpoints"
-CANDIDATE_NAME = "hotspot_unet-0.2.0-candidate.pt"
+CANDIDATE_NAME = "hotspot_unet-0.4.0-candidate.pt"
 
 
 def _setup_logging() -> None:
@@ -177,12 +196,43 @@ def main() -> int:
     if best_ckpt_path is None:
         logger.error("no checkpoint produced")
         return 1
+
+    # DO NOT select the candidate by val_loss. val_loss IS focal-Tversky
+    # (alpha=0.7/beta=0.3), which prices a false negative ~2.3x a false
+    # positive, so "lowest val_loss" is the most recall-biased (least precise)
+    # epoch. Measured on the 0.4.0 run: val_loss picked epoch 6 (module-level
+    # precision 50.5%) while epoch 0 scored 58.8% at the same F1. Selecting on a
+    # proxy is only safe when the proxy tracks the thing you ship, and this one
+    # is negatively correlated with the precision an O&M customer pays for.
+    #
+    # The candidate is chosen by MODULE-LEVEL metrics through predict() —
+    # scripts/eval_solar_hotspot_module_level.py --epoch-glob 'irsad_epoch_*.pt'
+    # — and set here explicitly. This is deliberately a MANUAL, RECORDED step,
+    # not an automated argmax: on this corpus F1 is near-flat across epochs
+    # (64.8-65.4%), so the choice is a precision/recall PREFERENCE, and burying
+    # a preference in an argmax is how the val_loss bug happened in the first
+    # place. See ml/cards/solar/thermal/hotspot_unet.md for the frontier table.
+    SELECTED_EPOCH = 0   # 58.8% precision / 73.8% recall / F1 65.4% (module-level)
+    selected_path = CKPT_DIR / f"irsad_epoch_{SELECTED_EPOCH:04d}.pt"
+    logger.info(
+        "candidate = epoch %d, chosen by module-level precision (NOT val_loss, "
+        "which would pick epoch %d); see the model card frontier table",
+        SELECTED_EPOCH, int(np.argmin([r["val_loss"] for r in epoch_records])),
+    )
     candidate_path = CKPT_DIR / CANDIDATE_NAME
-    candidate_path.write_bytes(best_ckpt_path.read_bytes())
+    candidate_path.write_bytes(selected_path.read_bytes())
 
     run_record = {
         "candidate_checkpoint": str(candidate_path),
-        "best_epoch": int(np.argmin([r["val_loss"] for r in epoch_records])),
+        "selected_epoch": SELECTED_EPOCH,
+        "selection_basis": (
+            "module-level precision through predict(), NOT val_loss — see "
+            "the model card frontier table and "
+            "scripts/eval_solar_hotspot_module_level.py"
+        ),
+        "val_loss_would_have_picked_epoch": int(
+            np.argmin([r["val_loss"] for r in epoch_records])
+        ),
         "best_val_loss": best_val_loss,
         "epochs": epoch_records,
         "data_root": str(DATA_ROOT),
@@ -201,11 +251,11 @@ def main() -> int:
             "evaluation, not synthetic+benchmark alone."
         ),
     }
-    (CKPT_DIR / "training_run_irsad.json").write_text(
+    (CKPT_DIR / "training_run_irsad_v040.json").write_text(
         json.dumps(run_record, indent=2), encoding="utf-8"
     )
     logger.info("candidate checkpoint: %s", candidate_path)
-    logger.info("run summary: %s", CKPT_DIR / "training_run_irsad.json")
+    logger.info("run summary: %s", CKPT_DIR / "training_run_irsad_v040.json")
     return 0
 
 
