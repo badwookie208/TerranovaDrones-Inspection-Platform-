@@ -196,12 +196,43 @@ def main() -> int:
     if best_ckpt_path is None:
         logger.error("no checkpoint produced")
         return 1
+
+    # DO NOT select the candidate by val_loss. val_loss IS focal-Tversky
+    # (alpha=0.7/beta=0.3), which prices a false negative ~2.3x a false
+    # positive, so "lowest val_loss" is the most recall-biased (least precise)
+    # epoch. Measured on the 0.4.0 run: val_loss picked epoch 6 (module-level
+    # precision 50.5%) while epoch 0 scored 58.8% at the same F1. Selecting on a
+    # proxy is only safe when the proxy tracks the thing you ship, and this one
+    # is negatively correlated with the precision an O&M customer pays for.
+    #
+    # The candidate is chosen by MODULE-LEVEL metrics through predict() —
+    # scripts/eval_solar_hotspot_module_level.py --epoch-glob 'irsad_epoch_*.pt'
+    # — and set here explicitly. This is deliberately a MANUAL, RECORDED step,
+    # not an automated argmax: on this corpus F1 is near-flat across epochs
+    # (64.8-65.4%), so the choice is a precision/recall PREFERENCE, and burying
+    # a preference in an argmax is how the val_loss bug happened in the first
+    # place. See ml/cards/solar/thermal/hotspot_unet.md for the frontier table.
+    SELECTED_EPOCH = 0   # 58.8% precision / 73.8% recall / F1 65.4% (module-level)
+    selected_path = CKPT_DIR / f"irsad_epoch_{SELECTED_EPOCH:04d}.pt"
+    logger.info(
+        "candidate = epoch %d, chosen by module-level precision (NOT val_loss, "
+        "which would pick epoch %d); see the model card frontier table",
+        SELECTED_EPOCH, int(np.argmin([r["val_loss"] for r in epoch_records])),
+    )
     candidate_path = CKPT_DIR / CANDIDATE_NAME
-    candidate_path.write_bytes(best_ckpt_path.read_bytes())
+    candidate_path.write_bytes(selected_path.read_bytes())
 
     run_record = {
         "candidate_checkpoint": str(candidate_path),
-        "best_epoch": int(np.argmin([r["val_loss"] for r in epoch_records])),
+        "selected_epoch": SELECTED_EPOCH,
+        "selection_basis": (
+            "module-level precision through predict(), NOT val_loss — see "
+            "the model card frontier table and "
+            "scripts/eval_solar_hotspot_module_level.py"
+        ),
+        "val_loss_would_have_picked_epoch": int(
+            np.argmin([r["val_loss"] for r in epoch_records])
+        ),
         "best_val_loss": best_val_loss,
         "epochs": epoch_records,
         "data_root": str(DATA_ROOT),

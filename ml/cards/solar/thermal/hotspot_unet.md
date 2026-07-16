@@ -1,6 +1,70 @@
 # Model card: `hotspot_unet`
 
-Model version (current stage): **`hotspot_unet-0.2.0-candidate`**
+Model version (current stage): **`hotspot_unet-0.4.0-candidate`**
+
+> ## 0.4.0 — train/serve fix + the first MODULE-LEVEL evaluation (2026-07-16)
+>
+> **Read this before any number lower down the card.** Everything below 0.4.0 is a
+> **pixel-level** metric computed through the **trainer's** input transform. The
+> product consumes neither: `detect.py` crops each module and asks one question —
+> *does this module have a defect?* — and until 2026-07-16 the trainer and
+> `predict()` did not even apply the same normalisation.
+>
+> **The train/serve mismatch (fixed).** `hotspot_train.py` fed `image - image.mean()`
+> beneath a comment claiming it matched `predict()`; `predict()` computed
+> `(x - median) / (1.4826*MAD)` — a different centre AND a per-chip rescale. Both now
+> call one function, `HotspotUNet.normalise`, and tests
+> (`tests/test_hotspot_train_serve_parity.py`) fail if they ever diverge again.
+> Consequence for this card: **every 0.2.0 metric below was measured through a
+> pipeline production never ran.** Its headline "Pixel F1 0.7341" is also
+> `positive-class chips only`, i.e. blind to false positives on healthy modules by
+> construction, and its "4.07% negative fp_rate" is a *pixel* rate against a
+> `HOTSPOT_MIN_PIXELS = 4` module decision rule.
+>
+> **The honest metric — one verdict per module, measured THROUGH `predict()`**
+> (`scripts/eval_solar_hotspot_module_level.py`), IRSAD held-out val, 999 modules,
+> base rate 31.3%. A no-information detector that fires on everything scores
+> **precision 31.3% / recall 100% / F1 47.7%** — that is the floor, printed here so
+> the numbers are not read as better than they are.
+>
+> | model (served via `predict()`) | precision | recall | F1 | fires on healthy |
+> |---|---|---|---|---|
+> | 0.2.0 (archived) | 58.6% | 49.8% | 53.9% | 16.0% |
+> | **0.4.0 candidate (epoch 0)** | **58.8%** | **73.8%** | **65.4%** | 23.6% |
+>
+> **What the fix bought: +24 points of recall at unchanged precision** (F1 +11.5).
+> It did not raise the precision ceiling — ~59% is where both models sit. Every
+> other flagged module is still healthy; this is **not yet a customer-facing
+> detector**, and `-prod` remains gated on the Permian gold set.
+>
+> **Candidate = epoch 0, chosen by module-level precision, NOT `val_loss`.** The
+> loss is focal-Tversky (α=0.7/β=0.3), which prices a false negative ~2.3× a false
+> positive, so "lowest val_loss" is the *least precise* epoch. It would have picked
+> epoch 6 (50.5% precision) over epoch 0 (58.8%) at the same F1. F1 is near-flat
+> across all 8 epochs (64.8–65.4%) — they sit on one precision/recall frontier — so
+> selection is a **precision/recall preference**, and O&M pays for precision (a truck
+> roll to a healthy module is wasted money). Frontier:
+>
+> | epoch | precision | recall | F1 |
+> |---|---|---|---|
+> | **0 (selected)** | **58.8%** | 73.8% | 65.4% |
+> | 1 | 53.1% | 84.0% | 65.1% |
+> | 2 | 46.5% | 92.0% | 61.8% |
+> | 3 | 51.9% | 88.5% | 65.4% |
+> | 4–5 | ~51% | ~89% | ~65% |
+> | 6 (val_loss pick) | 50.5% | 90.4% | 64.8% |
+> | 7 | 51.5% | 88.8% | 65.2% |
+>
+> **Scope, unchanged and load-bearing:** IRSAD is one corpus from one team (Raptor
+> Maps), so this is cross-sample *within-corpus*, NOT held-out-site. It says nothing
+> about **Permian**, which is out-of-distribution and unlabelled — its 58% flag rate
+> is still unexplained and the **gold set is the blocker**. 0.4.0 is not reproducible
+> as 0.2.0 and vice versa (the transform changed); 0.2.0 is retained on disk as
+> lineage. See `docs/scoping/crop-to-module-arc-2026-07-15.md`.
+
+---
+
+## Historical: 0.2.0 metrics (pixel-level, trainer-transform — see caveat above)
 
 > ## Cross-team distributional held-out — Mendeley 82vzccxb6y (2026-05-26)
 >

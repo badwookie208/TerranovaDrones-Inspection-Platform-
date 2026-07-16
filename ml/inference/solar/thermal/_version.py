@@ -70,19 +70,23 @@ class ModelVersion(NamedTuple):
 
 
 MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
-    # hotspot semver bumped 0.1.0 -> 0.2.0 on 2026-05-22 after the first
-    # real-data training run on IRSAD (Raptor Maps InfraRed Solar Module
-    # Anomaly Dataset, MIT licence; see docs/adr/ADR-0001-...md). Per-pixel
-    # masks are weakly-supervised (thresholded from chip pixel-value
-    # distribution); F1=0.531, IoU=0.361 on the IRSAD val split.
-    # Stage stays ``-candidate``: the model card's ``-shadow`` criteria
-    # require held-out-SITE evaluation, and IRSAD val is a held-out subset
-    # of the same Raptor Maps fleet, not a different site. Publishability
-    # gate (requires ``-prod``) still blocks customer delivery. The 0.1.0
-    # synthetic-only checkpoint still exists at
-    # ml/training/solar/thermal/checkpoints/hotspot_unet-0.1.0-candidate.pt
-    # for reference but is no longer the platform default.
-    "hotspot":  ModelVersion("hotspot_unet", "0.2.0", "candidate"),
+    # hotspot 0.4.0 (2026-07-16) — minor bump from 0.2.0: SAME IRSAD corpus,
+    # CHANGED input pipeline. The trainer had mean-subtracted while predict()
+    # divided by a robust MAD sigma; both now call HotspotUNet.normalise, so the
+    # served model was trained on the distribution it is served (see
+    # tests/test_hotspot_train_serve_parity.py). 0.4.0 replaces 0.2.0 as the
+    # default: MODULE-LEVEL through predict() on IRSAD val it is precision 58.8%
+    # / recall 73.8% / F1 65.4%, vs 0.2.0's 58.6% / 49.8% / 53.9% — +24 pts
+    # recall at unchanged precision. Candidate = epoch 0, chosen by module-level
+    # precision NOT val_loss (val_loss is focal-Tversky, the least-precise
+    # selector; it would have picked epoch 6). Frontier + method in the model
+    # card. 0.3.0 is the class-aware workstream's minor; 0.2.0 and 0.1.0 remain
+    # on disk as lineage. Stage stays -candidate: -shadow needs held-out-SITE
+    # eval, and IRSAD val is the same Raptor Maps fleet, not a different site.
+    # Permian (a real different site) is unlabelled — its 58% flag rate is
+    # unexplained and the gold set is the blocker for -prod. The publishability
+    # gate (requires -prod) still blocks customer delivery.
+    "hotspot":  ModelVersion("hotspot_unet", "0.4.0", "candidate"),
     "pattern":  ModelVersion("pattern_classifier", "0.1.0", "scaffold"),
     "soiling":  ModelVersion("soiling_detector", "0.1.0", "scaffold"),
     # NOT A HEAD. Upstream panel-row segmenter for the crop-to-module

@@ -283,10 +283,14 @@ class HotspotUNet(nn.Module):
         """
         from pathlib import Path
 
-        # Default candidate location: latest real-data candidate (0.2.0,
-        # IRSAD-trained). The earlier synthetic 0.1.0 candidate is still on
-        # disk for comparison/regression; pass weights_path explicitly to
-        # load it. Keep in sync with scripts/train_solar_hotspot_irsad.py.
+        # Default candidate: 0.4.0, IRSAD-trained with the train/serve transform
+        # fixed (2026-07-16). 0.4.0 replaces 0.2.0 as the served default: at
+        # module level through predict() it is +24 pts recall at unchanged
+        # precision (F1 65.4% vs 53.9%). 0.2.0 is retained on disk as lineage —
+        # it is NOT reproducible from HEAD (the trainer's input transform
+        # changed); pass weights_path explicitly to load it. The registry pin
+        # (_version.py) and this default MUST agree. Keep in sync with
+        # scripts/train_solar_hotspot_irsad.py and the model card.
         if weights_path is None:
             # repo_root / ml / training / solar / thermal / checkpoints / <name>
             here = Path(__file__).resolve()
@@ -294,7 +298,7 @@ class HotspotUNet(nn.Module):
             weights_path = str(
                 repo_root
                 / "ml" / "training" / "solar" / "thermal"
-                / "checkpoints" / "hotspot_unet-0.2.0-candidate.pt"
+                / "checkpoints" / "hotspot_unet-0.4.0-candidate.pt"
             )
 
         ckpt_path = Path(weights_path)
