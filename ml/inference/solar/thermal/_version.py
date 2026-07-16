@@ -85,6 +85,38 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     "hotspot":  ModelVersion("hotspot_unet", "0.2.0", "candidate"),
     "pattern":  ModelVersion("pattern_classifier", "0.1.0", "scaffold"),
     "soiling":  ModelVersion("soiling_detector", "0.1.0", "scaffold"),
+    # NOT A HEAD. Upstream panel-row segmenter for the crop-to-module
+    # architecture (docs/scoping/crop-to-module-arc-2026-07-15.md, Phase 0(b)).
+    # It returns a MASK, not SolarDetection records — a module is not a defect,
+    # and making it emit detections to buy gate coverage would turn every module
+    # into a "detection" and corrupt every count the platform reports.
+    #
+    # It lives in this registry anyway, because the registry is how a model
+    # version gets pinned — and flight_ops/_version.py already holds non-head
+    # AdapterVersions for drivers, so the pattern generalises. Its version is
+    # stamped into each detection's model_version as a `segment:` component
+    # (see _combine_model_versions), which is the ONLY way the publishability
+    # gate can see a component that emits no records of its own.
+    "segment":  ModelVersion("module_segmenter", "0.1.0", "candidate"),
 }
 
-__all__ = ["MODEL_VERSION_REGISTRY", "ModelVersion"]
+
+#: Which registry keys are DETECTION HEADS — i.e. emit SolarDetection records.
+#:
+#: This exists because "every registry key is a head" was true, assumed, and
+#: never written down, right up until it stopped being true. `tnv/agriculture.py`
+#: iterates ITS registry as ``{head: ... for head in REGISTRY}``, commented "all
+#: heads"; copy that idiom into solar now and the segmenter is silently
+#: relabelled a head in ``model_versions_would_have_used``.
+#:
+#: Anything wanting the heads asks HEAD_KEYS. Anything wanting a version asks
+#: MODEL_VERSION_REGISTRY. Adding a model is then a DELIBERATE choice about
+#: head-ness rather than one inherited by default. Locked by tests/test_detect.py.
+HEAD_KEYS: frozenset[str] = frozenset({"hotspot", "pattern", "soiling"})
+
+#: Registry keys that are NOT heads (upstream / preprocessing components).
+#: Explicit so ``HEAD_KEYS | NON_HEAD_KEYS == set(MODEL_VERSION_REGISTRY)`` is a
+#: checkable invariant: a new key must be CLASSIFIED, not forgotten.
+NON_HEAD_KEYS: frozenset[str] = frozenset({"segment"})
+
+__all__ = ["MODEL_VERSION_REGISTRY", "ModelVersion", "HEAD_KEYS", "NON_HEAD_KEYS"]

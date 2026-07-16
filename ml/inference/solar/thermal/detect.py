@@ -159,6 +159,49 @@ def _get_head(head_key: str) -> Any:
         return head
 
 
+_SEGMENTER: dict[str, Any] = {}
+
+
+def _get_segmenter() -> Any:
+    """The panel-row segmenter, or ``None`` if it has no trained weights.
+
+    Deliberately NOT routed through ``_construct_head``: the segmenter is a
+    **peer component, not a head** (Phase 0(b)). It returns a mask, emits no
+    ``SolarDetection``, and has no ``head_key``. ``_construct_head`` raises on
+    unknown keys precisely so a head typo cannot pass silently — reusing it for
+    a non-head would blur exactly the distinction this arc had to make.
+
+    Same no-weights-no-run contract as the heads (#409): a randomly-initialised
+    segmenter would decide which pixels every head ever sees, while producing no
+    output of its own to notice. Cached, so the decision is made and logged once
+    per process rather than once per frame.
+    """
+    got = _SEGMENTER.get("m")
+    if got is not None:
+        return None if got is _UNAVAILABLE else got
+    with _HEADS_LOCK:
+        got = _SEGMENTER.get("m")
+        if got is not None:
+            return None if got is _UNAVAILABLE else got
+        try:
+            from ml.inference.solar.thermal.models.module_segmenter import (
+                ModuleSegmenter,
+            )
+
+            m = ModuleSegmenter.from_pretrained()
+        except (NotImplementedError, FileNotFoundError) as exc:
+            logger.warning(
+                "solar module segmenter has no trained weights (%s) — panel "
+                "segmentation is UNAVAILABLE. Detection will run on the FULL "
+                "FRAME, which is what makes it fire on hot ground; see "
+                "docs/scoping/panel-segmentation-gap-2026-07-15.md.", exc,
+            )
+            _SEGMENTER["m"] = _UNAVAILABLE
+            return None
+        _SEGMENTER["m"] = m
+        return m
+
+
 # --------------------------------------------------------------------------- #
 # Model-version combination helper                                             #
 # --------------------------------------------------------------------------- #
@@ -168,7 +211,7 @@ def _combine_model_versions(
     originating: str,
     refining: Optional[str] = None,
     *,
-    segmenting: Optional[str] = None,
+    segmenting: Optional[str],
 ) -> str:
     """Compose a record's ``model_version`` from every model that shaped it.
 
