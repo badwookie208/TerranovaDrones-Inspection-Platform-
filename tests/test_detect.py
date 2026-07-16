@@ -1036,3 +1036,141 @@ def test_all_prod_with_segmenter_is_publishable() -> None:
         total_extractions=1,
     )
     assert reasons == []
+
+
+# --------------------------------------------------------------------------- #
+# A head that cannot load weights MUST NOT run untrained                       #
+# --------------------------------------------------------------------------- #
+#
+# WHY: `PatternClassifier` is an nn.Module whose own docstring says "Untrained"
+# and whose from_pretrained raises — yet `_construct_head` returned
+# `PatternClassifier()`, i.e. RANDOM weights, and ran it on every frame.
+#
+# Measured on the real 2026-07-14 Permian flight (24,462 detections): the random
+# refiner overwrote HotspotUNet's genuine area-based hint with "unknown" on
+# 12,430 of 12,432 hotspot detections (100.0%), leaked 2 random "linear" hints
+# into a customer-facing field, and stamped
+# "+refine:pattern_classifier-0.1.0-scaffold" onto every record — which would
+# keep the chain unpublishable even after hotspot reached -prod.
+#
+# Random inference that reaches a customer-facing field is worse than no
+# inference: it is indistinguishable from a result. These lock the rule.
+
+
+def _clear_head_cache():
+    import importlib
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+    sdetect._HEADS.clear()
+
+
+def test_head_without_weights_is_unavailable_not_random(monkeypatch):
+    """from_pretrained raising 'weights not yet trained' => head is skipped."""
+    import importlib
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+    _clear_head_cache()
+    monkeypatch.setattr(
+        sdetect, "_construct_head",
+        lambda k: (_ for _ in ()).throw(NotImplementedError("weights not yet trained")),
+    )
+    assert sdetect._get_head("pattern") is None
+    _clear_head_cache()
+
+
+def test_missing_checkpoint_is_unavailable_not_random(monkeypatch):
+    """A checkpoint missing from disk is the same fact as untrained weights:
+    there are no real weights. It must NOT fall back to random init — that
+    fallback existed on hotspot until 2026-07-15 and was the same bug it had
+    been written to fix, deferred to the day the .pt went missing."""
+    import importlib
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+    _clear_head_cache()
+    monkeypatch.setattr(
+        sdetect, "_construct_head",
+        lambda k: (_ for _ in ()).throw(FileNotFoundError("no checkpoint")),
+    )
+    assert sdetect._get_head("hotspot") is None
+    _clear_head_cache()
+
+
+def test_unavailability_is_decided_once_not_per_frame(monkeypatch):
+    """A real flight is ~2,000 frames. Construction must not re-raise on each
+    one: the decision (and its warning) is cached."""
+    import importlib
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+    _clear_head_cache()
+    calls = {"n": 0}
+
+    def _boom(_k):
+        calls["n"] += 1
+        raise NotImplementedError("weights not yet trained")
+
+    monkeypatch.setattr(sdetect, "_construct_head", _boom)
+    for _ in range(50):
+        assert sdetect._get_head("pattern") is None
+    assert calls["n"] == 1, f"constructed {calls['n']} times; must be memoised"
+    _clear_head_cache()
+
+
+def test_unknown_head_key_still_raises(monkeypatch):
+    """An unknown head_key is a PROGRAMMING error and must not be swallowed as
+    'unavailable' — otherwise a typo silently disables a head forever."""
+    import importlib
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+    _clear_head_cache()
+    with pytest.raises(ValueError, match="unsupported head_key"):
+        sdetect._get_head("nonexistent_head")
+    _clear_head_cache()
+
+
+def test_pattern_classifier_really_has_no_weights():
+    """Ground truth for the rule above: PatternClassifier.from_pretrained still
+    raises. If someone trains it, this fails and the refiner should be re-enabled
+    deliberately rather than by accident."""
+    pytest.importorskip("torch")
+    from ml.inference.solar.thermal.models.pattern_classifier import PatternClassifier
+
+    with pytest.raises(NotImplementedError, match="weights not yet trained"):
+        PatternClassifier.from_pretrained()
+
+
+def test_construct_head_never_returns_a_bare_nn_module(monkeypatch):
+    """DRIFT GUARD, source-level: every nn.Module head must be built via
+    from_pretrained.
+
+    The original bug was one line — `return PatternClassifier()` sitting beside
+    `return HotspotUNet.from_pretrained()`. Nothing flagged the difference. This
+    reads _construct_head's source and fails if any head class is instantiated
+    directly, so the next untrained head can't quietly start doing random
+    inference in production.
+
+    Rule-based heads (SoilingDetector — no weights BY DESIGN) are exempt by
+    explicit name, so exempting a new one is a deliberate act.
+    """
+    import ast
+    import inspect
+    import importlib
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+    RULE_BASED_EXEMPT = {"SoilingDetector"}
+
+    src = inspect.getsource(sdetect._construct_head)
+    tree = ast.parse(src.lstrip())
+    offenders = []
+    for node in ast.walk(tree):
+        # `return SomeClass()` — a direct instantiation, no weight load.
+        if not isinstance(node, ast.Return) or not isinstance(node.value, ast.Call):
+            continue
+        fn = node.value.func
+        if isinstance(fn, ast.Name) and fn.id[:1].isupper():
+            if fn.id not in RULE_BASED_EXEMPT:
+                offenders.append(fn.id)
+    assert not offenders, (
+        f"{offenders} are instantiated directly in _construct_head. An nn.Module "
+        "built without from_pretrained runs on RANDOM weights. Use "
+        "`X.from_pretrained()` (it may raise; _get_head marks the head "
+        "unavailable), or add a genuinely rule-based head to RULE_BASED_EXEMPT."
+    )
