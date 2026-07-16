@@ -65,6 +65,24 @@ MIN_ROW_AREA_PX = 400
 #: clipped or spurious; it still gets cropped, but never votes on the pitch.
 _PITCH_VOTE_MIN_FRAC = 0.6
 
+#: How far a blob's depth may stray from ONE MODULE (as predicted by the GSD)
+#: before it is not a panel row. This is the only *absolute* anchor in the file
+#: and it exists because a purely self-referential derivation cannot tell a real
+#: row from a sliver: measured on frame DJI_20260120153858_1157_T, the segmenter
+#: emitted three slivers 8.9-12.2 px deep against a real row's ~54 px. Every one
+#: passed MIN_ROW_AREA_PX, and because they were the ONLY blobs in frame they set
+#: the median themselves — pitch collapsed to 5.6 px and a 190 px sliver was
+#: sliced into 34 "modules". Speckle became inventory.
+#:
+#: Real rows measure 0.99-1.29x expected across both flights, so 0.5-1.6 is wide
+#: enough for GSD error and clipped rows, and tight enough to reject slivers
+#: (0.21x). It also rejects a 2-up portrait tracker (~2.0x) — deliberately: this
+#: site is 1-up (measured over 189 hand-labelled polygons), and on a 2-up site
+#: the honest outcome is "no crops, loudly" rather than every module silently
+#: sliced at twice its true width.
+_ROW_DEPTH_MIN_FRAC = 0.5
+_ROW_DEPTH_MAX_FRAC = 1.6
+
 
 @dataclass(frozen=True)
 class ModuleCrop:
@@ -104,12 +122,51 @@ def _row_rects(mask: np.ndarray) -> list[tuple]:
     return out
 
 
+def plausible_rows(rects: list[tuple],
+                   gsd_m_per_px: Optional[float]) -> list[tuple]:
+    """Drop blobs that cannot be a one-module-deep panel row at this GSD.
+
+    Without this, ``derive_pitch_px`` is purely self-referential: it asks the
+    blobs how deep a row is, and the blobs answer. That works while *most* of them
+    are rows and fails completely when *none* are — which is the common case,
+    because a frame of bare desert is where the segmenter's speckle is the only
+    thing to measure. See ``_ROW_DEPTH_MIN_FRAC`` for the measured incident.
+
+    ``gsd_m_per_px is None`` disables the check and is honest about it: no GSD
+    means no absolute anchor, so the self-referential derivation is all there is.
+    """
+    if not rects:
+        return []
+    if not gsd_m_per_px or gsd_m_per_px <= 0:
+        logger.warning(
+            "no GSD for this frame, so panel rows cannot be sanity-checked "
+            "against a module's physical size; module pitch will be derived "
+            "from the mask alone and speckle can masquerade as a row",
+        )
+        return list(rects)
+    expected = MODULE_LONG_M / float(gsd_m_per_px)
+    lo, hi = _ROW_DEPTH_MIN_FRAC * expected, _ROW_DEPTH_MAX_FRAC * expected
+    keep = [r for r in rects if lo <= min(r[1]) <= hi]
+    if len(keep) != len(rects):
+        logger.info(
+            "rejected %d/%d mask blob(s) as not-a-row: depth outside "
+            "[%.1f, %.1f] px, the plausible range for a %.2f m module at "
+            "%.4f m/px",
+            len(rects) - len(keep), len(rects), lo, hi, MODULE_LONG_M,
+            gsd_m_per_px,
+        )
+    return keep
+
+
 def derive_pitch_px(rects: list[tuple]) -> Optional[float]:
     """Module pitch along a row, in px, from the frame's own geometry.
 
     Uses the **median** row depth across the frame: an individual row clipped at
     the frame edge reports a depth smaller than a module and would drag the pitch
     down with it.
+
+    Expects ``rects`` already filtered by :func:`plausible_rows` — the median is
+    only a defence against *some* rows being wrong, never against all of them.
 
     Returns ``None`` when there is nothing to measure — the caller must not
     invent a default. A wrong pitch silently mis-slices every module in the frame.
@@ -124,14 +181,22 @@ def derive_pitch_px(rects: list[tuple]) -> Optional[float]:
     return row_depth * (MODULE_SHORT_M / MODULE_LONG_M)
 
 
-def module_crops_from_mask(mask: np.ndarray) -> list[ModuleCrop]:
+def module_crops_from_mask(mask: np.ndarray,
+                           *, gsd_m_per_px: Optional[float] = None) -> list[ModuleCrop]:
     """Panel-row mask -> per-module oriented boxes.
+
+    ``gsd_m_per_px`` is the frame's ground sample distance. It is **not** used to
+    compute the pitch — that is still derived from the row's own depth, which
+    measured 27.3 px against ~26 px predicted from GSD and is the more accurate of
+    the two. It is used only to *bound* the derivation, rejecting blobs that
+    cannot be a module at this altitude. Pass it whenever it is known; omitting it
+    leaves speckle able to masquerade as a row (see :func:`plausible_rows`).
 
     Empty list when the mask is empty or no pitch can be derived — the honest
     answer for a frame with no panels in it (21 of our 61 labelled frames are
     exactly that).
     """
-    rects = _row_rects(mask)
+    rects = plausible_rows(_row_rects(mask), gsd_m_per_px)
     pitch = derive_pitch_px(rects)
     if pitch is None or pitch < 2.0:
         if rects:
@@ -173,6 +238,34 @@ def module_crops_from_mask(mask: np.ndarray) -> list[ModuleCrop]:
     return crops
 
 
+def crop_box_px(crop: ModuleCrop) -> list[tuple[float, float]]:
+    """The module's four corners as ``(col, row)`` in **frame** pixel space.
+
+    This is what gets projected to WGS84 — the module box, in frame coordinates,
+    through the frame's own pose. Not the crop's internal coordinates, which are
+    a 256×256 grid with no position in the world.
+    """
+    import cv2
+
+    box = cv2.boxPoints(((crop.cx, crop.cy), (crop.w, crop.h), crop.angle_deg))
+    return [(float(x), float(y)) for x, y in box]
+
+
+def crop_gsd_m_per_px(out_hw: tuple[int, int] = (256, 256)) -> float:
+    """Effective GSD of a module crop, for area computations only.
+
+    ``crop_to_array`` warps a MODULE_LONG_M × MODULE_SHORT_M module onto a
+    *square* output, so the scale is **anisotropic** and no single GSD is "the"
+    GSD of a crop. The only thing the hotspot head uses GSD for on this path is
+    area (``area_m2 = region_area_px * gsd**2``), and area scales as the
+    **product** of the two axes — so the geometric mean is *exactly* right for
+    that purpose even though it is wrong for either axis alone.
+
+    Do not reuse this for a distance, a length, or a projection.
+    """
+    return float(np.sqrt(MODULE_LONG_M * MODULE_SHORT_M / (out_hw[0] * out_hw[1])))
+
+
 def crop_to_array(temp_array: np.ndarray, crop: ModuleCrop,
                   *, out_hw: tuple[int, int] = (256, 256)) -> np.ndarray:
     """Extract one module as a ``(256, 256)`` °C array, de-rotated.
@@ -206,7 +299,10 @@ __all__ = [
     "ModuleCrop",
     "module_crops_from_mask",
     "derive_pitch_px",
+    "plausible_rows",
     "crop_to_array",
+    "crop_box_px",
+    "crop_gsd_m_per_px",
     "MODULE_LONG_M",
     "MODULE_SHORT_M",
 ]

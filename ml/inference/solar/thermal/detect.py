@@ -30,12 +30,22 @@ orchestrator is actually called.
 import copy
 import logging
 import threading
-from typing import Any, Optional
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:  # numpy only for annotations here — keep import cost off the path
+    import numpy as np
 
 from thermography.extract.solar.contract import SolarThermalExtraction
 
 from ml.inference.solar.thermal._version import MODEL_VERSION_REGISTRY
 from ml.inference.solar.thermal.record import SolarDetection
+
+#: The per-frame radiometric source. Only this source type takes the
+#: crop-to-module path: an ortho has a real geotransform and is a separate
+#: question (crop-to-module-arc-2026-07-15.md scopes Phase 3 to rjpeg frames).
+_RJPEG_SOURCE_TYPE = "rjpeg_frame"
 
 
 logger = logging.getLogger(__name__)
@@ -192,14 +202,254 @@ def _get_segmenter() -> Any:
         except (NotImplementedError, FileNotFoundError) as exc:
             logger.warning(
                 "solar module segmenter has no trained weights (%s) — panel "
-                "segmentation is UNAVAILABLE. Detection will run on the FULL "
-                "FRAME, which is what makes it fire on hot ground; see "
+                "segmentation is UNAVAILABLE, so hotspot detection on rjpeg "
+                "frames will be SKIPPED rather than fall back to the "
+                "known-wrong full-frame path; see "
                 "docs/scoping/panel-segmentation-gap-2026-07-15.md.", exc,
             )
             _SEGMENTER["m"] = _UNAVAILABLE
             return None
         _SEGMENTER["m"] = m
         return m
+
+
+# --------------------------------------------------------------------------- #
+# Crop-to-module path (rjpeg_frame only)                                       #
+# --------------------------------------------------------------------------- #
+
+#: The crop path feeds ``predict`` a 256×256 module, and ``predict`` insists on
+#: projecting whatever it finds — a component it cannot project is DROPPED, so a
+#: pure "classify this crop" call is not something it offers. We therefore hand it
+#: an identity transform: the polygons it returns come back in the crop's own
+#: pixel grid, wearing an "EPSG:4326" label that is a lie (a module 250 px tall
+#: emerges as latitude 250°, which is not a place).
+#:
+#: That lie is survivable for exactly one reason: it never leaves
+#: ``_classify_module``, which returns a ``_ModuleVerdict`` of scalars and no
+#: geometry at all. The real geometry is built separately from the module's box in
+#: FRAME pixels, projected through the frame's own pose. If you ever make this
+#: function return a ``SolarDetection``, you ship latitude 250 to a customer.
+_CROP_PIXEL_GEOTRANSFORM = (0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+_CROP_PIXEL_CRS = "EPSG:4326"
+
+
+@dataclass(frozen=True)
+class _ModuleVerdict:
+    """What the hotspot head concluded about ONE module. Scalars only — see
+    ``_CROP_PIXEL_GEOTRANSFORM`` for why this type deliberately has no geometry."""
+
+    delta_t_c: float
+    confidence: float
+    pattern_hint: str
+    peak_temp_c: Optional[float]
+    baseline_temp_c: Optional[float]
+
+
+def _frame_key(provenance: dict) -> Optional[str]:
+    """Short stable identifier for the source frame, for namespacing module ids.
+
+    ``ModuleCrop.module_key`` ("r0m3") is **frame-local**: row 0 module 3 exists
+    in every frame of the flight and means something different in each. Emitting
+    it raw as ``module_id`` would invite any consumer that groups by ``module_id``
+    to merge unrelated modules across 1,973 frames into one — an undercount that
+    would look like a clean result.
+
+    Content-addressed (``raw_sha256``), so the same frame always yields the same
+    key regardless of path — and two frames that differ by one pixel do not
+    collide, which a filename cannot promise.
+
+    ``raw_sha256`` is a ``dict[path -> sha256]`` per the extraction contract
+    (``thermography/extract/solar/contract.py:305``); ``rjpeg.py:298`` builds it
+    with exactly one entry per frame. The ``str`` branch is defensive only —
+    other extractors in this repo have been seen emitting other shapes, and
+    guessing wrong here downgrades us to filenames silently.
+    """
+    sha = provenance.get("raw_sha256")
+    if isinstance(sha, dict) and sha:
+        # Sorted for determinism if a frame ever carries more than one raw file.
+        digest = "".join(str(v) for _, v in sorted(sha.items())).strip()
+        if digest:
+            return digest[:12]
+    if isinstance(sha, str) and sha.strip():
+        return sha.strip()[:12]
+    # Filenames, not content: DJI restarts its counter per card, so this is a
+    # weaker promise. Better than dropping module identity, worse than a hash.
+    paths = provenance.get("raw_paths")
+    if isinstance(paths, (list, tuple)) and paths:
+        stem = Path(str(paths[0])).stem
+        if stem:
+            return stem
+    return None
+
+
+def _classify_module(
+    head: Any,
+    crop_arr: "np.ndarray",
+    extraction_provenance: dict,
+    *,
+    tenant_id: str,
+    mission_id: str,
+    site_id: str,
+    model_version: str,
+    source_type: str,
+) -> Optional[_ModuleVerdict]:
+    """Run the hotspot head over ONE module crop. ``None`` = module is fine.
+
+    The crop is 256×256 °C — exactly HotspotUNet's training geometry. Note what
+    cropping first buys for free: ``predict`` normalises by median+MAD, so those
+    statistics are now computed over **one module** instead of a frame that is
+    mostly desert. "Hot" finally means hot *relative to this module*, which is
+    what a hotspot is.
+
+    Geometry from this call is discarded — it is in crop pixels mislabelled as
+    degrees (see ``_CROP_PIXEL_GEOTRANSFORM``).
+    """
+    from ml.inference.solar.thermal.module_crops import crop_gsd_m_per_px
+
+    dets = head.predict(
+        crop_arr,
+        _CROP_PIXEL_GEOTRANSFORM,
+        _CROP_PIXEL_CRS,
+        crop_gsd_m_per_px(crop_arr.shape),
+        extraction_provenance,
+        tenant_id=tenant_id,
+        mission_id=mission_id,
+        site_id=site_id,
+        model_version=model_version,
+        source_type=source_type,
+        capture_pose=None,
+    )
+    if not dets:
+        return None
+    # One detection per DEFECTIVE MODULE, not per hot blob. Two blobs on one
+    # module is one defective module; the module is the unit a technician
+    # actually replaces, and with no RTK (1–3 m GPS error against a 1.13 m
+    # module) sub-module geometry would be precision we do not have.
+    best = max(dets, key=lambda d: d.confidence)
+    return _ModuleVerdict(
+        delta_t_c=float(best.delta_t_c),
+        confidence=float(best.confidence),
+        pattern_hint=best.pattern_hint,
+        peak_temp_c=best.peak_temp_c,
+        baseline_temp_c=best.baseline_temp_c,
+    )
+
+
+def _detect_per_module(
+    head: Any,
+    segmenter: Any,
+    temp_array: "np.ndarray",
+    *,
+    geotransform: Any,
+    crs: Any,
+    gsd: float,
+    capture_pose: Any,
+    extraction_provenance: dict,
+    tenant_id: str,
+    mission_id: str,
+    site_id: str,
+    model_version: str,
+    source_type: str,
+) -> list[SolarDetection]:
+    """Segment panel rows -> subdivide into modules -> classify each module.
+
+    Emits one ``SolarDetection`` per **defective module**, geometry = that
+    module's box projected through the frame's pose.
+    """
+    from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
+    from ml.inference.solar.thermal.module_crops import (
+        crop_box_px,
+        crop_to_array,
+        module_crops_from_mask,
+    )
+
+    mask = segmenter.segment(temp_array)
+    crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
+    if not crops:
+        # No panels in frame. On this flight that is the honest answer for a
+        # large share of frames (21 of 61 hand-labelled ones are bare desert),
+        # and it is precisely the answer the full-frame path could not give.
+        logger.info(
+            "solar crop-to-module: no panel modules in frame; emitting nothing",
+            extra={"tenant_id": tenant_id, "mission_id": mission_id,
+                   "site_id": site_id, "source_type": source_type},
+        )
+        return []
+
+    h, w = temp_array.shape
+    frame_key = _frame_key(extraction_provenance)
+    if frame_key is None:
+        logger.warning(
+            "solar crop-to-module: no raw_sha256/raw_paths in provenance, so "
+            "module ids cannot be namespaced to this frame; emitting "
+            "module_id=None rather than a frame-local key that would collide "
+            "across frames and silently merge distinct modules",
+            extra={"tenant_id": tenant_id, "mission_id": mission_id,
+                   "site_id": site_id},
+        )
+
+    out: list[SolarDetection] = []
+    dropped_geometry = 0
+    for crop in crops:
+        verdict = _classify_module(
+            head,
+            crop_to_array(temp_array, crop),
+            extraction_provenance,
+            tenant_id=tenant_id,
+            mission_id=mission_id,
+            site_id=site_id,
+            model_version=model_version,
+            source_type=source_type,
+        )
+        if verdict is None:
+            continue
+        geom = pixel_polygon_to_wgs84(
+            crop_box_px(crop),
+            geotransform,
+            crs,
+            capture_pose=capture_pose,
+            image_hw=(h, w),
+            gsd_m_per_px=gsd,
+        )
+        if geom is None:
+            dropped_geometry += 1
+            continue
+        out.append(
+            SolarDetection(
+                tenant_id=tenant_id,
+                mission_id=mission_id,
+                site_id=site_id,
+                source_type=source_type,
+                geometry=geom,
+                delta_t_c=verdict.delta_t_c,
+                peak_temp_c=verdict.peak_temp_c,
+                baseline_temp_c=verdict.baseline_temp_c,
+                confidence=verdict.confidence,
+                pattern_hint=verdict.pattern_hint,
+                model_version=model_version,
+                head_key="hotspot",
+                extraction_provenance=extraction_provenance,
+                module_id=(
+                    f"{frame_key}:{crop.module_key}" if frame_key else None
+                ),
+            )
+        )
+
+    if dropped_geometry:
+        logger.warning(
+            "solar crop-to-module: dropped %d defective module(s) — the module "
+            "box would not project (no geotransform/crs and no usable pose)",
+            dropped_geometry,
+            extra={"tenant_id": tenant_id, "mission_id": mission_id,
+                   "site_id": site_id},
+        )
+    logger.info(
+        "solar crop-to-module: %d module(s) examined, %d defective",
+        len(crops), len(out),
+        extra={"tenant_id": tenant_id, "mission_id": mission_id,
+               "site_id": site_id, "source_type": source_type},
+    )
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -331,25 +581,84 @@ def detect(extraction: SolarThermalExtraction) -> list[SolarDetection]:
 
     aggregate: list[SolarDetection] = []
 
-    # 5a. Hotspot head.
+    # 5a. Hotspot head — crop-to-module on rjpeg frames, full-frame on orthos.
+    #
+    # The segmenter is resolved ONLY for rjpeg frames. An ortho already has a
+    # real geotransform, and its own crop-to-module pass is a separate question
+    # (docs/scoping/crop-to-module-arc-2026-07-15.md scopes Phase 3 to rjpeg).
+    segmenter = _get_segmenter() if source_type == _RJPEG_SOURCE_TYPE else None
+
+    # Stamp the segmenter into model_version the moment it is in play. This is
+    # mandatory and keyword-only-without-default by design (#405): a component
+    # that emits no records of its own is invisible to the publishability gate
+    # unless its version rides on the records it shaped.
+    hotspot_effective_mv = _combine_model_versions(
+        hotspot_mv,
+        segmenting=(
+            str(MODEL_VERSION_REGISTRY["segment"]) if segmenter is not None else None
+        ),
+    )
+
     hotspot_detections: list[SolarDetection] = []
     hotspot_head = _get_head("hotspot")
     try:
         if hotspot_head is None:
             raise _HeadUnavailable("hotspot")
-        hotspot_detections = hotspot_head.predict(
-            temp_array,
-            geotransform,
-            crs,
-            gsd,
-            _provenance_for(hotspot_mv),
-            tenant_id=tenant_id,
-            mission_id=mission_id,
-            site_id=site_id,
-            model_version=hotspot_mv,
-            source_type=source_type,
-            capture_pose=capture_pose,
-        )
+        if segmenter is not None:
+            hotspot_detections = _detect_per_module(
+                hotspot_head,
+                segmenter,
+                temp_array,
+                geotransform=geotransform,
+                crs=crs,
+                gsd=gsd,
+                capture_pose=capture_pose,
+                extraction_provenance=_provenance_for(hotspot_effective_mv),
+                tenant_id=tenant_id,
+                mission_id=mission_id,
+                site_id=site_id,
+                model_version=hotspot_effective_mv,
+                source_type=source_type,
+            )
+        elif source_type == _RJPEG_SOURCE_TYPE:
+            # rjpeg frame with no usable segmenter. We do NOT fall back to the
+            # full-frame path, because that path is not "less accurate" — it is
+            # measured wrong: on the 2026-07-14 Permian flight it put 100% of
+            # 24,462 detections on hot desert and none on a panel. HotspotUNet
+            # is trained on single-module crops; a 640x512 frame of mostly
+            # ground is not an approximation of that input, it is a different
+            # one, and the head faithfully finds the hottest thing present,
+            # which is dirt. Emitting nothing is the honest result; emitting
+            # 24k confident falsehoods is not a degraded mode, it is a wrong
+            # answer that looks like a working detector.
+            logger.error(
+                "solar hotspot SKIPPED for rjpeg frame: the panel segmenter has "
+                "no weights, and the full-frame fallback is known-wrong (100%% "
+                "of detections on ground — see "
+                "docs/scoping/panel-segmentation-gap-2026-07-15.md). Train it "
+                "via scripts/train_module_segmenter_permian.py.",
+                extra={
+                    "tenant_id": tenant_id,
+                    "mission_id": mission_id,
+                    "site_id": site_id,
+                    "source_type": source_type,
+                },
+            )
+            hotspot_detections = []
+        else:
+            hotspot_detections = hotspot_head.predict(
+                temp_array,
+                geotransform,
+                crs,
+                gsd,
+                _provenance_for(hotspot_effective_mv),
+                tenant_id=tenant_id,
+                mission_id=mission_id,
+                site_id=site_id,
+                model_version=hotspot_effective_mv,
+                source_type=source_type,
+                capture_pose=capture_pose,
+            )
     except _HeadUnavailable:
         # No weights -> skipped, not run untrained. _get_head logged it once.
         # NOT an exception path: distinguishing "we chose not to run this" from

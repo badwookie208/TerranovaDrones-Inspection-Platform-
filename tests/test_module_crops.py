@@ -19,7 +19,12 @@ from ml.inference.solar.thermal.module_crops import (  # noqa: E402
     crop_to_array,
     derive_pitch_px,
     module_crops_from_mask,
+    plausible_rows,
 )
+
+#: The real Permian GSD: 4.4 cm/px at ~30.6 m AGL, where a 2.28 m module spans
+#: ~51.8 px and a real row measured 54.
+GSD = 0.044
 
 
 def _row_mask(h=512, w=640, *, y=100, depth=54, x0=50, length=400) -> np.ndarray:
@@ -68,6 +73,77 @@ def test_derive_pitch_returns_none_with_nothing_to_measure():
     """No rows -> None, NOT a default. A wrong pitch silently mis-slices every
     module in the frame, so the caller must not be handed a guess."""
     assert derive_pitch_px([]) is None
+
+
+# --------------------------------------------------------------------------- #
+# The GSD sanity bound — self-referential derivation is not enough              #
+# --------------------------------------------------------------------------- #
+# REAL INCIDENT, frame DJI_20260120153858_1157_T: a 0.73%-panel frame (i.e.
+# essentially bare desert) produced 65 "modules". The segmenter emitted three
+# slivers 8.9-12.2 px deep; all three cleared MIN_ROW_AREA_PX, and being the only
+# blobs in frame they set the median themselves. Pitch collapsed 54 -> 5.6 px and
+# a 190 px sliver was sliced into 34 modules. Speckle became inventory, and every
+# one of those crops would have been handed to the hotspot head as a panel.
+
+
+def test_slivers_are_not_rows_at_a_known_gsd():
+    """The regression. Blobs 11 px deep cannot be a 2.28 m module at 4.4 cm/px
+    (~51.8 px expected), no matter that they are the only blobs in frame."""
+    m = np.zeros((512, 640), np.uint8)
+    m[100:111, 50:240] = 1     # 11 x 190 sliver
+    m[300:312, 50:153] = 1     # 12 x 103 sliver
+    assert module_crops_from_mask(m, gsd_m_per_px=GSD) == []
+
+
+def test_a_frame_of_only_slivers_does_not_set_its_own_scale():
+    """Without an absolute anchor the median IS the sliver, so the derivation
+    cheerfully confirms itself. This is why the bound is not optional."""
+    m = np.zeros((512, 640), np.uint8)
+    m[100:111, 50:240] = 1
+    unbounded = module_crops_from_mask(m)                       # no GSD
+    bounded = module_crops_from_mask(m, gsd_m_per_px=GSD)
+    assert len(unbounded) > 10, "precondition: unbounded over-subdivides"
+    assert bounded == []
+
+
+def test_real_rows_survive_the_bound_at_both_flight_altitudes():
+    """July flew at 30.566 m AGL and January at 32.071 m. Real rows measured
+    0.99-1.29x expected depth; the bound must not clip either flight."""
+    for gsd in (0.0416, 0.044, 0.046):
+        crops = module_crops_from_mask(_row_mask(depth=54), gsd_m_per_px=gsd)
+        assert crops, f"real row rejected at gsd={gsd}"
+
+
+def test_clipped_row_survives_the_bound():
+    """A row running off the frame edge is shallower than a module but is still
+    a row. 0.5x leaves room for it."""
+    assert module_crops_from_mask(_row_mask(depth=30), gsd_m_per_px=GSD)
+
+
+def test_two_up_tracker_is_refused_not_silently_mis_sliced():
+    """A 2-in-portrait row is ~2x a module deep and would halve every derived
+    pitch — every module sliced at twice its true width, silently. This site is
+    1-up (measured over 189 polygons); on a 2-up site the honest answer is
+    nothing, loudly, so someone re-measures instead of trusting the output."""
+    assert module_crops_from_mask(_row_mask(depth=104), gsd_m_per_px=GSD) == []
+
+
+def test_no_gsd_disables_the_bound_rather_than_rejecting_everything():
+    """No GSD means no absolute anchor. Fall back to the self-referential
+    derivation — degraded, and warned about — not to an empty result."""
+    assert plausible_rows([((100, 100), (200, 54), 0.0)], None)
+    assert plausible_rows([((100, 100), (200, 54), 0.0)], 0.0)
+    assert module_crops_from_mask(_row_mask(depth=54), gsd_m_per_px=None)
+
+
+def test_bound_keeps_real_rows_and_drops_slivers_in_the_same_frame():
+    """Mixed frame: the sliver must not vote on the pitch."""
+    m = _row_mask(y=100, depth=54, length=400)
+    m[300:311, 50:240] = 1                      # an 11 px sliver alongside
+    crops = module_crops_from_mask(m, gsd_m_per_px=GSD)
+    expected = 54 * (MODULE_SHORT_M / MODULE_LONG_M)
+    assert abs(np.median([c.w for c in crops]) - expected) < 3.0
+    assert {c.row_index for c in crops} == {0}, "sliver was cropped as a row"
 
 
 # --------------------------------------------------------------------------- #
