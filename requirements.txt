@@ -60,7 +60,7 @@ folium==0.20.0
 streamlit-folium==0.25.3
 
 # Testing
-pytest==8.4.2
+pytest==9.1.1
 # pytest-qt drives the operator HMI tests under tests/operator/. Pinned to
 # the 4.x line (compatible with Qt 6.8 LTS via PySide6); kept alongside
 # pytest above since the platform's convention is test deps live in the
