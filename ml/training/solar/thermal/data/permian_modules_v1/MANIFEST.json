@@ -1,0 +1,37 @@
+{
+  "adapter_version": 1,
+  "seed": 42,
+  "tile_hw": [
+    512,
+    640
+  ],
+  "n_train": 49,
+  "n_val": 12,
+  "n_labelled": 40,
+  "n_verified_negative": 21,
+  "label_unit": "panel_row",
+  "classes": {
+    "0": "not_panel",
+    "1": "panel_row"
+  },
+  "normalisation": {
+    "method": "per_frame_percentile",
+    "percentiles": [
+      1.0,
+      99.0
+    ],
+    "note": "Per-frame, NOT absolute \u00b0C. A January panel is colder than July ground (scene means 22.4 vs 40.3), so absolute tiles teach 'warm = panel' \u2014 true in July, inverted in January. Deliberately deviates from adapt_irsad_to_npz's \u00b0C-ish tiles; see ADR-0032."
+  },
+  "negatives": "Frames with no label JSON are VERIFIED negatives (labeller looked; bare desert / access road), confirmed by the owner 2026-07-15. All-zero mask, kept on purpose: 'ground is not a panel' is the lesson the hotspot head never learned.",
+  "source": {
+    "name": "2W Permian Solar Project (Orsted), Andrews County TX",
+    "provenance": "self-captured under engagement; see ADR-0032",
+    "flights": [
+      "D:\\DCIM\\DJI_202607141238_005_Create-Area-Route8",
+      "D:\\DCIM\\permian 063"
+    ],
+    "labeller": "platform owner (single labeller; no inter-rater agreement)",
+    "tool": "labelme 7.0.4"
+  },
+  "confidentiality": "Derived from confidential customer imagery. Tiles are NEVER committed (.gitignore excludes ml/training/**/data/**/*.npz); rebuild from the SD card + this adapter + seed."
+}
