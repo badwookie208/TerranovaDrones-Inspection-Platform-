@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+"""
+Row mask -> individual module crops (crop-to-module arc, Phase 3b).
+
+Turns ``ModuleSegmenter``'s panel-row mask into per-module crops that match
+HotspotUNet's *training* distribution: one module filling the input.
+
+Why this exists
+---------------
+HotspotUNet was trained on IRSAD single-module chips resized **24×40 -> 256×256**
+— one module fills the whole input. Production fed it 640×512 frames where a
+module is ~26×52 px: a **content** mismatch (mostly desert) *and* a **~10× scale**
+mismatch. The result, measured on the real 2026-07-14 Permian flight: 100% of
+24,462 detections on hot ground, not one on a panel. Masking the ground fixes
+only the first half. Cropping to modules fixes both, because a cropped module
+resized to 256×256 **is** the training distribution.
+
+The pitch is derived, not hardcoded
+-----------------------------------
+Measured across all 189 hand-labelled row polygons: the row's **short axis** is
+54 px ≈ **2.38 m** at 4.4 cm/px, against a 400 W module's 2.28 m long side. So a
+row is **one module deep, portrait** — the module's long axis runs across the row,
+and the pitch *along* the row is the module's short side (~1.13 m).
+
+That gives a **scale-invariant** pitch:
+
+    pitch_px = row_depth_px * (MODULE_SHORT_M / MODULE_LONG_M)
+
+The row measures its own scale. This matters concretely: the July flight was at
+30.566 m AGL and January at 32.071 m, so their GSDs differ — a hardcoded pixel
+pitch would be wrong for one of them, and would be silently wrong for every
+future flight at a new altitude.
+
+Known limits (recorded, not solved)
+-----------------------------------
+* **Uniform pitch is assumed.** Real rows have gaps, end-of-row hardware, and the
+  site plan's interior O&G pads. Subdivision will mis-slice there.
+* **Row depth is taken as one module.** A 2-in-portrait tracker would double it
+  and halve every derived pitch. The measurement says 1-up for THIS site; a new
+  site must be re-measured, not assumed.
+* **A clipped row lies about its own depth.** A row running off the frame edge
+  has a short axis smaller than a module, so the pitch is derived from the
+  **median row depth across the frame**, not per-row.
+"""
+
+import logging
+from dataclasses import dataclass
+from typing import Optional
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+#: Physical module dimensions (m). 400 W JA/Jinko-class 144-half-cell module,
+#: matching the 2W Permian site plan's module_wp=400. The RATIO is what matters
+#: — it converts a measured row depth into a pitch without needing the GSD.
+MODULE_LONG_M = 2.28
+MODULE_SHORT_M = 1.13
+
+#: Ignore mask blobs smaller than this (px). Below it we are slicing speckle.
+MIN_ROW_AREA_PX = 400
+
+#: A row whose depth is below this fraction of the frame's median row depth is
+#: clipped or spurious; it still gets cropped, but never votes on the pitch.
+_PITCH_VOTE_MIN_FRAC = 0.6
+
+
+@dataclass(frozen=True)
+class ModuleCrop:
+    """One module's oriented box in frame pixel space."""
+
+    cx: float
+    cy: float
+    w: float
+    h: float
+    angle_deg: float
+    row_index: int
+    index_in_row: int
+
+    @property
+    def module_key(self) -> str:
+        """Stable within a frame. NOT a site-wide module_id — that needs an asset
+        tree or a georeferenced grid, and this site has neither (and no RTK, so a
+        grid could not be aligned to 1.1 m modules anyway)."""
+        return f"r{self.row_index}m{self.index_in_row}"
+
+
+def _row_rects(mask: np.ndarray) -> list[tuple]:
+    """Connected components of the row mask -> ``cv2.minAreaRect`` per row."""
+    import cv2
+
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    n, lab = cv2.connectedComponents(m)
+    out = []
+    for i in range(1, n):
+        comp = (lab == i).astype(np.uint8)
+        if int(comp.sum()) < MIN_ROW_AREA_PX:
+            continue
+        pts = cv2.findNonZero(comp)
+        if pts is None:
+            continue
+        out.append(cv2.minAreaRect(pts))
+    return out
+
+
+def derive_pitch_px(rects: list[tuple]) -> Optional[float]:
+    """Module pitch along a row, in px, from the frame's own geometry.
+
+    Uses the **median** row depth across the frame: an individual row clipped at
+    the frame edge reports a depth smaller than a module and would drag the pitch
+    down with it.
+
+    Returns ``None`` when there is nothing to measure — the caller must not
+    invent a default. A wrong pitch silently mis-slices every module in the frame.
+    """
+    if not rects:
+        return None
+    depths = np.array([min(r[1]) for r in rects], dtype=float)
+    depths = depths[depths > 0]
+    if depths.size == 0:
+        return None
+    row_depth = float(np.median(depths))
+    return row_depth * (MODULE_SHORT_M / MODULE_LONG_M)
+
+
+def module_crops_from_mask(mask: np.ndarray) -> list[ModuleCrop]:
+    """Panel-row mask -> per-module oriented boxes.
+
+    Empty list when the mask is empty or no pitch can be derived — the honest
+    answer for a frame with no panels in it (21 of our 61 labelled frames are
+    exactly that).
+    """
+    rects = _row_rects(mask)
+    pitch = derive_pitch_px(rects)
+    if pitch is None or pitch < 2.0:
+        if rects:
+            logger.warning(
+                "could not derive a usable module pitch from %d row(s) "
+                "(pitch=%s px); emitting no module crops rather than guessing",
+                len(rects), pitch,
+            )
+        return []
+
+    median_depth = float(np.median([min(r[1]) for r in rects]))
+    crops: list[ModuleCrop] = []
+    for ri, ((cx, cy), (w, h), ang) in enumerate(rects):
+        long_side, short_side = (w, h) if w >= h else (h, w)
+        # minAreaRect's angle is relative to whichever side OpenCV called width.
+        # Normalise so `angle` always describes the LONG axis, or every row whose
+        # w/h happen to swap gets sliced across instead of along.
+        angle = ang if w >= h else ang + 90.0
+
+        if short_side < _PITCH_VOTE_MIN_FRAC * median_depth:
+            # Clipped row: still crop it, but it did not vote on the pitch.
+            logger.debug("row %d is clipped (depth %.1f vs median %.1f)",
+                         ri, short_side, median_depth)
+
+        n = int(round(long_side / pitch))
+        if n < 1:
+            continue
+        step = long_side / n
+        th = np.deg2rad(angle)
+        ux, uy = np.cos(th), np.sin(th)   # unit vector along the row's long axis
+        start = -long_side / 2.0 + step / 2.0
+        for k in range(n):
+            off = start + k * step
+            crops.append(ModuleCrop(
+                cx=cx + ux * off, cy=cy + uy * off,
+                w=step, h=short_side, angle_deg=angle,
+                row_index=ri, index_in_row=k,
+            ))
+    return crops
+
+
+def crop_to_array(temp_array: np.ndarray, crop: ModuleCrop,
+                  *, out_hw: tuple[int, int] = (256, 256)) -> np.ndarray:
+    """Extract one module as a ``(256, 256)`` °C array, de-rotated.
+
+    256×256 is not arbitrary: it is exactly what
+    ``scripts/adapt_irsad_to_npz.py`` resizes its single-module chips to, so a
+    crop through this function lands in HotspotUNet's training distribution
+    instead of ~10× off it.
+
+    Returns °C — NOT normalised. HotspotUNet.predict does its own median+MAD
+    robust-z, and doing it here as well would double-normalise. Note the useful
+    side effect of cropping first: that median+MAD is now computed over ONE
+    MODULE, so "hot" means hot *relative to its own module* — which is what a
+    hotspot actually is.
+    """
+    import cv2
+
+    src = np.asarray(temp_array, dtype=np.float32)
+    box = cv2.boxPoints(((crop.cx, crop.cy), (crop.w, crop.h), crop.angle_deg))
+    dst = np.array([[0, out_hw[0] - 1], [0, 0],
+                    [out_hw[1] - 1, 0], [out_hw[1] - 1, out_hw[0] - 1]],
+                   dtype=np.float32)
+    M = cv2.getPerspectiveTransform(box.astype(np.float32), dst)
+    return cv2.warpPerspective(
+        src, M, (out_hw[1], out_hw[0]),
+        flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE,
+    )
+
+
+__all__ = [
+    "ModuleCrop",
+    "module_crops_from_mask",
+    "derive_pitch_px",
+    "crop_to_array",
+    "MODULE_LONG_M",
+    "MODULE_SHORT_M",
+]

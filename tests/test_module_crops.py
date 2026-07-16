@@ -1,0 +1,152 @@
+"""Tests for row-mask -> per-module crops (crop-to-module Phase 3b).
+
+The pitch is DERIVED from the row's own depth, not hardcoded, and that is the
+property most worth locking: the July flight was at 30.566 m AGL and January at
+32.071 m, so their GSDs differ. A hardcoded pixel pitch would be wrong for one of
+them and silently wrong for every future flight at a new altitude.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+pytest.importorskip("cv2")
+
+from ml.inference.solar.thermal.module_crops import (  # noqa: E402
+    MODULE_LONG_M,
+    MODULE_SHORT_M,
+    ModuleCrop,
+    crop_to_array,
+    derive_pitch_px,
+    module_crops_from_mask,
+)
+
+
+def _row_mask(h=512, w=640, *, y=100, depth=54, x0=50, length=400) -> np.ndarray:
+    m = np.zeros((h, w), dtype=np.uint8)
+    m[y:y + depth, x0:x0 + length] = 1
+    return m
+
+
+# --------------------------------------------------------------------------- #
+# Pitch derivation — the scale-invariance that makes this work across flights   #
+# --------------------------------------------------------------------------- #
+
+
+def test_pitch_is_derived_from_row_depth_not_hardcoded():
+    """A row is one module deep (measured: 54 px = 2.38 m vs a 2.28 m module),
+    so pitch = depth * (short/long). The row measures its own scale."""
+    crops = module_crops_from_mask(_row_mask(depth=54, length=400))
+    assert crops
+    expected = 54 * (MODULE_SHORT_M / MODULE_LONG_M)   # ~26.8 px
+    assert abs(np.mean([c.w for c in crops]) - expected) < 3.0
+
+
+def test_pitch_scales_with_altitude():
+    """THE point of deriving it. A frame shot from higher up has a smaller GSD,
+    so the same module spans fewer pixels — and the pitch must shrink to match,
+    with no GSD passed in. A hardcoded pitch silently mis-slices the other flight.
+    """
+    near = module_crops_from_mask(_row_mask(depth=60, length=400))
+    far = module_crops_from_mask(_row_mask(depth=30, length=400))
+    assert np.mean([c.w for c in near]) > np.mean([c.w for c in far]) * 1.5
+
+
+def test_clipped_row_does_not_drag_the_pitch_down():
+    """A row running off the frame edge reports a depth SMALLER than a module.
+    The pitch comes from the MEDIAN row depth, so one clipped row can't shrink
+    every module in the frame."""
+    m = _row_mask(y=100, depth=54, length=400)
+    m |= _row_mask(y=300, depth=54, length=400)
+    m[480:512, 50:450] = 1          # a clipped row at the frame edge, depth 32
+    crops = module_crops_from_mask(m)
+    expected = 54 * (MODULE_SHORT_M / MODULE_LONG_M)
+    assert abs(np.median([c.w for c in crops]) - expected) < 4.0
+
+
+def test_derive_pitch_returns_none_with_nothing_to_measure():
+    """No rows -> None, NOT a default. A wrong pitch silently mis-slices every
+    module in the frame, so the caller must not be handed a guess."""
+    assert derive_pitch_px([]) is None
+
+
+# --------------------------------------------------------------------------- #
+# Subdivision                                                                   #
+# --------------------------------------------------------------------------- #
+
+
+def test_row_subdivides_into_roughly_the_right_module_count():
+    """400 px of row at ~26.8 px pitch ~= 15 modules."""
+    crops = module_crops_from_mask(_row_mask(depth=54, length=400))
+    assert 13 <= len(crops) <= 17
+
+
+def test_modules_tile_the_row_without_gaps_or_overlap():
+    """step = long/n, so the slices exactly partition the row: no module is
+    counted twice and none is skipped."""
+    crops = module_crops_from_mask(_row_mask(depth=54, length=400))
+    assert sum(c.w for c in crops) == pytest.approx(400, rel=0.05)
+
+
+def test_empty_mask_yields_no_crops():
+    """A bare-desert frame has no modules. 21 of 61 real labelled frames are
+    exactly this, and the honest answer is an empty list, not a guess."""
+    assert module_crops_from_mask(np.zeros((512, 640), np.uint8)) == []
+
+
+def test_speckle_is_not_sliced_into_modules():
+    """A few stray pixels are not a row. The trained segmenter emits ~0.08% of a
+    desert frame as speckle; slicing that into 'modules' would manufacture
+    detections from noise."""
+    m = np.zeros((512, 640), np.uint8)
+    m[10:14, 10:16] = 1
+    assert module_crops_from_mask(m) == []
+
+
+def test_rows_are_indexed_and_modules_keyed_within_them():
+    m = _row_mask(y=100, depth=54, length=400) | _row_mask(y=300, depth=54, length=400)
+    crops = module_crops_from_mask(m)
+    assert len({c.row_index for c in crops}) == 2
+    keys = [c.module_key for c in crops]
+    assert len(keys) == len(set(keys)), "module keys must be unique within a frame"
+
+
+def test_diagonal_rows_are_sliced_along_their_long_axis():
+    """January's rows are DIAGONAL. minAreaRect's angle is relative to whichever
+    side OpenCV calls 'width', so without normalising, a row whose w/h swap gets
+    sliced ACROSS instead of along — producing one giant 'module' per row."""
+    import cv2
+
+    m = np.zeros((512, 640), np.uint8)
+    box = cv2.boxPoints(((320, 256), (400, 54), 30.0)).astype(np.int32)
+    cv2.fillPoly(m, [box], 1)
+    crops = module_crops_from_mask(m)
+    assert len(crops) >= 10, "a diagonal row must still slice into many modules"
+    assert np.mean([c.w for c in crops]) < 40, "sliced along the SHORT axis"
+
+
+# --------------------------------------------------------------------------- #
+# Cropping                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def test_crop_lands_in_the_training_distribution():
+    """256x256 is exactly what adapt_irsad_to_npz resizes its single-module chips
+    to. That is the whole point: a crop through here IS HotspotUNet's training
+    input, instead of ~10x off it."""
+    temp = np.random.default_rng(0).normal(40, 3, (512, 640)).astype(np.float32)
+    c = ModuleCrop(cx=320, cy=256, w=27, h=54, angle_deg=0, row_index=0, index_in_row=0)
+    out = crop_to_array(temp, c)
+    assert out.shape == (256, 256)
+    assert out.dtype == np.float32
+
+
+def test_crop_returns_celsius_not_normalised():
+    """HotspotUNet.predict does its own median+MAD robust-z. Normalising here too
+    would double-normalise. (Cropping first has a real side benefit: that
+    median+MAD is then computed over ONE MODULE, so 'hot' means hot relative to
+    its own module — which is what a hotspot actually is.)"""
+    temp = np.full((512, 640), 42.0, dtype=np.float32)
+    c = ModuleCrop(cx=320, cy=256, w=27, h=54, angle_deg=0, row_index=0, index_in_row=0)
+    out = crop_to_array(temp, c)
+    assert out.min() > 41.0 and out.max() < 43.0, "must still be degC"
