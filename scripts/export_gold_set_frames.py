@@ -2,7 +2,8 @@
 
 Phase 1 of the gold-set arc (``docs/scoping/gold-set-arc-2026-07-15.md``). Takes a
 folder of DJI thermal frames, samples every Nth, and writes a **thermal render +
-its RGB pair** per sampled frame, ready to load into CVAT.
+its RGB pair** per sampled frame, ready to load into a polygon annotator (labelme;
+see ADR-0032 for why not CVAT).
 
 Why this exists
 ---------------
@@ -292,7 +293,7 @@ def main() -> int:
         print("  manifest.json records each frame's own render scale; a polygon is")
         print("  only interpretable against the render it was drawn on.")
     print("")
-    print("Next: load the thermal/ dir into CVAT and label, then export.")
+    print("Next: open the thermal/ dir in labelme and label, then export.")
     if a.label_unit == "affected_module":
         print("  Unit: ONE POLYGON PER AFFECTED MODULE (not per blob).")
         print("  Do NOT look at the detector's output first - blind labelling is")

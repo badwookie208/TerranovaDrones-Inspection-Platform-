@@ -124,7 +124,7 @@ align a grid to 1.1 m modules. See the R1 runbook §5b.
 **4. Train a panel/not-panel segmentation model.** Proper and site-general. Note
 the labels are **far cheaper than defect labels** — "is this panel" is unambiguous,
 fast to draw, and needs no thermography expertise. Could reuse the exact
-export + CVAT pipeline built for the gold set.
+export + annotator pipeline built for the gold set (labelme; ADR-0032).
 
 **5. ⭐ Architectural: crop-to-module → classify, matching how the model was
 trained.** The deepest option and possibly the right one. HotspotUNet expects *one

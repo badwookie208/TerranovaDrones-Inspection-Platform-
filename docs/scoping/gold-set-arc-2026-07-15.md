@@ -24,7 +24,8 @@ at the end are real. **Date:** 2026-07-15. **Domain:** `ml/eval/solar/thermal/`,
 > Phase 1 shipped and is reusable regardless — `scripts/export_gold_set_frames.py`.
 > Its cheap cousin is now the likely unblock: **panel/not-panel labels cost far less
 > than defect labels** (unambiguous, fast, no thermography expertise) and can reuse
-> this exact export + CVAT pipeline. That is option 4 in the panel-segmentation memo.
+> this exact export + annotator pipeline (labelme; ADR-0032). That is option 4 in the
+> panel-segmentation memo.
 >
 > **Correction carried here too:** the "~140 anomalies/block ≈ the site plan's
 > 100–290" cross-check quoted in the *Why this exists now* section below was a
@@ -291,9 +292,15 @@ scale) beside its `_V` RGB pair. No detections drawn. This is the blind-labellin
 substrate. Must read real frames; see the landmine above.
 
 **Phase 2 — labelling.** *Recommend: do not build a UI.* For ~39 frames, an
-off-the-shelf annotator (CVAT / Label Studio) plus a small importer to `.gt.json`
-is far cheaper than adding imagery **and** a missed-detection vocabulary to the
-Streamlit app. Note strategic priority #2 (fresh-hire operator UX) **does not
+off-the-shelf annotator plus a small importer to `.gt.json` is far cheaper than
+adding imagery **and** a missed-detection vocabulary to the Streamlit app.
+**Use labelme** — settled for the segmentation corpus on 2026-07-15, already
+installed and configured (ADR-0032): local, `pip`-installable, no Docker/WSL needed
+on this machine, and it does **not** embed image data in its JSON unless asked,
+which is what keeps labels committable while the imagery is not. CVAT was the first
+choice and was dropped once the machine turned out to have no container runtime;
+**cvat.ai's cloud was rejected outright** — it would upload a customer's array
+imagery to a third-party SaaS. Note strategic priority #2 (fresh-hire operator UX) **does not
 apply** — the labeller here is the ML engineer, not a field operator, so a dev
 tool is appropriate. Revisit if gold-setting becomes routine per model version.
 
