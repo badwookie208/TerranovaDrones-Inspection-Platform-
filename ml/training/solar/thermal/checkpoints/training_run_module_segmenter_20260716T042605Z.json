@@ -1,0 +1,30 @@
+{
+  "model": "module_segmenter",
+  "semver": "0.1.0",
+  "stage": "candidate",
+  "cfg": {
+    "data_root": "C:\\Users\\badwo\\TerranovaDrones-Inspection-Platform\\ml\\training\\solar\\thermal\\data\\permian_modules_v1",
+    "epochs": 60,
+    "batch_size": 2,
+    "lr": 0.0003,
+    "base_channels": 16
+  },
+  "val": {
+    "iou": 0.8950128922363145,
+    "precision": 0.9490593152953364,
+    "recall": 0.9401788463011596,
+    "negative_frames": 4,
+    "negative_frames_with_false_positives": 4
+  },
+  "train": {
+    "iou": 0.8162807082293533,
+    "precision": 0.9213420492345424,
+    "recall": 0.8774273235622432,
+    "negative_frames": 17,
+    "negative_frames_with_false_positives": 14
+  },
+  "corpus": "permian_modules_v1",
+  "corpus_manifest": "C:\\Users\\badwo\\TerranovaDrones-Inspection-Platform\\ml\\training\\solar\\thermal\\data\\permian_modules_v1\\MANIFEST.json",
+  "honest_scope": "One site (2W Permian), two flights (2026-07-14 summer noon / 2026-01-20 winter afternoon), one aircraft (M3T), one operator, one labeller (no inter-rater agreement). Two seasons and two tracker tilts, which is the failure mode most likely to bite first -- but NOT site-general. Stage stays -candidate: the model card's -shadow criteria require held-out-SITE evaluation.",
+  "completed_at_utc": "2026-07-16T04:26:05.143192+00:00"
+}
