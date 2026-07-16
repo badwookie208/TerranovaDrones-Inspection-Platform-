@@ -105,11 +105,43 @@ deviation is deliberate and is recorded here so nobody "fixes" the inconsistency
   trained checkpoint (~30 MB, per existing convention), the model card, and this ADR.
 * **Corpus root**: `ml/training/solar/thermal/data/permian_modules_v1/{train,val}/`.
 
-⚠️ **Open, and the owner's to close**: whether the Ørsted engagement terms permit
-deriving and retaining training data — and a trained model — from imagery of their
-asset. This ADR records the intent and the handling; **it does not constitute a
-review of those terms.** If the terms disallow it, the corpus is rebuildable
-elsewhere but this ADR must be superseded.
+### Permission — what is established, and what is not
+
+**Established (owner, 2026-07-15): the site manager gave permission to take the
+photos.** That covers **capture** — site access and flying the asset. Both flights
+were taken under it.
+
+⚠️ **Capture permission is not the same question as derived-data rights**, and this
+ADR must not blur them:
+
+| Question | Status |
+|---|---|
+| May we fly the site and photograph it? | ✅ Site manager's permission |
+| May we **derive a training corpus** from that imagery? | ⚠️ Not established |
+| May we **retain and use a trained model** built from it, including at other sites? | ⚠️ Not established |
+
+The distinction is not pedantry. A site manager can authorise a flight; **data-rights
+and IP terms usually sit in the engagement contract**, and the person who authorises
+site access is often not the person who can grant them. A model trained on Ørsted's
+array is a **durable commercial asset derived from a customer's data**, and it
+outlives the flight that produced it.
+
+**This is the owner's business call, not a blocker this ADR imposes.** What the ADR
+does is state the exposure plainly so it is a decision rather than an oversight:
+
+* **Reversible today, expensive later.** The corpus is tiles + masks; the model is
+  one ~30 MB checkpoint. Both are deletable now. Once a model trained on this data is
+  in the production path and shaping customer deliverables, unwinding it means
+  retraining and re-validating the whole detection chain.
+* **The narrow ask that would close it**: written confirmation that imagery captured
+  under the engagement may be used to develop and retain inspection models. One
+  email, and this section becomes a citation.
+* **If it cannot be obtained**, the corpus is re-sourceable — public PV segmentation
+  datasets exist (none were evaluated here; in-hand real data from the target site is
+  strictly better for a first pass), or a future flight over a site we control.
+
+**This ADR records intent and handling. It is not a review of the engagement terms
+and no part of it should be read as one.**
 
 ## Anti-pattern this ADR explicitly forbids
 
