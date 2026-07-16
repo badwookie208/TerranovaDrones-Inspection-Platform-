@@ -249,6 +249,90 @@ the first honest precision/recall number the platform will ever have.
    tilt changes row geometry through the day. What is the honest scope caveat, and does
    it gate `-prod` independently?
 
+## Phase 3b outcome — measured 2026-07-16 (as-shipped)
+
+Wired and verified end-to-end on all 61 real hand-labelled frames, real segmenter +
+real hotspot head (PRs on `feat/module-segmenter`).
+
+**The original failure is gone.** Desert frames now yield 0 modules and 0
+detections. The full-frame path put 100% of 24,462 detections on hot ground; that
+specific mode is closed.
+
+**HotspotUNet is still not usable, and now we can say so precisely.**
+
+| | |
+|---|---|
+| modules examined | 2,425 |
+| flagged defective | **1,407 (58.0%)** |
+| ΔT of flagged | p10 3.87 / **p50 7.08** / p90 11.99 °C |
+| confidence of flagged | p10 0.16 / **p50 0.34** / p90 0.42 |
+
+A real site runs **1–3%**. Open question 2 predicted exactly this — *"removes an
+excuse, not necessarily a defect"* — and it is now measured rather than argued.
+Note the confidences: the model is **not** confident (p50 0.34, p90 0.42, nothing
+near 1.0). It is not finding defects and asserting them; it is unsure about
+everything and passing anyway, because nothing downstream asks it to be sure.
+
+### Three findings for Phase 4, in priority order
+
+1. **ΔT means something different now, and nobody re-derived it.**
+   `HOTSPOT_DELTA_T_MIN_C = 2.0` gates on `peak - baseline`, where baseline is the
+   **ring around the hotspot inside the crop** (`hotspot_unet.py:422-440`). The
+   crop is now ONE MODULE, so that ring is *the rest of the same module* — the
+   threshold silently changed from "hotter than neighbouring modules" to "hotter
+   than its own body". A healthy module clears 2 °C on busbars and frame edges
+   alone; hence p50 = 7.08 °C on modules that are probably fine. **IEC TS 62446-3
+   ΔT is module-vs-neighbouring-module.** The baseline should be the row's median
+   module temperature, not an intra-module ring. This is the most likely single
+   cause of the 58%, and it is a consequence of cropping — the ring was defensible
+   on an ortho.
+2. **ΔT max = 230.92 °C is not physically possible.** No panel is 231 °C above its
+   own baseline. Suspects: `crop_to_array`'s `BORDER_REPLICATE` at frame edges, a
+   crop overlapping sky/horizon, or a radiometric artefact surviving `_celsius`.
+   Whatever it is, it is not a hotspot, and it is currently a delivered `delta_t_c`.
+3. **Confidence is unused.** p90 = 0.42 means a confidence gate at even 0.5 would
+   drop everything. Either the head's confidence head is uncalibrated (likely — it
+   is trained on IRSAD's weak MAD-thresholded masks) or it is telling the truth and
+   we are ignoring it. The gold set decides which.
+
+### Bug found by running it (fixed in part 2)
+
+Frame `DJI_20260120153858_1157_T` — 0.73% panel, essentially bare desert — produced
+**65 "modules"**. The segmenter emitted three slivers 8.9–12.2 px deep against a
+real row's ~54 px; all cleared `MIN_ROW_AREA_PX`, and being the only blobs in frame
+they **set the median themselves**. Pitch collapsed 54 → 5.6 px and a 190 px sliver
+was sliced into 34 modules. Speckle became inventory.
+
+Root cause: the pitch derivation was purely **self-referential** — it asks the blobs
+how deep a row is and the blobs answer. That tolerates *some* rows being wrong and
+fails completely when *none* are right, which is precisely the bare-desert case.
+Fixed with the one absolute anchor available: at 4.4 cm/px a 2.28 m module is
+~51.8 px, so an 11 px blob is not a row (bound 0.5–1.6× expected; real rows measure
+0.99–1.29×). The pitch is still **derived** from the mask — 27.3 px measured vs ~26
+predicted from GSD, and the mask is the more accurate of the two — the GSD only
+*bounds* it. Generalises: the bound also refuses a 2-up portrait tracker (~2.0×)
+rather than silently slicing every module at twice its width.
+
+### Known limits, recorded not solved
+
+- **Phase is not aligned.** Subdivision starts at the row's end, not at a true
+  module boundary, so a crop can straddle two modules — and HotspotUNet was trained
+  on *centred* single modules. Visible as drift along the row in `module_boxes.png`.
+  Fixable by cross-correlating the row's intensity profile against a comb of
+  period = pitch. **Not done, and it plausibly contributes to the 58%.**
+- **Uniform pitch is assumed** — real rows have gaps, end-of-row hardware, and the
+  site plan's interior O&G pads.
+- **Soiling still runs full-frame on rjpeg** (open question 3 is still open).
+- **Coverage is still not a reported number** (open question 4). A module the
+  segmenter misses is un-inspected and cannot appear in any count.
+
+### Behaviour change
+
+An rjpeg frame with **no usable segmenter now SKIPS hotspot** rather than falling
+back to full-frame. That fallback is not a degraded mode, it is a measured wrong
+answer. Emitting nothing is honest; emitting 24k confident falsehoods looks like a
+working detector.
+
 ## Related
 
 - `panel-segmentation-gap-2026-07-15.md` — the finding that forced this; option 5 chosen

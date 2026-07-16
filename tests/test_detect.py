@@ -1174,3 +1174,109 @@ def test_construct_head_never_returns_a_bare_nn_module(monkeypatch):
         "`X.from_pretrained()` (it may raise; _get_head marks the head "
         "unavailable), or add a genuinely rule-based head to RULE_BASED_EXEMPT."
     )
+
+
+# --------------------------------------------------------------------------- #
+# Phase 0 obligations: HEAD_KEYS, the segment registry entry, forced stamping  #
+# --------------------------------------------------------------------------- #
+#
+# The crop-to-module arc (Phase 0(b)) decided the segmenter is a PEER component,
+# not a head, and made two obligations non-optional:
+#   1. an explicit HEAD_KEYS as the single source of truth for head-ness, and
+#   2. a drift guard, so adding a model forces a DELIBERATE head-or-not choice.
+# The trap being defused: tnv/agriculture.py iterates ITS registry as
+# `{head: ... for head in REGISTRY}` commented "all heads". Copy that idiom into
+# solar now that a non-head key exists, and the segmenter is silently relabelled.
+
+
+def test_head_keys_and_non_head_keys_partition_the_registry():
+    """Every registry key must be classified as head or non-head — a new model
+    cannot be forgotten into one or the other by default."""
+    from ml.inference.solar.thermal._version import (
+        HEAD_KEYS,
+        MODEL_VERSION_REGISTRY,
+        NON_HEAD_KEYS,
+    )
+
+    assert HEAD_KEYS | NON_HEAD_KEYS == set(MODEL_VERSION_REGISTRY), (
+        "every MODEL_VERSION_REGISTRY key must be in exactly one of HEAD_KEYS / "
+        "NON_HEAD_KEYS. A new model must be CLASSIFIED, not inherit head-ness."
+    )
+    assert not (HEAD_KEYS & NON_HEAD_KEYS), "a key cannot be both"
+
+
+def test_segmenter_is_registered_but_is_not_a_head():
+    """The whole Phase 0(b) decision in one assertion: pinned like a model,
+    classified as not-a-head. A module is not a defect."""
+    from ml.inference.solar.thermal._version import (
+        HEAD_KEYS,
+        MODEL_VERSION_REGISTRY,
+    )
+
+    assert "segment" in MODEL_VERSION_REGISTRY
+    assert "segment" not in HEAD_KEYS
+    assert str(MODEL_VERSION_REGISTRY["segment"]).startswith("module_segmenter-")
+
+
+def test_construct_head_refuses_the_segmenter_key():
+    """_construct_head builds HEADS. Asking it for the segmenter is a category
+    error and must raise, not quietly return something."""
+    import importlib
+
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+    with pytest.raises(ValueError, match="unsupported head_key"):
+        sdetect._construct_head("segment")
+
+
+def test_stamping_the_segmenter_version_is_MANDATORY():
+    """THE open half of Phase 0(a). The gate can only see a component whose
+    version is stamped into model_version; a segmenter emits no records. So
+    omitting `segmenting=` must be a TypeError at the boundary — the same
+    discipline working-agreement #2 applies to tenant_id — and NOT a silent
+    default that leaves an upstream model ungated forever.
+
+    `segmenting=None` must mean "no segmenter ran", never "I forgot".
+    """
+    import importlib
+
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+    with pytest.raises(TypeError):
+        sdetect._combine_model_versions("hotspot_unet-0.1.0-prod")  # no segmenting=
+
+    # Explicit None is fine and means something.
+    assert sdetect._combine_model_versions(
+        "hotspot_unet-0.1.0-prod", segmenting=None
+    ) == "hotspot_unet-0.1.0-prod"
+
+
+def test_stamped_segmenter_reaches_the_gate():
+    """End-to-end on the property that matters: a candidate segmenter stamped
+    into model_version makes the run unpublishable, which is the entire reason
+    the stamping exists."""
+    import importlib
+
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+    mv = sdetect._combine_model_versions(
+        "hotspot_unet-0.1.0-prod", segmenting="module_segmenter-0.1.0-candidate"
+    )
+    assert mv == "hotspot_unet-0.1.0-prod+segment:module_segmenter-0.1.0-candidate"
+    assert _is_publishable_model_version(mv) is False
+
+
+def test_get_segmenter_returns_none_without_weights(monkeypatch):
+    """Same no-weights-no-run contract as the heads (#409). A random segmenter
+    would decide which pixels every head sees while emitting nothing to notice."""
+    import importlib
+
+    sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+    sdetect._SEGMENTER.clear()
+    import ml.inference.solar.thermal.models.module_segmenter as ms
+
+    monkeypatch.setattr(
+        ms.ModuleSegmenter, "from_pretrained",
+        classmethod(lambda cls, weights_path=None: (_ for _ in ()).throw(
+            FileNotFoundError("no checkpoint")
+        )),
+    )
+    assert sdetect._get_segmenter() is None
+    sdetect._SEGMENTER.clear()

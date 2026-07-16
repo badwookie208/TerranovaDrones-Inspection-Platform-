@@ -303,7 +303,15 @@ def _with_refined_hint(
     """
     from ml.inference.solar.thermal.detect import _combine_model_versions
 
-    combined_mv = _combine_model_versions(det.model_version, refining_model_version)
+    # segmenting=None is a STATEMENT, not a shrug: no segmenter runs at
+    # refinement time. If one ran upstream, its `segment:` component is already
+    # inside ``det.model_version`` and rides through via ``originating``.
+    # The parameter is keyword-only with NO default precisely so this has to be
+    # said out loud — omitting it raises TypeError rather than silently leaving
+    # an upstream component ungated (crop-to-module arc, Phase 0(a)).
+    combined_mv = _combine_model_versions(
+        det.model_version, refining_model_version, segmenting=None
+    )
     new = SolarDetection(
         tenant_id=det.tenant_id,
         mission_id=det.mission_id,

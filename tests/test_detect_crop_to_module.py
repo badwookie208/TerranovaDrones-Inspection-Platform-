@@ -1,0 +1,328 @@
+"""Crop-to-module path: segment -> subdivide -> classify each module.
+
+WHY THIS PATH EXISTS, measured on the real 2026-07-14 Permian flight: the
+full-frame rjpeg path put **100% of 24,462 detections on hot desert** and not one
+on a panel. HotspotUNet is trained on IRSAD single-module chips resized to
+256x256; production fed it 640x512 frames where a module is ~26x52 px. That is a
+CONTENT mismatch (mostly ground) and a ~10x SCALE mismatch, and the head
+faithfully found the hottest thing present, which is dirt.
+
+These lock the WIRING, not the model's skill. Whether HotspotUNet is any good at
+finding real defects is Phase 4's gold set; crop-to-module removes an EXCUSE, not
+necessarily a defect.
+"""
+from __future__ import annotations
+
+import importlib
+from datetime import datetime, timezone
+
+import numpy as np
+import pytest
+
+pytest.importorskip("cv2")
+pytest.importorskip("torch")
+
+from thermography.extract.solar.contract import SolarThermalExtraction  # noqa: E402
+
+sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+
+# --------------------------------------------------------------------------- #
+# Fixtures                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+class _Pose:
+    lat_deg = 31.9
+    lon_deg = -102.3
+    alt_m_wgs84 = 30.566
+    yaw_deg = 0.0
+
+
+def _extraction(*, source_type="rjpeg_frame", sha="deadbeefcafe0123", data=None):
+    if data is None:
+        data = np.full((512, 640), 40.0, dtype=np.float32)
+    return SolarThermalExtraction(
+        source_type=source_type,
+        data=data,
+        crs=None if source_type == "rjpeg_frame" else "EPSG:32613",
+        geotransform=None if source_type == "rjpeg_frame" else (0, 1, 0, 0, 0, -1),
+        tile_bounds=None if source_type == "rjpeg_frame" else (0.0, 0.0, 640.0, 512.0),
+        gsd_m_per_px=0.044,
+        capture_timestamp_utc=datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc),
+        capture_pose=_Pose() if source_type == "rjpeg_frame" else None,
+        ambient=None,
+        calibration=None,
+        quality_flags=[],
+        provenance={
+            "raw_paths": ["DJI_20260714120000_0001_T.JPG"],
+            "raw_sha256": {"DJI_20260714120000_0001_T.JPG": sha},
+            "extractor_version": "thermography.extract.solar.rjpeg-1.0.0-prod",
+            "extractor_params": {},
+            "tenant_id": "t1",
+            "site_id": "s1",
+            "mission_id": "m1",
+        },
+    )
+
+
+class _FakeSegmenter:
+    """Two horizontal panel rows, 54 px deep - the real measured row depth."""
+
+    def segment(self, temp_array):
+        m = np.zeros(temp_array.shape, dtype=bool)
+        m[100:154, 50:450] = True
+        m[300:354, 50:450] = True
+        return m
+
+
+class _FakeHead:
+    """Records each `predict` call. Reports every module defective by default."""
+
+    def __init__(self, detect_on=None):
+        self.calls = []
+        self._detect_on = detect_on or (lambda i: True)
+
+    def predict(self, temp_array, geotransform, crs, gsd, prov, **kw):
+        from shapely.geometry import Polygon
+
+        from ml.inference.solar.thermal.record import SolarDetection
+
+        i = len(self.calls)
+        self.calls.append({"shape": temp_array.shape, "gsd": gsd,
+                           "mv": kw["model_version"], "gt": geotransform})
+        if not self._detect_on(i):
+            return []
+        return [SolarDetection(
+            tenant_id=kw["tenant_id"], mission_id=kw["mission_id"],
+            site_id=kw["site_id"], source_type=kw["source_type"],
+            # A crop-pixel polygon wearing an EPSG:4326 label: latitude 200 is
+            # not a place. This is exactly what the identity transform returns.
+            geometry=Polygon([(10, 10), (200, 10), (200, 200), (10, 200)]),
+            delta_t_c=7.5, confidence=0.9, pattern_hint="single_cell",
+            model_version=kw["model_version"], head_key="hotspot",
+            extraction_provenance=prov, peak_temp_c=48.0, baseline_temp_c=40.5,
+        )]
+
+
+@pytest.fixture(autouse=True)
+def _clear_caches():
+    sdetect._HEADS.clear()
+    sdetect._SEGMENTER.clear()
+    yield
+    sdetect._HEADS.clear()
+    sdetect._SEGMENTER.clear()
+
+
+def _wire(monkeypatch, head, segmenter=None):
+    seg = _FakeSegmenter() if segmenter is None else segmenter
+    monkeypatch.setattr(sdetect, "_get_head",
+                        lambda k: head if k == "hotspot" else None)
+    monkeypatch.setattr(sdetect, "_get_segmenter", lambda: seg)
+
+
+# --------------------------------------------------------------------------- #
+# The head is fed a MODULE, not a frame                                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_head_receives_module_crops_not_the_full_frame(monkeypatch):
+    """THE fix. The head must never see 512x640 on this path - that input is
+    what produced 24,462 detections on desert."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    sdetect.detect(_extraction())
+    assert head.calls, "head was never called"
+    shapes = {c["shape"] for c in head.calls}
+    assert shapes == {(256, 256)}, f"head saw non-crop shapes: {shapes}"
+
+
+def test_one_call_per_module_not_per_row(monkeypatch):
+    """400 px of row at ~26.8 px pitch is ~15 modules, x2 rows ~= 30 crops."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    sdetect.detect(_extraction())
+    assert 26 <= len(head.calls) <= 34, f"{len(head.calls)} crops"
+
+
+def test_crop_gsd_is_the_module_scale_not_the_frame_scale(monkeypatch):
+    """The head sizes its single-cell-vs-cluster hint by area = px * gsd**2.
+    Passing the FRAME gsd (0.044) for a crop where one module fills 256 px would
+    inflate every area ~50x and call every hotspot a cluster."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    sdetect.detect(_extraction())
+    gsd = head.calls[0]["gsd"]
+    assert gsd == pytest.approx(float(np.sqrt(2.28 * 1.13)) / 256, rel=1e-6)
+    assert gsd < 0.044 / 5
+
+
+# --------------------------------------------------------------------------- #
+# The fake geometry must not escape                                             #
+# --------------------------------------------------------------------------- #
+
+
+def test_emitted_geometry_is_the_module_box_on_earth_not_crop_pixels(monkeypatch):
+    """The head is handed an identity transform so its polygons survive, which
+    means they come back as crop pixels labelled EPSG:4326 - latitude 200. That
+    must NOT reach the record: the emitted geometry is rebuilt from the module's
+    box in FRAME pixels, projected through the frame's own pose."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert dets
+    for d in dets:
+        assert -90 <= d.centroid_lat <= 90, f"lat {d.centroid_lat} is not a place"
+        assert -180 <= d.centroid_lon <= 180
+        assert abs(d.centroid_lat - _Pose.lat_deg) < 0.01, "not near the drone"
+
+
+def test_modules_land_in_different_places(monkeypatch):
+    """The trap this path invites: predict() georeferences using image_hw and the
+    pose, so feeding it crops would project EVERY module to the frame centre -
+    30 detections stacked on one point, silently."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    pts = {(round(d.centroid_lat, 7), round(d.centroid_lon, 7)) for d in dets}
+    assert len(pts) > 1, "every module projected to the same point"
+
+
+# --------------------------------------------------------------------------- #
+# Module identity                                                               #
+# --------------------------------------------------------------------------- #
+
+
+def test_module_id_is_namespaced_to_the_frame(monkeypatch):
+    """`ModuleCrop.module_key` is frame-LOCAL: "r0m3" exists in all 1,973 frames
+    of a flight. Emitting it raw would let any consumer that groups by module_id
+    merge unrelated modules into one - an undercount that looks like a result."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    a = sdetect.detect(_extraction(sha="aaaa1111bbbb2222"))
+    b = sdetect.detect(_extraction(sha="cccc3333dddd4444"))
+    ids_a = {d.module_id for d in a}
+    ids_b = {d.module_id for d in b}
+    assert ids_a and ids_b
+    assert not (ids_a & ids_b), "module ids collide across frames"
+    assert all(i.startswith("aaaa1111bbbb:") for i in ids_a)
+
+
+def test_module_ids_are_unique_within_a_frame(monkeypatch):
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    ids = [d.module_id for d in sdetect.detect(_extraction())]
+    assert len(ids) == len(set(ids))
+
+
+def test_frame_key_reads_the_contract_dict_shape_not_the_filename():
+    """raw_sha256 is dict[path -> sha] per the extraction contract, and rjpeg.py
+    builds it that way. A str-only check silently downgrades to filenames, and
+    DJI restarts its frame counter per card."""
+    assert sdetect._frame_key(
+        {"raw_sha256": {"a.JPG": "abcdef0123456789"}}) == "abcdef012345"
+    # Filename fallback: weaker, but better than losing module identity.
+    assert sdetect._frame_key({"raw_paths": ["x/DJI_0001_T.JPG"]}) == "DJI_0001_T"
+    assert sdetect._frame_key({}) is None
+
+
+def test_no_frame_key_yields_null_module_id_not_a_colliding_one(monkeypatch):
+    """Without a frame key the honest answer is "no id" - a frame-local key
+    would collide across frames and merge distinct modules."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    ex = _extraction()
+    ex.provenance.pop("raw_sha256")
+    ex.provenance.pop("raw_paths")
+    assert all(d.module_id is None for d in sdetect.detect(ex))
+
+
+# --------------------------------------------------------------------------- #
+# One detection per DEFECTIVE module                                            #
+# --------------------------------------------------------------------------- #
+
+
+def test_only_defective_modules_are_emitted(monkeypatch):
+    """A module is not a defect. Emitting one record per module would turn every
+    panel on site into a "detection" and corrupt every count the platform
+    reports."""
+    head = _FakeHead(detect_on=lambda i: i == 3)
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert len(head.calls) > 10, "should have examined many modules"
+    assert len(dets) == 1, f"emitted {len(dets)} for one defective module"
+
+
+def test_bare_desert_frame_emits_nothing(monkeypatch):
+    """The answer the full-frame path could not give. 21 of 61 hand-labelled
+    real frames are exactly this."""
+
+    class _Empty:
+        def segment(self, a):
+            return np.zeros(a.shape, dtype=bool)
+
+    head = _FakeHead()
+    _wire(monkeypatch, head, segmenter=_Empty())
+    assert sdetect.detect(_extraction()) == []
+    assert head.calls == [], "head ran on a frame with no panels"
+
+
+# --------------------------------------------------------------------------- #
+# Version stamping - the publishability gate's only sense organ                 #
+# --------------------------------------------------------------------------- #
+
+
+def test_segmenter_version_is_stamped_into_model_version(monkeypatch):
+    """The segmenter emits no SolarDetection, so it is invisible to the
+    publishability gate unless its version rides on the records it shaped. A
+    -scaffold segmenter deciding which pixels a -prod head ever sees, with the
+    run still marked publishable, is the hole this closes."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert dets
+    for d in dets:
+        assert "+segment:module_segmenter-" in d.model_version
+
+
+def test_stamped_version_blocks_publication(monkeypatch):
+    """End to end: a candidate segmenter must keep the record unpublishable."""
+    from tnv.detect import _is_publishable_model_version
+
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert dets
+    assert all(_is_publishable_model_version(d.model_version) is False
+               for d in dets)
+
+
+def test_ortho_path_is_not_stamped_with_a_segmenter(monkeypatch):
+    """segmenting=None must mean "no segmenter ran", never "I forgot"."""
+    head = _FakeHead()
+    monkeypatch.setattr(sdetect, "_get_head",
+                        lambda k: head if k == "hotspot" else None)
+    monkeypatch.setattr(sdetect, "_get_segmenter",
+                        lambda: pytest.fail("segmenter resolved for an ortho"))
+    dets = sdetect.detect(_extraction(source_type="validated_ortho"))
+    assert dets
+    assert all("+segment:" not in d.model_version for d in dets)
+    assert head.calls[0]["shape"] == (512, 640), "ortho must stay full-frame"
+
+
+# --------------------------------------------------------------------------- #
+# No silent fallback to the known-wrong path                                    #
+# --------------------------------------------------------------------------- #
+
+
+def test_rjpeg_without_a_segmenter_skips_rather_than_running_full_frame(monkeypatch):
+    """The full-frame rjpeg path is not a degraded mode, it is a measured wrong
+    answer (100% of 24,462 detections on ground). Emitting nothing is honest;
+    emitting 24k confident falsehoods looks like a working detector."""
+    head = _FakeHead()
+    monkeypatch.setattr(sdetect, "_get_head",
+                        lambda k: head if k == "hotspot" else None)
+    monkeypatch.setattr(sdetect, "_get_segmenter", lambda: None)
+    dets = sdetect.detect(_extraction())
+    assert dets == []
+    assert head.calls == [], "fell back to the known-wrong full-frame path"
