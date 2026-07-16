@@ -93,9 +93,22 @@ class SolarHotspotDataset(Dataset):
         with np.load(path) as bundle:
             image = bundle["image"].astype("float32")
             mask = bundle["mask"].astype("float32")
-        # Mean-subtract the image so the input distribution matches the
-        # ``HotspotUNet.predict`` adapter's pre-normalisation step.
-        image = image - float(image.mean())
+        # Normalise through the MODEL'S OWN function, which is what predict()
+        # calls. Do not reimplement it here, and do not "match" it by hand.
+        #
+        # This line used to read `image = image - float(image.mean())`, under a
+        # comment claiming it matched predict()'s pre-normalisation. It did not:
+        # predict computes (x - median) / (1.4826 * MAD) — a different centre AND
+        # a per-chip rescale this never applied. The comment asserted the
+        # invariant, nothing enforced it, and the two drifted for the whole life
+        # of the 0.2.0 checkpoint. Every number in the model card was computed
+        # through THIS transform, so it described a pipeline production never ran.
+        #
+        # Calling the model's own staticmethod makes the invariant structural:
+        # there is one definition, and changing it changes both sides at once.
+        from ml.inference.solar.thermal.models.hotspot_unet import HotspotUNet
+
+        image = HotspotUNet.normalise(image)
         image_t = torch.from_numpy(image).unsqueeze(0)   # (1, H, W)
         mask_t = torch.from_numpy(mask).unsqueeze(0)     # (1, H, W)
         return image_t, mask_t

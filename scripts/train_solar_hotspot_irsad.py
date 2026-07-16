@@ -3,13 +3,32 @@ Train HotspotUNet on the IRSAD-adapted dataset.
 
 Produces a candidate checkpoint at::
 
-    ml/training/solar/thermal/checkpoints/hotspot_unet-0.2.0-candidate.pt
+    ml/training/solar/thermal/checkpoints/hotspot_unet-0.4.0-candidate.pt
 
-(0.2.0 minor-bumped from the synthetic 0.1.0: dataset changed from
-``synthetic_v1`` to ``irsad_v1``.) The stage suffix is provisional
-``-candidate`` at training time; the model card promotion to ``-shadow``
-is gated on the post-training eval metrics meeting the criteria
-documented in ``ml/cards/solar/thermal/hotspot_unet.md``.
+⚠️ **This script no longer reproduces 0.2.0, and 0.2.0 is not reproducible from
+HEAD at all.** On 2026-07-16 the trainer's input transform was corrected: it had
+applied ``image - image.mean()`` beneath a comment claiming that matched
+``HotspotUNet.predict``'s pre-normalisation, while ``predict`` computed
+``(x - median) / (1.4826 * MAD)``. Training now calls ``HotspotUNet.normalise``,
+the same function ``predict`` calls, so the two cannot drift again. That is a
+different input distribution, so this run produces a **different model** — it gets
+a **new version** rather than silently overwriting the shipped 0.2.0 checkpoint
+with something the name no longer describes.
+
+0.4.0, not 0.3.0: that minor is taken by the in-progress class-aware workstream
+(``train_solar_hotspot_irsad_class_aware.py``, ``hotspot_unet-0.3.0a-diagnostic.pt``).
+Minor bump per ``_version.py``: same corpus, changed input pipeline.
+
+The archived ``hotspot_unet-0.2.0-candidate.pt`` stays on disk as the lineage
+record. To rebuild it you need the pre-2026-07-16 trainer.
+
+The stage suffix is provisional ``-candidate`` at training time; promotion to
+``-shadow`` is gated on the post-training eval metrics meeting the criteria in
+``ml/cards/solar/thermal/hotspot_unet.md`` and on
+``docs/templates/candidate-promotion-checklist.md``. **Evaluate through
+``predict()`` and report a MODULE-level metric** — the pixel-level,
+positive-chips-only numbers on 0.2.0's card were measured through the trainer's
+transform and describe a pipeline production never ran.
 
 This trains from RANDOM init (not from the synthetic checkpoint). The
 clean lineage matters for the model card story — "trained on IRSAD" is
@@ -43,7 +62,7 @@ from ml.training.solar.thermal.hotspot_train import (  # noqa: E402
 
 DATA_ROOT = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "data" / "irsad_v1"
 CKPT_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "checkpoints"
-CANDIDATE_NAME = "hotspot_unet-0.2.0-candidate.pt"
+CANDIDATE_NAME = "hotspot_unet-0.4.0-candidate.pt"
 
 
 def _setup_logging() -> None:
@@ -201,11 +220,11 @@ def main() -> int:
             "evaluation, not synthetic+benchmark alone."
         ),
     }
-    (CKPT_DIR / "training_run_irsad.json").write_text(
+    (CKPT_DIR / "training_run_irsad_v040.json").write_text(
         json.dumps(run_record, indent=2), encoding="utf-8"
     )
     logger.info("candidate checkpoint: %s", candidate_path)
-    logger.info("run summary: %s", CKPT_DIR / "training_run_irsad.json")
+    logger.info("run summary: %s", CKPT_DIR / "training_run_irsad_v040.json")
     return 0
 
 

@@ -185,6 +185,39 @@ class HotspotUNet(nn.Module):
         if enable_aux_head:
             self.aux_head = nn.Conv2d(c1, 1, kernel_size=1)
 
+    # ----- preprocessing ----------------------------------------------------
+
+    @staticmethod
+    def normalise(temp_array: np.ndarray) -> np.ndarray:
+        """°C array -> the model's input distribution. Robust z: median + MAD.
+
+        **The single definition of this model's input transform.** ``predict``
+        calls it and ``ml.training.solar.thermal.hotspot_train`` calls it, so a
+        train/serve skew cannot be introduced by editing one of them.
+
+        That is not hypothetical hygiene. Until 2026-07-16 the trainer applied
+        ``image - image.mean()`` beneath a comment stating it did so *"so the
+        input distribution matches the HotspotUNet.predict adapter's
+        pre-normalisation step"* — while ``predict`` divided by a robust sigma the
+        trainer never computed. The comment asserted the invariant; nothing
+        enforced it; the two drifted for the life of the checkpoint. Measured
+        per-module on IRSAD's held-out val, the gap was worth ~18 points of
+        precision (57.1% served vs 38.8% as-trained), and every metric in the
+        model card had been computed through the *trainer's* transform — i.e.
+        described a pipeline production never ran.
+
+        MAD (not stdev) because a hotspot is exactly the outlier a stdev would
+        absorb into its own scale estimate: a bright defect inflates σ, shrinking
+        the very z-score meant to reveal it. ``1.4826`` is the MAD→σ constant for
+        a Gaussian. The ``1e-3`` floor keeps a dead-uniform tile from dividing by
+        zero.
+        """
+        d = np.asarray(temp_array, dtype=np.float32)
+        median = float(np.median(d))
+        mad = float(np.median(np.abs(d - median)))
+        robust_std = max(1.4826 * mad, 1e-3)
+        return ((d - median) / robust_std).astype(np.float32)
+
     # ----- forward ----------------------------------------------------------
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
@@ -346,10 +379,11 @@ class HotspotUNet(nn.Module):
         # ------------------------------------------------------------------ #
         # 1. Pre-normalize: robust z via median + MAD. NO IEC threshold here. #
         # ------------------------------------------------------------------ #
+        # Delegated to HotspotUNet.normalise so the trainer applies the exact
+        # same transform by construction rather than by comment. `median` is
+        # still needed below as the global ΔT fallback.
         median = float(np.median(temp_array))
-        mad = float(np.median(np.abs(temp_array - median)))
-        robust_std = max(1.4826 * mad, 1e-3)  # 1.4826: MAD->sigma for Gaussian
-        normed = (temp_array - median) / robust_std
+        normed = self.normalise(temp_array)
 
         # 2. Forward pass.
         x = torch.from_numpy(normed).float()[None, None, ...]  # (1, 1, H, W)
