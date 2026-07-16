@@ -73,8 +73,27 @@ bite first.
   * *Accepted risk*: subdivision assumes uniform pitch and needs care at row ends,
     gaps, and the interior O&G pads the site plan enumerates. Recorded as a known
     limitation, not a solved problem.
-* **Tool**: CVAT (owner's call). Export → npz via an adapter written **against a
-  real CVAT export**, never against an imagined format — see "Anti-pattern" below.
+* **Tool**: **labelme** (`pip install labelme`, v7.0.4). Export → npz via an adapter
+  written **against a real labelme export**, never against an imagined format — see
+  "Anti-pattern" below.
+
+  **Changed from CVAT on 2026-07-15, before any labelling happened.** CVAT was the
+  owner's first call; then the machine turned out to have **no Docker and no WSL**, so
+  self-hosting CVAT meant an install + reboot + `docker compose` before drawing a single
+  polygon. The obvious shortcut — **cvat.ai's cloud — was rejected**: it would upload
+  Ørsted's array imagery to a third-party SaaS while the very question this ADR leaves
+  open is whether we may derive data from it at all. labelme is local, `pip`-installable,
+  and is exactly the size of the job (61 frames × ~6 polygons).
+
+  **Why the export shape matters here:** labelme writes **one JSON per frame, geometry
+  only** — image data is embedded only with the opt-in `--with-image-data`, which we do
+  **not** pass. That keeps the labels free of customer imagery, which is precisely what
+  makes them the committable half of this corpus while the frames never are.
+
+  Launcher: `Desktop/permian data/module-seg-labelling/LABEL-ME.bat` — pins
+  `--labels labels.txt` (one class, `panel_row`), `--validate-label exact` (so a typo
+  cannot invent a new class over a 61-frame session), and `--output labels/` (JSONs land
+  beside the imagery, never inside it).
 * **Labeller**: platform owner. Single labeller ⇒ **no inter-rater agreement**, so
   the ground truth's own quality is unbounded. Cheap mitigation available later:
   re-label a ~10-frame subset and measure agreement.
@@ -145,7 +164,7 @@ and no part of it should be read as one.**
 
 ## Anti-pattern this ADR explicitly forbids
 
-**Do not write the CVAT adapter before a real CVAT export exists.**
+**Do not write the labelme adapter before a real labelme export exists.**
 
 On 2026-07-15 this platform discovered that its entire DJI Terra ingest path —
 parser, operator port, and shadow-comparison harness — had been built against a
@@ -155,6 +174,10 @@ passed. See `docs/scoping/terra-premise-correction-2026-07-15.md`.
 
 The adapter is therefore sequenced **after** labelling, against a real export.
 Green tests over an imagined format prove only that the code parses our imagination.
+
+This applies to labelme exactly as it would have to CVAT: the tool changed, the rule
+did not. "I know what labelme's JSON looks like" is the same sentence that produced
+`terra_sample/`.
 
 ## Consequences
 

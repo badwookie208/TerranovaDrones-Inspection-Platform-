@@ -204,7 +204,9 @@ non-optional obligations (`HEAD_KEYS` + its drift guard). **Phase 1 may start.**
 
 **Phase 1 — labels.** Export frames (`scripts/export_gold_set_frames.py` already
 does this: every Nth, fixed shared °C scale, `_V` pair, refuses to write in-repo),
-label modules in CVAT, import to npz tiles via a new `scripts/adapt_*_to_npz.py`.
+label rows in **labelme** (not CVAT — no Docker/WSL on the machine, and cvat.ai's
+cloud would upload customer imagery to a SaaS; see ADR-0032), import to npz tiles via
+a new `scripts/adapt_*_to_npz.py` written against a REAL export.
 **Label more frames than the gold set's 40** — segmentation wants coverage of tracker
 angles and row geometry, not statistical independence. **Include frames from other
 flights and sun angles if any exist**, or accept the single-sun-angle caveat loudly.
