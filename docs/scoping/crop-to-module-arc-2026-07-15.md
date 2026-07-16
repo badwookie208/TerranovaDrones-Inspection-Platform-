@@ -273,27 +273,82 @@ Note the confidences: the model is **not** confident (p50 0.34, p90 0.42, nothin
 near 1.0). It is not finding defects and asserting them; it is unsure about
 everything and passing anyway, because nothing downstream asks it to be sure.
 
-### Three findings for Phase 4, in priority order
+### ❌ CORRECTION 2026-07-16 — the "#1 lead" above was WRONG, and the real cause is worse
 
-1. **ΔT means something different now, and nobody re-derived it.**
-   `HOTSPOT_DELTA_T_MIN_C = 2.0` gates on `peak - baseline`, where baseline is the
-   **ring around the hotspot inside the crop** (`hotspot_unet.py:422-440`). The
-   crop is now ONE MODULE, so that ring is *the rest of the same module* — the
-   threshold silently changed from "hotter than neighbouring modules" to "hotter
-   than its own body". A healthy module clears 2 °C on busbars and frame edges
-   alone; hence p50 = 7.08 °C on modules that are probably fine. **IEC TS 62446-3
-   ΔT is module-vs-neighbouring-module.** The baseline should be the row's median
-   module temperature, not an intra-module ring. This is the most likely single
-   cause of the 58%, and it is a consequence of cropping — the ring was defensible
-   on an ortho.
-2. **ΔT max = 230.92 °C is not physically possible.** No panel is 231 °C above its
-   own baseline. Suspects: `crop_to_array`'s `BORDER_REPLICATE` at frame edges, a
-   crop overlapping sky/horizon, or a radiometric artefact surviving `_celsius`.
-   Whatever it is, it is not a hotspot, and it is currently a delivered `delta_t_c`.
-3. **Confidence is unused.** p90 = 0.42 means a confidence gate at even 0.5 would
-   drop everything. Either the head's confidence head is uncalibrated (likely — it
-   is trained on IRSAD's weak MAD-thresholded masks) or it is telling the truth and
-   we are ignoring it. The gold set decides which.
+**What I claimed:** that `HOTSPOT_DELTA_T_MIN_C = 2.0` gating against an *intra-module
+ring* was the likely single cause of the 58%, because the crop made the ring "the rest of
+the same module" instead of "neighbouring modules".
+
+**Tested it.** Added an injectable baseline to `predict`, computed each module's ΔT
+against **the median module in its own row** (a real IEC-style neighbour population), and
+re-ran the same 61 frames:
+
+| | ring baseline | row-median baseline |
+|---|---|---|
+| flagged | 58.0% | **59.2%** |
+| ΔT p50 | 7.08 °C | **7.21 °C** |
+| ΔT max | 230.92 °C | **230.68 °C** |
+
+**Refuted.** The change is now reverted. Two things were wrong with the claim:
+
+1. **The ring was RIGHT.** IEC TS 62446-3 measures a *cell-level hotspot* against the
+   module's **own** operating temperature — which is what the ring approximates. The row
+   median is the correct reference for *module-level* anomalies (bypass diode, PID, string
+   outage), which this head does not detect. My "fix" compared a module's **max pixel** to
+   the row's **median module** — apples to oranges, and not a defined IEC quantity.
+2. **~7 °C is just the within-module spread.** Measured over all crops: median 36.23 °C,
+   max 43.22 °C. **Every module on the site has a ~7 °C gap between its hottest pixel and
+   its typical temperature**, healthy or not — because `peak_temp` is a MAX over thousands
+   of pixels and any baseline is a *typical* value. Both baselines give ~7 °C for exactly
+   this reason. A 2.0 °C gate cannot see past it.
+
+Also refuted along the way: **ground contamination at crop edges** (the rim is *colder*
+than the core, p50 −1.48 °C — it is the inter-module shadow, not desert) and **"the model
+never saw negatives"** (IRSAD training is **91.4% all-zero masks**).
+
+### 🔴 THE ACTUAL ROOT CAUSE — the model is evaluated in PIXELS and consumed in MODULES
+
+`eval_irsad_held_out.json` reports two numbers. The headline is
+`pixel_micro_metrics_**positive_classes_only**.f1 = 0.734` — computed *only over chips
+that already contain a defect*, so **it cannot see a false positive on a healthy module by
+construction**. The second is `negative_classes_false_positive_rate.fp_rate = **0.0407**`,
+which reads as reassuring — 4% — until you notice its unit. **4.07% of PIXELS** on a
+256×256 chip is **~2,600 false-positive pixels per healthy module**, and the platform's
+decision rule is `region.area >= HOTSPOT_MIN_PIXELS`, where `HOTSPOT_MIN_PIXELS = 4`.
+
+Measured directly on **IRSAD's own held-out val split**, in the unit the product actually
+uses (does this module produce any blob ≥ 4 px?):
+
+| | |
+|---|---|
+| healthy chips that fired anyway | **525 / 525 = 100.0%** |
+| defect chips that fired | 75 / 75 = 100.0% |
+| **per-module precision** | **12.5%** — *exactly the base rate* (75/600) |
+
+**The model fires on everything.** At the module level it carries **zero information**:
+recall 100%, precision = chance. That is not a distribution-shift problem and not a
+Permian problem — **it reproduces on the training corpus's own held-out data**, and it has
+been true since the checkpoint shipped.
+
+It also retro-explains the original finding. A model that highlights the hottest region of
+whatever it is handed will find desert in a desert frame and a busbar in a module crop.
+Crop-to-module did exactly what it promised; the head was never the kind of thing that
+could be fixed by giving it better input.
+
+**Mechanism (likely, not yet proven):** `hotspot_train` uses focal-Tversky at α=0.7/β=0.3
+— tuned so *"a missed hotspot is a missed defect"*, i.e. it punishes false negatives
+~2.3× harder than false positives. Against 91.4% negatives the cheapest way to satisfy
+that loss is to fire everywhere. The 0.5 decision threshold was never swept against a
+module-level precision/recall curve, because no such curve was ever computed.
+
+**What this changes:**
+- **The gold set is no longer the blocker for knowing the head is unusable** — IRSAD's own
+  val split says so today, for free.
+- **`-prod` needs a module-level metric in the model card**, not a pixel one. A number
+  measured in a unit the product does not consume is not a safety property.
+- The honest next experiment is cheap: **sweep the decision threshold and report
+  module-level precision/recall on IRSAD val**. If no threshold buys usable precision, the
+  head needs retraining (loss + negative weighting), not tuning.
 
 ### Bug found by running it (fixed in part 2)
 
