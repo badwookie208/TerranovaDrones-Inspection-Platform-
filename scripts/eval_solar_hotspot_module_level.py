@@ -90,6 +90,93 @@ def _module_verdict(model: HotspotUNet, image: np.ndarray) -> bool:
     return bool(dets)
 
 
+def _score(model: HotspotUNet, tiles: list[Path], *, quiet: bool = False) -> dict:
+    """One verdict per module, then precision/recall/F1 in that unit."""
+    y = np.zeros(len(tiles), dtype=bool)      # chip has a defect
+    p = np.zeros(len(tiles), dtype=bool)      # predict() says defect
+    for i, t in enumerate(tiles):
+        with np.load(t) as b:
+            image, mask = b["image"], b["mask"]
+        y[i] = mask.sum() > 0
+        p[i] = _module_verdict(model, image)
+        if not quiet and (i + 1) % 200 == 0:
+            print(f"  ...{i+1}/{len(tiles)}", flush=True)
+
+    tp = int((p & y).sum()); fp = int((p & ~y).sum())
+    fn = int((~p & y).sum()); tn = int((~p & ~y).sum())
+    prec = tp / (tp + fp) if tp + fp else float("nan")
+    rec = tp / (tp + fn) if tp + fn else float("nan")
+    f1 = 2 * prec * rec / (prec + rec) if tp and (prec + rec) else 0.0
+    base = float(y.mean())
+    return {
+        "n_modules": len(tiles),
+        "n_defective": int(y.sum()),
+        "n_healthy": int((~y).sum()),
+        "base_rate": base,
+        "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+        "module_precision": prec,
+        "module_recall": rec,
+        "module_f1": f1,
+        "fires_on_healthy_rate": fp / max(int((~y).sum()), 1),
+        "fire_on_everything_baseline": {
+            "precision": base, "recall": 1.0, "f1": 2 * base / (base + 1.0),
+            "note": "a detector with no information scores exactly this",
+        },
+        "beats_baseline_f1": bool(f1 > 2 * base / (base + 1.0)),
+    }
+
+
+def _sweep_epochs(paths: list[Path], tiles: list[Path], out) -> int:
+    """Score EVERY epoch in the product's unit.
+
+    The training driver selects its candidate by lowest ``val_loss`` — and
+    ``val_loss`` IS focal-Tversky at alpha=0.7/beta=0.3, an objective that
+    deliberately prices a false negative ~2.3x a false positive. The selection
+    criterion is therefore recall-biased by construction: it can prefer an epoch
+    with materially worse module-level precision and label it "best". Selecting
+    on a proxy is only safe when the proxy tracks what you care about, and this
+    one demonstrably does not — epoch 0 scored pixel precision 0.604 while epoch
+    2, with a BETTER val_loss, scored 0.385.
+
+    Scoring every epoch costs a few CPU-minutes and removes the guess.
+    """
+    rows = []
+    base_f1 = None
+    print(f"\n{'epoch':>7s} {'precision':>10s} {'recall':>8s} {'F1':>7s} "
+          f"{'fires_healthy':>14s}  {'vs baseline':>12s}")
+    print("-" * 68)
+    for path in paths:
+        model = HotspotUNet.from_pretrained(str(path))
+        model.eval()
+        m = _score(model, tiles, quiet=True)
+        base_f1 = m["fire_on_everything_baseline"]["f1"]
+        rows.append({"checkpoint": str(path), "label": path.stem, **m})
+        print(f"{path.stem[-4:]:>7s} {100*m['module_precision']:>9.1f}% "
+              f"{100*m['module_recall']:>7.1f}% {100*m['module_f1']:>6.1f}% "
+              f"{100*m['fires_on_healthy_rate']:>13.1f}%  "
+              f"{'BEATS' if m['beats_baseline_f1'] else 'below':>12s}", flush=True)
+    if base_f1 is not None:
+        print(f"\n  fire-on-everything baseline: F1 {100*base_f1:.1f}% "
+              f"(precision = base rate {100*rows[0]['base_rate']:.1f}%, recall 100%)")
+    best = max(rows, key=lambda r: r["module_f1"])
+    print(f"  best module-level F1: {best['label']} -> {100*best['module_f1']:.1f}% "
+          f"(precision {100*best['module_precision']:.1f}%)")
+    if out:
+        out.write_text(json.dumps({
+            "unit": "module (one verdict per chip, via predict())",
+            "measured_through": "HotspotUNet.predict",
+            "why_every_epoch": (
+                "the driver selects by val_loss, which IS the recall-biased "
+                "focal-Tversky objective; that proxy does not track module-level "
+                "precision, so the selection is not trustworthy on its own"
+            ),
+            "epochs": rows,
+            "best_by_module_f1": best["label"],
+        }, indent=2), encoding="utf-8")
+        print(f"\n  wrote {out}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", type=Path, default=None,
@@ -97,6 +184,9 @@ def main() -> int:
     ap.add_argument("--split", default="val")
     ap.add_argument("--limit", type=int, default=0, help="0 = all tiles")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--epoch-glob", default=None,
+                    help="e.g. irsad_epoch_*.pt - score EVERY epoch, not just "
+                         "the one the driver picked by val_loss")
     a = ap.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
@@ -109,27 +199,25 @@ def main() -> int:
     if a.limit:
         tiles = tiles[: a.limit]
 
+    if a.epoch_glob:
+        paths = sorted(CKPT_DIR.glob(a.epoch_glob))
+        if not paths:
+            print(f"no checkpoints matching {a.epoch_glob} in {CKPT_DIR}", file=sys.stderr)
+            return 2
+        print(f"scoring {len(paths)} epoch checkpoint(s) over {len(tiles)} modules, "
+              f"through predict()")
+        return _sweep_epochs(paths, tiles, a.out)
+
     model = (HotspotUNet.from_pretrained(str(a.checkpoint)) if a.checkpoint
              else HotspotUNet.from_pretrained())
     model.eval()
 
-    y = np.zeros(len(tiles), dtype=bool)      # chip has a defect
-    p = np.zeros(len(tiles), dtype=bool)      # predict() says defect
-    for i, t in enumerate(tiles):
-        with np.load(t) as b:
-            image, mask = b["image"], b["mask"]
-        y[i] = mask.sum() > 0
-        p[i] = _module_verdict(model, image)
-        if (i + 1) % 200 == 0:
-            print(f"  ...{i+1}/{len(tiles)}", flush=True)
-
-    tp = int((p & y).sum()); fp = int((p & ~y).sum())
-    fn = int((~p & y).sum()); tn = int((~p & ~y).sum())
-    prec = tp / (tp + fp) if tp + fp else float("nan")
-    rec = tp / (tp + fn) if tp + fn else float("nan")
-    f1 = 2 * prec * rec / (prec + rec) if tp and (prec + rec) else 0.0
-    base = float(y.mean())
-    base_f1 = 2 * base / (base + 1.0)          # fire-on-everything: prec=base, rec=1
+    m = _score(model, tiles)
+    tp, fp, fn, tn = m["tp"], m["fp"], m["fn"], m["tn"]
+    prec = m["module_precision"]; rec = m["module_recall"]; f1 = m["module_f1"]
+    base = m["base_rate"]
+    base_f1 = m["fire_on_everything_baseline"]["f1"]
+    n_defective = m["n_defective"]; n_healthy = m["n_healthy"]
 
     rec_out = {
         "checkpoint": str(a.checkpoint) if a.checkpoint else "from_pretrained default",
@@ -137,18 +225,15 @@ def main() -> int:
         "unit": "module (one verdict per chip, via predict())",
         "measured_through": "HotspotUNet.predict — the production path, not a reimplementation",
         "n_modules": len(tiles),
-        "n_defective": int(y.sum()),
-        "n_healthy": int((~y).sum()),
+        "n_defective": n_defective,
+        "n_healthy": n_healthy,
         "base_rate": base,
         "tp": tp, "fp": fp, "fn": fn, "tn": tn,
         "module_precision": prec,
         "module_recall": rec,
         "module_f1": f1,
-        "fires_on_healthy_rate": fp / max(int((~y).sum()), 1),
-        "fire_on_everything_baseline": {
-            "precision": base, "recall": 1.0, "f1": base_f1,
-            "note": "a detector with no information scores exactly this",
-        },
+        "fires_on_healthy_rate": m["fires_on_healthy_rate"],
+        "fire_on_everything_baseline": m["fire_on_everything_baseline"],
         "beats_baseline_f1": bool(f1 > base_f1),
         "honest_scope": (
             "IRSAD is a single corpus from a single team (Raptor Maps). This is "
@@ -162,12 +247,12 @@ def main() -> int:
     print(f"MODULE-LEVEL evaluation, measured THROUGH predict()")
     print(f"  checkpoint: {rec_out['checkpoint']}")
     print(f"  corpus:     irsad_v1/{a.split}  |  {len(tiles)} modules  "
-          f"({int(y.sum())} defective, {int((~y).sum())} healthy, base rate {100*base:.1f}%)")
+          f"({n_defective} defective, {n_healthy} healthy, base rate {100*base:.1f}%)")
     print(f"{'='*66}")
     print(f"  precision        {100*prec:6.1f}%")
     print(f"  recall           {100*rec:6.1f}%")
     print(f"  F1               {100*f1:6.1f}%")
-    print(f"  fires on healthy {100*rec_out['fires_on_healthy_rate']:6.1f}%")
+    print(f"  fires on healthy {100*m['fires_on_healthy_rate']:6.1f}%")
     print(f"\n  fire-on-everything baseline: precision {100*base:.1f}%  recall 100.0%  "
           f"F1 {100*base_f1:.1f}%")
     print(f"  -> beats the no-information baseline: "
