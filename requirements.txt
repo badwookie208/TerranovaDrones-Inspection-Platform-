@@ -25,7 +25,7 @@ torch==2.12.0
 # once via curl --ssl-no-revoke to ~/.cache/torch/hub/checkpoints/ to
 # work around Windows schannel revocation-check failures (same workaround
 # as the GWHD download per the 37th audit-doc follow-up).
-torchvision==0.27.0
+torchvision==0.28.0
 
 # Report generation
 Jinja2==3.1.6
