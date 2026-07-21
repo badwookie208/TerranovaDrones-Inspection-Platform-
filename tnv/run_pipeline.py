@@ -32,6 +32,10 @@ the operator's face):
   non-``prod`` model reroutes the export to ``deliverable_unpublishable/`` and the
   deliver step (A1-continued) forks on it — review vs. customer. The engine does
   NOT ship non-``prod`` output.
+* **Active-learning capture** (Workstream B1) — when the run is unpublishable, its
+  flagged detections are captured into ``review_queue/queue.json`` (``tnv.review_queue``)
+  for human adjudication instead of being dropped. This runs after Report regardless
+  of ``deliver`` — the flywheel must turn on every unpublishable run.
 
 Scope note: customer/site scaffolding and the IEC pre-flight gate need operator
 input (IEC conditions cannot be invented) and stay as the guided intake that
@@ -101,6 +105,10 @@ class InspectionResult:
     #: True when the run was unpublishable and routed to review (Workstream B),
     #: NOT shipped. The active-learning capture step consumes these.
     needs_review: bool = False
+    #: Path to the captured review queue (``review_queue/queue.json``) when the run
+    #: was unpublishable and its detections were captured for adjudication (B1);
+    #: None on a publishable run or when there was nothing to capture.
+    review_artifact: Optional[Path] = None
 
     def _stage_result(self, name: str) -> object:
         for s in self.stages:
@@ -274,6 +282,20 @@ def run_inspection(
     _checkpoint(should_cancel)
     _run_stage("Report", report_generate, site_dir, results, on_stage)
 
+    # Active-learning capture (Workstream B1): an unpublishable run's flagged
+    # detections are captured for human adjudication instead of being dropped. This
+    # runs regardless of `deliver` — the flywheel must turn on every unpublishable
+    # run, not only when the operator opts to deliver. It is a no-op (returns None)
+    # on a publishable run or when there is nothing to review. A write failure here
+    # is deliberately NOT swallowed: it only does IO on an unpublishable run (which
+    # never ships), so failing loud surfaces a real disk/permission error without
+    # ever blocking a customer delivery — do not wrap this in a bare except.
+    from tnv.review_queue import capture_review_queue
+
+    results.review_artifact = capture_review_queue(site_dir)
+    if results.review_artifact is not None:
+        results.needs_review = True
+
     if deliver:
         _checkpoint(should_cancel)
         _deliver(site_dir, results, deliver_options or DeliverOptions(), on_stage)
@@ -345,12 +367,14 @@ def cli(argv: list[str] | None = None) -> int:
         return 130
 
     print(f"\nInspection complete — {len(result.stages)} stages ran. Report: {result.report}")
+    if result.review_artifact is not None:
+        print(f"Unpublishable run (detector not -prod) — detections captured for "
+              f"review: {result.review_artifact}")
     if args.deliver and result.shipped is not None:
         print(f"Delivered to the customer via {getattr(result.shipped, 'channel', args.channel)}.")
     elif args.deliver and result.needs_review:
-        print("Not delivered: the run is unpublishable (detector not -prod) — routed "
-              "to review for active-learning adjudication.")
-    else:
+        print("Not delivered: routed to review for active-learning adjudication.")
+    elif result.review_artifact is None:
         print("Next: review the deliverable, then Deliver (GUI) or `tnv delivery <site_dir>`.")
     return 0
 

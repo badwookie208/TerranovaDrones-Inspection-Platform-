@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+"""Review-queue capture (automation arc, Workstream B / B1).
+
+Scoping: ``docs/scoping/automation-and-active-learning-arc-2026-07-20.md``.
+
+When a run is **unpublishable** — the in-house detector is not yet promoted to
+``-prod`` so the publishability gate fires (``tnv.detect`` records the decision in
+``analysis/detect_summary.json``; ``tnv.analyze`` enforces it) — the pipeline's
+detections are NOT shipped to the customer. Before this module they were flagged
+``needs_review`` on the in-memory result and then dropped. Here they are captured
+into a per-site review queue for human adjudication (Workstream B2, the Qt review
+panel). Each adjudicated verdict grows the field-defect corpus the train-detectors
+arc proved we lack — one flight at a time. That is the active-learning flywheel:
+the same pipeline that would *deliver* a ``-prod`` detector instead *feeds the
+loop* until the detector clears the gate.
+
+Scope (B1) — CAPTURE ONLY. This writes an *unadjudicated* queue of the detections
+as they already exist (WGS84 centroid + ΔT + IEC class + thumbnails), ranked by
+|ΔT| (the crude trigger — the model's confidence is uninformative today, so a
+smart novelty trigger is a later research sub-problem, not a gate). It does NOT:
+
+* add verdicts — that is B2 (the ``verdict`` / ``verdict_class`` fields stay None);
+* produce gold-set pixel polygons — the gold set is deliberately pixel-space with a
+  different (``single_cell/multi_cell/diode``) class vocabulary and needs
+  frame-level geometry the detection records don't carry (they are WGS84 only). The
+  queue→gold-set append is a separate, harder step tackled later in Workstream B.
+
+On-laptop by owner decision (2026-07-21): the queue is a plain JSON file under the
+site dir; adjudication happens in the Qt operator GUI, never the web app — the
+confidential thermal imagery never leaves the laptop (only geometry is ever
+committed, ADR-0032).
+"""
+
+import dataclasses
+import json
+import math
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Optional
+
+#: Bumped when the on-disk queue schema changes; ``load_review_queue`` tolerates
+#: older/newer files by ignoring unknown item keys (forward/backward compatible).
+REVIEW_QUEUE_SCHEMA_VERSION = 1
+
+#: The queue lives at ``<site_dir>/review_queue/queue.json`` — a sibling of the
+#: ``deliverable_unpublishable/`` reroute ``tnv.analyze`` already writes, so the
+#: "not for the customer, captured for review" outputs sit side by side.
+REVIEW_QUEUE_DIRNAME = "review_queue"
+REVIEW_QUEUE_FILENAME = "queue.json"
+
+#: The B1 trigger: capture everything the run flagged, ranked by |ΔT| descending.
+#: A smarter novelty trigger is deferred (the memo's crude-trigger-first rule).
+TRIGGER_ALL_DELTA_T_RANKED = "all_flagged_delta_t_ranked"
+
+
+@dataclass
+class ReviewItem:
+    """One flagged detection awaiting adjudication.
+
+    Fields are the human-facing ``ClassifiedAnomaly`` (``analysis/anomalies.json``)
+    plus enrichment joined by id from ``SolarDetection``
+    (``analysis/solar_detections.json``) when that rich record exists (it does not
+    on the Terra / hand-crafted path). B2 fills ``verdict`` / ``verdict_class``;
+    B1 leaves them None (= not yet adjudicated).
+    """
+
+    detection_id: str
+    delta_t_c: float                       # signed °C; the ranking key is abs(this)
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    # From ClassifiedAnomaly (analysis/anomalies.json) — what the operator sees.
+    class_slug: Optional[str] = None
+    class_name: Optional[str] = None
+    severity: Optional[str] = None
+    priority: Optional[str] = None
+    confidence: Optional[float] = None
+    address: Optional[str] = None
+    rgb_thumbnail: Optional[str] = None
+    thermal_thumbnail: Optional[str] = None
+    # Enrichment from SolarDetection (analysis/solar_detections.json), by id.
+    peak_temp_c: Optional[float] = None
+    baseline_temp_c: Optional[float] = None
+    pattern_hint: Optional[str] = None
+    model_version: Optional[str] = None
+    head_key: Optional[str] = None
+    # Adjudication verdict — B2 fills these; None = not yet adjudicated.
+    verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
+    verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class ReviewQueue:
+    """A per-site capture of one unpublishable run's flagged detections."""
+
+    schema_version: int
+    site_short_id: str
+    captured_at_utc: str
+    trigger: str
+    unpublishable_reasons: list[str]
+    items: list[ReviewItem] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)  # recurses into items
+
+
+def _read_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def _read_publishability(analysis_dir: Path) -> tuple[bool, list[str]]:
+    """``(unpublishable, reasons)`` from ``detect_summary.json``.
+
+    Mirrors ``tnv.analyze._read_publishability`` (kept local to avoid importing the
+    heavy analyze module just for a JSON read). Missing/malformed summary means
+    **publishable** — the Terra / hand-crafted path has no in-house model to gate.
+    """
+    data = _read_json(analysis_dir / "detect_summary.json")
+    if not isinstance(data, dict):
+        return False, []
+    reasons = data.get("unpublishable_reasons", [])
+    return bool(data.get("unpublishable", False)), list(reasons or [])
+
+
+def _read_short_id(site_dir: Path) -> str:
+    import tomllib
+
+    site_toml = site_dir / "site.toml"
+    if not site_toml.is_file():
+        return ""
+    try:
+        with open(site_toml, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return ""
+    return str(((data.get("site") or {}).get("short_id") or "")).strip()
+
+
+def _index_solar_detections(analysis_dir: Path) -> dict[str, dict]:
+    """``detection_id -> SolarDetection dict`` for enrichment. Empty when the rich
+    record file is absent (the Terra / hand-crafted path never writes it)."""
+    data = _read_json(analysis_dir / "solar_detections.json")
+    if not isinstance(data, list):
+        return {}
+    out: dict[str, dict] = {}
+    for rec in data:
+        if isinstance(rec, dict):
+            did = str(rec.get("detection_id", "") or "")
+            if did:
+                out[did] = rec
+    return out
+
+
+def _to_float(value: object) -> Optional[float]:
+    """Coerce to float, or None. Non-finite (NaN/inf — `json.loads` accepts the bare
+    ``NaN`` token) becomes None so it can't poison the |ΔT| ranking sort."""
+    try:
+        f = float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+    if f is not None and not math.isfinite(f):
+        return None
+    return f
+
+
+def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
+    did = str(anom.get("id", "") or "")
+    sd = enrich.get(did, {})
+    return ReviewItem(
+        detection_id=did,
+        delta_t_c=_to_float(anom.get("delta_t_c")) or 0.0,
+        lat=_to_float(anom.get("lat")),
+        lon=_to_float(anom.get("lon")),
+        class_slug=anom.get("class_slug"),
+        class_name=anom.get("class_name"),
+        severity=anom.get("severity"),
+        priority=anom.get("priority"),
+        confidence=_to_float(anom.get("confidence")),
+        address=anom.get("address"),
+        rgb_thumbnail=anom.get("rgb_thumbnail"),
+        thermal_thumbnail=anom.get("thermal_thumbnail"),
+        peak_temp_c=_to_float(sd.get("peak_temp_c")),
+        baseline_temp_c=_to_float(sd.get("baseline_temp_c")),
+        pattern_hint=sd.get("pattern_hint"),
+        model_version=sd.get("model_version"),
+        head_key=sd.get("head_key"),
+    )
+
+
+def capture_review_queue(
+    site_dir: str | Path,
+    *,
+    captured_at_utc: Optional[str] = None,
+) -> Optional[Path]:
+    """Capture an unpublishable run's detections into ``review_queue/queue.json``.
+
+    Returns the path written, or ``None`` when there is nothing to capture:
+
+    * the run is **publishable** (gate did not fire) — the ``-prod`` path ships to
+      the customer, so there is no active-learning capture;
+    * there is no in-house ``detect_summary.json`` (the Terra path) — no model to
+      learn from;
+    * there are no anomalies to review.
+
+    Idempotent per run: re-running overwrites the queue (the analysis it reflects is
+    itself overwritten by a re-run of detect/analyze). ``captured_at_utc`` is
+    injectable so tests are deterministic; it defaults to the current UTC time.
+    """
+    site_dir = Path(site_dir)
+    analysis_dir = site_dir / "analysis"
+
+    unpublishable, reasons = _read_publishability(analysis_dir)
+    if not unpublishable:
+        return None
+
+    anomalies = _read_json(analysis_dir / "anomalies.json")
+    if not isinstance(anomalies, list) or not anomalies:
+        return None
+
+    enrich = _index_solar_detections(analysis_dir)
+    items = [_item_from_anomaly(a, enrich) for a in anomalies if isinstance(a, dict)]
+    if not items:
+        # anomalies.json was a non-empty list but held no usable dict records.
+        return None
+    # Crude trigger: hottest |ΔT| first, so the operator adjudicates the strongest
+    # signals at the top of the queue. (delta_t_c is finite by construction — see
+    # _to_float — so abs() can't yield a NaN sort key.)
+    items.sort(key=lambda it: abs(it.delta_t_c), reverse=True)
+
+    if captured_at_utc is None:
+        from datetime import datetime, timezone
+
+        captured_at_utc = datetime.now(timezone.utc).isoformat()
+
+    short_id = _read_short_id(site_dir)
+    queue = ReviewQueue(
+        schema_version=REVIEW_QUEUE_SCHEMA_VERSION,
+        site_short_id=short_id,
+        captured_at_utc=captured_at_utc,
+        trigger=TRIGGER_ALL_DELTA_T_RANKED,
+        unpublishable_reasons=reasons,
+        items=items,
+    )
+
+    out_dir = site_dir / REVIEW_QUEUE_DIRNAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / REVIEW_QUEUE_FILENAME
+    out_path.write_text(json.dumps(queue.to_dict(), indent=2), encoding="utf-8")
+
+    _emit_captured(site_dir, len(items), reasons)
+    return out_path
+
+
+_ITEM_FIELDS = {f.name for f in dataclasses.fields(ReviewItem)}
+
+
+def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
+    """Read back the queue B1 wrote (the surface B2's Qt panel will consume).
+
+    Tolerant of unknown item keys so a queue written by a newer/older schema still
+    loads (matches the forward-compat posture of the analyze anomaly records).
+    Returns ``None`` when no queue exists or it is malformed.
+    """
+    path = Path(site_dir) / REVIEW_QUEUE_DIRNAME / REVIEW_QUEUE_FILENAME
+    data = _read_json(path)
+    if not isinstance(data, dict):
+        return None
+    items: list[ReviewItem] = []
+    for it in (data.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        try:
+            items.append(ReviewItem(**{k: v for k, v in it.items() if k in _ITEM_FIELDS}))
+        except TypeError:
+            # Missing a required field (detection_id / delta_t_c) — a half-written or
+            # schema-drifted item. Skip it rather than crash the whole read (the
+            # documented malformed -> tolerate contract B2 relies on).
+            continue
+    return ReviewQueue(
+        schema_version=int(data.get("schema_version", 0) or 0),
+        site_short_id=str(data.get("site_short_id", "") or ""),
+        captured_at_utc=str(data.get("captured_at_utc", "") or ""),
+        trigger=str(data.get("trigger", "") or ""),
+        unpublishable_reasons=list(data.get("unpublishable_reasons") or []),
+        items=items,
+    )
+
+
+def _emit_captured(site_dir: Path, n_items: int, reasons: list[str]) -> None:
+    """Best-effort audit event mirroring ``tnv.analyze``'s gate-fired emit."""
+    try:
+        from tnv.audit_log import emit as _audit_emit
+
+        _audit_emit(
+            site_dir=site_dir,
+            tenant_id="",
+            site_id="",
+            mission_id="",
+            domain="solar",
+            actor="tnv.review_queue.capture",
+            event_type="review_queue.captured",
+            severity="info",
+            details={
+                "n_items": n_items,
+                "trigger": TRIGGER_ALL_DELTA_T_RANKED,
+                "unpublishable_reasons": reasons,
+            },
+        )
+    except Exception:  # pragma: no cover — best-effort
+        pass
+
+
+__all__ = [
+    "REVIEW_QUEUE_SCHEMA_VERSION",
+    "REVIEW_QUEUE_DIRNAME",
+    "REVIEW_QUEUE_FILENAME",
+    "TRIGGER_ALL_DELTA_T_RANKED",
+    "ReviewItem",
+    "ReviewQueue",
+    "capture_review_queue",
+    "load_review_queue",
+]
