@@ -1,0 +1,421 @@
+from __future__ import annotations
+
+"""Review-queue adjudication panel — the active-learning label surface (arc B2).
+
+Scoping: ``docs/scoping/automation-and-active-learning-arc-2026-07-20.md``.
+
+Workstream B1 (``tnv.review_queue``) captures an unpublishable run's flagged
+detections into ``<site>/review_queue/queue.json`` ranked by |ΔT|. This panel is
+where the operator turns that machine output into **labels**: for each detection,
+a verdict (confirmed / rejected / unsure) and — when confirmed — an IEC defect
+class. Those adjudications are the field-defect labels the train-detectors arc
+proved we lack; each one grows the corpus that lets the detector eventually clear
+the publishability gate.
+
+Read-only Punchlist (``punchlist.py``) is the layout cousin, but this panel adds
+the net-new bits Punchlist has no notion of: a detail pane with the thermal + RGB
+crops, editable verdict/class controls, and a write-back path.
+
+Durability (key design point): verdicts are saved to a SEPARATE
+``review_queue/adjudications.json`` (``tnv.review_queue.save_adjudications``), NOT
+back into ``queue.json`` — the queue is regenerable machine output that a pipeline
+re-run overwrites, while the human labels must survive. On load the panel overlays
+the saved verdicts onto the freshly-loaded queue.
+
+Class vocabulary: the full IEC ``[anomaly_classes]`` set (owner decision
+2026-07-21), read at runtime from ``config/iec_thresholds.toml`` via
+``tnv.classify.anomaly_class_catalog`` so the picker tracks the config, not a
+hardcoded copy. (This does NOT map 1:1 onto the pixel gold-set vocabulary
+``{single_cell, multi_cell, diode}`` — the queue→gold-set append owes a class
+translation, a later step in Workstream B.)
+"""
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tnv.classify import anomaly_class_catalog
+from tnv.review_queue import (
+    VERDICTS,
+    load_adjudications,
+    load_review_queue,
+    save_adjudications,
+)
+
+from terranova_operator.screens.intake_panels._base import (
+    make_card,
+    make_section_header,
+)
+from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
+
+_VERDICT_UNSET = "(unset)"
+#: List-row marker per verdict, so the operator sees progress at a glance.
+_VERDICT_MARKER = {
+    "confirmed": "[✓]",
+    "rejected": "[✗]",
+    "unsure": "[?]",
+}
+
+
+class ReviewAdjudicationPanel(PipelinePanelBase):
+    section_title = "Review queue"
+
+    def __init__(self, repo_root: Path, parent=None) -> None:
+        super().__init__(parent)
+        self._repo_root = Path(repo_root)
+        self._items: list = []                      # list[ReviewItem]
+        self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
+        self._current: Optional[int] = None
+        # Canonical (slug, label) IEC classes for the class picker.
+        try:
+            self._class_catalog = anomaly_class_catalog(self._repo_root)
+        except Exception:
+            self._class_catalog = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+        layout.addWidget(make_section_header(self.section_title, self))
+
+        card = make_card(self)
+        card_layout: QVBoxLayout = card.layout()  # type: ignore[assignment]
+
+        self._stats_label = QLabel("Run an inspection first — no review queue yet.", card)
+        self._stats_label.setObjectName("reviewStatsLabel")
+        card_layout.addWidget(self._stats_label)
+
+        # Left: ranked item list. Right: detail + verdict controls.
+        split = QHBoxLayout()
+
+        self._items_list = QListWidget(card)
+        self._items_list.setObjectName("reviewItemsList")
+        self._items_list.setMaximumWidth(320)
+        self._items_list.currentRowChanged.connect(self._on_item_selected)
+        split.addWidget(self._items_list)
+
+        detail = QWidget(card)
+        detail_layout = QVBoxLayout(detail)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+
+        thumbs_row = QHBoxLayout()
+        self._thermal_label = QLabel("(select a detection)", detail)
+        self._thermal_label.setObjectName("reviewThermalThumb")
+        self._thermal_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._thermal_label.setMinimumSize(220, 180)
+        self._rgb_label = QLabel("", detail)
+        self._rgb_label.setObjectName("reviewRgbThumb")
+        self._rgb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._rgb_label.setMinimumSize(220, 180)
+        thumbs_row.addWidget(self._thermal_label)
+        thumbs_row.addWidget(self._rgb_label)
+        detail_layout.addLayout(thumbs_row)
+
+        self._facts_label = QLabel("", detail)
+        self._facts_label.setObjectName("reviewFactsLabel")
+        self._facts_label.setWordWrap(True)
+        detail_layout.addWidget(self._facts_label)
+
+        verdict_row = QHBoxLayout()
+        verdict_row.addWidget(QLabel("Verdict:", detail))
+        self._verdict_combo = QComboBox(detail)
+        self._verdict_combo.setObjectName("reviewVerdictCombo")
+        self._verdict_combo.addItem(_VERDICT_UNSET)
+        for v in VERDICTS:
+            self._verdict_combo.addItem(v)
+        self._verdict_combo.currentTextChanged.connect(self._on_verdict_changed)
+        verdict_row.addWidget(self._verdict_combo)
+
+        verdict_row.addWidget(QLabel("Class:", detail))
+        self._class_combo = QComboBox(detail)
+        self._class_combo.setObjectName("reviewClassCombo")
+        self._class_combo.addItem("(none)", userData=None)
+        for slug, label in self._class_catalog:
+            self._class_combo.addItem(f"{label}  [{slug}]", userData=slug)
+        self._class_combo.currentIndexChanged.connect(self._on_class_changed)
+        verdict_row.addWidget(self._class_combo, stretch=1)
+        detail_layout.addLayout(verdict_row)
+
+        split.addWidget(detail, stretch=1)
+        card_layout.addLayout(split)
+
+        action_row = QHBoxLayout()
+        self._save_btn = QPushButton("Save adjudications", card)
+        self._save_btn.setObjectName("reviewSaveButton")
+        self._save_btn.setEnabled(False)
+        self._save_btn.clicked.connect(self.save)
+        action_row.addWidget(self._save_btn)
+        action_row.addStretch(1)
+        self._status_label = QLabel("", card)
+        self._status_label.setObjectName("reviewStatusLabel")
+        action_row.addWidget(self._status_label)
+        card_layout.addLayout(action_row)
+
+        layout.addWidget(card)
+        self._set_detail_enabled(False)
+
+    # ------------------------------------------------------------------
+    # PipelinePanelBase
+    # ------------------------------------------------------------------
+
+    def set_site(self, short_id: str, vertical: str) -> None:
+        super().set_site(short_id, vertical)
+        self.refresh()
+
+    def refresh(self) -> None:
+        site_dir = self._resolved_site_dir()
+        self._items = []
+        self._pending = {}
+        self._current = None
+        self._items_list.clear()
+
+        if site_dir is None:
+            self._stats_label.setText("(no site — submit the intake first)")
+            self._save_btn.setEnabled(False)
+            self._set_detail_enabled(False)
+            return
+
+        queue = load_review_queue(site_dir)
+        if queue is None or not queue.items:
+            self._stats_label.setText(
+                "No review queue yet. Run an inspection; an unpublishable run "
+                "captures its flagged detections here for adjudication."
+            )
+            self._save_btn.setEnabled(False)
+            self._set_detail_enabled(False)
+            return
+
+        saved = load_adjudications(site_dir)
+        self._items = list(queue.items)
+        for it in self._items:
+            rec = saved.get(it.detection_id)
+            verdict = rec.get("verdict") if isinstance(rec, dict) else None
+            verdict_class = rec.get("verdict_class") if isinstance(rec, dict) else None
+            # Only overlay a VALID verdict — a malformed/wrong-typed one (schema drift
+            # or a hand-edited file) is ignored, not allowed to crash the detail combos.
+            if verdict in VERDICTS:
+                self._pending[it.detection_id] = {
+                    "verdict": verdict,
+                    "verdict_class": verdict_class if verdict == "confirmed" else None,
+                }
+            self._items_list.addItem(QListWidgetItem(self._row_text(it)))
+
+        n_done = len(self._pending)
+        self._stats_label.setText(
+            f"{len(self._items)} flagged detections (ranked by ΔT)  ·  "
+            f"{n_done} adjudicated  ·  {len(self._items) - n_done} left"
+        )
+        self._save_btn.setEnabled(True)
+        self._items_list.setCurrentRow(0)
+
+    # ------------------------------------------------------------------
+    # public test affordances
+    # ------------------------------------------------------------------
+
+    def items(self) -> list:
+        return list(self._items)
+
+    def pending(self) -> dict[str, dict]:
+        return dict(self._pending)
+
+    def current_detection_id(self) -> Optional[str]:
+        if self._current is None or not (0 <= self._current < len(self._items)):
+            return None
+        return self._items[self._current].detection_id
+
+    def status_text(self) -> str:
+        return self._status_label.text()
+
+    def set_verdict(
+        self, detection_id: str, verdict: Optional[str], verdict_class: Optional[str] = None
+    ) -> None:
+        """Programmatic verdict set (used by tests + could back keyboard shortcuts).
+
+        ``verdict=None`` clears the item's pending verdict. A non-confirmed verdict
+        drops any class (a class only means something on a confirmed defect)."""
+        if not verdict or verdict == _VERDICT_UNSET:
+            self._pending.pop(detection_id, None)
+        else:
+            self._pending[detection_id] = {
+                "verdict": verdict,
+                "verdict_class": verdict_class if verdict == "confirmed" else None,
+            }
+        self._refresh_row_for(detection_id)
+        if detection_id == self.current_detection_id():
+            self._load_detail(self._current)  # keep combos in sync
+        self._refresh_stats()
+
+    def save(self) -> Optional[Path]:
+        site_dir = self._resolved_site_dir()
+        if site_dir is None:
+            return None
+        # Merge over what's already on disk so verdicts for detections NOT in the
+        # currently-loaded queue (orphans — detection_ids churn across pipeline
+        # re-runs) are preserved, not clobbered. For ids that ARE in this queue the
+        # panel is authoritative (so clearing a verdict here correctly removes it).
+        merged = {
+            did: rec
+            for did, rec in load_adjudications(site_dir).items()
+            if did not in self._loaded_ids()
+        }
+        merged.update(self._build_adjudications())
+        out = save_adjudications(site_dir, merged, site_short_id=self._short_id)
+        n = len(self._pending)
+        self._status_label.setText(f"Saved {n} adjudication{'s' if n != 1 else ''}.")
+        return out
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+
+    def _resolved_site_dir(self) -> Optional[Path]:
+        if not self._short_id:
+            return None
+        return self._repo_root / "sites" / self._short_id
+
+    def _build_adjudications(self) -> dict[str, dict]:
+        """Only items the operator actually adjudicated (verdict set) are written."""
+        return {did: dict(rec) for did, rec in self._pending.items()}
+
+    def _loaded_ids(self) -> set[str]:
+        return {it.detection_id for it in self._items}
+
+    def _row_text(self, item) -> str:
+        rec = self._pending.get(item.detection_id)
+        marker = _VERDICT_MARKER.get(rec["verdict"], "[?]") if rec else "[ ]"
+        dt = item.delta_t_c or 0.0
+        return f"{marker}  {item.detection_id[:8]}  ΔT {dt:+.1f}°C"
+
+    def _refresh_row_for(self, detection_id: str) -> None:
+        for row, it in enumerate(self._items):
+            if it.detection_id == detection_id:
+                list_item = self._items_list.item(row)
+                if list_item is not None:
+                    list_item.setText(self._row_text(it))
+                return
+
+    def _refresh_stats(self) -> None:
+        if not self._items:
+            return
+        n_done = len(self._pending)
+        self._stats_label.setText(
+            f"{len(self._items)} flagged detections (ranked by ΔT)  ·  "
+            f"{n_done} adjudicated  ·  {len(self._items) - n_done} left"
+        )
+
+    def _on_item_selected(self, row: int) -> None:
+        self._current = row if 0 <= row < len(self._items) else None
+        self._load_detail(self._current)
+
+    def _load_detail(self, row: Optional[int]) -> None:
+        if row is None or not (0 <= row < len(self._items)):
+            self._set_detail_enabled(False)
+            self._facts_label.setText("")
+            self._thermal_label.setText("(select a detection)")
+            self._thermal_label.setPixmap(QPixmap())
+            self._rgb_label.setText("")
+            self._rgb_label.setPixmap(QPixmap())
+            return
+
+        self._set_detail_enabled(True)
+        item = self._items[row]
+        self._set_thumb(self._thermal_label, item.thermal_thumbnail, "thermal")
+        self._set_thumb(self._rgb_label, item.rgb_thumbnail, "RGB")
+        self._facts_label.setText(self._facts_text(item))
+
+        rec = self._pending.get(item.detection_id)
+        # Reflect the pending verdict into the combos without re-triggering handlers.
+        self._verdict_combo.blockSignals(True)
+        self._class_combo.blockSignals(True)
+        self._verdict_combo.setCurrentText(rec["verdict"] if rec else _VERDICT_UNSET)
+        self._select_class(rec.get("verdict_class") if rec else None)
+        self._class_combo.setEnabled(bool(rec) and rec.get("verdict") == "confirmed")
+        self._verdict_combo.blockSignals(False)
+        self._class_combo.blockSignals(False)
+
+    def _facts_text(self, item) -> str:
+        bits = [
+            f"Detection {item.detection_id}",
+            f"ΔT {(item.delta_t_c or 0.0):+.1f}°C",
+        ]
+        if item.class_name:
+            bits.append(f"pipeline guess: {item.class_name}")
+        if item.peak_temp_c is not None:
+            bits.append(f"peak {item.peak_temp_c:.1f}°C")
+        if item.address:
+            bits.append(item.address)
+        if item.confidence is not None:
+            bits.append(f"conf {item.confidence:.2f}")
+        return "   ·   ".join(bits)
+
+    def _set_thumb(self, label: QLabel, rel_path: Optional[str], kind: str) -> None:
+        pix = self._load_pixmap(rel_path)
+        if pix is None:
+            label.setPixmap(QPixmap())
+            label.setText(f"({kind} image unavailable)")
+            return
+        label.setText("")
+        label.setPixmap(
+            pix.scaled(
+                label.minimumWidth(), label.minimumHeight(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def _load_pixmap(self, rel_path: Optional[str]) -> Optional[QPixmap]:
+        if not rel_path:
+            return None
+        site_dir = self._resolved_site_dir()
+        candidates = []
+        p = Path(rel_path)
+        if p.is_absolute():
+            candidates.append(p)
+        elif site_dir is not None:
+            candidates.extend([site_dir / rel_path, site_dir / "analysis" / rel_path])
+        for cand in candidates:
+            if cand.is_file():
+                pix = QPixmap(str(cand))
+                if not pix.isNull():
+                    return pix
+        return None
+
+    def _select_class(self, slug: Optional[str]) -> None:
+        idx = self._class_combo.findData(slug)
+        self._class_combo.setCurrentIndex(idx if idx >= 0 else 0)
+
+    def _on_verdict_changed(self, text: str) -> None:
+        did = self.current_detection_id()
+        if did is None:
+            return
+        if text == _VERDICT_UNSET:
+            self.set_verdict(did, None)
+            return
+        # Preserve an already-picked class when switching to/among verdicts.
+        cls = self._class_combo.currentData() if text == "confirmed" else None
+        self.set_verdict(did, text, cls)
+
+    def _on_class_changed(self, _index: int) -> None:
+        did = self.current_detection_id()
+        if did is None:
+            return
+        rec = self._pending.get(did)
+        if not rec or rec.get("verdict") != "confirmed":
+            return  # class only applies to a confirmed defect
+        self.set_verdict(did, "confirmed", self._class_combo.currentData())
+
+    def _set_detail_enabled(self, enabled: bool) -> None:
+        self._verdict_combo.setEnabled(enabled)
+        # class combo is further gated on verdict == confirmed in _load_detail
+        self._class_combo.setEnabled(False)

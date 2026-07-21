@@ -5,11 +5,13 @@ from __future__ import annotations
 Replaces the wizard placeholder for the operator's primary entry
 flow. Left sub-nav lets the operator jump between five **intake**
 sections (Customer & Site → Operator → Terra exports → Acquisition
-→ Review/Submit) plus four **pipeline** sections (Run inspection →
-Process → Punchlist → Deliver) that activate only after the operator
-clicks Submit on the Review panel. "Run inspection" is the one-command
-action (audit → detect → analyze → report → deliver); the other three
-are the manual step-by-step surfaces.
+→ Review/Submit) plus five **pipeline** sections (Run inspection →
+Process → Punchlist → Review queue → Deliver) that activate only after
+the operator clicks Submit on the Review panel. "Run inspection" is the
+one-command action (audit → detect → analyze → report → deliver); the
+others are the manual step-by-step surfaces, and "Review queue" is the
+active-learning adjudication panel for an unpublishable run's flagged
+detections.
 
 Auto-save lifecycle
 -------------------
@@ -29,8 +31,8 @@ bar shows a "draft will save once you set one" hint instead.
 Pipeline gating
 ---------------
 
-The pipeline panels (Run inspection / Process / Punchlist / Deliver)
-are appended to the sub-nav at construction time but their list-items are
+The pipeline panels (Run inspection / Process / Punchlist / Review
+queue / Deliver) are appended to the sub-nav at construction time but their list-items are
 flagged as not-enabled. When :meth:`_on_submitted` fires, each
 pipeline panel's :meth:`PipelinePanelBase.set_site` is called with
 the just-submitted ``(short_id, vertical)`` pair and the sub-nav
@@ -63,6 +65,9 @@ from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 from terranova_operator.screens.pipeline_panels.deliver import DeliverPanel
 from terranova_operator.screens.pipeline_panels.process import ProcessPipelinePanel
 from terranova_operator.screens.pipeline_panels.punchlist import PunchlistPanel
+from terranova_operator.screens.pipeline_panels.review_adjudication import (
+    ReviewAdjudicationPanel,
+)
 from terranova_operator.screens.pipeline_panels.run_inspection import RunInspectionPanel
 from terranova_operator.services.config import locate_repo_root
 from terranova_operator.services.intake_draft import (
@@ -126,6 +131,7 @@ class InspectionIntakeScreen(QWidget):
             RunInspectionPanel(self._repo_root, parent=self._stack),
             ProcessPipelinePanel(self._repo_root, parent=self._stack),
             PunchlistPanel(self._repo_root, parent=self._stack),
+            ReviewAdjudicationPanel(self._repo_root, parent=self._stack),
             DeliverPanel(self._repo_root, parent=self._stack),
         ]
 

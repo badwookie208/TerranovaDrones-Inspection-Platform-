@@ -49,6 +49,14 @@ REVIEW_QUEUE_SCHEMA_VERSION = 1
 REVIEW_QUEUE_DIRNAME = "review_queue"
 REVIEW_QUEUE_FILENAME = "queue.json"
 
+#: Human adjudications (B2) live in a SEPARATE file so a pipeline re-run (which
+#: overwrites the regenerable queue.json) can never clobber the operator's labels.
+#: Keyed by detection_id -> {verdict, verdict_class, adjudicated_at_utc, actor}.
+ADJUDICATIONS_FILENAME = "adjudications.json"
+
+#: Allowed verdicts an operator assigns in the B2 adjudication panel.
+VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
+
 #: The B1 trigger: capture everything the run flagged, ranked by |ΔT| descending.
 #: A smarter novelty trigger is deferred (the memo's crude-trigger-first rule).
 TRIGGER_ALL_DELTA_T_RANKED = "all_flagged_delta_t_ranked"
@@ -292,6 +300,55 @@ def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
     )
 
 
+def load_adjudications(site_dir: str | Path) -> dict[str, dict]:
+    """Read the durable human verdicts (B2), keyed by ``detection_id``.
+
+    Returns ``{}`` when no adjudications file exists or it is malformed. Kept
+    separate from ``queue.json`` on purpose — the queue is regenerable machine
+    output; these are the precious human labels and must survive a re-run.
+    """
+    path = Path(site_dir) / REVIEW_QUEUE_DIRNAME / ADJUDICATIONS_FILENAME
+    data = _read_json(path)
+    if not isinstance(data, dict):
+        return {}
+    adj = data.get("adjudications")
+    if not isinstance(adj, dict):
+        return {}
+    return {str(k): v for k, v in adj.items() if isinstance(v, dict)}
+
+
+def save_adjudications(
+    site_dir: str | Path,
+    adjudications: dict[str, dict],
+    *,
+    site_short_id: str = "",
+    updated_at_utc: Optional[str] = None,
+) -> Path:
+    """Write the durable human verdicts to ``review_queue/adjudications.json``.
+
+    ``adjudications`` maps ``detection_id -> {verdict, verdict_class, ...}``.
+    ``updated_at_utc`` is injectable for deterministic tests.
+    """
+    site_dir = Path(site_dir)
+    out_dir = site_dir / REVIEW_QUEUE_DIRNAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if updated_at_utc is None:
+        from datetime import datetime, timezone
+
+        updated_at_utc = datetime.now(timezone.utc).isoformat()
+
+    payload = {
+        "schema_version": REVIEW_QUEUE_SCHEMA_VERSION,
+        "site_short_id": site_short_id or _read_short_id(site_dir),
+        "updated_at_utc": updated_at_utc,
+        "adjudications": adjudications,
+    }
+    out_path = out_dir / ADJUDICATIONS_FILENAME
+    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return out_path
+
+
 def _emit_captured(site_dir: Path, n_items: int, reasons: list[str]) -> None:
     """Best-effort audit event mirroring ``tnv.analyze``'s gate-fired emit."""
     try:
@@ -320,9 +377,13 @@ __all__ = [
     "REVIEW_QUEUE_SCHEMA_VERSION",
     "REVIEW_QUEUE_DIRNAME",
     "REVIEW_QUEUE_FILENAME",
+    "ADJUDICATIONS_FILENAME",
+    "VERDICTS",
     "TRIGGER_ALL_DELTA_T_RANKED",
     "ReviewItem",
     "ReviewQueue",
     "capture_review_queue",
     "load_review_queue",
+    "load_adjudications",
+    "save_adjudications",
 ]
