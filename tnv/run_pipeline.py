@@ -88,19 +88,63 @@ class StageOutcome:
 @dataclass
 class InspectionResult:
     """What the engine ran. ``report`` is ``tnv.report.generate``'s return; the
-    deliver decision (publishable → ship vs. → review) is the caller's next step,
-    A1-continued."""
+    Deliver stage (when ``deliver=True``) forks on publishability into ``shipped``
+    (customer) or ``needs_review`` (routed to Workstream B, never shipped)."""
 
     site_dir: Path
     stages: list[StageOutcome] = field(default_factory=list)
     completed: bool = False
+    #: None until Analyze runs; then True/False from the publishability gate.
+    publishable: Optional[bool] = None
+    #: The ShipResult when the deliverable was shipped to a customer; else None.
+    shipped: object = None
+    #: True when the run was unpublishable and routed to review (Workstream B),
+    #: NOT shipped. The active-learning capture step consumes these.
+    needs_review: bool = False
+
+    def _stage_result(self, name: str) -> object:
+        for s in self.stages:
+            if s.name == name:
+                return s.result
+        return None
 
     @property
     def report(self) -> object:
-        for s in self.stages:
-            if s.name == "Report":
-                return s.result
+        return self._stage_result("Report")
+
+
+@dataclass
+class DeliverOptions:
+    """Delivery parameters for the optional Deliver stage; defaults mirror the GUI
+    Deliver panel (``pipeline_panels/deliver.py``). The GUI/CLI supply the operator's
+    choices. ``pre_flight_checklist_completed`` defaults True because a successful
+    Detect means the IEC pre-flight gate already passed (detect.py enforces it) — but
+    the caller may override."""
+
+    channel: str = "signed_link"  # "signed_link" (S3) or "email"
+    sensitivity_class: str = "farmer_confidential"
+    pre_flight_checklist_completed: bool = True
+    actor: str = "operator"
+
+
+def _resolve_customer_dir(site_dir: Path) -> Optional[Path]:
+    """``site.toml [customer].slug`` -> ``<repo>/customers/<slug>/`` (mirrors the GUI
+    Deliver panel's resolution). Returns None for an orphan/missing customer record."""
+    import tomllib
+
+    site_toml = site_dir / "site.toml"
+    if not site_toml.is_file():
         return None
+    try:
+        with open(site_toml, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    slug = ((data.get("customer") or {}).get("slug") or "").strip()
+    if not slug:
+        return None
+    customer_dir = site_dir.resolve().parent.parent / "customers" / slug
+    return customer_dir if customer_dir.is_dir() else None
 
 
 def _emit(on_stage: Optional[StageCallback], name: str, event: str) -> None:
@@ -129,10 +173,47 @@ def _run_stage(name: str, fn, arg, results: InspectionResult,
     return result
 
 
+def _deliver(site_dir: Path, results: InspectionResult, opts: DeliverOptions,
+             on_stage: Optional[StageCallback]) -> None:
+    """The publishability fork (the automation arc's key integration point).
+
+    Publishable -> ship to the customer. NOT publishable (or unknown) -> route to
+    review (``needs_review``, Workstream B); the engine never ships non-``prod``
+    output. Today the detector is sub-``prod`` so every run routes to review — which
+    is exactly the active-learning capture step, not a failure."""
+    _emit(on_stage, "Deliver", "start")
+    if not results.publishable:  # False or None -> do not ship (safe default)
+        results.needs_review = True
+        _emit(on_stage, "Deliver", "done")
+        return
+    customer_dir = _resolve_customer_dir(site_dir)
+    if customer_dir is None:
+        _emit(on_stage, "Deliver", "failed")
+        raise PipelineGateFailed(
+            "Deliver",
+            "site.toml is missing [customer].slug or customers/<slug>/ does not exist "
+            "— wire the site to a customer record before delivering.",
+        )
+    # Late import keeps boto3/smtplib out of the engine import graph until egress.
+    from tnv.delivery.ship import ship
+
+    results.shipped = ship(
+        site_dir,
+        customer_dir,
+        channel=opts.channel,
+        pre_flight_checklist_completed=opts.pre_flight_checklist_completed,
+        sensitivity_class=opts.sensitivity_class,
+        actor=opts.actor,
+    )
+    _emit(on_stage, "Deliver", "done")
+
+
 def run_inspection(
     site_dir: str | Path,
     *,
     frames_dir: Optional[str | Path] = None,
+    deliver: bool = False,
+    deliver_options: Optional[DeliverOptions] = None,
     on_stage: Optional[StageCallback] = None,
     should_cancel: Optional[CancelCheck] = None,
 ) -> InspectionResult:
@@ -147,19 +228,25 @@ def run_inspection(
         as ``[detect.rjpeg_frame].frames_dir`` (the caller resolves it from config).
         ``None`` skips the audit (detect still validates its own config); pass it to
         get the fail-before-wasted-detect gate.
+    deliver : bool
+        When True, run the Deliver stage after Report: ship to the customer if the
+        run is publishable, else set ``needs_review`` (unpublishable -> Workstream B).
+        Default False (run through Report only).
+    deliver_options : DeliverOptions | None
+        Channel / sensitivity / actor for the ship; defaults to ``DeliverOptions()``.
     on_stage, should_cancel : callbacks
         Progress + cooperative cancel; see the type aliases above.
 
     Returns
     -------
     InspectionResult
-        Per-stage outcomes; ``completed`` True once Report returns. The publishability
-        fork + deliver is the caller's next step (A1-continued).
+        Per-stage outcomes; ``completed`` True once the run finishes. ``publishable``
+        is set after Analyze; ``shipped`` / ``needs_review`` reflect the Deliver fork.
 
     Raises
     ------
     PipelineGateFailed
-        The ingest audit did not pass (operator-readable reason).
+        The ingest audit did not pass, or (in Deliver) no customer record resolves.
     PipelineCancelled
         The operator cancelled between stages.
     """
@@ -179,9 +266,17 @@ def run_inspection(
     _checkpoint(should_cancel)
     _run_stage("Detect", detect_run, site_dir, results, on_stage)
     _checkpoint(should_cancel)
-    _run_stage("Analyze", analyze_run, site_dir, results, on_stage)
+    analyze_result = _run_stage("Analyze", analyze_run, site_dir, results, on_stage)
+    # The publishability gate lives in tnv.analyze (PR #377): its result carries
+    # `unpublishable`, so the deliver fork needs no new gate logic here.
+    if isinstance(analyze_result, dict) and "unpublishable" in analyze_result:
+        results.publishable = not bool(analyze_result["unpublishable"])
     _checkpoint(should_cancel)
     _run_stage("Report", report_generate, site_dir, results, on_stage)
+
+    if deliver:
+        _checkpoint(should_cancel)
+        _deliver(site_dir, results, deliver_options or DeliverOptions(), on_stage)
 
     results.completed = True
     return results
@@ -210,6 +305,20 @@ def cli(argv: list[str] | None = None) -> int:
         help="R-JPEG frames folder to audit before detecting (the site's "
         "[detect.rjpeg_frame].frames_dir). Omit to skip the pre-detect audit.",
     )
+    parser.add_argument(
+        "--deliver", action="store_true",
+        help="After the report, ship to the customer IF the run is publishable; "
+        "otherwise route it to review (the detector is currently sub-prod, so runs "
+        "route to review, not the customer).",
+    )
+    parser.add_argument(
+        "--channel", choices=("signed_link", "email"), default="signed_link",
+        help="Delivery channel when --deliver ships (default: signed_link / S3).",
+    )
+    parser.add_argument(
+        "--sensitivity", default="farmer_confidential",
+        help="Sensitivity class stamped on the delivery (default: farmer_confidential).",
+    )
     args = parser.parse_args(list(sys.argv[1:]) if argv is None else argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -220,7 +329,13 @@ def cli(argv: list[str] | None = None) -> int:
         log.info("-- %s: %s --", name, marker)
 
     try:
-        result = run_inspection(args.site_dir, frames_dir=args.frames_dir, on_stage=on_stage)
+        result = run_inspection(
+            args.site_dir,
+            frames_dir=args.frames_dir,
+            deliver=args.deliver,
+            deliver_options=DeliverOptions(channel=args.channel, sensitivity_class=args.sensitivity),
+            on_stage=on_stage,
+        )
     except PipelineGateFailed as exc:
         # Readable, operator-facing — no traceback (Priority #2).
         print(f"\nStopped at {exc.stage}: {exc.reason}", file=sys.stderr)
@@ -230,7 +345,13 @@ def cli(argv: list[str] | None = None) -> int:
         return 130
 
     print(f"\nInspection complete — {len(result.stages)} stages ran. Report: {result.report}")
-    print("Next: review the deliverable, then Deliver (GUI) or `tnv delivery <site_dir>`.")
+    if args.deliver and result.shipped is not None:
+        print(f"Delivered to the customer via {getattr(result.shipped, 'channel', args.channel)}.")
+    elif args.deliver and result.needs_review:
+        print("Not delivered: the run is unpublishable (detector not -prod) — routed "
+              "to review for active-learning adjudication.")
+    else:
+        print("Next: review the deliverable, then Deliver (GUI) or `tnv delivery <site_dir>`.")
     return 0
 
 
@@ -242,6 +363,7 @@ __all__ = [
     "PipelineCancelled",
     "StageOutcome",
     "InspectionResult",
+    "DeliverOptions",
     "run_inspection",
     "cli",
 ]
