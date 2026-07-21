@@ -37,7 +37,7 @@ tool; this page is the map across all of them.
 | 1. Onboard customer | Customers → New customer | `tnv wizard customer` | [customer-onboarding.md](customer-onboarding.md) |
 | 2. Scaffold site | New Inspection → Customer & Site | `tnv wizard site` *(solar)* / `tnv wizard substation` *(substation)* | [site-bootstrap.md](site-bootstrap.md), [substation-bootstrap.md](substation-bootstrap.md) |
 | 3. Pre-flight gate | New Inspection → Acquisition conditions | `tnv wizard preflight <site_dir>` | [`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist) |
-| 4. Run pipeline | New Inspection → Process (gated until Submit) | `tnv detect <site_dir>` *(solar)* / `tnv substation <site_dir>` | [how-to-run.md](how-to-run.md) |
+| 4. Run pipeline | New Inspection → Process (gated until Submit) | `tnv detect <site_dir>` *(solar)* / `tnv substation <site_dir>`; or `tnv run <site_dir>` *(one-command: ingest audit → detect → analyze → report)* | [how-to-run.md](how-to-run.md) |
 | 5. Deliver + audit | New Inspection → Deliver; Audit log tab for queries | `tnv customer-pdf <site_dir>` then `tnv delivery <site_dir>`; query via `tnv audit-dashboard` or `tnv dashboard` | [audit-dashboard.md](audit-dashboard.md) |
 
 > **GUI panel column** names each phase's sub-panel in the operator

@@ -135,6 +135,16 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv shadow <site_dir> --terra <terra_folder>",
         walkthrough="docs/operator/shadow-comparison.md",
     ),
+    # Appended LAST so existing numbered picks stay stable. The one-command
+    # inspection (automation arc A1); GUI "Run inspection" is the canonical
+    # surface, this launcher entry is the power-user path.
+    _Entry(
+        name="run",
+        category="Run",
+        summary="One-command inspection: audit -> detect -> analyze -> report",
+        next_cmd="python -m tnv run <site_dir>",
+        walkthrough="docs/operator/daily-workflow.md",
+    ),
 )
 
 
@@ -156,6 +166,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "audit-dashboard": ("tnv.audit_dashboard.cli", "cli"),
     "saas-audit":      ("tnv.saas_audit_cli",      "cli"),
     "shadow":          ("tnv.shadow_runner",       "cli"),
+    "run":             ("tnv.run_pipeline",        "cli"),
 }
 
 
