@@ -11,6 +11,7 @@ import pytest
 
 from tnv import run_pipeline
 from tnv.run_pipeline import (
+    DeliverOptions,
     PipelineCancelled,
     PipelineGateFailed,
     run_inspection,
@@ -97,3 +98,61 @@ def test_gate_failure_emits_failed_event(stage_spy, monkeypatch, tmp_path):
     with pytest.raises(PipelineGateFailed):
         run_inspection(tmp_path, frames_dir=tmp_path, on_stage=lambda n, e: events.append((n, e)))
     assert ("Ingest audit", "failed") in events
+
+
+# ---------------------------------------------------------------------------
+# Deliver stage — the publishability fork (bite 2)
+# ---------------------------------------------------------------------------
+
+
+def _patch_stages(monkeypatch, *, unpublishable):
+    """Stub the three core stages; Analyze returns the publishability flag."""
+    monkeypatch.setattr(run_pipeline, "detect_run", lambda a: {"anomalies": 1})
+    monkeypatch.setattr(run_pipeline, "analyze_run", lambda a: {"unpublishable": unpublishable})
+    monkeypatch.setattr(run_pipeline, "report_generate", lambda a: "report.pdf")
+
+
+def test_no_deliver_by_default(monkeypatch, tmp_path):
+    _patch_stages(monkeypatch, unpublishable=False)
+    result = run_inspection(tmp_path)  # deliver defaults False
+    assert result.shipped is None
+    assert result.needs_review is False
+    assert "Deliver" not in [s.name for s in result.stages]
+
+
+def test_deliver_unpublishable_routes_to_review_not_customer(monkeypatch, tmp_path):
+    # Today's reality: detector sub-prod -> unpublishable -> review, never shipped.
+    _patch_stages(monkeypatch, unpublishable=True)
+    result = run_inspection(tmp_path, deliver=True)
+    assert result.publishable is False
+    assert result.needs_review is True
+    assert result.shipped is None  # non-prod output is NEVER shipped to a customer
+
+
+def test_deliver_publishable_ships_with_resolved_customer(monkeypatch, tmp_path):
+    _patch_stages(monkeypatch, unpublishable=False)
+    monkeypatch.setattr(run_pipeline, "_resolve_customer_dir", lambda s: tmp_path / "cust")
+    ship_calls = []
+
+    def fake_ship(site, customer, **kw):
+        ship_calls.append((site, customer, kw))
+        return SimpleNamespace(channel=kw.get("channel"))
+
+    monkeypatch.setattr("tnv.delivery.ship.ship", fake_ship)
+    result = run_inspection(
+        tmp_path, deliver=True, deliver_options=DeliverOptions(channel="email"),
+    )
+    assert result.publishable is True
+    assert result.needs_review is False
+    assert result.shipped is not None
+    assert len(ship_calls) == 1
+    assert ship_calls[0][2]["channel"] == "email"  # opts threaded through to ship()
+
+
+def test_deliver_publishable_but_no_customer_raises_readable_gate(monkeypatch, tmp_path):
+    _patch_stages(monkeypatch, unpublishable=False)
+    monkeypatch.setattr(run_pipeline, "_resolve_customer_dir", lambda s: None)
+    with pytest.raises(PipelineGateFailed) as ei:
+        run_inspection(tmp_path, deliver=True)
+    assert ei.value.stage == "Deliver"
+    assert "customer" in ei.value.reason.lower()
