@@ -166,6 +166,26 @@ def _load_thresholds(repo_root: Optional[Path] = None) -> dict:
         return tomllib.load(f)
 
 
+def anomaly_class_catalog(repo_root: Optional[Path] = None) -> list[tuple[str, str]]:
+    """Canonical ``(slug, label)`` list of IEC anomaly classes.
+
+    Sourced from ``config/iec_thresholds.toml`` ``[anomaly_classes]`` (the same
+    table the classifier itself uses), plus the ``unclassified`` human-review
+    fallback the classifier emits. This is the single source of truth for any UI
+    class picker — e.g. the review-queue adjudication panel's class dropdown — so
+    the picker tracks the config instead of a drifting hardcoded copy.
+    """
+    thresholds = _load_thresholds(repo_root)
+    classes = thresholds.get("anomaly_classes", {})
+    catalog = [
+        (slug, cfg.get("label", slug))
+        for slug, cfg in classes.items()
+        if isinstance(cfg, dict)
+    ]
+    catalog.append(("unclassified", "Unclassified anomaly (human review)"))
+    return catalog
+
+
 def _build_address(raw: RawAnomaly) -> str:
     parts = [p for p in (raw.inverter_id, raw.string_id, raw.module_id) if p]
     return " / ".join(parts) if parts else "(unaddressed)"

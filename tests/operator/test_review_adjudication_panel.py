@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+"""Tests for ReviewAdjudicationPanel — the active-learning label surface (B2).
+
+Builds a real captured queue on disk via tnv.review_queue.capture_review_queue,
+then drives the panel's load / verdict-set / save / reload behaviour. Verdict
+setting is exercised through the public set_verdict() affordance (combo-widget
+interaction is Qt plumbing; the state machine is what matters).
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("pytestqt")
+
+from tnv.review_queue import (
+    capture_review_queue,
+    load_adjudications,
+    save_adjudications,
+)
+from terranova_operator.screens.pipeline_panels.review_adjudication import (
+    ReviewAdjudicationPanel,
+)
+
+
+def _make_site(repo_root: Path, anomalies: list[dict], short_id: str = "s1") -> Path:
+    site = repo_root / "sites" / short_id
+    (site / "analysis").mkdir(parents=True, exist_ok=True)
+    (site / "site.toml").write_text(
+        f'[site]\nshort_id = "{short_id}"\nname = "S"\n', encoding="utf-8"
+    )
+    (site / "analysis" / "detect_summary.json").write_text(
+        json.dumps({"unpublishable": True, "unpublishable_reasons": ["model not -prod"]}),
+        encoding="utf-8",
+    )
+    (site / "analysis" / "anomalies.json").write_text(json.dumps(anomalies), encoding="utf-8")
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    return site
+
+
+def test_loads_ranked_queue_and_enables_save(qtbot, tmp_path):
+    _make_site(tmp_path, [{"id": "mild", "delta_t_c": 2.0}, {"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    assert [it.detection_id for it in panel.items()] == ["hot", "mild"]  # |ΔT| ranked
+    assert panel._save_btn.isEnabled()
+
+
+def test_set_verdict_and_save_persists_to_separate_file(qtbot, tmp_path):
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "confirmed", "single_cell_hotspot")
+    assert panel.pending()["hot"] == {
+        "verdict": "confirmed", "verdict_class": "single_cell_hotspot"
+    }
+
+    out = panel.save()
+    assert out == site / "review_queue" / "adjudications.json"
+    assert out.is_file()
+    assert load_adjudications(site) == {
+        "hot": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"}
+    }
+    # queue.json (machine output) is untouched by the save.
+    assert (site / "review_queue" / "queue.json").is_file()
+
+
+def test_saved_verdicts_reload_on_refresh(qtbot, tmp_path):
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(
+        site, {"hot": {"verdict": "rejected", "verdict_class": None}},
+        updated_at_utc="2026-07-21T00:00:00+00:00",
+    )
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")  # refresh overlays the saved verdict
+
+    assert panel.pending()["hot"]["verdict"] == "rejected"
+
+
+def test_non_confirmed_verdict_drops_class(qtbot, tmp_path):
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "confirmed", "pid")
+    panel.set_verdict("hot", "rejected", "pid")  # class must be dropped
+    assert panel.pending()["hot"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_clearing_verdict_removes_it(qtbot, tmp_path):
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "unsure")
+    assert "hot" in panel.pending()
+    panel.set_verdict("hot", None)  # clear
+    assert "hot" not in panel.pending()
+
+
+def test_save_preserves_orphan_verdicts_from_other_runs(qtbot, tmp_path):
+    # A verdict for a detection_id NOT in the current queue (ids churn across runs)
+    # must survive a load+Save — the whole point of the separate durable file.
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(
+        site,
+        {"orphan_from_last_run": {"verdict": "confirmed", "verdict_class": "pid"}},
+        updated_at_utc="2026-07-21T00:00:00+00:00",
+    )
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")  # queue has only "hot"; orphan not loaded
+
+    panel.set_verdict("hot", "rejected")
+    panel.save()
+
+    saved = load_adjudications(site)
+    assert saved["orphan_from_last_run"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert saved["hot"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_clearing_a_loaded_verdict_removes_it_on_save(qtbot, tmp_path):
+    # For ids in the loaded queue the panel is authoritative: clearing then saving
+    # must delete the previously-saved verdict (not resurrect it via the merge).
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(
+        site, {"hot": {"verdict": "confirmed", "verdict_class": "pid"}},
+        updated_at_utc="2026-07-21T00:00:00+00:00",
+    )
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert panel.pending()["hot"]["verdict"] == "confirmed"  # overlaid on load
+
+    panel.set_verdict("hot", None)  # clear
+    panel.save()
+    assert load_adjudications(site) == {}
+
+
+def test_malformed_saved_verdict_does_not_crash(qtbot, tmp_path):
+    # A wrong-typed verdict (schema drift / hand edit) must be ignored, not crash
+    # the detail combos on load.
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(
+        site, {"hot": {"verdict": 5, "verdict_class": None}},  # verdict not a string
+        updated_at_utc="2026-07-21T00:00:00+00:00",
+    )
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")  # must not raise
+
+    assert "hot" not in panel.pending()  # malformed verdict dropped
+
+
+def test_no_queue_shows_message_and_disables_save(qtbot, tmp_path):
+    site = tmp_path / "sites" / "s1"
+    site.mkdir(parents=True)
+    (site / "site.toml").write_text('[site]\nshort_id = "s1"\nname = "S"\n', encoding="utf-8")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    assert panel.items() == []
+    assert not panel._save_btn.isEnabled()

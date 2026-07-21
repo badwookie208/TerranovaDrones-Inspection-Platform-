@@ -52,7 +52,7 @@ def test_window_builds_with_intake_at_wizard_slot(qtbot):
     window = _build_window(qtbot)
     intake = window.wizard_screen
     assert len(intake._intake_panels) == 6
-    assert len(intake.pipeline_panels()) == 4  # Run inspection + Process/Punchlist/Deliver
+    assert len(intake.pipeline_panels()) == 5  # Run inspection + Process/Punchlist/Review queue/Deliver
 
 
 def test_customers_double_click_navigates_to_sites_with_customer_selected(

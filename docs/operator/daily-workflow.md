@@ -361,6 +361,26 @@ path.
 
 Two parallel things happen post-pipeline.
 
+### Adjudicate the review queue (active learning)
+
+While the in-house detector is not yet production-grade, an
+inspection is **unpublishable** and its detections are captured for
+review instead of being delivered (see the publishability gate). The
+one-command **Run inspection** panel (and any Process run) writes them
+to `<site_dir>/review_queue/queue.json`, ranked by ΔT.
+
+**In the operator GUI**: click **New Inspection → Review queue** in
+the left rail. The panel lists the flagged detections hottest-first;
+click one to see its thermal + RGB crops and the pipeline's guess,
+then set a **verdict** (confirmed / rejected / unsure) and, for a
+confirmed defect, an **IEC class**. Click **Save adjudications**.
+
+Your verdicts are written to a separate
+`<site_dir>/review_queue/adjudications.json` — deliberately *not* back
+into `queue.json`, so re-running the pipeline can't overwrite your
+labels. These adjudications are the field-defect labels that grow the
+training corpus and, over time, let the detector clear the gate.
+
 ### Deliver the customer bundle
 
 **In the operator GUI**: with Process complete, click

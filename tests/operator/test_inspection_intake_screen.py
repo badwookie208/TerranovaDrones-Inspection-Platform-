@@ -34,6 +34,7 @@ def test_screen_builds_with_intake_and_pipeline_sections(qtbot, synthetic_repo):
         "Run inspection",
         "Process",
         "Punchlist",
+        "Review queue",
         "Deliver",
     ]
     assert screen.current_section_index() == 0

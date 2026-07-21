@@ -14,10 +14,13 @@ import json
 from pathlib import Path
 
 from tnv.review_queue import (
+    ADJUDICATIONS_FILENAME,
     REVIEW_QUEUE_FILENAME,
     TRIGGER_ALL_DELTA_T_RANKED,
     capture_review_queue,
+    load_adjudications,
     load_review_queue,
+    save_adjudications,
 )
 
 
@@ -252,3 +255,57 @@ def test_non_dict_anomaly_list_captures_nothing(tmp_path):
     (_analysis_dir(site) / "anomalies.json").write_text("[1, 2, 3]", encoding="utf-8")
     assert capture_review_queue(site) is None
     assert not (site / "review_queue").exists()
+
+
+# --------------------------------------------------------------------------- #
+# adjudications (B2 durable store)
+# --------------------------------------------------------------------------- #
+
+def test_adjudications_round_trip(tmp_path):
+    site = _site(tmp_path, short_id="permian-a")
+    verdicts = {
+        "d1": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"},
+        "d2": {"verdict": "rejected", "verdict_class": None},
+    }
+    out = save_adjudications(site, verdicts, updated_at_utc="2026-07-21T00:00:00+00:00")
+    assert out == site / "review_queue" / ADJUDICATIONS_FILENAME
+
+    loaded = load_adjudications(site)
+    assert loaded == verdicts
+    # site_short_id stamped from site.toml when not passed explicitly.
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["site_short_id"] == "permian-a"
+
+
+def test_adjudications_absent_returns_empty(tmp_path):
+    assert load_adjudications(tmp_path) == {}
+
+
+def test_adjudications_survive_a_queue_recapture(tmp_path):
+    # The whole point of the separate file: re-running capture (which overwrites
+    # queue.json) must NOT clobber the human verdicts.
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 6.0)])
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    save_adjudications(site, {"d1": {"verdict": "confirmed", "verdict_class": "pid"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+
+    # Re-run capture — queue.json is rewritten.
+    capture_review_queue(site, captured_at_utc="2026-07-21T01:00:00+00:00")
+
+    assert load_adjudications(site) == {"d1": {"verdict": "confirmed", "verdict_class": "pid"}}
+
+
+def test_anomaly_class_catalog_from_config():
+    from tnv.classify import anomaly_class_catalog
+
+    catalog = anomaly_class_catalog()
+    slugs = [slug for slug, _label in catalog]
+    # Canonical IEC classes from config/iec_thresholds.toml + the fallback.
+    assert "single_cell_hotspot" in slugs
+    assert "bypass_diode" in slugs
+    assert "pid" in slugs
+    assert "unclassified" in slugs  # human-review fallback appended
+    # (slug, label) pairs, labels non-empty.
+    assert all(isinstance(s, str) and isinstance(l, str) and l for s, l in catalog)
