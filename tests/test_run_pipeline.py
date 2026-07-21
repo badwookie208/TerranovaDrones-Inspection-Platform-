@@ -156,3 +156,48 @@ def test_deliver_publishable_but_no_customer_raises_readable_gate(monkeypatch, t
         run_inspection(tmp_path, deliver=True)
     assert ei.value.stage == "Deliver"
     assert "customer" in ei.value.reason.lower()
+
+
+# ---------------------------------------------------------------------------
+# Active-learning capture — Workstream B1 (runs regardless of deliver)
+# ---------------------------------------------------------------------------
+
+
+def _write_analysis(tmp_path, *, unpublishable):
+    """Write the on-disk analysis artifacts capture_review_queue reads (the stubbed
+    stages don't produce files, so B1 capture no-ops unless these exist)."""
+    import json
+
+    (tmp_path / "site.toml").write_text('[site]\nshort_id = "s1"\nname = "S1"\n', encoding="utf-8")
+    adir = tmp_path / "analysis"
+    adir.mkdir(parents=True, exist_ok=True)
+    (adir / "detect_summary.json").write_text(
+        json.dumps({"unpublishable": unpublishable, "unpublishable_reasons": ["model not -prod"]}),
+        encoding="utf-8",
+    )
+    (adir / "anomalies.json").write_text(
+        json.dumps([{"id": "a1", "delta_t_c": 6.0}, {"id": "a2", "delta_t_c": 9.0}]),
+        encoding="utf-8",
+    )
+
+
+def test_unpublishable_run_captures_review_queue_without_deliver(monkeypatch, tmp_path):
+    _patch_stages(monkeypatch, unpublishable=True)
+    _write_analysis(tmp_path, unpublishable=True)
+
+    result = run_inspection(tmp_path)  # no deliver — capture still runs
+
+    assert result.review_artifact == tmp_path / "review_queue" / "queue.json"
+    assert result.review_artifact.is_file()
+    assert result.needs_review is True  # capture routes the run to review
+
+
+def test_publishable_run_captures_nothing(monkeypatch, tmp_path):
+    _patch_stages(monkeypatch, unpublishable=False)
+    _write_analysis(tmp_path, unpublishable=False)
+
+    result = run_inspection(tmp_path)
+
+    assert result.review_artifact is None
+    assert result.needs_review is False
+    assert not (tmp_path / "review_queue").exists()

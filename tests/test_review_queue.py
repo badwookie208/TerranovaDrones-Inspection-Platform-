@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+"""Tests for tnv.review_queue — active-learning capture (Workstream B1).
+
+capture_review_queue reads the analysis/ artifacts a real detect+analyze run
+writes (detect_summary.json for the publishability gate, anomalies.json for the
+detections, solar_detections.json for enrichment) and, when the run is
+unpublishable, writes review_queue/queue.json ranked by |ΔT|. These tests build
+those artifacts by hand (no ML) and assert the capture / no-capture forks and the
+round-trip.
+"""
+
+import json
+from pathlib import Path
+
+from tnv.review_queue import (
+    REVIEW_QUEUE_FILENAME,
+    TRIGGER_ALL_DELTA_T_RANKED,
+    capture_review_queue,
+    load_review_queue,
+)
+
+
+def _analysis_dir(site_dir: Path) -> Path:
+    d = site_dir / "analysis"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _write_detect_summary(site_dir: Path, *, unpublishable: bool, reasons=None) -> None:
+    (_analysis_dir(site_dir) / "detect_summary.json").write_text(
+        json.dumps({"unpublishable": unpublishable, "unpublishable_reasons": reasons or []}),
+        encoding="utf-8",
+    )
+
+
+def _anom(id_, delta_t, **extra) -> dict:
+    base = {
+        "id": id_,
+        "lat": 31.9,
+        "lon": -102.1,
+        "delta_t_c": delta_t,
+        "class_slug": "single_cell_hotspot",
+        "class_name": "Single-cell hotspot",
+        "severity": "medium",
+        "confidence": 0.42,
+        "recommended_action": "inspect",
+        "production_derate": 0.0,
+        "address": "INV-03 / STR-12 / MOD-08",
+        "rgb_thumbnail": f"thumbs/{id_}_rgb.png",
+        "thermal_thumbnail": f"thumbs/{id_}_t.png",
+        "priority": "P2",
+    }
+    base.update(extra)
+    return base
+
+
+def _write_anomalies(site_dir: Path, anomalies: list[dict]) -> None:
+    (_analysis_dir(site_dir) / "anomalies.json").write_text(
+        json.dumps(anomalies, indent=2), encoding="utf-8"
+    )
+
+
+def _site(tmp_path: Path, short_id="permian-a") -> Path:
+    (tmp_path / "site.toml").write_text(
+        f'[site]\nshort_id = "{short_id}"\nname = "Permian A"\n', encoding="utf-8"
+    )
+    return tmp_path
+
+
+# --------------------------------------------------------------------------- #
+# no-capture forks
+# --------------------------------------------------------------------------- #
+
+def test_publishable_run_captures_nothing(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=False)
+    _write_anomalies(site, [_anom("a1", 6.0)])
+    assert capture_review_queue(site) is None
+    assert not (site / "review_queue").exists()
+
+
+def test_no_detect_summary_captures_nothing(tmp_path):
+    # Terra / hand-crafted path — no in-house model to gate => publishable.
+    site = _site(tmp_path)
+    _write_anomalies(site, [_anom("a1", 6.0)])
+    assert capture_review_queue(site) is None
+
+
+def test_unpublishable_but_no_anomalies_captures_nothing(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["model not -prod"])
+    _write_anomalies(site, [])
+    assert capture_review_queue(site) is None
+
+
+# --------------------------------------------------------------------------- #
+# capture
+# --------------------------------------------------------------------------- #
+
+def test_unpublishable_run_writes_ranked_queue(tmp_path):
+    site = _site(tmp_path, short_id="permian-a")
+    _write_detect_summary(
+        site, unpublishable=True, reasons=["model version 0.4.0 is not -prod"]
+    )
+    # Deliberately out of ΔT order; one negative (cooler) to prove abs() ranking.
+    _write_anomalies(site, [
+        _anom("mild", 2.5),
+        _anom("hot", 8.1),
+        _anom("cool", -9.4),
+    ])
+
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+
+    assert out == site / "review_queue" / REVIEW_QUEUE_FILENAME
+    assert out.is_file()
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["site_short_id"] == "permian-a"
+    assert data["captured_at_utc"] == "2026-07-21T00:00:00+00:00"
+    assert data["trigger"] == TRIGGER_ALL_DELTA_T_RANKED
+    assert data["unpublishable_reasons"] == ["model version 0.4.0 is not -prod"]
+    # Ranked by |ΔT| desc: -9.4, 8.1, 2.5
+    assert [it["detection_id"] for it in data["items"]] == ["cool", "hot", "mild"]
+    # B1 captures only — no verdict yet.
+    assert all(it["verdict"] is None and it["verdict_class"] is None for it in data["items"])
+    # Human-facing fields carried through.
+    first = data["items"][0]
+    assert first["class_slug"] == "single_cell_hotspot"
+    assert first["thermal_thumbnail"] == "thumbs/cool_t.png"
+
+
+def test_enrichment_joined_from_solar_detections(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 7.0)])
+    (_analysis_dir(site) / "solar_detections.json").write_text(
+        json.dumps([{
+            "detection_id": "d1",
+            "peak_temp_c": 54.2,
+            "baseline_temp_c": 47.2,
+            "pattern_hint": "single_cell",
+            "model_version": "0.4.0",
+            "head_key": "hotspot",
+        }]),
+        encoding="utf-8",
+    )
+
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    item = json.loads(out.read_text(encoding="utf-8"))["items"][0]
+    assert item["peak_temp_c"] == 54.2
+    assert item["baseline_temp_c"] == 47.2
+    assert item["pattern_hint"] == "single_cell"
+    assert item["model_version"] == "0.4.0"
+    assert item["head_key"] == "hotspot"
+
+
+def test_missing_enrichment_leaves_none(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 7.0)])  # no solar_detections.json
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    item = json.loads(out.read_text(encoding="utf-8"))["items"][0]
+    assert item["peak_temp_c"] is None
+    assert item["pattern_hint"] is None
+
+
+# --------------------------------------------------------------------------- #
+# round-trip
+# --------------------------------------------------------------------------- #
+
+def test_load_review_queue_round_trips(tmp_path):
+    site = _site(tmp_path, short_id="permian-a")
+    _write_detect_summary(site, unpublishable=True, reasons=["r1"])
+    _write_anomalies(site, [_anom("a1", 5.0), _anom("a2", 9.0)])
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+
+    q = load_review_queue(site)
+    assert q is not None
+    assert q.site_short_id == "permian-a"
+    assert q.unpublishable_reasons == ["r1"]
+    assert [it.detection_id for it in q.items] == ["a2", "a1"]  # |ΔT| ranked
+
+
+def test_load_review_queue_tolerates_unknown_item_keys(tmp_path):
+    # A queue written by a newer schema (extra item key) still loads.
+    site = _site(tmp_path)
+    qdir = site / "review_queue"
+    qdir.mkdir(parents=True)
+    (qdir / REVIEW_QUEUE_FILENAME).write_text(json.dumps({
+        "schema_version": 99,
+        "site_short_id": "x",
+        "captured_at_utc": "2026-07-21T00:00:00+00:00",
+        "trigger": TRIGGER_ALL_DELTA_T_RANKED,
+        "unpublishable_reasons": [],
+        "items": [{"detection_id": "a1", "delta_t_c": 3.0, "future_field": "ignored"}],
+    }), encoding="utf-8")
+
+    q = load_review_queue(site)
+    assert q is not None
+    assert len(q.items) == 1
+    assert q.items[0].detection_id == "a1"
+
+
+def test_load_review_queue_absent_returns_none(tmp_path):
+    assert load_review_queue(tmp_path) is None
+
+
+def test_load_review_queue_skips_item_missing_required_field(tmp_path):
+    # A half-written / schema-drifted item (no delta_t_c) must not crash the read.
+    site = _site(tmp_path)
+    qdir = site / "review_queue"
+    qdir.mkdir(parents=True)
+    (qdir / REVIEW_QUEUE_FILENAME).write_text(json.dumps({
+        "schema_version": 1,
+        "site_short_id": "x",
+        "captured_at_utc": "2026-07-21T00:00:00+00:00",
+        "trigger": TRIGGER_ALL_DELTA_T_RANKED,
+        "unpublishable_reasons": [],
+        "items": [
+            {"detection_id": "ok", "delta_t_c": 3.0},
+            {"detection_id": "broken"},  # missing required delta_t_c
+        ],
+    }), encoding="utf-8")
+
+    q = load_review_queue(site)
+    assert q is not None
+    assert [it.detection_id for it in q.items] == ["ok"]  # broken item skipped, no crash
+
+
+# --------------------------------------------------------------------------- #
+# malformed-input hardening
+# --------------------------------------------------------------------------- #
+
+def test_nan_delta_t_does_not_poison_ranking(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    # json.loads accepts the bare NaN token; it must be neutralised to 0.0, not
+    # left to produce a non-deterministic sort.
+    (_analysis_dir(site) / "anomalies.json").write_text(
+        '[{"id": "nan", "delta_t_c": NaN}, {"id": "hot", "delta_t_c": 9.0}]',
+        encoding="utf-8",
+    )
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert items[0]["detection_id"] == "hot"  # real signal ranks above the NaN
+    assert items[1]["delta_t_c"] == 0.0       # NaN coerced to 0.0
+
+
+def test_non_dict_anomaly_list_captures_nothing(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    (_analysis_dir(site) / "anomalies.json").write_text("[1, 2, 3]", encoding="utf-8")
+    assert capture_review_queue(site) is None
+    assert not (site / "review_queue").exists()
