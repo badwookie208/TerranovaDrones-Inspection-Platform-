@@ -250,6 +250,27 @@ folder and surfaces any parity / EXIF issues before staging.
 See [`field-reference.md`](field-reference.md) for the M3T/H30T
 payload-tab gotchas this check covers.
 
+### One command: Run inspection
+
+**In the operator GUI**: with the inspection submitted, click
+**New Inspection → Run inspection** in the left rail. One
+**Run inspection** button drives the whole lifecycle end-to-end —
+ingest audit → detect → analyze → report — off the UI thread, with a
+live stage checklist (`[ ] / […] / [✓] / [✗]`) and log. This is the
+fast path when you just want a finished bundle from the staged frames;
+the separate **Process** and **Deliver** panels below remain for
+running the steps one at a time.
+
+If a check fails (e.g. the ingest audit finds a visible/thermal
+mismatch), the run stops on that stage and the status line shows a
+plain-language reason — no traceback, no terminal.
+
+Tick **Deliver to the customer on completion** to also run the
+delivery step. While the detector is not yet production-grade, a run
+routes its output to review instead of shipping — see the
+publishability gate note under Phase 5. Power users: `tnv run
+<site_dir>` (add `--deliver`) does the same from a terminal.
+
 ### Solar PV
 
 **In the operator GUI**: with the inspection submitted, click
