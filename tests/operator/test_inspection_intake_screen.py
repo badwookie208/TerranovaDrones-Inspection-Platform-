@@ -31,6 +31,7 @@ def test_screen_builds_with_intake_and_pipeline_sections(qtbot, synthetic_repo):
         "Field tablet",
         "Review & Submit",
         # pipeline (gated until Submit fires)
+        "Run inspection",
         "Process",
         "Punchlist",
         "Deliver",

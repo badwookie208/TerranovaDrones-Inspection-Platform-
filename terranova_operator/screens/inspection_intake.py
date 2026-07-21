@@ -5,9 +5,11 @@ from __future__ import annotations
 Replaces the wizard placeholder for the operator's primary entry
 flow. Left sub-nav lets the operator jump between five **intake**
 sections (Customer & Site → Operator → Terra exports → Acquisition
-→ Review/Submit) plus three **pipeline** sections (Process →
-Punchlist → Deliver) that activate only after the operator clicks
-Submit on the Review panel.
+→ Review/Submit) plus four **pipeline** sections (Run inspection →
+Process → Punchlist → Deliver) that activate only after the operator
+clicks Submit on the Review panel. "Run inspection" is the one-command
+action (audit → detect → analyze → report → deliver); the other three
+are the manual step-by-step surfaces.
 
 Auto-save lifecycle
 -------------------
@@ -27,8 +29,8 @@ bar shows a "draft will save once you set one" hint instead.
 Pipeline gating
 ---------------
 
-The pipeline panels (Process / Punchlist / Deliver) are appended
-to the sub-nav at construction time but their list-items are
+The pipeline panels (Run inspection / Process / Punchlist / Deliver)
+are appended to the sub-nav at construction time but their list-items are
 flagged as not-enabled. When :meth:`_on_submitted` fires, each
 pipeline panel's :meth:`PipelinePanelBase.set_site` is called with
 the just-submitted ``(short_id, vertical)`` pair and the sub-nav
@@ -61,6 +63,7 @@ from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 from terranova_operator.screens.pipeline_panels.deliver import DeliverPanel
 from terranova_operator.screens.pipeline_panels.process import ProcessPipelinePanel
 from terranova_operator.screens.pipeline_panels.punchlist import PunchlistPanel
+from terranova_operator.screens.pipeline_panels.run_inspection import RunInspectionPanel
 from terranova_operator.services.config import locate_repo_root
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
@@ -120,6 +123,7 @@ class InspectionIntakeScreen(QWidget):
 
         # Pipeline panels (bottom of sub-nav; gated until Submit fires)
         self._pipeline_panels: list[PipelinePanelBase] = [
+            RunInspectionPanel(self._repo_root, parent=self._stack),
             ProcessPipelinePanel(self._repo_root, parent=self._stack),
             PunchlistPanel(self._repo_root, parent=self._stack),
             DeliverPanel(self._repo_root, parent=self._stack),
