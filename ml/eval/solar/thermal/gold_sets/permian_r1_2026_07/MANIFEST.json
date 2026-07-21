@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "gold_set": "permian_r1_2026_07",
+  "coordinate_frame": "pixel",
+  "label_unit": "affected_module",
+  "image_hw": [
+    512,
+    640
+  ],
+  "n_frames": 40,
+  "n_labelled_frames": 10,
+  "n_clean_frames": 30,
+  "n_defects": 16,
+  "defects_by_class": {
+    "single_cell": 5,
+    "multi_cell": 2,
+    "diode": 9
+  },
+  "provenance": "labelme hand-labels over export_gold_set_frames.py renders; imagery is confidential Orsted array data and is NEVER committed (ADR-0032) \u2014 only pixel geometry, class, and frame sha256.",
+  "frames": [
+    {
+      "frame_id": "DJI_20260714124708_0001_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "339e206e86561c65cd156e57e11755b8297dc15b507e5c15e3a19b8bf0aebf80"
+    },
+    {
+      "frame_id": "DJI_20260714124742_0051_T",
+      "n_defects": 2,
+      "source_thermal_sha256": "a5b56bba035aceb3415d40995d1c20aa952eea52e9ceaff58a755bd9ef0e5e5e"
+    },
+    {
+      "frame_id": "DJI_20260714124817_0101_T",
+      "n_defects": 1,
+      "source_thermal_sha256": "810672ed5ba47e3edb8fea0ee680978d5c5226afd6eae404608453540005c194"
+    },
+    {
+      "frame_id": "DJI_20260714124852_0151_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "4a0f10fce79cb614926c885a587e8ad14969acc64959252b6c62450fb223c128"
+    },
+    {
+      "frame_id": "DJI_20260714124927_0201_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "44be8b32ea532c54bfd56db8af7897fd9b01e1032acda870d4303abaa750b231"
+    },
+    {
+      "frame_id": "DJI_20260714125002_0251_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "01fb723f7ba5e158b33931ac188bf15668a4194c01ffb52fe1c490e1ea9a1aa4"
+    },
+    {
+      "frame_id": "DJI_20260714125037_0301_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "cb7c7be667e9baa8c031b220b43ae1e540b0eb0b13678c2af904f96e0c2a09df"
+    },
+    {
+      "frame_id": "DJI_20260714125112_0351_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "5e8039a4281a9fb34893010112c9b163d14313b63a46097380182e65f38624df"
+    },
+    {
+      "frame_id": "DJI_20260714125147_0401_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "36cc16fb65c5ea10fa2006f2225d8edf2144511f7abc7bf3e1b73b305329c97b"
+    },
+    {
+      "frame_id": "DJI_20260714125223_0451_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "19d128787e589d4ac9b81b9cd043e65e3a492b6f80ee0b0aa83a47760dc705a2"
+    },
+    {
+      "frame_id": "DJI_20260714125258_0501_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "29f07bb712c0f13f2a44436e47b11a1d4b06c716a0c4cf3aa84e4bb85c4751f6"
+    },
+    {
+      "frame_id": "DJI_20260714125333_0551_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "a9aecd67e713c89b39516aa792f0f337e97b165e71ec011d366150298e4bff49"
+    },
+    {
+      "frame_id": "DJI_20260714125408_0601_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "c5d9c36239a9e421821d739d0ffa1c9c826f73447712564d02bf6c29dc36f8da"
+    },
+    {
+      "frame_id": "DJI_20260714125443_0651_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "b9eb6132c14424f345cdfdd7db8d28e7af0833574be1a452877224285458c9f2"
+    },
+    {
+      "frame_id": "DJI_20260714125518_0701_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "bba14516d7f3db613f222a2af133261ccd1b8beec99bfc4a2c68ec013d6c278f"
+    },
+    {
+      "frame_id": "DJI_20260714125553_0751_T",
+      "n_defects": 2,
+      "source_thermal_sha256": "4f59ee81ed70b3c565f8c043643c822f2b45da98fd1ab39e2533628bd908ad6a"
+    },
+    {
+      "frame_id": "DJI_20260714125628_0801_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "531f63412aa68de86fc33851aac818c89f60a45698b56c51ef46e78f047c8cab"
+    },
+    {
+      "frame_id": "DJI_20260714125703_0851_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "65f3fd8193b8757a73c49228b21b3e2bdb2256a03b64127fff432353003c531c"
+    },
+    {
+      "frame_id": "DJI_20260714125738_0901_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "21c38777393c8fef239a13bb23924b1c2643c8f66f7f1a0919bea39e0386cd3b"
+    },
+    {
+      "frame_id": "DJI_20260714125813_0951_T",
+      "n_defects": 1,
+      "source_thermal_sha256": "7477c1c4dc38024f909ccb4af0854e5bedffb726699cc9a738766bca10f2756b"
+    },
+    {
+      "frame_id": "DJI_20260714125848_1001_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "19992dfb43e845fb8a79dab2797fe179dc71e98920a655681c83cf39e91f9d95"
+    },
+    {
+      "frame_id": "DJI_20260714125923_1051_T",
+      "n_defects": 1,
+      "source_thermal_sha256": "dd36d4a90f27663479ba08a56f445ff797ab6d8fd61cae83d1747cc4156ffe09"
+    },
+    {
+      "frame_id": "DJI_20260714125958_1101_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "b3c7f33dc9c962d41aea88ebaa0e80998473208b1ed3dd23695ed9c6fb30dbdf"
+    },
+    {
+      "frame_id": "DJI_20260714130033_1151_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "09297852327e80c87537374415fba1b19cd52ee3c6cc6e58042e2ca3abfdbcba"
+    },
+    {
+      "frame_id": "DJI_20260714130108_1201_T",
+      "n_defects": 2,
+      "source_thermal_sha256": "a951ecf64bc7ed03caa9abdf6492aaa1e4137cd6238b2be9a81d71d0e492e66c"
+    },
+    {
+      "frame_id": "DJI_20260714130143_1251_T",
+      "n_defects": 3,
+      "source_thermal_sha256": "72f3ac23453a5a90a5aac7e1896a3634b39e2daad35d97502537facf585b385c"
+    },
+    {
+      "frame_id": "DJI_20260714130218_1301_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "77baf753cea564bddb6e4d1639244efe81e73e4d2b2b444f1cb97f6251640b8a"
+    },
+    {
+      "frame_id": "DJI_20260714130253_1351_T",
+      "n_defects": 2,
+      "source_thermal_sha256": "ec5f7e3311dcf15d95bd203fba4681ebc0692678952c8026cace3aa0d0048e14"
+    },
+    {
+      "frame_id": "DJI_20260714130328_1401_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "19e200b7f77c29a9350cdd5713e0befa563da4a9a10698a885cf809c1740b6f4"
+    },
+    {
+      "frame_id": "DJI_20260714130403_1451_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "306982a6a9f3bbed75cb896414e5485a596193217178186f0a58626c487eeb77"
+    },
+    {
+      "frame_id": "DJI_20260714130438_1501_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "ddbb939342ea643ab7c42763d204b9239afa27b60ae7fb038d44fe81b6c60153"
+    },
+    {
+      "frame_id": "DJI_20260714130513_1551_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "0b51e0e88d6c6910e94273e40d472ba93a075d412196dce0e4685b92b8981a4f"
+    },
+    {
+      "frame_id": "DJI_20260714130548_1601_T",
+      "n_defects": 1,
+      "source_thermal_sha256": "693d6fdb161b6d2808be159573b37479d6ac99eb04ae29416bd5006b09a23e85"
+    },
+    {
+      "frame_id": "DJI_20260714130623_1651_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "95b24d361d182ee0267ca015bf8216ace826f474aab2b96cc42ec2475f97fea2"
+    },
+    {
+      "frame_id": "DJI_20260714130658_1701_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "ecf1cd29d10c726d584ed1d9e2daf02885a324b87f3df0642c0474c6dd764278"
+    },
+    {
+      "frame_id": "DJI_20260714130733_1751_T",
+      "n_defects": 1,
+      "source_thermal_sha256": "c7f4e5da18b90ef0673e9dbe2088efa2caeb1687e59183679a190eb8ef8e1e88"
+    },
+    {
+      "frame_id": "DJI_20260714130808_1801_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "3249ff3502abae4df81cbad5f7de1ff626c7440d4ee04c2b29f1528b155a2b87"
+    },
+    {
+      "frame_id": "DJI_20260714130843_1851_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "fa93a7db6c709702966a2baf5e330d22fad33388b0bea8c6747f0b7d43b64ace"
+    },
+    {
+      "frame_id": "DJI_20260714130918_1901_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "f0fa350516a0bbbb648f2aaee1cf771bb169f91085893a2091ff994b7d01e828"
+    },
+    {
+      "frame_id": "DJI_20260714130953_1951_T",
+      "n_defects": 0,
+      "source_thermal_sha256": "4a29ec108ebf59cc5169a45206e8734b90a2f4492f4b0bbbc78933f4ba63c840"
+    }
+  ]
+}

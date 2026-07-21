@@ -164,6 +164,73 @@ def hotspot_instance_f1(
     }
 
 
+def pixel_containment_prf(
+    pred_polys: list[BaseGeometry],
+    gt_polys: list[BaseGeometry],
+    containment_frac: float = 0.3,
+) -> dict:
+    """Per-module containment-matched precision/recall/F1 in PIXEL space.
+
+    The sibling of ``hotspot_instance_f1`` for the crop-to-module detector on a
+    per-module gold set (R1 Permian). It deliberately does NOT use IoU: a
+    detection is one *whole-module* box and a GT polygon is one *affected
+    module*; with no RTK, sub-module IoU is precision we do not have, and the
+    measured median detection covers ~29% of a module — so an IoU>=0.3 rule
+    would reject up to half of correct matches by construction. Instead a pair
+    matches when their overlap covers >= ``containment_frac`` of the smaller
+    polygon (one module contained in / coincident with the other). Matching is
+    one-to-one and optimal over the overlap area, so two boxes on one module
+    cannot both score (collapse-per-module).
+
+    Pixel space is mandatory here: this flight has 1-3 m no-RTK GPS error
+    (~68 px), far larger than a module, so a WGS84 match would be smeared by an
+    error bigger than the objects. Both ``pred_polys`` and ``gt_polys`` are
+    shapely polygons in the same frame's pixel coordinates.
+    """
+    n_pred, n_gt = len(pred_polys), len(gt_polys)
+    if n_pred == 0 and n_gt == 0:
+        return {"precision": 1.0, "recall": 1.0, "f1": 1.0,
+                "matched": 0, "unmatched_pred": 0, "unmatched_gt": 0}
+    if n_pred == 0:
+        return {"precision": 1.0, "recall": 0.0, "f1": 0.0,
+                "matched": 0, "unmatched_pred": 0, "unmatched_gt": n_gt}
+    if n_gt == 0:
+        return {"precision": 0.0, "recall": 1.0, "f1": 0.0,
+                "matched": 0, "unmatched_pred": n_pred, "unmatched_gt": 0}
+
+    overlap = np.zeros((n_pred, n_gt), dtype=np.float64)   # containment fraction
+    area = np.zeros((n_pred, n_gt), dtype=np.float64)      # raw intersection area
+    for i, pp in enumerate(pred_polys):
+        for j, gp in enumerate(gt_polys):
+            if pp.is_empty or gp.is_empty or not pp.intersects(gp):
+                continue
+            inter = pp.intersection(gp).area
+            denom = min(pp.area, gp.area)
+            area[i, j] = inter
+            overlap[i, j] = inter / denom if denom > 0 else 0.0
+
+    # Optimal one-to-one over intersection area; a pair counts only if it also
+    # clears the containment fraction (Hungarian maximises area, the frac gates).
+    row_idx, col_idx = linear_sum_assignment(-area)
+    matched = 0
+    matched_pred: set[int] = set()
+    matched_gt: set[int] = set()
+    for r, c in zip(row_idx, col_idx):
+        if overlap[r, c] >= containment_frac:
+            matched += 1
+            matched_pred.add(int(r))
+            matched_gt.add(int(c))
+
+    tp = matched
+    fp = n_pred - len(matched_pred)
+    fn = n_gt - len(matched_gt)
+    precision = 1.0 if (tp + fp) == 0 else tp / (tp + fp)
+    recall = 1.0 if (tp + fn) == 0 else tp / (tp + fn)
+    f1 = 0.0 if (precision + recall) == 0 else (2 * precision * recall) / (precision + recall)
+    return {"precision": float(precision), "recall": float(recall), "f1": float(f1),
+            "matched": int(matched), "unmatched_pred": int(fp), "unmatched_gt": int(fn)}
+
+
 # --------------------------------------------------------------------------- #
 # ΔT estimation error                                                          #
 # --------------------------------------------------------------------------- #
@@ -252,6 +319,7 @@ __all__ = [
     "iou",
     "pixel_precision_recall",
     "hotspot_instance_f1",
+    "pixel_containment_prf",
     "delta_t_mae",
     "detection_latency_histogram",
 ]
