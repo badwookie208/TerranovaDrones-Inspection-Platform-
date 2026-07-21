@@ -1,8 +1,17 @@
 # Train-the-Detectors Arc — bring in-house defect detection to production
 
-**Status:** **UN-PAUSED 2026-07-15 — now CRITICAL PATH, not an investment arc.**
-Phase 0 COMPLETE + merged (#377–#380). **Date:** 2026-07-13; **materially
-corrected 2026-07-15**. **Domain:** solar + substation ML (`ml/inference/*`).
+**Status:** ⏹️ **CONCLUDED 2026-07-20 — no usable detector on this data; the
+benchmark to build one is landed.** The arc ran end-to-end: crop-to-module shipped
+(#412), a blind gold set + pixel-space eval was built and MERGED (PR #419), and
+FOUR detector attempts (seg-head `hotspot_unet-0.4.0`, IRSAD classifier, field-fine-
+tuned classifier, one-class autoencoder) were all scored on real Permian and all
+failed — best precision **1.4%**. **Root cause: this block's defects are thermally
+mild (all < 10 K ΔT, below the IEC actionable line); it reads essentially healthy,
+and the models were never the bottleneck — the data is.** `-prod` now needs a flight
+with ACTIONABLE (≥10 K) defects; the merged benchmark (see
+`gold-set-arc-2026-07-15.md`) is ready to score the next detector against it. Phase 0
+COMPLETE + merged (#377–#380). **Date:** 2026-07-13; materially corrected 2026-07-15;
+concluded 2026-07-20. **Domain:** solar + substation ML (`ml/inference/*`).
 
 > ## ⛔ 2026-07-15 — this memo's core premise is FALSE. Read this first.
 >

@@ -1,36 +1,46 @@
 # Scoping — a hand-labelled gold set for the in-house solar hotspot detector
 
-**Status:** **SCOPED — then BLOCKED the same day on a prerequisite nobody knew was
-missing.** Decisions below are *proposals with recommendations*; the open questions
-at the end are real. **Date:** 2026-07-15. **Domain:** `ml/eval/solar/thermal/`,
-`ml/inference/solar/`, R1 Permian validation.
+**Status:** ✅ **DONE + LANDED — PR #419 merged to main 2026-07-20.** Path:
+SCOPED 2026-07-15 → BLOCKED same day (panel-seg gap) → UNBLOCKED by crop-to-module
+(#412) → BUILT, LABELLED, RUN, and MERGED as the repo's sanctioned benchmark. The
+design proposed below was executed essentially as written (per-module labels, pixel
+space, containment matching, every-50th sampling); it now reads as the as-built
+record. **Date:** 2026-07-15 (scoped) / 2026-07-20 (landed). **Domain:**
+`ml/eval/solar/thermal/`, `ml/inference/solar/`, R1 Permian validation.
 
-> ## ⛔ BLOCKED — build panel segmentation first
+> ## ✅ WHERE IT LANDED (2026-07-20) — the arc's outcome
 >
-> Hours after this was written, one look at a rendered frame showed **the detector
-> fires exclusively on hot desert ground: 100% of 24,462 detections have a peak
-> ≥ 51.2 °C against a scene p99 of 51.8 °C. Not one is on a panel.** There is **no
-> panel segmentation anywhere in the platform**, and HotspotUNet was trained on
-> single-module crops (100% panel, one module filling 256×256) while production
-> feeds it full frames of mostly-ground where a module is ~25×50 px — a content
-> *and* ~10× scale mismatch. See **`panel-segmentation-gap-2026-07-15.md`**.
+> **Merged (PR #419):** `ml/eval/solar/thermal/gold_set_pixel_eval.py` (pluggable-
+> scorer harness) + `metrics.pixel_containment_prf` (one-to-one containment matcher —
+> **not IoU**: no-RTK GPS error ~68 px and median detection ~29% of a module make
+> IoU≥0.3 reject half of correct matches) + `scripts/adapt_labelme_gold_set.py` +
+> `gold_sets/permian_r1_2026_07/` (**geometry-only** GT: 16 blind-labelled defects —
+> 9 diode / 5 single_cell / 2 multi_cell — across 10 frames + 30 verified-clean; the
+> confidential Ørsted frames are operator-supplied and never committed, ADR-0032).
+> Labelling tool was **labelme** (CVAT dropped — no container runtime on the machine).
 >
-> **The design here survives intact** — per-module labels, pixel space, containment
-> matching, the sampling, the sizing. What changes is **timing**: labelling 40
-> frames for 3 hours to learn that a ground-detector scores ~0 on panels is
-> spending an afternoon to confirm one image. **Return here once the detector is
-> looking at panels.**
+> **The number it was built to produce: the detector is NOT usable.** On real
+> Permian, the seg-head `hotspot_unet-0.4.0` scores **1.4% precision** / 35.8% flag-
+> rate / 68.8% recall. **Four** model attempts were then scored and all failed: IRSAD
+> classifier (over-flags 100%), field-fine-tuned classifier (under-flags, recall 6%),
+> one-class autoencoder (a trivial ΔT-peak baseline beat it). **Convergent conclusion:
+> nothing separates these defects from healthy field modules because the GT defects
+> are all thermally MILD (ΔT +2.8→+6.4 °C, below the IEC ~10 K actionable line). This
+> block reads essentially healthy; the models were never the bottleneck — the data
+> is.** `-prod` needs a flight with ACTIONABLE (≥10 K) defects to build and prove a
+> detector against; the benchmark is ready to score it when that data exists.
 >
-> Phase 1 shipped and is reusable regardless — `scripts/export_gold_set_frames.py`.
-> Its cheap cousin is now the likely unblock: **panel/not-panel labels cost far less
-> than defect labels** (unambiguous, fast, no thermography expertise) and can reuse
-> this exact export + annotator pipeline (labelme; ADR-0032). That is option 4 in the
-> panel-segmentation memo.
+> **The durable win is the benchmark itself** — it killed four model versions with
+> honest, reproducible numbers and caught in-distribution metrics deceiving us every
+> time. Everything that let it work is validated by the outcome: **per-frame pixel-
+> space labelling sidestepped the no-RTK failure mode exactly as designed** (below).
+> The diagnostic classifier/AE code was discarded (untracked, never committed);
+> findings live in `project-train-detectors-arc` memory.
 >
-> **Correction carried here too:** the "~140 anomalies/block ≈ the site plan's
-> 100–290" cross-check quoted in the *Why this exists now* section below was a
-> **coincidence**. The detector was finding desert. A number agreeing with your
-> prior is not evidence.
+> **Correction carried from the original blocked note:** the "~140 anomalies/block ≈
+> the site plan's 100–290" cross-check once quoted below was a **coincidence** (the
+> detector was finding desert). A number agreeing with your prior is not evidence —
+> a lesson the finished eval proved four more times over.
 
 ## Why this exists now
 
