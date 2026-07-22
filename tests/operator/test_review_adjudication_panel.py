@@ -162,6 +162,25 @@ def test_malformed_saved_verdict_does_not_crash(qtbot, tmp_path):
     assert "hot" not in panel.pending()  # malformed verdict dropped
 
 
+def test_live_readout_shows_precision_and_trainability(qtbot, tmp_path):
+    _make_site(tmp_path, [{"id": "a", "delta_t_c": 9.0}, {"id": "b", "delta_t_c": 6.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("a", "confirmed", "single_cell_hotspot")  # trainable
+    panel.set_verdict("b", "rejected")
+
+    s = panel.summary()
+    assert s.confirmed == 1 and s.rejected == 1
+    assert s.precision == 0.5
+    assert s.trainable == 1
+    # The stats line reflects it live (before Save).
+    text = panel._stats_label.text()
+    assert "precision 50%" in text
+    assert "1 trainable" in text
+
+
 def test_no_queue_shows_message_and_disables_save(qtbot, tmp_path):
     site = tmp_path / "sites" / "s1"
     site.mkdir(parents=True)

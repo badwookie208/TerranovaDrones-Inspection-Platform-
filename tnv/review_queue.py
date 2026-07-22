@@ -115,6 +115,82 @@ class ReviewQueue:
         return asdict(self)  # recurses into items
 
 
+@dataclass
+class AdjudicationSummary:
+    """A real-world readout of a run's adjudication progress + the detector's
+    precision *as judged by the operator* — the de-risk half of Workstream B.
+
+    ``precision`` is confirmed / (confirmed + rejected) among *decided* verdicts
+    (None until at least one is decided) — a live measure of how often the detector
+    is right on this run, from human ground truth rather than the model's own
+    (uninformative) confidence. ``trainable`` / ``unmappable`` split the confirmed
+    detections by whether their IEC class has a gold-set training target
+    (``tnv.label_mapping``) — i.e. how much of what the operator confirmed could
+    actually become a training label today.
+    """
+
+    total: int
+    adjudicated: int
+    confirmed: int
+    rejected: int
+    unsure: int
+    unadjudicated: int
+    precision: Optional[float]
+    trainable: int
+    unmappable: int
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSummary:
+    """Pure readout over a ``detection_id -> {verdict, verdict_class}`` map and the
+    queue size. No I/O — the GUI can call it live off its in-memory pending edits,
+    and :func:`summarize_adjudications` calls it off disk, for one consistent count.
+    """
+    from tnv.label_mapping import map_iec_to_gold_set
+
+    confirmed = rejected = unsure = 0
+    trainable = unmappable = 0
+    for rec in verdicts.values():
+        if not isinstance(rec, dict):
+            continue
+        verdict = rec.get("verdict")
+        if verdict == "confirmed":
+            confirmed += 1
+            if map_iec_to_gold_set(rec.get("verdict_class")) is not None:
+                trainable += 1
+            else:
+                unmappable += 1
+        elif verdict == "rejected":
+            rejected += 1
+        elif verdict == "unsure":
+            unsure += 1
+    adjudicated = confirmed + rejected + unsure
+    decided = confirmed + rejected
+    precision = (confirmed / decided) if decided else None
+    return AdjudicationSummary(
+        total=total,
+        adjudicated=adjudicated,
+        confirmed=confirmed,
+        rejected=rejected,
+        unsure=unsure,
+        unadjudicated=max(0, total - adjudicated),
+        precision=precision,
+        trainable=trainable,
+        unmappable=unmappable,
+    )
+
+
+def summarize_adjudications(site_dir: str | Path) -> Optional[AdjudicationSummary]:
+    """Readout for a site from disk (queue + saved adjudications). ``None`` when no
+    review queue exists (nothing to summarize)."""
+    queue = load_review_queue(site_dir)
+    if queue is None:
+        return None
+    return summarize_verdicts(load_adjudications(site_dir), len(queue.items))
+
+
 def _read_json(path: Path) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -382,8 +458,11 @@ __all__ = [
     "TRIGGER_ALL_DELTA_T_RANKED",
     "ReviewItem",
     "ReviewQueue",
+    "AdjudicationSummary",
     "capture_review_queue",
     "load_review_queue",
     "load_adjudications",
     "save_adjudications",
+    "summarize_verdicts",
+    "summarize_adjudications",
 ]
