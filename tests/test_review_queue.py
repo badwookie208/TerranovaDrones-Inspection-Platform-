@@ -21,6 +21,8 @@ from tnv.review_queue import (
     load_adjudications,
     load_review_queue,
     save_adjudications,
+    summarize_adjudications,
+    summarize_verdicts,
 )
 
 
@@ -309,3 +311,61 @@ def test_anomaly_class_catalog_from_config():
     assert "unclassified" in slugs  # human-review fallback appended
     # (slug, label) pairs, labels non-empty.
     assert all(isinstance(s, str) and isinstance(l, str) and l for s, l in catalog)
+
+
+# --------------------------------------------------------------------------- #
+# adjudication summary (de-risk readout)
+# --------------------------------------------------------------------------- #
+
+def test_summarize_verdicts_counts_precision_and_trainability():
+    verdicts = {
+        "a": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"},  # trainable
+        "b": {"verdict": "confirmed", "verdict_class": "pid"},                  # unmappable
+        "c": {"verdict": "rejected", "verdict_class": None},
+        "d": {"verdict": "unsure", "verdict_class": None},
+    }
+    s = summarize_verdicts(verdicts, total=10)
+    assert s.total == 10
+    assert s.adjudicated == 4
+    assert s.confirmed == 2
+    assert s.rejected == 1
+    assert s.unsure == 1
+    assert s.unadjudicated == 6
+    assert s.precision == 2 / 3  # confirmed / (confirmed + rejected)
+    assert s.trainable == 1      # only single_cell_hotspot maps
+    assert s.unmappable == 1     # pid has no gold-set target
+
+
+def test_summarize_verdicts_precision_none_until_decided():
+    s = summarize_verdicts({"a": {"verdict": "unsure", "verdict_class": None}}, total=3)
+    assert s.precision is None  # no confirmed/rejected yet
+    assert s.adjudicated == 1
+
+
+def test_summarize_verdicts_empty():
+    s = summarize_verdicts({}, total=5)
+    assert s.confirmed == s.rejected == s.unsure == 0
+    assert s.unadjudicated == 5
+    assert s.precision is None
+
+
+def test_summarize_adjudications_from_disk(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("a", 6.0), _anom("b", 9.0), _anom("c", 3.0)])
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    save_adjudications(site, {
+        "a": {"verdict": "confirmed", "verdict_class": "bypass_diode"},
+        "b": {"verdict": "rejected", "verdict_class": None},
+    }, updated_at_utc="2026-07-21T00:00:00+00:00")
+
+    s = summarize_adjudications(site)
+    assert s is not None
+    assert s.total == 3
+    assert s.confirmed == 1 and s.rejected == 1
+    assert s.precision == 0.5
+    assert s.trainable == 1  # bypass_diode -> diode
+
+
+def test_summarize_adjudications_no_queue_returns_none(tmp_path):
+    assert summarize_adjudications(tmp_path) is None

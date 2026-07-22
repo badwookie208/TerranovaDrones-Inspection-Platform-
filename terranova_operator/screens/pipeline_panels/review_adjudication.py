@@ -52,6 +52,7 @@ from tnv.review_queue import (
     load_adjudications,
     load_review_queue,
     save_adjudications,
+    summarize_verdicts,
 )
 
 from terranova_operator.screens.intake_panels._base import (
@@ -211,11 +212,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                 }
             self._items_list.addItem(QListWidgetItem(self._row_text(it)))
 
-        n_done = len(self._pending)
-        self._stats_label.setText(
-            f"{len(self._items)} flagged detections (ranked by ΔT)  ·  "
-            f"{n_done} adjudicated  ·  {len(self._items) - n_done} left"
-        )
+        self._stats_label.setText(self._stats_text())
         self._save_btn.setEnabled(True)
         self._items_list.setCurrentRow(0)
 
@@ -308,11 +305,26 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
     def _refresh_stats(self) -> None:
         if not self._items:
             return
-        n_done = len(self._pending)
-        self._stats_label.setText(
-            f"{len(self._items)} flagged detections (ranked by ΔT)  ·  "
-            f"{n_done} adjudicated  ·  {len(self._items) - n_done} left"
-        )
+        self._stats_label.setText(self._stats_text())
+
+    def _stats_text(self) -> str:
+        s = summarize_verdicts(self._pending, len(self._items))
+        parts = [
+            f"{s.total} flagged detections (ranked by ΔT)",
+            f"{s.adjudicated} adjudicated",
+            f"{s.unadjudicated} left",
+        ]
+        # Real-world detector precision from human verdicts (once any are decided).
+        if s.confirmed + s.rejected > 0 and s.precision is not None:
+            parts.append(f"precision {s.precision:.0%}")
+        # How much of what's confirmed could actually become a training label today.
+        if s.confirmed > 0:
+            parts.append(f"{s.trainable} trainable / {s.unmappable} no training target")
+        return "  ·  ".join(parts)
+
+    def summary(self):
+        """Live AdjudicationSummary over the panel's current (unsaved) verdicts."""
+        return summarize_verdicts(self._pending, len(self._items))
 
     def _on_item_selected(self, row: int) -> None:
         self._current = row if 0 <= row < len(self._items) else None
