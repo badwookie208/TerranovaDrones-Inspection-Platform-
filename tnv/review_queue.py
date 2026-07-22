@@ -61,6 +61,13 @@ VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
 #: A smarter novelty trigger is deferred (the memo's crude-trigger-first rule).
 TRIGGER_ALL_DELTA_T_RANKED = "all_flagged_delta_t_ranked"
 
+#: Cap on how many detections the review queue keeps for adjudication. The
+#: sub-prod detector over-flags massively (a full real flight produced 52k
+#: detections — not hand-adjudicatable), so the queue keeps the top-N by |ΔT| and
+#: RECORDS the full flagged count (``ReviewQueue.total_flagged``) so the cap is
+#: visible, never a silent truncation. Pass ``max_items=None`` to keep everything.
+DEFAULT_MAX_REVIEW_ITEMS = 500
+
 
 @dataclass
 class ReviewItem:
@@ -110,9 +117,19 @@ class ReviewQueue:
     trigger: str
     unpublishable_reasons: list[str]
     items: list[ReviewItem] = field(default_factory=list)
+    #: Total detections flagged before the top-N cap. Equals ``len(items)`` when
+    #: uncapped; larger when the queue was capped (so "top N of total_flagged" is
+    #: always recoverable — the cap is never silent).
+    total_flagged: int = 0
+    #: The cap applied (None = uncapped / kept everything).
+    max_items: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)  # recurses into items
+
+    @property
+    def capped(self) -> bool:
+        return self.total_flagged > len(self.items)
 
 
 @dataclass
@@ -281,6 +298,7 @@ def capture_review_queue(
     site_dir: str | Path,
     *,
     captured_at_utc: Optional[str] = None,
+    max_items: Optional[int] = DEFAULT_MAX_REVIEW_ITEMS,
 ) -> Optional[Path]:
     """Capture an unpublishable run's detections into ``review_queue/queue.json``.
 
@@ -317,6 +335,12 @@ def capture_review_queue(
     # _to_float — so abs() can't yield a NaN sort key.)
     items.sort(key=lambda it: abs(it.delta_t_c), reverse=True)
 
+    # Cap to the top-N by |ΔT| so the queue stays hand-adjudicatable, but record the
+    # full flagged count first so the cap is visible, not a silent truncation.
+    total_flagged = len(items)
+    if max_items is not None and total_flagged > max_items:
+        items = items[:max_items]
+
     if captured_at_utc is None:
         from datetime import datetime, timezone
 
@@ -330,6 +354,8 @@ def capture_review_queue(
         trigger=TRIGGER_ALL_DELTA_T_RANKED,
         unpublishable_reasons=reasons,
         items=items,
+        total_flagged=total_flagged,
+        max_items=max_items,
     )
 
     out_dir = site_dir / REVIEW_QUEUE_DIRNAME
@@ -337,7 +363,7 @@ def capture_review_queue(
     out_path = out_dir / REVIEW_QUEUE_FILENAME
     out_path.write_text(json.dumps(queue.to_dict(), indent=2), encoding="utf-8")
 
-    _emit_captured(site_dir, len(items), reasons)
+    _emit_captured(site_dir, len(items), total_flagged, reasons)
     return out_path
 
 
@@ -366,6 +392,14 @@ def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
             # schema-drifted item. Skip it rather than crash the whole read (the
             # documented malformed -> tolerate contract B2 relies on).
             continue
+    # Backward-compat: a pre-cap queue file has no total_flagged -> it kept
+    # everything, so the full count is just the number of items.
+    total_flagged = data.get("total_flagged")
+    if not isinstance(total_flagged, int) or total_flagged < len(items):
+        total_flagged = len(items)
+    max_items = data.get("max_items")
+    if not isinstance(max_items, int):
+        max_items = None
     return ReviewQueue(
         schema_version=int(data.get("schema_version", 0) or 0),
         site_short_id=str(data.get("site_short_id", "") or ""),
@@ -373,6 +407,8 @@ def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
         trigger=str(data.get("trigger", "") or ""),
         unpublishable_reasons=list(data.get("unpublishable_reasons") or []),
         items=items,
+        total_flagged=total_flagged,
+        max_items=max_items,
     )
 
 
@@ -425,7 +461,9 @@ def save_adjudications(
     return out_path
 
 
-def _emit_captured(site_dir: Path, n_items: int, reasons: list[str]) -> None:
+def _emit_captured(
+    site_dir: Path, n_items: int, total_flagged: int, reasons: list[str]
+) -> None:
     """Best-effort audit event mirroring ``tnv.analyze``'s gate-fired emit."""
     try:
         from tnv.audit_log import emit as _audit_emit
@@ -441,6 +479,8 @@ def _emit_captured(site_dir: Path, n_items: int, reasons: list[str]) -> None:
             severity="info",
             details={
                 "n_items": n_items,
+                "total_flagged": total_flagged,
+                "capped": total_flagged > n_items,
                 "trigger": TRIGGER_ALL_DELTA_T_RANKED,
                 "unpublishable_reasons": reasons,
             },
@@ -456,6 +496,7 @@ __all__ = [
     "ADJUDICATIONS_FILENAME",
     "VERDICTS",
     "TRIGGER_ALL_DELTA_T_RANKED",
+    "DEFAULT_MAX_REVIEW_ITEMS",
     "ReviewItem",
     "ReviewQueue",
     "AdjudicationSummary",

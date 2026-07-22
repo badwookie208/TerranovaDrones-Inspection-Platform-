@@ -26,7 +26,8 @@ from terranova_operator.screens.pipeline_panels.review_adjudication import (
 )
 
 
-def _make_site(repo_root: Path, anomalies: list[dict], short_id: str = "s1") -> Path:
+def _make_site(repo_root: Path, anomalies: list[dict], short_id: str = "s1",
+               max_items=None) -> Path:
     site = repo_root / "sites" / short_id
     (site / "analysis").mkdir(parents=True, exist_ok=True)
     (site / "site.toml").write_text(
@@ -37,7 +38,8 @@ def _make_site(repo_root: Path, anomalies: list[dict], short_id: str = "s1") -> 
         encoding="utf-8",
     )
     (site / "analysis" / "anomalies.json").write_text(json.dumps(anomalies), encoding="utf-8")
-    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    kw = {} if max_items is None else {"max_items": max_items}
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", **kw)
     return site
 
 
@@ -191,3 +193,14 @@ def test_no_queue_shows_message_and_disables_save(qtbot, tmp_path):
 
     assert panel.items() == []
     assert not panel._save_btn.isEnabled()
+
+
+def test_panel_shows_top_n_of_m_when_capped(qtbot, tmp_path):
+    anomalies = [{"id": f"a{i}", "delta_t_c": float(i)} for i in range(1, 6)]  # 5 flagged
+    _make_site(tmp_path, anomalies, max_items=2)  # cap to top-2 by ΔT
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    assert len(panel.items()) == 2
+    assert "top 2 of 5" in panel._stats_label.text()  # cap is visible, not "5 total"
