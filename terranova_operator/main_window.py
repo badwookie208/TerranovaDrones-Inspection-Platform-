@@ -180,6 +180,7 @@ class MainWindow(QMainWindow):
     def _wire_cross_screen_signals(self) -> None:
         self.customers_screen.customerSelected.connect(self._goto_sites_for)
         self.sites_screen.newInspectionRequested.connect(self._goto_wizard)
+        self.sites_screen.resumeDraftRequested.connect(self._resume_draft)
 
     def _goto_sites_for(self, slug: str) -> None:
         self.sites_screen.select_customer(slug)
@@ -192,6 +193,15 @@ class MainWindow(QMainWindow):
         # slugs / unknown customers, so it's safe to call unconditionally.
         self.wizard_screen.set_initial_customer(customer_slug)
         self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
+
+    def _resume_draft(self, short_id: str) -> None:
+        # Reopen an unfinished draft: repopulate every intake panel from the saved
+        # draft, then switch to the wizard. If the draft vanished (e.g. discarded in
+        # another view), just refresh the sites list instead of showing a blank form.
+        if self.wizard_screen.load_existing_draft(short_id):
+            self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
+        else:
+            self.sites_screen.refresh()
 
     def nav_entry_count(self) -> int:
         return self._nav.count()

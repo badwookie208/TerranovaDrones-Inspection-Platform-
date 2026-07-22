@@ -14,6 +14,7 @@ from terranova_operator.services.intake_draft import (
     delete_draft,
     draft_path,
     has_draft,
+    list_drafts,
     load_draft,
     promote_to_site_toml,
     save_draft,
@@ -296,3 +297,45 @@ def test_load_draft_skips_malformed_irradiance_entries(tmp_path):
     assert loaded is not None
     times = [r.time for r in loaded.irradiance_readings]
     assert times == ["09:30", "11:00"]
+
+
+# ---------------------------------------------------------------------------
+# list_drafts — the "Continue a draft" backing query
+# ---------------------------------------------------------------------------
+
+
+def test_list_drafts_empty_repo(tmp_path):
+    assert list_drafts(tmp_path) == []
+
+
+def test_list_drafts_finds_saved_drafts_newest_first(tmp_path):
+    save_draft(tmp_path, _make_draft(short_id="acme-a-2026-05-31", site_name="Block A"))
+    save_draft(tmp_path, _make_draft(short_id="acme-b-2026-06-01", site_name="Block B"))
+
+    drafts = list_drafts(tmp_path)
+    assert {d.short_id for d in drafts} == {"acme-a-2026-05-31", "acme-b-2026-06-01"}
+    # Carries identity fields for the list row.
+    by_id = {d.short_id: d for d in drafts}
+    assert by_id["acme-a-2026-05-31"].site_name == "Block A"
+    assert by_id["acme-a-2026-05-31"].customer_name == "Acme Energy"
+    # Sorted newest-saved first (invariant, independent of the actual stamps).
+    stamps = [d.last_saved_utc for d in drafts]
+    assert stamps == sorted(stamps, reverse=True)
+
+
+def test_list_drafts_skips_submitted_inspection(tmp_path):
+    draft = _make_draft(short_id="acme-submitted-2026-05-31")
+    save_draft(tmp_path, draft)
+    assert len(list_drafts(tmp_path)) == 1
+    # Submitting promotes to site.toml and deletes the draft file.
+    promote_to_site_toml(tmp_path, draft)
+    assert list_drafts(tmp_path) == []
+
+
+def test_list_drafts_skips_malformed_draft(tmp_path):
+    save_draft(tmp_path, _make_draft(short_id="good-2026-05-31"))
+    bad_dir = tmp_path / "sites" / "bad-2026-05-31"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / DRAFT_FILENAME).write_text("this is not valid toml {{{", encoding="utf-8")
+    drafts = list_drafts(tmp_path)
+    assert [d.short_id for d in drafts] == ["good-2026-05-31"]  # bad one skipped, no crash

@@ -22,6 +22,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QTableView,
     QVBoxLayout,
@@ -34,6 +37,11 @@ from terranova_operator.models.site_model import (
     SiteTableModel,
 )
 from terranova_operator.services.config import locate_repo_root
+from terranova_operator.services.intake_draft import (
+    DraftSummary,
+    delete_draft,
+    list_drafts,
+)
 from terranova_operator.services.customers import (
     Customer,
     Site,
@@ -49,6 +57,9 @@ UNASSIGNED_LABEL = "[Unassigned / Demo]"
 
 class SitesScreen(QWidget):
     newInspectionRequested = Signal(str)
+    #: Emitted with a draft's short_id when the operator picks it from the
+    #: "Continue a draft" list to resume an unfinished inspection.
+    resumeDraftRequested = Signal(str)
 
     def __init__(self, repo_root: Path | None = None, parent=None) -> None:
         super().__init__(parent)
@@ -80,6 +91,31 @@ class SitesScreen(QWidget):
         top_row.addWidget(self._new_inspection_btn)
         layout.addLayout(top_row)
 
+        # "Continue a draft" — unfinished (auto-saved, not-yet-submitted) intakes.
+        # A draft file exists only while an inspection is in progress (Submit
+        # promotes it to site.toml and deletes the draft), so this lists exactly
+        # the work an operator can pick back up. Hidden when there are none.
+        self._drafts: list[DraftSummary] = []
+        drafts_header = QHBoxLayout()
+        self._drafts_label = QLabel("Continue a draft", self)
+        self._drafts_label.setObjectName("draftsLabel")
+        drafts_header.addWidget(self._drafts_label)
+        drafts_header.addStretch(1)
+        self._discard_draft_btn = QPushButton("Discard", self)
+        self._discard_draft_btn.setObjectName("discardDraftButton")
+        self._discard_draft_btn.setProperty("secondary", True)
+        self._discard_draft_btn.setEnabled(False)
+        self._discard_draft_btn.clicked.connect(self._on_discard_draft)
+        drafts_header.addWidget(self._discard_draft_btn)
+        layout.addLayout(drafts_header)
+
+        self._drafts_list = QListWidget(self)
+        self._drafts_list.setObjectName("draftsList")
+        self._drafts_list.setMaximumHeight(140)
+        self._drafts_list.itemDoubleClicked.connect(self._on_draft_double_clicked)
+        self._drafts_list.currentRowChanged.connect(self._on_draft_selection_changed)
+        layout.addWidget(self._drafts_list)
+
         self._table = QTableView(self)
         self._table.setObjectName("sitesTable")
         self._table.setModel(self._model)
@@ -104,6 +140,28 @@ class SitesScreen(QWidget):
         self._sites = load_sites(self._repo_root)
         self._rebuild_customer_picker()
         self._apply_filter()
+        self._refresh_drafts()
+
+    def _refresh_drafts(self) -> None:
+        self._drafts = list_drafts(self._repo_root)
+        self._drafts_list.clear()
+        for d in self._drafts:
+            item = QListWidgetItem(self._draft_row_text(d))
+            item.setData(Qt.ItemDataRole.UserRole, d.short_id)
+            self._drafts_list.addItem(item)
+        has_drafts = bool(self._drafts)
+        self._drafts_label.setVisible(has_drafts)
+        self._drafts_list.setVisible(has_drafts)
+        self._discard_draft_btn.setVisible(has_drafts)
+        self._discard_draft_btn.setEnabled(False)
+
+    def _draft_row_text(self, d: DraftSummary) -> str:
+        who = d.customer_name or d.customer_slug or "(no customer)"
+        site = d.site_name or d.short_id
+        when = "not yet saved" if not d.last_saved_utc else (
+            "saved " + d.last_saved_utc.replace("T", " ").replace("Z", " UTC")
+        )
+        return f"{d.short_id}  ·  {who}  ·  {site}  ·  {when}"
 
     def select_customer(self, slug: str) -> None:
         for index in range(self._customer_picker.count()):
@@ -166,3 +224,45 @@ class SitesScreen(QWidget):
     def _on_new_inspection_clicked(self) -> None:
         slug = self.selected_customer_slug() or ""
         self.newInspectionRequested.emit(slug)
+
+    # -- Continue-a-draft ------------------------------------------------
+
+    def drafts(self) -> list[DraftSummary]:
+        return list(self._drafts)
+
+    def _selected_draft_short_id(self) -> str | None:
+        item = self._drafts_list.currentItem()
+        if item is None:
+            return None
+        sid = item.data(Qt.ItemDataRole.UserRole)
+        return sid if isinstance(sid, str) and sid else None
+
+    def _on_draft_double_clicked(self, item: QListWidgetItem) -> None:
+        sid = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(sid, str) and sid:
+            self.resumeDraftRequested.emit(sid)
+
+    def _on_draft_selection_changed(self, _row: int) -> None:
+        self._discard_draft_btn.setEnabled(self._selected_draft_short_id() is not None)
+
+    def discard_draft(self, short_id: str) -> None:
+        """Delete an unfinished draft and refresh. Public so tests can call it
+        without the modal confirmation the Discard button shows."""
+        if not short_id:
+            return
+        delete_draft(self._repo_root, short_id)
+        self.refresh()
+
+    def _on_discard_draft(self) -> None:
+        short_id = self._selected_draft_short_id()
+        if not short_id:
+            return
+        resp = QMessageBox.question(
+            self,
+            "Discard draft?",
+            f"Delete the unfinished draft '{short_id}'? This can't be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if resp == QMessageBox.StandardButton.Yes:
+            self.discard_draft(short_id)
