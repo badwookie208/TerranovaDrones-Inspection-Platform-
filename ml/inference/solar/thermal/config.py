@@ -63,6 +63,18 @@ deliberately below the lowest IEC class threshold (``pid.delta_t_c_min = 2.0``)
 so we never filter out a candidate the downstream classifier would have
 acted on."""
 
+SINGLE_CELL_DELTA_T_MIN_C: float = 10.0
+"""Minimum |ΔT| to emit a **single_cell** hotspot candidate specifically.
+
+The generic 2.0 °C floor (above) lets a single_cell candidate through on 4 °C
+thermal texture, and the classifier then assigns ``single_cell_hotspot`` off the
+*pattern hint* — bypassing that class's own 20 °C IEC ΔT floor. Measured on the
+real 2026-07-14 Permian flight this over-called ~40k modules (median ΔT 4.4 °C).
+Gating single_cell at 10 °C — still below the 20 °C IEC class floor, so no real
+defect is dropped — removes ~90% of that false population. Multi-cell / cluster
+hints keep the generic floor. Detection-stage signal/noise, NOT an IEC severity
+threshold."""
+
 HOTSPOT_MIN_PIXELS: int = 4
 """Minimum connected-component area in the post-threshold mask. Anything
 smaller is single-pixel sensor noise or a remnant of morphological opening."""

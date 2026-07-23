@@ -10,9 +10,11 @@ cv2 = pytest.importorskip("cv2")
 from ml.inference.solar.thermal.crop_thumbnails import (
     THUMBNAIL_SUBDIR,
     _map_thermal_pt_to_visible,
+    is_specular_reflection,
     resolve_visible_frame,
     save_rgb_crop,
     save_thermal_crop,
+    warp_visible_to_crop,
 )
 
 
@@ -68,3 +70,38 @@ def test_resolve_visible_frame_finds_sibling_v_frame(tmp_path):
     img = resolve_visible_frame({"raw_paths": [str(tmp_path / "DJI_0001_T.JPG")]})
     assert img is not None
     assert img.shape[:2] == (64, 64)
+
+
+# --- reflection / glint discriminator -------------------------------------
+
+def _hot(): return np.full((256, 256), 80.0, dtype="float32")
+
+
+def test_nonphysical_peak_is_glint_even_without_rgb():
+    assert is_specular_reflection(_hot(), None, 120.0) is True  # >85C rail
+
+
+def test_below_min_peak_is_not_glint():
+    assert is_specular_reflection(np.full((256, 256), 60.0, "float32"), None, 60.0) is False
+
+
+def test_no_visible_below_rail_is_not_glint():
+    assert is_specular_reflection(_hot(), None, 80.0) is False  # peak<85, no RGB
+
+
+def test_white_specular_rgb_under_hot_footprint_is_glint():
+    vis = np.full((256, 256, 3), 255, dtype="uint8")  # white -> HSV V=255, S=0
+    assert is_specular_reflection(_hot(), vis, 80.0) is True
+
+
+def test_dark_module_rgb_under_hot_footprint_is_not_glint():
+    vis = np.full((256, 256, 3), 40, dtype="uint8")  # dark module
+    assert is_specular_reflection(_hot(), vis, 80.0) is False
+
+
+def test_warp_visible_to_crop_shape_and_none():
+    vis = (np.random.rand(3000, 4000, 3) * 255).astype("uint8")
+    box = [(100.0, 100.0), (100.0, 150.0), (150.0, 150.0), (150.0, 100.0)]
+    crop = warp_visible_to_crop(vis, box, (512, 640))
+    assert crop is not None and crop.shape == (256, 256, 3)
+    assert warp_visible_to_crop(None, box, (512, 640)) is None
