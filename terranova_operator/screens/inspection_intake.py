@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -140,14 +141,14 @@ class InspectionIntakeScreen(QWidget):
 
         for panel in self._intake_panels:
             self._sub_nav.addItem(QListWidgetItem(panel.section_title))
-            self._stack.addWidget(panel)
+            self._stack.addWidget(self._scroll_wrap(panel))
             panel.fieldChanged.connect(self._on_panel_field_changed)
 
         for panel in self._pipeline_panels:
             item = QListWidgetItem(panel.section_title)
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
             self._sub_nav.addItem(item)
-            self._stack.addWidget(panel)
+            self._stack.addWidget(self._scroll_wrap(panel))
 
         # Review panel emits "submitted" when the operator clicks Submit.
         review = self._intake_panels[-1]
@@ -234,6 +235,17 @@ class InspectionIntakeScreen(QWidget):
     # signal handlers
     # ------------------------------------------------------------------
 
+    def _scroll_wrap(self, panel: QWidget) -> QScrollArea:
+        """Wrap a panel in a vertical scroll area so content taller than the window
+        is reachable (panels have no scrollbars of their own; without this the bottom
+        of a long section — fields, stage log, review list — gets clipped)."""
+        scroll = QScrollArea(self._stack)
+        scroll.setWidgetResizable(True)  # panel fills width, grows vertically
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(panel)
+        return scroll
+
     def _on_section_changed(self, index: int) -> None:
         if 0 <= index < len(self._all_panels):
             for panel in self._intake_panels:
@@ -261,7 +273,10 @@ class InspectionIntakeScreen(QWidget):
         except (OSError, ValueError) as exc:
             self._status_label.setText(f"Draft save failed: {exc}")
             return
-        current = self._stack.currentWidget()
+        # Panels are wrapped in QScrollArea, so resolve the panel by index rather
+        # than via currentWidget() (which now returns the scroll wrapper).
+        idx = self._stack.currentIndex()
+        current = self._all_panels[idx] if 0 <= idx < len(self._all_panels) else None
         if isinstance(current, ReviewSubmitPanel):
             current.populate_from_draft(self._draft)
         self._refresh_status()
