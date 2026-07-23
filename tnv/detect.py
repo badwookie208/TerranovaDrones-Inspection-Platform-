@@ -1186,7 +1186,12 @@ def _run_detect_body(
             # Run inference — do NOT wrap in try/except.
             # ValueError from missing provenance is a programming error and
             # MUST surface to the operator.
-            chunk: list[SolarDetection] = detect(extraction)
+            # Save per-detection crop thumbnails under analysis/thumbnails so the
+            # review-queue card can show the actual defect (opt-in; ml.detect only
+            # writes them on the crop-to-module rjpeg path).
+            chunk: list[SolarDetection] = detect(
+                extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails"
+            )
             rich_records.extend(chunk)
             for d in chunk:
                 raw_anomalies.append(d.to_raw_anomaly())
