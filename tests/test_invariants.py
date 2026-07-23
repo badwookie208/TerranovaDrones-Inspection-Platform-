@@ -1123,6 +1123,7 @@ def test_audit_log_known_event_types_documented():
         "extraction.quality_gate_fired",
         "detection.emitted",
         "publishability.gate_fired",
+        "review_queue.captured",
         "deliverable.written",
         "calibration.source_resolved",
         "calibration.iec_validity_warning",

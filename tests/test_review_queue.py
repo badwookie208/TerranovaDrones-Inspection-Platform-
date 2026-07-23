@@ -369,3 +369,73 @@ def test_summarize_adjudications_from_disk(tmp_path):
 
 def test_summarize_adjudications_no_queue_returns_none(tmp_path):
     assert summarize_adjudications(tmp_path) is None
+
+
+# --------------------------------------------------------------------------- #
+# top-N cap (keeps the queue hand-adjudicatable; never a silent truncation)
+# --------------------------------------------------------------------------- #
+
+def test_capture_caps_to_top_n_by_delta_t(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [
+        _anom("mild", 2.0), _anom("hot", 9.0), _anom("warm", 5.0), _anom("cool", -8.0),
+    ])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=2)
+    d = json.loads(out.read_text(encoding="utf-8"))
+    # Only the top-2 by |ΔT| are kept: hot(9), cool(8).
+    assert [it["detection_id"] for it in d["items"]] == ["hot", "cool"]
+    assert d["total_flagged"] == 4      # full flagged count recorded (not silent)
+    assert d["max_items"] == 2
+    assert len(d["items"]) == 2
+
+
+def test_capture_uncapped_when_under_cap(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("a", 3.0), _anom("b", 9.0)])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=500)
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert d["total_flagged"] == 2
+    assert len(d["items"]) == 2  # nothing dropped
+
+
+def test_capture_max_items_none_keeps_everything(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom(f"a{i}", float(i)) for i in range(1, 6)])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=None)
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert len(d["items"]) == 5
+    assert d["total_flagged"] == 5
+    assert d["max_items"] is None
+
+
+def test_capped_queue_round_trips_and_reports_capped(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom(f"a{i}", float(i)) for i in range(1, 6)])
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=3)
+    q = load_review_queue(site)
+    assert q is not None
+    assert len(q.items) == 3
+    assert q.total_flagged == 5
+    assert q.max_items == 3
+    assert q.capped is True
+
+
+def test_load_pre_cap_queue_defaults_total_flagged(tmp_path):
+    # A queue file written before the cap existed has no total_flagged; it kept
+    # everything, so total_flagged must default to the item count (not 0).
+    site = _site(tmp_path)
+    qdir = site / "review_queue"
+    qdir.mkdir(parents=True)
+    (qdir / REVIEW_QUEUE_FILENAME).write_text(json.dumps({
+        "schema_version": 1, "site_short_id": "x", "captured_at_utc": "t",
+        "trigger": TRIGGER_ALL_DELTA_T_RANKED, "unpublishable_reasons": [],
+        "items": [{"detection_id": "a", "delta_t_c": 3.0},
+                  {"detection_id": "b", "delta_t_c": 5.0}],
+    }), encoding="utf-8")
+    q = load_review_queue(site)
+    assert q.total_flagged == 2  # == len(items), not 0
+    assert q.capped is False

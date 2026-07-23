@@ -77,6 +77,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         super().__init__(parent)
         self._repo_root = Path(repo_root)
         self._items: list = []                      # list[ReviewItem]
+        self._total_flagged: int = 0                 # full count before the top-N cap
         self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
         self._current: Optional[int] = None
         # Canonical (slug, label) IEC classes for the class picker.
@@ -177,6 +178,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
     def refresh(self) -> None:
         site_dir = self._resolved_site_dir()
         self._items = []
+        self._total_flagged = 0
         self._pending = {}
         self._current = None
         self._items_list.clear()
@@ -199,6 +201,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         saved = load_adjudications(site_dir)
         self._items = list(queue.items)
+        self._total_flagged = queue.total_flagged
         for it in self._items:
             rec = saved.get(it.detection_id)
             verdict = rec.get("verdict") if isinstance(rec, dict) else None
@@ -309,8 +312,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
     def _stats_text(self) -> str:
         s = summarize_verdicts(self._pending, len(self._items))
+        if self._total_flagged > len(self._items):
+            # Capped queue — make "top N of M" explicit so it never reads as "M total".
+            head = f"top {len(self._items)} of {self._total_flagged} flagged (by ΔT)"
+        else:
+            head = f"{s.total} flagged detections (ranked by ΔT)"
         parts = [
-            f"{s.total} flagged detections (ranked by ΔT)",
+            head,
             f"{s.adjudicated} adjudicated",
             f"{s.unadjudicated} left",
         ]
