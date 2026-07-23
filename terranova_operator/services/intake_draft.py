@@ -103,6 +103,19 @@ class IntakeDraft:
     last_saved_utc: str = ""
 
 
+@dataclass
+class DraftSummary:
+    """Lightweight identity of a saved-but-unsubmitted intake draft, for the
+    "Continue a draft" list on the Sites screen. A draft file exists only while an
+    inspection is unfinished — ``promote_to_site_toml`` deletes it on Submit."""
+
+    short_id: str
+    customer_name: str
+    customer_slug: str
+    site_name: str
+    last_saved_utc: str
+
+
 # ---------------------------------------------------------------------------
 # Path helpers
 # ---------------------------------------------------------------------------
@@ -258,6 +271,33 @@ def load_draft(repo_root: Path, short_id: str) -> IntakeDraft | None:
         logger.warning("intake_draft: could not read %s: %s", path, exc)
         return None
     return _toml_dict_to_draft(data, short_id)
+
+
+def list_drafts(repo_root: Path) -> list[DraftSummary]:
+    """Every unfinished intake draft (``sites/*/.intake-draft.toml``), newest-saved
+    first. Skips unreadable/malformed draft files (best-effort). A submitted
+    inspection has no draft file, so this lists only work still in progress."""
+    sites_dir = repo_root / "sites"
+    if not sites_dir.is_dir():
+        return []
+    summaries: list[DraftSummary] = []
+    for child in sites_dir.iterdir():
+        if not child.is_dir() or not (child / DRAFT_FILENAME).is_file():
+            continue
+        draft = load_draft(repo_root, child.name)
+        if draft is None:
+            continue
+        summaries.append(
+            DraftSummary(
+                short_id=draft.short_id or child.name,
+                customer_name=draft.customer_name,
+                customer_slug=draft.customer_slug,
+                site_name=draft.site_name,
+                last_saved_utc=draft.last_saved_utc,
+            )
+        )
+    summaries.sort(key=lambda d: d.last_saved_utc, reverse=True)
+    return summaries
 
 
 def save_draft(repo_root: Path, draft: IntakeDraft) -> Path:

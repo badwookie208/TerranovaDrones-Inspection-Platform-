@@ -214,3 +214,24 @@ def test_submit_promotes_draft_to_site_toml(
     site_toml = synthetic_repo / "sites" / "submit-test-2026-05-31" / "site.toml"
     assert site_toml.is_file()
     assert received == ["submit-test-2026-05-31"]
+
+
+def test_load_existing_draft_repopulates_panels(qtbot, synthetic_repo):
+    from terranova_operator.services.intake_draft import save_draft
+
+    save_draft(synthetic_repo, IntakeDraft(
+        short_id="acme-resume-2026-05-31", customer_slug="acme",
+        customer_name="Acme Energy", site_name="Resume Block", pilot="J. Doe",
+    ))
+    screen = InspectionIntakeScreen(repo_root=synthetic_repo)
+    qtbot.addWidget(screen)
+
+    assert screen.load_existing_draft("acme-resume-2026-05-31") is True
+    d = screen.draft()  # pulls current values back off the panels
+    assert d.short_id == "acme-resume-2026-05-31"
+    assert d.site_name == "Resume Block"
+    assert d.pilot == "J. Doe"
+
+    # A vanished/unknown draft is a no-op that reports failure (so the caller
+    # can refresh instead of showing a blank form).
+    assert screen.load_existing_draft("ghost") is False
