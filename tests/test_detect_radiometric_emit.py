@@ -177,7 +177,7 @@ def _run_detect_with_yields(monkeypatch, site_dir: Path, yields: list):
             yield ex
 
     monkeypatch.setattr(detect_mod, "extract_rjpeg", _fake_extract_rjpeg)
-    monkeypatch.setattr(detect_mod, "detect", lambda extraction: [])
+    monkeypatch.setattr(detect_mod, "detect", lambda extraction, **kwargs: [])
     monkeypatch.setattr(detect_mod, "_peek_exif_nuc", lambda **kwargs: None)
 
     import tomllib
@@ -369,7 +369,7 @@ reflected_temp_c = 15.0
         yield ortho
 
     monkeypatch.setattr(detect_mod, "extract_ortho", _fake_extract_ortho)
-    monkeypatch.setattr(detect_mod, "detect", lambda extraction: [])
+    monkeypatch.setattr(detect_mod, "detect", lambda extraction, **kwargs: [])
 
     import tomllib
     cfg = tomllib.loads((tmp_path / "site.toml").read_text(encoding="utf-8"))
@@ -422,7 +422,7 @@ def test_emit_is_best_effort(monkeypatch, tmp_path, caplog):
     ]
     monkeypatch.setattr(detect_mod, "extract_rjpeg",
                         lambda **k: iter(yields))
-    monkeypatch.setattr(detect_mod, "detect", lambda extraction: [])
+    monkeypatch.setattr(detect_mod, "detect", lambda extraction, **kwargs: [])
     monkeypatch.setattr(detect_mod, "_peek_exif_nuc", lambda **kwargs: None)
 
     import tomllib
