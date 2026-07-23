@@ -162,7 +162,7 @@ def _run(
             detect_mod, "extract_ortho",
             lambda **k: iter(yields),
         )
-    monkeypatch.setattr(detect_mod, "detect", lambda extraction: [])
+    monkeypatch.setattr(detect_mod, "detect", lambda extraction, **kwargs: [])
     monkeypatch.setattr(detect_mod, "_peek_exif_nuc", lambda **kwargs: None)
 
     import tomllib

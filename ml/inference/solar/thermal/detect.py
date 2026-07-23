@@ -350,11 +350,14 @@ def _detect_per_module(
     site_id: str,
     model_version: str,
     source_type: str,
+    thumbnail_dir: "Optional[Path]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
     Emits one ``SolarDetection`` per **defective module**, geometry = that
-    module's box projected through the frame's pose.
+    module's box projected through the frame's pose. When ``thumbnail_dir`` is set,
+    also saves each defective module's thermal (+ RGB, if the ``_V`` frame is
+    found) crop and stamps the thumbnail paths on the detection.
     """
     from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
     from ml.inference.solar.thermal.module_crops import (
@@ -362,9 +365,16 @@ def _detect_per_module(
         crop_to_array,
         module_crops_from_mask,
     )
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        resolve_visible_frame,
+        save_rgb_crop,
+        save_thermal_crop,
+    )
 
     mask = segmenter.segment(temp_array)
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
+    # Load the sibling visible frame once per frame (not per module) for RGB crops.
+    visible = resolve_visible_frame(extraction_provenance) if thumbnail_dir is not None else None
     if not crops:
         # No panels in frame. On this flight that is the honest answer for a
         # large share of frames (21 of 61 hand-labelled ones are bare desert),
@@ -414,26 +424,33 @@ def _detect_per_module(
         if geom is None:
             dropped_geometry += 1
             continue
-        out.append(
-            SolarDetection(
-                tenant_id=tenant_id,
-                mission_id=mission_id,
-                site_id=site_id,
-                source_type=source_type,
-                geometry=geom,
-                delta_t_c=verdict.delta_t_c,
-                peak_temp_c=verdict.peak_temp_c,
-                baseline_temp_c=verdict.baseline_temp_c,
-                confidence=verdict.confidence,
-                pattern_hint=verdict.pattern_hint,
-                model_version=model_version,
-                head_key="hotspot",
-                extraction_provenance=extraction_provenance,
-                module_id=(
-                    f"{frame_key}:{crop.module_key}" if frame_key else None
-                ),
-            )
+        det = SolarDetection(
+            tenant_id=tenant_id,
+            mission_id=mission_id,
+            site_id=site_id,
+            source_type=source_type,
+            geometry=geom,
+            delta_t_c=verdict.delta_t_c,
+            peak_temp_c=verdict.peak_temp_c,
+            baseline_temp_c=verdict.baseline_temp_c,
+            confidence=verdict.confidence,
+            pattern_hint=verdict.pattern_hint,
+            model_version=model_version,
+            head_key="hotspot",
+            extraction_provenance=extraction_provenance,
+            module_id=(
+                f"{frame_key}:{crop.module_key}" if frame_key else None
+            ),
         )
+        if thumbnail_dir is not None:
+            base = str(det.detection_id)
+            det.thermal_thumbnail = save_thermal_crop(
+                crop_to_array(temp_array, crop), thumbnail_dir, base
+            )
+            det.rgb_thumbnail = save_rgb_crop(
+                visible, crop_box_px(crop), thumbnail_dir, base, (h, w)
+            )
+        out.append(det)
 
     if dropped_geometry:
         logger.warning(
@@ -507,8 +524,18 @@ def _combine_model_versions(
 # --------------------------------------------------------------------------- #
 
 
-def detect(extraction: SolarThermalExtraction) -> list[SolarDetection]:
+def detect(
+    extraction: SolarThermalExtraction,
+    *,
+    thumbnail_dir: "Optional[Path]" = None,
+) -> list[SolarDetection]:
     """Run solar PV thermal inference on a single ``SolarThermalExtraction``.
+
+    ``thumbnail_dir`` (opt-in): when given, each defective module's thermal (and,
+    if the ``_V`` frame is available, RGB) crop is saved there and its
+    ``thermal_thumbnail`` / ``rgb_thumbnail`` path is stamped on the detection —
+    so the review-queue card shows the actual defect. None ⇒ no images written
+    (the pure default; tests and the ortho path are unaffected).
 
     Returns an empty list (never raises) if:
       - the extraction carries a blocking quality flag, OR
@@ -619,6 +646,7 @@ def detect(extraction: SolarThermalExtraction) -> list[SolarDetection]:
                 site_id=site_id,
                 model_version=hotspot_effective_mv,
                 source_type=source_type,
+                thumbnail_dir=thumbnail_dir,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the
