@@ -366,15 +366,20 @@ def _detect_per_module(
         module_crops_from_mask,
     )
     from ml.inference.solar.thermal.crop_thumbnails import (
+        is_specular_reflection,
         resolve_visible_frame,
-        save_rgb_crop,
+        save_bgr_crop,
         save_thermal_crop,
+        warp_visible_to_crop,
     )
+    from ml.inference.solar.thermal.config import SINGLE_CELL_DELTA_T_MIN_C
 
     mask = segmenter.segment(temp_array)
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
-    # Load the sibling visible frame once per frame (not per module) for RGB crops.
-    visible = resolve_visible_frame(extraction_provenance) if thumbnail_dir is not None else None
+    # Load the sibling visible frame once per frame (not per module) — used for both
+    # the RGB thumbnail AND the reflection gate, so load it whenever the crop path
+    # runs (best-effort: None when no _V sibling / not an rjpeg frame).
+    visible = resolve_visible_frame(extraction_provenance)
     if not crops:
         # No panels in frame. On this flight that is the honest answer for a
         # large share of frames (21 of 61 hand-labelled ones are bare desert),
@@ -400,10 +405,13 @@ def _detect_per_module(
 
     out: list[SolarDetection] = []
     dropped_geometry = 0
+    n_below_floor = 0
+    n_reflection = 0
     for crop in crops:
+        thermal_crop = crop_to_array(temp_array, crop)
         verdict = _classify_module(
             head,
-            crop_to_array(temp_array, crop),
+            thermal_crop,
             extraction_provenance,
             tenant_id=tenant_id,
             mission_id=mission_id,
@@ -413,8 +421,19 @@ def _detect_per_module(
         )
         if verdict is None:
             continue
+        # Single-cell ΔT floor: a `single_cell` hint at <10 °C is thermal texture the
+        # classifier would still label single_cell_hotspot (bypassing its 20 °C IEC
+        # floor via the hint). Drop it here — still below the IEC floor, so no real
+        # defect is lost. (Multi-cell / cluster hints keep the generic 2 °C floor.)
+        if (
+            verdict.pattern_hint == "single_cell"
+            and abs(verdict.delta_t_c) < SINGLE_CELL_DELTA_T_MIN_C
+        ):
+            n_below_floor += 1
+            continue
+        box = crop_box_px(crop)
         geom = pixel_polygon_to_wgs84(
-            crop_box_px(crop),
+            box,
             geotransform,
             crs,
             capture_pose=capture_pose,
@@ -423,6 +442,13 @@ def _detect_per_module(
         )
         if geom is None:
             dropped_geometry += 1
+            continue
+        # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
+        # a near-white patch in the RGB crop (or peaks non-physically hot). Warp the
+        # visible crop once — reused for the RGB thumbnail below.
+        vis_crop = warp_visible_to_crop(visible, box, (h, w))
+        if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c):
+            n_reflection += 1
             continue
         det = SolarDetection(
             tenant_id=tenant_id,
@@ -444,12 +470,8 @@ def _detect_per_module(
         )
         if thumbnail_dir is not None:
             base = str(det.detection_id)
-            det.thermal_thumbnail = save_thermal_crop(
-                crop_to_array(temp_array, crop), thumbnail_dir, base
-            )
-            det.rgb_thumbnail = save_rgb_crop(
-                visible, crop_box_px(crop), thumbnail_dir, base, (h, w)
-            )
+            det.thermal_thumbnail = save_thermal_crop(thermal_crop, thumbnail_dir, base)
+            det.rgb_thumbnail = save_bgr_crop(vis_crop, thumbnail_dir, base)
         out.append(det)
 
     if dropped_geometry:
@@ -461,8 +483,9 @@ def _detect_per_module(
                    "site_id": site_id},
         )
     logger.info(
-        "solar crop-to-module: %d module(s) examined, %d defective",
-        len(crops), len(out),
+        "solar crop-to-module: %d module(s) examined, %d defective "
+        "(%d below single-cell ΔT floor, %d reflection/glint rejected)",
+        len(crops), len(out), n_below_floor, n_reflection,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )

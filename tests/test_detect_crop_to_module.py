@@ -79,9 +79,11 @@ class _FakeSegmenter:
 class _FakeHead:
     """Records each `predict` call. Reports every module defective by default."""
 
-    def __init__(self, detect_on=None):
+    def __init__(self, detect_on=None, delta_t_c=15.0, pattern_hint="single_cell"):
         self.calls = []
         self._detect_on = detect_on or (lambda i: True)
+        self._dt = delta_t_c
+        self._hint = pattern_hint
 
     def predict(self, temp_array, geotransform, crs, gsd, prov, **kw):
         from shapely.geometry import Polygon
@@ -99,9 +101,9 @@ class _FakeHead:
             # A crop-pixel polygon wearing an EPSG:4326 label: latitude 200 is
             # not a place. This is exactly what the identity transform returns.
             geometry=Polygon([(10, 10), (200, 10), (200, 200), (10, 200)]),
-            delta_t_c=7.5, confidence=0.9, pattern_hint="single_cell",
+            delta_t_c=self._dt, confidence=0.9, pattern_hint=self._hint,
             model_version=kw["model_version"], head_key="hotspot",
-            extraction_provenance=prov, peak_temp_c=48.0, baseline_temp_c=40.5,
+            extraction_provenance=prov, peak_temp_c=40.5 + self._dt, baseline_temp_c=40.5,
         )]
 
 
@@ -326,3 +328,31 @@ def test_rjpeg_without_a_segmenter_skips_rather_than_running_full_frame(monkeypa
     dets = sdetect.detect(_extraction())
     assert dets == []
     assert head.calls == [], "fell back to the known-wrong full-frame path"
+
+
+# --------------------------------------------------------------------------- #
+# Single-cell ΔT floor (over-calling fix) + reflection gate                     #
+# --------------------------------------------------------------------------- #
+
+
+def test_single_cell_below_delta_t_floor_is_dropped(monkeypatch):
+    """A `single_cell` hint below 10 °C is thermal texture the classifier would
+    still over-call single_cell_hotspot; the detection-side floor drops it."""
+    head = _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert len(head.calls) > 10, "modules were examined"
+    assert dets == [], "sub-10 °C single_cell must be dropped by the floor"
+
+
+def test_single_cell_above_floor_is_kept(monkeypatch):
+    head = _FakeHead(delta_t_c=12.0, pattern_hint="single_cell")
+    _wire(monkeypatch, head)
+    assert len(sdetect.detect(_extraction())) > 0
+
+
+def test_cluster_hint_is_not_subject_to_single_cell_floor(monkeypatch):
+    """The floor is single_cell-specific; a hotspot_cluster keeps the generic floor."""
+    head = _FakeHead(delta_t_c=7.5, pattern_hint="hotspot_cluster")
+    _wire(monkeypatch, head)
+    assert len(sdetect.detect(_extraction())) > 0
