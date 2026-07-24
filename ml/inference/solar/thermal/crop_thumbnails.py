@@ -51,6 +51,19 @@ _GLINT_V_MIN = 225                 # near-white value (HSV V) of a specular high
 _GLINT_S_MAX = 45                  # saturation collapses at a specular highlight
 _GLINT_FOOTPRINT_FRAC = 0.25       # min fraction of the hot footprint that is specular
 
+# Ground / bare-desert discriminators, from the 2026-07-24 field analysis of the
+# real flight: ~40% of flagged hotspots are hot desert ground the -candidate
+# segmenter masked as "panel rows". Dark module glass stays dark blue-grey in RGB
+# even when thermally hot (RGB colour is temperature-independent), so a warm-hued
+# (tan/brown), bright, saturated footprint is dirt, not a module — a baseline-temp
+# ceiling was refuted (it drops real hot modules AND misses cool ground). Measured:
+# ground crops median HSV V≈156 / dirt-fraction 0.52; module crops V≈87 / ≈0.09.
+_GROUND_HUE_MIN, _GROUND_HUE_MAX = 5, 35   # OpenCV hue (0-179): tan/brown desert
+_GROUND_SAT_MIN = 50
+_GROUND_VAL_MIN = 100
+_GROUND_WHOLE_CROP_FRAC = 0.55     # whole crop is dirt -> ground outright
+_GROUND_FOOTPRINT_FRAC = 0.5       # the hot footprint itself sits on dirt (loose box)
+
 
 def _rel(base: str, kind: str) -> str:
     return f"{THUMBNAIL_SUBDIR}/{base}_{kind}.png"
@@ -214,6 +227,52 @@ def resolve_visible_frame(extraction_provenance: dict) -> Optional[np.ndarray]:
         return None
 
 
+def is_ground_crop(
+    thermal_crop_c: np.ndarray,
+    visible_crop_bgr: Optional[np.ndarray],
+    peak_temp_c: Optional[float],
+) -> bool:
+    """True when a module's hot region is bare desert ground, not a defect.
+
+    Dark module glass stays dark blue-grey in the visible crop even when it is
+    thermally hot (RGB colour is temperature-independent), so a warm-hued
+    (tan/brown), bright, saturated footprint is dirt. Two modes: the WHOLE crop is
+    dirt (segmenter masked ground as a panel row), or the hot FOOTPRINT itself sits
+    on inter-row dirt (segmenter box too loose). Fail-open: no ``_V`` crop, or any
+    error, ⇒ keep the detection (never reject a real module for lack of RGB).
+
+    Deliberately NOT a baseline-temperature test — that was measured to drop real
+    hot modules (midday July glass runs 55-66 °C) and miss cool ground.
+    """
+    if visible_crop_bgr is None:
+        return False
+    try:
+        import cv2
+
+        vh, vw = visible_crop_bgr.shape[:2]
+        c = visible_crop_bgr[int(vh * 0.18):int(vh * 0.82), int(vw * 0.18):int(vw * 0.82)]
+        hsv = cv2.cvtColor(c, cv2.COLOR_BGR2HSV).astype(np.float32)
+        H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        dirt = (
+            (H >= _GROUND_HUE_MIN) & (H <= _GROUND_HUE_MAX)
+            & (S >= _GROUND_SAT_MIN) & (V >= _GROUND_VAL_MIN)
+        )
+        if float(dirt.mean()) >= _GROUND_WHOLE_CROP_FRAC:
+            return True
+        if peak_temp_c is None:
+            return False
+        t = np.asarray(thermal_crop_c, dtype=np.float32)
+        tc = t[int(t.shape[0] * 0.18):int(t.shape[0] * 0.82),
+               int(t.shape[1] * 0.18):int(t.shape[1] * 0.82)]
+        if tc.shape != dirt.shape:  # crops not the same 256×256 geometry -> can't align
+            return False
+        foot = tc >= (float(peak_temp_c) - 2.0)
+        return int(foot.sum()) >= 4 and float(dirt[foot].mean()) >= _GROUND_FOOTPRINT_FRAC
+    except Exception as exc:  # pragma: no cover — best-effort, fail-open
+        logger.warning("ground-crop test failed: %s", exc)
+        return False
+
+
 __all__ = [
     "THUMBNAIL_SUBDIR",
     "save_thermal_crop",
@@ -221,5 +280,6 @@ __all__ = [
     "save_bgr_crop",
     "warp_visible_to_crop",
     "is_specular_reflection",
+    "is_ground_crop",
     "resolve_visible_frame",
 ]

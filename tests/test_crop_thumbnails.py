@@ -10,6 +10,7 @@ cv2 = pytest.importorskip("cv2")
 from ml.inference.solar.thermal.crop_thumbnails import (
     THUMBNAIL_SUBDIR,
     _map_thermal_pt_to_visible,
+    is_ground_crop,
     is_specular_reflection,
     resolve_visible_frame,
     save_rgb_crop,
@@ -105,3 +106,30 @@ def test_warp_visible_to_crop_shape_and_none():
     crop = warp_visible_to_crop(vis, box, (512, 640))
     assert crop is not None and crop.shape == (256, 256, 3)
     assert warp_visible_to_crop(None, box, (512, 640)) is None
+
+
+# --- ground / bare-desert discriminator -----------------------------------
+
+def _dirt(): return np.full((256, 256, 3), (90, 140, 180), dtype="uint8")   # tan/brown BGR
+def _glass(): return np.full((256, 256, 3), (55, 45, 40), dtype="uint8")     # dark glass BGR
+
+
+def test_whole_dirt_crop_is_ground():
+    assert is_ground_crop(_hot(), _dirt(), 80.0) is True
+
+
+def test_dark_glass_crop_not_ground_even_when_hot():
+    # RGB colour is temperature-independent — a hot module stays dark glass.
+    assert is_ground_crop(_hot(), _glass(), 80.0) is False
+
+
+def test_no_visible_fails_open():
+    assert is_ground_crop(_hot(), None, 80.0) is False
+
+
+def test_hot_footprint_on_dirt_patch_is_ground():
+    vis = _glass().copy()          # mostly glass
+    vis[100:150, 100:150] = (90, 140, 180)   # a dirt patch (central region)
+    t = np.full((256, 256), 30.0, dtype="float32")
+    t[100:150, 100:150] = 80.0     # the hot footprint sits on the dirt patch
+    assert is_ground_crop(t, vis, 80.0) is True

@@ -367,6 +367,7 @@ def _detect_per_module(
         module_crops_from_mask,
     )
     from ml.inference.solar.thermal.crop_thumbnails import (
+        is_ground_crop,
         is_specular_reflection,
         resolve_visible_frame,
         save_bgr_crop,
@@ -410,6 +411,7 @@ def _detect_per_module(
     dropped_geometry = 0
     n_below_floor = 0
     n_reflection = 0
+    n_ground = 0
     for crop in crops:
         thermal_crop = crop_to_array(temp_array, crop)
         verdict = _classify_module(
@@ -453,6 +455,14 @@ def _detect_per_module(
         if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c):
             n_reflection += 1
             continue
+        # Ground gate: the -candidate segmenter sometimes masks hot desert as a
+        # "panel row" (or draws a box loose enough to swallow inter-row dirt). Dirt
+        # reads tan/brown in the RGB crop where glass stays dark — reject it. (An
+        # interim FP filter; the durable fix is retraining the segmenter with the
+        # bare-desert frames as hard negatives.)
+        if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c):
+            n_ground += 1
+            continue
         det = SolarDetection(
             tenant_id=tenant_id,
             mission_id=mission_id,
@@ -487,8 +497,8 @@ def _detect_per_module(
         )
     logger.info(
         "solar crop-to-module: %d module(s) examined, %d defective "
-        "(%d below single-cell ΔT floor, %d reflection/glint rejected)",
-        len(crops), len(out), n_below_floor, n_reflection,
+        "(%d below single-cell ΔT floor, %d reflection/glint, %d ground rejected)",
+        len(crops), len(out), n_below_floor, n_reflection, n_ground,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )
