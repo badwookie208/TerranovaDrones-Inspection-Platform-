@@ -351,6 +351,7 @@ def _detect_per_module(
     model_version: str,
     source_type: str,
     thumbnail_dir: "Optional[Path]" = None,
+    panel_mask: Any = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -374,7 +375,9 @@ def _detect_per_module(
     )
     from ml.inference.solar.thermal.config import SINGLE_CELL_DELTA_T_MIN_C
 
-    mask = segmenter.segment(temp_array)
+    # Reuse a precomputed panel mask when the caller has one (shared with the
+    # soiling head so the segmenter runs once per frame); else segment here.
+    mask = segmenter.segment(temp_array) if panel_mask is None else panel_mask
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
     # Load the sibling visible frame once per frame (not per module) — used for both
     # the RGB thumbnail AND the reflection gate, so load it whenever the crop path
@@ -638,6 +641,22 @@ def detect(
     # (docs/scoping/crop-to-module-arc-2026-07-15.md scopes Phase 3 to rjpeg).
     segmenter = _get_segmenter() if source_type == _RJPEG_SOURCE_TYPE else None
 
+    # Segment the panel rows ONCE per frame and share the mask across heads: the
+    # hotspot crop-to-module path AND the soiling head both need "which pixels are
+    # panels" — without it soiling fires on the broad warm desert (the same
+    # full-frame failure crop-to-module fixed for the hotspot head). None on the
+    # ortho path (no segmenter) or if the segmenter raises.
+    panel_mask = None
+    if segmenter is not None:
+        try:
+            panel_mask = segmenter.segment(temp_array)
+        except Exception:
+            logger.exception(
+                "solar segmenter raised; hotspot + soiling fall back to their own paths",
+                extra={"tenant_id": tenant_id, "mission_id": mission_id, "site_id": site_id},
+            )
+            panel_mask = None
+
     # Stamp the segmenter into model_version the moment it is in play. This is
     # mandatory and keyword-only-without-default by design (#405): a component
     # that emits no records of its own is invisible to the publishability gate
@@ -670,6 +689,7 @@ def detect(
                 model_version=hotspot_effective_mv,
                 source_type=source_type,
                 thumbnail_dir=thumbnail_dir,
+                panel_mask=panel_mask,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the
@@ -779,6 +799,7 @@ def detect(
             model_version=soiling_mv,
             source_type=source_type,
             capture_pose=capture_pose,
+            panel_mask=panel_mask,
         )
     except _HeadUnavailable:
         # Already logged once by _get_head. Not an error — a decision.

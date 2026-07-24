@@ -112,6 +112,7 @@ class SoilingDetector:
         model_version: str,
         source_type: str = "validated_ortho",
         capture_pose: Any = None,
+        panel_mask: Optional[np.ndarray] = None,
     ) -> list[SolarDetection]:
         """Emit ``SolarDetection`` records for soiling candidates.
 
@@ -119,6 +120,15 @@ class SoilingDetector:
         ``mission_id`` / ``site_id`` / ``model_version`` are required
         keyword-only (working agreement #2); calling without them raises
         ``TypeError`` at the boundary.
+
+        ``panel_mask`` (rjpeg crop-to-module path): a boolean (H,W) panel-row mask
+        from the segmenter. When supplied, the baseline median is computed over
+        PANEL pixels (not the whole frame) and candidates are restricted to panel
+        regions — without it, on a mostly-desert frame the broad warm ground is the
+        classic soiling signature and the head fires on the desert, not the modules
+        (measured: 12,030 soiling detections on the real 2026-07-14 flight, the same
+        full-frame failure crop-to-module fixed for the hotspot head). None ⇒
+        full-frame (the ortho path, where panels fill the tile).
         """
         if temp_array.ndim != 2:
             raise ValueError(
@@ -139,7 +149,19 @@ class SoilingDetector:
                 "install both to use this head"
             ) from exc
 
-        global_median = float(np.median(temp_array))
+        # Baseline over PANEL pixels when a mask is supplied — otherwise the desert
+        # sets the median and every warm ground patch reads as soiling. Falls back
+        # to the frame median if the mask is empty (no panels segmented).
+        use_mask = (
+            panel_mask is not None
+            and getattr(panel_mask, "shape", None) == temp_array.shape
+            and bool(np.asarray(panel_mask).any())
+        )
+        if use_mask:
+            panel_mask = np.asarray(panel_mask, dtype=bool)
+            global_median = float(np.median(temp_array[panel_mask]))
+        else:
+            global_median = float(np.median(temp_array))
 
         # 1. Low-pass.
         lowpass = gaussian_filter(temp_array, sigma=SOILING_GAUSSIAN_SIGMA_PX)
@@ -148,6 +170,9 @@ class SoilingDetector:
         # 3. Threshold + morph clean.
         bin_mask = residual > SOILING_RESIDUAL_THRESHOLD_C
         bin_mask = binary_opening(bin_mask, disk(5))
+        # Restrict candidates to panel regions — soiling is on modules, not desert.
+        if use_mask:
+            bin_mask = bin_mask & panel_mask
 
         labelled = label(bin_mask.astype(np.uint8), connectivity=2)
         regions = regionprops(labelled)
