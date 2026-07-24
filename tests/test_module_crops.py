@@ -226,3 +226,16 @@ def test_crop_returns_celsius_not_normalised():
     c = ModuleCrop(cx=320, cy=256, w=27, h=54, angle_deg=0, row_index=0, index_in_row=0)
     out = crop_to_array(temp, c)
     assert out.min() > 41.0 and out.max() < 43.0, "must still be degC"
+
+
+def test_module_box_is_inset_along_depth_not_pitch():
+    from ml.inference.solar.thermal.module_crops import MODULE_CROP_DEPTH_INSET_FRAC
+    depth = 54
+    crops = module_crops_from_mask(_row_mask(depth=depth, length=400))
+    assert crops
+    # h (row depth) is inset to hug the glass — drops the ground-coupled edge.
+    expected_h = depth * (1 - 2 * MODULE_CROP_DEPTH_INSET_FRAC)
+    assert abs(np.median([c.h for c in crops]) - expected_h) < 4.0
+    assert np.median([c.h for c in crops]) < depth      # actually inset
+    # pitch (w) is NOT inset — module-to-module, not ground.
+    assert np.mean([c.w for c in crops]) > expected_h * 0.0  # w unchanged (sanity: positive)

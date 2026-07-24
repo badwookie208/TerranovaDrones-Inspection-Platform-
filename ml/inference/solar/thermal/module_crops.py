@@ -83,6 +83,17 @@ _PITCH_VOTE_MIN_FRAC = 0.6
 _ROW_DEPTH_MIN_FRAC = 0.5
 _ROW_DEPTH_MAX_FRAC = 1.6
 
+#: Fraction trimmed from EACH end of the module box along the row DEPTH (short
+#: axis). The -candidate segmenter's row mask runs loose — it dangles past the
+#: glass into the hot inter-row ground and the ground-coupled bottom edge — so a
+#: measured 75% of ground-gate survivors on the real 2026-07-14 flight had their
+#: hot region on the crop's bottom edge, not cell-interior. Insetting the DEPTH
+#: hugs the glass and drops that strip before the head ever classifies it. Kept
+#: modest so real edge/bottom-row and PID (edge-of-module) defects survive; the
+#: PITCH (long axis) is NOT inset — it borders adjacent modules, not ground. This
+#: is an interim fix; the durable one is a tighter-labelled segmenter retrain.
+MODULE_CROP_DEPTH_INSET_FRAC = 0.12
+
 
 @dataclass(frozen=True)
 class ModuleCrop:
@@ -225,6 +236,9 @@ def module_crops_from_mask(mask: np.ndarray,
         if n < 1:
             continue
         step = long_side / n
+        # Inset the DEPTH (short axis) to hug the glass and drop the ground-coupled
+        # bottom edge / inter-row strip; keep the pitch (step) full.
+        crop_depth = short_side * (1.0 - 2.0 * MODULE_CROP_DEPTH_INSET_FRAC)
         th = np.deg2rad(angle)
         ux, uy = np.cos(th), np.sin(th)   # unit vector along the row's long axis
         start = -long_side / 2.0 + step / 2.0
@@ -232,7 +246,7 @@ def module_crops_from_mask(mask: np.ndarray,
             off = start + k * step
             crops.append(ModuleCrop(
                 cx=cx + ux * off, cy=cy + uy * off,
-                w=step, h=short_side, angle_deg=angle,
+                w=step, h=crop_depth, angle_deg=angle,
                 row_index=ri, index_in_row=k,
             ))
     return crops
@@ -305,4 +319,5 @@ __all__ = [
     "crop_gsd_m_per_px",
     "MODULE_LONG_M",
     "MODULE_SHORT_M",
+    "MODULE_CROP_DEPTH_INSET_FRAC",
 ]
