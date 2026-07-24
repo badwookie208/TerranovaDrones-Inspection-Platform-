@@ -57,9 +57,14 @@ ADJUDICATIONS_FILENAME = "adjudications.json"
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.
 VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
 
-#: The B1 trigger: capture everything the run flagged, ranked by |ΔT| descending.
-#: A smarter novelty trigger is deferred (the memo's crude-trigger-first rule).
-TRIGGER_ALL_DELTA_T_RANKED = "all_flagged_delta_t_ranked"
+#: The B1 trigger: capture everything the run flagged, hotspot-defects first then
+#: |ΔT| descending. A smarter novelty trigger is deferred (crude-trigger-first).
+TRIGGER_ALL_DELTA_T_RANKED = "hotspots_first_delta_t_ranked"
+
+#: Classes ranked BELOW the hotspot defects in the queue — broad, imageless, and a
+#: known over-firing source (soiling). Still captured (total_flagged counts them),
+#: just not crowding the top where the visually-adjudicatable hotspots live.
+DEPRIORITIZED_CLASSES: frozenset[str] = frozenset({"soiling"})
 
 #: Cap on how many detections the review queue keeps for adjudication. The
 #: sub-prod detector over-flags massively (a full real flight produced 52k
@@ -330,10 +335,11 @@ def capture_review_queue(
     if not items:
         # anomalies.json was a non-empty list but held no usable dict records.
         return None
-    # Crude trigger: hottest |ΔT| first, so the operator adjudicates the strongest
-    # signals at the top of the queue. (delta_t_c is finite by construction — see
-    # _to_float — so abs() can't yield a NaN sort key.)
-    items.sort(key=lambda it: abs(it.delta_t_c), reverse=True)
+    # Rank: hotspot defects before deprioritized classes (soiling — broad, imageless,
+    # over-firing), then hottest |ΔT| first within each. So the top of the queue (and
+    # the cap) is the visually-adjudicatable hotspots, not soiling crowding them out.
+    # (delta_t_c is finite by construction — see _to_float — so the key can't be NaN.)
+    items.sort(key=lambda it: (it.class_slug in DEPRIORITIZED_CLASSES, -abs(it.delta_t_c)))
 
     # Cap to the top-N by |ΔT| so the queue stays hand-adjudicatable, but record the
     # full flagged count first so the cap is visible, not a silent truncation.
@@ -496,6 +502,7 @@ __all__ = [
     "ADJUDICATIONS_FILENAME",
     "VERDICTS",
     "TRIGGER_ALL_DELTA_T_RANKED",
+    "DEPRIORITIZED_CLASSES",
     "DEFAULT_MAX_REVIEW_ITEMS",
     "ReviewItem",
     "ReviewQueue",

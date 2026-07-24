@@ -439,3 +439,34 @@ def test_load_pre_cap_queue_defaults_total_flagged(tmp_path):
     q = load_review_queue(site)
     assert q.total_flagged == 2  # == len(items), not 0
     assert q.capped is False
+
+
+# --------------------------------------------------------------------------- #
+# soiling deprioritization (hotspots surface first)
+# --------------------------------------------------------------------------- #
+
+def test_soiling_ranked_below_hotspots(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    # A HOTTER soiling (ΔT 20) and a cooler hotspot (ΔT 12): the hotspot must still
+    # rank first — soiling is deprioritized regardless of ΔT.
+    _write_anomalies(site, [
+        _anom("soil", 20.0, class_slug="soiling"),
+        _anom("hot", 12.0, class_slug="single_cell_hotspot"),
+    ])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    ids = [i["detection_id"] for i in json.loads(out.read_text(encoding="utf-8"))["items"]]
+    assert ids == ["hot", "soil"]
+
+
+def test_cap_keeps_hotspots_over_hotter_soiling(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [
+        _anom("soil1", 30.0, class_slug="soiling"),
+        _anom("soil2", 25.0, class_slug="soiling"),
+        _anom("hot", 11.0, class_slug="single_cell_hotspot"),
+    ])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=1)
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert [i["detection_id"] for i in items] == ["hot"]  # hotspot wins the single slot
