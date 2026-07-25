@@ -149,9 +149,23 @@ class SoilingDetector:
                 "install both to use this head"
             ) from exc
 
+        # A panel mask was SUPPLIED but is EMPTY (shape matches, no True pixels) ⇒ the
+        # segmenter found no panels in this frame (bare desert). Soiling is a PANEL
+        # defect, so emit NOTHING — do NOT fall back to the frame median, which paints
+        # the hot desert as one giant "soiling" region. Measured: this empty-mask
+        # fallback was 6,019 of 6,342 ground false positives on the real flight (95%),
+        # the residual the panel-mask gate was meant to kill but didn't when no panels
+        # were segmented. (panel_mask is None ⇒ the ortho path, where panels fill the
+        # tile ⇒ full-frame baseline below is correct.)
+        if (
+            panel_mask is not None
+            and getattr(panel_mask, "shape", None) == temp_array.shape
+            and not np.asarray(panel_mask).any()
+        ):
+            return []
+
         # Baseline over PANEL pixels when a mask is supplied — otherwise the desert
-        # sets the median and every warm ground patch reads as soiling. Falls back
-        # to the frame median if the mask is empty (no panels segmented).
+        # sets the median and every warm ground patch reads as soiling.
         use_mask = (
             panel_mask is not None
             and getattr(panel_mask, "shape", None) == temp_array.shape
