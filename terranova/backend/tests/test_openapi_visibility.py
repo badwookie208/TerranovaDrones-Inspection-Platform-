@@ -23,10 +23,19 @@ from app.main import create_app
 
 
 def _make_settings(**overrides) -> Settings:
-    """Build a Settings instance with the given overrides, defaults otherwise."""
+    """Build a Settings instance with the given overrides, defaults otherwise.
+
+    Supplies valid prod-auth config (a webhook secret + no dev-bypass) by
+    default so the ``env="prod"``/``"staging"`` cases below satisfy the
+    fail-closed boot guard in ``Settings`` — these tests exercise OpenAPI
+    visibility, not the auth guard, so they must not trip it. Override either
+    key explicitly to test the guard itself (see tests/test_config.py).
+    """
     base = {
         "env": "test",
         "database_url": "postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_test",
+        "clerk_webhook_signing_secret": "whsec_test",
+        "auth_dev_bypass": False,
     }
     base.update(overrides)
     return Settings(**base)
