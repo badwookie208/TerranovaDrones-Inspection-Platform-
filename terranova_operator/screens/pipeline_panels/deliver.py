@@ -44,6 +44,7 @@ from terranova_operator.screens.intake_panels._base import (
     make_card,
     make_section_header,
 )
+from terranova_operator.error_presenter import present_failure
 from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 from terranova_operator.workers.ship_worker import ShipWorker
 
@@ -342,12 +343,11 @@ class DeliverPanel(PipelinePanelBase):
         self._refresh_ship_state()
 
     def _on_ship_failed(self, exc_type: str, traceback_text: str) -> None:
-        self._ship_status_label.setText(f"Ship failed: {exc_type}")
-        QMessageBox.critical(
-            self,
-            "Ship failed",
-            f"{exc_type}\n\n{traceback_text}",
-        )
+        # No traceback to the operator (GUI-first mandate): map to a plain-language
+        # headline + next action; the full trace goes to the error log file.
+        headline, action = present_failure(exc_type, traceback_text, stage="ship")
+        self._ship_status_label.setText(f"Ship failed: {headline}")
+        QMessageBox.critical(self, "Ship failed", f"{headline}\n\n{action}")
         self._refresh_ship_state()
 
     # Test affordances ---------------------------------------------------
