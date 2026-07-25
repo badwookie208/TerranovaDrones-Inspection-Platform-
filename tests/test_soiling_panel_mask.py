@@ -52,10 +52,20 @@ def test_panel_mask_excludes_the_desert():
     )
 
 
-def test_empty_panel_mask_falls_back_to_full_frame():
+def test_empty_panel_mask_emits_nothing():
+    # A SUPPLIED but empty mask = the segmenter found no panels in this frame. Soiling
+    # is a panel defect, so emit nothing — do NOT fall back to the frame median, which
+    # paints the hot desert (that fallback was 95% of the real flight's ground FPs).
     t, _ = _scene()
     empty = np.zeros((100, 100), dtype=bool)
-    # An all-False mask is not a reason to detect nothing — fall back to full-frame
-    # (matches the "median over panel pixels, but panels exist" guard).
     dets = SoilingDetector().predict(t, _GT, _CRS, 0.044, {}, panel_mask=empty, **_KW)
-    assert dets, "empty mask should fall back to full-frame, not silently emit nothing"
+    assert dets == [], "empty panel mask must emit no soiling (no panels -> no soiling)"
+
+
+def test_none_mask_still_full_frames_on_ortho_path():
+    # panel_mask=None is the ortho path (no segmenter; panels fill the tile) — there
+    # the full-frame baseline is correct, so soiling still fires. Only a SUPPLIED-empty
+    # mask means "no panels here".
+    t, _ = _scene()
+    dets = SoilingDetector().predict(t, _GT, _CRS, 0.044, {}, panel_mask=None, **_KW)
+    assert dets, "None mask (ortho) must keep full-frame soiling"

@@ -84,14 +84,17 @@ _ROW_DEPTH_MIN_FRAC = 0.5
 _ROW_DEPTH_MAX_FRAC = 1.6
 
 #: Fraction trimmed from EACH end of the module box along the row DEPTH (short
-#: axis). The -candidate segmenter's row mask runs loose — it dangles past the
-#: glass into the hot inter-row ground and the ground-coupled bottom edge — so a
-#: measured 75% of ground-gate survivors on the real 2026-07-14 flight had their
-#: hot region on the crop's bottom edge, not cell-interior. Insetting the DEPTH
-#: hugs the glass and drops that strip before the head ever classifies it. Kept
-#: modest so real edge/bottom-row and PID (edge-of-module) defects survive; the
-#: PITCH (long axis) is NOT inset — it borders adjacent modules, not ground. This
-#: is an interim fix; the durable one is a tighter-labelled segmenter retrain.
+#: axis). CORRECTED 2026-07-25: the -candidate segmenter's labels AND predictions
+#: are actually TIGHT (val IoU 0.90, P 0.95; verified by overlaying masks on frames
+#: and running the model over the corpus) — the box does NOT run "loose" and a
+#: relabel retrain would NOT help. The real residual is a 1-2 px boundary sliver
+#: along the row long-edge (small-U-Net upsampling jitter), now handled PRIMARILY by
+#: raising the segmenter decision threshold 0.5 -> 0.6 (ModuleSegmenter.segment).
+#: This depth inset is a modest secondary trim of that sliver — kept small so real
+#: edge/bottom-row and PID (edge-of-module) defects survive; the PITCH (long axis)
+#: is NOT inset (it borders adjacent modules, not ground). With the 0.6 threshold
+#: doing the primary work this could likely be reduced/removed — confirm on a
+#: re-detect before touching it.
 MODULE_CROP_DEPTH_INSET_FRAC = 0.12
 
 
