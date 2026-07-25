@@ -1373,6 +1373,17 @@ def _run_detect_body(
             "pattern": str(MODEL_VERSION_REGISTRY["pattern"]),
             "soiling": str(MODEL_VERSION_REGISTRY["soiling"]),
         },
+        # Heads intentionally not run on this run's source type, so a reader does
+        # not misread by_head_key.soiling==0 as "regressed / head broke". Soiling
+        # is suppressed on the per-frame rjpeg path by policy (its residual is
+        # indistinguishable from row-edge/irradiance/emissivity confounders on a
+        # single frame — see ml/.../detect.py::_SOILING_ENABLED_ON_RJPEG); it runs
+        # full-strength on the validated-ortho path, where this dict is empty.
+        "heads_suppressed": (
+            {"soiling": "rjpeg_frame_unsupported"}
+            if source_type == "rjpeg_frame"
+            else {}
+        ),
         "tenant_id": tenant_id,
         "site_id": site_id,
         "mission_id": mission_id,

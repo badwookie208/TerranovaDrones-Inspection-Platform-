@@ -47,6 +47,27 @@ from ml.inference.solar.thermal.record import SolarDetection
 #: question (crop-to-module-arc-2026-07-15.md scopes Phase 3 to rjpeg frames).
 _RJPEG_SOURCE_TYPE = "rjpeg_frame"
 
+#: Whether the soiling head runs on a per-frame R-JPEG. It does NOT.
+#:
+#: Soiling is a broad, low-magnitude *array-population + visible-domain* signature:
+#: the low-pass residual it keys off only means something against a real panel
+#: population (a full row/string) with a co-registered RGB ortho for the dirt-vs-
+#: glass check. On a single 640x512 R-JPEG frame — a handful of modules on a moving
+#: tilted tracker — the +1..+4 °C broad-warm residual that DEFINES soiling is
+#: thermally indistinguishable from row-edge convection, irradiance-across-tilt,
+#: differential backside ventilation, and view-angle emissivity gradient. The
+#: classes overlap in the 1-D residual space, so no threshold separates dust from
+#: those confounders. Measured: 5,076 soiling detections survived even the panel-
+#: mask gate on permian-r1-full (95% of all detections), none adjudicatable —
+#: a per-frame soiling blob has no localized geometry, does not persist across view
+#: angle, and would not reproduce on a ground re-shoot, so a technician cannot put a
+#: meter on it. Real soiling is an ortho / soiling-ratio product (IEA PVPS T13-10).
+#:
+#: This is a hard modality gate, not a tunable (working-agreement "hard gate when
+#: the spec says block"). Soiling remains FULL-STRENGTH on the validated-ortho path,
+#: where the baseline is a true panel population and full-frame soiling is correct.
+_SOILING_ENABLED_ON_RJPEG = False
+
 
 logger = logging.getLogger(__name__)
 
@@ -789,43 +810,67 @@ def detect(
 
     aggregate.extend(hotspot_detections)
 
-    # 5c. Soiling head — independent of hotspot output.
-    #     (Rule-based today, so it has no weights to miss; the None branch is
-    #     the general contract, not dead code for a specific head.)
-    soiling_head = _get_head("soiling")
+    # 5c. Soiling head — independent of hotspot output, and ONLY on the ortho path.
+    #     On a per-frame R-JPEG, soiling's broad low-magnitude residual is
+    #     indistinguishable from row-edge convection / irradiance / emissivity
+    #     gradients, so no threshold separates dust from confounders (see
+    #     _SOILING_ENABLED_ON_RJPEG). It is suppressed there by policy — an explicit,
+    #     logged decision (mirroring the hotspot head's rjpeg skip above), NOT a
+    #     failure and NOT a data-quality flag. It stays full-strength on the ortho
+    #     path, where the panel-population baseline makes the residual meaningful.
     soiling_detections: list[SolarDetection] = []
-    try:
-        if soiling_head is None:
-            raise _HeadUnavailable("soiling")
-        soiling_detections = soiling_head.predict(
-            temp_array,
-            geotransform,
-            crs,
-            gsd,
-            _provenance_for(soiling_mv),
-            tenant_id=tenant_id,
-            mission_id=mission_id,
-            site_id=site_id,
-            model_version=soiling_mv,
-            source_type=source_type,
-            capture_pose=capture_pose,
-            panel_mask=panel_mask,
-        )
-    except _HeadUnavailable:
-        # Already logged once by _get_head. Not an error — a decision.
-        soiling_detections = []
-    except Exception:
-        logger.exception(
-            "solar soiling head raised; continuing without soiling results",
+    if source_type == _RJPEG_SOURCE_TYPE and not _SOILING_ENABLED_ON_RJPEG:
+        logger.info(
+            "solar soiling SKIPPED for rjpeg frame by policy: soiling is an "
+            "array-population/visible-domain signature, not a per-frame thermal "
+            "one — on a single 640x512 frame its residual is indistinguishable "
+            "from row-edge convection / irradiance / emissivity gradients, so no "
+            "threshold separates dust from confounders (5,076 unadjudicatable "
+            "detections on permian-r1-full). Soiling remains active on the "
+            "validated-ortho path.",
             extra={
                 "tenant_id": tenant_id,
                 "mission_id": mission_id,
                 "site_id": site_id,
-                "model_version": soiling_mv,
                 "source_type": source_type,
             },
         )
-        soiling_detections = []
+    else:
+        # (Rule-based today, so it has no weights to miss; the None branch is
+        # the general contract, not dead code for a specific head.)
+        soiling_head = _get_head("soiling")
+        try:
+            if soiling_head is None:
+                raise _HeadUnavailable("soiling")
+            soiling_detections = soiling_head.predict(
+                temp_array,
+                geotransform,
+                crs,
+                gsd,
+                _provenance_for(soiling_mv),
+                tenant_id=tenant_id,
+                mission_id=mission_id,
+                site_id=site_id,
+                model_version=soiling_mv,
+                source_type=source_type,
+                capture_pose=capture_pose,
+                panel_mask=panel_mask,
+            )
+        except _HeadUnavailable:
+            # Already logged once by _get_head. Not an error — a decision.
+            soiling_detections = []
+        except Exception:
+            logger.exception(
+                "solar soiling head raised; continuing without soiling results",
+                extra={
+                    "tenant_id": tenant_id,
+                    "mission_id": mission_id,
+                    "site_id": site_id,
+                    "model_version": soiling_mv,
+                    "source_type": source_type,
+                },
+            )
+            soiling_detections = []
 
     aggregate.extend(soiling_detections)
 

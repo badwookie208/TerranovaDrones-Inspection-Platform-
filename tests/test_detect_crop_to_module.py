@@ -331,6 +331,65 @@ def test_rjpeg_without_a_segmenter_skips_rather_than_running_full_frame(monkeypa
 
 
 # --------------------------------------------------------------------------- #
+# Soiling: suppressed on the per-frame rjpeg path, full-strength on the ortho    #
+# --------------------------------------------------------------------------- #
+
+
+class _FakeSoiling:
+    """Records each `predict` call and always emits one soiling detection."""
+
+    def __init__(self):
+        self.calls = []
+
+    def predict(self, temp_array, geotransform, crs, gsd, prov, **kw):
+        from shapely.geometry import Polygon
+
+        from ml.inference.solar.thermal.record import SolarDetection
+
+        self.calls.append({"shape": temp_array.shape})
+        return [SolarDetection(
+            tenant_id=kw["tenant_id"], mission_id=kw["mission_id"],
+            site_id=kw["site_id"], source_type=kw["source_type"],
+            geometry=Polygon([(10, 10), (20, 10), (20, 20), (10, 20)]),
+            delta_t_c=2.0, confidence=0.5, pattern_hint="random",
+            model_version=kw["model_version"], head_key="soiling",
+            extraction_provenance=prov, peak_temp_c=42.0, baseline_temp_c=40.0,
+        )]
+
+
+def test_soiling_suppressed_on_rjpeg_frame(monkeypatch):
+    """On a single 640x512 frame soiling's broad-warm residual is indistinguishable
+    from row-edge convection / irradiance / emissivity gradients — no threshold
+    separates dust from confounders (5,076 unadjudicatable detections on
+    permian-r1-full). Suppressed on the rjpeg path by policy, not run-then-filtered."""
+    head = _FakeHead()
+    soiling = _FakeSoiling()
+    monkeypatch.setattr(sdetect, "_get_head",
+                        lambda k: {"hotspot": head, "soiling": soiling}.get(k))
+    monkeypatch.setattr(sdetect, "_get_segmenter", lambda: _FakeSegmenter())
+    dets = sdetect.detect(_extraction(source_type="rjpeg_frame"))
+    assert soiling.calls == [], "soiling head must NOT run on a per-frame rjpeg"
+    assert all(d.head_key != "soiling" for d in dets), "no soiling on the rjpeg path"
+
+
+def test_soiling_runs_full_strength_on_the_ortho_path(monkeypatch):
+    """The ortho path keeps soiling: its panel-population baseline makes the broad-
+    warm residual meaningful, and that is where soiling legitimately belongs. The
+    suppression is a per-frame-rjpeg policy, NOT a global disable of the head."""
+    head = _FakeHead()
+    soiling = _FakeSoiling()
+    monkeypatch.setattr(sdetect, "_get_head",
+                        lambda k: {"hotspot": head, "soiling": soiling}.get(k))
+    # The ortho path must never resolve a segmenter (source_type-gated upstream).
+    monkeypatch.setattr(sdetect, "_get_segmenter",
+                        lambda: pytest.fail("segmenter resolved for an ortho"))
+    dets = sdetect.detect(_extraction(source_type="validated_ortho"))
+    assert soiling.calls, "soiling head MUST run on the validated-ortho path"
+    assert soiling.calls[0]["shape"] == (512, 640), "ortho soiling stays full-frame"
+    assert any(d.head_key == "soiling" for d in dets), "ortho path keeps soiling"
+
+
+# --------------------------------------------------------------------------- #
 # Single-cell ΔT floor (over-calling fix) + reflection gate                     #
 # --------------------------------------------------------------------------- #
 
