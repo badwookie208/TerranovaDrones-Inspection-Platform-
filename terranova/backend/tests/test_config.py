@@ -4,6 +4,7 @@ from __future__ import annotations
 import ssl
 
 import pytest
+from pydantic import ValidationError
 
 from app.core.config import Settings
 
@@ -70,3 +71,54 @@ def test_db_connect_args_empty_for_loopback(raw, monkeypatch):
     # Local dev / tests / docker-compose PG connect without TLS.
     monkeypatch.setenv("DATABASE_URL", raw)
     assert Settings().db_connect_args == {}
+
+
+# --------------------------------------------------------------------------- #
+# Prod/staging fail-closed auth guard                                          #
+#                                                                              #
+# A blank CLERK_WEBHOOK_SIGNING_SECRET makes verify_signature skip svix checks #
+# (unauthenticated org/membership writes); AUTH_DEV_BYPASS=true accepts        #
+# unsigned dev tokens. Both are fine locally, an open door in prod — the boot  #
+# must abort loudly rather than serve traffic with verification disabled.      #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_prod_boot_requires_webhook_secret(env, monkeypatch):
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "")
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "false")
+    with pytest.raises(ValidationError, match="CLERK_WEBHOOK_SIGNING_SECRET"):
+        Settings()
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_prod_boot_rejects_auth_dev_bypass(env, monkeypatch):
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "whsec_present")
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "true")
+    with pytest.raises(ValidationError, match="AUTH_DEV_BYPASS"):
+        Settings()
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_prod_boot_ok_with_controls_in_place(env, monkeypatch):
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "whsec_present")
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "false")
+    s = Settings()  # must NOT raise
+    assert s.env == env
+    assert s.clerk_webhook_signing_secret == "whsec_present"
+    assert s.auth_dev_bypass is False
+
+
+@pytest.mark.parametrize("env", ["local", "dev", "test"])
+def test_non_prod_allows_blank_secret_and_bypass(env, monkeypatch):
+    # The guard must fire ONLY in prod/staging — local/dev/test keep the
+    # blank-secret + dev-bypass conveniences the suite itself relies on.
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "")
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "true")
+    s = Settings()  # must NOT raise
+    assert s.clerk_webhook_signing_secret == ""
+    assert s.auth_dev_bypass is True
