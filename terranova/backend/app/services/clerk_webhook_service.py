@@ -53,10 +53,25 @@ class WebhookSignatureError(Exception):
 def verify_signature(headers: dict[str, str], body: bytes) -> None:
     """Verify a Clerk webhook signature via svix. Raises on mismatch.
 
-    Skipped (with a warning log) when CLERK_WEBHOOK_SIGNING_SECRET is blank.
+    A blank ``CLERK_WEBHOOK_SIGNING_SECRET`` is handled BY ENVIRONMENT:
+      - **prod / staging: hard-raise** ``WebhookSignatureError`` (→ 401). Processing
+        a webhook unverified in a real deployment is an unauthenticated org /
+        membership write path. The Settings boot guard (#439) should already stop a
+        blank secret from booting prod/staging at all; this is **defense in depth**
+        so the function is safe regardless of *how* it is reached, not only because
+        boot was gated.
+      - **local / dev / test: skip with a warning** — the convenience the test suite
+        and docker-compose rely on (they run with a blank secret by design).
     """
-    secret = get_settings().clerk_webhook_signing_secret
+    settings = get_settings()
+    secret = settings.clerk_webhook_signing_secret
     if not secret:
+        if settings.env in ("prod", "staging"):
+            log.error("clerk_webhook_signature_no_secret_in_prod", env=settings.env)
+            raise WebhookSignatureError(
+                "CLERK_WEBHOOK_SIGNING_SECRET is not set; refusing to process a "
+                "Clerk webhook unverified in a production environment"
+            )
         log.warning("clerk_webhook_signature_skipped_no_secret")
         return
     try:

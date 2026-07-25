@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
 from app.db.models import Organization, User, UserRole
+from app.services import clerk_webhook_service as svc
 
 
 # Helper to post the webhook payload without signature verification (the
@@ -366,3 +369,34 @@ async def test_user_created_with_fresh_identity_does_not_provision(client, db):
         )
     ).scalar_one_or_none()
     assert row is None
+
+
+# --------------------------------------------------------------------------- #
+# verify_signature environment behavior (defense in depth, #439 follow-up)      #
+#                                                                              #
+# The boot guard (Settings) already stops prod/staging from booting with a     #
+# blank secret. verify_signature must ALSO be safe on its own: a blank secret  #
+# hard-raises in prod/staging (never process a webhook unverified), and stays  #
+# a warn-and-skip convenience in local/dev/test (what the suite above relies   #
+# on — those tests post with a blank secret and expect acceptance).            #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_verify_signature_hard_raises_on_blank_secret_in_prod(monkeypatch, env):
+    monkeypatch.setattr(
+        svc, "get_settings",
+        lambda: SimpleNamespace(clerk_webhook_signing_secret="", env=env),
+    )
+    with pytest.raises(svc.WebhookSignatureError):
+        svc.verify_signature({}, b"{}")
+
+
+@pytest.mark.parametrize("env", ["local", "dev", "test"])
+def test_verify_signature_skips_on_blank_secret_in_non_prod(monkeypatch, env):
+    monkeypatch.setattr(
+        svc, "get_settings",
+        lambda: SimpleNamespace(clerk_webhook_signing_secret="", env=env),
+    )
+    # No raise, returns None — the dev/test convenience the suite above depends on.
+    assert svc.verify_signature({}, b"{}") is None
