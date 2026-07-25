@@ -237,6 +237,12 @@ the first honest precision/recall number the platform will ever have.
 3. **What happens to the soiling + pattern scaffolds?** They produced 12,030 of 24,462
    detections. Are they in scope for crop-to-module, or should they be disabled until
    they are real models? Running scaffolds in production at all deserves a decision.
+   **✅ SOILING RESOLVED 2026-07-25 (#438):** suppressed on the per-frame rjpeg path
+   (kept on the validated-ortho path) — soiling is an array-population/visible-domain
+   signature that no per-frame threshold can separate from row-edge / irradiance /
+   emissivity confounders; see the dated entry below. **Pattern** is a `-scaffold` that
+   `_get_head` already skips (no weights), so no separate decision is needed until it
+   has real weights.
 4. **How is a missed module surfaced?** A module the segmenter misses is silently
    un-inspected and cannot appear in any defect count. Coverage ("we inspected N of M
    modules in frame") probably needs to become a first-class, reported number — this is
@@ -412,7 +418,9 @@ rather than silently slicing every module at twice its width.
   period = pitch. **Not done, and it plausibly contributes to the 58%.**
 - **Uniform pitch is assumed** — real rows have gaps, end-of-row hardware, and the
   site plan's interior O&G pads.
-- **Soiling still runs full-frame on rjpeg** (open question 3 is still open).
+- **Soiling is now SUPPRESSED on the rjpeg path** (#438, 2026-07-25) — kept full-
+  strength on the validated-ortho path. See the dated entry below; open question 3's
+  soiling half is resolved.
 - **Coverage is still not a reported number** (open question 4). A module the
   segmenter misses is un-inspected and cannot appear in any count.
 
@@ -422,6 +430,43 @@ An rjpeg frame with **no usable segmenter now SKIPS hotspot** rather than fallin
 back to full-frame. That fallback is not a degraded mode, it is a measured wrong
 answer. Emitting nothing is honest; emitting 24k confident falsehoods looks like a
 working detector.
+
+## ✅ 2026-07-25 — soiling suppressed on the rjpeg path (#438); FP cleanup lands
+
+The detector-quality false-positive sweep on the real permian-r1-full flight
+(1,973 R-JPEG frames) is now complete for the rjpeg path:
+
+| stage | total | soiling | hotspot |
+|---|---|---|---|
+| pre-cleanup (full-frame) | ~52,126 | — | — |
+| crop-to-module + gates (#432–#436) | 6,342 | 6,019 | 323 |
+| empty-mask fix + segmenter thr 0.6 (#437) | 5,368 | 5,076 | 292 |
+| **soiling path-split (#438)** | **292** | **0** | **292** |
+
+**Decision (owner, 2026-07-25):** suppress the soiling head on the per-frame rjpeg
+path rather than tune its `SOILING_*` thresholds. Rationale (field-technician +
+cv-ml): on a single 640×512 frame soiling's broad low-magnitude residual is thermally
+indistinguishable from row-edge convection, irradiance-across-tilt, and view-angle
+emissivity gradients — the classes overlap in the 1-D residual space, so **no
+threshold separates dust from the confounders**. The #437 empty-mask fix removed only
+the bare-desert soiling (~943); the surviving 5,076 came from the panel-present path,
+confirming a threshold could not have carved them out. With no soiling ground truth on
+this flight, threshold-tuning would drop the count cosmetically but could not be shown
+to keep *real* soiling. Real soiling is an ortho / soiling-ratio product (IEA PVPS
+T13-10), not a per-frame thermal quantity.
+
+**Mechanism:** a hard modality gate at the `detect()` call site keyed on `source_type`
+(`_SOILING_ENABLED_ON_RJPEG = False`), mirroring the hotspot head's rjpeg skip. The
+`SOILING_*` thresholds and `soiling_detector.py` are **unchanged** — the validated-
+ortho path is provably identical (its regression guard `tests/test_soiling_panel_mask.py`
+is untouched). `detect_summary.json` records
+`heads_suppressed={"soiling":"rjpeg_frame_unsupported"}` so `by_head_key.soiling==0`
+reads as policy, not a regression.
+
+**Result:** the 292-hotspot review queue is adjudicatable without soiling drowning it.
+This closes the soiling half of open question 3. The hotspot 58%-flag-rate problem is
+unchanged and remains gold-set-blocked (see the Phase 3b outcome above) — this arc
+removed soiling noise, it did **not** make HotspotUNet trustworthy.
 
 ## Related
 
