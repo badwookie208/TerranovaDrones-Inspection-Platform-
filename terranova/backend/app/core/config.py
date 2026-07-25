@@ -8,7 +8,7 @@ import ssl
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -136,6 +136,49 @@ class Settings(BaseSettings):
     # newcomer-assessment-2026-06-28 S2.2. Override = expose_openapi_docs=true
     # for staging + the internal-integrator workflow.
     expose_openapi_docs: bool = False
+
+    @model_validator(mode="after")
+    def _require_prod_auth_controls(self) -> "Settings":
+        """Fail CLOSED at boot when a prod/staging deploy would run with auth
+        verification silently disabled.
+
+        Two fail-open holes this closes — both harmless conveniences in
+        local/dev/test, an unauthenticated-admin path in a real deployment:
+
+          - A BLANK ``clerk_webhook_signing_secret`` makes
+            ``clerk_webhook_service.verify_signature`` skip svix verification
+            and return, so an unauthenticated caller could POST
+            ``organizationMembership.created`` (role=admin) into any org, or
+            ``organization.deleted`` to cascade-delete one. ``render.yaml`` ships
+            this var as ``sync: false`` (prompted, may be left blank on first
+            deploy) — precisely the misconfiguration this catches.
+          - ``auth_dev_bypass=True`` makes the auth middleware accept unsigned
+            ``Bearer dev-<email>`` tokens with no Clerk JWT check.
+
+        A misconfigured prod/staging boot must abort loudly, not serve traffic
+        with the door open. This is the same fail-loud posture as the startup
+        migration guard (``scripts/start.py``): mismatched-or-dead, never
+        silently-wrong.
+        """
+        if self.env in ("prod", "staging"):
+            problems: list[str] = []
+            if not self.clerk_webhook_signing_secret.strip():
+                problems.append(
+                    "CLERK_WEBHOOK_SIGNING_SECRET is blank — Clerk webhook "
+                    "signature verification would be skipped, leaving an "
+                    "unauthenticated org/membership write path"
+                )
+            if self.auth_dev_bypass:
+                problems.append(
+                    "AUTH_DEV_BYPASS is true — the API would accept unsigned "
+                    "'dev-<email>' bearer tokens with no Clerk JWT check"
+                )
+            if problems:
+                raise ValueError(
+                    f"Refusing to boot with ENV={self.env!r} and disabled auth "
+                    "controls: " + "; ".join(problems)
+                )
+        return self
 
     @property
     def is_local(self) -> bool:

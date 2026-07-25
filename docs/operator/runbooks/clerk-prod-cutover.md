@@ -63,7 +63,7 @@ a custom domain — the `onrender.com` subdomain isn't accepted for
 |---|---|---|
 | **Frontend service `terranova-frontend`** on Render | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` env (`sync: false` in `render.yaml`) — manual per environment | **Manual update** in Render dashboard from `pk_test_...` → `pk_live_...`; triggers redeploy. |
 | **Backend service `terranova-backend`** on Render | `CLERK_SECRET_KEY` env (`sync: false`) | **Manual update** from `sk_test_...` → `sk_live_...`; triggers redeploy. Required for the Clerk webhook signing verification + JWT validation in `app/middleware/auth.py`. |
-| **Clerk webhook endpoint** `/api/v1/clerk/webhook` | `CLERK_WEBHOOK_SECRET` env (`sync: false`) | **Manual update** from dev-instance signing secret → prod-instance signing secret (a different value from `CLERK_SECRET_KEY`; lives under the prod app's Webhooks tab in Clerk). |
+| **Clerk webhook endpoint** `/api/v1/clerk/webhook` | `CLERK_WEBHOOK_SIGNING_SECRET` env (`sync: false`) | **Manual update** from dev-instance signing secret → prod-instance signing secret (a different value from `CLERK_SECRET_KEY`; lives under the prod app's Webhooks tab in Clerk). |
 | **Local `.env.local`** for `npm run dev` | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` + `CLERK_SECRET_KEY` | **DO NOT update** — local dev should stay on the dev-tier Clerk instance so local testing doesn't pollute prod user counts. |
 | **GitHub Actions CI** | Currently no Clerk-dependent CI (auth bypass via `AUTH_DEV_BYPASS=true`) | n/a. |
 
@@ -261,7 +261,7 @@ Render dashboard → `terranova-backend` → **Environment** → for each:
 | Env var | Old value | New value |
 |---|---|---|
 | `CLERK_SECRET_KEY` | `sk_test_...` | `sk_live_...` (from Phase 3c) |
-| `CLERK_WEBHOOK_SECRET` | `whsec_...` (dev) | `whsec_...` (prod, from Phase 3c) |
+| `CLERK_WEBHOOK_SIGNING_SECRET` | `whsec_...` (dev) | `whsec_...` (prod, from Phase 3c) |
 | `CORS_ORIGINS` | Includes `https://terranova-frontend.onrender.com` | Add `https://app.<DOMAIN>` (keep the onrender.com entry temporarily for rollback). Comma-separated, no spaces around the comma. |
 
 After saving, Render auto-redeploys the backend (~3-5 min).
@@ -356,7 +356,7 @@ curl -sS -H "Authorization: Bearer <ADMIN_TOKEN>" \
 
 If the webhook didn't fire (no user row in prod DB after signup):
 - Check Clerk prod dashboard → Webhooks → Endpoint → **Logs**
-- 401 = signing secret mismatch; re-check `CLERK_WEBHOOK_SECRET` in
+- 401 = signing secret mismatch; re-check `CLERK_WEBHOOK_SIGNING_SECRET` in
   Render
 - 404 = backend not deployed or webhook URL wrong; re-check the Endpoint URL in Clerk dashboard → Webhooks (NOT `CORS_ORIGINS` — that's the browser-CORS env var, unrelated to webhook delivery)
 - Timeout = backend cold-start; Render free tier sleeps after 15 min
@@ -380,7 +380,7 @@ mid-cutover, rollback steps:
    (you saved it before swapping, right? — if not, fetch from the
    dev app's API Keys page)
 2. Render backend → Environment → revert `CLERK_SECRET_KEY` +
-   `CLERK_WEBHOOK_SECRET` to the dev values
+   `CLERK_WEBHOOK_SIGNING_SECRET` to the dev values
 3. Both services auto-redeploy
 4. Verify `https://terranova-frontend.onrender.com` (the original
    URL, still resolves) serves `pk_test_...` again
