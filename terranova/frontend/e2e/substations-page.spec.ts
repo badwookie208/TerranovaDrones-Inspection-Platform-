@@ -177,6 +177,51 @@ test('detail page renders defects sorted by severity descending', async ({ page 
   await expect(severityCells.nth(1)).toContainText('MED');
 });
 
+test('detail page loads ALL defects across pages (no silent 200-cap)', async ({ page }) => {
+  const siteId = '11111111-1111-1111-1111-111111111111';
+  await page.route(`**/api/v1/sites/${siteId}`, (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(mkSubstation(siteId, 'Big Substation', 'public')),
+    }),
+  );
+
+  const TOTAL = 260; // > the 200 page cap
+  const all = Array.from({ length: TOTAL }, (_, i) => ({
+    id: `d${i}`, inspection_id: 'i1', asset_id: 'a1', defect_type_id: 't1',
+    severity: 3, status: 'new', nerc_cip_classification: 'public',
+    delta_temp_c: 10, confidence: 0.5, recommended_action: null, notes: null,
+    source_detection_id: null, created_at: NOW, updated_at: NOW,
+  }));
+  const requestedPages: number[] = [];
+  await page.route('**/api/v1/defects?**', (route: Route) => {
+    const url = new URL(route.request().url());
+    const p = Number(url.searchParams.get('page') ?? '1');
+    const size = Number(url.searchParams.get('page_size') ?? '200');
+    requestedPages.push(p);
+    const start = (p - 1) * size;
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: all.slice(start, start + size),
+        total: TOTAL,
+        page: p,
+        page_size: size,
+      }),
+    });
+  });
+
+  await page.goto(`/substations/${siteId}`);
+
+  // All 260 surface — NOT silently capped at 200.
+  await expect(page.getByText(/260 defects visible/i)).toBeVisible();
+  // Proves the hook paginated (regression guard: a single-page fetch never
+  // requests page 2, so this fails if the 200-cap is reintroduced).
+  expect(requestedPages).toContain(2);
+});
+
 test('detail empty defects state renders with friendly copy', async ({ page }) => {
   const siteId = '11111111-1111-1111-1111-111111111111';
   await page.route(`**/api/v1/sites/${siteId}`, (route: Route) =>

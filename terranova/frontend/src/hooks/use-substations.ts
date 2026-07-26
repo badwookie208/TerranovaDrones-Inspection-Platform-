@@ -42,19 +42,51 @@ export interface PaginatedDefects {
   page_size: number;
 }
 
+const PAGE_SIZE = 200;
+// Safety backstop only — substation sites/defects/bays are far below this.
+// If ever hit we warn rather than silently truncate (the C3-class bug this
+// helper exists to kill: every hook here used to fetch only page 1 and drop
+// the rest — a site with >200 defects showed just the first 200).
+const MAX_PAGES = 100;
+
+/** Fetch every page of a Paginated list endpoint and return the full array.
+ * Terminates on the first short page (< PAGE_SIZE), so it works whether or not
+ * the endpoint reports `total`. Never silently caps at 200. */
+async function fetchAllPages<T>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api: any,
+  path: string,
+  baseQuery: Record<string, unknown>,
+  errorMsg: string,
+): Promise<T[]> {
+  const items: T[] = [];
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const res = await api.GET(path, {
+      params: { query: { ...baseQuery, page, page_size: PAGE_SIZE } },
+    });
+    if (res.error) throw new Error(errorMsg);
+    const batch = ((res.data as { items?: T[] }).items ?? []) as T[];
+    items.push(...batch);
+    if (batch.length < PAGE_SIZE) return items; // last page reached
+  }
+  // eslint-disable-next-line no-console
+  console.warn(
+    `fetchAllPages(${path}): hit ${MAX_PAGES}-page cap at ${items.length} items; results may be truncated`,
+  );
+  return items;
+}
+
 export function useSubstationsListQuery() {
   const api = useApiClient();
   return useQuery({
     queryKey: ['substations', 'list'],
-    queryFn: async (): Promise<SiteRead[]> => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const res = await (api as any).GET('/api/v1/sites', {
-        params: { query: { vertical: 'substation', page: 1, page_size: 200 } },
-      });
-      if (res.error) throw new Error('Failed to load substations');
-      const body = res.data as { items: SiteRead[] };
-      return body.items;
-    },
+    queryFn: (): Promise<SiteRead[]> =>
+      fetchAllPages<SiteRead>(
+        api,
+        '/api/v1/sites',
+        { vertical: 'substation' },
+        'Failed to load substations',
+      ),
   });
 }
 
@@ -63,15 +95,13 @@ export function useSubstationDefectsQuery(siteId: string | undefined) {
   return useQuery({
     queryKey: ['substations', siteId, 'defects'],
     enabled: !!siteId,
-    queryFn: async (): Promise<SubstationDefect[]> => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const res = await (api as any).GET('/api/v1/defects', {
-        params: { query: { site_id: siteId, page: 1, page_size: 200 } },
-      });
-      if (res.error) throw new Error('Failed to load defects');
-      const body = res.data as PaginatedDefects;
-      return body.items;
-    },
+    queryFn: (): Promise<SubstationDefect[]> =>
+      fetchAllPages<SubstationDefect>(
+        api,
+        '/api/v1/defects',
+        { site_id: siteId },
+        'Failed to load defects',
+      ),
   });
 }
 
@@ -93,21 +123,12 @@ export function useSubstationBaysQuery(siteId: string | undefined) {
   return useQuery({
     queryKey: ['substations', siteId, 'bays'],
     enabled: !!siteId,
-    queryFn: async (): Promise<BayAsset[]> => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const res = await (api as any).GET('/api/v1/assets', {
-        params: {
-          query: {
-            site_id: siteId,
-            asset_type: 'bay',
-            page: 1,
-            page_size: 200,
-          },
-        },
-      });
-      if (res.error) throw new Error('Failed to load bays');
-      const body = res.data as { items: BayAsset[] };
-      return body.items;
-    },
+    queryFn: (): Promise<BayAsset[]> =>
+      fetchAllPages<BayAsset>(
+        api,
+        '/api/v1/assets',
+        { site_id: siteId, asset_type: 'bay' },
+        'Failed to load bays',
+      ),
   });
 }
