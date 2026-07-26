@@ -23,7 +23,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.db.models import (
     Asset, AssetType, Defect, DefectDeletion, DefectStatus, DefectType,
-    Inspection, NercCipClassification, Site, VerticalType,
+    Inspection, InspectionStatus, NercCipClassification, Site, VerticalType,
 )
 from app.ingestion.asset_matcher import match_defect_to_asset
 from app.ingestion.storage import ObjectStore
@@ -517,17 +517,18 @@ async def batch_ingest_detection_findings(
             },
         )
 
-    # Verify the inspection belongs to the org + grab site_id + vertical.
+    # Verify the inspection belongs to the org + grab the ORM row (mutated
+    # below, ADR-0033 PR-7) + its site's vertical.
     insp_result = await session.execute(
-        select(Inspection.id, Inspection.site_id, Site.vertical)
+        select(Inspection, Site.vertical)
         .join(Site, Inspection.site_id == Site.id)
         .where(Inspection.id == inspection_id, Site.organization_id == org_id)
     )
     insp_row = insp_result.one_or_none()
     if insp_row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
-    site_id = insp_row.site_id
-    vertical = insp_row.vertical
+    inspection, vertical = insp_row
+    site_id = inspection.site_id
 
     # Pre-load the defect_type taxonomy for this site's vertical.
     type_rows = await session.execute(
@@ -630,6 +631,18 @@ async def batch_ingest_detection_findings(
                 "error": str(exc.detail),
             })
 
+    # ADR-0033 PR-7: an accepted batch (both hard gates already passed
+    # above, so this line is unreachable for a refusal) IS the processed
+    # signal — the edge did the processing; the cloud receiving its final
+    # findings is what "processed" means here. This applies even to a
+    # 0-findings batch (`payload.findings == []`): a publishable run that
+    # found nothing is still a legitimate, complete inspection — a
+    # zero-defect YoY point, not a still-draft one. Without this flip the
+    # Inspection stays InspectionStatus.DRAFT forever (`resolve_or_create`
+    # deliberately leaves it there between the handshake and this call),
+    # and `site_yoy_service.get_site_yoy` / the customer trend — both of
+    # which filter on PROCESSED by design — would never surface it.
+    inspection.status = InspectionStatus.PROCESSED
     await session.commit()
     return DetectionFindingsBatchResult(
         inserted=inserted,
