@@ -1,4 +1,10 @@
-"""Top-level ingestion orchestrator.
+"""LEGACY Terra-folder ingestion orchestrator — NOT the canonical ingest path.
+
+⚠️ This drives the dead DJI-Terra import (`terranova-ingest` CLI + `legacy_terra_import`,
+renamed per ADR-0033 D3). Terra has no PV thermal inspection and never emitted a defect
+CSV. The canonical ingest is the edge→cloud analyzed-findings receiver
+`POST /inspections/{id}/detection-findings` (ADR-0033). Retained for a future real
+third-party CSV export only; do not mistake it for the live path.
 
 Steps:
   1. Scan + parse Terra folder.
@@ -35,7 +41,7 @@ from app.db.models import (
 from app.ingestion.asset_matcher import match_defects_to_assets_batch
 from app.ingestion.financials import FinancialAssumptions, compute_loss
 from app.ingestion.storage import ObjectStore
-from app.ingestion.terra_parser import (
+from app.ingestion.legacy_terra_import import (
     map_terra_type,
     parse_defects,
     scan_terra_folder,

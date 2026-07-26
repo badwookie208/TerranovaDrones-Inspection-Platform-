@@ -1,4 +1,10 @@
-"""`terranova-ingest` CLI."""
+"""`terranova-ingest` CLI — LEGACY DJI-Terra import; NOT the canonical ingest.
+
+⚠️ Ingests a dead DJI-Terra folder (Terra has no PV thermal inspection; ADR-0033 +
+docs/scoping/terra-premise-correction-2026-07-15.md). Retained for a future real
+third-party CSV export only. The canonical ingest is the edge→cloud analyzed-findings
+receiver `POST /inspections/{id}/detection-findings` (ADR-0033).
+"""
 from __future__ import annotations
 
 import argparse
