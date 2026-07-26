@@ -6,15 +6,20 @@ import { useEffect, useMemo, useState } from 'react';
 import { FieldBottomSheet } from '@/components/field/field-bottom-sheet';
 import { FieldTopBar } from '@/components/field/field-top-bar';
 import { SiteMap } from '@/components/site-detail/site-map';
-import { useSiteDefectsQuery } from '@/hooks/use-site-detail';
+import { useSiteDefectsQuery, type DefectRead } from '@/hooks/use-site-detail';
 import { useSiteQuery } from '@/hooks/use-sites';
 import { bboxFromPoints, prefetchMapboxTiles } from '@/lib/map-prefetch';
+
+// Stable empty-array reference — see sites/[id]/page.tsx for why a fresh
+// `?? []` default breaks the downstream useMemo/useEffect dependencies.
+const EMPTY_DEFECTS: DefectRead[] = [];
 
 export default function FieldSitePage() {
   const { siteId } = useParams<{ siteId: string }>();
 
   const { data: site } = useSiteQuery(siteId);
-  const { data: defects = [] } = useSiteDefectsQuery(siteId);
+  const { data: defectsPage } = useSiteDefectsQuery(siteId);
+  const defects = defectsPage?.items ?? EMPTY_DEFECTS;
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedDefect = useMemo(

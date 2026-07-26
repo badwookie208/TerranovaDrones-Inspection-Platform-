@@ -88,9 +88,18 @@ export async function installApiMocks(page: Page, opts: InstallMocksOpts) {
       });
     }
     if (path === '/api/v1/defects') {
+      // Real pagination: honor `page`/`page_size` so tests that seed more
+      // defects than fit in one page (>200) exercise the frontend's
+      // page-walking loop (use-site-detail.ts), not just a single response.
+      // Existing small-fixture tests are unaffected — with defects.length
+      // <= page_size, page 1 already returns everything and the loop stops.
+      const page = Number(url.searchParams.get('page') ?? '1');
+      const pageSize = Number(url.searchParams.get('page_size') ?? '50');
+      const start = (page - 1) * pageSize;
+      const pageItems = defects.slice(start, start + pageSize);
       return route.fulfill({
         status: 200,
-        json: { items: defects, total: defects.length },
+        json: { items: pageItems, total: defects.length, page, page_size: pageSize },
       });
     }
     if (path === '/api/v1/inspections') {

@@ -19,6 +19,7 @@ import { useCurrentUser } from '@/hooks/use-current-user';
 import {
   useSiteDefectsQuery,
   useSiteInspectionsQuery,
+  type DefectRead,
 } from '@/hooks/use-site-detail';
 import { useSiteQuery } from '@/hooks/use-sites';
 import { track } from '@/lib/analytics';
@@ -26,6 +27,10 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils';
 
 const ALL_SEVERITIES = new Set([1, 2, 3, 4, 5]);
 const DEFAULT_STATUSES = new Set(['new', 'acknowledged', 'work_ordered', 'in_progress']);
+// Stable empty-array reference: a fresh `[] `default on every render would
+// change identity each time and defeat the downstream useMemo hooks keyed
+// on `defects`.
+const EMPTY_DEFECTS: DefectRead[] = [];
 
 type Tab = 'map' | 'correlation' | 'trends';
 
@@ -38,7 +43,10 @@ export default function SiteDetailPage() {
 
   const { data: site, isLoading: siteLoading } = useSiteQuery(siteId);
   const { data: me } = useCurrentUser();
-  const { data: defects = [] } = useSiteDefectsQuery(siteId);
+  const { data: defectsPage } = useSiteDefectsQuery(siteId);
+  const defects = defectsPage?.items ?? EMPTY_DEFECTS;
+  const totalDefects = defectsPage?.total ?? 0;
+  const defectsTruncated = defectsPage?.truncated ?? false;
   const { data: inspections = [] } = useSiteInspectionsQuery(siteId);
   // Fetch correlation only when needed: correlation tab open OR overlay on.
   const correlationEnabled = tab === 'correlation' || productionOverlayOn;
@@ -195,6 +203,8 @@ export default function SiteDetailPage() {
     <div className="flex h-full">
       <DefectListRail
         defects={filteredDefects}
+        totalCount={totalDefects}
+        truncated={defectsTruncated}
         selectedId={selectedId}
         onSelect={setSelectedId}
         search={search}

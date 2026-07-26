@@ -62,22 +62,53 @@ export interface AssetPath {
   crumbs: AssetCrumb[];
 }
 
-const MAX_PAGE_SIZE = 200;
+// Backend hard-caps page_size at 200 (`Query(50, ge=1, le=200)`) — this is
+// the auth-adjacent Paginated contract and is NOT something the frontend
+// changes. A site can have far more than 200 defects (a real flight —
+// Permian has 292 hotspots), so a single page silently truncated the list.
+// We now page through the *entire* result set here so every consumer of
+// this hook gets the full, visibility-gated set the backend says exists.
+const PAGE_SIZE = 200;
+// Sanity cap on the number of pages we'll walk (200 * 100 = 20,000
+// defects) so a pathological data set or a backend bug can't spin this
+// into an infinite fetch loop. No real site should ever hit this — if one
+// does, `truncated: true` surfaces it instead of failing silently again.
+const MAX_PAGES = 100;
+
+export interface PagedDefects {
+  items: DefectRead[];
+  /** Total visible-to-this-caller defect count reported by the backend. */
+  total: number;
+  /** True only if MAX_PAGES was hit before `items.length` reached `total`. */
+  truncated: boolean;
+}
 
 export function useSiteDefectsQuery(siteId: string | undefined) {
   const api = useApiClient();
   return useQuery({
     queryKey: ['defects', 'by-site', siteId],
     enabled: !!siteId,
-    queryFn: async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const res = await (api as any).GET('/api/v1/defects', {
-        params: {
-          query: { site_id: siteId, page: 1, page_size: MAX_PAGE_SIZE },
-        },
-      });
-      if (res.error) throw new Error('Failed to load defects');
-      return (res.data as { items: DefectRead[]; total: number }).items;
+    queryFn: async (): Promise<PagedDefects> => {
+      const items: DefectRead[] = [];
+      let total = 0;
+      let truncated = false;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const res = await (api as any).GET('/api/v1/defects', {
+          params: {
+            query: { site_id: siteId, page, page_size: PAGE_SIZE },
+          },
+        });
+        if (res.error) throw new Error('Failed to load defects');
+        const data = res.data as { items: DefectRead[]; total: number };
+        items.push(...data.items);
+        total = data.total;
+        // Stop once we have everything, or if the backend returns an empty
+        // page early (defensive — avoids looping on an off-by-one).
+        if (data.items.length === 0 || items.length >= total) break;
+        if (page === MAX_PAGES) truncated = true;
+      }
+      return { items, total, truncated };
     },
   });
 }
