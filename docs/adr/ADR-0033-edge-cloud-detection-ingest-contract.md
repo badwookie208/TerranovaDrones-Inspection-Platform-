@@ -98,7 +98,7 @@ cross to the cloud). No web adjudication UI is built.
 | D1 | Ingest scope | **Published `-prod` findings only** (not raw detections) | Dashboard == the customer's PDF; adjudication stays on the Qt edge. Rejected findings still live in the edge audit log (`tnv.audit_log`). |
 | D2 | Confidential thumbnails on the wire | **Geometry+metadata only for substation** (NERC-CIP/CEII); **imagery opt-in per-tenant for solar** via the DPA field (ADR-0028) | Rich solar dashboards where authorized; substation stays imagery-free unless the DPA permits — keeps ADR-0032/0027 intact. |
 | D3 | Terra parser | **Demote + rename** to `legacy_terra_import`, off the canonical path | No code lost; no phantom "the ingest path" for the next reader to build on. |
-| D4 | Transport | **Push** — edge POSTs, reusing `cmms.py` HMAC/idempotency | Same action that ships the PDF publishes to the SaaS; no inbound surface on the field laptop. Needs a cloud service token stored like the CMMS secret (`customer.toml`/env). |
+| D4 | Transport | **Push** — edge POSTs, reusing `cmms.py` HMAC/idempotency. **Auth (amended PR-4a, 2026-07-26): the receiver verifies the `X-Terranova-Signature: sha256=<hex>` HMAC `cmms.py`'s `post_to_webhook` already computes on every POST**, against a single platform-wide `settings.edge_ingest_shared_secret` (constant-time compare), in ADDITION to the pre-existing role-gated human Bearer-token path (`require_role("admin","analyst")`). A service-authenticated call carries no user row; the target org is resolved from the URL's own `inspection_id` → `Site.organization_id` join (`defect_service.resolve_org_for_inspection`), never asserted by the caller — tenant isolation holds because the write always lands under the org the *inspection* actually belongs to. | Same action that ships the PDF publishes to the SaaS; no inbound surface on the field laptop. The shared secret lives like the CMMS secret (`customer.toml [delivery.cloud_publish].secret` on the edge / `EDGE_INGEST_SHARED_SECRET` env on the cloud). **Correction to the original text below**: PR-3 (as shipped) did NOT wire HMAC verification — the receiver was Bearer-only until PR-4a closed that gap; see "PR-4a addendum" below for the full reconciliation. |
 | D5 | Asset linkage | **Spatial for solar** (finding centroid via `asset_matcher`), **text-id for substation** (`bay_id_text`) | Module external-ids are rarely populated at utility scale; geometry always is. Reuses both existing matchers; no new matching code. |
 | D6 | Financials | **Ingest edge-computed** (`kw_affected`/`annual_loss_usd` from the envelope) | Dashboard can't silently disagree with the delivered report. Cloud `financials.py`/`compute_loss` becomes Terra-legacy-only. |
 
@@ -184,6 +184,73 @@ the real source:
 6. **PR-6** — web read-side: apply `CustomerViewPolicy` gates at the API + surface
    published solar findings on the dashboard (no adjudication controls). `[frontend] [backend]`
 7. **PR-7** — geolocation/tiles + YoY hookup once findings land. `[geospatial] [frontend]`
+
+## Addendum (2026-07-26): PR-4a auth reconciliation + PR-4b status
+
+**What PR-3/PR-4 actually shipped vs. this ADR's original D4 text.** The
+shipped PR-3 receiver (`ingest_detection_findings` /
+`ingest_substation_defects`) was gated **only** on the platform's existing
+`require_role("admin", "analyst")` → `get_current_user` dependency — a human
+Clerk JWT, or a `dev-<email>` bypass token in dev. It never checked the
+`X-Terranova-Signature` header, even though the shipped PR-4 sender
+(`tnv.delivery.saas` + `cmms.py`'s `post_to_webhook`) always computes and
+sends it. `tnv/delivery/saas.py`'s module docstring flagged this gap
+explicitly at the time and documented the field-laptop workaround: the
+operator populated `[delivery.cloud_publish].secret` with a **Bearer token
+for a role-appropriate platform user** (or a `dev-<email>` token), which
+`ship.py` threaded into the `Authorization` header via `extra_headers` — a
+real gap from this ADR's "service token" framing, not a design choice.
+
+**PR-4a (2026-07-26) closes that gap** by making the receiver honor the
+signature it was already being sent:
+
+- `app.middleware.auth.require_role_or_service(*roles)` — a new dependency
+  factory used by both ingest routes. It tries the HMAC path first
+  (`X-Terranova-Signature: sha256=<hex>` over the raw request body, verified
+  against `settings.edge_ingest_shared_secret` with `hmac.compare_digest`);
+  on a match it returns `None` (a "service caller, no user row" sentinel).
+  On no match (including a blank/unset secret — the feature is off by
+  default) it falls through unchanged to the existing human
+  `get_current_user` + role check.
+- **Org scoping without a per-org token**: the accepted design is a single
+  **platform-wide** shared secret, not a per-tenant credential. A
+  service-authenticated call has no user/org context of its own, so the org
+  it writes into is resolved from the *target* `inspection_id`'s own
+  `Site.organization_id` (`defect_service.resolve_org_for_inspection`) — the
+  same Inspection→Site join both ingest services already used internally to
+  re-verify org membership. Tenant isolation holds because the write always
+  lands under the org the URL's inspection actually belongs to; the caller
+  cannot assert a different org. The traded-off residual risk: the secret's
+  compromise blast radius is now "any org's inspection ids the attacker can
+  guess" rather than "one tenant's webhook secret" (as `cmms.py`'s per-
+  customer secret is) — UUIDs make guessing impractical, and the credential
+  is scoped to exactly these two ingest routes (nothing else honors it), but
+  this is a real trade named here, not hidden. A future **per-org ingest
+  token** (new table + migration) was considered and explicitly deferred —
+  not needed while there is exactly one edge deployment model (one laptop,
+  one shared secret, publishing to whichever org's inspection it was told
+  to).
+- The edge side (`tnv/delivery/saas.py` / `ship.py`) needed **no code
+  change** — it already always sends `X-Terranova-Signature`; only its
+  docstrings were updated to describe the now-real verification.
+- `settings.edge_ingest_shared_secret` (new). Unlike
+  `clerk_webhook_signing_secret` / `auth_dev_bypass`, a **blank** value is
+  not a fail-open hole — it just disables the service-token branch and every
+  caller must use the human Bearer path (today's actual prod behavior), so
+  it was deliberately **not** added to `Settings._require_prod_auth_controls`.
+
+**PR-4b status: not implemented, flagged for an owner decision.** The
+"edge learns its `inspection_id` automatically" handshake described in this
+ADR's forward-work needs an **idempotent create-or-get** keyed on
+`(site, mission)`. `Inspection` (`terranova/backend/app/db/models.py`)
+carries no natural idempotency key for this — no `mission_id` /
+`external_ref` / equivalent column, and no existing service does an
+idempotent create-or-get for it today. Per the standing "don't invent a
+schema for a load-bearing gap" rule, this was not implemented; see the
+PR-4b report for the option set (new migrated column vs. a `processing_log`
+JSONB stopgap vs. others) pending an owner decision. Until then,
+`site.toml [cloud].inspection_id` remains hand-pasted, exactly as PR-4 left
+it.
 
 ## Target-state diagram
 

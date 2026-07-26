@@ -28,10 +28,16 @@ above was chosen, whenever ``customer.toml``'s
 ``[delivery.cloud_publish]`` block has a ``url``:
 
 * ``[delivery.cloud_publish].url`` — the Terranova cloud base URL.
-* ``[delivery.cloud_publish].secret`` — a Bearer token for a
-  role-appropriate platform user (see ``tnv/delivery/saas.py`` for why
-  this is a bearer token and not an HMAC secret despite the ADR's
-  "service token" framing).
+* ``[delivery.cloud_publish].secret`` — the shared value that
+  authenticates this ship() call to the cloud. As of ADR-0033 PR-4a this
+  is the intended **HMAC service-token secret** (matches the cloud's
+  ``EDGE_INGEST_SHARED_SECRET``) — the ``X-Terranova-Signature`` this
+  module already sends is what the receiver actually verifies in that
+  mode. If the cloud hasn't set that env var (service-token path off by
+  default), the same value falls back to being read as a Bearer token
+  for a role-appropriate platform user (or a ``dev-<email>`` token in
+  dev) via the ``Authorization`` header. See ``tnv/delivery/saas.py``'s
+  module docstring for the full detail.
 * ``[delivery.cloud_publish].timeout_seconds`` / ``.include_thumbnails``
   / ``.extra_headers`` — optional.
 * ``site.toml``'s ``[cloud].inspection_id`` (or ``$TNV_CLOUD_INSPECTION_ID``)
@@ -613,13 +619,14 @@ def _publish_findings_to_cloud(
         include_thumbnails=bool(cloud_cfg.get("include_thumbnails", False)),
     )
 
-    # Auth note (see tnv/delivery/saas.py module docstring): the PR-3
-    # receiver is gated on a platform Bearer token (Clerk JWT or a
-    # dev-<email> bypass token), not an HMAC secret — despite the ADR text's
-    # "service token like the CMMS secret" framing. post_to_webhook still
-    # signs the body (harmless / forward-compatible); the token that
-    # actually authenticates is threaded through as the Authorization
-    # header via extra_headers.
+    # Auth note (see tnv/delivery/saas.py module docstring, ADR-0033
+    # PR-4a): post_to_webhook always signs the body — as of PR-4a that
+    # X-Terranova-Signature is what the receiver verifies when the cloud's
+    # EDGE_INGEST_SHARED_SECRET is configured (the true service-token
+    # path). The Authorization header below is also sent, unconditionally,
+    # so a cloud that hasn't opted into the service-token path still
+    # authenticates this call via the pre-existing Bearer path (a
+    # role-appropriate platform user's token, or dev-<email> in dev).
     token = str(cloud_cfg.get("secret") or "")
     extra_headers = cloud_cfg.get("extra_headers")
     extra_headers = dict(extra_headers) if isinstance(extra_headers, dict) else {}

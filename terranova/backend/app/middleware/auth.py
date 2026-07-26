@@ -8,6 +8,8 @@ specific middleware class.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -279,6 +281,78 @@ def require_staff_or_role(*allowed: str):
         if user.is_platform_staff or user.role in allowed:
             return user
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
+
+    return _checker
+
+
+async def _verify_service_signature(request: Request, settings: Settings) -> bool:
+    """True iff the request carries a valid edge-ingest HMAC signature
+    (ADR-0033 PR-4a).
+
+    Verifies ``X-Terranova-Signature: sha256=<hex>`` — the header
+    ``tnv.delivery.cmms.post_to_webhook`` already computes and sends on
+    every POST (ADR-0033 D4) — over the *raw* request body, against
+    ``settings.edge_ingest_shared_secret`` with a constant-time compare.
+
+    Returns ``False`` (never raises) when the secret is unset, the header
+    is missing, or the signature doesn't match. Every one of those cases
+    is treated identically by the caller (`require_role_or_service`):
+    "this wasn't a valid service call, try the human path next" — never
+    "let it through unauthenticated."
+    """
+    secret = settings.edge_ingest_shared_secret
+    if not secret:
+        return False
+    signature = request.headers.get("x-terranova-signature", "")
+    if not signature:
+        return False
+    body = await request.body()
+    expected = "sha256=" + hmac.new(
+        secret.encode("utf-8"), body, hashlib.sha256
+    ).hexdigest()
+    # Compare as bytes, not str: `compare_digest` raises TypeError on a non-ASCII
+    # str, and Starlette decodes headers as latin-1 so an attacker can put bytes
+    # 0x80-0xFF in the header. Encoding sidesteps that so a garbage/binary
+    # signature fails CLOSED (returns False -> falls through to the human path ->
+    # 401) instead of 500ing. `expected` is pure ASCII hex; `signature` round-trips
+    # its original bytes via latin-1 (every header char is 0-255).
+    return hmac.compare_digest(expected.encode("utf-8"), signature.encode("latin-1"))
+
+
+def require_role_or_service(*allowed: str):
+    """Dependency factory for the edge->cloud ingest routes (ADR-0033
+    PR-4a): accept EITHER a role-gated human/Bearer caller (identical to
+    `require_role`) OR a validly HMAC-signed service call.
+
+    Returns the `CurrentUser` for the human path. Returns `None` for an
+    authenticated service call — a deliberate signal, not an absence of
+    auth. The caller MUST treat `None` as "this is a trusted machine
+    caller with no user row; resolve the target org from the URL's own
+    `inspection_id`, never from a user" (see
+    `defect_service.resolve_org_for_inspection`). An invalid/missing
+    signature never itself grants `None` — it just falls through to (and,
+    if that also fails, raises via) the ordinary human path, so a
+    misconfigured or attacked service credential degrades to "no access,"
+    never "no user, but let it through."
+
+    A blank `settings.edge_ingest_shared_secret` disables the service-
+    token branch entirely: every request falls through to the human path,
+    so existing Bearer-only deployments are unaffected until an operator
+    opts in.
+    """
+
+    async def _checker(
+        request: Request,
+        session: AsyncSession = Depends(get_db),
+        settings: Settings = Depends(get_settings),
+    ) -> CurrentUser | None:
+        if await _verify_service_signature(request, settings):
+            log.info("ingest_service_token_authenticated", path=request.url.path)
+            return None
+        user = await get_current_user(request, session, settings)
+        if user.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
+        return user
 
     return _checker
 

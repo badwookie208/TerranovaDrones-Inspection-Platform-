@@ -38,23 +38,40 @@ an empty ``model_version`` on that one finding rather than raising — the
 cloud receiver's per-row error collection surfaces it (ADR-0033 PR-3), it
 does not crash the batch.
 
-Auth note (read from the real PR-3 receiver, not assumed)
------------------------------------------------------------
-The ADR text says the edge "needs a cloud service token stored like the
-CMMS secret" and to reuse ``cmms.py``'s HMAC signing. In practice the PR-3
-receiver (``ingest_detection_findings``) is gated by the platform's own
-``require_role("admin", "analyst")`` -> ``get_current_user`` dependency,
-i.e. a **Bearer token** (a Clerk JWT, or a ``dev-<email>`` bypass token when
-``settings.auth_dev_bypass`` is on) — there is no HMAC-signature
-verification anywhere on this route (checked: no ``X-Terranova-Signature``
-consumer in ``terranova/backend/app``). This module still computes + sends
-the HMAC signature (``post_to_webhook`` always does; harmless, and
-forward-compatible with the receiver adding it later), but the field the
-operator must actually populate in ``[delivery.cloud_publish].secret`` is a
-**bearer token for a role-appropriate platform user** (or a
-``dev-<email>`` token in dev), sent via the ``Authorization`` extra header.
-This is a real gap from the ADR's "service token" framing, not a design
-choice made here — flagged in the PR-4 report.
+Auth note (updated for ADR-0033 PR-4a — read from the real receiver)
+-----------------------------------------------------------------------
+As shipped in PR-4, the PR-3 receiver (``ingest_detection_findings``) was
+gated *only* by the platform's own ``require_role("admin", "analyst")`` ->
+``get_current_user`` dependency (a Bearer token), and did not verify the
+``X-Terranova-Signature`` this module always computes + sends via
+``post_to_webhook`` — a real gap from the ADR's "service token" framing at
+the time, flagged in the original PR-4 report.
+
+**PR-4a (2026-07-26) closed that gap**: the receiver now also accepts a
+valid HMAC signature (``app.middleware.auth.require_role_or_service``,
+verified against ``settings.edge_ingest_shared_secret`` with a
+constant-time compare), in addition to the human Bearer path. This module
+needed **no code change** for that — the signature it always sent is now
+actually checked. The field the operator populates in
+``[delivery.cloud_publish].secret`` therefore has two valid uses,
+mutually exclusive at runtime depending on how the *cloud* is configured:
+
+* If the cloud's ``EDGE_INGEST_SHARED_SECRET`` is set to the same value,
+  the ``X-Terranova-Signature`` this module computes is what authenticates
+  — a true machine-to-machine service token, matching the ADR's original
+  intent. The ``Authorization: Bearer <token>`` header below is sent too
+  but ignored by the receiver in this mode.
+* If the cloud hasn't set that env var (the service-token path is
+  opt-in / off by default), the same configured value falls back to being
+  a **Bearer token for a role-appropriate platform user** (or a
+  ``dev-<email>`` token in dev) via the ``Authorization`` header, exactly
+  as before PR-4a.
+
+No edge-side config change is required to move from one mode to the other
+— only the cloud's env var. See ADR-0033's PR-4a addendum for the full
+reconciliation, including why the accepted design is a *single*
+platform-wide secret (org resolved from the target ``inspection_id``
+instead of a per-tenant token) rather than a new per-org credential table.
 """
 
 import logging
