@@ -310,7 +310,13 @@ async def _verify_service_signature(request: Request, settings: Settings) -> boo
     expected = "sha256=" + hmac.new(
         secret.encode("utf-8"), body, hashlib.sha256
     ).hexdigest()
-    return hmac.compare_digest(expected, signature)
+    # Compare as bytes, not str: `compare_digest` raises TypeError on a non-ASCII
+    # str, and Starlette decodes headers as latin-1 so an attacker can put bytes
+    # 0x80-0xFF in the header. Encoding sidesteps that so a garbage/binary
+    # signature fails CLOSED (returns False -> falls through to the human path ->
+    # 401) instead of 500ing. `expected` is pure ASCII hex; `signature` round-trips
+    # its original bytes via latin-1 (every header char is 0-255).
+    return hmac.compare_digest(expected.encode("utf-8"), signature.encode("latin-1"))
 
 
 def require_role_or_service(*allowed: str):

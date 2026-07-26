@@ -208,6 +208,31 @@ async def test_service_token_bad_signature_rejected(
 
 
 @pytest.mark.asyncio
+async def test_verify_service_signature_non_ascii_header_returns_false_not_raises():
+    """A non-ASCII signature header must FAIL CLOSED (return False), not raise.
+    Starlette decodes headers as latin-1, so bytes 0x80-0xFF reach the verifier;
+    `compare_digest` raises TypeError on a non-ASCII str, so we compare as bytes.
+    (Tested at the function, not through httpx — the test client refuses to send
+    a non-ASCII header value, so the end-to-end path can't be exercised there.)"""
+    from types import SimpleNamespace
+
+    from app.middleware.auth import _verify_service_signature
+
+    class _Req:
+        def __init__(self, sig: str, body: bytes) -> None:
+            self.headers = {"x-terranova-signature": sig}
+            self._body = body
+
+        async def body(self) -> bytes:
+            return self._body
+
+    req = _Req("sha256=deadbeefÿþ", b"{}")
+    settings = SimpleNamespace(edge_ingest_shared_secret="s3cr3t")
+    result = await _verify_service_signature(req, settings)  # must not raise
+    assert result is False
+
+
+@pytest.mark.asyncio
 async def test_service_token_disabled_by_default_falls_through(
     client, solar_setup,
 ):
