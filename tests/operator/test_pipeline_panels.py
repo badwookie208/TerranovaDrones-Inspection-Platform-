@@ -196,9 +196,14 @@ def test_process_panel_records_failure_per_stage(qtbot, tmp_path, monkeypatch):
     panel.set_site("acme-fail-2026-05-31", "solar")
     panel.start_pipeline()
     qtbot.waitUntil(
-        lambda: "FAILED" in panel._status_label.text(), timeout=5000
+        lambda: "Failed" in panel._status_label.text(), timeout=5000
     )
     assert panel.stage_state("Detect") == "failed"
+    # C6: the operator sees plain language + a next action, NEVER a traceback.
+    log_text = panel._log.toPlainText()
+    assert "Traceback" not in log_text
+    assert "synthetic detect failure" not in log_text  # the raw exception message
+    assert "This step didn't finish." in log_text  # generic plain-language headline
 
 
 # ---------------------------------------------------------------------------
@@ -537,6 +542,40 @@ def test_ship_click_routes_to_email_channel_when_selected(
     panel._ship_btn.click()
 
     assert captured["channel"] == "email"
+
+
+def test_ship_failed_surfaces_plain_language_not_traceback(
+    qtbot, tmp_path, monkeypatch
+):
+    """C6: a ship failure shows a plain-language headline + next action in the
+    dialog, never the raw traceback or exception message."""
+    import terranova_operator.screens.pipeline_panels.deliver as deliver_mod
+
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, "acme-fail-2026-05-31", name="F", customer_slug="acme"
+    )
+    captured: dict = {}
+    monkeypatch.setattr(
+        deliver_mod.QMessageBox,
+        "critical",
+        lambda *a, **k: captured.update(title=a[1], text=a[2]),
+    )
+    panel = DeliverPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-fail-2026-05-31", "solar")
+    panel._on_ship_failed(
+        "PermissionError",
+        'Traceback (most recent call last):\n'
+        '  File "ship.py", line 1, in ship\n'
+        "PermissionError: [Errno 13] Permission denied: 'out.pdf'",
+    )
+    text = captured["text"]
+    assert "Traceback" not in text
+    assert "Errno 13" not in text  # the raw exception message is not surfaced
+    assert "couldn't be opened" in text  # mapped PermissionError guidance
+    assert "Ship failed:" in panel._ship_status_label.text()
+    assert "Traceback" not in panel._ship_status_label.text()
 
 
 # ---------------------------------------------------------------------------

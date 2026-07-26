@@ -103,3 +103,29 @@ def test_ingest_gate_shows_readable_stop(qtbot, tmp_path, monkeypatch):
     assert "Stopped at Ingest audit" in panel._status_label.text()
     assert "mismatch" in panel._status_label.text()
     assert panel.stage_state("Detect") == "pending"  # never reached
+
+
+def test_run_failure_surfaces_plain_language_not_traceback(
+    qtbot, tmp_path, monkeypatch
+):
+    """C6: this panel's docstring promises 'no terminal, no traceback'. A stage that
+    RAISES (not a gate stop) must surface a plain-language line in the log, never the
+    stack trace or the raw exception message."""
+
+    def _boom(_a):
+        raise ValueError("synthetic detect failure")
+
+    monkeypatch.setattr(run_pipeline, "detect_run", _boom)
+    _site(tmp_path, '[customer]\nslug = "c1"\n')
+    panel = RunInspectionPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.start_inspection()
+    qtbot.waitUntil(lambda: not panel._busy, timeout=5000)
+
+    assert "Failed" in panel._status_label.text()
+    log_text = panel._log.toPlainText()
+    assert "Traceback" not in log_text
+    assert "synthetic detect failure" not in log_text  # raw exception message
+    assert "This step didn't finish." in log_text  # generic plain-language headline

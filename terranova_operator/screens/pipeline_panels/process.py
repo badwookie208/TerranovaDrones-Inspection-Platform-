@@ -31,6 +31,7 @@ from terranova_operator.screens.intake_panels._base import (
     make_card,
     make_section_header,
 )
+from terranova_operator.error_presenter import present_failure
 from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 from terranova_operator.workers.process_worker import (
     ProcessWorker,
@@ -260,8 +261,11 @@ class ProcessPipelinePanel(PipelinePanelBase):
             if state == STAGE_STATE_RUNNING:
                 self._stage_states[name] = STAGE_STATE_FAILED
                 self._refresh_stage_row(name)
-        self._status_label.setText(f"FAILED ({exc_type})")
-        self._append_log(traceback_text)
+        # No traceback in the visible log (GUI-first mandate): plain-language
+        # headline + next action; the full trace goes to the error log file.
+        headline, action = present_failure(exc_type, traceback_text, stage="pipeline")
+        self._status_label.setText(f"Failed — {headline}")
+        self._append_log(f"{headline} {action}")
 
     def _on_cancelled(self) -> None:
         self._busy = False
