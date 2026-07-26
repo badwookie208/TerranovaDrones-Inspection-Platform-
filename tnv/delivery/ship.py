@@ -21,9 +21,31 @@ Emits ``deliverable.egressed`` to the site's audit log on every
 successful shipment. The event is the existing DLP-framework event
 type — same retention class as the other regulator-replayable
 records.
+
+**ADR-0033 PR-4** adds a "publish to our own SaaS" step (see
+:mod:`tnv.delivery.saas`) that runs *alongside* whichever ``channel``
+above was chosen, whenever ``customer.toml``'s
+``[delivery.cloud_publish]`` block has a ``url``:
+
+* ``[delivery.cloud_publish].url`` — the Terranova cloud base URL.
+* ``[delivery.cloud_publish].secret`` — a Bearer token for a
+  role-appropriate platform user (see ``tnv/delivery/saas.py`` for why
+  this is a bearer token and not an HMAC secret despite the ADR's
+  "service token" framing).
+* ``[delivery.cloud_publish].timeout_seconds`` / ``.include_thumbnails``
+  / ``.extra_headers`` — optional.
+* ``site.toml``'s ``[cloud].inspection_id`` (or ``$TNV_CLOUD_INSPECTION_ID``)
+  — the target cloud ``Inspection`` id. No automated way to obtain this
+  exists yet; an operator populates it by hand.
+
+Gated on publishability (ADR-0033 D1): skipped, not sent, when
+``analysis/detect_summary.json`` says ``unpublishable``. Never raises —
+a cloud-publish failure surfaces on ``ShipResult.findings_publish`` /
+the audit log but does not fail the primary channel's delivery.
 """
 
 import logging
+import os
 import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -39,8 +61,15 @@ from tnv.delivery.cmms import (
 )
 from tnv.delivery.email import EmailResult, send_email
 from tnv.delivery.s3_link import UploadResult, upload_and_sign
+from tnv.delivery.saas import build_findings_envelope, build_findings_url
 
 logger = logging.getLogger(__name__)
+
+#: Env var override for the cloud-side ``Inspection`` id this site's
+#: findings publish against, when ``site.toml`` doesn't carry one yet
+#: (``[cloud].inspection_id``). No prior convention exists for this on the
+#: edge — this is net-new plumbing for ADR-0033 PR-4.
+_ENV_CLOUD_INSPECTION_ID = "TNV_CLOUD_INSPECTION_ID"
 
 
 _HTML_GLOB = "*-customer-portal.html"
@@ -87,6 +116,21 @@ class ShipResult:
     Inspection Result envelope to the customer's CMMS endpoint —
     the webhook result carries the status code + body excerpt for
     operator diagnostics + audit trail."""
+    findings_publish: WebhookResult | None = None
+    """ADR-0033 PR-4: the "publish to our own SaaS" step. Populated
+    whenever ``[delivery.cloud_publish].url`` is configured in
+    ``customer.toml`` AND the step actually attempted a POST; ``None``
+    when cloud publish isn't configured, OR when it was configured but
+    skipped (unpublishable run / no ``inspection_id`` resolved — see
+    ``findings_publish_skip_reason``). This step runs *alongside*
+    whichever ``channel`` was chosen and never raises: a dashboard-sync
+    failure must not block the customer's primary delivery."""
+    findings_publish_skip_reason: str = ""
+    """Non-empty when ``[delivery.cloud_publish]`` is configured but the
+    step was skipped: ``"unpublishable"``, ``"no_detect_summary"``, or
+    ``"no_inspection_id"``. Empty string when cloud publish wasn't
+    configured at all, or when it was attempted (regardless of the HTTP
+    outcome, which lives on ``findings_publish``)."""
 
 
 def ship(
@@ -262,6 +306,26 @@ def ship(
             "(supported: 'signed_link', 'email', 'cmms_webhook')"
         )
 
+    # --- ADR-0033 PR-4: "publish to our own SaaS" step ---------------------
+    # Runs alongside whichever channel above was chosen (it is not itself a
+    # channel) whenever [delivery.cloud_publish].url is configured. Gated on
+    # publishability (ADR-0033 D1): a non-publishable run is never sent.
+    findings_publish_result: WebhookResult | None = None
+    findings_publish_skip_reason = ""
+    cloud_publish_cfg = delivery.get("cloud_publish") if isinstance(
+        delivery.get("cloud_publish"), dict
+    ) else {}
+    cloud_publish_url = (cloud_publish_cfg.get("url") or "").strip()
+    if cloud_publish_url:
+        findings_publish_result, findings_publish_skip_reason = _publish_findings_to_cloud(
+            site_dir=site_dir,
+            site=site,
+            cloud_cfg=cloud_publish_cfg,
+            cloud_url=cloud_publish_url,
+            site_id=site_id,
+            timestamp=timestamp,
+        )
+
     # Audit log — write through the existing DLP-framework event type.
     # Channel mapping per DLP-framework Section 2 enumeration:
     #   signed_link    → customer_portal
@@ -306,6 +370,15 @@ def ship(
             "webhook_idempotency_key": (
                 webhook_result.idempotency_key if webhook_result else ""
             ),
+            "cloud_publish_status_code": (
+                findings_publish_result.status_code
+                if findings_publish_result else None
+            ),
+            "cloud_publish_idempotency_key": (
+                findings_publish_result.idempotency_key
+                if findings_publish_result else ""
+            ),
+            "cloud_publish_skipped_reason": findings_publish_skip_reason,
         },
     )
 
@@ -318,6 +391,8 @@ def ship(
         sensitivity_class=sensitivity_class,
         egress_timestamp_utc=timestamp,
         webhook=webhook_result,
+        findings_publish=findings_publish_result,
+        findings_publish_skip_reason=findings_publish_skip_reason,
     )
 
 
@@ -410,3 +485,161 @@ def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
     except (OSError, json.JSONDecodeError):
         return []
     return data if isinstance(data, list) else []
+
+
+# ---------------------------------------------------------------------------
+# ADR-0033 PR-4: "publish to our own SaaS" step
+# ---------------------------------------------------------------------------
+
+
+def _load_detect_summary(site_dir: Path) -> dict:
+    """Best-effort ``analysis/detect_summary.json`` read — the publishability
+    verdict for the run. Empty dict when missing/unreadable; the caller
+    treats an empty dict as "cannot verify publishability" and skips cloud
+    publish rather than guessing."""
+    import json
+    path = site_dir / "analysis" / "detect_summary.json"
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _load_solar_detections(site_dir: Path) -> list[dict]:
+    """Best-effort ``analysis/solar_detections.json`` read — the
+    per-detection provenance (``detection_id`` / ``model_version`` / ...)
+    joined against ``anomalies.json`` in :func:`tnv.delivery.saas.build_findings_envelope`.
+    Empty list on any failure; a join that finds nothing just yields findings
+    with an empty ``model_version`` (see ``tnv/delivery/saas.py`` docstring),
+    not a crash."""
+    import json
+    path = site_dir / "analysis" / "solar_detections.json"
+    if not path.is_file():
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _resolve_cloud_inspection_id(site: dict) -> str:
+    """The cloud-side ``Inspection`` id this site's findings publish
+    against.
+
+    Resolution order: ``site.toml``'s ``[cloud].inspection_id`` (a NEW
+    block — no prior site.toml on this repo carries one; ADR-0033 PR-4
+    introduces it), falling back to the ``$TNV_CLOUD_INSPECTION_ID`` env var
+    (useful for a script driving many sites against one inspection, or for
+    an operator who hasn't wired the per-site TOML value yet).
+
+    There is currently no automated way for the edge to *learn* this id
+    (e.g. by calling a cloud "create inspection" endpoint first) — an
+    operator must populate it by hand today. Flagged as a gap in the PR-4
+    report; ``ship()`` treats an unresolved id as a skip, not an error, so
+    existing delivery flows are unaffected until an operator opts in.
+    """
+    cloud_block = site.get("cloud") if isinstance(site.get("cloud"), dict) else {}
+    from_toml = str(cloud_block.get("inspection_id") or "").strip()
+    if from_toml:
+        return from_toml
+    return os.environ.get(_ENV_CLOUD_INSPECTION_ID, "").strip()
+
+
+def _publish_findings_to_cloud(
+    *,
+    site_dir: Path,
+    site: dict,
+    cloud_cfg: dict,
+    cloud_url: str,
+    site_id: str,
+    timestamp: str,
+) -> tuple[WebhookResult | None, str]:
+    """Best-effort "publish to our own SaaS" step (ADR-0033 D4).
+
+    Returns ``(result, skip_reason)``. ``result`` is ``None`` when the step
+    was skipped before any POST was attempted (unpublishable run / missing
+    detect_summary / no inspection_id resolved); ``skip_reason`` is a short
+    machine-readable string in that case, else ``""``.
+
+    Unlike the ``cmms_webhook`` channel (a customer-chosen delivery path
+    that must succeed for ``ship()`` to report success), this step runs
+    *alongside* whichever channel is primary and never raises on a failed
+    POST — a dashboard-sync failure must not block the customer's
+    PDF/link/webhook delivery. The failure is still visible: it's returned
+    on ``ShipResult.findings_publish`` (``success=False`` +
+    ``status_code``/``error``) and folded into the audit log entry, so the
+    operator can see + re-run it without the primary channel having failed.
+    """
+    detect_summary = _load_detect_summary(site_dir)
+    if not detect_summary:
+        logger.info(
+            "ship: no analysis/detect_summary.json found under %s; "
+            "skipping cloud publish", site_dir,
+        )
+        return None, "no_detect_summary"
+
+    if bool(detect_summary.get("unpublishable")):
+        logger.warning(
+            "ship: run is unpublishable (%s); skipping cloud publish",
+            detect_summary.get("unpublishable_reasons"),
+        )
+        return None, "unpublishable"
+
+    inspection_id = _resolve_cloud_inspection_id(site)
+    if not inspection_id:
+        logger.warning(
+            "ship: [delivery.cloud_publish].url is configured but no "
+            "inspection_id resolved (site.toml [cloud].inspection_id or "
+            "$%s) — skipping cloud publish", _ENV_CLOUD_INSPECTION_ID,
+        )
+        return None, "no_inspection_id"
+
+    anomalies = _load_cmms_anomalies(site_dir)
+    solar_detections = _load_solar_detections(site_dir)
+
+    findings_idempotency_key = make_idempotency_key(site_id, timestamp)
+    envelope = build_findings_envelope(
+        detect_summary,
+        anomalies,
+        solar_detections,
+        idempotency_key=findings_idempotency_key,
+        generated_at_utc=timestamp,
+        include_thumbnails=bool(cloud_cfg.get("include_thumbnails", False)),
+    )
+
+    # Auth note (see tnv/delivery/saas.py module docstring): the PR-3
+    # receiver is gated on a platform Bearer token (Clerk JWT or a
+    # dev-<email> bypass token), not an HMAC secret — despite the ADR text's
+    # "service token like the CMMS secret" framing. post_to_webhook still
+    # signs the body (harmless / forward-compatible); the token that
+    # actually authenticates is threaded through as the Authorization
+    # header via extra_headers.
+    token = str(cloud_cfg.get("secret") or "")
+    extra_headers = cloud_cfg.get("extra_headers")
+    extra_headers = dict(extra_headers) if isinstance(extra_headers, dict) else {}
+    if token and "Authorization" not in extra_headers:
+        extra_headers["Authorization"] = f"Bearer {token}"
+    timeout_seconds = float(cloud_cfg.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS)
+
+    url = build_findings_url(cloud_url, inspection_id)
+    result = post_to_webhook(
+        url,
+        envelope,
+        secret=token,
+        timeout_seconds=timeout_seconds,
+        extra_headers=extra_headers or None,
+        idempotency_key=findings_idempotency_key,
+    )
+    if not result.success:
+        logger.error(
+            "ship: cloud publish POST to %s failed (status=%s error=%r); "
+            "primary delivery channel is unaffected",
+            url, result.status_code, result.error,
+        )
+    return result, ""
