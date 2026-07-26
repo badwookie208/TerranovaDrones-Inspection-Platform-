@@ -1,4 +1,14 @@
-"""DJI Terra output parsing — defect CSV / shapefile + folder layout.
+"""LEGACY / UNVALIDATED — DJI Terra defect-CSV/shapefile importer. NOT the canonical ingest path.
+
+⚠️ DJI Terra has no PV thermal inspection capability and never emitted a defect CSV
+(proven 2026-07-15; ``docs/scoping/terra-premise-correction-2026-07-15.md``). This
+module is retained ONLY because its format-generic column-alias logic is reusable for
+a FUTURE real third-party defect export — it is decoupled from, and MUST NOT be
+mistaken for, the platform's ingest path. The canonical edge→cloud ingest is the
+analyzed-findings receiver ``POST /inspections/{id}/detection-findings`` (ADR-0033).
+Renamed from ``terra_parser`` per ADR-0033 D3; treat any output as unvalidated until a
+real third-party export is obtained (do not re-wire it into a live path on a synthetic
+fixture — the Terra-premise lesson).
 
 Terra column names aren't standardized across versions; the alias map below
 handles the common variants we've seen. Unknown columns are kept under their

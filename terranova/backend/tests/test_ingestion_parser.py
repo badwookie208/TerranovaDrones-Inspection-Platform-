@@ -5,7 +5,7 @@ from pathlib import Path
 
 import shapefile
 
-from app.ingestion.terra_parser import (
+from app.ingestion.legacy_terra_import import (
     map_terra_type,
     parse_defect_csv,
     parse_defect_shapefile,
