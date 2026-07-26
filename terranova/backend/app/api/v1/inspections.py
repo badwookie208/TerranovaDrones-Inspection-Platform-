@@ -22,7 +22,8 @@ from app.schemas.inspection_findings import (
     DetectionFindingsBatchIngest, DetectionFindingsBatchResult,
 )
 from app.schemas.inspection import (
-    AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
+    AcceptanceRead, InspectionCreate, InspectionRead, InspectionResolveRequest,
+    InspectionResolveResult, InspectionUpdate,
 )
 from app.schemas.managed_flight import (
     ManagedFlightRequestCreate, ManagedFlightRequestDetail, ManagedFlightRequestRead,
@@ -62,6 +63,43 @@ async def create_inspection(
     session: AsyncSession = Depends(get_db),
 ) -> InspectionRead:
     return await inspection_service.create(session, user.organization_id, payload)
+
+
+@router.post("/resolve", response_model=InspectionResolveResult)
+async def resolve_inspection(
+    payload: InspectionResolveRequest,
+    # ADR-0033 PR-4b: the edge->cloud inspection handshake. Same
+    # human-or-service auth as the PR-4a ingest routes
+    # (`require_role_or_service`) — but unlike those routes there is no
+    # `inspection_id` in the URL to resolve org from (creating it is the
+    # whole point), so a service caller's org comes from the *site*
+    # instead (`inspection_service.resolve_org_for_site`), never from the
+    # caller. See `inspection_service.resolve_or_create` for the
+    # race-safe create-or-get + tenant-isolation detail.
+    principal: CurrentUser | None = Depends(
+        require_role_or_service("admin", "analyst")
+    ),
+    session: AsyncSession = Depends(get_db),
+) -> InspectionResolveResult:
+    """Idempotently create-or-return the cloud `Inspection` keyed on
+    `(site_id, external_ref)` (`external_ref` = the edge's stable mission
+    id, `site.toml [detect].mission_id`).
+
+    Called by `tnv.delivery.ship` before the cloud-publish step whenever
+    `site.toml [cloud].inspection_id` isn't cached yet — this is what lets
+    the edge auto-resolve the id instead of an operator hand-populating
+    it. The resolved id is cached back into `site.toml` by the edge, so a
+    given mission only calls this endpoint once in the common case; a
+    re-run (retry, a second operator, a crashed prior run) always resolves
+    back to the same row via the DB unique constraint, never a duplicate.
+    """
+    org_id = (
+        principal.organization_id
+        if principal is not None
+        else await inspection_service.resolve_org_for_site(session, payload.site_id)
+    )
+    insp, created = await inspection_service.resolve_or_create(session, org_id, payload)
+    return InspectionResolveResult(id=insp.id, created=created)
 
 
 @router.get("/{inspection_id}", response_model=InspectionRead)

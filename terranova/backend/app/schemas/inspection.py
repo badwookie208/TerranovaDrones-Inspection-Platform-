@@ -30,6 +30,32 @@ class InspectionCreate(InspectionBase):
     site_id: UUID
 
 
+class InspectionResolveRequest(BaseModel):
+    """ADR-0033 PR-4b: the edge->cloud "resolve or create" handshake.
+
+    `external_ref` is the edge's own stable idempotency key for the
+    mission (`site.toml [detect].mission_id`) — combined with `site_id`
+    it's the DB-enforced create-or-get key (`uq_inspections_site_external_ref`).
+    The remaining fields are best-effort inspection metadata; a repeat call
+    for the same (site_id, external_ref) returns the ALREADY-created row
+    unchanged — this endpoint never updates an existing inspection's
+    metadata, it only creates-or-returns the id.
+    """
+
+    site_id: UUID
+    external_ref: str = Field(..., min_length=1, max_length=255)
+    inspection_date: datetime | None = None
+    inspection_type: str = "routine"
+    pilot_name: str | None = Field(None, max_length=255)
+    drone_model: str | None = Field(None, max_length=255)
+    thermal_sensor: str | None = Field(None, max_length=255)
+
+
+class InspectionResolveResult(BaseModel):
+    id: UUID
+    created: bool
+
+
 class AcceptanceRead(BaseModel):
     """IEC 62446-1 acceptance grade for a (post-commissioning) inspection."""
 

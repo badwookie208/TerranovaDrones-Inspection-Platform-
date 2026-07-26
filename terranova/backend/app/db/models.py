@@ -489,6 +489,19 @@ class Inspection(Base, TimestampMixin):
     status: Mapped[InspectionStatus] = mapped_column(
         _pg_enum(InspectionStatus), default=InspectionStatus.DRAFT, nullable=False
     )
+    # ADR-0033 PR-4b: the edge's own stable idempotency key for this
+    # inspection (`site.toml [detect].mission_id`). Nullable — every
+    # inspection created before this column existed (and any created via
+    # the ordinary human `POST /inspections` flow, which has no edge
+    # mission concept) keeps external_ref = NULL. Paired with `site_id`
+    # in `uq_inspections_site_external_ref` below: Postgres treats every
+    # NULL as distinct for a unique constraint, so any number of NULL
+    # rows can coexist per site — only two rows sharing the SAME
+    # (site_id, external_ref) collide. That's what makes
+    # `POST /inspections/resolve` a real create-or-get: the edge always
+    # supplies its mission_id, so re-running the same mission resolves
+    # back to the same Inspection row instead of duplicating it.
+    external_ref: Mapped[str | None] = mapped_column(String(255))
     # routine vs post_commissioning (values from InspectionType). VARCHAR not
     # pg-enum (leads/quote precedent #235 — avoids the ALTER TYPE dance when
     # adding types later). server_default 'routine' so existing rows + every
@@ -523,6 +536,12 @@ class Inspection(Base, TimestampMixin):
     __table_args__ = (
         Index("idx_inspections_site_date", "site_id", "inspection_date"),
         Index("idx_inspections_status", "status"),
+        # ADR-0033 PR-4b: the edge->cloud create-or-get idempotency key.
+        # NULLs don't collide (see the `external_ref` column comment
+        # above), so this is safe to add without touching any existing row.
+        UniqueConstraint(
+            "site_id", "external_ref", name="uq_inspections_site_external_ref"
+        ),
     )
 
 
