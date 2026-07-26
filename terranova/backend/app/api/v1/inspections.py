@@ -17,6 +17,9 @@ from app.schemas.common import Paginated
 from app.schemas.defect import (
     SubstationDefectBatchIngest, SubstationDefectBatchResult,
 )
+from app.schemas.inspection_findings import (
+    DetectionFindingsBatchIngest, DetectionFindingsBatchResult,
+)
 from app.schemas.inspection import (
     AcceptanceRead, InspectionCreate, InspectionRead, InspectionUpdate,
 )
@@ -189,6 +192,43 @@ async def ingest_substation_defects(
     when it calls this endpoint.
     """
     return await defect_service.batch_ingest_substation_defects(
+        session, user.organization_id, inspection_id, payload,
+    )
+
+
+@router.post(
+    "/{inspection_id}/detection-findings",
+    response_model=DetectionFindingsBatchResult,
+    status_code=status.HTTP_201_CREATED,
+)
+async def ingest_detection_findings(
+    inspection_id: UUID,
+    payload: DetectionFindingsBatchIngest,
+    user: CurrentUser = Depends(require_role("admin", "analyst")),
+    session: AsyncSession = Depends(get_db),
+) -> DetectionFindingsBatchResult:
+    """Cloud receiver for the edge->cloud detection-ingest contract (ADR-0033).
+
+    Called by `tnv.delivery` once per inspection, once findings are
+    classified + clustered + costed on the edge. Idempotent via
+    `(inspection_id, source_detection_id)` unique constraint. Per-row
+    errors are collected and returned alongside the inserted count; a bad
+    row doesn't abort the batch.
+
+    **Publishability is a hard gate** (ADR-0033 decision 3): if the envelope
+    is marked unpublishable, or any finding's `model_version` fails the
+    independent server-side `-prod` re-check, the whole batch is refused
+    with HTTP 422 and nothing is inserted — a non-`-prod` run must never
+    populate a customer-visible dashboard.
+
+    Vertical-generic by name (serves solar today; substation can migrate to
+    this endpoint later per ADR-0033 decision 2 — it currently has its own
+    receiver, `POST /{inspection_id}/substation-defects`, above).
+
+    Restricted to `admin` + `analyst` roles — viewers + field_techs are
+    read-only on defects.
+    """
+    return await defect_service.batch_ingest_detection_findings(
         session, user.organization_id, inspection_id, payload,
     )
 

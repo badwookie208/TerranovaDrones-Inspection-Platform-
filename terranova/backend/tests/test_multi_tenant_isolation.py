@@ -618,6 +618,14 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # check at the top — same pattern as the other inspection-scoped
     # endpoints. Role-gated to admin/analyst at the dependency layer.
     ("POST", "/api/v1/inspections/{inspection_id}/substation-defects"),
+    # Edge->cloud detection-findings batch ingestion (ADR-0033 PR-3).
+    # Same isolation pattern as substation-defects immediately above
+    # (`Inspection JOIN Site WHERE Site.organization_id = :org`, checked
+    # before any row insert — including before the publishability hard
+    # gate's own 404 path is reachable). Role-gated to admin/analyst.
+    # Cross-org 404 covered by
+    # tests/test_detection_findings_ingest.py::test_cross_org_inspection_returns_404.
+    ("POST", "/api/v1/inspections/{inspection_id}/detection-findings"),
     # Clerk webhooks — webhook endpoint authenticated by Clerk
     # signature; multi-tenant N/A (creates orgs / users, doesn't read
     # cross-tenant data). Path is `/clerk/webhook` (singular) per

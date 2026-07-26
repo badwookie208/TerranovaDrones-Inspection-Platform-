@@ -25,10 +25,15 @@ from app.db.models import (
     Asset, AssetType, Defect, DefectDeletion, DefectStatus, DefectType,
     Inspection, NercCipClassification, Site, VerticalType,
 )
+from app.ingestion.asset_matcher import match_defect_to_asset
 from app.ingestion.storage import ObjectStore
+from app.middleware.errors import AppError
 from app.schemas.defect import (
     AssetCrumb, AssetPath, DefectCreate, DefectRead, DefectUpdate,
     SubstationDefectBatchIngest, SubstationDefectBatchResult,
+)
+from app.schemas.inspection_findings import (
+    DetectionFindingsBatchIngest, DetectionFindingsBatchResult,
 )
 from app.services._geo import geopoint_to_ewkt, wkb_to_geopoint
 
@@ -355,6 +360,250 @@ async def batch_ingest_substation_defects(
 
     await session.commit()
     return SubstationDefectBatchResult(
+        inserted=inserted,
+        skipped_duplicate=skipped_duplicate,
+        errors=errors,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Batch ingestion for edge-analyzed detection findings (ADR-0033 PR-3)
+# ---------------------------------------------------------------------------
+
+#: Ported from `tnv/detect.py::PUBLISHABLE_STAGE_SUFFIXES`. `tnv` cannot be
+#: imported from `terranova.backend` (separate deployables — the edge laptop
+#: vs. the cloud service), so this is a deliberate copy, not an import. Keep
+#: it byte-for-byte in sync with `tnv/detect.py::_is_publishable_model_version`
+#: (and its siblings in `tnv/substation.py` / `tnv/agriculture.py` /
+#: `tnv/methane.py`, which are themselves kept in lockstep by
+#: `tests/test_invariants.py` on the edge side).
+_PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)
+
+
+def _is_publishable_model_version(mv: str) -> bool:
+    """Return True iff every ``"+"``-joined component of ``mv`` ends in a
+    publishable stage suffix (``-prod``).
+
+    Belt-and-suspenders re-check (ADR-0033 decision 3): the receiver never
+    trusts the envelope's own `publishability.unpublishable` flag alone — a
+    compromised or buggy edge client could send `unpublishable=False`
+    alongside a `-candidate`/`-scaffold` `model_version`. This function
+    independently re-derives the verdict per finding.
+
+    Mirrors `tnv/detect.py::_is_publishable_model_version` exactly: split on
+    ``"+"``, strip any ``"<role>:"`` prefix per component (cosmetic — a
+    prefix can't change what a string *ends with*), require every component
+    to end with a suffix in `_PUBLISHABLE_STAGE_SUFFIXES`.
+    """
+    components = mv.split("+")
+    for component in components:
+        _role, _, stage_carrier = component.rpartition(":")
+        if not any(stage_carrier.endswith(s) for s in _PUBLISHABLE_STAGE_SUFFIXES):
+            return False
+    return True
+
+
+async def batch_ingest_detection_findings(
+    session: AsyncSession,
+    org_id: UUID,
+    inspection_id: UUID,
+    payload: DetectionFindingsBatchIngest,
+) -> DetectionFindingsBatchResult:
+    """Insert edge-analyzed `DetectionFindingIngestItem` records as Defects.
+
+    The cloud receiver for the edge->cloud detection-ingest contract
+    (ADR-0033, PR-3). Mirrors `batch_ingest_substation_defects`; vertical-
+    generic (ADR-0033 decision 2) so the same endpoint can eventually serve
+    the substation path too. Differences from the substation receiver:
+
+    1. **Publishability hard-gate, first, before any row is inserted**
+       (ADR-0033 decision 3). Two independent checks, either one refuses the
+       *whole* batch with a typed 422 (nothing inserted — not a warn-and-
+       continue; this is a platform hard-gate):
+         a. `payload.publishability.unpublishable is True` — the edge's own
+            `detect_summary` verdict.
+         b. Belt-and-suspenders: every finding's `model_version` re-checked
+            server-side via `_is_publishable_model_version`. Catches a
+            spoofed/buggy `unpublishable=False` riding a non-`-prod` model.
+    2. **Vertical + taxonomy**: `Inspection` carries no `vertical` column of
+       its own; `Site.vertical` (non-nullable, defaults `SOLAR`) is the
+       source of truth, resolved via the same Inspection->Site join used for
+       the org check. `defect_type_code` is resolved against that vertical's
+       taxonomy.
+    3. **Asset match is vertical-generic** (ADR-0033 D5): spatial match
+       (`asset_matcher.match_defect_to_asset`, `AssetType.MODULE`) when
+       `item.location` is present; else text-id match
+       (`Asset.external_id == item.asset_external_id`, filtered to the BAY
+       asset type for substation and MODULE otherwise) when
+       `item.asset_external_id` is present; else the row is inserted with
+       `asset_id=None` — unmapped is allowed, not an error (mirrors an
+       unmapped Terra defect).
+    4. Carries the solar-only fields the substation path lacks:
+       `affected_module_count`, `estimated_power_loss_kw`,
+       `estimated_annual_loss_usd`, `thermal_image_url`, `rgb_image_url`.
+
+    Idempotent via the existing `(inspection_id, source_detection_id)`
+    unique constraint — no migration. Per-row errors (e.g. an unknown
+    `defect_type_code`) are collected in `errors`; a bad row doesn't abort
+    the batch. Financials + severity are edge-computed and ingested verbatim
+    (ADR-0033 D6) — never recomputed here.
+    """
+    # --- Hard gate 1: the envelope's own publishability verdict. ---------
+    if payload.publishability.unpublishable:
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="UNPUBLISHABLE_BATCH",
+            message=(
+                "Envelope is marked unpublishable; refusing the batch. "
+                "Nothing was inserted."
+            ),
+            details={
+                "unpublishable_reasons": payload.publishability.unpublishable_reasons,
+            },
+        )
+
+    # --- Hard gate 2 (belt-and-suspenders, ADR-0033 decision 3): never ----
+    # trust the client's own `unpublishable` flag alone — independently
+    # re-check every finding's model_version server-side.
+    non_prod_model_versions = sorted(
+        {
+            item.model_version
+            for item in payload.findings
+            if not _is_publishable_model_version(item.model_version)
+        }
+    )
+    if non_prod_model_versions:
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="UNPUBLISHABLE_BATCH",
+            message=(
+                "One or more findings carry a non-production model_version "
+                "(missing a '-prod' suffix on every '+'-joined component); "
+                "refusing the batch. Nothing was inserted."
+            ),
+            details={
+                "unpublishable_reasons": [
+                    f"model_version {mv!r} is not publishable"
+                    for mv in non_prod_model_versions
+                ],
+            },
+        )
+
+    # Verify the inspection belongs to the org + grab site_id + vertical.
+    insp_result = await session.execute(
+        select(Inspection.id, Inspection.site_id, Site.vertical)
+        .join(Site, Inspection.site_id == Site.id)
+        .where(Inspection.id == inspection_id, Site.organization_id == org_id)
+    )
+    insp_row = insp_result.one_or_none()
+    if insp_row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
+    site_id = insp_row.site_id
+    vertical = insp_row.vertical
+
+    # Pre-load the defect_type taxonomy for this site's vertical.
+    type_rows = await session.execute(
+        select(DefectType.id, DefectType.code).where(
+            DefectType.vertical == vertical
+        )
+    )
+    type_id_by_code = {r.code: r.id for r in type_rows.all()}
+
+    # Pre-load existing source_detection_ids on this inspection for
+    # idempotency.
+    existing_rows = await session.execute(
+        select(Defect.source_detection_id).where(
+            Defect.inspection_id == inspection_id,
+            Defect.source_detection_id.is_not(None),
+        )
+    )
+    existing_source_ids = {r.source_detection_id for r in existing_rows.all()}
+
+    # Text-id asset match target: BAY for substation (matches the operator-
+    # side bay_id contract), MODULE for every other vertical (solar today).
+    text_match_asset_type = (
+        AssetType.BAY if vertical == VerticalType.SUBSTATION else AssetType.MODULE
+    )
+
+    inserted = 0
+    skipped_duplicate = 0
+    errors: list[dict] = []
+
+    for item in payload.findings:
+        try:
+            if item.source_detection_id in existing_source_ids:
+                skipped_duplicate += 1
+                continue
+
+            defect_type_id = type_id_by_code.get(item.defect_type_code)
+            if defect_type_id is None:
+                errors.append({
+                    "source_detection_id": str(item.source_detection_id),
+                    "error": (
+                        f"defect_type_code {item.defect_type_code!r} not in "
+                        f"{vertical.value} taxonomy"
+                    ),
+                })
+                continue
+
+            # Asset match (ADR-0033 D5, vertical-generic): spatial first,
+            # else text-id, else unmapped (not an error row).
+            asset_id: UUID | None = None
+            if item.location is not None:
+                asset_id = await match_defect_to_asset(
+                    session, site_id, item.location.lat, item.location.lng,
+                    asset_type=AssetType.MODULE,
+                )
+            elif item.asset_external_id:
+                asset_result = await session.execute(
+                    select(Asset.id).where(
+                        Asset.site_id == site_id,
+                        Asset.asset_type == text_match_asset_type,
+                        Asset.external_id == item.asset_external_id,
+                    )
+                )
+                asset_id = asset_result.scalar_one_or_none()
+
+            location_ewkt = geopoint_to_ewkt(item.location)
+
+            nerc_cip_val = (
+                _nerc_cip_from_str(item.nerc_cip_classification)
+                if item.nerc_cip_classification is not None
+                else None
+            )
+
+            defect = Defect(
+                inspection_id=inspection_id,
+                asset_id=asset_id,
+                defect_type_id=defect_type_id,
+                severity=item.severity,
+                status=DefectStatus.NEW,
+                location=location_ewkt,
+                delta_temp_c=item.delta_temp_c,
+                affected_module_count=item.affected_module_count,
+                thermal_image_url=item.thermal_image_url,
+                rgb_image_url=item.rgb_image_url,
+                estimated_power_loss_kw=item.estimated_power_loss_kw,
+                estimated_annual_loss_usd=item.estimated_annual_loss_usd,
+                confidence=item.confidence,
+                recommended_action=item.recommended_action,
+                nerc_cip_classification=nerc_cip_val,
+                source_detection_id=item.source_detection_id,
+            )
+            session.add(defect)
+            # Track the just-added source_id so a duplicate within the same
+            # batch is skipped on the second occurrence.
+            existing_source_ids.add(item.source_detection_id)
+            inserted += 1
+        except HTTPException as exc:
+            # _nerc_cip_from_str raises this for an invalid enum value.
+            errors.append({
+                "source_detection_id": str(item.source_detection_id),
+                "error": str(exc.detail),
+            })
+
+    await session.commit()
+    return DetectionFindingsBatchResult(
         inserted=inserted,
         skipped_duplicate=skipped_duplicate,
         errors=errors,
