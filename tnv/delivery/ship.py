@@ -41,8 +41,14 @@ above was chosen, whenever ``customer.toml``'s
 * ``[delivery.cloud_publish].timeout_seconds`` / ``.include_thumbnails``
   / ``.extra_headers`` — optional.
 * ``site.toml``'s ``[cloud].inspection_id`` (or ``$TNV_CLOUD_INSPECTION_ID``)
-  — the target cloud ``Inspection`` id. No automated way to obtain this
-  exists yet; an operator populates it by hand.
+  — the target cloud ``Inspection`` id. **ADR-0033 PR-4b**: when neither is
+  set, the edge now auto-resolves it via
+  ``POST /api/v1/inspections/resolve`` (using ``site.toml``'s
+  ``[detect].site_id`` + ``[detect].mission_id`` as the
+  ``(site_id, external_ref)`` idempotency key the cloud DB enforces) and
+  caches the result back into ``site.toml``'s ``[cloud]`` block — an
+  operator no longer has to populate it by hand. See
+  ``_resolve_and_cache_inspection_id`` below.
 
 Gated on publishability (ADR-0033 D1): skipped, not sent, when
 ``analysis/detect_summary.json`` says ``unpublishable``. Never raises —
@@ -50,6 +56,7 @@ a cloud-publish failure surfaces on ``ShipResult.findings_publish`` /
 the audit log but does not fail the primary channel's delivery.
 """
 
+import json
 import logging
 import os
 import tomllib
@@ -67,7 +74,9 @@ from tnv.delivery.cmms import (
 )
 from tnv.delivery.email import EmailResult, send_email
 from tnv.delivery.s3_link import UploadResult, upload_and_sign
-from tnv.delivery.saas import build_findings_envelope, build_findings_url
+from tnv.delivery.saas import (
+    build_findings_envelope, build_findings_url, build_resolve_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -535,26 +544,185 @@ def _load_solar_detections(site_dir: Path) -> list[dict]:
 
 
 def _resolve_cloud_inspection_id(site: dict) -> str:
-    """The cloud-side ``Inspection`` id this site's findings publish
-    against.
+    """The already-known cloud-side ``Inspection`` id this site's findings
+    publish against — the cheap, no-network lookup tried FIRST.
 
-    Resolution order: ``site.toml``'s ``[cloud].inspection_id`` (a NEW
-    block — no prior site.toml on this repo carries one; ADR-0033 PR-4
-    introduces it), falling back to the ``$TNV_CLOUD_INSPECTION_ID`` env var
+    Resolution order: ``site.toml``'s ``[cloud].inspection_id`` (populated
+    either by hand, or — as of ADR-0033 PR-4b — automatically cached there
+    by :func:`_resolve_and_cache_inspection_id` after a successful resolve
+    handshake), falling back to the ``$TNV_CLOUD_INSPECTION_ID`` env var
     (useful for a script driving many sites against one inspection, or for
     an operator who hasn't wired the per-site TOML value yet).
 
-    There is currently no automated way for the edge to *learn* this id
-    (e.g. by calling a cloud "create inspection" endpoint first) — an
-    operator must populate it by hand today. Flagged as a gap in the PR-4
-    report; ``ship()`` treats an unresolved id as a skip, not an error, so
-    existing delivery flows are unaffected until an operator opts in.
+    Returns ``""`` when neither is set — the caller
+    (``_publish_findings_to_cloud``) then falls through to the PR-4b
+    resolve handshake before giving up.
     """
     cloud_block = site.get("cloud") if isinstance(site.get("cloud"), dict) else {}
     from_toml = str(cloud_block.get("inspection_id") or "").strip()
     if from_toml:
         return from_toml
     return os.environ.get(_ENV_CLOUD_INSPECTION_ID, "").strip()
+
+
+# ---------------------------------------------------------------------------
+# ADR-0033 PR-4b: edge->cloud inspection handshake
+# ---------------------------------------------------------------------------
+
+
+def _build_resolve_payload(site: dict) -> dict | None:
+    """Build the ``POST /inspections/resolve`` request body from
+    ``site.toml``, or ``None`` when the required ``[detect]`` fields
+    aren't present (an older site.toml, or a site that was never run
+    through ``tnv detect``) — the caller treats ``None`` as "can't attempt
+    the handshake at all," not a failure worth logging loudly.
+
+    ``[detect].site_id`` is the cloud ``Site`` UUID (assigned when the
+    site was onboarded); ``[detect].mission_id`` is the edge's own stable
+    idempotency key for this flight — together they're the
+    ``(site_id, external_ref)`` pair the cloud DB uniquely enforces
+    (``uq_inspections_site_external_ref``), so re-resolving the same
+    mission always lands on the same cloud Inspection row.
+    """
+    detect = site.get("detect") if isinstance(site.get("detect"), dict) else {}
+    site_id = str(detect.get("site_id") or "").strip()
+    mission_id = str(detect.get("mission_id") or "").strip()
+    if not site_id or not mission_id:
+        return None
+
+    payload: dict = {"site_id": site_id, "external_ref": mission_id}
+    flight = site.get("flight") if isinstance(site.get("flight"), dict) else {}
+    pilot = str(flight.get("pilot") or "").strip()
+    if pilot:
+        payload["pilot_name"] = pilot
+    aircraft = str(flight.get("aircraft") or "").strip()
+    if aircraft:
+        payload["drone_model"] = aircraft
+    flight_date = str(flight.get("date") or "").strip()
+    if flight_date:
+        # site.toml stores a bare date (e.g. "2026-07-14"); the cloud
+        # schema wants a full ISO 8601 datetime — midnight UTC is a
+        # reasonable placeholder (the cloud record's `inspection_date`
+        # is a rollup label, not used for anything time-of-day-sensitive).
+        payload["inspection_date"] = f"{flight_date}T00:00:00Z"
+    return payload
+
+
+def _cache_cloud_inspection_id(site_dir: Path, inspection_id: str) -> None:
+    """Persist the resolved id into ``site.toml``'s ``[cloud]`` block so
+    future ``ship()`` calls for this site skip the resolve round-trip
+    (``_resolve_cloud_inspection_id`` finds it there first next time).
+
+    Best-effort + never raises: a failed write only means the NEXT
+    ``ship()`` call re-resolves — idempotent on the cloud side via the DB
+    unique constraint, so this is a performance optimization, not a
+    correctness requirement. Atomic write (temp file + replace), matching
+    the ``tnv.wizard`` convention (``tomli_w.dump`` into a sibling temp
+    file, then ``Path.replace``) so a crash mid-write can't corrupt
+    ``site.toml``.
+    """
+    path = site_dir / "site.toml"
+    try:
+        with open(path, "rb") as f:
+            doc = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        logger.warning(
+            "ship: could not read %s to cache the resolved inspection_id "
+            "(next ship() will just re-resolve)", path,
+        )
+        return
+
+    cloud_block = doc.get("cloud")
+    if not isinstance(cloud_block, dict):
+        cloud_block = {}
+    cloud_block["inspection_id"] = inspection_id
+    doc["cloud"] = cloud_block
+
+    try:
+        import tomli_w
+
+        tmp_path = path.with_name(path.name + ".tmp")
+        with open(tmp_path, "wb") as f:
+            tomli_w.dump(doc, f)
+        tmp_path.replace(path)
+    except Exception:
+        logger.exception(
+            "ship: failed to write the resolved inspection_id back to %s "
+            "(next ship() will just re-resolve)", path,
+        )
+
+
+def _resolve_and_cache_inspection_id(
+    *, site_dir: Path, site: dict, cloud_cfg: dict, cloud_url: str,
+) -> str:
+    """The edge->cloud "resolve or create" handshake (ADR-0033 PR-4b):
+    ``POST /api/v1/inspections/resolve`` with this site's
+    ``(site_id, external_ref)`` pair, returning the cloud ``Inspection``
+    id the cloud DB-uniquely resolved (create-or-get — never a duplicate,
+    regardless of how many times this runs for the same mission).
+
+    Returns ``""`` (never raises) when the handshake can't be attempted
+    (missing ``[detect]`` fields) or fails (network error, non-2xx,
+    unparseable body) — mirrors ``_publish_findings_to_cloud``'s posture
+    end-to-end: a dashboard-sync problem must never block the customer's
+    primary deliverable. On success, caches the id into ``site.toml``
+    via :func:`_cache_cloud_inspection_id` so this only runs once per
+    mission in the common case.
+
+    Reuses the exact same transport + auth as the findings POST
+    (``tnv.delivery.cmms.post_to_webhook``, the ``[delivery.cloud_publish]``
+    ``secret``/``timeout_seconds``/``extra_headers`` config) — the cloud
+    receiver accepts either the HMAC service-token signature this always
+    sends, or the same ``Authorization: Bearer`` fallback, per
+    ``require_role_or_service``.
+    """
+    resolve_payload = _build_resolve_payload(site)
+    if resolve_payload is None:
+        logger.info(
+            "ship: site.toml [detect].site_id/mission_id not both set — "
+            "cannot auto-resolve a cloud inspection_id this run",
+        )
+        return ""
+
+    token = str(cloud_cfg.get("secret") or "")
+    extra_headers = cloud_cfg.get("extra_headers")
+    extra_headers = dict(extra_headers) if isinstance(extra_headers, dict) else {}
+    if token and "Authorization" not in extra_headers:
+        extra_headers["Authorization"] = f"Bearer {token}"
+    timeout_seconds = float(cloud_cfg.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS)
+
+    url = build_resolve_url(cloud_url)
+    result = post_to_webhook(
+        url,
+        resolve_payload,
+        secret=token,
+        timeout_seconds=timeout_seconds,
+        extra_headers=extra_headers or None,
+    )
+    if not result.success:
+        logger.warning(
+            "ship: inspection-resolve handshake POST to %s failed "
+            "(status=%s error=%r); skipping cloud publish this run",
+            url, result.status_code, result.error,
+        )
+        return ""
+
+    try:
+        body = json.loads(result.body_excerpt) if result.body_excerpt else {}
+    except json.JSONDecodeError:
+        body = {}
+    inspection_id = str(body.get("id") or "").strip() if isinstance(body, dict) else ""
+    if not inspection_id:
+        logger.warning(
+            "ship: inspection-resolve handshake returned status=%s but no "
+            "usable 'id' in the response body — skipping cloud publish "
+            "this run",
+            result.status_code,
+        )
+        return ""
+
+    _cache_cloud_inspection_id(site_dir, inspection_id)
+    return inspection_id
 
 
 def _publish_findings_to_cloud(
@@ -599,10 +767,20 @@ def _publish_findings_to_cloud(
 
     inspection_id = _resolve_cloud_inspection_id(site)
     if not inspection_id:
+        # ADR-0033 PR-4b: no cached id (TOML or env var) — try the
+        # edge->cloud handshake before giving up. Best-effort: any
+        # failure here (missing [detect] fields, network error, bad
+        # response) degrades to the same "no_inspection_id" skip the
+        # pre-PR-4b code path always had; it never raises.
+        inspection_id = _resolve_and_cache_inspection_id(
+            site_dir=site_dir, site=site, cloud_cfg=cloud_cfg, cloud_url=cloud_url,
+        )
+    if not inspection_id:
         logger.warning(
             "ship: [delivery.cloud_publish].url is configured but no "
-            "inspection_id resolved (site.toml [cloud].inspection_id or "
-            "$%s) — skipping cloud publish", _ENV_CLOUD_INSPECTION_ID,
+            "inspection_id resolved (site.toml [cloud].inspection_id, "
+            "$%s, or the resolve handshake) — skipping cloud publish",
+            _ENV_CLOUD_INSPECTION_ID,
         )
         return None, "no_inspection_id"
 

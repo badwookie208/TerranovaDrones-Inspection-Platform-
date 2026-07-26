@@ -184,6 +184,20 @@ def build_findings_envelope(
     }
 
 
+def build_resolve_url(cloud_base_url: str) -> str:
+    """``<cloud_base_url>/api/v1/inspections/resolve``.
+
+    Matches the route declared in
+    ``terranova/backend/app/api/v1/inspections.py::resolve_inspection``
+    (ADR-0033 PR-4b) — the edge->cloud "resolve or create" handshake
+    :func:`tnv.delivery.ship._resolve_and_cache_inspection_id` calls
+    before the cloud-publish step whenever ``site.toml``'s
+    ``[cloud].inspection_id`` isn't cached yet.
+    """
+    base = (cloud_base_url or "").strip().rstrip("/")
+    return f"{base}/api/v1/inspections/resolve"
+
+
 def build_findings_url(cloud_base_url: str, inspection_id: str) -> str:
     """``<cloud_base_url>/api/v1/inspections/<inspection_id>/detection-findings``.
 
@@ -313,4 +327,5 @@ __all__ = [
     "FINDINGS_SCHEMA_VERSION",
     "build_findings_envelope",
     "build_findings_url",
+    "build_resolve_url",
 ]

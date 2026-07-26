@@ -239,18 +239,43 @@ signature it was already being sent:
   caller must use the human Bearer path (today's actual prod behavior), so
   it was deliberately **not** added to `Settings._require_prod_auth_controls`.
 
-**PR-4b status: not implemented, flagged for an owner decision.** The
-"edge learns its `inspection_id` automatically" handshake described in this
-ADR's forward-work needs an **idempotent create-or-get** keyed on
-`(site, mission)`. `Inspection` (`terranova/backend/app/db/models.py`)
-carries no natural idempotency key for this — no `mission_id` /
-`external_ref` / equivalent column, and no existing service does an
-idempotent create-or-get for it today. Per the standing "don't invent a
-schema for a load-bearing gap" rule, this was not implemented; see the
-PR-4b report for the option set (new migrated column vs. a `processing_log`
-JSONB stopgap vs. others) pending an owner decision. Until then,
-`site.toml [cloud].inspection_id` remains hand-pasted, exactly as PR-4 left
-it.
+**PR-4b (2026-07-26) implemented — option 1 (a real migration + DB-enforced
+idempotency), the owner's decision on the option set flagged above.** The
+edge no longer needs `site.toml [cloud].inspection_id` hand-pasted:
+
+- Migration `0028_inspection_external_ref` adds a nullable
+  `inspections.external_ref` column plus
+  `uq_inspections_site_external_ref` — a unique constraint on
+  `(site_id, external_ref)`. Postgres unique constraints treat every NULL
+  as distinct, so every pre-existing row (and every inspection created via
+  the ordinary human `POST /inspections` flow, which has no edge-mission
+  concept) is unaffected; only two rows sharing the *same*
+  `(site_id, external_ref)` collide.
+- `POST /inspections/resolve` (`app/api/v1/inspections.py::resolve_inspection`
+  + `app/services/inspection_service.py::resolve_or_create`) is the
+  create-or-get: `external_ref` is the edge's stable mission id
+  (`site.toml [detect].mission_id`). Race-safe by construction — it always
+  attempts the INSERT first; a concurrent loser's `IntegrityError` resolves
+  to a plain SELECT of the winner's row, never a TOCTOU check-then-insert.
+- Same `require_role_or_service("admin", "analyst")` auth as PR-4a's ingest
+  routes, but org resolution is necessarily different: there is no
+  `inspection_id` yet (creating it is the point), so a service-token
+  caller's org comes from the **target site**
+  (`inspection_service.resolve_org_for_site`) rather than
+  `resolve_org_for_inspection`. Tenant isolation holds the same way — the
+  write always lands under the site's real org, never a caller-asserted one.
+- The edge (`tnv/delivery/ship.py::_resolve_and_cache_inspection_id`, built
+  on `_build_resolve_payload` + `_cache_cloud_inspection_id`) calls this
+  endpoint whenever neither `site.toml [cloud].inspection_id` nor
+  `$TNV_CLOUD_INSPECTION_ID` is set, reusing the exact same
+  `cmms.post_to_webhook` transport + `[delivery.cloud_publish]`
+  secret/URL config as the findings POST. On success it caches the
+  resolved id back into `site.toml`'s `[cloud]` block (atomic write, same
+  `tomli_w` + temp-file-replace convention as `tnv.wizard`) — so a given
+  mission calls the handshake once in the common case. On any failure
+  (missing `[detect]` fields, network error, bad response) it degrades to
+  the pre-existing `no_inspection_id` skip; it never raises and never
+  blocks the primary deliverable.
 
 ## Target-state diagram
 

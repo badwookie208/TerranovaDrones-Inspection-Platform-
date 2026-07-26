@@ -1,16 +1,20 @@
 """Inspection CRUD, scoped via Site → Organization."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
     Defect, Inspection, InspectionStatus, InspectionType, Report, Site,
 )
-from app.schemas.inspection import InspectionCreate, InspectionRead, InspectionUpdate
+from app.schemas.inspection import (
+    InspectionCreate, InspectionRead, InspectionResolveRequest, InspectionUpdate,
+)
 
 
 def _status_from_str(v: str) -> InspectionStatus:
@@ -71,6 +75,30 @@ async def _verify_site_in_org(
     )
     if not result.scalar_one_or_none():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Site not found")
+
+
+async def resolve_org_for_site(session: AsyncSession, site_id: UUID) -> UUID:
+    """The `organization_id` that owns `site_id`.
+
+    Parallel to `defect_service.resolve_org_for_inspection` (ADR-0033
+    PR-4a): `POST /inspections/resolve` is called by the edge either as a
+    role-gated human (org comes from the caller's own token, verified
+    against the site via `_verify_site_in_org`) OR as a service-token
+    caller with no user row (`app.middleware.auth.require_role_or_service`
+    returns `None`). In the latter case there is no `inspection_id` yet —
+    that's the whole point of this endpoint — so unlike the PR-4a routes
+    the org can't be derived from an inspection; it's derived from the
+    *target site* instead. 404s exactly like `_verify_site_in_org` when
+    the id doesn't resolve, so a service caller pointed at a bad site_id
+    gets the same "not found" a human would.
+    """
+    result = await session.execute(
+        select(Site.organization_id).where(Site.id == site_id)
+    )
+    org_id = result.scalar_one_or_none()
+    if org_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Site not found")
+    return org_id
 
 
 async def list_for_org(
@@ -179,6 +207,72 @@ async def create(
     await session.commit()
     await session.refresh(insp)
     return _to_read(insp)
+
+
+async def resolve_or_create(
+    session: AsyncSession, org_id: UUID, payload: InspectionResolveRequest
+) -> tuple[InspectionRead, bool]:
+    """Idempotent create-or-get keyed on `(site_id, external_ref)`
+    (ADR-0033 PR-4b) — the edge->cloud handshake that lets `tnv run`
+    auto-resolve the cloud `Inspection` id instead of an operator hand-
+    populating `site.toml [cloud].inspection_id`.
+
+    Tenant isolation: `org_id` is either the human caller's own org (the
+    router verifies the target site belongs to it via `_verify_site_in_org`
+    below) or, for a service-token caller, the org the *site itself*
+    resolves to (`resolve_org_for_site`) — never a caller-asserted value.
+    Either way the created row always lands under the site's real org.
+
+    Race-safe by construction, not by a check-then-insert: this always
+    attempts the INSERT first. Two concurrent callers resolving the same
+    (site_id, external_ref) will have exactly one INSERT succeed; the
+    loser's `IntegrityError` is caught and turned into a plain SELECT of
+    the row the winner just created — no TOCTOU window, no duplicate
+    inspection, regardless of which caller "wins" the race.
+
+    Returns `(InspectionRead, created)` — `created=True` only for the
+    caller whose INSERT actually landed; every other caller (this call or
+    a prior one) gets `created=False` with the same row.
+    """
+    await _verify_site_in_org(session, org_id, payload.site_id)
+
+    insp = Inspection(
+        site_id=payload.site_id,
+        external_ref=payload.external_ref,
+        inspection_date=payload.inspection_date or datetime.now(timezone.utc),
+        inspection_type=_inspection_type_from_str(payload.inspection_type),
+        pilot_name=payload.pilot_name,
+        drone_model=payload.drone_model,
+        thermal_sensor=payload.thermal_sensor,
+    )
+    session.add(insp)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = await _load_by_site_and_ref(
+            session, payload.site_id, payload.external_ref
+        )
+        if existing is None:
+            # The unique-constraint violation must have come from this
+            # exact (site_id, external_ref) — if the row genuinely isn't
+            # there, something else is wrong; don't swallow it as a
+            # false "resolved" result.
+            raise
+        return _to_read(existing), False
+    await session.refresh(insp)
+    return _to_read(insp), True
+
+
+async def _load_by_site_and_ref(
+    session: AsyncSession, site_id: UUID, external_ref: str
+) -> Inspection | None:
+    result = await session.execute(
+        select(Inspection).where(
+            Inspection.site_id == site_id, Inspection.external_ref == external_ref
+        )
+    )
+    return result.scalar_one_or_none()
 
 
 async def update(
