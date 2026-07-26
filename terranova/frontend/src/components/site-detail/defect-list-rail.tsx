@@ -10,6 +10,13 @@ import type { DefectRead } from '@/hooks/use-site-detail';
 
 interface Props {
   defects: DefectRead[];
+  /** Total visible defect count for this site, from the backend — may be
+   * larger than `defects.length` when filters are active, or (only in a
+   * pathological/truncated case) larger than what actually loaded. */
+  totalCount?: number;
+  /** True only if the client hit its safety cap before loading every page
+   * of defects. Surfaces truncation instead of silently under-reporting. */
+  truncated?: boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
   search: string;
@@ -26,6 +33,8 @@ const STATUSES = ['new', 'acknowledged', 'work_ordered', 'in_progress', 'resolve
 
 export function DefectListRail({
   defects,
+  totalCount,
+  truncated = false,
   selectedId,
   onSelect,
   search,
@@ -56,11 +65,22 @@ export function DefectListRail({
     );
   }
 
+  // `totalCount` is the backend-reported visible-defect count for the site;
+  // `defects.length` here is the *filtered* list. Show "N of M" whenever
+  // they diverge (active filters, or — if the safety cap in
+  // useSiteDefectsQuery ever trips — genuine truncation) so a count never
+  // silently misrepresents what actually exists for the site.
+  const showOfTotal =
+    typeof totalCount === 'number' && totalCount !== defects.length;
+
   return (
     <div className="flex h-full w-80 shrink-0 flex-col border-r border-border bg-card">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <span className="text-sm font-medium">
-          Defects · <span className="text-muted-foreground">{defects.length}</span>
+        <span className="text-sm font-medium" data-testid="defect-rail-count">
+          Defects ·{' '}
+          <span className="text-muted-foreground">
+            {showOfTotal ? `${defects.length} of ${totalCount}` : defects.length}
+          </span>
         </span>
         <Button
           variant="ghost"
@@ -71,6 +91,16 @@ export function DefectListRail({
           <ChevronLeft className="h-4 w-4" />
         </Button>
       </div>
+
+      {truncated ? (
+        <p
+          data-testid="defect-truncated-warning"
+          className="border-b border-border bg-amber-50 px-3 py-2 text-[11px] text-amber-800"
+        >
+          Showing {defects.length} of {totalCount} defects — this site has
+          more defects than could be loaded. Contact support.
+        </p>
+      ) : null}
 
       <div className="border-b border-border px-3 py-3 space-y-3">
         <div className="relative">

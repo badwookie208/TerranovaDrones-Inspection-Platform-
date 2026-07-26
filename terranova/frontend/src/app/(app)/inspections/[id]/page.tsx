@@ -40,7 +40,8 @@ export default function InspectionDetailPage() {
     isPostCommissioning,
   );
   const { data: site } = useSiteQuery(inspection?.site_id);
-  const { data: defects = [] } = useSiteDefectsQuery(inspection?.site_id);
+  const { data: defectsPage } = useSiteDefectsQuery(inspection?.site_id);
+  const defects = defectsPage?.items ?? [];
   const { data: me } = useCurrentUser();
   const { data: managedFlight } = useManagedFlightRequestQuery(id);
   const [managedFlightOpen, setManagedFlightOpen] = useState(false);
