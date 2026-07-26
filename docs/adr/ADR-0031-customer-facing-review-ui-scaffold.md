@@ -1,6 +1,6 @@
 # ADR-0031: Customer-facing review UI scaffold — view-policy + authentication discipline
 
-- **Status**: Accepted (scaffold-layer adoption; closes ADR-0025 Priority 6 of 6 — final strategic-pivot priority)
+- **Status**: Accepted (scaffold-layer adoption; closes ADR-0025 Priority 6 of 6 — final strategic-pivot priority). **Amended 2026-07-25 by [ADR-0033](ADR-0033-edge-cloud-detection-ingest-contract.md):** the `CustomerViewPolicy` read-side filter is retained and re-homed to the backend API (the shipped surface is the Next.js web app + Postgres DB, not the Streamlit page this ADR assumed); the export-pipeline forward work below is superseded by ADR-0033's edge→cloud findings contract. ADR-0033 also states the surface-of-record split this ADR left implicit: **Qt/operator = adjudication, web = read-and-track.**
 - **Date**: 2026-06-28
 - **Domain**: Platform-wide frontend layer. Extends the existing operator-facing `frontend/app.py` Streamlit application with the customer-facing discipline modules: tenant isolation, scaffold/diagnostic refusal, NERC CIP classification gate, and authentication.
 - **Decision-makers**: Platform owner; frontend agent (primary; owns the customer-view utilities + auth scaffold); compliance agent (validates the customer-view policy against the NERC CIP customer playbook + solar onboarding playbook commitments); reviewer agent (gate-review at candidate-stage advancement).
@@ -130,7 +130,7 @@ The `+refine:` solar M1 reviewer fix is preserved: when model_version contains `
 | SAML integration at `SamlAuthenticator` candidate-stage (per-tenant IdP metadata + SP entity_id + signing certs) | frontend + compliance |
 | Orthomosaic + tile pyramid overlay integration once `geo/pipelines/` reach candidate-stage | frontend + geospatial |
 | Per-customer branding (logo + color palette per tenant DPA) | frontend |
-| `tnv/customer_export.py` — customer-deliverable export pipeline (post-filter; produces PDFs + GeoJSON per the customer's DPA addendum recipient list) | backend + frontend |
+| ~~`tnv/customer_export.py` — customer-deliverable export pipeline~~ **SUPERSEDED 2026-07-25 by [ADR-0033](ADR-0033-edge-cloud-detection-ingest-contract.md)** — this export pipeline is the edge→cloud detection-ingest seam in structured form; see ADR-0033 | backend + frontend |
 | Reviewer-agent gate-review at candidate-stage advancement | reviewer |
 | Audit log of customer-view sessions per `compliance/frameworks/monitoring_activities.md` §4 | backend |
 
