@@ -415,3 +415,73 @@ def test_cluster_hint_is_not_subject_to_single_cell_floor(monkeypatch):
     head = _FakeHead(delta_t_c=7.5, pattern_hint="hotspot_cluster")
     _wire(monkeypatch, head)
     assert len(sdetect.detect(_extraction())) > 0
+
+
+# --------------------------------------------------------------------------- #
+# _gated_module_verdict — the SHARED production/eval per-module decision (C4)    #
+#                                                                              #
+# _detect_per_module (production) and the gold-set eval seg-head scorer both    #
+# route the per-module keep/drop through this one function, so eval_report.json #
+# measures the shipped pipeline (gates and all), not the raw classifier verdict.#
+# --------------------------------------------------------------------------- #
+
+_REFL = "ml.inference.solar.thermal.crop_thumbnails.is_specular_reflection"
+_GROUND = "ml.inference.solar.thermal.crop_thumbnails.is_ground_crop"
+
+
+def _gate(head, vis_crop=None):
+    return sdetect._gated_module_verdict(
+        head,
+        np.full((256, 256), 40.0, dtype=np.float32),
+        vis_crop,
+        {},
+        tenant_id="t",
+        mission_id="m",
+        site_id="s",
+        model_version="hotspot_unet-0.4.0-candidate",
+        source_type="rjpeg_frame",
+    )
+
+
+def test_gated_verdict_no_detection():
+    verdict, reason = _gate(_FakeHead(detect_on=lambda i: False))
+    assert reason == "no_detection" and verdict is None
+
+
+def test_gated_verdict_below_floor():
+    verdict, reason = _gate(_FakeHead(delta_t_c=7.5, pattern_hint="single_cell"))
+    assert reason == "below_floor" and verdict is None
+
+
+def test_gated_verdict_reflection(monkeypatch):
+    monkeypatch.setattr(_REFL, lambda *a, **k: True)
+    verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+    assert reason == "reflection" and verdict is None
+
+
+def test_gated_verdict_ground(monkeypatch):
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: True)
+    verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+    assert reason == "ground" and verdict is None
+
+
+def test_gated_verdict_kept():
+    verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+    assert reason == "kept"
+    assert verdict is not None and verdict.confidence == 0.9
+
+
+def test_production_keep_drop_matches_the_shared_gate(monkeypatch):
+    """Production's emitted set IS the 'kept' set of the shared gate: a below-floor
+    single_cell that _gated_module_verdict drops is emitted by neither the
+    production path nor (by construction, same helper) the eval scorer."""
+    dropped_head = _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
+    assert _gate(dropped_head)[1] == "below_floor"
+    _wire(monkeypatch, dropped_head)
+    assert sdetect.detect(_extraction()) == []  # production drops it too
+
+    kept_head = _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster")
+    assert _gate(kept_head)[1] == "kept"
+    _wire(monkeypatch, kept_head)
+    assert len(sdetect.detect(_extraction())) > 0  # production keeps it too

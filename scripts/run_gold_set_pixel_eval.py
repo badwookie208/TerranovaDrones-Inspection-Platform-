@@ -10,9 +10,10 @@ The three detectors differ only in the **per-module decision** — the harness o
 everything upstream (extract -> segment -> module crops). Each ``--detector``
 here builds the matching scorer:
 
-* ``seg-head``    — HotspotUNet crop-to-module head via ``detect._classify_module``;
-                    score = the module verdict's confidence, ``None`` if it did
-                    not fire. This is the production path.
+* ``seg-head``    — HotspotUNet crop-to-module head via ``detect._gated_module_verdict``
+                    (classify + single-cell floor + reflection + ground gates);
+                    score = the surviving verdict's confidence, ``None`` if it did
+                    not fire OR was gated out. This is the production path, gates and all.
 * ``classifier``  — DefectClassifier; score = softmax confidence when the argmax
                     is a defect class, ``None`` when it is ``healthy``.
 * ``anomaly``     — one-class recon-error score (needs ``--weights`` for the AE).
@@ -47,23 +48,30 @@ _DEFAULT_GT_DIR = (
 
 
 def _seg_head_scorer():
-    """HotspotUNet crop-to-module verdict -> confidence, mirroring detect.py.
+    """HotspotUNet crop-to-module verdict -> confidence, running the SHIPPED gates.
 
-    Score is the surviving module verdict's confidence; ``None`` means the head
-    returned no detection for the module (so it never fires at any threshold).
+    Routes through ``detect._gated_module_verdict`` — the exact per-module keep/drop
+    decision ``_detect_per_module`` runs in production (classify + single-cell ΔT
+    floor + reflection + ground gates). Score is the surviving verdict's confidence;
+    ``None`` means the head returned nothing OR the module was gated out (so it never
+    fires at any threshold). This is why the harness now passes ``vis_crop``: the
+    reflection/ground gates need the visible frame. Before this the scorer called
+    ``_classify_module`` directly and skipped every gate — a pre-gate number that
+    over-counted single-cell recall the shipped floor drops (fidelity gap C4).
     """
     from ml.inference.solar.thermal.models.hotspot_unet import HotspotUNet
-    from ml.inference.solar.thermal.detect import _classify_module
+    from ml.inference.solar.thermal.detect import _gated_module_verdict
 
     head = HotspotUNet.from_pretrained()
     # Provenance only tags emitted records; the verdict confidence is model-
     # derived and independent of it, so a minimal stub reproduces the numbers.
     provenance: dict = {}
 
-    def scorer(crop_arr):
-        verdict = _classify_module(
+    def scorer(crop_arr, vis_crop):
+        verdict, reason = _gated_module_verdict(
             head,
             crop_arr,
+            vis_crop,
             provenance,
             tenant_id="eval",
             mission_id="r1",
@@ -71,7 +79,7 @@ def _seg_head_scorer():
             model_version="hotspot_unet-0.4.0-candidate",
             source_type="rjpeg_frame",
         )
-        return None if verdict is None else float(verdict.confidence)
+        return float(verdict.confidence) if reason == "kept" else None
 
     return scorer, (0.0, 0.3, 0.4, 0.5)
 
@@ -84,7 +92,7 @@ def _classifier_scorer(weights: Optional[Path]):
         weights_path=str(weights) if weights else None
     )
 
-    def scorer(crop_arr):
+    def scorer(crop_arr, vis_crop):  # vis_crop unused: classifier is thermal-only
         result = clf.classify(crop_arr)
         return float(result["confidence"]) if result["is_defect"] else None
 
@@ -131,7 +139,7 @@ def _anomaly_scorer(weights: Path):
     ae.load_state_dict(state["model_state_dict"])
     ae.eval()
 
-    def scorer(crop_arr):
+    def scorer(crop_arr, vis_crop):  # vis_crop unused: AE is thermal-only
         normed = DefectClassifier.normalise(crop_arr)
         with torch.no_grad():
             t = torch.from_numpy(normed).float().unsqueeze(0).unsqueeze(0)
