@@ -119,6 +119,34 @@ async def _verify_inspection_in_org(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
 
 
+async def resolve_org_for_inspection(
+    session: AsyncSession, inspection_id: UUID
+) -> UUID:
+    """The `organization_id` that owns `inspection_id`, via the
+    Inspection -> Site join.
+
+    Used by the edge->cloud ingest routes' service-token auth path
+    (ADR-0033 PR-4a, `app.middleware.auth.require_role_or_service`): a
+    service-authenticated call carries no user row, so the org a service
+    call writes into is derived from the *target* inspection itself —
+    never from the caller, which is a single platform-wide credential,
+    not a per-org one. 404s exactly like `_load`/`_verify_inspection_in_org`
+    when the id doesn't resolve — a service caller pointed at a bad or
+    foreign inspection_id gets the same "not found" a human would, not a
+    different error shape that would leak whether the id exists under a
+    different org.
+    """
+    result = await session.execute(
+        select(Site.organization_id)
+        .join(Inspection, Inspection.site_id == Site.id)
+        .where(Inspection.id == inspection_id)
+    )
+    org_id = result.scalar_one_or_none()
+    if org_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Inspection not found")
+    return org_id
+
+
 async def list_for_org(
     session: AsyncSession,
     org_ids: set[UUID],

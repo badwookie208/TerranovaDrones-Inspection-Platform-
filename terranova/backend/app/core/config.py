@@ -83,6 +83,29 @@ class Settings(BaseSettings):
     # onboard flow still creates the org + pending user, just doesn't email).
     clerk_secret_key: str = ""
 
+    # Edge->cloud detection-findings ingest, service-token path (ADR-0033
+    # PR-4a). A SINGLE platform-wide HMAC secret that authenticates a
+    # *machine* caller (the field-laptop `tnv.delivery.saas` sender) on
+    # `POST /inspections/{id}/detection-findings` and `.../substation-defects`,
+    # in ADDITION to (never instead of) the existing role-gated human
+    # Bearer-token path. Verified via HMAC-SHA256 over the raw request body
+    # in the `X-Terranova-Signature: sha256=<hex>` header — the same
+    # signature `tnv.delivery.cmms.post_to_webhook` already computes + sends
+    # on every POST (ADR-0033 D4 "reuse cmms.py's HMAC machinery"); this
+    # closes the "receiver never checks it" gap the shipped PR-4 sender's
+    # own docstring flagged. Blank (default) => the service-token path is
+    # disabled and every caller must use the human Bearer path — fully
+    # backward compatible until an operator sets this. The value is shared
+    # across ALL tenants (it is not per-org): the org a service-
+    # authenticated call writes into is always resolved from the target
+    # `inspection_id`'s own `Site.organization_id`
+    # (`defect_service.resolve_org_for_inspection`), never from the token
+    # itself — a compromised secret can forge findings on any org's
+    # inspection ids it can guess (practically infeasible — they're
+    # UUIDs), but it cannot escalate role or read/write anything outside
+    # these two ingest routes.
+    edge_ingest_shared_secret: str = ""
+
     # Storage (S3 / MinIO)
     s3_endpoint: str = ""
     s3_region: str = "us-east-1"

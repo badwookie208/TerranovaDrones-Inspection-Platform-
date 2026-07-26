@@ -10,6 +10,7 @@ from app.middleware.auth import (
     CurrentUser,
     get_current_user,
     require_role,
+    require_role_or_service,
     require_staff_or_role,
 )
 from app.middleware.rate_limit import limiter, upload_limit
@@ -176,7 +177,9 @@ async def delete_inspection(
 async def ingest_substation_defects(
     inspection_id: UUID,
     payload: SubstationDefectBatchIngest,
-    user: CurrentUser = Depends(require_role("admin", "analyst")),
+    principal: CurrentUser | None = Depends(
+        require_role_or_service("admin", "analyst")
+    ),
     session: AsyncSession = Depends(get_db),
 ) -> SubstationDefectBatchResult:
     """Batch-ingest operator-side `SubstationDetection` records as Defects.
@@ -186,13 +189,21 @@ async def ingest_substation_defects(
     errors are collected and returned alongside the inserted count;
     a bad row doesn't abort the batch.
 
-    Restricted to `admin` + `analyst` roles — viewers + field_techs
-    are read-only on defects (only admins/analysts trigger ingestion).
-    The operator-side `tnv` CLI uses a dev-bearer or admin Clerk token
-    when it calls this endpoint.
+    Restricted to `admin` + `analyst` roles for a human caller — viewers +
+    field_techs are read-only on defects. The operator-side `tnv` CLI uses
+    a dev-bearer or admin Clerk token, **or** (ADR-0033 PR-4a) a platform
+    edge-ingest HMAC signature (`require_role_or_service`) — a service
+    call carries no user row, so the target org is resolved from
+    `inspection_id` itself (`defect_service.resolve_org_for_inspection`),
+    not from the caller.
     """
+    org_id = (
+        principal.organization_id
+        if principal is not None
+        else await defect_service.resolve_org_for_inspection(session, inspection_id)
+    )
     return await defect_service.batch_ingest_substation_defects(
-        session, user.organization_id, inspection_id, payload,
+        session, org_id, inspection_id, payload,
     )
 
 
@@ -204,7 +215,9 @@ async def ingest_substation_defects(
 async def ingest_detection_findings(
     inspection_id: UUID,
     payload: DetectionFindingsBatchIngest,
-    user: CurrentUser = Depends(require_role("admin", "analyst")),
+    principal: CurrentUser | None = Depends(
+        require_role_or_service("admin", "analyst")
+    ),
     session: AsyncSession = Depends(get_db),
 ) -> DetectionFindingsBatchResult:
     """Cloud receiver for the edge->cloud detection-ingest contract (ADR-0033).
@@ -225,11 +238,27 @@ async def ingest_detection_findings(
     this endpoint later per ADR-0033 decision 2 — it currently has its own
     receiver, `POST /{inspection_id}/substation-defects`, above).
 
-    Restricted to `admin` + `analyst` roles — viewers + field_techs are
-    read-only on defects.
+    **Auth (ADR-0033 PR-4a)**: `admin` + `analyst` roles for a human
+    Bearer-token caller — viewers + field_techs are read-only on defects.
+    **Or** a platform edge-ingest HMAC signature
+    (`app.middleware.auth.require_role_or_service`,
+    `X-Terranova-Signature: sha256=<hex>` verified against
+    `settings.edge_ingest_shared_secret`) — the credential
+    `tnv.delivery.saas`'s sender already computes via
+    `tnv.delivery.cmms.post_to_webhook`. A service call carries no user
+    row, so the target org is resolved from `inspection_id` itself
+    (`defect_service.resolve_org_for_inspection`), never from the caller —
+    tenant isolation is preserved because the write always lands under the
+    org the *URL's* inspection actually belongs to, not a caller-asserted
+    org.
     """
+    org_id = (
+        principal.organization_id
+        if principal is not None
+        else await defect_service.resolve_org_for_inspection(session, inspection_id)
+    )
     return await defect_service.batch_ingest_detection_findings(
-        session, user.organization_id, inspection_id, payload,
+        session, org_id, inspection_id, payload,
     )
 
 
