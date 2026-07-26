@@ -142,6 +142,33 @@ async def test_accepted_batch_flips_draft_to_processed(
 
 
 @pytest.mark.asyncio
+async def test_all_errored_batch_stays_draft_not_a_clean_yoy_point(
+    client, edge_site, admin_headers, db,
+):
+    """A batch where EVERY finding errors per-row (e.g. an unknown
+    defect_type_code → inserted==0, errors!=[]) was NOT actually processed:
+    leave it DRAFT so it doesn't surface as a misleading clean zero-defect
+    inspection. (Distinct from a genuine 0-findings publishable run, which flips.)"""
+    s = edge_site
+    insp_id = await _resolve(client, admin_headers, s["site"].id, "mission-all-errored")
+    pre = (await db.execute(
+        select(Inspection).where(Inspection.id == insp_id)
+    )).scalar_one()
+    assert pre.status == InspectionStatus.DRAFT
+
+    payload = _envelope([_finding(code="not_a_real_defect_type_xyz")])
+    r = await client.post(
+        f"/api/v1/inspections/{insp_id}/detection-findings",
+        headers=admin_headers, json=payload,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["inserted"] == 0 and body["errors"], body
+    await db.refresh(pre)
+    assert pre.status == InspectionStatus.DRAFT  # NOT flipped — all rows rejected
+
+
+@pytest.mark.asyncio
 async def test_zero_findings_accepted_batch_also_flips_to_processed(
     client, edge_site, admin_headers, db,
 ):

@@ -642,7 +642,17 @@ async def batch_ingest_detection_findings(
     # deliberately leaves it there between the handshake and this call),
     # and `site_yoy_service.get_site_yoy` / the customer trend — both of
     # which filter on PROCESSED by design — would never surface it.
-    inspection.status = InspectionStatus.PROCESSED
+    #
+    # EXCEPTION: an ALL-ERRORED batch (nothing inserted AND per-row errors —
+    # e.g. every finding carried an unknown defect_type_code) was NOT actually
+    # processed; leaving it DRAFT keeps it out of the trend rather than
+    # surfacing a misleading clean zero-defect point, and the errors are
+    # returned for the edge to fix. A genuine 0-findings publishable run
+    # (inserted==0, no errors), a partial success (inserted>0 with some
+    # errors), and an idempotent all-duplicate replay (already PROCESSED) all
+    # still flip.
+    if not (inserted == 0 and errors):
+        inspection.status = InspectionStatus.PROCESSED
     await session.commit()
     return DetectionFindingsBatchResult(
         inserted=inserted,
