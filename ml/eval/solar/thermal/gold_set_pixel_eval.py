@@ -36,11 +36,13 @@ in exactly one thing: the **per-module decision**. Everything upstream — extra
 segment, subdivide into module crops — is identical, because the *detector* being
 measured is the per-module verdict, not the segmentation. This harness makes that
 explicit: it owns the shared recipe and takes a pluggable ``scorer`` for the
-per-module decision. A scorer maps one 256×256 °C module crop to an optional
-defect score (``float`` = higher is more defective; ``None`` = this method
-declines to flag the module at any threshold — e.g. the seg-head returned no
-detection, or the classifier's argmax was ``healthy``). The harness then sweeps a
-confidence/score threshold and, at each, flags modules whose score clears it.
+per-module decision. A scorer maps one module — its 256×256 °C thermal crop plus
+the co-registered visible (``_V``) crop — to an optional defect score (``float`` =
+higher is more defective; ``None`` = this method declines to flag the module at
+any threshold — e.g. the seg-head returned no detection or was gated out, or the
+classifier's argmax was ``healthy``). The visible crop is what lets the seg-head
+scorer run the SAME reflection / ground RGB gates as production. The harness then
+sweeps a confidence/score threshold and, at each, flags modules whose score clears it.
 
 No ``__main__`` here (matching ``evaluate.py``): the driver lives at
 ``scripts/run_gold_set_pixel_eval.py``.
@@ -60,9 +62,14 @@ from ml.eval.solar.thermal.metrics import pixel_containment_prf
 
 logger = logging.getLogger(__name__)
 
-#: A per-module scorer: one 256×256 °C crop -> optional defect score. ``None``
-#: means "no detection at any threshold" (structural decline), NOT "score 0".
-ModuleScorer = Callable[[np.ndarray], Optional[float]]
+#: A per-module scorer: ``(thermal_crop, vis_crop) -> optional defect score``.
+#: ``thermal_crop`` is a 256×256 °C module crop; ``vis_crop`` is the co-registered
+#: visible (``_V``) crop for the same module, or ``None`` when the frame has no
+#: ``_V`` sibling. ``None`` return means "no detection at any threshold" (a
+#: structural decline), NOT "score 0". The visible crop lets a scorer apply the
+#: SAME RGB false-positive gates (reflection / ground) the production path runs —
+#: without it the eval measured a pre-gate number (fidelity gap C4).
+ModuleScorer = Callable[[np.ndarray, "Optional[np.ndarray]"], Optional[float]]
 
 #: The three defect classes the gold set labels, reported separately because a
 #: single roll-up recall hides that a detector may see diodes and miss cells.
@@ -169,17 +176,31 @@ def _score_frame(frame_path: pathlib.Path, scorer: ModuleScorer):
     ``{"box": [(x, y), ...], "score": float}`` for every module the scorer did
     NOT decline (score is not ``None``). The threshold sweep is applied later, so
     this heavy step runs once per frame regardless of how many thresholds.
+
+    The co-registered visible (``_V``) crop is warped per module and passed to the
+    scorer, so a gate-aware scorer runs the SAME RGB false-positive gates as
+    production. ``visible`` is best-effort: ``None`` when the frame has no ``_V``
+    sibling, exactly as on the production path.
     """
     from ml.inference.solar.thermal.module_crops import crop_to_array, crop_box_px
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        resolve_visible_frame,
+        warp_visible_to_crop,
+    )
 
     extraction, crops = _extract_and_crop(frame_path)
+    visible = resolve_visible_frame(extraction.provenance)
+    h, w = extraction.data.shape
     detections = []
     for crop in crops:
-        score = scorer(crop_to_array(extraction.data, crop))
+        thermal_crop = crop_to_array(extraction.data, crop)
+        box = crop_box_px(crop)
+        vis_crop = warp_visible_to_crop(visible, box, (h, w))
+        score = scorer(thermal_crop, vis_crop)
         if score is None:
             continue
         detections.append({
-            "box": [(float(x), float(y)) for x, y in crop_box_px(crop)],
+            "box": [(float(x), float(y)) for x, y in box],
             "score": float(score),
         })
     return len(crops), detections
@@ -280,9 +301,9 @@ def run(
     gt_dir : path
         The committed gold-set directory (``<id>.gt.json`` + ``MANIFEST.json``).
     scorer : ModuleScorer
-        One 256×256 °C crop -> optional defect score (see module docstring). This
-        is the ONLY thing that differs between the seg-head, the DefectClassifier,
-        and the anomaly detectors.
+        ``(thermal_crop, vis_crop) -> optional defect score`` (see module
+        docstring). This is the ONLY thing that differs between the seg-head, the
+        DefectClassifier, and the anomaly detectors.
     thresholds : iterable of float
         Score thresholds to sweep. Appropriate range depends on the scorer
         (0-1 for the seg-head / classifier confidences; open-ended for an anomaly

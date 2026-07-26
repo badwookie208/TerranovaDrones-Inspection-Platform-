@@ -356,6 +356,78 @@ def _classify_module(
     )
 
 
+def _gated_module_verdict(
+    head: Any,
+    thermal_crop: "np.ndarray",
+    vis_crop: "Optional[np.ndarray]",
+    extraction_provenance: dict,
+    *,
+    tenant_id: str,
+    mission_id: str,
+    site_id: str,
+    model_version: str,
+    source_type: str,
+) -> "tuple[Optional[_ModuleVerdict], str]":
+    """Classify ONE module crop and apply the production false-positive gates.
+
+    Returns ``(verdict, reason)``:
+      - ``reason == "kept"``     -> ``verdict`` is the surviving ``_ModuleVerdict``.
+      - anything else            -> ``verdict is None``; the module is dropped.
+        ``"no_detection"`` (head returned nothing), ``"below_floor"`` (sub-floor
+        single-cell texture), ``"reflection"`` (specular sun glint),
+        ``"ground"`` (bare dirt masked as a panel).
+
+    **This is the single source of the per-module keep/drop decision.** Both the
+    production path (``_detect_per_module``) and the gold-set eval scorer route
+    through it, so ``eval_report.json`` measures exactly the pipeline that ships —
+    not the raw classifier verdict. Before this helper existed the eval called
+    ``_classify_module`` directly and skipped all three gates, so its precision was
+    a pre-gate number and its single-cell recall counted GTs the shipped ΔT floor
+    drops (fidelity gap C4).
+
+    ``vis_crop`` may be ``None`` (no ``_V`` sibling for this frame); the RGB gates
+    handle that by declining to reject — identical to the production path, where
+    ``visible`` is best-effort and often ``None`` on ``_V``-less frames.
+    """
+    from ml.inference.solar.thermal.config import SINGLE_CELL_DELTA_T_MIN_C
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        is_ground_crop,
+        is_specular_reflection,
+    )
+
+    verdict = _classify_module(
+        head,
+        thermal_crop,
+        extraction_provenance,
+        tenant_id=tenant_id,
+        mission_id=mission_id,
+        site_id=site_id,
+        model_version=model_version,
+        source_type=source_type,
+    )
+    if verdict is None:
+        return None, "no_detection"
+    # Single-cell ΔT floor: a `single_cell` hint at <10 °C is thermal texture the
+    # classifier would still label single_cell_hotspot (bypassing its 20 °C IEC
+    # floor via the hint). Drop it here — still below the IEC floor, so no real
+    # defect is lost. (Multi-cell / cluster hints keep the generic 2 °C floor.)
+    if (
+        verdict.pattern_hint == "single_cell"
+        and abs(verdict.delta_t_c) < SINGLE_CELL_DELTA_T_MIN_C
+    ):
+        return None, "below_floor"
+    # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
+    # a near-white patch in the RGB crop (or peaks non-physically hot).
+    if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c):
+        return None, "reflection"
+    # Ground gate: the -candidate segmenter sometimes masks hot desert as a "panel
+    # row" (or draws a box loose enough to swallow inter-row dirt). Dirt reads
+    # tan/brown in the RGB crop where glass stays dark — reject it.
+    if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c):
+        return None, "ground"
+    return verdict, "kept"
+
+
 def _detect_per_module(
     head: Any,
     segmenter: Any,
@@ -388,14 +460,11 @@ def _detect_per_module(
         module_crops_from_mask,
     )
     from ml.inference.solar.thermal.crop_thumbnails import (
-        is_ground_crop,
-        is_specular_reflection,
         resolve_visible_frame,
         save_bgr_crop,
         save_thermal_crop,
         warp_visible_to_crop,
     )
-    from ml.inference.solar.thermal.config import SINGLE_CELL_DELTA_T_MIN_C
 
     # Reuse a precomputed panel mask when the caller has one (shared with the
     # soiling head so the segmenter runs once per frame); else segment here.
@@ -435,9 +504,17 @@ def _detect_per_module(
     n_ground = 0
     for crop in crops:
         thermal_crop = crop_to_array(temp_array, crop)
-        verdict = _classify_module(
+        box = crop_box_px(crop)
+        # Warp the visible crop once (reused by the gates AND the RGB thumbnail).
+        # `box` is in FRAME pixels and needs no geometry projection, so this is
+        # available before the WGS84 projection below.
+        vis_crop = warp_visible_to_crop(visible, box, (h, w))
+        # The SINGLE shared keep/drop decision — identical to the one the gold-set
+        # eval scorer runs, so the arbiter measures the shipped pipeline (C4).
+        verdict, reason = _gated_module_verdict(
             head,
             thermal_crop,
+            vis_crop,
             extraction_provenance,
             tenant_id=tenant_id,
             mission_id=mission_id,
@@ -445,19 +522,18 @@ def _detect_per_module(
             model_version=model_version,
             source_type=source_type,
         )
-        if verdict is None:
+        if reason == "no_detection":
             continue
-        # Single-cell ΔT floor: a `single_cell` hint at <10 °C is thermal texture the
-        # classifier would still label single_cell_hotspot (bypassing its 20 °C IEC
-        # floor via the hint). Drop it here — still below the IEC floor, so no real
-        # defect is lost. (Multi-cell / cluster hints keep the generic 2 °C floor.)
-        if (
-            verdict.pattern_hint == "single_cell"
-            and abs(verdict.delta_t_c) < SINGLE_CELL_DELTA_T_MIN_C
-        ):
+        if reason == "below_floor":
             n_below_floor += 1
             continue
-        box = crop_box_px(crop)
+        if reason == "reflection":
+            n_reflection += 1
+            continue
+        if reason == "ground":
+            n_ground += 1
+            continue
+        # reason == "kept": project the module box to WGS84 for the emitted record.
         geom = pixel_polygon_to_wgs84(
             box,
             geotransform,
@@ -468,21 +544,6 @@ def _detect_per_module(
         )
         if geom is None:
             dropped_geometry += 1
-            continue
-        # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
-        # a near-white patch in the RGB crop (or peaks non-physically hot). Warp the
-        # visible crop once — reused for the RGB thumbnail below.
-        vis_crop = warp_visible_to_crop(visible, box, (h, w))
-        if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c):
-            n_reflection += 1
-            continue
-        # Ground gate: the -candidate segmenter sometimes masks hot desert as a
-        # "panel row" (or draws a box loose enough to swallow inter-row dirt). Dirt
-        # reads tan/brown in the RGB crop where glass stays dark — reject it. (An
-        # interim FP filter; the durable fix is retraining the segmenter with the
-        # bare-desert frames as hard negatives.)
-        if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c):
-            n_ground += 1
             continue
         det = SolarDetection(
             tenant_id=tenant_id,
