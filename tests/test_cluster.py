@@ -28,8 +28,12 @@ import tomli_w
 from tnv.classify import ClassifiedAnomaly
 from tnv.cluster import (
     DEFAULT_SPATIAL_TOLERANCE_M,
+    MODULE_WIDTH_M,
+    NO_RTK_SPATIAL_TOLERANCE_M,
+    RTK_TOLERANCE_ACCURACY_MULTIPLIER,
     ClusteredAnomaly,
     cluster_anomalies,
+    derive_spatial_tolerance_m,
     is_cluster_primary_dict,
 )
 
@@ -225,6 +229,155 @@ def test_tighter_tolerance_isolates_more_clusters():
     fine = cluster_anomalies(list(anomalies), spatial_tolerance_m=0.5)
     assert len(coarse) == 1
     assert len(fine) == 2
+
+
+# --------------------------------------------------------------------------- #
+# derive_spatial_tolerance_m (gap-review C5)                                   #
+# --------------------------------------------------------------------------- #
+
+
+def test_derive_tolerance_none_rtk_info_falls_back_to_no_rtk_default():
+    """No detect_summary.json at all (Terra / hand-crafted path) →
+    unknown status, no fabricated accuracy, no-RTK default tolerance."""
+    tolerance, basis = derive_spatial_tolerance_m(None)
+    assert tolerance == NO_RTK_SPATIAL_TOLERANCE_M
+    assert basis["tolerance_basis"] == "unknown"
+    assert basis["rtk_status"] == "unknown"
+    assert basis["aggregate_horizontal_accuracy_m"] is None
+
+
+def test_derive_tolerance_empty_dict_falls_back_to_no_rtk_default():
+    tolerance, basis = derive_spatial_tolerance_m({})
+    assert tolerance == NO_RTK_SPATIAL_TOLERANCE_M
+    assert basis["tolerance_basis"] == "unknown"
+
+
+def test_derive_tolerance_no_rtk_status_uses_named_no_rtk_constant():
+    """status='no_rtk' (rtk_absent_acknowledged run) → the NEW named
+    constant, not a re-derivation — and it equals today's historical
+    default so behaviour on existing non-RTK fixtures is unchanged."""
+    rtk_info = {
+        "status": "no_rtk",
+        "pose_count": 1973,
+        "rtk_fix_count": 0,
+        "no_fix_count": 1973,
+        "accuracy_sample_count": 0,
+        "aggregate_horizontal_accuracy_m": None,
+    }
+    tolerance, basis = derive_spatial_tolerance_m(rtk_info)
+    assert tolerance == NO_RTK_SPATIAL_TOLERANCE_M
+    assert NO_RTK_SPATIAL_TOLERANCE_M == DEFAULT_SPATIAL_TOLERANCE_M
+    assert basis["tolerance_basis"] == "no_rtk"
+    assert basis["rtk_status"] == "no_rtk"
+    assert basis["pose_count"] == 1973
+
+
+def test_derive_tolerance_mixed_status_treated_as_no_rtk():
+    """Some frames fixed, some not → can't claim RTK accuracy for the
+    whole run; conservatively treated as no_rtk."""
+    rtk_info = {
+        "status": "mixed",
+        "pose_count": 100,
+        "rtk_fix_count": 60,
+        "no_fix_count": 40,
+        "accuracy_sample_count": 60,
+        "aggregate_horizontal_accuracy_m": 0.02,
+    }
+    tolerance, basis = derive_spatial_tolerance_m(rtk_info)
+    assert tolerance == NO_RTK_SPATIAL_TOLERANCE_M
+    assert basis["tolerance_basis"] == "no_rtk"
+    assert basis["rtk_status"] == "mixed"
+
+
+def test_derive_tolerance_rtk_status_uses_accuracy_formula():
+    """status='rtk' with a real accuracy sample → the
+    max(MODULE_WIDTH_M, k * accuracy) formula, not the no-RTK default."""
+    rtk_info = {
+        "status": "rtk",
+        "pose_count": 500,
+        "rtk_fix_count": 500,
+        "no_fix_count": 0,
+        "accuracy_sample_count": 500,
+        "aggregate_horizontal_accuracy_m": 0.03,  # 3 cm — sub-module-width
+    }
+    tolerance, basis = derive_spatial_tolerance_m(rtk_info)
+    expected = max(MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER * 0.03)
+    assert tolerance == expected
+    # 3cm accuracy is well under the module-width floor, so the floor wins.
+    assert tolerance == MODULE_WIDTH_M
+    assert basis["tolerance_basis"] == "rtk"
+    assert basis["rtk_status"] == "rtk"
+    assert basis["aggregate_horizontal_accuracy_m"] == 0.03
+
+
+def test_derive_tolerance_rtk_status_sloppy_accuracy_exceeds_module_floor():
+    """A sloppier (but still RTK-fixed) receiver — accuracy large enough
+    that k*accuracy exceeds the module-width floor — the formula, not the
+    floor, wins."""
+    rtk_info = {
+        "status": "rtk",
+        "pose_count": 10,
+        "rtk_fix_count": 10,
+        "no_fix_count": 0,
+        "accuracy_sample_count": 10,
+        "aggregate_horizontal_accuracy_m": 1.0,  # 1 m — sloppy for RTK
+    }
+    tolerance, basis = derive_spatial_tolerance_m(rtk_info)
+    assert tolerance == RTK_TOLERANCE_ACCURACY_MULTIPLIER * 1.0
+    assert tolerance > MODULE_WIDTH_M
+    assert basis["tolerance_basis"] == "rtk"
+
+
+def test_derive_tolerance_rtk_status_without_accuracy_sample_falls_back():
+    """RTK-fixed but the receiver never populated RtkStdLon — no number
+    to plug into the formula. Falls back to the no-RTK default WITHOUT
+    fabricating an accuracy, and is distinguishable (rtk_no_accuracy_sample)
+    from an actual non-RTK run."""
+    rtk_info = {
+        "status": "rtk",
+        "pose_count": 50,
+        "rtk_fix_count": 50,
+        "no_fix_count": 0,
+        "accuracy_sample_count": 0,
+        "aggregate_horizontal_accuracy_m": None,
+    }
+    tolerance, basis = derive_spatial_tolerance_m(rtk_info)
+    assert tolerance == NO_RTK_SPATIAL_TOLERANCE_M
+    assert basis["tolerance_basis"] == "rtk_no_accuracy_sample"
+    assert basis["rtk_status"] == "rtk"
+
+
+def test_derive_tolerance_malformed_rtk_info_degrades_gracefully():
+    """Never raises — a malformed rtk_info degrades to the no-RTK
+    default rather than propagating into the best-effort clustering
+    pass."""
+    tolerance, basis = derive_spatial_tolerance_m({
+        "status": "rtk",
+        "aggregate_horizontal_accuracy_m": "not-a-number",
+    })
+    assert tolerance == NO_RTK_SPATIAL_TOLERANCE_M
+    assert basis["tolerance_basis"] == "unknown"
+
+
+def test_cluster_anomalies_accepts_rtk_derived_tolerance():
+    """An RTK run's derived (tight) tolerance actually changes clustering
+    behaviour end-to-end through cluster_anomalies — not just returned by
+    derive_spatial_tolerance_m and ignored."""
+    rtk_info = {
+        "status": "rtk",
+        "pose_count": 2,
+        "rtk_fix_count": 2,
+        "no_fix_count": 0,
+        "accuracy_sample_count": 2,
+        "aggregate_horizontal_accuracy_m": 0.02,
+    }
+    tolerance, _ = derive_spatial_tolerance_m(rtk_info)
+    a1 = _anomaly("A-001", lat=32.0, lon=-102.0)
+    a2 = _anomaly("A-002", lat=32.000027, lon=-102.0)  # ~3m apart
+    clusters = cluster_anomalies([a1, a2], spatial_tolerance_m=tolerance)
+    # 3m > MODULE_WIDTH_M (~1.13m) tolerance → stays separate, unlike the
+    # 2.0m no-RTK default which would have merged these two.
+    assert len(clusters) == 2
 
 
 # --------------------------------------------------------------------------- #

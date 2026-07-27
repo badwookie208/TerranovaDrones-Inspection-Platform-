@@ -21,9 +21,25 @@ Outputs written:
 
 Publishability gate: when analysis/detect_summary.json (written by tnv.detect)
 marks the run unpublishable — the in-house model is scaffold/candidate, not
-`-prod` — the punch-list exports are routed to deliverable_unpublishable/ instead
-of deliverable/, so a non-prod detection can never reach a customer. A run with
-no detect_summary (Terra / hand-crafted raw_anomalies) is publishable.
+`-prod`, OR the run has no RTK fix (see gap-review C5 below) — the punch-list
+exports are routed to deliverable_unpublishable/ instead of deliverable/, so
+neither a non-prod detection nor a non-RTK anomaly count can ever reach a
+customer. A run with no detect_summary (Terra / hand-crafted raw_anomalies)
+is publishable.
+
+Gap-review C5 (2026-07-25, "gate customer deliverables on RTK"): non-RTK GPS
+error (~1-3 m) is comparable to the anomaly-dedup spatial tolerance, so the
+unique-anomaly count swings hard with small tolerance changes on a non-RTK
+run. Two things follow: (1) the dedup tolerance itself is derived per run
+from the site's RTK status (tnv.cluster.derive_spatial_tolerance_m) instead
+of always using the historical hardcoded default, and (2) a non-RTK run
+(tnv.detect's `rtk_absent_acknowledged` quality flag — the [rtk_gate]
+bypass=true downgrade of the blocking `rtk_lost` flag) is unpublishable, so
+its count never headlines a customer deliverable. It still analyzes fully —
+only the deliverable/ vs deliverable_unpublishable/ export split is gated —
+so a validation flight with [rtk_gate] bypass=true (e.g. permian-r1-full)
+keeps producing its (labelled, tolerance-dependent) count for internal
+review. See analysis/summary.json's `rtk_status` / `anomaly_count_caveat`.
 
 Run as module:
     python -m tnv.analyze <site_dir>
@@ -37,7 +53,7 @@ from pathlib import Path
 
 from .audit_log import emit as _audit_emit
 from .classify import RawAnomaly, ClassifiedAnomaly, classify
-from .cluster import ClusteredAnomaly, cluster_anomalies
+from .cluster import ClusteredAnomaly, cluster_anomalies, derive_spatial_tolerance_m
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .punchlist import export_all
@@ -120,7 +136,12 @@ def run(site_dir: Path) -> dict:
     # the punchlist see one defect per cluster instead of N adjacent-
     # frame observations. Best-effort — failures fall back to "no
     # clustering applied" so per-frame records flow through unchanged.
-    clusters = _apply_clustering(site_dir, cfg, classified)
+    #
+    # The dedup tolerance is derived from the run's RTK status (gap-review
+    # C5) rather than always using the hardcoded default — see
+    # tnv.cluster.derive_spatial_tolerance_m. tolerance_basis also drives
+    # the non-RTK count label stamped into summary.json below.
+    clusters, tolerance_basis = _apply_clustering(site_dir, cfg, classified)
 
     # 3. Write JSON for report.py
     analysis_dir = site_dir / "analysis"
@@ -130,6 +151,22 @@ def run(site_dir: Path) -> dict:
     anomalies_json.write_text(
         json.dumps([a.to_dict() for a in classified], indent=2),
         encoding="utf-8",
+    )
+
+    # Gap-review C5, item 3: label the anomaly count when its precision
+    # depends on the dedup tolerance rather than a real RTK-derived one.
+    # "no_rtk" / "mixed" are the tolerance-dependent statuses (see
+    # tnv.cluster.derive_spatial_tolerance_m docstring); "rtk" and
+    # "rtk_no_accuracy_sample" are genuine RTK fixes so are NOT labelled
+    # non-RTK even when the accuracy-based formula couldn't be applied.
+    # "unknown" (no detect_summary.json at all — Terra / hand-crafted
+    # raw_anomalies.json path) is also left unlabelled: there is no RTK
+    # signal to read, so claiming "non-RTK" would be a fabricated claim,
+    # not an observed one.
+    rtk_status = tolerance_basis.get("rtk_status", "unknown")
+    summary["rtk_status"] = rtk_status
+    summary["anomaly_count_caveat"] = (
+        "non-RTK — tolerance-dependent" if rtk_status in ("no_rtk", "mixed") else None
     )
     summary_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -178,13 +215,46 @@ def run(site_dir: Path) -> dict:
     }
 
 
+def _read_rtk_info(site_dir: Path) -> dict | None:
+    """Read the ``rtk`` block from ``analysis/detect_summary.json``
+    (written by :func:`tnv.detect._summarize_rtk`) if present.
+
+    Returns ``None`` on a missing/malformed/keyless summary — the Terra /
+    hand-crafted ``raw_anomalies.json`` path has no in-house detector and
+    so no per-frame RTK signal was ever captured; the caller
+    (:func:`tnv.cluster.derive_spatial_tolerance_m`) treats ``None`` the
+    same as ``status="unknown"`` rather than fabricating one.
+    """
+    summary_path = site_dir / "analysis" / "detect_summary.json"
+    if not summary_path.is_file():
+        return None
+    try:
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    rtk = data.get("rtk")
+    return rtk if isinstance(rtk, dict) else None
+
+
 def _apply_clustering(
     site_dir: Path,
     cfg: dict,
     classified: list[ClassifiedAnomaly],
-) -> list[ClusteredAnomaly]:
+) -> tuple[list[ClusteredAnomaly], dict]:
     """Cluster *classified* in place + emit
     ``analysis.anomalies_clustered`` (event #35).
+
+    The dedup ``spatial_tolerance_m`` is derived per run from the site's
+    RTK status (gap-review C5) via
+    :func:`tnv.cluster.derive_spatial_tolerance_m`, reading the ``rtk``
+    block :func:`tnv.detect._summarize_rtk` writes into
+    ``analysis/detect_summary.json``. A run with no detect_summary.json
+    (Terra / hand-crafted path) or no ``rtk`` block falls back to
+    :data:`tnv.cluster.NO_RTK_SPATIAL_TOLERANCE_M`, which is numerically
+    identical to the pre-C5 hardcoded default — existing fixtures/tests
+    without a detect_summary.json see unchanged clustering behaviour.
 
     Best-effort throughout. Cluster computation is pure-Python; the
     only failure path is the audit emit which is caught + logged.
@@ -192,14 +262,23 @@ def _apply_clustering(
     :func:`tnv.cluster.cluster_anomalies` (stamps cluster_id +
     cluster_size on every record) so the JSON write picks up the
     stamps automatically.
-    """
-    try:
-        clusters = cluster_anomalies(classified)
-    except Exception:  # pragma: no cover — clusterer is pure-Python
-        return []
 
-    _emit_clustered(site_dir, cfg, classified, clusters)
-    return clusters
+    Returns ``(clusters, tolerance_basis)`` — *clusters* is ``[]`` on a
+    clustering failure (matches the pre-C5 contract); *tolerance_basis*
+    is always the dict :func:`derive_spatial_tolerance_m` returned (even
+    on clustering failure) so ``tnv.analyze.run`` can still stamp the
+    non-RTK count label onto ``summary.json``.
+    """
+    rtk_info = _read_rtk_info(site_dir)
+    spatial_tolerance_m, tolerance_basis = derive_spatial_tolerance_m(rtk_info)
+
+    try:
+        clusters = cluster_anomalies(classified, spatial_tolerance_m=spatial_tolerance_m)
+    except Exception:  # pragma: no cover — clusterer is pure-Python
+        return [], tolerance_basis
+
+    _emit_clustered(site_dir, cfg, classified, clusters, spatial_tolerance_m, tolerance_basis)
+    return clusters, tolerance_basis
 
 
 def _read_publishability(site_dir: Path) -> tuple[bool, list[str]]:
@@ -272,8 +351,17 @@ def _emit_clustered(
     cfg: dict,
     classified: list[ClassifiedAnomaly],
     clusters: list[ClusteredAnomaly],
+    spatial_tolerance_m: float,
+    tolerance_basis: dict,
 ) -> None:
-    """Best-effort audit emit for ``analysis.anomalies_clustered``."""
+    """Best-effort audit emit for ``analysis.anomalies_clustered``.
+
+    *spatial_tolerance_m* + *tolerance_basis* (gap-review C5) are the
+    values :func:`tnv.cluster.derive_spatial_tolerance_m` returned for
+    this run — carried into ``details`` so compliance can see not just
+    the tolerance a run clustered at, but WHY (RTK-accuracy-derived vs
+    the non-RTK policy default vs unknown).
+    """
     if not clusters:
         return
     cluster_count = len(clusters)
@@ -282,7 +370,6 @@ def _emit_clustered(
     avg_cluster_size = (
         total_anomalies / cluster_count if cluster_count else 0.0
     )
-    from .cluster import DEFAULT_SPATIAL_TOLERANCE_M
 
     try:
         detect_cfg = cfg.get("detect", {}) if isinstance(cfg.get("detect"), dict) else {}
@@ -301,7 +388,13 @@ def _emit_clustered(
                 "dedupped_anomaly_count": cluster_count,
                 "max_cluster_size": max_cluster_size,
                 "avg_cluster_size": avg_cluster_size,
-                "spatial_tolerance_m": DEFAULT_SPATIAL_TOLERANCE_M,
+                "spatial_tolerance_m": spatial_tolerance_m,
+                "tolerance_basis": tolerance_basis.get("tolerance_basis"),
+                "rtk_status": tolerance_basis.get("rtk_status"),
+                "rtk_pose_count": tolerance_basis.get("pose_count"),
+                "aggregate_horizontal_accuracy_m": tolerance_basis.get(
+                    "aggregate_horizontal_accuracy_m"
+                ),
             },
         )
     except Exception:  # pragma: no cover — best-effort
