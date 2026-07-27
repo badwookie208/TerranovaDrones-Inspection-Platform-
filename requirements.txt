@@ -74,7 +74,7 @@ pytest-qt==4.5.0
 # uvicorn==0.51.0 was already a transitive dep via streamlit; pinning
 # both explicitly so the field-tablet server doesn't drift on env
 # refreshes.
-fastapi==0.139.0
+fastapi==0.140.1
 uvicorn==0.51.0
 # httpx pulled in for fastapi.testclient.TestClient (which we use to drive
 # the field-tablet endpoints in tests without binding a real port).
