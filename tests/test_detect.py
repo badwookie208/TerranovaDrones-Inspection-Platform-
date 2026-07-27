@@ -43,6 +43,7 @@ from tnv.detect import (
     _should_emit_iec_validity_warning,
     _should_warn_missing_distance,
     _should_warn_missing_sdk_binding,
+    _summarize_rtk,
     cli,
 )
 
@@ -207,6 +208,107 @@ def test_unpublishable_reasons_multiple_issues_accumulate() -> None:
     assert any("model version" in r for r in reasons)
     assert any("extractor version" in r for r in reasons)
     assert any("Blocking quality flag" in r for r in reasons)
+
+
+def test_unpublishable_reasons_flags_no_rtk_run() -> None:
+    """Gap-review C5: rtk_absent_acknowledged ([rtk_gate] bypass=true
+    downgrade of the blocking rtk_lost flag) makes the run unpublishable
+    even though it is NOT a BLOCKING_FLAGS member — the point of the
+    bypass is that it still analyzes; it must not still deliver."""
+    reasons = _build_unpublishable_reasons(
+        rich_records=[_fake_detection("hotspot_unet-0.1.0-prod")],
+        seen_extractor_versions={"solar-0.1.0-prod"},
+        union_quality_flags={"rtk_absent_acknowledged"},
+        total_extractions=1,
+    )
+    assert any("rtk_absent_acknowledged" in r for r in reasons)
+    assert any("tolerance-dependent" in r for r in reasons)
+
+
+def test_unpublishable_reasons_rtk_absent_not_confused_with_blocking() -> None:
+    """rtk_absent_acknowledged is deliberately NOT in BLOCKING_FLAGS (that
+    would defeat the bypass's entire purpose of letting a no-RTK flight
+    analyze) — confirm the reason fires from the dedicated C5 check, not
+    a drifted BLOCKING_FLAGS membership."""
+    from thermography.extract.solar import BLOCKING_FLAGS
+    assert "rtk_absent_acknowledged" not in BLOCKING_FLAGS
+    reasons = _build_unpublishable_reasons(
+        rich_records=[_fake_detection("hotspot_unet-0.1.0-prod")],
+        seen_extractor_versions={"solar-0.1.0-prod"},
+        union_quality_flags={"rtk_absent_acknowledged"},
+        total_extractions=1,
+    )
+    assert not any("Blocking quality flag" in r for r in reasons)
+    assert any("rtk_absent_acknowledged" in r for r in reasons)
+
+
+def test_unpublishable_reasons_no_rtk_flag_stays_clean() -> None:
+    """An RTK-fixed (or Terra/ortho, no rtk flag at all) run is not
+    penalised by the C5 check."""
+    reasons = _build_unpublishable_reasons(
+        rich_records=[_fake_detection("hotspot_unet-0.1.0-prod")],
+        seen_extractor_versions={"solar-0.1.0-prod"},
+        union_quality_flags={"ambient_too_cold"},
+        total_extractions=1,
+    )
+    assert reasons == []
+
+
+# --------------------------------------------------------------------------- #
+# _summarize_rtk (gap-review C5)                                              #
+# --------------------------------------------------------------------------- #
+
+
+def test_summarize_rtk_no_poses_is_unknown() -> None:
+    """validated_ortho path (capture_pose always None) or an empty run —
+    no signal to read, so status is 'unknown', not a fabricated claim."""
+    rtk = _summarize_rtk(
+        rtk_fix_count=0, rtk_no_fix_count=0, horizontal_accuracy_samples=[],
+    )
+    assert rtk["status"] == "unknown"
+    assert rtk["pose_count"] == 0
+    assert rtk["aggregate_horizontal_accuracy_m"] is None
+
+
+def test_summarize_rtk_all_fixed_is_rtk() -> None:
+    rtk = _summarize_rtk(
+        rtk_fix_count=5, rtk_no_fix_count=0,
+        horizontal_accuracy_samples=[0.02, 0.03, 0.025],
+    )
+    assert rtk["status"] == "rtk"
+    assert rtk["pose_count"] == 5
+    assert rtk["accuracy_sample_count"] == 3
+    assert rtk["aggregate_horizontal_accuracy_m"] == pytest.approx(0.025)
+
+
+def test_summarize_rtk_all_no_fix_is_no_rtk() -> None:
+    rtk = _summarize_rtk(
+        rtk_fix_count=0, rtk_no_fix_count=1973, horizontal_accuracy_samples=[],
+    )
+    assert rtk["status"] == "no_rtk"
+    assert rtk["pose_count"] == 1973
+    assert rtk["no_fix_count"] == 1973
+
+
+def test_summarize_rtk_mixed_fix_and_no_fix_is_mixed() -> None:
+    rtk = _summarize_rtk(
+        rtk_fix_count=3, rtk_no_fix_count=2, horizontal_accuracy_samples=[0.05],
+    )
+    assert rtk["status"] == "mixed"
+    assert rtk["rtk_fix_count"] == 3
+    assert rtk["no_fix_count"] == 2
+
+
+def test_summarize_rtk_accuracy_samples_independent_of_fix_status() -> None:
+    """Accuracy samples aggregate across all posed frames regardless of
+    fix status (a receiver can report an accuracy estimate in RTK float,
+    not just RTK fixed)."""
+    rtk = _summarize_rtk(
+        rtk_fix_count=1, rtk_no_fix_count=1,
+        horizontal_accuracy_samples=[0.1, 0.3],
+    )
+    assert rtk["accuracy_sample_count"] == 2
+    assert rtk["aggregate_horizontal_accuracy_m"] == pytest.approx(0.2)
 
 
 # --------------------------------------------------------------------------- #

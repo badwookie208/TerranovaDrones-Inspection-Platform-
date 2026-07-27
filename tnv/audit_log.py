@@ -296,6 +296,23 @@ _SCHEMA_VERSION: int = 1
 #: coverage drift across runs by querying max_cluster_size + the dedup ratio.
 #: Best-effort emit — failures are caught + logged so an audit-log write
 #: error never breaks analyze.
+#: Gap-review C5 (2026-07-25) added four fields carrying WHY
+#: ``spatial_tolerance_m`` has the value it does —
+#: ``tnv.cluster.derive_spatial_tolerance_m``'s basis:
+#:   ``tolerance_basis`` — one of ``"rtk"`` (accuracy-derived formula
+#:     applied), ``"rtk_no_accuracy_sample"`` (RTK-fixed but the
+#:     receiver never reported a std-dev, so fell back to the no-RTK
+#:     default), ``"no_rtk"`` (the non-RTK/mixed policy default —
+#:     tolerance-dependent, the count is not a precise figure), or
+#:     ``"unknown"`` (no detect_summary.json / no rtk block — Terra /
+#:     hand-crafted raw_anomalies.json path).
+#:   ``rtk_status`` — the underlying ``tnv.detect._summarize_rtk``
+#:     status (``"rtk"`` / ``"no_rtk"`` / ``"mixed"`` / ``"unknown"``).
+#:   ``rtk_pose_count`` — number of extraction frames with a capture
+#:     pose this run's RTK aggregate was computed over.
+#:   ``aggregate_horizontal_accuracy_m`` — mean 1-sigma horizontal GPS
+#:     accuracy across posed frames that reported one; ``None`` when
+#:     no frame did (even on an RTK-fixed run).
 #: ``ai_assistance.query`` (added 2026-06-06 by PR α'' of the
 #: adaptive-assistant arc) emitted from :func:`tnv.ai.emit_query_event`
 #: once per AI-assistance call attempted — regardless of outcome

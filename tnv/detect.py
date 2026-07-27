@@ -26,6 +26,18 @@ intentionally differs from methane's handling, where the deliverable exports
 are the "last mile" and can be safely rerouted to deliverable_unpublishable/.
 For solar, the IEC punchlist gate in tnv/punchlist.py is the customer-facing
 barrier — not the raw-anomaly file.
+
+RTK gate (gap-review C5, 2026-07-25): detect_summary.json's `rtk` block
+(built by `_summarize_rtk`) aggregates each extraction's
+`SolarCapturePose.rtk_fix` / `horizontal_accuracy_m` across the run —
+metadata that used to be discarded after georeferencing. `tnv.analyze`
+reads it to derive the anomaly-dedup spatial tolerance
+(`tnv.cluster.derive_spatial_tolerance_m`). Separately,
+`_build_unpublishable_reasons` marks a run unpublishable when
+`rtk_absent_acknowledged` (the `[rtk_gate] bypass=true` downgrade of the
+blocking `rtk_lost` flag — see `_resolve_rtk_gate`) is present: a non-RTK
+run's anomaly count is tolerance-dependent and must not reach a customer
+deliverable, even though the bypass still lets it analyze.
 """
 from __future__ import annotations
 
@@ -745,7 +757,95 @@ def _build_unpublishable_reasons(
             "Extractor yielded zero extractions — no data to publish."
         )
 
+    # No-RTK gate (gap-review C5, owner decision 2026-07-25): a site flown
+    # without RTK gets `rtk_absent_acknowledged` (the soft downgrade of the
+    # blocking `rtk_lost` flag applied when [rtk_gate].bypass=true — see
+    # tnv.detect._resolve_rtk_gate). That bypass exists to let a no-RTK
+    # flight ANALYZE (the whole point of the downgrade from blocking
+    # `rtk_lost`); it was never meant to authorize the resulting anomaly
+    # count/coordinates reaching a customer. Non-RTK GPS error (1-3 m)
+    # exceeds tnv.cluster's merge tolerance, so the anomaly COUNT on a
+    # non-RTK run is tolerance-dependent (observed ~15x swing on Permian
+    # R1) and must never headline a customer deliverable. This reason
+    # routes the run to deliverable_unpublishable/ exactly like any other
+    # unpublishable reason — analysis still runs in full (this function
+    # only gates the deliverable/ vs deliverable_unpublishable/ export
+    # split downstream in tnv.analyze.run), so permian-r1-full and other
+    # [rtk_gate] bypass=true validation flights keep analyzing; only their
+    # customer-facing delivery is blocked.
+    if "rtk_absent_acknowledged" in union_quality_flags:
+        reasons.append(
+            "No RTK fix (rtk_absent_acknowledged): this run's anomaly "
+            "coordinates are ~1-3 m GPS-grade, not RTK. The anomaly count "
+            "is tolerance-dependent (dedup merge distance materially "
+            "changes the count) and must not be delivered to a customer "
+            "as a precise figure. The run remains fully analyzable for "
+            "internal / validation review."
+        )
+
     return reasons
+
+
+def _summarize_rtk(
+    *,
+    rtk_fix_count: int,
+    rtk_no_fix_count: int,
+    horizontal_accuracy_samples: list[float],
+) -> dict:
+    """Aggregate the run's per-frame RTK signal into the ``rtk`` block of
+    ``detect_summary.json`` (gap-review C5).
+
+    This is the ONLY place ``SolarCapturePose.rtk_fix`` /
+    ``horizontal_accuracy_m`` survive past the per-frame extraction loop —
+    see the Step 4 accumulation above. Without this, RTK status/accuracy
+    was extraction-time-only metadata, unreachable at ``tnv.analyze`` time
+    (which reads only ``analysis/raw_anomalies.json`` +
+    ``analysis/detect_summary.json``).
+
+    ``status`` values:
+      - ``"rtk"``     — every posed frame reported ``rtk_fix=True``.
+      - ``"no_rtk"``  — every posed frame reported ``rtk_fix=False``.
+      - ``"mixed"``   — some frames fixed, some not. Treated as no_rtk by
+        the tolerance-derivation + delivery-gate logic downstream (a run
+        that can't guarantee RTK accuracy across every frame can't claim
+        it for the run as a whole) — see
+        :func:`tnv.cluster.derive_spatial_tolerance_m`.
+      - ``"unknown"`` — no posed frames at all (validated_ortho path,
+        whose ``capture_pose`` is always ``None`` — Terra/Pix4D bake
+        georeferencing in upstream — or a hand-crafted/Terra-legacy
+        ``raw_anomalies.json`` with no ``detect_summary.json`` at all).
+
+    ``aggregate_horizontal_accuracy_m`` is the arithmetic mean of every
+    frame's ``horizontal_accuracy_m`` where the EXIF field was present
+    (regardless of fix status — a receiver can report a std-dev estimate
+    while in RTK float, not just RTK fixed). ``None`` when no frame
+    reported one, which happens even on ``status="rtk"`` runs if the
+    aircraft's GPS module doesn't populate ``drone-dji:RtkStdLon``.
+    """
+    pose_count = rtk_fix_count + rtk_no_fix_count
+    if pose_count == 0:
+        status = "unknown"
+    elif rtk_no_fix_count == 0:
+        status = "rtk"
+    elif rtk_fix_count == 0:
+        status = "no_rtk"
+    else:
+        status = "mixed"
+
+    aggregate_h_acc = (
+        sum(horizontal_accuracy_samples) / len(horizontal_accuracy_samples)
+        if horizontal_accuracy_samples
+        else None
+    )
+
+    return {
+        "status": status,
+        "pose_count": pose_count,
+        "rtk_fix_count": rtk_fix_count,
+        "no_fix_count": rtk_no_fix_count,
+        "accuracy_sample_count": len(horizontal_accuracy_samples),
+        "aggregate_horizontal_accuracy_m": aggregate_h_acc,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1105,6 +1205,21 @@ def _run_detect_body(
     radiometric_mean_c_sum: float = 0.0
     radiometric_frames_with_stats: int = 0
 
+    # RTK / accuracy accumulators (gap-review C5). `extraction.capture_pose`
+    # (thermography.extract.solar.contract.SolarCapturePose) carries
+    # `rtk_fix` + `horizontal_accuracy_m` per rjpeg_frame extraction but was
+    # previously discarded after georeferencing — never persisted past this
+    # loop. Surfacing it here + into detect_summary.json (Step 6) is what
+    # makes RTK status/accuracy reachable at tnv.analyze time for the
+    # per-run dedup-tolerance derivation (tnv.cluster.derive_spatial_tolerance_m).
+    # None (ortho path; capture_pose is always None for validated_ortho —
+    # see thermography.extract.solar.contract.SolarThermalExtraction
+    # docstring) contributes to neither counter, so an ortho run's
+    # rtk_pose_count stays 0 and tnv.analyze treats it as "unknown" basis.
+    rtk_fix_count: int = 0
+    rtk_no_fix_count: int = 0
+    rtk_horizontal_accuracy_samples: list[float] = []
+
     try:
         for extraction in extraction_iter:
             # Tenant/site/mission cross-check per yield — hard raise
@@ -1121,6 +1236,20 @@ def _run_detect_body(
             if ev:
                 seen_extractor_versions.add(ev)
             seen_quality_flags.update(extraction.quality_flags)
+
+            # RTK / accuracy accumulation (gap-review C5). Runs regardless of
+            # the blocking-quality-gate outcome below — a frame with a
+            # degraded/absent fix is exactly the data point this aggregate
+            # needs to see, not one to skip.
+            _pose = extraction.capture_pose
+            if _pose is not None:
+                if getattr(_pose, "rtk_fix", False):
+                    rtk_fix_count += 1
+                else:
+                    rtk_no_fix_count += 1
+                _h_acc = getattr(_pose, "horizontal_accuracy_m", None)
+                if _h_acc is not None:
+                    rtk_horizontal_accuracy_samples.append(float(_h_acc))
 
             if extraction.has_blocking_quality_issue():
                 any_blocking_gate_fired = True
@@ -1356,6 +1485,12 @@ def _run_detect_body(
 
     model_versions_used = sorted({d.model_version for d in rich_records})
 
+    rtk_summary = _summarize_rtk(
+        rtk_fix_count=rtk_fix_count,
+        rtk_no_fix_count=rtk_no_fix_count,
+        horizontal_accuracy_samples=rtk_horizontal_accuracy_samples,
+    )
+
     detect_summary = {
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
@@ -1391,6 +1526,7 @@ def _run_detect_body(
         "unpublishable_reasons": unpublishable_reasons,
         "quality_flags": sorted(seen_quality_flags),
         "any_blocking_gate_fired": any_blocking_gate_fired,
+        "rtk": rtk_summary,
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     detect_summary_json.write_text(

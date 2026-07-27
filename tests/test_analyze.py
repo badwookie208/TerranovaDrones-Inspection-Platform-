@@ -421,3 +421,212 @@ def test_run_publishable_when_detect_summary_says_publishable(tmp_path) -> None:
     assert result["unpublishable"] is False
     assert (site_dir / "deliverable").is_dir()
     assert not (site_dir / "deliverable_unpublishable").exists()
+
+
+# --------------------------------------------------------------------------- #
+# RTK gate + tolerance derivation (gap-review C5, 2026-07-25)                  #
+# --------------------------------------------------------------------------- #
+
+
+def _write_detect_summary_with_rtk(
+    site_dir: Path,
+    *,
+    unpublishable: bool,
+    reasons: list | None = None,
+    rtk: dict | None = None,
+) -> None:
+    (site_dir / "analysis").mkdir(parents=True, exist_ok=True)
+    (site_dir / "analysis" / "detect_summary.json").write_text(
+        json.dumps(
+            {
+                "detection_count": 2,
+                "unpublishable": unpublishable,
+                "unpublishable_reasons": reasons or [],
+                "rtk": rtk,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _no_rtk_block(pose_count: int = 2) -> dict:
+    return {
+        "status": "no_rtk",
+        "pose_count": pose_count,
+        "rtk_fix_count": 0,
+        "no_fix_count": pose_count,
+        "accuracy_sample_count": 0,
+        "aggregate_horizontal_accuracy_m": None,
+    }
+
+
+def _rtk_block(accuracy_m: float, pose_count: int = 2) -> dict:
+    return {
+        "status": "rtk",
+        "pose_count": pose_count,
+        "rtk_fix_count": pose_count,
+        "no_fix_count": 0,
+        "accuracy_sample_count": pose_count,
+        "aggregate_horizontal_accuracy_m": accuracy_m,
+    }
+
+
+def test_read_rtk_info_missing_summary_is_none(tmp_path) -> None:
+    from tnv.analyze import _read_rtk_info
+    assert _read_rtk_info(tmp_path) is None
+
+
+def test_read_rtk_info_reads_block(tmp_path) -> None:
+    from tnv.analyze import _read_rtk_info
+    (tmp_path / "analysis").mkdir(parents=True)
+    (tmp_path / "analysis" / "detect_summary.json").write_text(
+        json.dumps({"rtk": _no_rtk_block()}), encoding="utf-8"
+    )
+    rtk = _read_rtk_info(tmp_path)
+    assert rtk["status"] == "no_rtk"
+
+
+def test_run_no_rtk_run_is_unpublishable_and_labelled(tmp_path) -> None:
+    """A run whose detect_summary.json declares rtk_absent_acknowledged
+    (a no-RTK, [rtk_gate] bypass=true flight, e.g. permian-r1-full) must
+    be unpublishable — routed to deliverable_unpublishable/, never
+    deliverable/ — while summary.json still carries the (labelled) count
+    for internal review."""
+    site_dir = _make_site(tmp_path)
+    _write_detect_summary_with_rtk(
+        site_dir,
+        unpublishable=True,
+        reasons=[
+            "No RTK fix (rtk_absent_acknowledged): tolerance-dependent count."
+        ],
+        rtk=_no_rtk_block(),
+    )
+    result = run(site_dir)
+
+    assert result["unpublishable"] is True
+    assert result["deliverable_dir"].endswith("deliverable_unpublishable")
+    assert not (site_dir / "deliverable").exists()
+    # Analysis still ran in full — anomalies.json + summary.json exist with
+    # the real (flagged) count, not an empty/blocked run.
+    summary = json.loads(Path(result["summary_json"]).read_text(encoding="utf-8"))
+    assert summary["anomaly_count"] == 2
+    assert summary["rtk_status"] == "no_rtk"
+    assert summary["anomaly_count_caveat"] == "non-RTK — tolerance-dependent"
+
+
+def test_run_rtk_run_is_publishable_and_unlabelled(tmp_path) -> None:
+    site_dir = _make_site(tmp_path)
+    _write_detect_summary_with_rtk(
+        site_dir, unpublishable=False, rtk=_rtk_block(0.03),
+    )
+    result = run(site_dir)
+
+    assert result["unpublishable"] is False
+    assert (site_dir / "deliverable").is_dir()
+    summary = json.loads(Path(result["summary_json"]).read_text(encoding="utf-8"))
+    assert summary["rtk_status"] == "rtk"
+    assert summary["anomaly_count_caveat"] is None
+
+
+def test_run_no_detect_summary_leaves_count_unlabelled(tmp_path) -> None:
+    """Terra / hand-crafted raw_anomalies.json path (no detect_summary.json
+    at all) — no RTK signal exists to read, so the count is NOT claimed
+    non-RTK (that would be a fabricated claim)."""
+    site_dir = _make_site(tmp_path)
+    result = run(site_dir)
+    summary = json.loads(Path(result["summary_json"]).read_text(encoding="utf-8"))
+    assert summary["rtk_status"] == "unknown"
+    assert summary["anomaly_count_caveat"] is None
+    assert result["unpublishable"] is False
+    assert (site_dir / "deliverable").is_dir()
+
+
+def test_run_rtk_derived_tolerance_changes_clustering(tmp_path) -> None:
+    """An RTK run's tight accuracy-derived tolerance keeps two anomalies
+    ~3m apart from merging, unlike the no-RTK 2.0m default which would
+    merge them (mirrors tnv.cluster's boundary tests, exercised through
+    the real analyze.run() -> detect_summary.json wiring)."""
+    site_dir = _make_site(tmp_path)
+    # Two distinct raw anomalies ~1.5m apart, same class (pattern_hints
+    # both resolve to bypass_diode via "substring"). ~1.5m is BELOW the
+    # no-RTK 2.0m default (would merge) but ABOVE the RTK-derived
+    # ~1.13m module-width-floor tolerance (stays separate).
+    raws = [
+        {
+            "id": "a-1", "lat": 31.97582, "lon": -102.07731,
+            "delta_t_c": 22.0, "inverter_id": "INV-03", "string_id": "STR-12",
+            "pattern_hints": ["substring"],
+        },
+        {
+            "id": "a-2", "lat": 31.9758335, "lon": -102.07731,  # ~1.5m north
+            "delta_t_c": 22.0, "inverter_id": "INV-03", "string_id": "STR-12",
+            "pattern_hints": ["substring"],
+        },
+    ]
+    (site_dir / "analysis" / "raw_anomalies.json").write_text(
+        json.dumps(raws), encoding="utf-8"
+    )
+    _write_detect_summary_with_rtk(
+        site_dir, unpublishable=False, rtk=_rtk_block(0.03, pose_count=2),
+    )
+    result = run(site_dir)
+    anomalies = json.loads(Path(result["anomalies_json"]).read_text(encoding="utf-8"))
+    cluster_ids = {a["cluster_id"] for a in anomalies}
+    # RTK-derived tolerance (~1.13m module-width floor) is under the
+    # ~1.5m separation, so these stay distinct clusters.
+    assert len(cluster_ids) == 2
+
+
+def test_run_no_rtk_default_tolerance_still_merges_adjacent_frames(tmp_path) -> None:
+    """Sanity check for the above: the SAME ~1.5m-apart anomalies DO merge
+    under the no-RTK 2.0m default tolerance — confirms the RTK-derived
+    tolerance in the prior test is actually doing something, not just
+    coincidentally producing 2 clusters."""
+    site_dir = _make_site(tmp_path)
+    raws = [
+        {
+            "id": "a-1", "lat": 31.97582, "lon": -102.07731,
+            "delta_t_c": 22.0, "inverter_id": "INV-03", "string_id": "STR-12",
+            "pattern_hints": ["substring"],
+        },
+        {
+            "id": "a-2", "lat": 31.9758335, "lon": -102.07731,  # ~1.5m north
+            "delta_t_c": 22.0, "inverter_id": "INV-03", "string_id": "STR-12",
+            "pattern_hints": ["substring"],
+        },
+    ]
+    (site_dir / "analysis" / "raw_anomalies.json").write_text(
+        json.dumps(raws), encoding="utf-8"
+    )
+    # No detect_summary.json at all → NO_RTK_SPATIAL_TOLERANCE_M (2.0m).
+    result = run(site_dir)
+    anomalies = json.loads(Path(result["anomalies_json"]).read_text(encoding="utf-8"))
+    cluster_ids = {a["cluster_id"] for a in anomalies}
+    assert len(cluster_ids) == 1
+
+
+def test_analysis_anomalies_clustered_event_carries_tolerance_basis(tmp_path) -> None:
+    """Audit event #35 (analysis.anomalies_clustered) carries the C5
+    basis fields, not just the bare tolerance."""
+    site_dir = _make_site(tmp_path)
+    _write_detect_summary_with_rtk(
+        site_dir, unpublishable=False, rtk=_rtk_block(0.05, pose_count=2),
+    )
+    run(site_dir)
+    audit_path = site_dir / "analysis" / "audit_log.jsonl"
+    events = [
+        json.loads(line)
+        for line in audit_path.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    clustered = [e for e in events if e["event_type"] == "analysis.anomalies_clustered"]
+    assert len(clustered) == 1
+    details = clustered[0]["details"]
+    assert details["tolerance_basis"] == "rtk"
+    assert details["rtk_status"] == "rtk"
+    assert details["rtk_pose_count"] == 2
+    assert details["aggregate_horizontal_accuracy_m"] == 0.05
+    from tnv.cluster import MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER
+    assert details["spatial_tolerance_m"] == max(
+        MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER * 0.05
+    )

@@ -58,7 +58,55 @@ if TYPE_CHECKING:
 #: adjacent-frame overlap at 40m AGL with 80% side overlap covers
 #: ~0.2m steps. 2.0m catches the same physical defect across ~10
 #: adjacent frames without false-merging neighbouring modules.
+#:
+#: Gap-review C5 (2026-07-25): this value is also the policy default for
+#: a **non-RTK** run — see :data:`NO_RTK_SPATIAL_TOLERANCE_M`, which is
+#: literally this constant under a name that says what it means for the
+#: count. Non-RTK GPS error (~1-3 m) is comparable to this tolerance, so
+#: the resulting unique-anomaly count swings hard with small changes to
+#: the tolerance (observed ~15x swing on the Permian R1 no-RTK flight,
+#: 24,462 raw detections -> 770 @ 2.0m vs 11,285 @ a tighter value). This
+#: constant intentionally does NOT change — see
+#: :func:`derive_spatial_tolerance_m` for the RTK-accuracy-derived value
+#: used when the run's capture poses report an RTK fix.
 DEFAULT_SPATIAL_TOLERANCE_M: float = 2.0
+
+#: PV module short-side width in metres — the physical floor below which
+#: two detections can't be on genuinely distinct modules (so it's always
+#: safe, even under a tight RTK-accuracy-derived tolerance, to merge them).
+#: Mirrors ``ml.inference.solar.thermal.module_crops.MODULE_SHORT_M``
+#: (1.13 m, measured from the IRSAD hand-labelled row polygons — see that
+#: module's docstring). Duplicated here rather than imported: this module
+#: is intentionally pure-Python / no-IO / never-raises (see module
+#: docstring above), and importing ``ml.inference.solar.thermal`` pulls in
+#: numpy/shapely for a single float. Keep in sync if MODULE_SHORT_M moves.
+MODULE_WIDTH_M: float = 1.13
+
+#: Tolerance (metres) for a run whose GPS geolocation is NOT RTK-derived —
+#: a ``[rtk_gate] bypass=true`` flight (``rtk_absent_acknowledged``), a
+#: run with a genuinely lost/degraded fix, or a run whose RTK status can't
+#: be determined at all (validated_ortho — Terra/Pix4D bake georeferencing
+#: in upstream, no per-frame ``capture_pose`` — or a legacy/hand-crafted
+#: ``raw_anomalies.json`` with no ``detect_summary.json``). Equal to
+#: :data:`DEFAULT_SPATIAL_TOLERANCE_M` by design — gap-review C5 preserves
+#: today's internal dedup behaviour for every non-RTK run rather than
+#: inventing a new number; a named constant (instead of reusing
+#: ``DEFAULT_SPATIAL_TOLERANCE_M`` directly at call sites) is what lets
+#: :func:`derive_spatial_tolerance_m`'s callers document *why* this value
+#: was chosen: "tolerance-dependent, count not reliable" — see
+#: ``tnv.analyze._apply_clustering``.
+NO_RTK_SPATIAL_TOLERANCE_M: float = DEFAULT_SPATIAL_TOLERANCE_M
+
+#: Multiplier applied to a run's aggregate 1-sigma horizontal GPS accuracy
+#: (``SolarCapturePose.horizontal_accuracy_m``, sourced from the
+#: ``drone-dji:RtkStdLon`` EXIF tag) to derive an RTK run's merge-distance
+#: tolerance. k=2 covers the ~sqrt(2)*accuracy expected separation between
+#: two independent same-accuracy fixes of one physical point (two RTK-
+#: fixed observations of the same defect from adjacent frames), plus
+#: headroom for boresight/DSM-projection error on top of the raw GPS
+#: std-dev, while staying well under the ~1.13 m module pitch so
+#: neighbouring modules don't false-merge on a well-behaved RTK receiver.
+RTK_TOLERANCE_ACCURACY_MULTIPLIER: float = 2.0
 
 #: Higher rank = worse severity. Mirrors
 #: :data:`tnv.yoy.anomaly_matcher._SEVERITY_RANK` so cluster primary
@@ -161,6 +209,97 @@ def cluster_anomalies(
 
     clusters.sort(key=lambda c: c.primary.id)
     return clusters
+
+
+def derive_spatial_tolerance_m(rtk_info: dict | None) -> tuple[float, dict]:
+    """Derive the per-run :func:`cluster_anomalies` tolerance from the
+    run's RTK status (gap-review C5, owner decision 2026-07-25: gate
+    customer deliverables on RTK).
+
+    *rtk_info* is the ``rtk`` block :mod:`tnv.detect` writes into
+    ``analysis/detect_summary.json`` (``tnv.detect._summarize_rtk``):
+    ``status`` (``"rtk"`` / ``"no_rtk"`` / ``"mixed"`` / ``"unknown"``),
+    ``pose_count``, ``rtk_fix_count``, ``no_fix_count``,
+    ``accuracy_sample_count``, ``aggregate_horizontal_accuracy_m``.
+    ``None`` — no ``detect_summary.json`` at all (the Terra / hand-crafted
+    ``raw_anomalies.json`` path, which has no in-house detector and so no
+    RTK signal to read) — is handled the same as ``status="unknown"``:
+    this function never fabricates an accuracy it wasn't given.
+
+    Formula:
+      - **RTK** (``status == "rtk"``) with a numeric
+        ``aggregate_horizontal_accuracy_m``::
+
+            tolerance_m = max(MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER * accuracy_m)
+
+        The :data:`MODULE_WIDTH_M` floor keeps two detections on the SAME
+        module merging even when the receiver reports sub-centimetre
+        accuracy; the multiplier scales the tolerance up for a sloppier
+        (but still RTK-fixed) receiver.
+      - **RTK** with no accuracy sample (the receiver never populated
+        ``drone-dji:RtkStdLon``) — the formula has nothing to multiply, so
+        this function does not invent an accuracy: falls back to
+        :data:`NO_RTK_SPATIAL_TOLERANCE_M` with
+        ``tolerance_basis="rtk_no_accuracy_sample"`` (distinct from
+        ``"no_rtk"`` — the run IS RTK-fixed, just under-instrumented).
+      - **no_rtk / mixed / unknown / missing** — :data:`NO_RTK_SPATIAL_TOLERANCE_M`.
+        ``"mixed"`` (some frames fixed, some not) is treated as no_rtk: a
+        run that can't guarantee RTK accuracy on every frame can't claim
+        it for the run as a whole.
+
+    Returns ``(tolerance_m, basis)`` where *basis* is a small, purely
+    scalar dict — ``tolerance_basis``, ``rtk_status``, ``pose_count``,
+    ``aggregate_horizontal_accuracy_m`` — meant to be merged directly into
+    the ``analysis.anomalies_clustered`` audit event's ``details`` and
+    into ``analysis/summary.json``'s non-RTK count label. Never raises:
+    malformed *rtk_info* (missing/wrong-typed keys) degrades to the
+    no-RTK default rather than propagating into the analyze pipeline's
+    best-effort clustering pass.
+    """
+    _unknown_basis = {
+        "tolerance_basis": "unknown",
+        "rtk_status": "unknown",
+        "pose_count": 0,
+        "aggregate_horizontal_accuracy_m": None,
+    }
+    if not rtk_info:
+        return NO_RTK_SPATIAL_TOLERANCE_M, dict(_unknown_basis)
+
+    try:
+        status = str(rtk_info.get("status", "unknown"))
+        pose_count = int(rtk_info.get("pose_count", 0) or 0)
+        raw_acc = rtk_info.get("aggregate_horizontal_accuracy_m")
+        aggregate_h_acc = float(raw_acc) if raw_acc is not None else None
+    except (TypeError, ValueError, AttributeError):
+        return NO_RTK_SPATIAL_TOLERANCE_M, dict(_unknown_basis)
+
+    if status == "rtk" and aggregate_h_acc is not None:
+        tolerance = max(
+            MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER * aggregate_h_acc
+        )
+        return tolerance, {
+            "tolerance_basis": "rtk",
+            "rtk_status": status,
+            "pose_count": pose_count,
+            "aggregate_horizontal_accuracy_m": aggregate_h_acc,
+        }
+
+    if status == "rtk":
+        # RTK-fixed but the receiver never reported a std-dev — no number
+        # to multiply, so fall back rather than fabricate one.
+        return NO_RTK_SPATIAL_TOLERANCE_M, {
+            "tolerance_basis": "rtk_no_accuracy_sample",
+            "rtk_status": status,
+            "pose_count": pose_count,
+            "aggregate_horizontal_accuracy_m": None,
+        }
+
+    return NO_RTK_SPATIAL_TOLERANCE_M, {
+        "tolerance_basis": "no_rtk" if status in ("no_rtk", "mixed") else "unknown",
+        "rtk_status": status,
+        "pose_count": pose_count,
+        "aggregate_horizontal_accuracy_m": aggregate_h_acc,
+    }
 
 
 def is_cluster_primary_dict(anomaly_dict: dict) -> bool:
@@ -267,7 +406,11 @@ def _select_primary(constituents: list["ClassifiedAnomaly"]) -> "ClassifiedAnoma
 
 __all__ = [
     "DEFAULT_SPATIAL_TOLERANCE_M",
+    "MODULE_WIDTH_M",
+    "NO_RTK_SPATIAL_TOLERANCE_M",
+    "RTK_TOLERANCE_ACCURACY_MULTIPLIER",
     "ClusteredAnomaly",
     "cluster_anomalies",
+    "derive_spatial_tolerance_m",
     "is_cluster_primary_dict",
 ]
