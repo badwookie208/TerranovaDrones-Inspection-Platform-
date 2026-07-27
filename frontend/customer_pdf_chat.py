@@ -42,6 +42,22 @@ PR α'' refactor — what changed under the hood:
   enable the new ``ai_assistance.query`` + ``ai_assistance.response``
   audit events (events #32 + #33). Existing call sites that don't
   pass them get the same behaviour as before — no audit emit.
+
+C8 gap-review (2026-07) — DLP hardening of the egress path:
+
+* :func:`ask` now routes through :func:`tnv.ai.get_client_for`
+  (NOT a direct :class:`ClaudeAPIClient`), so per-tenant cloud
+  opt-in + sensitivity routing apply: a ``BCSI`` / ``CEII`` finding
+  (or a tenant that hasn't opted in) goes to an
+  :class:`UnavailableClient` and NEVER reaches the cloud.
+* :func:`ask` now calls :func:`tnv.ai.redact_for_egress` on the
+  findings BEFORE they are serialised into the system prompt, so
+  the free-text ``notes`` field (and any other non-allow-listed
+  field) is stripped for every class except ``public``. This was
+  the hole: the review panel sent the full findings JSON incl.
+  ``notes`` raw to the cloud with no redaction + no routing.
+* The review panel now threads ``site_dir`` / ``tenant_id`` so the
+  #32 + #33 audit events fire for every review-chat call.
 """
 
 import json
@@ -56,8 +72,16 @@ from tnv.ai import (
     ClaudeAPIClient,
     emit_query_event,
     emit_response_event,
+    get_client_for,
+    redact_for_egress,
 )
 from tnv.customer_pdf.schema import Finding
+
+#: Surface identifier for redaction + audit. The per-(surface,
+#: sensitivity_class) allow-list in :mod:`tnv.ai.redact` strips the
+#: free-text ``notes`` field (and any other non-allow-listed key) for
+#: every class except ``public`` — see the C8 gap-review.
+SURFACE = "customer_pdf_chat"
 
 logger = logging.getLogger(__name__)
 
@@ -136,10 +160,29 @@ def build_system_prompt(findings: list[Finding]) -> str:
     byte-identical before/after the PR α'' refactor. New AI
     assistance surfaces (PR β''+) use the generalised
     :func:`tnv.ai.build_system_prompt` builder directly.
+
+    NOTE (C8 gap-review): this renders the *full* finding dicts
+    (incl. ``notes``). It is a pure renderer — it does NOT redact.
+    The egress path in :func:`ask` redacts via
+    :func:`tnv.ai.redact_for_egress` and renders the redacted dicts
+    through :func:`_render_system_prompt`. Do not send the output of
+    this function to a cloud LLM without redacting first.
     """
     payload = [f.to_dict() for f in findings]
+    return _render_system_prompt(payload)
+
+
+def _render_system_prompt(payload: list[dict]) -> str:
+    """Render the system-prompt template from already-serialised (and,
+    on the egress path, already-redacted) finding dicts.
+
+    Split out from :func:`build_system_prompt` so :func:`ask` can
+    redact the finding dicts BEFORE they are serialised into the
+    prompt, without changing the public ``build_system_prompt``
+    signature the test-suite + prompt-parity checks rely on.
+    """
     return _SYSTEM_PROMPT_TEMPLATE.format(
-        n=len(findings),
+        n=len(payload),
         findings_json=json.dumps(payload, indent=2, sort_keys=True),
     )
 
@@ -168,38 +211,55 @@ def ask(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     site_dir: Path | None = None,
     tenant_id: str = "",
+    tenant_dir: Path | None = None,
     sensitivity_class: str = "farmer_confidential",
 ) -> str:
-    """Send the operator's question + the findings JSON to Claude.
+    """Send the operator's question + the (redacted) findings to Claude.
 
     Returns the assistant's plain-text reply, or ``""`` on any
-    failure (SDK missing, API key missing, API call failed, response
-    empty). Failures are logged at ``warning`` so the operator can
-    inspect the run output.
+    unavailable / failed outcome (backend down, SDK / key missing,
+    tenant not opted in, sensitivity class routes to local, empty
+    question, API error). Never raises — Q8 silent-degradation.
 
-    PR α'' refactor: this routes through :class:`tnv.ai.ClaudeAPIClient`
-    internally. The Anthropic SDK call shape is identical to PR #67's
-    so the existing test mocks against ``anthropic.Anthropic`` still
-    work.
+    C8 gap-review — this is now DLP-safe by construction, matching
+    :func:`frontend.customer_assistant.ask_about_findings`:
+
+    1. **Redact before egress.** The findings are serialised then
+       passed through :func:`tnv.ai.redact_for_egress` keyed on
+       ``(customer_pdf_chat, sensitivity_class)`` BEFORE they enter
+       the system prompt. The free-text ``notes`` field is stripped
+       for every class except ``public`` — an operator can't leak
+       BCSI-relevant context typed into ``notes`` to the cloud.
+    2. **Route, don't hard-wire.** The backend comes from
+       :func:`tnv.ai.get_client_for`, so ``BCSI`` / ``CEII`` findings
+       (and tenants that haven't opted into cloud AI) route to an
+       :class:`UnavailableClient` and no cloud call is attempted.
+    3. **Audit unconditionally.** When ``site_dir`` is provided the
+       #32 + #33 events fire for every outcome (success AND
+       unavailable), including the empty-question short-circuit.
 
     Parameters
     ----------
     findings, user_question, history, model, max_tokens
-        Identical to PR #67's signature.
+        As PR #67. ``model`` / ``max_tokens`` are honoured when the
+        route lands on the cloud client.
     site_dir
-        Optional — when provided, the call emits
-        ``ai_assistance.query`` + ``ai_assistance.response`` audit
-        events (#32 + #33) against that site's audit log. Leave
-        ``None`` (the default) for backward-compat with existing
-        Streamlit call sites that don't have a site_dir context;
-        PR β''+ call sites will pass it.
-    tenant_id, sensitivity_class
-        Audit-event metadata; only used when ``site_dir`` is
-        provided. ``sensitivity_class`` defaults to
-        ``"farmer_confidential"`` per the DLP framework's default
-        — customer-PDF findings carry that classification.
+        When provided, the call emits ``ai_assistance.query`` +
+        ``ai_assistance.response`` audit events (#32 + #33) against
+        that site's audit log. The review panel always passes it.
+    tenant_id
+        Customer slug; audit-event field.
+    tenant_dir
+        ``customers/<slug>/`` directory for the per-tenant cloud
+        opt-in check (:func:`tnv.ai.get_client_for`). ``None`` falls
+        back to the headless ``ANTHROPIC_API_KEY`` gate.
+    sensitivity_class
+        One of the five DLP classes; drives BOTH the redaction
+        allow-list and the backend routing. Defaults to
+        ``"farmer_confidential"`` — the platform's canonical default
+        for customer-PDF findings.
     """
-    if not is_available() or not user_question.strip():
+    if not user_question.strip():
         if site_dir is not None:
             _emit_audit_events(
                 site_dir=site_dir,
@@ -211,24 +271,36 @@ def ask(
                 response_token_count=None,
                 latency_ms=None,
                 model_version=None,
-                unavailable_reason=(
-                    "empty_question" if not user_question.strip() else "sdk_missing"
-                ),
+                unavailable_reason="empty_question",
             )
         return ""
 
+    # (1) Redact BEFORE anything egresses — allow-list per
+    # (surface, sensitivity_class); strips `notes` + any other
+    # non-allow-listed field.
+    redacted = redact_for_egress(
+        [f.to_dict() for f in findings],
+        surface=SURFACE,
+        sensitivity_class=sensitivity_class,
+    )
     request = AskRequest(
         user_question=user_question,
-        system_prompt=build_system_prompt(findings),
+        system_prompt=_render_system_prompt(redacted),
         history=list(history or []),
         sensitivity_class=sensitivity_class,
         role="customer",
-        surface="customer_pdf_chat",
+        surface=SURFACE,
         tenant_id=tenant_id,
     )
-    client = ClaudeAPIClient(model=model, max_tokens=max_tokens)
+    # (2) Route by sensitivity class + tenant opt-in — BCSI / CEII /
+    # not-opted-in never reach the cloud.
+    client = get_client_for(sensitivity_class, tenant_dir=tenant_dir)
+    if isinstance(client, ClaudeAPIClient):
+        client.model = model
+        client.max_tokens = max_tokens
     response = client.ask(request)
 
+    # (3) Audit both outcomes when we have a site context.
     if site_dir is not None:
         _emit_audit_events(
             site_dir=site_dir,

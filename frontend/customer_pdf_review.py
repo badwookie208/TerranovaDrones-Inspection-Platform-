@@ -470,7 +470,20 @@ def _chat_panel(site_dir: Path) -> None:
     with st.chat_message("user"):
         st.write(question)
     with st.spinner("Thinking…"):
-        reply = customer_pdf_chat.ask(findings, question, history=history[:-1])
+        # C8 gap-review: thread site_dir + tenant_id so the review
+        # chat is DLP-compliant — customer_pdf_chat.ask now redacts
+        # (strips `notes` + non-allow-listed fields), routes via
+        # tnv.ai.get_client_for (BCSI/CEII/not-opted-in → local, no
+        # cloud call), and emits the #32/#33 audit events. site_dir
+        # is the audit target; tenant_id (best-effort = the site
+        # slug) is audit metadata for this operator-intake surface.
+        reply = customer_pdf_chat.ask(
+            findings,
+            question,
+            history=history[:-1],
+            site_dir=site_dir,
+            tenant_id=site_dir.name,
+        )
     if not reply:
         reply = "(no response — check ANTHROPIC_API_KEY and the run log)"
     history.append(customer_pdf_chat.ChatMessage(role="assistant", content=reply))
