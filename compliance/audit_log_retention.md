@@ -23,10 +23,48 @@ the seven lifecycle-bound events) are the SOURCE-SIDE retention floor;
 the SIEM-side retention MUST NOT be shorter than the source per the
 monitoring framework's Section 3.6 retention alignment.
 
+## Implementation status — as-shipped vs. planned (read this first)
+
+> **Accuracy note (2026-07-26, gap-review C7).** This document describes
+> the platform's *target* audit-log design. Two audit surfaces ship
+> today; a third set of controls is **planned but NOT yet implemented**.
+> Do not represent the planned controls to a customer as current fact.
+>
+> **What ships today:**
+> - **Platform-local structured log** — `<site_dir>/analysis/audit_log.jsonl`,
+>   written by `tnv/audit_log.py::emit()`. Genuinely **append-only**
+>   (opened in `"a"` mode, one atomic `write()` per line, `flush()` after
+>   every event, never seeked/overwritten; contract locked by
+>   `tests/test_invariants.py`). See "Structured audit log" below. This
+>   log is **NOT cryptographically signed** — its tamper-evidence is
+>   append-only-file + git-history + operator-SIEM ingestion, not an HMAC
+>   chain.
+> - **SaaS mutation audit table** — the Postgres `audit_log` table
+>   (`terranova/backend/app/db/models.py::AuditLog`), populated by
+>   `AuditMiddleware` on authenticated **POST/PATCH/DELETE** to
+>   `/api/v1/…`. Columns: timestamp, organization_id, user_id,
+>   actor_type/label, method, path, resource_type/id, action,
+>   status_code, request_id, and a JSONB `extra` (currently written
+>   empty `{}`). Reads (GET) are **not** audited; the table has **no
+>   signature, no data_classification, and no before/after-state
+>   columns**, and append-only is **not** enforced at the schema level
+>   (no trigger / no `REVOKE UPDATE,DELETE`).
+>
+> **Planned — NOT yet implemented (tracked follow-up):** the `signature`
+> (HMAC / hash-chain) field; `data_classification`, `resource_class`,
+> `before_state`/`after_state` on the SaaS table; the `access` /
+> `classification_change` event taxonomy on the SaaS table; per-access
+> (read/GET) logging for BCSI/CEII resources; schema-level write-once
+> enforcement; and the daily WORM snapshot to an S3 Object Lock bucket +
+> Glacier archive. Rows and prose below that mention these are the
+> **target state**; they are flagged inline as *(planned)* where they
+> assert a specific capability.
+
 ## What gets logged
 
-Every operation that touches Tenant data MUST emit an audit-log entry
-with:
+The *target* audit-log entry (planned schema — see the status note above
+for which fields ship today) records, for every operation that touches
+Tenant data:
 
 - `event_id` (UUID v4)
 - `event_timestamp_utc` (ISO 8601 UTC)
@@ -43,12 +81,19 @@ with:
 - `data_classification` (the classification of the touched resource:
   `public` / `internal` / `client-confidential` / `BCSI` / `CEII` /
   `farmer_confidential` / `aggregated_anonymized`)
-- `before_state` and `after_state` (for mutating events, JSON-diff)
-- `signature` (HMAC tag over the entry — tamper-evident audit log)
+- `before_state` and `after_state` (for mutating events, JSON-diff) —
+  *(planned; the shipped SaaS table stores an empty JSONB `extra`)*
+- `signature` (HMAC / hash-chain tag over the entry, for cryptographic
+  tamper-evidence) — *(planned; no signature is computed or stored on
+  either audit surface today)*
 
-The audit log lives in a dedicated database/table (`audit_log`) with
-**append-only** semantics. No row is ever updated in place; corrections
-are emitted as new entries referencing the corrected `event_id`.
+The audit log lives in a dedicated database/table (`audit_log`). The
+**append-only** intent — no row updated in place; corrections emitted as
+new entries — is honoured **by convention** in the application code
+today (the middleware only ever INSERTs). Schema-level write-once
+enforcement (a trigger or `REVOKE UPDATE,DELETE`) is *(planned)*, not yet
+in place. The platform-local `audit_log.jsonl` (see below) is
+append-only by file semantics.
 
 ## What gets retained, and for how long
 
@@ -69,14 +114,17 @@ are emitted as new entries referencing the corrected `event_id`.
 | Detection records (cross-domain)             | **7 years minimum** | Platform policy; supports any of the regulator-side retention horizons above |
 | `data_classification_change` audit entries   | **10 years** | Platform policy; classification changes are high-sensitivity events that need a long lookback |
 | Incident response records                    | **7 years** | Platform policy; aligns with ISO/IEC 27001 A.16 recommendations |
-| Audit log entries themselves                 | **10 years**, immutable, tamper-evident | Platform policy; supports any of the regulator-side retention horizons |
+| Audit log entries themselves                 | **10 years**; append-only *(cryptographic immutability / tamper-evidence is planned — see status note)* | Platform policy; supports any of the regulator-side retention horizons |
 
 ## Where the records live
 
-- **Audit log (`audit_log` table)**: PostgreSQL with write-once
-  enforcement at the schema level. Daily WORM (write-once-read-many)
-  snapshot to S3 Object Lock bucket in the Tenant's data-residency
-  region. Glacier deep-archive after 1 year hot retention.
+- **Audit log (`audit_log` table)**: PostgreSQL. Today rows are
+  INSERT-only by application convention (the middleware never updates or
+  deletes). *(Planned:* schema-level write-once enforcement; a daily WORM
+  (write-once-read-many) snapshot to an S3 Object Lock bucket in the
+  Tenant's data-residency region; Glacier deep-archive after 1 year hot
+  retention. None of these are implemented yet — the table is a standard
+  PostgreSQL table with no Object Lock / Glacier tier behind it.)*
 - **Detection records (`detection` table)**: PostGIS. Per-tenant
   schema isolation. Soft-delete only; hard-delete only on tenant
   termination per DPA §9.
@@ -523,7 +571,7 @@ inquiry or a tenant's internal audit).
 ### Purpose
 
 The audit log at `<site_dir>/analysis/audit_log.jsonl` is the platform's
-permanent, immutable per-tenant audit trail. When bundled into a deliverable,
+permanent, append-only per-tenant audit trail. When bundled into a deliverable,
 it may expose operator names via the `actor` field (which defaults from
 `$env:USERNAME`), via `details.reviewer`, via `details.notes` (free-text
 breadcrumbs), and via `details.deliverable_path` (file paths that may embed
@@ -628,18 +676,18 @@ Specific notes:
 
 | Customer questionnaire framework | Audit-log capability that answers it |
 |----------------------------------|--------------------------------------|
-| SOC 2 Type II — CC7 (System Operations) | `audit_log` write-once table + daily S3 Object Lock snapshot |
+| SOC 2 Type II — CC7 (System Operations) | `audit_log` table (INSERT-only by convention) + append-only `audit_log.jsonl`. *(Planned: schema-level write-once + daily S3 Object Lock snapshot.)* |
 | SOC 2 Type II — CC8 (Change Management) | `model_promote` event type + ADR cross-reference; SOC 2 trust principles → Processing Integrity |
 | SOC 2 Type II — CC9 (Risk Mitigation) | Incident response runbook (TODO author) + `incident` event type |
 | ISO/IEC 27001:2013 A.5 (policies) | This document + DPA template — see `iso_27001_control_map.md` §A.5 |
 | ISO/IEC 27001:2013 A.8 (asset / data classification) | Classification fields on every extraction + `classification_change` audit events — see `iso_27001_control_map.md` §A.8 |
 | ISO/IEC 27001:2013 A.9 (access control) | Tenant isolation contract + operator IdP — see `iso_27001_control_map.md` §A.9 |
-| ISO/IEC 27001:2013 A.12.4 (logging) | `audit_log` table with HMAC-signed entries — see `iso_27001_control_map.md` §A.12 |
+| ISO/IEC 27001:2013 A.12.4 (logging) | `audit_log` table (INSERT-only) + append-only `audit_log.jsonl` — see `iso_27001_control_map.md` §A.12. *(HMAC-signed entries are planned, not yet implemented.)* |
 | ISO/IEC 27001:2013 A.13 (communications security) | No platform auto-transmit; DPA §5 — see `iso_27001_control_map.md` §A.13 |
 | ISO/IEC 27001:2013 A.14 (system acquisition / dev) | pytest invariants + reviewer + model-version stage gate — see `iso_27001_control_map.md` §A.14 |
 | ISO/IEC 27001:2013 A.16 (incident management) | Incident response runbook + `incident` event type + 7-year retention — see `iso_27001_control_map.md` §A.16 |
 | ISO/IEC 27001:2013 A.18 (compliance) | Per-domain model-card citations + publishability gate — see `iso_27001_control_map.md` §A.18 |
-| NERC CIP-004-7 R6 (BCSI access) | Per-access `audit_log` entries with `data_classification = "BCSI"` |
+| NERC CIP-004-7 R6 (BCSI access) | *(Planned.)* Today the `audit_log` table records **mutations** (POST/PATCH/DELETE) only — read/GET access is **not** logged, and audit rows carry **no** `data_classification`. Per-access logging of BCSI/CEII reads with a classification tag is a tracked follow-up. BCSI classification lives on the resource (`defects.nerc_cip_classification`), not on the audit row. |
 | NERC CIP-011-3 R1 (information protection) | Data classification taxonomy + encryption at rest / in transit + access controls |
 | NERC CIP-011-3 R2 (information reuse and disposal) | DPA §9 termination clause + destruction certificate procedure |
 | CIPSEA / 7 U.S.C. § 2276 (NASS data) | Platform does not submit to NASS automatically; tenant-isolation is the platform-side control. Audit log records every export. |
