@@ -473,10 +473,20 @@ def _chat_panel(site_dir: Path) -> None:
         # C8 gap-review: thread site_dir + tenant_id so the review
         # chat is DLP-compliant — customer_pdf_chat.ask now redacts
         # (strips `notes` + non-allow-listed fields), routes via
-        # tnv.ai.get_client_for (BCSI/CEII/not-opted-in → local, no
-        # cloud call), and emits the #32/#33 audit events. site_dir
-        # is the audit target; tenant_id (best-effort = the site
-        # slug) is audit metadata for this operator-intake surface.
+        # tnv.ai.get_client_for (BCSI/CEII → local, no cloud call),
+        # and emits the #32/#33 audit events. site_dir is the audit
+        # target; tenant_id (best-effort = the site slug) is audit
+        # metadata for this operator-intake surface.
+        #
+        # tenant_dir is INTENTIONALLY omitted here: this surface runs
+        # on sites/<name>/, not customers/<slug>/, so there is no
+        # tenant dir to feed the per-tenant cloud opt-in check — it
+        # falls back to the ANTHROPIC_API_KEY gate. The two gates that
+        # prevent sensitive egress (redaction + BCSI/CEII→local) are
+        # fully active regardless; only the softer per-tenant consent
+        # gate is not enforced on this operator tool. Wiring it needs
+        # a site→customer mapping this panel doesn't have — tracked as
+        # a follow-up, not a data-leak path.
         reply = customer_pdf_chat.ask(
             findings,
             question,
