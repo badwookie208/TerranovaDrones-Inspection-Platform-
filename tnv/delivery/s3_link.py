@@ -104,7 +104,22 @@ def upload_and_sign(
         )
     expiry_seconds = clamped_ttl * 86400
 
-    session = boto3.session.Session(region_name=region) if region else boto3.session.Session()
+    # Explicit credentials from the machine-local store (written by the
+    # Delivery-settings dialog) when configured; otherwise boto3's own chain
+    # (~/.aws/credentials, environment, instance profile) exactly as before.
+    from tnv.delivery.credentials import resolve_aws_credentials
+
+    stored = resolve_aws_credentials()
+    session_kwargs: dict[str, str] = {}
+    if region:
+        session_kwargs["region_name"] = region
+    if stored is not None:
+        session_kwargs["aws_access_key_id"] = stored.access_key_id
+        session_kwargs["aws_secret_access_key"] = stored.secret_access_key
+        if stored.region and "region_name" not in session_kwargs:
+            session_kwargs["region_name"] = stored.region
+
+    session = boto3.session.Session(**session_kwargs)
     resolved_region = session.region_name or os.environ.get("AWS_REGION", "us-east-1")
     s3 = session.client("s3")
 

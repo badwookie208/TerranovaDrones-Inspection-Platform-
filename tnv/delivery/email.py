@@ -62,29 +62,37 @@ class _SmtpConfig:
 
 
 def _read_smtp_config() -> _SmtpConfig:
-    missing: list[str] = []
-    host = os.environ.get("TNV_SMTP_HOST", "").strip()
-    if not host:
-        missing.append("TNV_SMTP_HOST")
-    port_str = os.environ.get("TNV_SMTP_PORT", "").strip()
-    user = os.environ.get("TNV_SMTP_USER", "").strip()
-    if not user:
-        missing.append("TNV_SMTP_USER")
-    password = os.environ.get("TNV_SMTP_PASSWORD", "")
-    if not password:
-        missing.append("TNV_SMTP_PASSWORD")
-    sender = os.environ.get("TNV_SMTP_FROM", "").strip()
-    if not sender:
-        missing.append("TNV_SMTP_FROM")
-    if missing:
+    """Resolve SMTP settings, or raise with an operator-actionable message.
+
+    Credentials come from :mod:`tnv.delivery.credentials` — the machine-local
+    ``~/.tnv/delivery.toml`` written by the Delivery-settings dialog, with the
+    ``TNV_SMTP_*`` environment variables still honoured as an override for CI
+    and scripted runs.
+
+    The error names the missing *fields* and the screen that fixes them, not
+    the environment variables. Telling a week-one operator to "set
+    TNV_SMTP_PASSWORD" is the Priority-#2 violation this store exists to
+    remove (gap-review C2).
+    """
+    from tnv.delivery.credentials import (
+        resolve_smtp_credentials,
+        smtp_missing_fields,
+    )
+
+    creds = resolve_smtp_credentials()
+    if creds is None:
+        missing = ", ".join(smtp_missing_fields())
         raise RuntimeError(
-            f"SMTP not configured — missing env var(s): {', '.join(missing)}"
+            f"Email delivery isn't set up yet — missing: {missing}. "
+            "Add it under Settings → Delivery settings → Email (SMTP)."
         )
-    try:
-        port = int(port_str) if port_str else 587
-    except ValueError:
-        raise RuntimeError(f"TNV_SMTP_PORT not an integer: {port_str!r}")
-    return _SmtpConfig(host=host, port=port, user=user, password=password, sender=sender)
+    return _SmtpConfig(
+        host=creds.host,
+        port=creds.port,
+        user=creds.user,
+        password=creds.password,
+        sender=creds.sender,
+    )
 
 
 def send_email(
