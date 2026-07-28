@@ -154,6 +154,23 @@ class DeliverPanel(PipelinePanelBase):
         channel_row.addStretch(1)
         card_layout.addLayout(channel_row)
 
+        # Switching channel changes which credentials are required, so the
+        # readiness line and the Ship gate have to follow the radio.
+        self._channel_signed_link.toggled.connect(self._refresh_ship_state)
+        self._channel_email.toggled.connect(self._refresh_ship_state)
+
+        # ----- Credential pre-flight (gap-review C2) -----
+        readiness_row = QHBoxLayout()
+        self._readiness_label = QLabel("", card)
+        self._readiness_label.setObjectName("deliverReadinessLabel")
+        self._readiness_label.setWordWrap(True)
+        readiness_row.addWidget(self._readiness_label, 1)
+        self._settings_btn = QPushButton("Delivery settings…", card)
+        self._settings_btn.setObjectName("deliverSettingsButton")
+        self._settings_btn.clicked.connect(self._on_open_delivery_settings)
+        readiness_row.addWidget(self._settings_btn)
+        card_layout.addLayout(readiness_row)
+
         sensitivity_row = QFormLayout()
         sensitivity_row.setContentsMargins(0, 0, 0, 0)
         self._sensitivity_combo = QComboBox(card)
@@ -208,6 +225,10 @@ class DeliverPanel(PipelinePanelBase):
             self._site_label.setText("Site folder:  (submit intake first)")
             self._open_btn.setEnabled(False)
             self._status_label.setText("")
+            # Re-gate on every path, not just the happy one — otherwise
+            # switching to a site with no deliverable leaves the Ship button
+            # enabled from the previous site.
+            self._refresh_ship_state()
             return
 
         deliverable = site_dir / "deliverable"
@@ -215,6 +236,7 @@ class DeliverPanel(PipelinePanelBase):
         if not deliverable.is_dir():
             self._open_btn.setEnabled(False)
             self._status_label.setText("(no deliverable/ folder yet — run Process)")
+            self._refresh_ship_state()
             return
 
         for path in sorted(deliverable.iterdir()):
@@ -249,18 +271,75 @@ class DeliverPanel(PipelinePanelBase):
     # Ship (PR #77)
     # ------------------------------------------------------------------
 
+    def _selected_channel(self) -> str:
+        return (
+            "signed_link" if self._channel_signed_link.isChecked() else "email"
+        )
+
     def _refresh_ship_state(self) -> None:
-        """Gate the Ship button on deliverable-exists +
-        checklist-confirmed. Channel selection always has a default."""
+        """Gate Ship on deliverable-exists + checklist-confirmed + the
+        selected channel's credentials being configured.
+
+        The credential check is the gap-review C2 fix. Without it the
+        operator ticks the DLP checklist, clicks Ship on a real customer
+        deliverable, and only then discovers SMTP was never set up — with
+        an error naming an environment variable. Now the panel says what is
+        missing before anything is sent, and the button next to it fixes it.
+        """
+        from tnv.delivery.credentials import delivery_readiness
+
         deliverable = self.deliverable_dir()
         has_files = (
             deliverable is not None
             and deliverable.is_dir()
             and any(p.is_file() for p in deliverable.iterdir())
         )
+
+        readiness = delivery_readiness(self._selected_channel())
+        if readiness.ready:
+            # Don't crowd the panel with a green tick for the normal case;
+            # say nothing when there is nothing to fix.
+            self._readiness_label.setText("")
+        else:
+            self._readiness_label.setText(readiness.summary)
+
         self._ship_btn.setEnabled(
-            has_files and self._checklist_check.isChecked()
+            has_files and self._checklist_check.isChecked() and readiness.ready
         )
+
+    def _customer_s3_bucket(self) -> str:
+        """The customer's bucket, for the settings dialog's S3 Verify.
+
+        Lives in ``customer.toml`` rather than the machine-local store, so
+        the dialog can only check a real bucket if the panel hands it over.
+        """
+        customer_dir = self._customer_dir()
+        if customer_dir is None:
+            return ""
+        customer_toml = customer_dir / "customer.toml"
+        if not customer_toml.is_file():
+            return ""
+        try:
+            with open(customer_toml, "rb") as f:
+                data = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            return ""
+        delivery = data.get("delivery")
+        if not isinstance(delivery, dict):
+            return ""
+        return str(delivery.get("customer_s3_bucket") or "").strip()
+
+    def _on_open_delivery_settings(self) -> None:
+        from terranova_operator.screens.delivery_settings import (
+            DeliverySettingsDialog,
+        )
+
+        dialog = DeliverySettingsDialog(self)
+        dialog.load_from(bucket_hint=self._customer_s3_bucket())
+        dialog.exec()
+        # Re-check regardless of Save/Cancel: the operator may have saved
+        # and the gate must reflect it immediately, without a panel switch.
+        self._refresh_ship_state()
 
     def _customer_dir(self) -> Path | None:
         """Resolve ``customers/<slug>/`` from the site's

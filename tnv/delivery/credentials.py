@@ -281,24 +281,47 @@ def resolve_aws_credentials() -> AwsCredentials | None:
     )
 
 
-def aws_credentials_available() -> bool:
-    """True when *something* can supply S3 credentials.
+#: Where the AWS CLI keeps its configuration. Presence of either file means
+#: this machine has been set up with `aws configure` (or `aws sso login`), so
+#: boto3's own chain will find something at ship time.
+_AWS_CONFIG_FILES: tuple[tuple[str, str], ...] = (
+    ("AWS_SHARED_CREDENTIALS_FILE", "~/.aws/credentials"),
+    ("AWS_CONFIG_FILE", "~/.aws/config"),
+)
 
-    Checks our own store first, then asks botocore whether its default chain
-    resolves anything (``~/.aws/credentials``, environment, instance
-    profile). No network call — it only inspects local configuration, so it
-    is safe to call while painting a panel.
+
+def aws_credentials_available() -> bool:
+    """True when something can supply S3 credentials. **Purely local.**
+
+    Checks this store (which already covers ``AWS_ACCESS_KEY_ID`` /
+    ``AWS_SECRET_ACCESS_KEY`` via the env-first precedence), then whether the
+    AWS CLI's own config files exist.
+
+    It deliberately does NOT ask botocore to resolve its default chain.
+    Measured 2026-07-28: ``Session().get_credentials()`` takes **2.2 seconds**
+    on an unconfigured machine because it probes the EC2 instance-metadata
+    service over the network and waits for the timeout. The Deliver panel
+    calls this on every refresh and every checkbox toggle, so that is a
+    two-second UI freeze per click — for a check whose whole job is to be
+    cheap enough to run while painting a panel.
+
+    Trade-off, stated plainly: a host whose ONLY credential source is an EC2
+    instance profile or container role reads as "not configured" here and
+    Ship stays disabled. That is not the operator-workstation scenario this
+    app ships for (a Windows laptop in the field), and it is recoverable in
+    seconds — the panel says what's missing and the settings dialog takes
+    explicit keys. A guaranteed freeze on every click is the worse bug.
     """
     if resolve_aws_credentials() is not None:
         return True
-    try:
-        import boto3
-    except ImportError:
-        return False
-    try:
-        return boto3.session.Session().get_credentials() is not None
-    except Exception:  # pragma: no cover - botocore config edge cases
-        return False
+    for env_var, default in _AWS_CONFIG_FILES:
+        raw = os.environ.get(env_var) or default
+        try:
+            if Path(raw).expanduser().is_file():
+                return True
+        except (OSError, RuntimeError):  # pragma: no cover - odd HOME values
+            continue
+    return False
 
 
 @dataclass(frozen=True)
@@ -320,10 +343,15 @@ class ChannelReadiness:
 def delivery_readiness(channel: str) -> ChannelReadiness:
     """Report whether *channel* has the credentials it needs.
 
-    Local inspection only — never opens a socket, so it is cheap enough to
-    call on every panel refresh. "Ready" means "we have what we need to
-    try"; whether the credentials are *correct* is what the settings
-    dialog's Verify buttons are for.
+    Local inspection only — reads this store and checks for the AWS CLI's
+    config files; never opens a socket (see
+    :func:`aws_credentials_available` for why that matters). Cheap enough to
+    call on every panel refresh.
+
+    "Ready" means "we have what we need to try". Whether the credentials are
+    *correct* is what the settings dialog's Verify buttons are for — the two
+    questions are genuinely different, and conflating them is how config
+    that looks right gets trusted.
     """
     if channel == "email":
         missing = smtp_missing_fields()

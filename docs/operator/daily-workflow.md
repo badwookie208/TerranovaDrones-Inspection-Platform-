@@ -394,6 +394,33 @@ can verify before the dispatch fires.
 The customer portal HTML is offline-safe (thumbnails inlined as
 base64). The PDF is the same content via Edge headless.
 
+### First time: set up delivery
+
+**Ship to customer** stays greyed out until the channel you picked
+has credentials. The line beside it tells you what's missing — for
+example *"Email delivery needs: Password, From address"*.
+
+Click **Delivery settings…** on the Deliver panel to fill them in:
+
+- **Email (SMTP)** — server, port, username, password, From address.
+- **Secure link (Amazon S3)** — access key, secret key, region. The
+  bucket itself comes from the customer's profile, not from here.
+- **Terranova dashboard publishing** — the shared secret that lets a
+  finished inspection appear in the customer's web dashboard.
+
+Each section has a **Verify** button. Use it. Verify actually
+connects — it signs in to the mail server (**without sending
+anything**) and checks the customer's S3 bucket is reachable
+(**without uploading anything**). Saving a credential is not the same
+as it being correct, and finding out mid-delivery is the failure this
+screen exists to prevent.
+
+Settings are stored on this workstation only, in
+`C:\Users\<you>\.tnv\delivery.toml` — never in the project files, so
+they are never committed or shared. Each operator machine is
+configured once. A password box left blank keeps whatever is already
+saved, so you can change a port without re-typing secrets.
+
 ### Status + audit query
 
 **In the operator GUI**: click **Dashboard** for the portfolio
