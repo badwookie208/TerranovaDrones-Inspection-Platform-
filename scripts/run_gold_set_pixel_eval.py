@@ -222,7 +222,15 @@ def main() -> int:
         rc_str = "  ".join(
             f"{c[:5]} {rc[c]['matched']}/{rc[c]['gt']}" for c in
             ("single_cell", "multi_cell", "diode"))
-        print(f"  {row['threshold']:>6.2f}{100*row['precision']:>7.1f}%"
+        # Precision is UNDEFINED when nothing was predicted. The metric returns
+        # 1.0 there by the vacuous-truth convention (no predictions => no false
+        # positives), which is defensible arithmetic and actively misleading in
+        # a table: a detector that fired nothing reads as "100.0% precision"
+        # sitting next to "0.0% recall". Print a dash instead — this eval exists
+        # because numbers about this detector have lied before.
+        prec = (f"{100*row['precision']:>7.1f}%" if row["n_flagged"]
+                else f"{'—':>8}")
+        print(f"  {row['threshold']:>6.2f}{prec}"
               f"{100*row['recall']:>7.1f}%{row['n_flagged']:>7}   {rc_str}   "
               f"{row['dets_on_clean_frames']}/{row['dets_on_defect_frames']}")
     print(f"\n  wrote {out_path}")

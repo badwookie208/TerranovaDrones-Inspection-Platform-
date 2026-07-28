@@ -48,29 +48,62 @@ polygon, one-to-one (two boxes on one module count once). Harness:
 `ml/eval/solar/thermal/gold_set_pixel_eval.py`; driver:
 `scripts/run_gold_set_pixel_eval.py`.
 
-## First sanctioned results
+## Results — the production path (re-run 2026-07-28)
 
-All measured on **this** gold set (40 frames, 16 GT defects, 2,172 modules
-segmented). These are the first honest numbers this detector has ever had.
+⚠️ **The numbers below the first row are PRE-GATE and are NOT what ships.** Until
+PR #443 the harness bypassed the three production false-positive gates and never
+loaded the `_V` frame, so it scored a detector that does not exist. #443 routed
+the scorer through `detect._gated_module_verdict` — the same function production
+uses — and this gold set was re-run against it on 2026-07-28.
+
+**Production path, gates and all** (40 frames, 16 GT defects, 2,307 modules
+segmented, `hotspot_unet-0.4.0` + `module_segmenter-0.1.0-candidate`):
+
+| thr | Flag-rate | Precision | Recall | single_cell | multi_cell | diode |
+|---|---|---|---|---|---|---|
+| **0.00** | **0.30%** (7/2307) | **14.3%** | **6.2%** (1/16) | 0/5 | 0/2 | 1/9 |
+| 0.30 | 0.09% (2/2307) | 0.0% | 0.0% | 0/5 | 0/2 | 0/9 |
+| 0.40 | 0% (0/2307) | *undefined* | 0.0% | 0/5 | 0/2 | 0/9 |
+| 0.50 | 0% (0/2307) | *undefined* | 0.0% | 0/5 | 0/2 | 0/9 |
+
+> Precision is **undefined**, not 100%, where nothing was predicted. The metric
+> returns 1.0 there by the vacuous-truth convention; the driver prints `—`,
+> because "100% precision / 0% recall / 0 detections" is precisely the kind of
+> number this gold set exists to stop us believing.
+
+**What the gates did**, pre-gate → post-gate at threshold 0.00:
+
+| | pre-gate (2026-07-21) | post-gate (2026-07-28) |
+|---|---|---|
+| Flag-rate | 35.8% | **0.30%** |
+| Precision | 1.4% | 14.3% |
+| Recall | 68.8% | **6.2%** |
+| diode | 5/9 | 1/9 |
+
+The gates removed **~99% of the false positives and almost all of the true
+positives with them.** That is not a regression — it is the shipped pipeline
+finally being measured. The single-cell ΔT floor is **10 °C** (IEC-motivated) and
+**every GT defect here is ΔT +2.8 to +6.4 °C**, so the floor is *correctly*
+declining to flag them: `single_cell 0/5` is the gate doing its job, not failing.
+
+Other detectors, measured **pre-gate** on the earlier 2,172-module run — kept for
+the comparison they support (four methods, one wall), not as shipped numbers:
 
 | Detector | Flag-rate | Precision | Recall | Notes |
 |---|---|---|---|---|
-| **seg-head** `hotspot_unet-0.4.0` | 35.8% | **1.4%** | 68.8% | diode 5/9 (the head structurally cannot *label* a diode — this is "did it fire on the module at all") |
 | **DefectClassifier-0.1.0** (IRSAD) | 100% | 0.7% | 100% | over-flags — calls every module defective (precision = base rate) |
 | **DefectClassifier-0.2.0** (field-tuned) | 1.0% | — | 6.2% | under-flags — swings to near-silence |
 | **one-class autoencoder** (recon-error) | — | — | — | best-F1 **0.03–0.06** |
 | **dumb ΔT-peak baseline** | — | — | — | best-F1 **0.062** — **beat the autoencoder** |
 
-(seg-head reproduces at threshold 0.0; `precision=1.4% / flag-rate=35.8% /
-recall=68.8% / diode 5/9`. The eval sweeps thresholds — recall trades down to 0 by
-0.50 — see `eval_report.json`.)
-
 ## Conclusion
 
-**Four methods converge on the same wall.** A precision-leaning seg-head, an
-over-flagging classifier, an under-flagging classifier, and an unsupervised
-anomaly detector all fail — and a **dumb ΔT-peak baseline beat the autoencoder**.
-When every approach lands in the same place, the problem is the data, not the model:
+**Four methods converge on the same wall** — and the production path, measured
+honestly on 2026-07-28, lands in the same place: **7 detections across 40 frames,
+1 of them correct.** A precision-leaning seg-head, an over-flagging classifier,
+an under-flagging classifier, and an unsupervised anomaly detector all fail, and a
+**dumb ΔT-peak baseline beat the autoencoder**. When every approach lands in the
+same place, the problem is the data, not the model:
 
 **Nothing separates these defects from healthy field modules, because the GT
 defects are all thermally MILD** — ΔT of only **+2.8 to +6.4 °C**, below the IEC
