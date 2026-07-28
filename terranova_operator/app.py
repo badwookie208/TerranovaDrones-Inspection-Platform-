@@ -72,6 +72,13 @@ def build_main_window(app: QApplication) -> MainWindow:
 
 def run(argv: Sequence[str] | None = None) -> int:
     """Production entry point. Returns the Qt event-loop exit code."""
+    # Verify TLS against the OS trust store before any panel can reach the
+    # network. TLS-inspecting antivirus re-signs HTTPS with a locally-trusted
+    # root Python doesn't know, which silently breaks delivery + cloud-publish
+    # while every browser on the machine works fine. Never raises; see tnv._tls.
+    from tnv._tls import enable_os_trust_store
+    enable_os_trust_store()
+
     app = build_app(argv)
     window = build_main_window(app)
     window.show()

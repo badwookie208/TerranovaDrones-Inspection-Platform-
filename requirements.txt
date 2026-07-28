@@ -111,6 +111,17 @@ anthropic==0.116.0
 # AWS creds gracefully fails rather than crashing the operator workflow.
 boto3==1.35.36
 
+# TLS verification against the OS trust store (tnv/_tls.py), enabled once at
+# CLI + GUI start-up. Python verifies against a bundled CA list, NOT the OS
+# store, so TLS-inspecting antivirus / corporate proxies break every HTTPS
+# call from tnv while every browser on the machine works. Found on the
+# operator workstation 2026-07-28: Norton's "Web/Mail Shield" re-signs all
+# TLS with a root OpenSSL 3.0 rejects outright, which silently stopped the
+# ADR-0033 cloud-publish (ship() treats that failure as non-fatal) and would
+# have hit S3 delivery via botocore too. Verification stays ON — this changes
+# WHICH trust anchors are consulted, not whether verification happens. MIT.
+truststore==0.10.4
+
 # FLIR R-JPEG radiometric inversion (PR β' of the SDK-shim arc;
 # thermography/extract/substation/thermal.py vendor="flir" branch).
 # **NOT pinned in this file** — flirpy is published in extras at
