@@ -33,8 +33,77 @@ from tnv import _top_launcher as launcher
 
 
 # ---------------------------------------------------------------------------
+# The launcher surface, pinned.
+#
+# Several tests below iterate `_TOP_TABLE` / `_DELEGATIONS` and assert inside
+# the loop. That shape passes vacuously the moment the collection is empty —
+# the failure mode that killed the multi-tenant isolation guard (#462) and
+# blinded the untrained-head guard (#463). Pinning the surface to an explicit
+# ORDERED literal makes an empty or reordered table fail here first, which in
+# turn gives every loop below a non-empty collection to iterate.
+#
+# Order is load-bearing, not incidental: it IS the menu numbering the operator
+# picks by. New subcommands append LAST so existing numbers don't shift under
+# muscle memory.
+# ---------------------------------------------------------------------------
+
+_EXPECTED_TOP_TABLE: tuple[str, ...] = (
+    "wizard",          # 1  Setup
+    "ingest",          # 2  Setup
+    "docs",            # 3  Setup
+    "detect",          # 4  Run
+    "substation",      # 5  Run
+    "methane",         # 6  Run   (stewardship, ADR-0025)
+    "agriculture",     # 7  Run   (stewardship, ADR-0025)
+    "customer-pdf",    # 8  Deliver
+    "delivery",        # 9  Deliver
+    "dashboard",       # 10 Status
+    "audit-dashboard", # 11 Status
+    "saas-audit",      # 12 Status
+    "shadow",          # 13 Status
+    "run",             # 14 Run
+)
+
+#: Pipelines that must carry the ADR-0025 stewardship callout in the menu.
+_STEWARDSHIP_SUBCOMMANDS: frozenset[str] = frozenset({"methane", "agriculture"})
+
+
+def test_top_table_matches_the_pinned_surface() -> None:
+    """Anti-vacuity anchor for every loop over `_TOP_TABLE` in this file.
+
+    Exact ORDERED equality against a non-empty literal, so an emptied,
+    reordered, or silently-extended table fails here rather than turning the
+    loop-based tests into no-ops.
+
+    Adding a subcommand: append it LAST in `_top_launcher._TOP_TABLE` and last
+    here. Inserting mid-table renumbers the picker under the operator.
+    """
+    actual = tuple(e.name for e in launcher._TOP_TABLE)
+    assert actual == _EXPECTED_TOP_TABLE, (
+        "launcher subcommand surface drifted.\n"
+        f"  expected: {_EXPECTED_TOP_TABLE}\n"
+        f"  actual:   {actual}\n"
+        "Append new subcommands LAST (menu numbers are operator muscle memory), "
+        "then update _EXPECTED_TOP_TABLE."
+    )
+
+
+# ---------------------------------------------------------------------------
 # _format_top_menu — categorized rendering
 # ---------------------------------------------------------------------------
+
+
+def _menu_line_by_name() -> dict[str, str]:
+    """Map each table entry to its rendered menu line."""
+    lines = launcher._format_top_menu().splitlines()
+    out: dict[str, str] = {}
+    for idx, entry in enumerate(launcher._TOP_TABLE, start=1):
+        prefix = f"{idx}. {entry.name:<16}"
+        for line in lines:
+            if prefix in line:
+                out[entry.name] = line
+                break
+    return out
 
 
 def test_format_top_menu_includes_all_categories() -> None:
@@ -45,17 +114,51 @@ def test_format_top_menu_includes_all_categories() -> None:
 
 def test_format_top_menu_lists_all_entries_numbered() -> None:
     text = launcher._format_top_menu()
+    assert launcher._TOP_TABLE, "empty _TOP_TABLE would make this test a no-op"
     for idx, entry in enumerate(launcher._TOP_TABLE, start=1):
         assert f"{idx}. {entry.name:<16}" in text
 
 
 def test_format_top_menu_marks_stewardship_pipelines() -> None:
-    text = launcher._format_top_menu()
-    # Methane + agriculture are stewardship per ADR-0025.
-    for line in text.splitlines():
-        if "methane " in line.lower() or "agriculture " in line.lower():
-            if line.strip().startswith(("4.", "5.")):
-                assert "(stewardship)" in line
+    """Every stewarded pipeline carries the ADR-0025 callout — and nothing else does.
+
+    This previously matched on hardcoded menu positions (``"4."`` / ``"5."``).
+    methane/agriculture have since moved to 6/7 as subcommands were appended,
+    so the inner assertion ran on ZERO lines and the marker went unverified for
+    an unknown period. Resolve position from the table instead of hardcoding
+    it, and count what was actually checked.
+    """
+    by_name = _menu_line_by_name()
+
+    checked = 0
+    for name in sorted(_STEWARDSHIP_SUBCOMMANDS):
+        line = by_name.get(name)
+        assert line is not None, (
+            f"{name!r} has no rendered menu line — it is a stewarded pipeline "
+            "per ADR-0025 and must appear in the menu carrying the callout."
+        )
+        assert "(stewardship)" in line, (
+            f"{name!r} is stewarded per ADR-0025 but its menu line lacks the "
+            f"'(stewardship)' callout:\n  {line.strip()}"
+        )
+        checked += 1
+
+    # Positive control: the assertions above must have actually run.
+    assert checked == len(_STEWARDSHIP_SUBCOMMANDS), (
+        f"checked {checked} stewardship entries, expected "
+        f"{len(_STEWARDSHIP_SUBCOMMANDS)} — this guard is not guarding."
+    )
+
+    # Negative control: the callout must mean something. If every line carried
+    # it, the assertions above would pass while conveying nothing.
+    non_stewarded = {
+        name: line for name, line in by_name.items()
+        if name not in _STEWARDSHIP_SUBCOMMANDS and "(stewardship)" in line
+    }
+    assert not non_stewarded, (
+        "non-stewarded subcommands carry the ADR-0025 callout: "
+        f"{sorted(non_stewarded)}"
+    )
 
 
 def test_format_top_menu_points_at_daily_workflow_doc() -> None:
@@ -120,6 +223,7 @@ def test_resolve_top_pick_walkthroughs_resolve_to_real_files() -> None:
     """Drift-guard: every walkthrough path exists in repo."""
     from pathlib import Path
     repo_root = Path(__file__).resolve().parent.parent
+    checked = 0
     for entry in launcher._TOP_TABLE:
         path_part = entry.walkthrough.split(" ", 1)[0]
         full = repo_root / path_part
@@ -129,6 +233,10 @@ def test_resolve_top_pick_walkthroughs_resolve_to_real_files() -> None:
         assert full.is_file(), (
             f"launcher walkthrough {entry.walkthrough!r} does not resolve"
         )
+        checked += 1
+    # Positive control: an empty table (or one where every entry took the
+    # skip branch) would otherwise make this drift-guard a no-op.
+    assert checked, "no walkthrough paths were checked — this guard is not guarding"
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +308,8 @@ def test_run_picker_keyboard_interrupt_returns_130() -> None:
 
 
 def test_delegations_keys_match_top_table() -> None:
+    """Both sides must also match the pinned surface — comparing the two
+    collections to each other alone would pass if BOTH were empty."""
     table_names = {e.name for e in launcher._TOP_TABLE}
     deleg_names = set(launcher._DELEGATIONS.keys())
     assert table_names == deleg_names, (
@@ -207,10 +317,22 @@ def test_delegations_keys_match_top_table() -> None:
         f"table-only={table_names - deleg_names}; "
         f"deleg-only={deleg_names - table_names}"
     )
+    assert deleg_names == set(_EXPECTED_TOP_TABLE), (
+        f"_DELEGATIONS drifted from the pinned surface: "
+        f"unpinned={sorted(deleg_names - set(_EXPECTED_TOP_TABLE))}; "
+        f"missing={sorted(set(_EXPECTED_TOP_TABLE) - deleg_names)}"
+    )
 
 
-@pytest.mark.parametrize("name", sorted(launcher._DELEGATIONS.keys()))
+# Parametrised over the PINNED literal, not `_DELEGATIONS.keys()`: an empty
+# registry would give pytest an empty parameter set, which it silently reports
+# as one skipped test rather than a failure. Driving from the literal means a
+# missing delegation raises KeyError instead of quietly generating no cases.
+@pytest.mark.parametrize("name", _EXPECTED_TOP_TABLE)
 def test_each_delegation_is_importable(name: str) -> None:
+    assert name in launcher._DELEGATIONS, (
+        f"{name!r} is a pinned subcommand but has no _DELEGATIONS entry"
+    )
     module_name, attr = launcher._DELEGATIONS[name]
     module = importlib.import_module(module_name)
     fn = getattr(module, attr, None)
