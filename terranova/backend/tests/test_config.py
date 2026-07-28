@@ -84,12 +84,67 @@ def test_db_connect_args_empty_for_loopback(raw, monkeypatch):
 
 
 @pytest.mark.parametrize("env", ["prod", "staging"])
-def test_prod_boot_requires_webhook_secret(env, monkeypatch):
+def test_prod_serving_requires_webhook_secret(env, monkeypatch):
+    """The webhook-secret check belongs to the process that SERVES the webhook.
+
+    It used to be a `Settings` validator, which fired in every process that
+    built Settings with ENV=prod — including `terranova-report-worker`, which
+    has no HTTP surface and so cannot serve the webhook. That crashed the
+    worker at import and killed async report-PDF rendering in prod for ~3 days
+    (2026-07-28). Constructing Settings must now succeed; the guard fires
+    where the vulnerable path actually exists.
+    """
     monkeypatch.setenv("ENV", env)
     monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "")
     monkeypatch.setenv("AUTH_DEV_BYPASS", "false")
-    with pytest.raises(ValidationError, match="CLERK_WEBHOOK_SIGNING_SECRET"):
-        Settings()
+
+    settings = Settings()  # constructing config is not serving traffic
+    with pytest.raises(ValueError, match="CLERK_WEBHOOK_SIGNING_SECRET"):
+        settings.assert_webhook_signing_configured()
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_worker_style_process_boots_without_a_webhook_secret(env, monkeypatch):
+    """Regression for the outage: the report worker's exact env surface.
+
+    ENV=prod + DATABASE_URL + S3_* + SENTRY_DSN, and deliberately NO
+    CLERK_WEBHOOK_SIGNING_SECRET (see the worker block in render.yaml). A
+    non-HTTP process must be able to construct Settings and get to work.
+    """
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.delenv("CLERK_WEBHOOK_SIGNING_SECRET", raising=False)
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "false")
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql+asyncpg://u:p@dpg-internal-a:5432/terranova_jroz"
+    )
+
+    settings = Settings()  # must NOT raise — this is what was crashing
+    assert settings.env == env
+    assert settings.clerk_webhook_signing_secret == ""
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_serving_guard_passes_when_secret_present(env, monkeypatch):
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "whsec_present")
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "false")
+    Settings().assert_webhook_signing_configured()  # must NOT raise
+
+
+@pytest.mark.parametrize("env", ["local", "dev", "test"])
+def test_serving_guard_is_prod_only(env, monkeypatch):
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "")
+    Settings().assert_webhook_signing_configured()  # must NOT raise
+
+
+@pytest.mark.parametrize("env", ["prod", "staging"])
+def test_whitespace_only_webhook_secret_is_treated_as_blank(env, monkeypatch):
+    monkeypatch.setenv("ENV", env)
+    monkeypatch.setenv("CLERK_WEBHOOK_SIGNING_SECRET", "   ")
+    monkeypatch.setenv("AUTH_DEV_BYPASS", "false")
+    with pytest.raises(ValueError, match="CLERK_WEBHOOK_SIGNING_SECRET"):
+        Settings().assert_webhook_signing_configured()
 
 
 @pytest.mark.parametrize("env", ["prod", "staging"])
@@ -110,6 +165,7 @@ def test_prod_boot_ok_with_controls_in_place(env, monkeypatch):
     assert s.env == env
     assert s.clerk_webhook_signing_secret == "whsec_present"
     assert s.auth_dev_bypass is False
+    s.assert_webhook_signing_configured()  # and it is safe to serve
 
 
 @pytest.mark.parametrize("env", ["local", "dev", "test"])

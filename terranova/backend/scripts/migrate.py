@@ -28,7 +28,19 @@ from app.core.db_url import is_local_fallback, redact_db_url
 
 
 def main() -> int:
-    url = get_settings().database_url
+    settings = get_settings()
+
+    # Pre-deploy gate for the API service: abort the deploy before a
+    # misconfigured API can serve, rather than letting it come up with webhook
+    # signature verification disabled. Only the web service runs this script
+    # (`preDeployCommand`), so it cannot affect the report worker.
+    try:
+        settings.assert_webhook_signing_configured()
+    except ValueError as exc:
+        print(f"[migrate] FATAL: {exc}", file=sys.stderr, flush=True)
+        return 2
+
+    url = settings.database_url
     print(f"[migrate] target DB: {redact_db_url(url)}", flush=True)
 
     if is_local_fallback(url):
