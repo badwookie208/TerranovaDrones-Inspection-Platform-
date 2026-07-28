@@ -295,6 +295,31 @@ def test_deliver_panel_open_invokes_qdesktop_services(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _delivery_credentials_configured(monkeypatch):
+    """Treat delivery credentials as configured for the tests below.
+
+    Gap-review C2 added a third Ship gate — the selected channel's
+    credentials must exist — on top of deliverable-exists and
+    checklist-ticked. These tests are about the checklist and channel
+    gating, and would otherwise fail for a reason they aren't testing (the
+    machine running the suite has no SMTP configured).
+
+    The credential gate has its own coverage in
+    tests/operator/test_deliver_panel_preflight.py, including that it
+    genuinely blocks Ship — so pinning it open here weakens nothing.
+    """
+    from tnv.delivery import credentials
+
+    monkeypatch.setattr(
+        credentials,
+        "delivery_readiness",
+        lambda channel: credentials.ChannelReadiness(
+            channel=channel, ready=True, missing=(), summary="",
+        ),
+    )
+
+
 def test_ship_button_disabled_until_deliverable_and_checklist(qtbot, tmp_path):
     make_synthetic_customer(tmp_path, "acme")
     site = make_synthetic_site(

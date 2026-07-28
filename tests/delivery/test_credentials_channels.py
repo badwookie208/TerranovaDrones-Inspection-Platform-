@@ -145,6 +145,45 @@ def test_half_configured_aws_is_treated_as_unconfigured(
     assert resolve_aws_credentials() is None
 
 
+def test_aws_availability_never_asks_botocore(
+    isolated_delivery_credentials: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+):
+    """Regression: this must stay a purely local check.
+
+    Measured 2026-07-28, `boto3.session.Session().get_credentials()` took
+    **2.2 seconds** on an unconfigured machine — it probes the EC2
+    instance-metadata service over the network and waits for the timeout.
+    The Deliver panel calls this on every refresh and every checkbox toggle,
+    so reintroducing it means a two-second UI freeze per click.
+    """
+    import boto3
+
+    def _explode(*args, **kwargs):
+        raise AssertionError(
+            "aws_credentials_available() reached botocore — that costs ~2s "
+            "per call and freezes the Deliver panel"
+        )
+
+    monkeypatch.setattr(boto3.session, "Session", _explode)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "nope"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "nope-either"))
+
+    assert aws_credentials_available() is False  # must not raise
+
+
+def test_aws_availability_detects_an_aws_cli_configured_machine(
+    isolated_delivery_credentials: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+):
+    """`aws configure` writes ~/.aws/credentials; boto3 will find it at ship
+    time, so the pre-flight must not block Ship on such a machine."""
+    shared = tmp_path / "credentials"
+    shared.write_text("[default]\naws_access_key_id = AKIAX\n", encoding="utf-8")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(shared))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "absent"))
+
+    assert aws_credentials_available() is True
+
+
 def test_aws_region_may_be_absent(isolated_delivery_credentials: Path):
     _write(
         isolated_delivery_credentials,

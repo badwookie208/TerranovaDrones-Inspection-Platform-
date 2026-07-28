@@ -84,7 +84,8 @@ def _read_smtp_config() -> _SmtpConfig:
         missing = ", ".join(smtp_missing_fields())
         raise RuntimeError(
             f"Email delivery isn't set up yet — missing: {missing}. "
-            "Add it under Settings → Delivery settings → Email (SMTP)."
+            "Fill it in with the 'Delivery settings…' button on the "
+            "Deliver panel."
         )
     return _SmtpConfig(
         host=creds.host,
