@@ -69,6 +69,12 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # This process serves POST /api/v1/clerk/webhook, so this is the process
+    # that must refuse to start without a signing secret. Checked here rather
+    # than in a Settings validator so non-HTTP processes sharing this image
+    # (terranova-report-worker) aren't killed by a guard for a path they do
+    # not expose. See Settings.assert_webhook_signing_configured.
+    settings.assert_webhook_signing_configured()
     # Hide auto-generated docs in prod unless the operator explicitly opts
     # in via expose_openapi_docs. Prevents anonymous visitors from
     # enumerating the 27-endpoint surface — see customer-onboarding

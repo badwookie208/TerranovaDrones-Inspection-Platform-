@@ -215,6 +215,16 @@ services:
       # Sentry captures render-failure exceptions from the worker.
       - key: SENTRY_DSN
         sync: false
+      # NOTE: no CLERK_* vars here, deliberately. This worker has no HTTP
+      # surface — it cannot serve /api/v1/clerk/webhook, so it has no use for
+      # the signing secret. That absence used to CRASH it: the C9 boot guard
+      # (#439) lived in a Settings model_validator, so it fired in every
+      # process built with ENV=prod and killed async report-PDF rendering in
+      # prod for ~3 days (2026-07-28). The guard is now scoped to the process
+      # that serves the webhook (Settings.assert_webhook_signing_configured,
+      # called from app.main.create_app + scripts/migrate.py). Do NOT "fix" a
+      # worker boot failure by adding the secret here — check what actually
+      # raised first.
 
   # Next.js frontend. Render Static Site is the cheapest option;
   # if SSR is needed later (currently the app is mostly client-rendered)

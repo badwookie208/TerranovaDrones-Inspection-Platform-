@@ -162,46 +162,64 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_prod_auth_controls(self) -> "Settings":
-        """Fail CLOSED at boot when a prod/staging deploy would run with auth
+        """Fail CLOSED when a prod/staging process would run with auth
         verification silently disabled.
 
-        Two fail-open holes this closes — both harmless conveniences in
-        local/dev/test, an unauthenticated-admin path in a real deployment:
+        ``auth_dev_bypass=True`` makes the auth middleware accept unsigned
+        ``Bearer dev-<email>`` tokens with no Clerk JWT check. It is a
+        process-independent kill switch — anything that authenticates a caller
+        is affected — so it is checked here, on every ``Settings``
+        construction, in every process.
 
-          - A BLANK ``clerk_webhook_signing_secret`` makes
-            ``clerk_webhook_service.verify_signature`` skip svix verification
-            and return, so an unauthenticated caller could POST
-            ``organizationMembership.created`` (role=admin) into any org, or
-            ``organization.deleted`` to cascade-delete one. ``render.yaml`` ships
-            this var as ``sync: false`` (prompted, may be left blank on first
-            deploy) — precisely the misconfiguration this catches.
-          - ``auth_dev_bypass=True`` makes the auth middleware accept unsigned
-            ``Bearer dev-<email>`` tokens with no Clerk JWT check.
-
-        A misconfigured prod/staging boot must abort loudly, not serve traffic
-        with the door open. This is the same fail-loud posture as the startup
-        migration guard (``scripts/start.py``): mismatched-or-dead, never
-        silently-wrong.
+        **The Clerk webhook-secret check deliberately does NOT live here.**
+        See :meth:`assert_webhook_signing_configured` for why.
         """
-        if self.env in ("prod", "staging"):
-            problems: list[str] = []
-            if not self.clerk_webhook_signing_secret.strip():
-                problems.append(
-                    "CLERK_WEBHOOK_SIGNING_SECRET is blank — Clerk webhook "
-                    "signature verification would be skipped, leaving an "
-                    "unauthenticated org/membership write path"
-                )
-            if self.auth_dev_bypass:
-                problems.append(
-                    "AUTH_DEV_BYPASS is true — the API would accept unsigned "
-                    "'dev-<email>' bearer tokens with no Clerk JWT check"
-                )
-            if problems:
-                raise ValueError(
-                    f"Refusing to boot with ENV={self.env!r} and disabled auth "
-                    "controls: " + "; ".join(problems)
-                )
+        if self.env in ("prod", "staging") and self.auth_dev_bypass:
+            raise ValueError(
+                f"Refusing to boot with ENV={self.env!r} and disabled auth "
+                "controls: AUTH_DEV_BYPASS is true — the API would accept "
+                "unsigned 'dev-<email>' bearer tokens with no Clerk JWT check"
+            )
         return self
+
+    def assert_webhook_signing_configured(self) -> None:
+        """Fail CLOSED when a process that SERVES the Clerk webhook would run
+        without a signing secret.
+
+        A blank ``clerk_webhook_signing_secret`` used to make
+        ``clerk_webhook_service.verify_signature`` skip svix verification and
+        return, so an unauthenticated caller could POST
+        ``organizationMembership.created`` (role=admin) into any org, or
+        ``organization.deleted`` to cascade-delete one. ``render.yaml`` ships
+        the var as ``sync: false`` (prompted, may be left blank), so the
+        misconfiguration is reachable — hence the guard.
+
+        **Why this is a method and not a `Settings` validator (2026-07-28):**
+        it was a validator, which meant it fired in EVERY process that built
+        ``Settings`` with ``ENV=prod`` — including
+        ``terranova-report-worker``, which has no HTTP surface at all and
+        therefore cannot serve the webhook. The worker's env block carries no
+        ``CLERK_WEBHOOK_SIGNING_SECRET``, so it crashed at import on every
+        boot and async report-PDF rendering was dead in prod for ~3 days
+        before anyone noticed. The guard was protecting the worker against a
+        hole the worker does not have, and took the service down to do it.
+
+        So the check now runs where the vulnerable path actually exists: the
+        API process (``app.main.create_app``) and its pre-deploy gate
+        (``scripts/migrate.py``), which aborts the deploy before the
+        misconfigured API can serve.
+
+        Defence in depth is unchanged either way: ``verify_signature`` itself
+        hard-raises on a blank secret in prod/staging (PR #441), so the
+        webhook path fails closed even if this guard were removed entirely.
+        """
+        if self.env in ("prod", "staging") and not self.clerk_webhook_signing_secret.strip():
+            raise ValueError(
+                f"Refusing to serve with ENV={self.env!r} and disabled auth "
+                "controls: CLERK_WEBHOOK_SIGNING_SECRET is blank — Clerk "
+                "webhook signature verification would be skipped, leaving an "
+                "unauthenticated org/membership write path"
+            )
 
     @property
     def is_local(self) -> bool:
