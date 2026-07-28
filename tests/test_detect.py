@@ -1256,25 +1256,76 @@ def test_construct_head_never_returns_a_bare_nn_module(monkeypatch):
     import inspect
     import importlib
     sdetect = importlib.import_module("ml.inference.solar.thermal.detect")
+    from ml.inference.solar.thermal._version import HEAD_KEYS
 
     RULE_BASED_EXEMPT = {"SoilingDetector"}
 
     src = inspect.getsource(sdetect._construct_head)
     tree = ast.parse(src.lstrip())
-    offenders = []
+
+    # Constructing an exception is not constructing a head — `raise
+    # ValueError(...)` must not read as an offender.
+    raised_calls = {
+        id(node.exc)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
+    }
+
+    def _callee_name(func) -> str:
+        if isinstance(func, ast.Name):
+            return func.id
+        if isinstance(func, ast.Attribute):
+            return func.attr  # `models.PatternClassifier()` -> "PatternClassifier"
+        return ""
+
+    offenders: list[str] = []
+    from_pretrained_calls = 0
     for node in ast.walk(tree):
-        # `return SomeClass()` — a direct instantiation, no weight load.
-        if not isinstance(node, ast.Return) or not isinstance(node.value, ast.Call):
+        if not isinstance(node, ast.Call):
             continue
-        fn = node.value.func
-        if isinstance(fn, ast.Name) and fn.id[:1].isupper():
-            if fn.id not in RULE_BASED_EXEMPT:
-                offenders.append(fn.id)
+        name = _callee_name(node.func)
+        if name == "from_pretrained":
+            from_pretrained_calls += 1
+            continue
+        if id(node) in raised_calls:
+            continue
+        # A Capitalized callee is a class being instantiated. Checked ANYWHERE
+        # in the function, not just in a `return` — `head = PatternClassifier()`
+        # followed by `return head` is the same bug with an extra line.
+        if name[:1].isupper() and name not in RULE_BASED_EXEMPT:
+            offenders.append(name)
+
     assert not offenders, (
         f"{offenders} are instantiated directly in _construct_head. An nn.Module "
         "built without from_pretrained runs on RANDOM weights. Use "
         "`X.from_pretrained()` (it may raise; _get_head marks the head "
         "unavailable), or add a genuinely rule-based head to RULE_BASED_EXEMPT."
+    )
+
+    # --- positive control -------------------------------------------------
+    # The check above is a SUBTRACTION: it can only fail on a pattern it
+    # recognises, so a refactor that stops matching the pattern disarms it
+    # silently. That is not hypothetical — the multi-tenant isolation
+    # drift-guard died exactly that way (#462). Two refactors that reintroduce
+    # the #409 bug while producing ZERO offenders above: a dict dispatch
+    # (`cls = _HEADS[key]; return cls()`) and a helper
+    # (`return _build_pattern()`) — the callee is lowercase in both, and
+    # `inspect.getsource` only sees this one function, so the helper's body is
+    # invisible.
+    #
+    # So assert the thing that MUST remain true: every non-rule-based head is
+    # still built through from_pretrained, right here. If that stops being
+    # visible in this function, this guard no longer guards and must be
+    # rewritten rather than quietly kept green.
+    expected_from_pretrained = len(HEAD_KEYS) - len(RULE_BASED_EXEMPT)
+    assert from_pretrained_calls >= expected_from_pretrained, (
+        f"_construct_head makes {from_pretrained_calls} from_pretrained() call(s) "
+        f"but there are {expected_from_pretrained} non-rule-based head(s) in "
+        f"HEAD_KEYS ({sorted(HEAD_KEYS)}, minus {sorted(RULE_BASED_EXEMPT)}).\n"
+        "Either a head stopped loading real weights, or head construction moved "
+        "out of this function (a dispatch table / helper) — in which case the "
+        "offender scan above is now BLIND and this test is a false sense of "
+        "security. Point the guard at wherever heads are really built."
     )
 
 
