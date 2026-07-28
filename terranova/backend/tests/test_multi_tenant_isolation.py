@@ -626,6 +626,20 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     # Cross-org 404 covered by
     # tests/test_detection_findings_ingest.py::test_cross_org_inspection_returns_404.
     ("POST", "/api/v1/inspections/{inspection_id}/detection-findings"),
+    # Edge->cloud inspection handshake (ADR-0033 PR-4b). Unlike every
+    # other inspection-scoped route there is no `inspection_id` in the URL
+    # to resolve the org from — creating that row is the point — so the
+    # org comes from the *target site*, never from a caller-asserted
+    # value: a human's org is their own token's, verified against the site
+    # by `inspection_service._verify_site_in_org` (404 on a site outside
+    # it); a service-token caller has no user row, so the org is derived
+    # from the site via `inspection_service.resolve_org_for_site` (404 on
+    # an unknown site). Role-gated admin/analyst via
+    # `require_role_or_service`. Cross-org 404 covered by
+    # tests\test_inspection_resolve.py::test_human_resolve_cross_org_site_404s
+    # (+ ::test_human_resolve_unknown_site_404s,
+    # ::test_service_token_unknown_site_404s).
+    ("POST", "/api/v1/inspections/resolve"),
     # Clerk webhooks — webhook endpoint authenticated by Clerk
     # signature; multi-tenant N/A (creates orgs / users, doesn't read
     # cross-tenant data). Path is `/clerk/webhook` (singular) per
@@ -734,6 +748,92 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
 }
 
 
+# HTTP methods that carry a request we care about isolating. HEAD/OPTIONS
+# are excluded (no tenant data flows through them), matching what the
+# previous `route.methods - {"HEAD", "OPTIONS"}` collector did.
+_ISOLATED_HTTP_METHODS = frozenset({"get", "put", "post", "delete", "patch", "trace"})
+
+# A few routes that have existed for many releases. If the collector stops
+# seeing THESE, it has stopped seeing the app — not the routes.
+_COLLECTOR_SENTINELS = frozenset({
+    ("GET", "/api/v1/sites"),
+    ("POST", "/api/v1/sites"),
+    ("GET", "/api/v1/inspections"),
+})
+
+
+def _collect_v1_routes() -> set[tuple[str, str]]:
+    """Every ``(METHOD, path)`` the app exposes under ``/api/v1/``.
+
+    Reads the **OpenAPI schema** rather than walking ``app.routes``.
+    That is not a stylistic choice — it is the fix for a silent failure:
+
+    FastAPI 0.140 changed ``include_router`` to insert a single opaque
+    ``_IncludedRouter`` object into ``app.routes`` instead of flattening
+    the child routes into the parent. ``_IncludedRouter`` exposes no
+    ``.path``, no ``.methods`` and no ``.routes``, so the previous flat
+    iteration collected **zero** ``/api/v1/`` routes. ``missing = found -
+    KNOWN`` over an empty ``found`` is always empty, so this drift-guard
+    passed vacuously — which is exactly how ``POST
+    /api/v1/inspections/resolve`` (ADR-0033 PR-4b) reached main with no
+    entry in `KNOWN_ISOLATION_COVERED`. The backend pins only
+    ``fastapi>=0.115.0``, so CI floats to the newest release and picked
+    the change up silently.
+
+    ``app.openapi()`` is public, supported API and reports the same 99
+    pairs the old flat walk produced on FastAPI 0.136. The one thing it
+    would miss is a route declared ``include_in_schema=False``; no v1
+    route does that today, and such a route would be caught by
+    :func:`test_route_collector_actually_sees_the_app` losing sentinels
+    only if it removed them, so pair this with a code-review habit:
+    hiding a v1 route from the schema also hides it from this guard.
+    """
+    from app.main import create_app
+
+    schema = create_app().openapi()
+    return {
+        (method.upper(), path)
+        for path, operations in schema.get("paths", {}).items()
+        if path.startswith("/api/v1/")
+        for method in operations
+        if method.lower() in _ISOLATED_HTTP_METHODS
+    }
+
+
+def test_route_collector_actually_sees_the_app():
+    """Anti-vacuity guard for the two drift-guards below.
+
+    Both of them compare the live route set against
+    `KNOWN_ISOLATION_COVERED`. If the collector silently stops seeing
+    routes — a framework change to how routers are mounted, an import
+    error swallowed into an empty schema — the "new route lacks
+    coverage" assertion below can no longer fail, and multi-tenant
+    review quietly stops happening. That is not hypothetical: it is
+    exactly what FastAPI 0.140 did to the previous collector (see
+    :func:`_collect_v1_routes`).
+
+    So assert the collector still sees the app at all, before trusting
+    anything it says.
+    """
+    found = _collect_v1_routes()
+
+    assert found, (
+        "The v1 route collector found NOTHING. The multi-tenant isolation "
+        "drift-guard is therefore vacuous — it cannot fail, and every new "
+        "route is silently escaping multi-tenant review. This usually means "
+        "the web framework changed how routes are exposed (FastAPI 0.140 did "
+        "exactly this). Fix `_collect_v1_routes`, do NOT skip this test."
+    )
+    missing_sentinels = _COLLECTOR_SENTINELS - found
+    assert not missing_sentinels, (
+        "The v1 route collector no longer sees long-standing routes:\n  "
+        + "\n  ".join(f"{m} {p}" for m, p in sorted(missing_sentinels))
+        + "\n\nEither those routes were deliberately removed (update "
+        "`_COLLECTOR_SENTINELS`) or the collector is under-reporting, which "
+        "would make the isolation drift-guard partially vacuous."
+    )
+
+
 def test_every_authenticated_route_has_isolation_coverage():
     """Drift-guard: every authenticated route on the v1 router must
     appear in `KNOWN_ISOLATION_COVERED`. Adding a new route requires
@@ -744,18 +844,7 @@ def test_every_authenticated_route_has_isolation_coverage():
     Fails loudly with the exact route the developer forgot, so a
     schema-extension PR can't silently bypass multi-tenant review.
     """
-    from app.main import create_app
-    app = create_app()
-    found: set[tuple[str, str]] = set()
-    for route in app.routes:
-        if not hasattr(route, "methods") or not hasattr(route, "path"):
-            continue
-        if not route.path.startswith("/api/v1/"):
-            continue
-        for method in route.methods - {"HEAD", "OPTIONS"}:
-            found.add((method, route.path))
-
-    missing = found - KNOWN_ISOLATION_COVERED
+    missing = _collect_v1_routes() - KNOWN_ISOLATION_COVERED
     assert not missing, (
         "New authenticated v1 routes lack documented multi-tenant "
         "isolation coverage:\n  "
@@ -764,4 +853,28 @@ def test_every_authenticated_route_has_isolation_coverage():
         "writing a cross-org test in tests/test_multi_tenant_isolation.py "
         "OR documenting a 'multi-tenant N/A' rationale (e.g. webhook "
         "endpoint, public health check)."
+    )
+
+
+def test_isolation_coverage_set_has_no_stale_entries():
+    """The reverse direction: every entry in `KNOWN_ISOLATION_COVERED`
+    must correspond to a route that actually exists.
+
+    Keeps the set honest as routes are renamed or removed — a stale
+    entry is a claim of multi-tenant review over something that isn't
+    there, and it would silently pre-authorise a future route that
+    happens to reuse the path.
+
+    It is also a second line of defence against a vacuous collector: if
+    `_collect_v1_routes` ever returns an empty (or badly truncated) set,
+    every entry here becomes "stale" and this fails loudly, even if
+    :func:`test_route_collector_actually_sees_the_app` were removed.
+    """
+    stale = KNOWN_ISOLATION_COVERED - _collect_v1_routes()
+    assert not stale, (
+        "`KNOWN_ISOLATION_COVERED` lists routes the app no longer exposes:\n  "
+        + "\n  ".join(f"{m} {p}" for m, p in sorted(stale))
+        + "\n\nIf these routes were removed or renamed, drop/update the "
+        "entries. If they still exist, the route collector is "
+        "under-reporting — see `_collect_v1_routes`."
     )
