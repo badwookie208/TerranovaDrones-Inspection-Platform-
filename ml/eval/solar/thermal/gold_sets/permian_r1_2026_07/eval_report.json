@@ -3,85 +3,27 @@
   "gold_set": "permian_r1_2026_07",
   "coordinate_frame": "pixel",
   "matcher": "pixel_containment_prf(containment_frac=0.3)",
-  "generated_at_utc": "2026-07-21T02:12:56.159340+00:00",
+  "generated_at_utc": "2026-07-28T22:16:48.874622+00:00",
   "n_frames_scored": 40,
   "n_frames_missing": 0,
   "frames_missing": [],
   "n_clean_frames": 30,
   "n_defect_frames": 10,
-  "total_modules_segmented": 2172,
+  "total_modules_segmented": 2307,
   "n_gt_defects": 16,
-  "flag_rate_at_min_threshold": 0.35773480662983426,
+  "flag_rate_at_min_threshold": 0.003034243606415258,
   "per_threshold": [
     {
       "threshold": 0.0,
-      "precision": 0.014157014157014158,
-      "recall": 0.6875,
-      "f1": 0.027742749054224462,
-      "tp": 11,
-      "fp": 766,
-      "fn": 5,
-      "n_flagged": 777,
-      "dets_on_clean_frames": 463,
-      "dets_on_defect_frames": 314,
-      "recall_by_class": {
-        "single_cell": {
-          "matched": 5,
-          "gt": 5,
-          "recall": 1.0
-        },
-        "multi_cell": {
-          "matched": 1,
-          "gt": 2,
-          "recall": 0.5
-        },
-        "diode": {
-          "matched": 5,
-          "gt": 9,
-          "recall": 0.5555555555555556
-        }
-      }
-    },
-    {
-      "threshold": 0.3,
-      "precision": 0.013422818791946308,
-      "recall": 0.375,
-      "f1": 0.02591792656587473,
-      "tp": 6,
-      "fp": 441,
-      "fn": 10,
-      "n_flagged": 447,
-      "dets_on_clean_frames": 259,
-      "dets_on_defect_frames": 188,
-      "recall_by_class": {
-        "single_cell": {
-          "matched": 3,
-          "gt": 5,
-          "recall": 0.6
-        },
-        "multi_cell": {
-          "matched": 1,
-          "gt": 2,
-          "recall": 0.5
-        },
-        "diode": {
-          "matched": 2,
-          "gt": 9,
-          "recall": 0.2222222222222222
-        }
-      }
-    },
-    {
-      "threshold": 0.4,
-      "precision": 0.00816326530612245,
-      "recall": 0.125,
-      "f1": 0.015325670498084294,
-      "tp": 2,
-      "fp": 243,
-      "fn": 14,
-      "n_flagged": 245,
-      "dets_on_clean_frames": 143,
-      "dets_on_defect_frames": 102,
+      "precision": 0.14285714285714285,
+      "recall": 0.0625,
+      "f1": 0.08695652173913043,
+      "tp": 1,
+      "fp": 6,
+      "fn": 15,
+      "n_flagged": 7,
+      "dets_on_clean_frames": 4,
+      "dets_on_defect_frames": 3,
       "recall_by_class": {
         "single_cell": {
           "matched": 0,
@@ -89,9 +31,9 @@
           "recall": 0.0
         },
         "multi_cell": {
-          "matched": 1,
+          "matched": 0,
           "gt": 2,
-          "recall": 0.5
+          "recall": 0.0
         },
         "diode": {
           "matched": 1,
@@ -101,16 +43,74 @@
       }
     },
     {
-      "threshold": 0.5,
+      "threshold": 0.3,
       "precision": 0.0,
       "recall": 0.0,
       "f1": 0.0,
       "tp": 0,
-      "fp": 1,
+      "fp": 2,
       "fn": 16,
-      "n_flagged": 1,
-      "dets_on_clean_frames": 0,
+      "n_flagged": 2,
+      "dets_on_clean_frames": 1,
       "dets_on_defect_frames": 1,
+      "recall_by_class": {
+        "single_cell": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "multi_cell": {
+          "matched": 0,
+          "gt": 2,
+          "recall": 0.0
+        },
+        "diode": {
+          "matched": 0,
+          "gt": 9,
+          "recall": 0.0
+        }
+      }
+    },
+    {
+      "threshold": 0.4,
+      "precision": 1.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 16,
+      "n_flagged": 0,
+      "dets_on_clean_frames": 0,
+      "dets_on_defect_frames": 0,
+      "recall_by_class": {
+        "single_cell": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "multi_cell": {
+          "matched": 0,
+          "gt": 2,
+          "recall": 0.0
+        },
+        "diode": {
+          "matched": 0,
+          "gt": 9,
+          "recall": 0.0
+        }
+      }
+    },
+    {
+      "threshold": 0.5,
+      "precision": 1.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 16,
+      "n_flagged": 0,
+      "dets_on_clean_frames": 0,
+      "dets_on_defect_frames": 0,
       "recall_by_class": {
         "single_cell": {
           "matched": 0,
@@ -139,62 +139,62 @@
     },
     {
       "frame_id": "DJI_20260714124742_0051_T",
-      "n_modules": 54,
-      "n_scored": 6,
+      "n_modules": 53,
+      "n_scored": 0,
       "n_gt": 2
     },
     {
       "frame_id": "DJI_20260714124817_0101_T",
       "n_modules": 32,
-      "n_scored": 10,
+      "n_scored": 0,
       "n_gt": 1
     },
     {
       "frame_id": "DJI_20260714124852_0151_T",
-      "n_modules": 40,
-      "n_scored": 5,
+      "n_modules": 51,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714124927_0201_T",
       "n_modules": 31,
-      "n_scored": 1,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125002_0251_T",
-      "n_modules": 56,
-      "n_scored": 23,
+      "n_modules": 64,
+      "n_scored": 1,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125037_0301_T",
-      "n_modules": 59,
-      "n_scored": 8,
+      "n_modules": 64,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125112_0351_T",
-      "n_modules": 86,
-      "n_scored": 15,
+      "n_modules": 92,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125147_0401_T",
-      "n_modules": 79,
-      "n_scored": 13,
+      "n_modules": 90,
+      "n_scored": 1,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125223_0451_T",
-      "n_modules": 63,
-      "n_scored": 7,
+      "n_modules": 72,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125258_0501_T",
-      "n_modules": 92,
-      "n_scored": 81,
+      "n_modules": 96,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
@@ -205,50 +205,50 @@
     },
     {
       "frame_id": "DJI_20260714125408_0601_T",
-      "n_modules": 87,
-      "n_scored": 59,
+      "n_modules": 90,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125443_0651_T",
       "n_modules": 46,
-      "n_scored": 31,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125518_0701_T",
-      "n_modules": 88,
-      "n_scored": 27,
+      "n_modules": 96,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125553_0751_T",
-      "n_modules": 86,
-      "n_scored": 11,
+      "n_modules": 87,
+      "n_scored": 1,
       "n_gt": 2
     },
     {
       "frame_id": "DJI_20260714125628_0801_T",
-      "n_modules": 80,
-      "n_scored": 6,
+      "n_modules": 85,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125703_0851_T",
       "n_modules": 87,
-      "n_scored": 5,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125738_0901_T",
-      "n_modules": 74,
-      "n_scored": 11,
+      "n_modules": 76,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714125813_0951_T",
-      "n_modules": 89,
-      "n_scored": 1,
+      "n_modules": 94,
+      "n_scored": 0,
       "n_gt": 1
     },
     {
@@ -259,8 +259,8 @@
     },
     {
       "frame_id": "DJI_20260714125923_1051_T",
-      "n_modules": 84,
-      "n_scored": 16,
+      "n_modules": 92,
+      "n_scored": 0,
       "n_gt": 1
     },
     {
@@ -271,38 +271,38 @@
     },
     {
       "frame_id": "DJI_20260714130033_1151_T",
-      "n_modules": 84,
-      "n_scored": 9,
+      "n_modules": 92,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714130108_1201_T",
-      "n_modules": 88,
-      "n_scored": 24,
+      "n_modules": 96,
+      "n_scored": 0,
       "n_gt": 2
     },
     {
       "frame_id": "DJI_20260714130143_1251_T",
-      "n_modules": 88,
-      "n_scored": 82,
+      "n_modules": 92,
+      "n_scored": 1,
       "n_gt": 3
     },
     {
       "frame_id": "DJI_20260714130218_1301_T",
-      "n_modules": 89,
-      "n_scored": 25,
+      "n_modules": 96,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
       "frame_id": "DJI_20260714130253_1351_T",
-      "n_modules": 62,
-      "n_scored": 53,
+      "n_modules": 65,
+      "n_scored": 0,
       "n_gt": 2
     },
     {
       "frame_id": "DJI_20260714130328_1401_T",
-      "n_modules": 68,
-      "n_scored": 43,
+      "n_modules": 70,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
@@ -313,8 +313,8 @@
     },
     {
       "frame_id": "DJI_20260714130438_1501_T",
-      "n_modules": 40,
-      "n_scored": 37,
+      "n_modules": 39,
+      "n_scored": 1,
       "n_gt": 0
     },
     {
@@ -325,14 +325,14 @@
     },
     {
       "frame_id": "DJI_20260714130548_1601_T",
-      "n_modules": 79,
-      "n_scored": 64,
+      "n_modules": 86,
+      "n_scored": 0,
       "n_gt": 1
     },
     {
       "frame_id": "DJI_20260714130623_1651_T",
-      "n_modules": 21,
-      "n_scored": 21,
+      "n_modules": 22,
+      "n_scored": 1,
       "n_gt": 0
     },
     {
@@ -343,14 +343,14 @@
     },
     {
       "frame_id": "DJI_20260714130733_1751_T",
-      "n_modules": 68,
-      "n_scored": 47,
+      "n_modules": 71,
+      "n_scored": 1,
       "n_gt": 1
     },
     {
       "frame_id": "DJI_20260714130808_1801_T",
-      "n_modules": 84,
-      "n_scored": 33,
+      "n_modules": 88,
+      "n_scored": 0,
       "n_gt": 0
     },
     {
@@ -367,8 +367,8 @@
     },
     {
       "frame_id": "DJI_20260714130953_1951_T",
-      "n_modules": 88,
-      "n_scored": 3,
+      "n_modules": 92,
+      "n_scored": 0,
       "n_gt": 0
     }
   ]
