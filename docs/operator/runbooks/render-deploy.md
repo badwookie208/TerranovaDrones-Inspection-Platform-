@@ -271,6 +271,97 @@ cron fires.
   workflow. Should complete in ~30s and put one `terranova-*.sql.gz`
   in S3.
 
+## Phase 5b — Activate the edge→cloud findings wire (ADR-0033 / C1)
+
+This is what makes a real in-house inspection show up in the web
+product. The whole path is merged and deployed already
+(`tnv run` → `POST /inspections/resolve` → publish analyzed findings →
+publishability hard-gate → `Defect` rows), but it is **inert until the
+shared secret is set on both ends**. Until then the publish step logs and
+skips — it never blocks the customer's deliverable.
+
+Two ends must carry the *same* value:
+
+| End | Where | Read by |
+|-----|-------|---------|
+| Cloud | Render → backend → `EDGE_INGEST_SHARED_SECRET` | `settings.edge_ingest_shared_secret`, verified with a constant-time compare in `require_role_or_service` |
+| Edge | operator workstation → `~/.tnv/delivery.toml` | `tnv.delivery.credentials.resolve_cloud_publish_secret` |
+
+### 5b-i. Generate the secret
+
+On the operator workstation (Windows PowerShell 5.1):
+
+```powershell
+$b = New-Object byte[] 32
+(New-Object System.Security.Cryptography.RNGCryptoServiceProvider).GetBytes($b)
+-join ($b | ForEach-Object { $_.ToString('x2') })
+```
+
+32 bytes / 64 hex chars. Generate it fresh — never reuse a value that
+has been pasted into a chat, a ticket, or a screenshot.
+
+### 5b-ii. Set it on the cloud
+
+- Render → `terranova-backend` → Settings → Environment →
+  `EDGE_INGEST_SHARED_SECRET` = the value. Render redeploys.
+- It is declared `sync: false` in `render.yaml`, so a blueprint re-sync
+  will prompt for it rather than clearing it.
+- **Blank is a valid, safe state** — it means "service-token path off,"
+  and the edge-ingest routes then accept only a human Bearer token.
+  There is no boot guard on this one (unlike
+  `CLERK_WEBHOOK_SIGNING_SECRET`): a blank value fails *closed* for the
+  edge, it does not open a hole.
+
+### 5b-iii. Set it on the edge
+
+Create `~/.tnv/delivery.toml` on the operator workstation
+(`C:\Users\<you>\.tnv\delivery.toml`):
+
+```toml
+[cloud_publish]
+secret = "<the same 64-hex value>"
+```
+
+- This file is **machine-local and must never be committed** — it sits
+  alongside the existing `~/.tnv/last_aircraft.toml` and
+  `~/.tnv/dji_sdk.toml`. Do not put the secret in `customer.toml`:
+  `customers/` is version-controlled and mirrored to GitHub. (A secret
+  there still works, for back-compat, but logs a warning.)
+- `$TNV_CLOUD_PUBLISH_SECRET` overrides the file, for CI or a scripted
+  multi-site run only — not the daily flow.
+- The customer end of the config is just the URL, already committed:
+  `customers/permian/customer.toml` → `[delivery.cloud_publish].url =
+  "https://api.terranovadronesplatform.com"`.
+
+### 5b-iv. Verify
+
+```bash
+# Routes exist (401 = deployed + rejecting unauthenticated; 404 = not deployed)
+curl -s --ssl-no-revoke -o /dev/null -w "%{http_code}\n" -X POST \
+  -H "Content-Type: application/json" -d '{}' \
+  https://api.terranovadronesplatform.com/api/v1/inspections/resolve
+```
+
+Then run a real `tnv run --deliver` on a configured site and check
+`ShipResult.findings_publish` / `findings_publish_skip_reason`:
+
+| What you see | Meaning |
+|---|---|
+| `findings_publish.success = True` | Wire is live; `Defect` rows landed and the inspection is marked PROCESSED. |
+| `skip_reason = "unpublishable"` | **Expected today.** The detector is sub-`prod`, so the publishability gate correctly refuses to publish. Not a config error — see below. |
+| `skip_reason = "no_inspection_id"` | The resolve handshake didn't return an id — check `site.toml`'s `[detect].site_id` + `[detect].mission_id`. |
+| `findings_publish.success = False`, status 401 | The two secrets don't match. |
+| `findings_publish.success = False`, status 422 | The receiver's publishability hard-gate rejected the envelope. |
+
+> **Honest expectation.** With the detector at `-candidate`, every real
+> run today ends at `skip_reason = "unpublishable"` (ADR-0033 D1: publish
+> `-prod` findings only). Completing this phase does **not** make
+> findings appear in the web product yet — it removes config as the
+> blocker so that the moment the detector earns `-prod`, the wire carries
+> traffic with no further deploy. Do not "verify" this phase by
+> hand-crafting an envelope that claims `-prod`; that writes fiction into
+> the prod database.
+
 ## Phase 6 — Custom domain (optional, can defer)
 
 - Render → backend service → Settings → Custom Domains → add e.g.

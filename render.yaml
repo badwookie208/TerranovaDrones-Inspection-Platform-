@@ -10,7 +10,7 @@
 #
 # Secrets (NOT in this file — set via Render dashboard or `sync: false`
 # below): SENTRY_DSN, CLERK_*, S3_*, CLERK_WEBHOOK_SIGNING_SECRET,
-# SMTP_*, SLACK_FEEDBACK_WEBHOOK_URL. See
+# EDGE_INGEST_SHARED_SECRET, SMTP_*, SLACK_FEEDBACK_WEBHOOK_URL. See
 # docs/operator/runbooks/render-deploy.md for the full checklist.
 
 databases:
@@ -89,6 +89,14 @@ services:
       # onboarding to send invitations. MUST be on the BACKEND (the onboarding
       # endpoint runs here), not just the frontend. Blank → invites are skipped.
       - key: CLERK_SECRET_KEY
+        sync: false
+      # ADR-0033 (C1 edge→cloud): the single platform-wide HMAC service
+      # token the edge signs its `X-Terranova-Signature` with. Must equal
+      # `[cloud_publish].secret` in the operator's ~/.tnv/delivery.toml.
+      # BLANK = the service-token path is OFF (the edge-ingest routes then
+      # accept only a human Bearer token), so the edge→cloud wire stays
+      # inert until this is set. See docs/operator/runbooks/render-deploy.md.
+      - key: EDGE_INGEST_SHARED_SECRET
         sync: false
       - key: CORS_ORIGINS
         # Comma-separated allowed origins. Prod value (set in the dashboard):

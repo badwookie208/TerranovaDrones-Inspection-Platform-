@@ -28,9 +28,12 @@ above was chosen, whenever ``customer.toml``'s
 ``[delivery.cloud_publish]`` block has a ``url``:
 
 * ``[delivery.cloud_publish].url`` — the Terranova cloud base URL.
-* ``[delivery.cloud_publish].secret`` — the shared value that
-  authenticates this ship() call to the cloud. As of ADR-0033 PR-4a this
-  is the intended **HMAC service-token secret** (matches the cloud's
+* The shared value that authenticates this ship() call to the cloud —
+  resolved by :func:`tnv.delivery.credentials.resolve_cloud_publish_secret`
+  from the machine-local ``~/.tnv/delivery.toml`` (``customers/`` is
+  version-controlled, so the secret must NOT live in ``customer.toml``;
+  a value there still works but warns). As of ADR-0033 PR-4a this is the
+  intended **HMAC service-token secret** (matches the cloud's
   ``EDGE_INGEST_SHARED_SECRET``) — the ``X-Terranova-Signature`` this
   module already sends is what the receiver actually verifies in that
   mode. If the cloud hasn't set that env var (service-token path off by
@@ -72,6 +75,7 @@ from tnv.delivery.cmms import (
     make_idempotency_key,
     post_to_webhook,
 )
+from tnv.delivery.credentials import resolve_cloud_publish_secret
 from tnv.delivery.email import EmailResult, send_email
 from tnv.delivery.s3_link import UploadResult, upload_and_sign
 from tnv.delivery.saas import (
@@ -670,8 +674,10 @@ def _resolve_and_cache_inspection_id(
     mission in the common case.
 
     Reuses the exact same transport + auth as the findings POST
-    (``tnv.delivery.cmms.post_to_webhook``, the ``[delivery.cloud_publish]``
-    ``secret``/``timeout_seconds``/``extra_headers`` config) — the cloud
+    (``tnv.delivery.cmms.post_to_webhook``, the shared secret from
+    :func:`~tnv.delivery.credentials.resolve_cloud_publish_secret`, and
+    the ``[delivery.cloud_publish]``
+    ``timeout_seconds``/``extra_headers`` config) — the cloud
     receiver accepts either the HMAC service-token signature this always
     sends, or the same ``Authorization: Bearer`` fallback, per
     ``require_role_or_service``.
@@ -684,7 +690,7 @@ def _resolve_and_cache_inspection_id(
         )
         return ""
 
-    token = str(cloud_cfg.get("secret") or "")
+    token = resolve_cloud_publish_secret(cloud_cfg)
     extra_headers = cloud_cfg.get("extra_headers")
     extra_headers = dict(extra_headers) if isinstance(extra_headers, dict) else {}
     if token and "Authorization" not in extra_headers:
@@ -805,7 +811,7 @@ def _publish_findings_to_cloud(
     # so a cloud that hasn't opted into the service-token path still
     # authenticates this call via the pre-existing Bearer path (a
     # role-appropriate platform user's token, or dev-<email> in dev).
-    token = str(cloud_cfg.get("secret") or "")
+    token = resolve_cloud_publish_secret(cloud_cfg)
     extra_headers = cloud_cfg.get("extra_headers")
     extra_headers = dict(extra_headers) if isinstance(extra_headers, dict) else {}
     if token and "Authorization" not in extra_headers:

@@ -90,6 +90,25 @@ customer_s3_path    = ""
 delivery_sla_hours  = 48            # Our turnaround commitment for this customer's reports
 weekend_delivery_ok = false
 
+[delivery.cloud_publish]
+# ADR-0033 (C1): publish this customer's ANALYZED findings to our own SaaS
+# alongside whichever `method` above delivers their report, so the findings
+# show up on their dashboard/map. Leave `url` empty to disable. Runs only on a
+# PUBLISHABLE run — while the detector is sub-`prod` this step safely skips
+# (ADR-0033 D1) and never blocks the customer's deliverable.
+url = ""                            # e.g. "https://api.terranovadronesplatform.com"
+# timeout_seconds  = 10
+# include_thumbnails = false
+#
+# ⚠️ NEVER put the shared secret here. customers/ is version-controlled — the
+# secret lives in the machine-local ~/.tnv/delivery.toml:
+#
+#     [cloud_publish]
+#     secret = "<64-hex>"
+#
+# and must equal the backend's EDGE_INGEST_SHARED_SECRET. Setup steps:
+# docs/operator/runbooks/render-deploy.md, Phase 5b.
+
 [operations]
 site_access_notes        = ""       # Any badge/gate/escort requirements common across their sites
 preflight_notification_to = ""      # Who to notify before flying their sites

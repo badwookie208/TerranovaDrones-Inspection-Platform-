@@ -353,6 +353,73 @@ def test_ship_resolves_and_caches_then_publishes(
     assert result.upload is not None
 
 
+def test_machine_local_secret_signs_both_calls_not_the_customer_toml_one(
+    site_with_detect_no_cached_id,
+    customer_cloud_publish,
+    fake_upload,
+    isolated_delivery_credentials,
+    monkeypatch,
+):
+    """The secret that actually authenticates the wire comes from
+    ``~/.tnv/delivery.toml``, not from the tracked ``customer.toml``.
+
+    ``customer_cloud_publish`` writes ``secret = "edge-shared-secret"``, so
+    this also pins the precedence end-to-end: if the machine-local file
+    stopped winning, the signature below would be the customer.toml one and
+    the cloud's constant-time compare against ``EDGE_INGEST_SHARED_SECRET``
+    would reject the publish in production.
+    """
+    from tnv.delivery.cmms import compute_hmac_signature
+
+    machine_secret = "machine-local-secret"
+    isolated_delivery_credentials.parent.mkdir(parents=True, exist_ok=True)
+    isolated_delivery_credentials.write_text(
+        f'[cloud_publish]\nsecret = "{machine_secret}"\n', encoding="utf-8",
+    )
+
+    seen: list[tuple[str, bytes, str, str]] = []
+
+    def _urlopen(req, timeout=None):
+        seen.append((
+            req.full_url,
+            req.data,
+            req.headers.get("X-terranova-signature", ""),
+            req.headers.get("Authorization", ""),
+        ))
+        if req.full_url.endswith("/inspections/resolve"):
+            return _FakeResponse(
+                200,
+                json.dumps({"id": _RESOLVED_INSPECTION_ID, "created": True}).encode(),
+            )
+        return _FakeResponse(201, b'{"inserted":1,"skipped_duplicate":0}')
+
+    monkeypatch.setattr("tnv.delivery.cmms.urllib.request.urlopen", _urlopen)
+
+    from tnv.delivery.ship import ship
+    result = ship(
+        site_with_detect_no_cached_id,
+        customer_cloud_publish,
+        channel="signed_link",
+        pre_flight_checklist_completed=True,
+    )
+    assert result.findings_publish is not None
+    assert result.findings_publish.success is True
+
+    # Both the resolve handshake and the findings publish — the two call
+    # sites that used to read cloud_cfg["secret"] independently.
+    assert len(seen) == 2
+    assert seen[0][0].endswith("/inspections/resolve")
+    assert seen[1][0].endswith(f"/inspections/{_RESOLVED_INSPECTION_ID}/detection-findings")
+
+    for url, body, signature, authorization in seen:
+        assert signature == compute_hmac_signature(body, machine_secret), url
+        assert signature != compute_hmac_signature(body, "edge-shared-secret"), (
+            f"{url} was signed with the customer.toml secret — the "
+            "machine-local credential must win"
+        )
+        assert authorization == f"Bearer {machine_secret}", url
+
+
 def test_ship_second_run_skips_the_resolve_call_using_the_cache(
     site_with_detect_no_cached_id, customer_cloud_publish, fake_upload, monkeypatch,
 ):
