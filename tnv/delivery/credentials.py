@@ -70,16 +70,32 @@ def load_delivery_credentials() -> dict[str, Any]:
     "unconfigured" rather than breaking a delivery run. The parse failure
     is logged at WARNING (a malformed file is usually a typo the operator
     wants to know about); a merely-absent file logs nothing.
+
+    Decoded as ``utf-8-sig`` so a **UTF-8 BOM is tolerated**. This file is
+    hand-created by an operator on Windows, where the obvious ways to write
+    it — ``Out-File``, ``>``, Notepad's "UTF-8" — all emit a BOM. Feeding
+    that to ``tomllib.load`` (which reads bytes) fails with the maximally
+    unhelpful "Invalid statement (at line 1, column 1)" while the file
+    looks perfect on screen. The operator did nothing wrong, so this reads
+    the file rather than blaming them (Strategic Priority #2).
     """
     path = resolve_credentials_path()
     if not path.is_file():
         return {}
     try:
-        with open(path, "rb") as f:
-            doc = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        text = path.read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
         logger.warning(
             "delivery credentials: could not read %s (%s) — treating as "
+            "unconfigured. The file must be UTF-8 text.",
+            path, exc,
+        )
+        return {}
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        logger.warning(
+            "delivery credentials: could not parse %s (%s) — treating as "
             "unconfigured; check the file for a TOML syntax error",
             path, exc,
         )
