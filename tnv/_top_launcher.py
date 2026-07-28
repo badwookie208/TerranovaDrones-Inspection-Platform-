@@ -207,6 +207,15 @@ def cli(argv: list[str] | None = None) -> int:
     except Exception:
         pass
 
+    # Before anything can make an HTTPS call: verify TLS against the OS
+    # trust store. TLS-inspecting antivirus (Norton's Web/Mail Shield, found
+    # on the operator workstation 2026-07-28) re-signs every connection with
+    # a locally-trusted root Python doesn't know, which breaks delivery +
+    # cloud-publish while every browser on the machine works fine. Never
+    # raises; see tnv._tls.
+    from tnv._tls import enable_os_trust_store
+    enable_os_trust_store()
+
     raw_argv = list(sys.argv[1:] if argv is None else argv)
 
     # Manual subcommand carve: find the first arg matching a known
