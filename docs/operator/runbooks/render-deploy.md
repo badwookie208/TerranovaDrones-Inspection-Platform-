@@ -383,6 +383,75 @@ Then run a real `tnv run --deliver` on a configured site and check
 > hand-crafting an envelope that claims `-prod`; that writes fiction into
 > the prod database.
 
+## Phase 5c — Failure alerting: route it to Slack
+
+**Why this phase exists.** On 2026-07-28 `terranova-report-worker` was found
+crash-looping on the Render dashboard. It had been dead for roughly **three
+days** — async report-PDF rendering silently not happening. It was noticed
+only because someone happened to look at the dashboard.
+
+### The diagnosis — read this before "fixing" anything
+
+The obvious conclusions were all wrong, and each was checked:
+
+| hypothesis | verdict |
+|---|---|
+| Notifications were switched off | ❌ **Wrong** — `Default Service Notifications` was already set to *Only failure notifications*, destination Email |
+| A per-service override suppressed them | ❌ **Wrong** |
+| Render doesn't alert on background workers (no health check) | ❌ **Wrong** — it does |
+| The email never arrived | ❌ **Wrong** |
+
+Render **did** send it, correctly and specifically:
+
+> **From:** Render `<no-reply@render.com>`
+> **Subject:** Server failure detected on terranova-report-worker
+> **Body:** `Exited with status 1`
+
+It landed in an inbox holding **27,429 unread messages**.
+
+**The detection layer was never broken. The alert was delivered and buried.**
+The defect was *salience*, not monitoring — so the fix is routing, and adding
+another detector would have been motion without progress.
+
+### 5c-i. Connect Slack (this is the actual fix)
+
+Render → **Notifications** (left sidebar, under *INTEGRATIONS*) →
+**Connect Slack**.
+
+Confirm the settings that are already correct:
+
+- **Notification Destination** — Email, plus Slack once connected
+- **Default Service Notifications** — *Only failure notifications*
+- Per-service overrides: each service's **Settings → Notifications**
+
+A dedicated Slack channel is out of the inbox and reads in real time. This
+workspace already uses a Slack webhook for lead alerts, so the integration is
+familiar.
+
+### 5c-ii. Optional: keep a mail paper trail
+
+An Outlook rule on `from: no-reply@render.com` → dedicated folder + flag
+keeps the history searchable without relying on anyone spotting it in the
+main inbox.
+
+### What we deliberately did NOT build
+
+A scheduled poller against the Render API was scoped, costed (~120 CI
+minutes/month at 6-hourly) and **dropped on purpose**. Render's alerting
+demonstrably works — it named the service and the exit status. A second
+detector reporting into the same unread inbox adds a monitor that is
+technically correct and practically invisible: the same defect as a
+drift-guard that passes because it stopped checking anything.
+
+Revisit only if a failure occurs that Render's own notifications genuinely
+miss — for example a service that is *running but wrong*, which Render does
+not report on. That is a different problem from this one.
+
+> **The transferable lesson:** before adding a monitor, confirm the existing
+> one actually failed. Here it fired perfectly and nobody saw it. More
+> alerting into a channel nobody reads makes the signal-to-noise problem
+> worse, not better.
+
 ## Phase 6 — Custom domain (optional, can defer)
 
 - Render → backend service → Settings → Custom Domains → add e.g.
