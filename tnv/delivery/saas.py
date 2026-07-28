@@ -52,9 +52,11 @@ valid HMAC signature (``app.middleware.auth.require_role_or_service``,
 verified against ``settings.edge_ingest_shared_secret`` with a
 constant-time compare), in addition to the human Bearer path. This module
 needed **no code change** for that — the signature it always sent is now
-actually checked. The field the operator populates in
-``[delivery.cloud_publish].secret`` therefore has two valid uses,
-mutually exclusive at runtime depending on how the *cloud* is configured:
+actually checked. The secret the operator configures — in the
+machine-local ``~/.tnv/delivery.toml``, resolved by
+:func:`tnv.delivery.credentials.resolve_cloud_publish_secret` — therefore
+has two valid uses, mutually exclusive at runtime depending on how the
+*cloud* is configured:
 
 * If the cloud's ``EDGE_INGEST_SHARED_SECRET`` is set to the same value,
   the ``X-Terranova-Signature`` this module computes is what authenticates
