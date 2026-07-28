@@ -156,20 +156,27 @@ def test_missing_subject_raises(fake_smtp, smtp_env):
         send_email(recipient="c@example.com", subject="", body="b")
 
 
-def test_missing_env_var_raises_with_listing(fake_smtp, monkeypatch):
-    """The error message lists every missing var so the operator
-    sees what's needed at once, not one-at-a-time across retries."""
-    monkeypatch.delenv("TNV_SMTP_HOST", raising=False)
-    monkeypatch.delenv("TNV_SMTP_USER", raising=False)
-    monkeypatch.delenv("TNV_SMTP_PASSWORD", raising=False)
-    monkeypatch.delenv("TNV_SMTP_FROM", raising=False)
+def test_unconfigured_smtp_raises_listing_every_missing_field(fake_smtp, monkeypatch):
+    """Lists every missing field at once, not one-at-a-time across retries —
+    and names FIELDS plus the screen that fixes them, not env vars.
+
+    Gap-review C2: telling a week-one operator to "set TNV_SMTP_PASSWORD" is
+    the Priority-#2 violation the credentials store exists to remove. The
+    original assertion here required the env-var names to be in the message,
+    so it pinned exactly the behaviour we were asked to delete.
+    """
+    for name in ("TNV_SMTP_HOST", "TNV_SMTP_USER", "TNV_SMTP_PASSWORD",
+                 "TNV_SMTP_FROM"):
+        monkeypatch.delenv(name, raising=False)
+
     with pytest.raises(RuntimeError) as excinfo:
         send_email(recipient="c@example.com", subject="s", body="b")
+
     msg = str(excinfo.value)
-    assert "TNV_SMTP_HOST" in msg
-    assert "TNV_SMTP_USER" in msg
-    assert "TNV_SMTP_PASSWORD" in msg
-    assert "TNV_SMTP_FROM" in msg
+    for label in ("Server", "Username", "Password", "From address"):
+        assert label in msg, f"{label} missing from the operator-facing error"
+    assert "Delivery settings" in msg, "must point at the screen that fixes it"
+    assert "TNV_" not in msg, "must not send the operator to an env var"
 
 
 def test_smtp_password_never_appears_in_email_result(fake_smtp, smtp_env):

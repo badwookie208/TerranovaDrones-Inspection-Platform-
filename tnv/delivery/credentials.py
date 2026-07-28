@@ -16,6 +16,27 @@ convention already used by :mod:`tnv.last_aircraft_cache`
     [cloud_publish]
     secret = "…"
 
+    [smtp]
+    host = "smtp.office365.com"
+    port = 587
+    user = "ops@example.com"
+    password = "…"
+    from = "ops@example.com"
+
+    [aws]
+    access_key_id = "AKIA…"
+    secret_access_key = "…"
+    region = "us-east-2"
+
+This file is the single machine-local home for every delivery credential
+(gap-review C2). It is chosen over ``QSettings`` because the ``tnv`` CLI
+must read the same configuration without importing Qt, and over the OS
+credential manager because non-secret settings (host, port, region) want
+a file anyway and one store beats two. It is **plaintext**, which is no
+worse than the ``TNV_SMTP_*`` environment variables it replaces — those
+also leak into child processes and crash dumps — but it is not a secret
+vault: it deserves the same handling as any credential file.
+
 Resolution order for the cloud-publish shared secret, highest first:
 
 1. ``$TNV_CLOUD_PUBLISH_SECRET`` — for CI and for scripts driving many
@@ -41,6 +62,7 @@ from __future__ import annotations
 import logging
 import os
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -142,9 +164,268 @@ def resolve_cloud_publish_secret(cloud_cfg: Mapping[str, Any] | None = None) -> 
     return ""
 
 
+# ---------------------------------------------------------------------------
+# SMTP + AWS (gap-review C2)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SmtpCredentials:
+    """Everything :func:`tnv.delivery.email.send_email` needs to connect."""
+
+    host: str
+    port: int
+    user: str
+    password: str
+    sender: str
+
+
+@dataclass(frozen=True)
+class AwsCredentials:
+    """Explicit S3 credentials. ``region`` may be empty (boto3 resolves it)."""
+
+    access_key_id: str
+    secret_access_key: str
+    region: str
+
+
+#: (env var, TOML key, operator-facing label) for each required SMTP field.
+#: The label is what a person sees — never the env-var name (Priority #2:
+#: an operator should not have to know an env var exists).
+_SMTP_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("TNV_SMTP_HOST", "host", "Server"),
+    ("TNV_SMTP_USER", "user", "Username"),
+    ("TNV_SMTP_PASSWORD", "password", "Password"),
+    ("TNV_SMTP_FROM", "from", "From address"),
+)
+
+_DEFAULT_SMTP_PORT = 587
+
+
+def _section(name: str) -> Mapping[str, Any]:
+    block = load_delivery_credentials().get(name)
+    return block if isinstance(block, Mapping) else {}
+
+
+def _field(env_var: str, block: Mapping[str, Any], key: str) -> str:
+    """Env var wins, then the machine-local file. Matches the cloud-publish
+    precedence so there is one rule to remember."""
+    from_env = os.environ.get(env_var, "").strip()
+    if from_env:
+        return from_env
+    value = block.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def smtp_missing_fields() -> tuple[str, ...]:
+    """Operator-facing labels of the SMTP fields that aren't configured.
+
+    Empty tuple means email delivery is ready to attempt. Port is excluded:
+    it always has a working default (587/STARTTLS).
+    """
+    block = _section("smtp")
+    return tuple(
+        label for env_var, key, label in _SMTP_FIELDS
+        if not _field(env_var, block, key)
+    )
+
+
+def resolve_smtp_credentials() -> SmtpCredentials | None:
+    """Return complete SMTP credentials, or ``None`` if any field is missing.
+
+    ``None`` rather than an exception: the caller decides whether a missing
+    configuration is fatal (``send_email``) or merely something to report in
+    a readiness panel.
+    """
+    block = _section("smtp")
+    if smtp_missing_fields():
+        return None
+
+    raw_port = os.environ.get("TNV_SMTP_PORT", "").strip() or block.get("port")
+    try:
+        port = int(raw_port) if raw_port not in (None, "") else _DEFAULT_SMTP_PORT
+    except (TypeError, ValueError):
+        logger.warning(
+            "delivery credentials: SMTP port %r is not a number — using %d",
+            raw_port, _DEFAULT_SMTP_PORT,
+        )
+        port = _DEFAULT_SMTP_PORT
+
+    return SmtpCredentials(
+        host=_field("TNV_SMTP_HOST", block, "host"),
+        port=port,
+        user=_field("TNV_SMTP_USER", block, "user"),
+        password=_field("TNV_SMTP_PASSWORD", block, "password"),
+        sender=_field("TNV_SMTP_FROM", block, "from"),
+    )
+
+
+def resolve_aws_credentials() -> AwsCredentials | None:
+    """Return explicit S3 credentials, or ``None`` to use boto3's own chain.
+
+    ``None`` is a perfectly good outcome — it means "nothing configured
+    here", and boto3 falls back to ``~/.aws/credentials``, the environment,
+    or an instance profile exactly as it did before this store existed.
+    Never returns a half-filled pair: both the key id and the secret must be
+    present, or the whole thing is treated as unconfigured.
+    """
+    block = _section("aws")
+    key_id = _field("AWS_ACCESS_KEY_ID", block, "access_key_id")
+    secret = _field("AWS_SECRET_ACCESS_KEY", block, "secret_access_key")
+    if not key_id or not secret:
+        return None
+    return AwsCredentials(
+        access_key_id=key_id,
+        secret_access_key=secret,
+        region=_field("AWS_REGION", block, "region"),
+    )
+
+
+def aws_credentials_available() -> bool:
+    """True when *something* can supply S3 credentials.
+
+    Checks our own store first, then asks botocore whether its default chain
+    resolves anything (``~/.aws/credentials``, environment, instance
+    profile). No network call — it only inspects local configuration, so it
+    is safe to call while painting a panel.
+    """
+    if resolve_aws_credentials() is not None:
+        return True
+    try:
+        import boto3
+    except ImportError:
+        return False
+    try:
+        return boto3.session.Session().get_credentials() is not None
+    except Exception:  # pragma: no cover - botocore config edge cases
+        return False
+
+
+@dataclass(frozen=True)
+class ChannelReadiness:
+    """Whether a delivery channel can be attempted, and what's missing.
+
+    Consumed by the Deliver panel to pre-flight the Ship button instead of
+    letting the operator discover a missing credential partway through
+    shipping a real customer deliverable.
+    """
+
+    channel: str
+    ready: bool
+    missing: tuple[str, ...]
+    summary: str
+    """One plain-language line. Safe to show verbatim in the GUI."""
+
+
+def delivery_readiness(channel: str) -> ChannelReadiness:
+    """Report whether *channel* has the credentials it needs.
+
+    Local inspection only — never opens a socket, so it is cheap enough to
+    call on every panel refresh. "Ready" means "we have what we need to
+    try"; whether the credentials are *correct* is what the settings
+    dialog's Verify buttons are for.
+    """
+    if channel == "email":
+        missing = smtp_missing_fields()
+        return ChannelReadiness(
+            channel=channel,
+            ready=not missing,
+            missing=missing,
+            summary=(
+                "Email delivery is configured."
+                if not missing
+                else "Email delivery needs: " + ", ".join(missing)
+            ),
+        )
+
+    if channel == "signed_link":
+        available = aws_credentials_available()
+        return ChannelReadiness(
+            channel=channel,
+            ready=available,
+            missing=() if available else ("AWS access key", "AWS secret key"),
+            summary=(
+                "S3 delivery is configured."
+                if available
+                else "S3 delivery needs AWS credentials."
+            ),
+        )
+
+    # Unknown channels (e.g. cmms_webhook) carry their own config in
+    # customer.toml; nothing machine-local to pre-flight.
+    return ChannelReadiness(
+        channel=channel,
+        ready=True,
+        missing=(),
+        summary=f"No machine-local credentials required for {channel}.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Writing (the settings dialog's back end)
+# ---------------------------------------------------------------------------
+
+
+def save_delivery_credentials(doc: Mapping[str, Any]) -> Path:
+    """Write *doc* to ``~/.tnv/delivery.toml`` atomically. Returns the path.
+
+    Atomic via temp-file + :func:`os.replace` so an interrupted save cannot
+    leave the operator with a half-written credentials file — the failure
+    mode would be a delivery that stops working for no visible reason.
+
+    Written as UTF-8 **without a BOM**: ``tomllib`` reads bytes, and a BOM
+    makes it fail at "line 1, column 1" on a file that looks perfect (hit
+    for real on 2026-07-28). Unlike the read path, this raises — a settings
+    dialog must tell the operator their credentials were not saved.
+    """
+    import tempfile
+
+    import tomli_w
+
+    path = resolve_credentials_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".delivery.", suffix=".toml.tmp", dir=str(path.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            tomli_w.dump(dict(doc), f)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:  # pragma: no cover - best-effort
+                pass
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:  # pragma: no cover - best-effort
+            pass
+        raise
+
+    try:
+        # Owner-only where it means something. On Windows this is close to a
+        # no-op (ACLs govern), so it is a courtesy, not a security control.
+        os.chmod(path, 0o600)
+    except OSError:  # pragma: no cover - platform-dependent
+        pass
+    return path
+
+
 __all__ = [
+    "AwsCredentials",
+    "ChannelReadiness",
     "ENV_CLOUD_PUBLISH_SECRET",
+    "SmtpCredentials",
+    "aws_credentials_available",
+    "delivery_readiness",
     "load_delivery_credentials",
+    "resolve_aws_credentials",
     "resolve_cloud_publish_secret",
     "resolve_credentials_path",
+    "resolve_smtp_credentials",
+    "save_delivery_credentials",
+    "smtp_missing_fields",
 ]
