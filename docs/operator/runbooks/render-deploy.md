@@ -322,6 +322,27 @@ Create `~/.tnv/delivery.toml` on the operator workstation
 secret = "<the same 64-hex value>"
 ```
 
+To write it from PowerShell use `WriteAllText` — **not** `Out-File`, `>`, or
+Notepad:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.tnv" | Out-Null
+$toml = "[cloud_publish]`nsecret = `"PASTE_64_HEX_HERE`"`n"
+[System.IO.File]::WriteAllText("$env:USERPROFILE\.tnv\delivery.toml", $toml)
+```
+
+> **Why not `Out-File`:** Windows PowerShell 5.1's `Out-File -Encoding utf8`
+> writes a UTF-8 **BOM**. The loader tolerates a BOM as of 2026-07-28, but
+> before that fix it failed with `Invalid statement (at line 1, column 1)`
+> on a file that looks perfect on screen. Prefer the BOM-free form above.
+> To strip a BOM from a file you already wrote (preserves the secret — no
+> re-paste needed):
+>
+> ```powershell
+> $p = "$env:USERPROFILE\.tnv\delivery.toml"
+> [System.IO.File]::WriteAllText($p, [System.IO.File]::ReadAllText($p))
+> ```
+
 - This file is **machine-local and must never be committed** — it sits
   alongside the existing `~/.tnv/last_aircraft.toml` and
   `~/.tnv/dji_sdk.toml`. Do not put the secret in `customer.toml`:

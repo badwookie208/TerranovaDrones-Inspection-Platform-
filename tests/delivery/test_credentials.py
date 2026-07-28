@@ -86,6 +86,40 @@ def test_malformed_credentials_file_falls_through_and_warns(
     assert "syntax error" in caplog.text
 
 
+def test_utf8_bom_is_tolerated(isolated_delivery_credentials: Path):
+    """A BOM must not break the file.
+
+    Every obvious way to create this file on Windows writes UTF-8 *with* a
+    BOM — ``Out-File -Encoding utf8``, ``>``, Notepad. ``tomllib.load``
+    reads bytes, so the BOM reaches the parser and fails at line 1 column 1
+    while the file looks perfect on screen. Hit for real on 2026-07-28 by
+    an operator following this runbook's own command.
+    """
+    isolated_delivery_credentials.parent.mkdir(parents=True, exist_ok=True)
+    isolated_delivery_credentials.write_bytes(
+        b"\xef\xbb\xbf" + b'[cloud_publish]\nsecret = "bom-prefixed"\n'
+    )
+
+    assert resolve_cloud_publish_secret({}) == "bom-prefixed"
+
+
+def test_utf16_file_degrades_without_raising(
+    isolated_delivery_credentials: Path, caplog: pytest.LogCaptureFixture,
+):
+    """``Out-File -Encoding unicode`` produces UTF-16 — undecodable as
+    UTF-8. Must warn and resolve to unconfigured, never raise into a
+    delivery run."""
+    isolated_delivery_credentials.parent.mkdir(parents=True, exist_ok=True)
+    isolated_delivery_credentials.write_bytes(
+        '[cloud_publish]\nsecret = "x"\n'.encode("utf-16")
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert resolve_cloud_publish_secret({}) == ""
+
+    assert "must be UTF-8" in caplog.text
+
+
 def test_missing_credentials_file_is_silent(
     isolated_delivery_credentials: Path, caplog: pytest.LogCaptureFixture,
 ):
