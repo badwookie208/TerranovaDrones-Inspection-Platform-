@@ -45,6 +45,8 @@ Detection contract
   - Records are constructed with these values authoritatively; no post-call
     re-stamping by the orchestrator.
   - Below ``HOTSPOT_DELTA_T_MIN_C`` the candidate is dropped as signal-noise.
+    A candidate whose ΔT is NEGATIVE (colder than the surrounding panel) is
+    always dropped: a hotspot must be hotter. See the note at the drop site.
   - IEC severity classification is NOT done here; that lives in
     ``tnv/classify.py``. We emit ``delta_t_c`` + ``pattern_hint`` only.
 """
@@ -364,7 +366,9 @@ class HotspotUNet(nn.Module):
         -------
         list[SolarDetection]
             One per connected component above ``HOTSPOT_MIN_PIXELS`` whose
-            ``|ΔT|`` is at least ``HOTSPOT_DELTA_T_MIN_C``. Records carry
+            ``ΔT`` is at least ``HOTSPOT_DELTA_T_MIN_C`` — **signed**, so a
+            component colder than the surrounding panel is never returned.
+            Records carry
             ``pattern_hint="single_cell"`` for sub-cell-footprint components
             and ``"hotspot_cluster"`` otherwise; the pattern classifier
             refines this in a second stage.
@@ -429,6 +433,7 @@ class HotspotUNet(nn.Module):
         detections: list[SolarDetection] = []
         dropped_geometry = 0
         dropped_signal_noise = 0
+        dropped_cold = 0
         for region in regions:
             if region.area < HOTSPOT_MIN_PIXELS:
                 continue
@@ -476,8 +481,27 @@ class HotspotUNet(nn.Module):
                 )
 
             delta_t_c = peak_temp - baseline_temp
-            if abs(delta_t_c) < HOTSPOT_DELTA_T_MIN_C:
-                dropped_signal_noise += 1
+            if delta_t_c < HOTSPOT_DELTA_T_MIN_C:
+                # A hotspot must be HOTTER than the panel around it. This
+                # previously tested abs(delta_t_c), on the reasoning that any
+                # strong thermal contrast is signal rather than noise — but the
+                # record still went out tagged `single_cell` / `hotspot_cluster`
+                # and `tnv/classify.py` then applied IEC *hot*-anomaly severity
+                # to it. Measured on the 2026-07-29 Permian block-85 flight:
+                # 790 of 4,127 emitted detections had NEGATIVE ΔT, the most
+                # extreme -23.6 °C — regions 23 °C COLDER than their
+                # surroundings, reported as hotspots.
+                #
+                # Cold anomalies are not in this head's scope (no cold class
+                # exists in the `pattern_hint` vocabulary, and IEC TS 62446-3
+                # severity is defined for hot anomalies), so they are dropped —
+                # but counted and logged separately from ordinary noise, because
+                # "we found strongly cold regions and discarded them" is
+                # information, not nothing.
+                if delta_t_c <= -HOTSPOT_DELTA_T_MIN_C:
+                    dropped_cold += 1
+                else:
+                    dropped_signal_noise += 1
                 continue
 
             # 4b. Project polygon to WGS84.
@@ -539,6 +563,18 @@ class HotspotUNet(nn.Module):
                 "HotspotUNet.predict: dropped %d component(s) below "
                 "HOTSPOT_DELTA_T_MIN_C=%.2f °C signal-noise floor",
                 dropped_signal_noise,
+                HOTSPOT_DELTA_T_MIN_C,
+            )
+        if dropped_cold:
+            # WARNING, not info: a strongly COLD region is a real thermal
+            # feature this head cannot classify, so the operator should know it
+            # was seen and discarded rather than assume the frame was clean.
+            logger.warning(
+                "HotspotUNet.predict: dropped %d component(s) that were at "
+                "least %.2f °C COLDER than the surrounding panel — a hotspot "
+                "head cannot classify a cold anomaly, so these are discarded "
+                "rather than reported as hotspots",
+                dropped_cold,
                 HOTSPOT_DELTA_T_MIN_C,
             )
 
