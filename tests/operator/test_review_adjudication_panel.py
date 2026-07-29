@@ -74,6 +74,71 @@ def test_set_verdict_and_save_persists_to_separate_file(qtbot, tmp_path):
     assert (site / "review_queue" / "queue.json").is_file()
 
 
+def test_failed_save_tells_the_operator_and_keeps_the_verdicts(
+    qtbot, tmp_path, monkeypatch,
+):
+    """A save that fails must never be silent.
+
+    Without handling, the exception escapes the Qt slot: no dialog, the status
+    label simply never changes, and an hour of irreplaceable adjudication is
+    gone with nothing on screen to say so. The verdicts must also stay in the
+    panel so Save can be pressed again.
+    """
+    from terranova_operator.screens.pipeline_panels import review_adjudication
+
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    panel.set_verdict("hot", "confirmed", "single_cell_hotspot")
+
+    def _boom(*a, **kw):
+        raise OSError("No space left on device")
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(review_adjudication, "save_adjudications", _boom)
+    monkeypatch.setattr(
+        review_adjudication.QMessageBox, "critical",
+        lambda parent, title, text: shown.append((title, text)),
+    )
+
+    out = panel.save()
+
+    assert out is None, "a failed save must not return a path"
+    assert shown, "the operator must be told the save failed"
+    assert "NOT saved" in shown[0][0]
+    assert "NOT saved" in panel.status_text()
+    # The work survives in the panel, so Save can be retried.
+    assert panel.pending()["hot"]["verdict"] == "confirmed"
+
+
+def test_failed_save_shows_no_traceback(qtbot, tmp_path, monkeypatch):
+    """C6 mandate: no Python traceback ever reaches the operator."""
+    from terranova_operator.screens.pipeline_panels import review_adjudication
+
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    panel.set_verdict("hot", "confirmed", "single_cell_hotspot")
+
+    def _boom(*a, **kw):
+        raise RuntimeError("boom")
+
+    shown: list[str] = []
+    monkeypatch.setattr(review_adjudication, "save_adjudications", _boom)
+    monkeypatch.setattr(
+        review_adjudication.QMessageBox, "critical",
+        lambda parent, title, text: shown.append(text),
+    )
+
+    panel.save()
+
+    assert shown
+    assert "Traceback" not in shown[0]
+    assert 'File "' not in shown[0]
+
+
 def test_saved_verdicts_reload_on_refresh(qtbot, tmp_path):
     site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
     save_adjudications(
