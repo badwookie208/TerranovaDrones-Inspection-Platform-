@@ -446,6 +446,19 @@ def save_adjudications(
 
     ``adjudications`` maps ``detection_id -> {verdict, verdict_class, ...}``.
     ``updated_at_utc`` is injectable for deterministic tests.
+
+    **Atomic** — written to a temp file in the same directory and then
+    :func:`os.replace`d over the target. This file is the whole reason
+    verdicts live apart from ``queue.json``: it is the durable record of
+    irreplaceable human judgement, and a plain ``write_text`` truncates the
+    target before writing, so a failure mid-write (disk full, process killed
+    between adjudication sessions) would destroy every PREVIOUSLY saved
+    verdict, not merely fail to add the new ones. Same temp-file + replace
+    discipline as :func:`tnv.last_aircraft_cache.save_last_aircraft`.
+
+    Raises on failure — unlike the read path, a save that did not happen must
+    never look like one that did. The caller is responsible for telling the
+    operator, whose labels are otherwise silently gone.
     """
     site_dir = Path(site_dir)
     out_dir = site_dir / REVIEW_QUEUE_DIRNAME
@@ -463,7 +476,29 @@ def save_adjudications(
         "adjudications": adjudications,
     }
     out_path = out_dir / ADJUDICATIONS_FILENAME
-    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    import os
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".adjudications.", suffix=".json.tmp", dir=str(out_dir),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:  # pragma: no cover - best-effort
+                pass
+        os.replace(tmp_path, out_path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:  # pragma: no cover - best-effort
+            pass
+        raise
     return out_path
 
 

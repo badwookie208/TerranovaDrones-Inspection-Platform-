@@ -30,6 +30,7 @@ hardcoded copy. (This does NOT map 1:1 onto the pixel gold-set vocabulary
 translation, a later step in Workstream B.)
 """
 
+import logging
 from pathlib import Path
 from typing import Optional
 
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -55,11 +57,14 @@ from tnv.review_queue import (
     summarize_verdicts,
 )
 
+from terranova_operator.error_presenter import present_failure
 from terranova_operator.screens.intake_panels._base import (
     make_card,
     make_section_header,
 )
 from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
+
+logger = logging.getLogger(__name__)
 
 _VERDICT_UNSET = "(unset)"
 #: List-row marker per verdict, so the operator sees progress at a glance.
@@ -270,7 +275,28 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             if did not in self._loaded_ids()
         }
         merged.update(self._build_adjudications())
-        out = save_adjudications(site_dir, merged, site_short_id=self._short_id)
+
+        # A failed save must never be silent. Without this the exception escapes
+        # the Qt slot: the operator gets no dialog, the status label simply never
+        # changes, and an hour of irreplaceable adjudication is gone with nothing
+        # on screen to say so. `self._pending` is deliberately NOT cleared here,
+        # so the verdicts stay in the panel and Save can just be pressed again.
+        try:
+            out = save_adjudications(site_dir, merged, site_short_id=self._short_id)
+        except Exception as exc:  # noqa: BLE001 - operator-facing boundary
+            logger.exception("saving adjudications failed for %s", site_dir)
+            headline, action = present_failure(
+                type(exc).__name__, str(exc), stage="save adjudications",
+            )
+            self._status_label.setText(f"NOT saved: {headline}")
+            QMessageBox.critical(
+                self,
+                "Adjudications were NOT saved",
+                f"{headline}\n\n{action}\n\nYour verdicts are still on screen — "
+                "fix the problem and press Save again. Do not close this panel.",
+            )
+            return None
+
         n = len(self._pending)
         self._status_label.setText(f"Saved {n} adjudication{'s' if n != 1 else ''}.")
         return out
