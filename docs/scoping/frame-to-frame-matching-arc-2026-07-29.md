@@ -1,9 +1,11 @@
 # Frame-to-frame detection matching — scoping
 
-**Status:** **PR-0 → PR-3 COMPLETE + MERGED (2026-07-29). BUILT AND VALIDATED ON
-REAL DATA — and the validation REFRAMES C5: see "PR-3 real-data result".** The
-matcher works, but frame-to-frame matching alone does **not** fix the count.
-**PR-4 is now a much smaller win than scoped and needs an owner decision.**
+**Status:** ✅ **ARC COMPLETE — PR-0 → PR-4 ALL MERGED (2026-07-29), validated on
+real frames.** The matcher works, but the validation **REFRAMES C5**: matching
+alone does **not** fix the count (see "PR-3 real-data result"). PR-4 therefore
+shipped **reporting-only** — the association and a new label-free
+detector-quality metric are recorded, and `anomaly_count` is deliberately
+UNCHANGED.
 
 | PR | what | state |
 |---|---|---|
@@ -12,7 +14,7 @@ matcher works, but frame-to-frame matching alone does **not** fix the count.
 | PR-2 | #478 **found + fixed a real production sign bug** in `geo/transform.py`, plus its first-ever direct tests | ✅ merged |
 | PR-3a | #480 persist `frame_timestamp_utc` (adjacency) | ✅ merged |
 | PR-3 | #481 the matcher, side-effect-free | ✅ merged + validated on real frames |
-| PR-4 | switch `tnv.analyze` | ⚠️ **re-scope first** — worth only ~1.26×, see below |
+| PR-4 | #483 **REPORTING-ONLY** — `frame_tracks.json` + `frame_matching` in the summary; count deliberately unchanged | ✅ merged (owner chose option (c)) |
 **Raised:** 2026-07-29, after block 85 produced a count that cannot be trusted.
 **Goal:** make a no-RTK flight produce a countable *per-physical-module* result,
 by associating detections in **image space** instead of by absolute GPS distance.
@@ -394,15 +396,15 @@ block. Worth folding into the active-learning loop
    as tight RTK, so it may not need this at all.
 4. **Is a flag-gated dual-count period acceptable** (PR-3), or should the switch
    be atomic?
-5. ⚠️ **NEW — is PR-4 still worth doing?** The measured payoff is **1.26×**, not
-   the ~5× this memo assumed. PR-4 changes a customer-facing count for a modest
-   gain, and the remaining inflation is detector false positives, which PR-4 does
-   not touch. Options: (a) ship PR-4 anyway — the count becomes *defensible* even
-   if barely smaller; (b) hold PR-4 until the detector is consistent enough that
-   matching pays; (c) ship the reporting half only (record tracks + consistency
-   in the summary without changing `anomaly_count`). **(c) is the cheapest honest
-   option** and unlocks the label-free metric below without touching a number a
-   customer has seen.
+5. ✅ **ANSWERED 2026-07-29 — PR-4 shipped as option (c), reporting-only (#483).**
+   The measured payoff was **1.26×**, not the ~5× this memo assumed, and the
+   remaining inflation is detector false positives which PR-4 does not touch. So
+   `analysis/frame_tracks.json` + a `frame_matching` block in
+   `detect_summary.json` record the association and the label-free consistency
+   metric, while `raw_anomaly_count` / `detection_count` / `module_id` are left
+   alone. Both non-change guarantees are mutation-verified (a PR whose purpose is
+   *not* changing things needs negative tests that can actually fail — the first
+   version of one could not).
 
 ---
 
