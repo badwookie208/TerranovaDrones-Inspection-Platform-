@@ -49,6 +49,7 @@ from typing import Any, Optional
 import numpy as np
 
 from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
+from ml.inference.solar.thermal.frame_identity import frame_key_from_provenance
 from ml.inference.solar.thermal.record import SolarDetection
 
 
@@ -243,6 +244,13 @@ class SoilingDetector:
                     model_version=model_version,
                     head_key="soiling",
                     extraction_provenance=extraction_provenance,
+                    # This head runs on the WHOLE frame, so `polygon_px` and
+                    # `(h, w)` are already frame-space — unlike the hotspot head
+                    # on the crop path, whose coordinates are crop-relative and
+                    # which therefore leaves these None.
+                    frame_id=frame_key_from_provenance(extraction_provenance),
+                    pixel_polygon=polygon_px,
+                    frame_hw=(h, w),
                 )
             )
 

@@ -240,6 +240,101 @@ def test_no_frame_key_yields_null_module_id_not_a_colliding_one(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# Frame-space geometry for cross-frame matching (frame-to-frame arc, PR-1)      #
+# --------------------------------------------------------------------------- #
+
+
+def test_emitted_records_carry_frame_space_geometry(monkeypatch):
+    """Absolute WGS84 cannot associate a module across frames on a non-RTK
+    flight (1-3 m GPS error vs 1.13 m pitch - block 85 merged 0 of 4,127). The
+    matcher works in frame space, so the record has to carry it."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction(sha="aaaa1111bbbb2222"))
+    assert dets
+    for d in dets:
+        assert d.is_frame_matchable, "record cannot be matched across frames"
+        assert d.frame_id == "aaaa1111bbbb"
+        assert d.frame_hw == (512, 640)
+
+
+def test_pixel_polygon_is_frame_pixels_not_crop_pixels(monkeypatch):
+    """THE trap on this path. The head runs on a 256x256 crop, so anything it
+    returns is crop-relative; only the module box is in frame coordinates.
+
+    The fake segmenter puts panel rows at y=100-154 and y=300-354. A crop-pixel
+    ring could never have y~300 - it is bounded by 256 - so this assertion
+    distinguishes the two coordinate spaces rather than just checking presence."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert dets
+
+    ys = [d.pixel_centroid[1] for d in dets]
+    xs = [d.pixel_centroid[0] for d in dets]
+    # Every module centre must sit inside one of the two seeded panel rows.
+    for y in ys:
+        assert (95 <= y <= 159) or (295 <= y <= 359), (
+            f"module centre y={y:.1f} is in neither seeded panel row - these "
+            "look like crop pixels, not frame pixels"
+        )
+    # Both rows found, and the far row proves it: y~300 is unreachable in a
+    # 256-px crop coordinate space.
+    assert max(ys) > 256, "no module from the second row - crop-space leak?"
+    # And they spread along the row (x=50..450), not stacked on one point.
+    assert max(xs) - min(xs) > 200, f"modules not spread in x: {min(xs)}..{max(xs)}"
+
+
+def test_each_module_gets_its_own_pixel_box(monkeypatch):
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    boxes = {d.pixel_centroid for d in dets}
+    assert len(boxes) == len(dets), "distinct modules share a pixel box"
+
+
+def test_pixel_box_matches_the_projected_wgs84_geometry(monkeypatch):
+    """The pixel ring must be the SAME box that was projected to WGS84, not a
+    second independently-derived one - otherwise the matcher and the map would
+    disagree about where a detection is."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+    assert dets
+    for d in dets:
+        # Both are 4-corner module boxes; ordering is shared since one is the
+        # projection of the other.
+        assert len(d.pixel_polygon) == 4
+        wgs_pts = list(d.geometry.exterior.coords)[:4]
+        assert len(wgs_pts) == 4
+    # Ordering along the row must agree between the two spaces: the module with
+    # the smallest pixel x must also be the westernmost on earth (yaw=0, nadir).
+    by_px = sorted(dets, key=lambda d: d.pixel_centroid[0])
+    assert by_px[0].centroid_lon < by_px[-1].centroid_lon, (
+        "pixel-space and WGS84 orderings disagree - the two geometries are not "
+        "the same box"
+    )
+
+
+def test_no_frame_key_means_not_matchable_rather_than_wrongly_matchable(monkeypatch):
+    """Same discipline as module_id: no frame identity must read as "cannot be
+    matched", never as a key that would merge unrelated frames."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    ex = _extraction()
+    ex.provenance.pop("raw_sha256")
+    ex.provenance.pop("raw_paths")
+    dets = sdetect.detect(ex)
+    assert dets
+    for d in dets:
+        assert d.frame_id is None
+        assert d.is_frame_matchable is False
+        # The pixel geometry is still recorded - it is the frame IDENTITY that
+        # is missing, and the two are independently useful.
+        assert d.pixel_polygon is not None
+
+
+# --------------------------------------------------------------------------- #
 # One detection per DEFECTIVE module                                            #
 # --------------------------------------------------------------------------- #
 
