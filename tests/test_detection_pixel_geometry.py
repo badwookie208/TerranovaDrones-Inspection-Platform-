@@ -28,6 +28,7 @@ from ml.inference.solar.thermal.record import SolarDetection
 # A plausible module box in a 512x640 frame: ~34 x 60 px at 3.3 cm/px.
 BOX = [(100.0, 200.0), (160.0, 200.0), (160.0, 234.0), (100.0, 234.0)]
 HW = (512, 640)
+TS = datetime(2026, 7, 29, 14, 1, 56, tzinfo=timezone.utc)
 
 
 def _det(**over):
@@ -55,12 +56,15 @@ def _det(**over):
 
 
 def test_frame_space_fields_persist_and_derive():
-    d = _det(frame_id="abc123def456", pixel_polygon=BOX, frame_hw=HW)
+    d = _det(frame_id="abc123def456", frame_timestamp_utc=TS,
+             pixel_polygon=BOX, frame_hw=HW)
     assert d.frame_id == "abc123def456"
+    assert d.frame_timestamp_utc == TS
     assert d.pixel_polygon == BOX
     assert d.frame_hw == HW
     assert d.pixel_bbox == (100.0, 200.0, 160.0, 234.0)
     assert d.pixel_centroid == (130.0, 217.0)
+    assert d.has_pixel_geometry is True
     assert d.is_frame_matchable is True
 
 
@@ -69,20 +73,88 @@ def test_absent_by_default_and_not_matchable():
     came from must report that, not be silently treated as matchable."""
     d = _det()
     assert d.frame_id is None
+    assert d.frame_timestamp_utc is None
     assert d.pixel_polygon is None
     assert d.frame_hw is None
     assert d.pixel_bbox is None
     assert d.pixel_centroid is None
+    assert d.has_pixel_geometry is False
     assert d.is_frame_matchable is False
 
 
-@pytest.mark.parametrize("missing", ["frame_id", "pixel_polygon", "frame_hw"])
-def test_partial_frame_space_is_not_matchable(missing):
+@pytest.mark.parametrize("missing", ["frame_id", "frame_timestamp_utc"])
+def test_matchability_needs_identity_AND_adjacency(missing):
     """A partially-populated record is the dangerous case: it looks populated.
-    All three fields are required together."""
-    kw = {"frame_id": "abc123def456", "pixel_polygon": BOX, "frame_hw": HW}
+
+    The matcher needs BOTH which frame (``frame_id``) and when (adjacency —
+    only frames close in time have the small relative-pose error that makes
+    matching work). Either alone is not enough.
+    """
+    kw = {"frame_id": "abc123def456", "frame_timestamp_utc": TS}
     kw[missing] = None
     assert _det(**kw).is_frame_matchable is False
+
+
+def test_matchability_does_NOT_require_pixel_geometry():
+    """Deliberate: PR-1 gated matchability on pixel geometry, but the matcher
+    associates WGS84 centroids scoped to near-neighbour frames and never
+    reprojects into pixel space. Requiring pixels here would reject records the
+    matcher can handle."""
+    d = _det(frame_id="abc123def456", frame_timestamp_utc=TS)
+    assert d.has_pixel_geometry is False
+    assert d.is_frame_matchable is True
+
+
+@pytest.mark.parametrize("missing", ["pixel_polygon", "frame_hw"])
+def test_pixel_geometry_needs_both_halves(missing):
+    kw = {"pixel_polygon": BOX, "frame_hw": HW}
+    kw[missing] = None
+    assert _det(**kw).has_pixel_geometry is False
+
+
+# --------------------------------------------------------------------------- #
+# Frame timestamp — adjacency, deliberately NOT ordering                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_naive_timestamp_is_normalised_to_utc_not_rejected():
+    """The extractor derives this from EXIF, which carries no zone. Mixing naive
+    and aware datetimes would make subtraction raise mid-run, so a naive value is
+    assumed UTC — a no-op for differences within one flight."""
+    d = _det(frame_timestamp_utc=datetime(2026, 7, 29, 14, 1, 55))
+    assert d.frame_timestamp_utc.tzinfo is timezone.utc
+    assert d.frame_timestamp_utc == datetime(
+        2026, 7, 29, 14, 1, 55, tzinfo=timezone.utc
+    )
+
+
+def test_aware_timestamp_is_preserved_unchanged():
+    d = _det(frame_timestamp_utc=TS)
+    assert d.frame_timestamp_utc == TS
+
+
+@pytest.mark.parametrize("bad", ["2026-07-29T14:01:55", 1785000000, 3.5])
+def test_non_datetime_timestamp_rejected(bad):
+    """An ISO string would silently compare and subtract wrongly (or raise deep
+    in the matcher); reject it at construction."""
+    with pytest.raises(ValueError, match="frame_timestamp_utc"):
+        _det(frame_timestamp_utc=bad)
+
+
+def test_timestamps_are_subtractable_across_records():
+    """The only operation the matcher performs on this field. Guards against a
+    naive/aware mix, which raises TypeError rather than returning a wrong
+    answer — and would do so mid-flight, not at construction."""
+    a = _det(frame_timestamp_utc=datetime(2026, 7, 29, 14, 1, 55))  # naive
+    b = _det(frame_timestamp_utc=TS)                                 # aware
+    delta = abs((b.frame_timestamp_utc - a.frame_timestamp_utc).total_seconds())
+    assert delta == 1.0
+
+
+def test_timestamp_round_trips_through_json():
+    d = _det(frame_timestamp_utc=TS)
+    loaded = json.loads(json.dumps(d.to_dict()))
+    assert datetime.fromisoformat(loaded["frame_timestamp_utc"]) == TS
 
 
 def test_pixel_polygon_survives_json_round_trip():
@@ -189,8 +261,8 @@ _REFINE_PRESERVES = {
     "delta_t_c", "confidence", "head_key", "extraction_provenance", "crs",
     "centroid_lat", "centroid_lon", "peak_temp_c", "baseline_temp_c",
     "module_id", "inverter_id", "string_id", "rgb_thumbnail",
-    "thermal_thumbnail", "frame_id", "pixel_polygon", "frame_hw",
-    "detection_id", "created_at_utc",
+    "thermal_thumbnail", "frame_id", "frame_timestamp_utc", "pixel_polygon",
+    "frame_hw", "detection_id", "created_at_utc",
 }
 
 
@@ -210,6 +282,7 @@ def _fully_populated() -> SolarDetection:
         rgb_thumbnail="thumbs/x_rgb.png",
         thermal_thumbnail="thumbs/x_therm.png",
         frame_id="abc123def456",
+        frame_timestamp_utc=TS,
         pixel_polygon=BOX,
         frame_hw=HW,
         crs="EPSG:4326",
@@ -227,8 +300,9 @@ def test_field_split_is_exhaustive_and_the_enumeration_is_not_empty():
     (That exact failure mode killed three other guards in this repo.)
     """
     names = {f.name for f in dataclasses.fields(SolarDetection)}
-    assert len(names) >= 24, f"only {len(names)} fields enumerated — sanity"
-    for sentinel in ("tenant_id", "geometry", "pixel_polygon", "frame_id"):
+    assert len(names) >= 25, f"only {len(names)} fields enumerated — sanity"
+    for sentinel in ("tenant_id", "geometry", "pixel_polygon", "frame_id",
+                     "frame_timestamp_utc"):
         assert sentinel in names, f"enumeration lost {sentinel}"
 
     classified = _REFINE_PRESERVES | _REFINE_TRANSFORMS

@@ -316,6 +316,37 @@ def test_pixel_box_matches_the_projected_wgs84_geometry(monkeypatch):
     )
 
 
+def test_frame_timestamp_comes_from_the_extraction(monkeypatch):
+    """Adjacency for the matcher. Without it a record knows WHICH frame it came
+    from but not which frames are its neighbours, and only nearby frames have the
+    small relative-pose error that makes matching possible at all."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    ex = _extraction()
+    dets = sdetect.detect(ex)
+    assert dets
+    for d in dets:
+        assert d.frame_timestamp_utc == ex.capture_timestamp_utc
+        assert d.is_frame_matchable, "identity present but adjacency missing"
+
+
+def test_frames_captured_at_different_times_carry_different_timestamps(monkeypatch):
+    """The matcher gates candidate pairs on |delta t|, so a constant timestamp
+    would collapse an entire flight into one neighbourhood and merge unrelated
+    modules."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    a = _extraction(sha="aaaa1111bbbb2222")
+    b = _extraction(sha="cccc3333dddd4444")
+    b.capture_timestamp_utc = datetime(2026, 7, 14, 12, 0, 1, tzinfo=timezone.utc)
+    da, db = sdetect.detect(a), sdetect.detect(b)
+    assert da and db
+    delta = abs(
+        (db[0].frame_timestamp_utc - da[0].frame_timestamp_utc).total_seconds()
+    )
+    assert delta == 1.0
+
+
 def test_no_frame_key_means_not_matchable_rather_than_wrongly_matchable(monkeypatch):
     """Same discipline as module_id: no frame identity must read as "cannot be
     matched", never as a key that would merge unrelated frames."""

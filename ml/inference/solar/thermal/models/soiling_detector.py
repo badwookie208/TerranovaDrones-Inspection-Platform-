@@ -113,6 +113,7 @@ class SoilingDetector:
         model_version: str,
         source_type: str = "validated_ortho",
         capture_pose: Any = None,
+        capture_timestamp_utc: Any = None,
         panel_mask: Optional[np.ndarray] = None,
     ) -> list[SolarDetection]:
         """Emit ``SolarDetection`` records for soiling candidates.
@@ -249,6 +250,7 @@ class SoilingDetector:
                     # on the crop path, whose coordinates are crop-relative and
                     # which therefore leaves these None.
                     frame_id=frame_key_from_provenance(extraction_provenance),
+                    frame_timestamp_utc=capture_timestamp_utc,
                     pixel_polygon=polygon_px,
                     frame_hw=(h, w),
                 )

@@ -338,6 +338,7 @@ def _with_refined_hint(
         # tests/test_detection_pixel_geometry.py, which fails if any future
         # SolarDetection field is added without being handled here.
         frame_id=det.frame_id,
+        frame_timestamp_utc=det.frame_timestamp_utc,
         pixel_polygon=det.pixel_polygon,
         frame_hw=det.frame_hw,
     )

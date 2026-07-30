@@ -424,6 +424,7 @@ def _detect_per_module(
     site_id: str,
     model_version: str,
     source_type: str,
+    capture_timestamp_utc: Any = None,
     thumbnail_dir: "Optional[Path]" = None,
     panel_mask: Any = None,
 ) -> list[SolarDetection]:
@@ -547,6 +548,10 @@ def _detect_per_module(
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.
             frame_id=frame_key,
+            # Adjacency for the matcher. Without it a record has frame identity
+            # but no way to know WHICH frames are neighbours, and only nearby
+            # frames have the small relative-pose error matching depends on.
+            frame_timestamp_utc=capture_timestamp_utc,
             pixel_polygon=box,
             frame_hw=(h, w),
         )
@@ -767,6 +772,7 @@ def detect(
                 site_id=site_id,
                 model_version=hotspot_effective_mv,
                 source_type=source_type,
+                capture_timestamp_utc=extraction.capture_timestamp_utc,
                 thumbnail_dir=thumbnail_dir,
                 panel_mask=panel_mask,
             )
@@ -902,6 +908,7 @@ def detect(
                 model_version=soiling_mv,
                 source_type=source_type,
                 capture_pose=capture_pose,
+                capture_timestamp_utc=extraction.capture_timestamp_utc,
                 panel_mask=panel_mask,
             )
         except _HeadUnavailable:
