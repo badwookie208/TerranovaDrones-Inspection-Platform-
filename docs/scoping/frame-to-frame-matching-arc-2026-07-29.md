@@ -1,17 +1,18 @@
 # Frame-to-frame detection matching — scoping
 
-**Status:** **PR-0, PR-1, PR-2 COMPLETE + MERGED (2026-07-29).** Approach A
-chosen on measurement, not assumption. PR-3 (the matcher) is next and its design
-**changed** — see "Revised PR-3 design" below. Closes the mechanism gap behind
-gap-review **C5**.
+**Status:** **PR-0 → PR-3 COMPLETE + MERGED (2026-07-29). BUILT AND VALIDATED ON
+REAL DATA — and the validation REFRAMES C5: see "PR-3 real-data result".** The
+matcher works, but frame-to-frame matching alone does **not** fix the count.
+**PR-4 is now a much smaller win than scoped and needs an owner decision.**
 
 | PR | what | state |
 |---|---|---|
 | PR-0 | measurement only, no production code | ✅ approach A viable |
 | PR-1 | #477 persist `frame_id` / `pixel_polygon` / `frame_hw` | ✅ merged |
 | PR-2 | #478 **found + fixed a real production sign bug** in `geo/transform.py`, plus its first-ever direct tests | ✅ merged |
-| PR-3 | the matcher | ⏭️ next, design revised |
-| PR-4 | switch `tnv.analyze` | not started |
+| PR-3a | #480 persist `frame_timestamp_utc` (adjacency) | ✅ merged |
+| PR-3 | #481 the matcher, side-effect-free | ✅ merged + validated on real frames |
+| PR-4 | switch `tnv.analyze` | ⚠️ **re-scope first** — worth only ~1.26×, see below |
 **Raised:** 2026-07-29, after block 85 produced a count that cannot be trusted.
 **Goal:** make a no-RTK flight produce a countable *per-physical-module* result,
 by associating detections in **image space** instead of by absolute GPS distance.
@@ -245,6 +246,77 @@ exhaustive field-split guard will *force* the decision to be made explicitly.
 
 ---
 
+## PR-3 real-data result (2026-07-29) — ⚠️ THIS REFRAMES C5
+
+Ran the **real orchestrator** over 600 contiguous on-array block-85 frames
+(1,777 s, **1,220 detections**). Not a fixture: a matcher validated only against
+fixtures is the DJI Terra mistake.
+
+### The matcher itself: confirmed working
+
+- 1220/1220 records carry `frame_id`, `frame_timestamp_utc`, pixel geometry.
+  **Zero unmatchable.** PR-1 + PR-3a wiring verified end to end.
+- **No over-merged tracks** at the default gate. Widest track **1.65 m**; most
+  frames in a track **6** — matching the independently measured ~5.5-frame
+  visibility window.
+- Multi-observation track diameter p50 **0.38 m** / p90 0.81 m — all sub-module.
+- Exactly **1** merge refused by the frame-disjoint invariant: live, not spurious.
+
+### The gate sweep: the repeats are not there to find
+
+| gate m | tracks | reduction | widest m | suspicious |
+|---|---|---|---|---|
+| 0.3 | 1112 | 1.10× | 0.55 | 0 |
+| **0.5 (default)** | **968** | **1.26×** | 1.65 | 0 |
+| 0.7 | 901 | 1.35× | 2.05 | 0 |
+| 1.0 | 836 | 1.46× | 2.05 | 0 |
+| 1.5 | 792 | 1.54× | 2.62 | 1 |
+| 2.0 | 772 | 1.58× | 3.16 | 3 |
+| 3.0 | 734 | 1.66× | 4.13 | **23** |
+
+**The curve is FLAT.** Widening 6× buys 1.26× → 1.66× while the widest track
+reaches 4.13 m and 23 tracks trip the over-merge detector. The missing merges are
+not hiding just outside the gate; widening only fuses distinct modules. (The gate
+choice is vindicated — for a disappointing reason.)
+
+### ⚠️ What this means: C5's premise is only ~26% true
+
+A defect in a module visible in ~5.5 frames should give ~5 observations.
+**Measured mean: 1.26** — the detector flags a given module in only **~23% of the
+frames that module appears in.**
+
+The gap review framed the inflated `anomaly_count` as **un-merged duplicates**.
+On real data duplicates account for a **1.26×** inflation, not the ~5× the 82%
+overlap implies. **The dominant inflation is detector inconsistency / false
+positives, not duplication** — consistent with this block's measured ~14%
+precision, so most singletons are one-off false alarms that *correctly* stay
+unmerged.
+
+⇒ **Frame-to-frame matching alone does not fix the count.** It is still worth
+having: 1.26× is real, the count is now *interpretable* (tolerance and
+over-merge evidence are reported rather than implied), and the matcher's value
+scales up as the detector improves. But the count blocker returns to **detector
+quality**, which is the `-prod` blocker already on record.
+
+### ⭐ Useful byproduct: a LABEL-FREE detector-quality metric
+
+**Frame-to-frame consistency needs no ground truth.** A real defect must persist
+across consecutive views of the same module; a false positive generally will not.
+"Observations per track" is therefore a cheap unlabelled quality signal usable on
+**any** flight — unlike the gold set, which costs 2–3 h of expert labelling per
+block. Worth folding into the active-learning loop
+(`automation-active-learning` arc) as a screening metric.
+
+### Process notes
+
+- The first validation attempt returned **zero** detections. Not a bug — frames
+  0–600 of this flight are **transit** (panel mask 0–2.4%, 0–9 module crops;
+  on-array coverage of 18–35% starts ~frame 900). Diagnosed rather than guessed.
+- Runs now dump raw records, so further analysis is a re-read rather than another
+  30-minute detect.
+
+---
+
 ## Risks to name up front
 
 - **`geo/transform.py` has ZERO direct tests** (verified: only
@@ -322,6 +394,15 @@ exhaustive field-split guard will *force* the decision to be made explicitly.
    as tight RTK, so it may not need this at all.
 4. **Is a flag-gated dual-count period acceptable** (PR-3), or should the switch
    be atomic?
+5. ⚠️ **NEW — is PR-4 still worth doing?** The measured payoff is **1.26×**, not
+   the ~5× this memo assumed. PR-4 changes a customer-facing count for a modest
+   gain, and the remaining inflation is detector false positives, which PR-4 does
+   not touch. Options: (a) ship PR-4 anyway — the count becomes *defensible* even
+   if barely smaller; (b) hold PR-4 until the detector is consistent enough that
+   matching pays; (c) ship the reporting half only (record tracks + consistency
+   in the summary without changing `anomaly_count`). **(c) is the cheapest honest
+   option** and unlocks the label-free metric below without touching a number a
+   customer has seen.
 
 ---
 
