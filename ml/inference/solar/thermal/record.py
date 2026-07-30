@@ -192,11 +192,25 @@ class SolarDetection:
 
     ``pixel_polygon`` is ``[(x, y), ...]`` in **whole-frame** pixels, x
     rightwards and y downwards (image convention), matching ``frame_hw =
-    (height, width)``. All three are ``None`` together on any path that cannot
+    (height, width)``. Both are ``None`` together on any path that cannot
     honestly supply them — notably a head running on a 256×256 *module crop*,
     whose coordinates are crop-relative and would be a silent lie if stored
-    here. ``None`` means "not matchable across frames", never "matches
-    anything".
+    here. ``None`` means "unknown", never "matches anything".
+
+    ``frame_timestamp_utc`` is the frame's capture time, and it exists for
+    **adjacency**, not ordering. Two detections can only be the same physical
+    module if their frames overlap, and the *relative* pose error that makes
+    matching possible only stays small for frames close in **time** (GPS drift
+    is temporal — measured 0.24 m between consecutive frames vs 1.38 m between
+    adjacent passes, which are spatially close but temporally far). It also
+    separates battery-swap folders for free, since those are minutes apart.
+
+    ⚠️ Measured on the real block-85 flight: DJI writes EXIF time at **1-second
+    resolution**, while frames are ~0.7 s apart, so **up to 2 frames share a
+    timestamp**. This field therefore CANNOT totally order frames, and nothing
+    should try. It is sufficient for adjacency — a symmetric "within N seconds"
+    gate — because the actual association decision is made by distance, and a
+    ±1-frame ambiguity in a proximity window is harmless.
     """
 
     # Required identity / tenancy
@@ -225,9 +239,11 @@ class SolarDetection:
     thermal_thumbnail: Optional[str] = None
 
     # ---- frame-space identity + geometry (frame-to-frame matching arc) ---- #
-    # These three travel together and are the association key for matching the
-    # same physical module across consecutive frames. See the class docstring.
+    # See the class docstring. frame_id + frame_timestamp_utc are what the
+    # MATCHER needs (identity + adjacency); pixel_polygon + frame_hw are the
+    # frame-space geometry, used for verification and the gold set.
     frame_id: Optional[str] = None
+    frame_timestamp_utc: Optional[datetime] = None
     pixel_polygon: Optional[list[tuple[float, float]]] = None
     frame_hw: Optional[tuple[int, int]] = None
 
@@ -347,6 +363,24 @@ class SolarDetection:
                 )
             object.__setattr__(self, "frame_hw", (int(h), int(w)))
 
+        if self.frame_timestamp_utc is not None:
+            ts = self.frame_timestamp_utc
+            if not isinstance(ts, datetime):
+                raise ValueError(
+                    "SolarDetection.frame_timestamp_utc must be a datetime, got "
+                    f"{type(ts).__name__}"
+                )
+            # Naive datetimes are accepted but normalised to UTC rather than
+            # rejected: the extractor derives this from EXIF, which carries no
+            # zone. What matters for adjacency is that all frames in a flight
+            # are on the SAME clock, and mixing naive with aware would make
+            # subtraction raise mid-run. Assuming UTC is a no-op for
+            # differences within one flight.
+            if ts.tzinfo is None:
+                object.__setattr__(
+                    self, "frame_timestamp_utc", ts.replace(tzinfo=timezone.utc)
+                )
+
         if self.pixel_polygon is None:
             return
 
@@ -405,8 +439,7 @@ class SolarDetection:
         """``(min_x, min_y, max_x, max_y)`` in frame pixels, or ``None``.
 
         A property rather than a stored field so it cannot drift out of sync
-        with ``pixel_polygon``. The matcher gates candidate pairs on bbox
-        overlap before doing anything more expensive.
+        with ``pixel_polygon``.
         """
         if not self.pixel_polygon:
             return None
@@ -418,9 +451,9 @@ class SolarDetection:
     def pixel_centroid(self) -> Optional[tuple[float, float]]:
         """``(x, y)`` centre of ``pixel_bbox`` in frame pixels, or ``None``.
 
-        Bbox centre, not polygon centroid: the matcher associates *modules*, and
-        a module box's centre is what reprojects between frames. Cheap and
-        stable under the contour jitter that a true centroid would track.
+        Bbox centre, not polygon centroid: the unit being associated is a
+        *module*, and a module box's centre is stable under the contour jitter
+        that a true centroid would track.
         """
         box = self.pixel_bbox
         if box is None:
@@ -429,17 +462,33 @@ class SolarDetection:
         return ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
 
     @property
+    def has_pixel_geometry(self) -> bool:
+        """True when frame-space geometry is present and usable.
+
+        Separate from :attr:`is_frame_matchable` because they answer different
+        questions and have different requirements — see that property.
+        """
+        return bool(self.pixel_polygon) and self.frame_hw is not None
+
+    @property
     def is_frame_matchable(self) -> bool:
-        """True when this record carries everything the matcher requires.
+        """True when this record carries everything the MATCHER requires.
 
         One predicate, so no consumer invents its own partial check and quietly
         matches a record that is missing the frame it came from.
+
+        Requires ``frame_id`` (which frame — identity) and
+        ``frame_timestamp_utc`` (adjacency: only frames close in time have the
+        small *relative* pose error that makes matching work at all).
+
+        Deliberately does **not** require pixel geometry, though PR-1 of this arc
+        originally did. The matcher associates WGS84 centroids under a
+        relative-error tolerance scoped to near-neighbour frames; it never needs
+        to reproject into pixel space, so gating on ``pixel_polygon`` would
+        reject records the matcher can in fact handle. Pixel geometry is a
+        separate capability — see :attr:`has_pixel_geometry`.
         """
-        return (
-            bool(self.frame_id)
-            and bool(self.pixel_polygon)
-            and self.frame_hw is not None
-        )
+        return bool(self.frame_id) and self.frame_timestamp_utc is not None
 
     # ------------------------------------------------------------------ #
     # Projection to the legacy RawAnomaly shape                           #
@@ -534,6 +583,11 @@ class SolarDetection:
             "rgb_thumbnail": self.rgb_thumbnail,
             "thermal_thumbnail": self.thermal_thumbnail,
             "frame_id": self.frame_id,
+            "frame_timestamp_utc": (
+                self.frame_timestamp_utc.isoformat()
+                if self.frame_timestamp_utc is not None
+                else None
+            ),
             # Lists, not tuples: json.dump renders tuples as arrays anyway, but
             # a round-tripped record must compare equal to the original, and
             # json.load yields lists.
