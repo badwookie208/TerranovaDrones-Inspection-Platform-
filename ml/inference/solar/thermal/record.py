@@ -174,6 +174,29 @@ class SolarDetection:
     emits a single-element list when the hint is not ``"unknown"``, and an
     empty list when it is (so ``tnv/classify.py`` falls through to its
     ΔT-only fallback path).
+
+    Frame-space geometry
+    --------------------
+    ``frame_id`` / ``pixel_polygon`` / ``frame_hw`` record where in *which
+    source frame* the detection was seen, alongside the WGS84 ``geometry``.
+
+    They exist because absolute WGS84 position is **not usable as an
+    association key on a non-RTK flight**: GPS error is 1–3 m against a 1.13 m
+    module pitch, so no distance tolerance both merges the same module across
+    frames and keeps neighbouring modules apart (gap-review C5; measured on
+    block 85, where clustering merged 0 of 4,127 detections). *Relative* pose
+    between nearby frames is far better — measured p90 **0.46 m** between
+    consecutive frames — so matching happens in frame space and needs the
+    frame-space coordinates that ``predict()`` previously computed and threw
+    away.
+
+    ``pixel_polygon`` is ``[(x, y), ...]`` in **whole-frame** pixels, x
+    rightwards and y downwards (image convention), matching ``frame_hw =
+    (height, width)``. All three are ``None`` together on any path that cannot
+    honestly supply them — notably a head running on a 256×256 *module crop*,
+    whose coordinates are crop-relative and would be a silent lie if stored
+    here. ``None`` means "not matchable across frames", never "matches
+    anything".
     """
 
     # Required identity / tenancy
@@ -200,6 +223,14 @@ class SolarDetection:
     string_id: Optional[str] = None
     rgb_thumbnail: Optional[str] = None
     thermal_thumbnail: Optional[str] = None
+
+    # ---- frame-space identity + geometry (frame-to-frame matching arc) ---- #
+    # These three travel together and are the association key for matching the
+    # same physical module across consecutive frames. See the class docstring.
+    frame_id: Optional[str] = None
+    pixel_polygon: Optional[list[tuple[float, float]]] = None
+    frame_hw: Optional[tuple[int, int]] = None
+
     detection_id: UUID = field(default_factory=uuid4)
     created_at_utc: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -264,6 +295,8 @@ class SolarDetection:
                 f"got {type(self.geometry).__name__}"
             )
 
+        self._validate_frame_space()
+
         # Pre-compute centroid lat/lon for downstream consumers (RawAnomaly,
         # PostGIS point columns, review-UI markers).
         centroid = self.geometry.centroid
@@ -271,6 +304,142 @@ class SolarDetection:
         # through __init__.
         object.__setattr__(self, "centroid_lat", float(centroid.y))
         object.__setattr__(self, "centroid_lon", float(centroid.x))
+
+    def _validate_frame_space(self) -> None:
+        """Normalise and check ``frame_id`` / ``pixel_polygon`` / ``frame_hw``.
+
+        Raises rather than warns: the failure being guarded against is a
+        coordinate-space mix-up, which produces geometrically impossible
+        associations downstream rather than an obvious crash. Nothing existing
+        can trip it — these fields are new and default to ``None``, so only a
+        *new* call site can fail here.
+
+        What this can and cannot detect, stated honestly:
+
+        - **WGS84 degrees stored as pixels: caught**, by the degenerate-extent
+          check. A module spans ~1e-5° but tens of pixels, so a ring narrower
+          than a pixel in both axes is not a pixel ring. A *bounds* check would
+          not reliably catch this — longitude −102.3 sits comfortably inside a
+          640-px-wide frame's tolerance.
+        - **Crop-relative pixels stored as frame pixels: NOT caught, and not
+          catchable here.** A 256×256 crop ring is a perfectly plausible ring
+          inside a 640×512 frame. That mix-up is prevented by *where* the field
+          is assigned — only two call sites, both operating in frame space and
+          both commented as such — and by heads on the crop path leaving it
+          ``None``. Validation cannot substitute for that.
+        - **Bounds are checked only loosely**, because overhang is legitimate:
+          ``crop_box_px`` uses ``cv2.boxPoints`` on a rotated rect, so a module
+          at the frame edge genuinely has corners outside the frame. Rejecting
+          those would drop real edge modules — the opposite of the goal.
+        """
+        if self.frame_hw is not None:
+            hw = tuple(self.frame_hw)
+            if len(hw) != 2:
+                raise ValueError(
+                    "SolarDetection.frame_hw must be (height, width), got "
+                    f"{self.frame_hw!r}"
+                )
+            h, w = hw
+            if not all(isinstance(v, int) and v > 0 for v in (h, w)):
+                raise ValueError(
+                    "SolarDetection.frame_hw must be two positive ints "
+                    f"(height, width), got {self.frame_hw!r}"
+                )
+            object.__setattr__(self, "frame_hw", (int(h), int(w)))
+
+        if self.pixel_polygon is None:
+            return
+
+        try:
+            ring = [(float(x), float(y)) for x, y in self.pixel_polygon]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "SolarDetection.pixel_polygon must be a sequence of (x, y) "
+                f"number pairs in frame pixels, got {self.pixel_polygon!r}"
+            ) from exc
+
+        if len(ring) < 3:
+            raise ValueError(
+                "SolarDetection.pixel_polygon needs at least 3 points to be a "
+                f"polygon, got {len(ring)}"
+            )
+        for x, y in ring:
+            if not (math.isfinite(x) and math.isfinite(y)):
+                raise ValueError(
+                    "SolarDetection.pixel_polygon contains a non-finite "
+                    f"coordinate: {(x, y)!r}"
+                )
+
+        xs = [p[0] for p in ring]
+        ys = [p[1] for p in ring]
+        extent_x = max(xs) - min(xs)
+        extent_y = max(ys) - min(ys)
+        if extent_x < 1.0 and extent_y < 1.0:
+            raise ValueError(
+                "SolarDetection.pixel_polygon spans less than one pixel in "
+                f"both axes ({extent_x:.3g} x {extent_y:.3g}) — these are not "
+                "pixel coordinates. WGS84 degrees look exactly like this (a "
+                "module is ~1e-5 degrees across). Pass the frame-pixel ring, "
+                "or None."
+            )
+
+        if self.frame_hw is not None:
+            h, w = self.frame_hw
+            # Loose on purpose. A rotated module box at the frame edge really
+            # does have corners outside the frame, so only gross nonsense is
+            # rejected — one full frame dimension of overhang is far more than
+            # any real module box and still bounds the value usefully.
+            for x, y in ring:
+                if not (-w <= x <= 2 * w) or not (-h <= y <= 2 * h):
+                    raise ValueError(
+                        f"SolarDetection.pixel_polygon point {(x, y)!r} is far "
+                        f"outside frame_hw={self.frame_hw} — beyond any "
+                        "legitimate edge overhang, so this is not a "
+                        "whole-frame pixel coordinate."
+                    )
+
+        object.__setattr__(self, "pixel_polygon", ring)
+
+    @property
+    def pixel_bbox(self) -> Optional[tuple[float, float, float, float]]:
+        """``(min_x, min_y, max_x, max_y)`` in frame pixels, or ``None``.
+
+        A property rather than a stored field so it cannot drift out of sync
+        with ``pixel_polygon``. The matcher gates candidate pairs on bbox
+        overlap before doing anything more expensive.
+        """
+        if not self.pixel_polygon:
+            return None
+        xs = [p[0] for p in self.pixel_polygon]
+        ys = [p[1] for p in self.pixel_polygon]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    @property
+    def pixel_centroid(self) -> Optional[tuple[float, float]]:
+        """``(x, y)`` centre of ``pixel_bbox`` in frame pixels, or ``None``.
+
+        Bbox centre, not polygon centroid: the matcher associates *modules*, and
+        a module box's centre is what reprojects between frames. Cheap and
+        stable under the contour jitter that a true centroid would track.
+        """
+        box = self.pixel_bbox
+        if box is None:
+            return None
+        min_x, min_y, max_x, max_y = box
+        return ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+
+    @property
+    def is_frame_matchable(self) -> bool:
+        """True when this record carries everything the matcher requires.
+
+        One predicate, so no consumer invents its own partial check and quietly
+        matches a record that is missing the frame it came from.
+        """
+        return (
+            bool(self.frame_id)
+            and bool(self.pixel_polygon)
+            and self.frame_hw is not None
+        )
 
     # ------------------------------------------------------------------ #
     # Projection to the legacy RawAnomaly shape                           #
@@ -364,6 +533,20 @@ class SolarDetection:
             "string_id": self.string_id,
             "rgb_thumbnail": self.rgb_thumbnail,
             "thermal_thumbnail": self.thermal_thumbnail,
+            "frame_id": self.frame_id,
+            # Lists, not tuples: json.dump renders tuples as arrays anyway, but
+            # a round-tripped record must compare equal to the original, and
+            # json.load yields lists.
+            "pixel_polygon": (
+                [[float(x), float(y)] for x, y in self.pixel_polygon]
+                if self.pixel_polygon is not None
+                else None
+            ),
+            "frame_hw": (
+                [int(self.frame_hw[0]), int(self.frame_hw[1])]
+                if self.frame_hw is not None
+                else None
+            ),
             "model_version": self.model_version,
             "head_key": self.head_key,
             "extraction_provenance": copy.deepcopy(self.extraction_provenance),

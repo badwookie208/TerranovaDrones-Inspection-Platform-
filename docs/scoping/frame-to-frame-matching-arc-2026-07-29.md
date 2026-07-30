@@ -1,7 +1,8 @@
 # Frame-to-frame detection matching — scoping
 
-**Status:** SCOPED, NOT STARTED. No code. Closes the mechanism gap behind
-gap-review **C5**.
+**Status:** **PR-0 COMPLETE (2026-07-29) — APPROACH A CHOSEN, measured not
+assumed.** See "PR-0 result" below. PR-1 is next. Closes the mechanism gap
+behind gap-review **C5**.
 **Raised:** 2026-07-29, after block 85 produced a count that cannot be trusted.
 **Goal:** make a no-RTK flight produce a countable *per-physical-module* result,
 by associating detections in **image space** instead of by absolute GPS distance.
@@ -15,8 +16,8 @@ detections**; `tnv.analyze` returned **anomaly_count 4,127 — unchanged**.
 Clustering merged **nothing**. Every duplicate observation of the same physical
 module stayed its own singleton.
 
-With 80/80 overlap a module appears in roughly 5–25 frames, so the true module
-count is an unknown fraction of 4,127 — and `high_severity_count` (3,835) and
+A module appears in **~5.5 frames** (measured in PR-0 below, from an 82% overlap
+at 3.09 m spacing), so the true module count is an unknown fraction of 4,127 — and `high_severity_count` (3,835) and
 `annual_revenue_loss_usd` ($4,673) inherit the same unknown inflation. The
 platform already says so itself: `rtk_status: no_rtk`,
 `anomaly_count_caveat: "non-RTK — tolerance-dependent"`.
@@ -72,6 +73,86 @@ If the residual is sub-module, (A) wins on cost. If not, (B) is required.
 
 ---
 
+## PR-0 result — measured on block 85, 2026-07-29
+
+**Verdict: approach A (pose reprojection) is viable. Relative pose between
+nearby frames is roughly an order of magnitude better than absolute pose.**
+
+### The real visibility window (was assumed, now measured)
+
+This memo originally said "roughly 5–25 frames". The upper bound was wrong:
+
+| measured | value |
+|---|---|
+| thermal frame | 640×512 px @ 0.033 m/px |
+| ground footprint | **21.1 × 16.9 m** |
+| median consecutive spacing | **3.09 m** (n=314) |
+| **visibility window** | **5.5 frames** (82% overlap) along the short axis |
+
+A 25-frame window would require 96% overlap. **It is ~5 frames, not 25** — which
+matters, because it is the span the matcher must cover.
+
+### Relative pose error vs frame separation
+
+Reference = ORB + `estimateAffinePartial2D` on the `_T` frames; pose from
+EXIF/XMP (`read_exif` + `_pose_from_exif`, no SDK needed). Module width 1.13 m.
+
+| Δ frames | pairs ok | regfail | inliers p50 | err p50 | err p90 | < module |
+|---|---|---|---|---|---|---|
+| 1 | 57 | 0 | 296 | **0.22 m** | **0.46 m** | 96% |
+| 2 | 58 | 0 | 234 | 0.34 m | 0.69 m | 98% |
+| 3 | 57 | 0 | 128 | 0.52 m | 1.01 m | 93% |
+| 4 | 49 | 5 | 41 | 0.83 m | 1.43 m | 73% |
+| 5 | 5 | 45 | 23 | — | — | — |
+
+Δ≥5 is **not measurable this way and is not evidence of anything**: at 3.09 m
+spacing a Δ=5 gap is 15.5 m against a 16.9 m footprint, so overlap collapses to
+~8% and the *registration reference* fails (45/60). The ruler broke, not the pose.
+
+**Sub-module at p90 out to Δ=3; still sub-module at p50 at Δ=4.**
+
+### The axis convention, measured rather than assumed
+
+The image→ENU offset was *fitted* instead of read off `geo/transform.py`'s
+documented (and untested) yaw conventions: **182.4°**, with per-pair deviation
+**p50 1.8° / p90 4.5°, and 97% of pairs within 10°**. That tight clustering is
+itself the finding — the recorded per-frame yaw is internally consistent and
+usable. This number is a concrete cross-check for PR-2's `geo/transform.py` tests.
+
+### Design consequence
+
+Associate **consecutive** frames (Δ=1, gate at ~0.5 m) and build tracks
+transitively, re-anchoring each hop on the *observed* detection in the previous
+frame. Error then stays at the per-hop level (**0.46 m p90**, a 2.5× margin
+against module pitch) instead of accumulating across the window. A direct Δ=5
+reprojection is the thing to avoid, and it is also unnecessary.
+
+**Approach B stays available but is not needed:** ORB on raw thermal registered
+149/150 consecutive pairs (p50 ~300 inliers) and still worked at Δ=3. The
+"bare desert is low-texture" worry did not materialise on `_T`. Useful as a
+verification path or a fallback where pose is missing — not as the primary
+mechanism.
+
+### Methodology note (deliberately recorded)
+
+This took three attempts; the first two produced confident, wrong verdicts, and
+both are worth knowing about before anyone re-derives these numbers:
+
+1. **Fitted one global image→ENU rotation** across all pairs → residual 4.11 m →
+   "approach B required". Invalid: a lawnmower survey flips heading ~180° every
+   pass, so no single rotation can fit. The tell was that the *magnitude*
+   residual (0.16 m) contradicted the *vector* residual in the same run.
+2. **Assumed a 25-frame window** and reported error growing to 86 m by Δ=30 →
+   "must chain short hops". Invalid: those were spurious ORB matches at zero
+   overlap. 86 m is geometrically impossible for frames 3 m apart — a physical
+   plausibility check on the reference would have caught it, and now does.
+
+Both failures were the *measurement* degrading while still printing a confident
+number. Implausible registrations are now rejected and **counted** (`implaus`)
+rather than silently entering the statistics as large residuals.
+
+---
+
 ## Risks to name up front
 
 - **`geo/transform.py` has ZERO direct tests** (verified: only
@@ -112,8 +193,8 @@ If the residual is sub-module, (A) wins on cost. If not, (B) is required.
 
 ## Sketched PR sequence (not a commitment)
 
-- **PR-0** — measure relative vs absolute pose accuracy on block-85 consecutive
-  frame pairs. Decides A vs B. No production code.
+- **PR-0** — ✅ **DONE 2026-07-29.** Measured relative vs absolute pose accuracy
+  on block-85 pairs. **Approach A chosen.** No production code (scratchpad only).
 - **PR-1** — persist pixel geometry + explicit frame identity on
   `SolarDetection` (the blocker above). Additive; no behaviour change.
 - **PR-2** — test `geo/transform.py` (pixel↔world round-trip, yaw sign).

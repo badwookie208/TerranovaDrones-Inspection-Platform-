@@ -40,6 +40,7 @@ if TYPE_CHECKING:  # numpy only for annotations here — keep import cost off th
 from thermography.extract.solar.contract import SolarThermalExtraction
 
 from ml.inference.solar.thermal._version import MODEL_VERSION_REGISTRY
+from ml.inference.solar.thermal.frame_identity import frame_key_from_provenance
 from ml.inference.solar.thermal.record import SolarDetection
 
 #: The per-frame radiometric source. Only this source type takes the
@@ -275,32 +276,12 @@ def _frame_key(provenance: dict) -> Optional[str]:
     to merge unrelated modules across 1,973 frames into one — an undercount that
     would look like a clean result.
 
-    Content-addressed (``raw_sha256``), so the same frame always yields the same
-    key regardless of path — and two frames that differ by one pixel do not
-    collide, which a filename cannot promise.
-
-    ``raw_sha256`` is a ``dict[path -> sha256]`` per the extraction contract
-    (``thermography/extract/solar/contract.py:305``); ``rjpeg.py:298`` builds it
-    with exactly one entry per frame. The ``str`` branch is defensive only —
-    other extractors in this repo have been seen emitting other shapes, and
-    guessing wrong here downgrades us to filenames silently.
+    The implementation moved to ``frame_identity`` so heads can stamp the same
+    ``frame_id`` without importing this module (which imports the heads — the
+    reverse edge would be a cycle). Kept as a name here because it is this
+    module's ``module_id`` namespacing rule that motivates it.
     """
-    sha = provenance.get("raw_sha256")
-    if isinstance(sha, dict) and sha:
-        # Sorted for determinism if a frame ever carries more than one raw file.
-        digest = "".join(str(v) for _, v in sorted(sha.items())).strip()
-        if digest:
-            return digest[:12]
-    if isinstance(sha, str) and sha.strip():
-        return sha.strip()[:12]
-    # Filenames, not content: DJI restarts its counter per card, so this is a
-    # weaker promise. Better than dropping module identity, worse than a hash.
-    paths = provenance.get("raw_paths")
-    if isinstance(paths, (list, tuple)) and paths:
-        stem = Path(str(paths[0])).stem
-        if stem:
-            return stem
-    return None
+    return frame_key_from_provenance(provenance)
 
 
 def _classify_module(
@@ -562,6 +543,12 @@ def _detect_per_module(
             module_id=(
                 f"{frame_key}:{crop.module_key}" if frame_key else None
             ),
+            # Frame-space geometry for cross-frame matching. `box` is already in
+            # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
+            # to `pixel_polygon_to_wgs84` above, kept instead of discarded.
+            frame_id=frame_key,
+            pixel_polygon=box,
+            frame_hw=(h, w),
         )
         if thumbnail_dir is not None:
             base = str(det.detection_id)

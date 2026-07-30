@@ -332,6 +332,14 @@ def _with_refined_hint(
         string_id=det.string_id,
         rgb_thumbnail=det.rgb_thumbnail,
         thermal_thumbnail=det.thermal_thumbnail,
+        # Refinement changes the pattern hint, not where the detection was seen.
+        # Dropping these would make a refined detection unmatchable across
+        # frames while looking complete — see
+        # tests/test_detection_pixel_geometry.py, which fails if any future
+        # SolarDetection field is added without being handled here.
+        frame_id=det.frame_id,
+        pixel_polygon=det.pixel_polygon,
+        frame_hw=det.frame_hw,
     )
     # Preserve the original detection_id so the projection to RawAnomaly
     # remains a stable identifier across the refinement step. The default
