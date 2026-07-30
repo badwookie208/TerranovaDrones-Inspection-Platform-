@@ -243,30 +243,49 @@ def is_ground_crop(
 
     Deliberately NOT a baseline-temperature test — that was measured to drop real
     hot modules (midday July glass runs 55-66 °C) and miss cool ground.
+
+    Region choice, which differs per mode ON PURPOSE:
+
+    - **Mode 1 (whole crop is dirt)** reads the crop's **centre**. A legitimate
+      module box clips a sliver of row gap at its edges, and counting that would
+      make every edge module look like ground.
+    - **Mode 2 (loose box)** reads the **whole** crop, because ``peak_temp_c`` is
+      the *whole* crop's peak. Slicing the centre while thresholding against a
+      whole-crop peak compares two different regions: measured on block 85, the
+      centre held nothing within 2 °C of the peak for **21.2%** of crops, so
+      ``foot.sum() >= 4`` failed and the crop was declared not-ground **without
+      any test having been applied**. This mode exists precisely for boxes loose
+      enough to swallow inter-row dirt, and that dirt sits at the EDGES (measured:
+      **30.7%** dirt in the border ring vs **7.4%** in the centre) — so the centre
+      slice blinded the check to the very thing it was written to catch.
+      Matching the domains raises rejections **7.3% → 13.0%** on real frames.
     """
     if visible_crop_bgr is None:
         return False
     try:
         import cv2
 
-        vh, vw = visible_crop_bgr.shape[:2]
-        c = visible_crop_bgr[int(vh * 0.18):int(vh * 0.82), int(vw * 0.18):int(vw * 0.82)]
-        hsv = cv2.cvtColor(c, cv2.COLOR_BGR2HSV).astype(np.float32)
+        hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
         H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
         dirt = (
             (H >= _GROUND_HUE_MIN) & (H <= _GROUND_HUE_MAX)
             & (S >= _GROUND_SAT_MIN) & (V >= _GROUND_VAL_MIN)
         )
-        if float(dirt.mean()) >= _GROUND_WHOLE_CROP_FRAC:
+
+        # Mode 1 — centre only; see docstring.
+        vh, vw = dirt.shape
+        dirt_centre = dirt[int(vh * 0.18):int(vh * 0.82),
+                           int(vw * 0.18):int(vw * 0.82)]
+        if float(dirt_centre.mean()) >= _GROUND_WHOLE_CROP_FRAC:
             return True
+
+        # Mode 2 — whole crop, matching the region peak_temp_c came from.
         if peak_temp_c is None:
             return False
         t = np.asarray(thermal_crop_c, dtype=np.float32)
-        tc = t[int(t.shape[0] * 0.18):int(t.shape[0] * 0.82),
-               int(t.shape[1] * 0.18):int(t.shape[1] * 0.82)]
-        if tc.shape != dirt.shape:  # crops not the same 256×256 geometry -> can't align
+        if t.shape != dirt.shape:  # not the same 256×256 geometry -> can't align
             return False
-        foot = tc >= (float(peak_temp_c) - 2.0)
+        foot = t >= (float(peak_temp_c) - 2.0)
         return int(foot.sum()) >= 4 and float(dirt[foot].mean()) >= _GROUND_FOOTPRINT_FRAC
     except Exception as exc:  # pragma: no cover — best-effort, fail-open
         logger.warning("ground-crop test failed: %s", exc)
