@@ -1,8 +1,17 @@
 # Frame-to-frame detection matching — scoping
 
-**Status:** **PR-0 COMPLETE (2026-07-29) — APPROACH A CHOSEN, measured not
-assumed.** See "PR-0 result" below. PR-1 is next. Closes the mechanism gap
-behind gap-review **C5**.
+**Status:** **PR-0, PR-1, PR-2 COMPLETE + MERGED (2026-07-29).** Approach A
+chosen on measurement, not assumption. PR-3 (the matcher) is next and its design
+**changed** — see "Revised PR-3 design" below. Closes the mechanism gap behind
+gap-review **C5**.
+
+| PR | what | state |
+|---|---|---|
+| PR-0 | measurement only, no production code | ✅ approach A viable |
+| PR-1 | #477 persist `frame_id` / `pixel_polygon` / `frame_hw` | ✅ merged |
+| PR-2 | #478 **found + fixed a real production sign bug** in `geo/transform.py`, plus its first-ever direct tests | ✅ merged |
+| PR-3 | the matcher | ⏭️ next, design revised |
+| PR-4 | switch `tnv.analyze` | not started |
 **Raised:** 2026-07-29, after block 85 produced a count that cannot be trusted.
 **Goal:** make a no-RTK flight produce a countable *per-physical-module* result,
 by associating detections in **image space** instead of by absolute GPS distance.
@@ -153,6 +162,89 @@ rather than silently entering the statistics as large residuals.
 
 ---
 
+## PR-2 result — a real bug, found because the tests didn't exist
+
+`geo/transform.py` had **zero direct tests**, so its documented yaw-sign traps
+were unguarded. One was real: the per-frame path had the **image y axis
+inverted**, placing every R-JPEG detection **mirrored fore/aft about the frame
+centre** — up to ~8.5 m out at the frame edge against a ~2.3 m row pitch, so
+detections landed on the **wrong panel row**.
+
+It survived because **counts were unaffected** — the error moves a detection
+without adding or removing one, and nothing tested position.
+
+- **Affected:** every R-JPEG flight processed to date (block 85 + segments, the
+  July Permian flight, `permian-r1-full`). All internal validation data.
+- **NOT affected:** the ortho path (separate code, affine geotransform), and **no
+  delivered customer artifact** — the tracked `acme-energy-*` deliverables are
+  synthetic demo bundles, and nothing has been delivered from a no-RTK flight.
+- **Fixed convention:** at yaw=0, top of frame → north (ahead), right of frame →
+  east. Only y changed; x was already correct.
+
+The two axes needed **different experiments**, which is the transferable lesson:
+
+- **y** — 81 consecutive pairs. Before: p50 6.10 m disagreement = **1.99×** the
+  3.07 m frame step, the arithmetic signature of a sign error. After: p50 0.24 m,
+  landing on PR-0's independently measured 0.22 m relative-pose floor.
+- **x** — **consecutive frames cannot constrain it at all.** They displace almost
+  purely along-track, both frames apply the same x sign, and a lateral error
+  cancels exactly; the four sign hypotheses collapse into two ties differing only
+  in x. Settled on **85 cross-pass pairs** (headings reversed >120°) where an x
+  error doubles instead of cancelling: `(+dx,-dy)` 1.38 m vs 11.65 / 19.08 / 22.21 m.
+
+⚠️ **My first fix negated BOTH axes** — repairing the along-track error while
+introducing a lateral one no consecutive-frame test can see. The unit test written
+from the independent geometric spec caught it. Hence the test file pins the axes
+**separately**, and a longhand reference implementation (not a consistency
+property) is what actually holds the signs — a wrong-but-self-consistent
+convention satisfies every cross-frame check.
+
+---
+
+## ⛔ Premise correction: `wgs84_to_pixel` cannot do this
+
+The "Three candidate approaches" table above says approach A would "project a
+detection's WGS84 centroid into a neighbouring frame's pixel space via the
+existing `geo.transform.wgs84_to_pixel`". **That is false.** `wgs84_to_pixel` is
+**ortho-only** — it requires `geotransform` + `crs` and has no pose branch at
+all. Every block-85 frame has `geotransform=None`, so the function cannot be
+called on this data.
+
+---
+
+## Revised PR-3 design (simpler than the memo assumed)
+
+Because PR-2 made the forward per-frame transform *correct*, and PR-0 measured
+relative pose at **0.22 m p50 / 0.46 m p90 between consecutive frames**, the
+matcher does **not** need pixel reprojection or a new inverse transform at all:
+
+> Detections already carry WGS84 geometry. Between **nearby frames** the relevant
+> error is the **relative** pose error (0.22–0.52 m), not the absolute (1–3 m),
+> because the GPS bias is common-mode and cancels. So associate detections whose
+> WGS84 centroids are within a *relative*-error tolerance, **restricted to frames
+> within Δ≤2–3 of each other**, and union-find the links into tracks.
+
+That is why the original clustering failed: it was globally scoped with an
+absolute-error-sized tolerance. Scoping the *same* mechanism to near-neighbour
+frames changes which error term applies. Per PR-0, link at **Δ=1 with a ~0.5 m
+gate** and build tracks transitively, re-anchoring each hop on the observed
+detection rather than a propagated prediction, so error stays per-hop (0.46 m
+p90, a 2.5× margin on the 1.13 m pitch) instead of accumulating.
+
+**Known gap to close first:** frame *adjacency* is not yet derivable from a
+record. `frame_id` is a content hash — it gives identity but **no ordering**, and
+`extraction_provenance` carries no pose. PR-3 therefore needs one of:
+
+1. a frame ordinal / `capture_timestamp_utc` on the record (frames are ~0.7 s
+   apart, so Δt < ~2.5 s ⇒ within 3 frames), or
+2. the frame's own pose on the record.
+
+(1) is smaller and sufficient. This is a schema addition, so it lands as PR-3a
+before the matcher itself — and `tests/test_detection_pixel_geometry.py`'s
+exhaustive field-split guard will *force* the decision to be made explicitly.
+
+---
+
 ## Risks to name up front
 
 - **`geo/transform.py` has ZERO direct tests** (verified: only
@@ -197,10 +289,14 @@ rather than silently entering the statistics as large residuals.
   on block-85 pairs. **Approach A chosen.** No production code (scratchpad only).
 - **PR-1** — persist pixel geometry + explicit frame identity on
   `SolarDetection` (the blocker above). Additive; no behaviour change.
-- **PR-2** — test `geo/transform.py` (pixel↔world round-trip, yaw sign).
-  Prerequisite, and a standing quick win.
+- **PR-2** — ✅ **DONE + MERGED (#478).** Tested `geo/transform.py` and, in doing
+  so, found and fixed a real per-frame **y-axis sign bug**. See "PR-2 result".
+- **PR-3a** — persist frame *ordering* (ordinal or `capture_timestamp_utc`).
+  Required: `frame_id` is a content hash and gives no adjacency. See "Revised
+  PR-3 design".
 - **PR-3** — the matcher itself, behind a flag, emitting association groups
   *alongside* the existing GPS clusters so the two can be compared on real data.
+  **No pixel reprojection needed** — near-neighbour-scoped WGS84 association.
 - **PR-4** — switch `tnv.analyze` to the new association; record the count delta
   explicitly; decide the retroactive-reporting posture.
 
@@ -214,6 +310,14 @@ rather than silently entering the statistics as large residuals.
    old count, what happens when the number changes? (Nothing has been delivered
    from a no-RTK flight yet — so this is cheap to decide *now* and expensive
    later.)
+2b. **Retroactive POSITIONS (new, from PR-2).** Re-processing any existing R-JPEG
+   flight now yields *different detection positions* — same counts, different
+   map. Verified that no delivered artifact is affected, so the only question is
+   whether to re-run the internal flights (block 85 + segments, July Permian,
+   `permian-r1-full`) to get correct geometry, at ~35 min of detect per 2,200
+   frames. Anything that consumed the old positions — the gold-set design, YoY
+   matching, review-queue adjudications keyed to a location — should be re-checked
+   against corrected geometry before being trusted.
 3. **Scope:** solar only, or substation too? Substation captures are described
    as tight RTK, so it may not need this at all.
 4. **Is a flag-gated dual-count period acceptable** (PR-3), or should the switch
