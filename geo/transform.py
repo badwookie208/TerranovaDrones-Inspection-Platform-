@@ -29,6 +29,14 @@ PER-FRAME PATH  — ``geotransform`` is None, ``pose`` is present.
   Method:      Flat-earth approximation: 60° diagonal FOV (configurable),
                pose altitude AGL, small-angle approximation
                (1° lat = 111 320 m; 1° lon = 111 320 m × cos(lat)).
+  AXIS CONVENTION: at yaw=0, the TOP of the frame maps NORTH (ahead) and the
+               RIGHT of the frame maps EAST — ordinary north-up/east-right map
+               orientation. Measured on real DJI M3T flight data, not assumed;
+               the two axes are constrained by *different* observables, so see
+               ``_perframe_pixel_to_world_coords`` for both measurements and
+               ``tests/test_geo_transform.py`` for the pinned properties. The
+               y axis was WRONG before 2026-07-29, which mirrored every R-JPEG
+               detection fore/aft about the frame centre.
   LIMITATIONS: This is deliberately approximate.
     - Assumes nadir capture (pitch = -90°).
     - 60° diagonal FOV is a placeholder; real intrinsics vary by camera model.
@@ -319,8 +327,48 @@ def _perframe_pixel_to_world_coords(
 
     world_coords: list[tuple[float, float]] = []
     for px, py in pixel_xy_list:
+        # The image y axis is FLIPPED relative to the north/along-track axis:
+        # array row indices increase downward, while northing increases upward.
+        # x needs no flip. Net effect at yaw=0: top of frame -> north (ahead),
+        # right of frame -> east. That is the ordinary north-up/east-right map
+        # orientation, which is what a nadir view gives (looking down preserves
+        # handedness relative to a map).
+        #
+        # This is measured, not assumed, and BOTH signs were tested independently
+        # because they are constrained by different observables:
+        #
+        #   y: 81 consecutive frame pairs on the real 2026-07-29 Permian block-85
+        #      flight. A fixed ground feature (ORB-matched) projected through two
+        #      consecutive poses must land in the same place. Before the flip the
+        #      two frames disagreed by p50 6.10 m = 1.99x the 3.07 m inter-frame
+        #      step -- the arithmetic signature of a sign error -- and after it
+        #      they agree to p50 0.24 m, which is the independently measured
+        #      relative-pose floor (0.22 m, PR-0 of the frame-to-frame arc).
+        #
+        #   x: consecutive frames CANNOT constrain this. They are displaced
+        #      almost purely along-track, both frames apply the same x sign, and
+        #      a lateral error cancels exactly -- the x hypotheses tie at 0.24 m.
+        #      Settled instead on 85 CROSS-PASS pairs (close in space, >40 frames
+        #      apart, headings reversed >120 deg), where an x error doubles
+        #      rather than cancels:
+        #           (+dx, -dy)  1.38 m   <- this
+        #           (-dx, -dy) 11.65 m
+        #           (+dx, +dy) 19.08 m   <- pre-2026-07-29 behaviour
+        #           (-dx, +dy) 22.21 m
+        #      (Cross-pass residuals are larger than consecutive ones because
+        #      absolute GPS drift accumulates between passes; 1.38 m sits inside
+        #      the known 1-3 m non-RTK absolute error.)
+        #
+        # Consequence of the old y sign: every per-frame (R-JPEG) detection was
+        # placed mirrored fore/aft about the frame centre -- up to ~8.5 m out at
+        # the frame edge, more than the ~2.3 m row pitch, so detections landed on
+        # the wrong panel row. Counts were unaffected, which is why nothing
+        # caught it: the error moves a detection without adding or removing one.
+        #
+        # A different camera family / gimbal mounting needs this re-verified;
+        # tests/test_geo_transform.py pins both axes separately.
         dx_pix = float(px) - w / 2.0
-        dy_pix = float(py) - h / 2.0
+        dy_pix = h / 2.0 - float(py)
         # Rotate pixel offsets by yaw to get east/north metres.
         east_m = (dx_pix * cos_y + dy_pix * sin_y) * ground_m_per_pixel
         north_m = (-dx_pix * sin_y + dy_pix * cos_y) * ground_m_per_pixel
