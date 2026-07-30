@@ -133,3 +133,50 @@ def test_hot_footprint_on_dirt_patch_is_ground():
     t = np.full((256, 256), 30.0, dtype="float32")
     t[100:150, 100:150] = 80.0     # the hot footprint sits on the dirt patch
     assert is_ground_crop(t, vis, 80.0) is True
+
+
+def test_hot_footprint_on_EDGE_dirt_is_ground():
+    """The real-world case, and the one the gate used to miss.
+
+    A module box that is not tight swallows a band of inter-row dirt along one
+    EDGE, and that band is the hottest thing in the crop. Measured on block 85:
+    dirt is 30.7% of the border ring vs 7.4% of the centre, and 51% of peak
+    pixels sit in the outer 15%.
+
+    The gate previously sliced the centre 18-82% while thresholding against the
+    WHOLE crop's peak, so a footprint out at the edge fell entirely outside the
+    tested region, `foot.sum() >= 4` failed, and the crop was passed as
+    not-ground with no test actually applied -- for 21.2% of real crops. The
+    pre-existing footprint test above uses a CENTRAL patch, so it never
+    exercised this.
+    """
+    vis = _glass().copy()
+    vis[:34, :] = (90, 140, 180)              # dirt band along the top edge
+    t = np.full((256, 256), 30.0, dtype="float32")
+    t[:34, :] = 80.0                          # ...and it is the hot region
+    assert is_ground_crop(t, vis, 80.0) is True
+
+
+def test_edge_dirt_sliver_does_not_condemn_a_module_hot_in_the_middle():
+    """The other direction, which the centre slice was protecting against.
+
+    Every legitimate module box clips a sliver of row gap at its edges. That must
+    NOT make a module with a genuine central hotspot read as ground, or widening
+    the footprint test would just trade false positives for false negatives.
+    """
+    vis = _glass().copy()
+    vis[:26, :] = (90, 140, 180)              # thin dirt sliver at the edge
+    t = np.full((256, 256), 30.0, dtype="float32")
+    t[110:140, 110:140] = 80.0                # real hotspot, on the glass
+    assert is_ground_crop(t, vis, 80.0) is False
+
+
+def test_mode1_still_judges_the_whole_crop_from_its_centre():
+    """Mode 1 ("the whole crop is dirt") keeps reading the CENTRE deliberately:
+    judging the whole-crop dirt fraction from the edges would condemn every
+    module whose box clips a row gap."""
+    vis = _glass().copy()
+    vis[:60, :] = (90, 140, 180)              # ~47% of the crop is edge dirt
+    vis[-60:, :] = (90, 140, 180)
+    t = np.full((256, 256), 30.0, dtype="float32")   # nothing hot anywhere
+    assert is_ground_crop(t, vis, 30.0) is False
