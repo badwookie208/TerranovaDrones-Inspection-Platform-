@@ -6,6 +6,12 @@ ML solar inference, and writes:
                                           tnv.analyze._load_raw_anomalies()
     analysis/solar_detections.json      - rich SolarDetection dicts (audit)
     analysis/detect_summary.json        - run-level summary + publishability
+    analysis/frame_tracks.json          - frame-to-frame association DIAGNOSTICS:
+                                          one track per estimated physical module,
+                                          plus the label-free detector-quality
+                                          signal (observations per track).
+                                          REPORTED, never applied — the anomaly
+                                          count is deliberately unchanged.
 
 Run via the operator launcher (preferred):
     tnv detect <site_dir>
@@ -1443,6 +1449,73 @@ def _run_detect_body(
     raw_anomalies_json = analysis_dir / "raw_anomalies.json"
     solar_detections_json = analysis_dir / "solar_detections.json"
     detect_summary_json = analysis_dir / "detect_summary.json"
+    frame_tracks_json = analysis_dir / "frame_tracks.json"
+
+    # --- frame_tracks.json: frame-to-frame association, REPORTED not APPLIED.
+    #
+    # Groups detections of the same physical module across nearby frames. It
+    # deliberately does NOT change ``raw_anomaly_count`` and does NOT stamp
+    # ``module_id`` (``frame_match.stamp_track_ids`` exists for that and is
+    # NOT called here).
+    #
+    # Why reporting-only: measured on real block-85 frames, matching collapses
+    # the count by only **1.26x**, and the dominant inflation is detector false
+    # positives, which matching does not touch. Changing a customer-facing number
+    # for that gain was judged not worth it (owner decision 2026-07-29,
+    # docs/scoping/frame-to-frame-matching-arc-2026-07-29.md decision 5).
+    #
+    # What IS valuable is ``frame_to_frame_consistency``: a real defect is visible
+    # from several consecutive viewpoints while a false positive usually is not,
+    # so observations-per-track is a detector-quality signal that needs **no
+    # ground truth**. That makes it usable on every flight, unlike the gold set at
+    # 2-3 h of expert labelling per block.
+    frame_match_summary = None   # dict when matching ran, None when it did not
+    try:
+        from ml.inference.solar.thermal.frame_match import match_across_frames
+
+        tracks, match_summary = match_across_frames(rich_records)
+        frame_match_summary = match_summary.to_dict()
+        frame_match_summary["frame_to_frame_consistency"] = (
+            round(match_summary.n_input / match_summary.n_tracks, 3)
+            if match_summary.n_tracks
+            else None
+        )
+        frame_tracks_json.write_text(
+            json.dumps(
+                {
+                    "summary": frame_match_summary,
+                    # Detection IDs only. The full records already live in
+                    # solar_detections.json; duplicating them lets the two drift.
+                    "tracks": [
+                        {
+                            "track_id": t.track_id,
+                            "n_observations": t.n_observations,
+                            "n_frames": t.n_frames,
+                            "peak_delta_t_c": round(t.peak_delta_t_c, 3),
+                            "diameter_m": round(t.diameter_m, 3),
+                            "centroid_lat": t.centroid_lat_lon[0],
+                            "centroid_lon": t.centroid_lat_lon[1],
+                            "detection_ids": [
+                                str(d.detection_id) for d in t.detections
+                            ],
+                        }
+                        for t in tracks
+                    ],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except Exception:
+        # Diagnostics must never take a detect run down. No count, artifact or
+        # deliverable depends on this block.
+        logger.exception(
+            "frame-to-frame matching failed; continuing without it (counts and "
+            "artifacts are unaffected)",
+            extra={"tenant_id": tenant_id, "site_id": site_id,
+                   "mission_id": mission_id},
+        )
+        frame_match_summary = None
 
     # --- raw_anomalies.json
     # Field set MUST match tnv/analyze.py:_load_raw_anomalies() exactly.
@@ -1527,6 +1600,11 @@ def _run_detect_body(
         "quality_flags": sorted(seen_quality_flags),
         "any_blocking_gate_fired": any_blocking_gate_fired,
         "rtk": rtk_summary,
+        # Association DIAGNOSTICS. `detection_count` and `raw_anomaly_count`
+        # above are deliberately NOT derived from this — see frame_tracks.json.
+        # `n_tracks` is the estimated physical-module count; report it, do not
+        # silently substitute it for the anomaly count.
+        "frame_matching": frame_match_summary,
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     detect_summary_json.write_text(
@@ -1555,6 +1633,12 @@ def _run_detect_body(
         "summary_json": str(detect_summary_json),
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
+        # Estimated PHYSICAL-module count from frame-to-frame association,
+        # reported next to the observation count rather than replacing it. None
+        # when matching could not run.
+        "frame_track_count": (
+            frame_match_summary.get("n_tracks") if frame_match_summary else None
+        ),
         "unpublishable": unpublishable,
     }
 
