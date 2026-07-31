@@ -93,7 +93,7 @@ Requires **PR ε'** (`_run_dji_inversion` wired to the DJI Thermal SDK, #399) an
 source_type = "rjpeg_frame"
 
 [detect.rjpeg_frame]
-frames_dir = "D:/DCIM/DJI_202607141238_005_Create-Area-Route8"
+frames_dir = "G:/tests/7-14-2026/DCIM/DJI_202607141238_005_Create-Area-Route8"
 
 # This M3T has no RTK module — its XMP carries no RtkFlag and GpsStatus is
 # "Normal" — so the blocking `rtk_lost` fires on every frame and the whole

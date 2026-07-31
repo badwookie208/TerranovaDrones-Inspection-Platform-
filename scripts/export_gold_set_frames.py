@@ -39,7 +39,7 @@ Design decisions worth knowing
 Usage
 -----
     python scripts/export_gold_set_frames.py \
-        --frames-dir "D:/DCIM/DJI_202607141238_005_Create-Area-Route8" \
+        --frames-dir "G:/tests/7-14-2026/DCIM/DJI_202607141238_005_Create-Area-Route8" \
         --out-dir "C:/gold-set/permian-r1" \
         --every 50
 """
