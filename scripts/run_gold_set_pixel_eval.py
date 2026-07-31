@@ -24,7 +24,7 @@ NEVER committed; pass ``--frames-dir`` at run time.
 Usage
 -----
     python scripts/run_gold_set_pixel_eval.py \
-        --frames-dir "D:/DCIM/DJI_202607141238_005_Create-Area-Route8" \
+        --frames-dir "G:/tests/7-14-2026/DCIM/DJI_202607141238_005_Create-Area-Route8" \
         --detector seg-head
 """
 from __future__ import annotations
