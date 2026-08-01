@@ -23,8 +23,8 @@ operator marked *before* any analysis — two dead LBDs and two dead strings:
 |---|---|---|---|---|---|
 | 1 | dead LBD | 632 | **+5.38 K** | 3.19 K | 49 |
 | 2 | dead LBD | 990 | **+5.31 K** | 3.04 K | 34 |
-| 3 | dead string | 53 | **+5.39 K** | 2.75 K | 2 |
-| 4 | dead string | 66 | **+8.74 K** | 2.98 K | 4 |
+| 3 | partial string | 53 | **+5.39 K** | 2.75 K | 2 |
+| 4 | partial string | 66 | **+8.74 K** | 2.98 K | 4 |
 | control | — | 2,274 | — | 2.48 K | — |
 
 The radiometry captured every one of them. The detector discarded them all.
@@ -94,13 +94,14 @@ bridging to a separate row ~6 m away."""
 
 DEFAULT_MIN_MODULES: int = 8
 """Below this a cluster is not a string-scale event. A dead string is ~26-30
-modules; the two marked strings on block 072 measured 34 m and 39 m long. 8 keeps
+modules; the two marked (PARTIAL) string outages on block 072 measured 34 m and
+39 m long. 8 keeps
 partial captures at a frame edge while rejecting the isolated warm modules that
 drive the ~65% per-module precision ceiling."""
 
-#: A cluster at least this long is reported as a string-scale event rather than a
-#: cluster of individually warm modules. ~15 modules at 1.13 m pitch.
-STRING_SCALE_MODULES: int = 15
+#: A run of at least this many modules is a multi-module event rather than one
+#: warm module. NOT a claim about strings — see ``UniformAnomaly.pattern_hint``.
+MULTI_MODULE_RUN: int = 15
 
 
 @dataclass
@@ -149,13 +150,29 @@ class UniformAnomaly:
 
     @property
     def pattern_hint(self) -> str:
-        """``full_string`` for string-scale runs, else ``full_module``.
+        """``sub_string`` for a multi-module run, else ``full_module``.
 
-        Both already exist in ``record.PatternHint`` and map through
-        ``_PATTERN_HINT_TO_TNV`` to the IEC vocabulary — the taxonomy always
-        anticipated these faults; nothing could reach it.
+        ⛔ **Deliberately never ``full_string``.** "Full" vs "partial" is a claim
+        about STRING TOPOLOGY — how many modules a string contains and where it
+        starts and ends — and this platform has none: ``string_id`` is never
+        populated and ``config.PANEL_GRID_SUPPLIED`` is ``False``. Run LENGTH
+        cannot settle it.
+
+        This was got wrong once and corrected by the operator: the two block-072
+        outages were first reported as ``full_string`` because their runs exceeded
+        15 modules, and are in fact **PARTIAL** string failures — part of a string
+        inoperable, the rest still producing. A 30-module / 34 m run there is a
+        *portion* of a string, so strings on that site are materially longer than
+        the ~26-30 assumed.
+
+        ``sub_string`` is the honest label for a contiguous run of uniformly warm
+        modules of unknown topological extent: it asserts "a section of a string"
+        without claiming to know the whole. Upgrading to ``full_string`` needs an
+        asset model (the panel-grid work that ``PANEL_GRID_SUPPLIED`` reserves a
+        flag for), at which point ``n_modules`` and ``extent_m`` carried here are
+        exactly the evidence needed to decide.
         """
-        return "full_string" if self.n_modules >= STRING_SCALE_MODULES else "full_module"
+        return "sub_string" if self.n_modules >= MULTI_MODULE_RUN else "full_module"
 
 
 @dataclass
