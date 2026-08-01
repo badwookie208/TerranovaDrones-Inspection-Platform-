@@ -100,7 +100,16 @@ DEFAULT_MIN_MODULES: int = 8
 modules; the two marked (PARTIAL) string outages on block 072 measured 34 m and
 39 m long. 8 keeps
 partial captures at a frame edge while rejecting the isolated warm modules that
-drive the ~65% per-module precision ceiling."""
+drive the ~65% per-module precision ceiling.
+
+Counted in DISTINCT modules — see :attr:`UniformAnomaly.n_distinct_modules`. It
+was originally applied to OBSERVATIONS, which is a different and much weaker
+quantity: a module overflown five times satisfies "8 modules" with fewer than two
+real ones. On block 072 that let 27 of 84 findings (32%) through a gate labelled
+"≥8 modules" with fewer than 8, two of them with only 3. Re-gating on distinct
+modules at the SAME threshold dropped exactly those 27 and kept all four
+operator-marked faults; a region only starts falling out at 12, so 8 has
+headroom."""
 
 #: A run of at least this many modules is a multi-module event rather than one
 #: warm module. NOT a claim about strings — see ``UniformAnomaly.pattern_hint``.
@@ -243,7 +252,12 @@ class UniformSummary:
     excess_k: float = DEFAULT_EXCESS_K
     link_m: float = DEFAULT_LINK_M
     min_modules: int = DEFAULT_MIN_MODULES
+    #: Largest cluster in OBSERVATIONS. Kept as-is so the field does not change
+    #: meaning under readers of older summaries; it is not what the gate uses.
     largest_cluster: int = 0
+    #: Largest cluster in DISTINCT modules — the quantity ``min_modules`` gates
+    #: on, so this is the one to compare the threshold against.
+    largest_cluster_modules: int = 0
     baseline_span_c: tuple[float, float] = (0.0, 0.0)
 
     def to_dict(self) -> dict:
@@ -253,6 +267,7 @@ class UniformSummary:
             "n_clusters": self.n_clusters,
             "n_reported": self.n_reported,
             "largest_cluster": self.largest_cluster,
+            "largest_cluster_modules": self.largest_cluster_modules,
             "baseline_span_c": [round(self.baseline_span_c[0], 2),
                                 round(self.baseline_span_c[1], 2)],
             "params": {"excess_k": self.excess_k, "link_m": self.link_m,
@@ -302,10 +317,15 @@ def find_uniform_anomalies(
     ``ModuleObservation.frame_order`` — the whole-frame value, so it tracks sun
     drift rather than any individual module.
 
-    Returns ``(anomalies, summary)``. Never mutates the input. Groups smaller than
-    ``min_modules`` are counted in the summary but not returned: a lone warm
-    module is not a string outage, and reporting it would reintroduce the ~65%
-    per-module precision that clustering exists to escape.
+    Returns ``(anomalies, summary)``. Never mutates the input. Groups covering
+    fewer than ``min_modules`` DISTINCT modules are counted in the summary but
+    not returned: a lone warm module is not a string outage, and reporting it
+    would reintroduce the ~65% per-module precision that clustering exists to
+    escape.
+
+    "Distinct" is load-bearing. Gating on the raw member count instead counts a
+    module once per frame it appears in, which is a different and much weaker
+    test — see :data:`DEFAULT_MIN_MODULES`.
     """
     obs = list(observations)
     summary = UniformSummary(
@@ -360,23 +380,35 @@ def find_uniform_anomalies(
     summary.largest_cluster = max((len(c) for c in clusters), default=0)
 
     out: list[UniformAnomaly] = []
+    largest_modules = 0
     for comp in clusters:
-        if len(comp) < min_modules:
-            continue
         members = [flagged[i][0] for i in comp]
         mean_exc = sum(flagged[i][1] for i in comp) / len(comp)
-        out.append(UniformAnomaly(modules=members, mean_excess_k=mean_exc))
+        candidate = UniformAnomaly(modules=members, mean_excess_k=mean_exc)
+        # Gate on DISTINCT modules, not on len(comp). len(comp) counts
+        # OBSERVATIONS, so a module overflown five times satisfies "8 modules"
+        # with under two real ones — on block 072 that admitted 27 of 84
+        # findings (32%) with fewer than 8 actual modules, two with only 3.
+        n = candidate.n_distinct_modules
+        largest_modules = max(largest_modules, n)
+        if n < min_modules:
+            continue
+        out.append(candidate)
     summary.n_reported = len(out)
+    summary.largest_cluster_modules = largest_modules
 
-    # Deterministic order regardless of input ordering.
-    out.sort(key=lambda a: (-a.n_modules, a.centroid_lat_lon))
+    # Deterministic order regardless of input ordering. Sorted by DISTINCT
+    # modules so the biggest real outage leads, not the most-overflown one.
+    out.sort(key=lambda a: (-a.n_distinct_modules, -a.n_modules,
+                            a.centroid_lat_lon))
 
     if summary.n_clusters and not out:
         logger.info(
-            "uniform-anomaly: %d module(s) exceeded +%.1f K but formed no group "
-            "of >=%d — reporting nothing. Isolated warm modules are not a "
-            "string-scale event.",
+            "uniform-anomaly: %d observation(s) exceeded +%.1f K but no group "
+            "covered >=%d distinct modules (largest: %d) — reporting nothing. "
+            "Isolated warm modules are not a string-scale event.",
             summary.n_flagged, excess_k, min_modules,
+            summary.largest_cluster_modules,
         )
     return out, summary
 

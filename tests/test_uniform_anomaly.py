@@ -38,9 +38,32 @@ CONTROL_C = 58.9
 FAULT_EXCESS_K = 5.4
 
 
+#: How many of a run's modules land in each frame.
+#:
+#: Must exceed DEFAULT_MIN_MODULES, because that gate counts DISTINCT modules and
+#: a frame is where distinctness is established. A frame covers ~21 x 17 m, so
+#: ~18 modules at 1.13 m pitch fit along a row; 9 is a conservative partial view
+#: that still clears the gate.
+MODULES_PER_FRAME = 9
+
+
 def _at(east_m=0.0, north_m=0.0):
     return (LAT0 + north_m / M_PER_DEG,
             LON0 + east_m / (M_PER_DEG * math.cos(math.radians(LAT0))))
+
+
+def _obs(lat, lon, temp_c, frame_order):
+    """One observation, with frame identity ALWAYS set.
+
+    Production sets frame_id on every module it sinks (tnv.detect via
+    _sink_module_observation). Fixtures that leave it None silently take the
+    fallback path in n_distinct_modules, so the whole suite would exercise a
+    branch production never reaches -- and would be blind to the distinct-module
+    gate entirely.
+    """
+    return ModuleObservation(lat=lat, lon=lon, median_temp_c=temp_c,
+                             frame_order=frame_order,
+                             frame_id=f"f{frame_order}")
 
 
 def _string(n=26, *, excess=FAULT_EXCESS_K, east0=0.0, north=0.0, order=0):
@@ -48,9 +71,8 @@ def _string(n=26, *, excess=FAULT_EXCESS_K, east0=0.0, north=0.0, order=0):
     out = []
     for i in range(n):
         lat, lon = _at(east0 + i * MODULE_PITCH_M, north)
-        out.append(ModuleObservation(lat=lat, lon=lon,
-                                     median_temp_c=CONTROL_C + excess,
-                                     frame_order=order + i // 6))
+        out.append(_obs(lat, lon, CONTROL_C + excess,
+                        order + i // MODULES_PER_FRAME))
     return out
 
 
@@ -59,8 +81,7 @@ def _healthy(n=200, *, order=0):
     out = []
     for i in range(n):
         lat, lon = _at((i % 20) * MODULE_PITCH_M, (i // 20) * 6.0)
-        out.append(ModuleObservation(lat=lat, lon=lon, median_temp_c=CONTROL_C,
-                                     frame_order=order + i // 25))
+        out.append(_obs(lat, lon, CONTROL_C, order + i // 25))
     return out
 
 
@@ -170,10 +191,10 @@ def test_fault_survives_when_it_fills_whole_frames():
     for i in range(18, 23):                       # frames sitting on the outage
         meds[i] = CONTROL_C + FAULT_EXCESS_K      # their own median is lifted
     obs = _healthy(200) + [
-        ModuleObservation(lat=_at(i * MODULE_PITCH_M, 12.0)[0],
-                          lon=_at(i * MODULE_PITCH_M, 12.0)[1],
-                          median_temp_c=CONTROL_C + FAULT_EXCESS_K,
-                          frame_order=18 + i // 6)
+        _obs(_at(i * MODULE_PITCH_M, 12.0)[0],
+             _at(i * MODULE_PITCH_M, 12.0)[1],
+             CONTROL_C + FAULT_EXCESS_K,
+             18 + i // MODULES_PER_FRAME)
         for i in range(26)
     ]
     found, _ = find_uniform_anomalies(obs, meds)
@@ -209,9 +230,7 @@ def test_isolated_warm_modules_are_not_reported():
     obs = _healthy(200)
     for i in range(12):                    # 12 warm modules, far apart
         lat, lon = _at(i * 25.0, i * 25.0)
-        obs.append(ModuleObservation(lat=lat, lon=lon,
-                                     median_temp_c=CONTROL_C + 7.0,
-                                     frame_order=i))
+        obs.append(_obs(lat, lon, CONTROL_C + 7.0, i))
     found, summary = find_uniform_anomalies(obs, _medians(40))
     assert summary.n_flagged == 12, "the modules should still be FLAGGED"
     assert found == [], "...but not REPORTED: no group reaches min_modules"
@@ -224,6 +243,69 @@ def test_min_modules_boundary_is_enforced():
         _healthy() + _string(DEFAULT_MIN_MODULES), _medians(40))
     assert below == []
     assert len(at) == 1
+
+
+def _repeat_views(n_modules, n_frames, *, north=40.0):
+    """`n_modules` real modules, each seen in `n_frames` frames."""
+    out = []
+    for f in range(n_frames):
+        for i in range(n_modules):
+            lat, lon = _at(i * MODULE_PITCH_M, north)
+            out.append(_obs(lat, lon, CONTROL_C + FAULT_EXCESS_K, 100 + f))
+    return out
+
+
+def test_the_gate_counts_MODULES_not_sightings():
+    """The gate said "8 modules" and meant "8 observations".
+
+    Overflying 3 modules 5 times produced 15 members and sailed through a gate
+    labelled ">=8 modules". On block 072 that admitted 27 of 84 findings (32%)
+    with fewer than 8 real modules -- two of them with only 3.
+    """
+    obs = _healthy() + _repeat_views(3, 5)
+    found, summary = find_uniform_anomalies(obs, _medians(140))
+
+    assert summary.n_flagged == 15, "precondition: 15 observations were flagged"
+    assert found == [], (
+        "3 modules seen 5 times each was reported as a string-scale event"
+    )
+
+
+def test_a_genuine_run_still_passes_when_every_module_repeats():
+    """The other direction, so the fix is not just 'report less'. Repeat views
+    must not COST a real outage its place either."""
+    found, _ = find_uniform_anomalies(
+        _healthy() + _repeat_views(DEFAULT_MIN_MODULES, 5), _medians(140))
+    assert len(found) == 1
+    assert found[0].n_distinct_modules == DEFAULT_MIN_MODULES
+    assert found[0].n_modules == DEFAULT_MIN_MODULES * 5
+
+
+def test_summary_reports_the_quantity_the_gate_actually_uses():
+    """A summary showing only observations cannot explain why a cluster was
+    dropped -- the reader would compare 15 against a threshold of 8 and see a
+    contradiction."""
+    _, summary = find_uniform_anomalies(
+        _healthy() + _repeat_views(3, 5), _medians(140))
+    assert summary.largest_cluster == 15          # observations, as before
+    assert summary.largest_cluster_modules == 3   # what the gate compared
+    assert summary.to_dict()["largest_cluster_modules"] == 3
+
+
+def test_findings_are_ordered_by_real_size_not_by_overflight_count():
+    """A small run that happened to be overflown often must not outrank a
+    genuinely larger outage in the punch list."""
+    obs = (_healthy()
+           + _repeat_views(9, 6, north=40.0)      # 9 modules, 54 observations
+           + _repeat_views(20, 1, north=90.0))    # 20 modules, 20 observations
+    found, _ = find_uniform_anomalies(obs, _medians(140))
+
+    assert len(found) == 2
+    assert found[0].n_distinct_modules == 20, "the bigger OUTAGE must lead"
+    assert found[0].n_modules < found[1].n_modules, (
+        "precondition: the leader has FEWER observations, so ordering by "
+        "n_modules would have put it second"
+    )
 
 
 # --------------------------------------------------------------------------- #

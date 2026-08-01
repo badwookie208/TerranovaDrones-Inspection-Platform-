@@ -124,12 +124,26 @@ def _mod(i, excess=0.0, north=0.0, order=0):
         median_temp_c=CONTROL_C + excess, frame_order=order, frame_id=f"f{order}")
 
 
+#: Faulted modules visible in ONE frame. A 640x512 frame at 0.033 m/px covers
+#: ~21 x 17 m, so ~18 modules at 1.13 m pitch fit along a row; a real outage is
+#: largely captured within a single frame rather than dribbled across many. This
+#: has to exceed DEFAULT_MIN_MODULES, which gates on DISTINCT modules -- an
+#: earlier version of this fixture showed 2 per frame, which no real flight
+#: produces and which the gate correctly refuses to call a string-scale event.
+FAULTED_PER_FRAME = 10
+
+
 def _healthy_and_string(order):
-    """Each frame: a healthy population plus part of one 24-module outage."""
+    """Each frame: a healthy population plus most of one string outage.
+
+    The faulted run slides by one module per frame, so the same physical modules
+    recur across frames -- which is what makes the distinct-vs-observation
+    distinction load-bearing here rather than incidental.
+    """
     out = [_mod(i, 0.0, north=6.0 + order, order=order) for i in range(20)]
     if order < 12:
-        lo = order * 2
-        out += [_mod(i, FAULT_EXCESS_K, order=order) for i in range(lo, lo + 2)]
+        out += [_mod(i, FAULT_EXCESS_K, order=order)
+                for i in range(order, order + FAULTED_PER_FRAME)]
     return out
 
 
@@ -200,7 +214,7 @@ def test_healthy_modules_are_collected_not_just_defective_ones(monkeypatch, tmp_
     leave it with no baseline — and it would then find nothing, silently."""
     _run(monkeypatch, tmp_path, modules_per_frame=_healthy_and_string)
     uw = _load(tmp_path, "detect_summary.json")["uniform_warm"]
-    # 12 frames x 20 healthy + 24 faulted
+    # 12 frames x 20 healthy, plus 12 x FAULTED_PER_FRAME faulted
     assert uw["n_observations"] >= 240, (
         f"only {uw['n_observations']} observations — healthy modules are being "
         "dropped, which removes the baseline"
