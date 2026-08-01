@@ -262,7 +262,7 @@ _REFINE_PRESERVES = {
     "centroid_lat", "centroid_lon", "peak_temp_c", "baseline_temp_c",
     "module_id", "inverter_id", "string_id", "rgb_thumbnail",
     "thermal_thumbnail", "frame_id", "frame_timestamp_utc", "pixel_polygon",
-    "frame_hw", "detection_id", "created_at_utc",
+    "frame_hw", "detection_id", "created_at_utc", "affected_module_count",
 }
 
 
@@ -285,6 +285,7 @@ def _fully_populated() -> SolarDetection:
         frame_timestamp_utc=TS,
         pixel_polygon=BOX,
         frame_hw=HW,
+        affected_module_count=31,
         crs="EPSG:4326",
         detection_id=uuid4(),
         created_at_utc=datetime(2026, 7, 29, 18, 30, tzinfo=timezone.utc),

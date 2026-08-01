@@ -252,6 +252,14 @@ class SolarDetection:
     pixel_polygon: Optional[list[tuple[float, float]]] = None
     frame_hw: Optional[tuple[int, int]] = None
 
+    #: How many PHYSICAL modules this record covers. ``None`` means "the record
+    #: describes one module" — true of every per-frame head, since each detection
+    #: comes from exactly one module crop. Only a whole-flight source that groups
+    #: modules (the uniform-warm post-pass) sets it, and it must be a DISTINCT
+    #: module count, never an observation count: ``tnv/production_loss.py``
+    #: multiplies dollars by this number.
+    affected_module_count: Optional[int] = None
+
     detection_id: UUID = field(default_factory=uuid4)
     created_at_utc: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -526,6 +534,8 @@ class SolarDetection:
                                     the single point of synchronisation.
           - ``rgb_thumbnail``     <- 1:1
           - ``thermal_thumbnail`` <- 1:1
+          - ``affected_module_count`` <- 1:1 (``None`` = one module; the loss
+                                    model multiplies by it)
 
         Note that several rich fields of ``SolarDetection`` are intentionally
         **not** carried over — ``peak_temp_c``, ``baseline_temp_c``,
@@ -547,6 +557,7 @@ class SolarDetection:
             pattern_hints=[translated] if translated is not None else [],
             rgb_thumbnail=self.rgb_thumbnail,
             thermal_thumbnail=self.thermal_thumbnail,
+            affected_module_count=self.affected_module_count,
         )
 
     # ------------------------------------------------------------------ #
@@ -604,6 +615,11 @@ class SolarDetection:
             "frame_hw": (
                 [int(self.frame_hw[0]), int(self.frame_hw[1])]
                 if self.frame_hw is not None
+                else None
+            ),
+            "affected_module_count": (
+                int(self.affected_module_count)
+                if self.affected_module_count is not None
                 else None
             ),
             "model_version": self.model_version,

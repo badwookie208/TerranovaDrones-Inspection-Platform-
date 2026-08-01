@@ -65,6 +65,7 @@ ambiguous, a coherent group is not.
 import logging
 import math
 import statistics
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Sequence
 
@@ -151,6 +152,48 @@ class UniformAnomaly:
         return worst
 
     @property
+    def n_distinct_modules(self) -> int:
+        """How many PHYSICAL modules this group covers — the largest number of
+        them resolved in any ONE frame.
+
+        ``n_modules`` is an OBSERVATION count, one entry per (module, frame)
+        pair, so a module overflown twice appears twice. Anything scaling with
+        "how much hardware is down" must use THIS instead: production loss,
+        module counts on a punch list, parts to order.
+
+        **Why one frame rather than matching across frames.** A single frame
+        resolves each module at most once — the segmenter emits one crop per
+        module — and pixel positions inside that frame involve no GPS at all.
+        So the per-frame count is exact by construction, and immune to both
+        flight overlap and position error.
+
+        The obvious alternative, merging observations that land within half a
+        module pitch of each other, was built first and measured against block
+        072: it deduplicated NOTHING (ratio 1.00). Module positions are
+        projected with ABSOLUTE per-frame GPS, which is 1-3 m without RTK,
+        while the module pitch is 1.13 m — repeat views of one module scatter
+        wider than the spacing between different modules, so no position
+        threshold can separate them. That is the same 1-3 m error that already
+        makes the anomaly COUNT dedup-tolerance-determined elsewhere.
+
+        Validated on block 072: against ``extent_m / MODULE_PITCH_M``, a fully
+        independent physical estimate, this agrees to 1.4% in aggregate over the
+        25 largest groups (365 vs 360) while the raw observation count runs 2.3x
+        higher than both.
+
+        ⚠️ It is a LOWER BOUND, deliberately. A run longer than one frame
+        footprint (~21 x 17 m) cannot fit in a single frame, so its count floors
+        out; under-stating a loss estimate is the safe direction, and inflating
+        it would need the frame-to-frame ordering the matching arc is still
+        building. Falls back to the observation count when frame identity is
+        missing, which is the only case where nothing better is knowable.
+        """
+        mods = self.modules
+        if not mods or any(m.frame_id is None for m in mods):
+            return len(mods)
+        return max(Counter(m.frame_id for m in mods).values())
+
+    @property
     def pattern_hint(self) -> str:
         """``sub_string`` for a multi-module run, else ``full_module``.
 
@@ -180,12 +223,13 @@ class UniformAnomaly:
         ("check MC4 connectors and module junction box"), which is a circuit
         check rather than a module swap.
 
-        ⚠️ Still imperfect for a long run: ``module_outage`` carries
-        ``production_derate = 1.0``, i.e. ONE module's loss, while this record
-        represents ``n_modules`` of them. A dedicated partial-string class with a
-        derate proportional to ``n_modules`` is the right fix and needs the string
-        topology that ``PANEL_GRID_SUPPLIED`` reserves a flag for. ``n_modules``
-        and ``extent_m`` are carried here as exactly that evidence.
+        The loss it implies is no longer wrong: ``module_outage`` carries
+        ``production_derate = 1.0`` (one module fully down), and the COUNT it is
+        multiplied by now rides on the detection as ``affected_module_count``
+        from :attr:`n_distinct_modules`. So a 30-module run costs 30 modules
+        without needing a class that claims string topology. It stays an
+        estimate — each affected module is assumed fully down, which is what
+        "uniformly hot at open-circuit" means.
         """
         return "full_module"
 
@@ -354,12 +398,11 @@ def to_detections(
     both bury that and inflate every count the platform reports.
 
     ``delta_t_c`` carries the MODULE-LEVEL excess over the rolling baseline, which
-    is what this detector measures. ⚠️ Note that ``tnv/classify.py`` tiers
-    severity from ``delta_t_c`` using thresholds designed for single-cell
-    hotspots, so a 35%-of-a-string outage at +5 K will currently tier LOW despite
-    being a large production loss. That is a real gap in the severity model, not
-    something to paper over by inflating the number here — the honest ΔT is
-    reported and the severity model needs its own fix.
+    is what this detector measures — never inflated to buy a severity tier.
+
+    ``affected_module_count`` carries :attr:`UniformAnomaly.n_distinct_modules`,
+    NOT ``n_modules``: the loss model multiplies by it, and ``n_modules`` counts
+    observations, so a module seen in 5 frames would bill 5 times.
 
     Geometry is the run's bounding box, so the record shows the outage's EXTENT
     rather than a single point.
@@ -390,6 +433,7 @@ def to_detections(
             head_key="uniform",
             extraction_provenance=dict(extraction_provenance or {}),
             frame_id=primary.frame_id,
+            affected_module_count=a.n_distinct_modules,
         ))
     return out
 

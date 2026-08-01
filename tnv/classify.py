@@ -86,6 +86,11 @@ class RawAnomaly:
     pattern_hints: list[str] = field(default_factory=list)
     rgb_thumbnail: Optional[str] = None
     thermal_thumbnail: Optional[str] = None
+    #: How many PHYSICAL modules this anomaly covers. ``None`` = one module,
+    #: which is every per-frame detection. Set only by a source that groups
+    #: modules (the uniform-warm outage post-pass), and consumed by
+    #: ``tnv/production_loss.py``. See ``_module_count_for`` there.
+    affected_module_count: Optional[int] = None
 
 
 @dataclass
@@ -125,6 +130,9 @@ class ClassifiedAnomaly:
     # α of YoY established for the location_id field.
     cluster_id: Optional[str] = None
     cluster_size: int = 1
+    #: Carried straight through from RawAnomaly. ``None`` = one module. The
+    #: report shows it so a reader can see WHY a line item costs what it does.
+    affected_module_count: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -320,4 +328,14 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
 
 def classify(raws: list[RawAnomaly]) -> list[ClassifiedAnomaly]:
     thresholds = _load_thresholds()
-    return [_classify_one(r, thresholds) for r in raws]
+    out = []
+    for r in raws:
+        c = _classify_one(r, thresholds)
+        # Stamped HERE, not inside _classify_one: that function has three
+        # separate return sites and a fourth classification branch would
+        # silently drop the field -- and dropping it under-bills the loss model
+        # by however many modules the anomaly covers, without any error.
+        # Pass-through fields belong in the one place they cannot be missed.
+        c.affected_module_count = r.affected_module_count
+        out.append(c)
+    return out

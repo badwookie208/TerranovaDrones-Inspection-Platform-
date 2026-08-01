@@ -114,19 +114,22 @@ def _run(monkeypatch, site_dir, *, modules_per_frame, n_frames=12, dets=()):
     return detect_mod.run(site_dir, force=True)
 
 
-def _mod(i, excess=0.0, north=0.0):
+def _mod(i, excess=0.0, north=0.0, order=0):
+    # frame_id must vary BY FRAME: it is what separates "this module again" from
+    # "another module", and a constant would make every observation its own
+    # module in the affected-module count the loss model bills against.
     return ModuleObservation(
         lat=LAT0 + north / M_PER_DEG,
         lon=LON0 + (i * MODULE_PITCH_M) / (M_PER_DEG * math.cos(math.radians(LAT0))),
-        median_temp_c=CONTROL_C + excess, frame_order=-1, frame_id="f")
+        median_temp_c=CONTROL_C + excess, frame_order=order, frame_id=f"f{order}")
 
 
 def _healthy_and_string(order):
     """Each frame: a healthy population plus part of one 24-module outage."""
-    out = [_mod(i, 0.0, north=6.0 + order) for i in range(20)]
+    out = [_mod(i, 0.0, north=6.0 + order, order=order) for i in range(20)]
     if order < 12:
         lo = order * 2
-        out += [_mod(i, FAULT_EXCESS_K) for i in range(lo, lo + 2)]
+        out += [_mod(i, FAULT_EXCESS_K, order=order) for i in range(lo, lo + 2)]
     return out
 
 
@@ -207,7 +210,7 @@ def test_healthy_modules_are_collected_not_just_defective_ones(monkeypatch, tmp_
 
 def test_healthy_only_flight_reports_nothing(monkeypatch, tmp_path):
     def healthy(order):
-        return [_mod(i, 0.0, north=6.0 + order) for i in range(20)]
+        return [_mod(i, 0.0, north=6.0 + order, order=order) for i in range(20)]
 
     result = _run(monkeypatch, tmp_path, modules_per_frame=healthy)
     assert result["uniform_warm_count"] == 0

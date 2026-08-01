@@ -341,6 +341,10 @@ def _with_refined_hint(
         frame_timestamp_utc=det.frame_timestamp_utc,
         pixel_polygon=det.pixel_polygon,
         frame_hw=det.frame_hw,
+        # Nor how much hardware it covers. Dropping this would reprice a
+        # multi-module outage as ONE module in tnv/production_loss.py — a silent
+        # order-of-magnitude error in a customer-facing dollar figure.
+        affected_module_count=det.affected_module_count,
     )
     # Preserve the original detection_id so the projection to RawAnomaly
     # remains a stable identifier across the refinement step. The default
