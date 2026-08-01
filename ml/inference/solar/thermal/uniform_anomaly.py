@@ -1,0 +1,318 @@
+from __future__ import annotations
+
+"""Detect UNIFORMLY warm modules — whole-module, string and LBD outages.
+
+Why this exists
+---------------
+``HotspotUNet`` normalises each module crop (median + MAD) and then **segments
+hot regions WITHIN it**, reporting ``delta_t = peak - baseline`` where the
+baseline is a ring around the hot region *inside the same crop*. An open-circuit
+module is uniformly hot, so there is no internal structure to segment: either no
+component is found at all, or one whose ΔT against its own surroundings is ~0.
+
+The fault is therefore **invisible upstream of any threshold** — it is not that
+the number is too small, it is that no number is produced. (Two thresholds do sit
+downstream and would also reject it: the generic 2 °C
+``HOTSPOT_DELTA_T_MIN_C``, and ``SINGLE_CELL_DELTA_T_MIN_C`` = 10 °C for
+``single_cell`` hints. But the measurement fails first.)
+
+Measured on block 072 (2026-07-31), against four faults whose locations the
+operator marked *before* any analysis — two dead LBDs and two dead strings:
+
+| region | type | modules | vs control | intra-module ΔT | detections emitted |
+|---|---|---|---|---|---|
+| 1 | dead LBD | 632 | **+5.38 K** | 3.19 K | 49 |
+| 2 | dead LBD | 990 | **+5.31 K** | 3.04 K | 34 |
+| 3 | dead string | 53 | **+5.39 K** | 2.75 K | 2 |
+| 4 | dead string | 66 | **+8.74 K** | 2.98 K | 4 |
+| control | — | 2,274 | — | 2.48 K | — |
+
+The radiometry captured every one of them. The detector discarded them all.
+
+⚠️ Inheriting ``SINGLE_CELL_DELTA_T_MIN_C`` (10 °C) here would be a **category
+error**: that is IEC's criterion for a *single-cell hotspot*. A uniformly warm
+open-circuit string is actionable regardless of internal contrast, and every
+fault measured on block 072 sat at +5.3 to +8.7 K — all below it. This module
+therefore carries its own threshold and must never inherit either hotspot floor.
+
+Two design choices that were measured, not assumed
+--------------------------------------------------
+**1. The signal is module temperature minus a ROLLING-TIME baseline — not raw
+absolute temperature.** Raw temperature actually scored *better* on this block
+(F1 0.713 vs ~0.65). It was rejected anyway: absolute temperature depends on time
+of day, ambient, irradiance, season, site and the reflected-temperature
+calibration — and that calibration is exactly what was mis-measured on this very
+flight. The segmenter already normalises per frame for this reason
+(``module_segmenter``: an absolute-°C input teaches "warm = panel", true in July
+and inverted in January). Choosing raw temperature would buy one block and lose
+every other site.
+
+Nor is *per-frame* median subtraction usable: a fault larger than one 21×17 m
+footprint lifts the frame's own median and cancels itself. A dead string is ~34 m.
+**Any fault larger than your normalisation window is invisible to that
+normalisation** — a rolling baseline over neighbouring frames in capture order
+removes sun drift (smooth in time) while preserving a fault (localised in space).
+
+**2. Precision comes from the RUN, not the module.** Per-module discrimination
+caps at ~65% precision whatever the signal — view angle, row position and pose
+jitter all move a single module. But a dead string is ~30 *adjacent* modules, and
+consecutive false positives do not line up. Clustering first and deciding second
+took region-level recall to **4/4 known faults at every threshold tested**. This
+is the same lesson as frame-to-frame persistence: a lone observation is
+ambiguous, a coherent group is not.
+"""
+
+import logging
+import math
+import statistics
+from dataclasses import dataclass, field
+from typing import Iterable, Optional, Sequence
+
+logger = logging.getLogger(__name__)
+
+_METRES_PER_DEG_LAT: float = 111_320.0
+"""Matches ``geo.transform`` on purpose — these coordinates were produced by its
+flat-earth per-frame projection, so measuring them with the same constant keeps
+this module consistent with its own input."""
+
+DEFAULT_EXCESS_K: float = 4.0
+"""Kelvin above the rolling baseline for a module to count as uniformly warm.
+
+Measured sweep on block 072 against 4 known faults: 3.0 K → 107 clusters,
+4.0 K → 84, 5.0 K → 57, and **all four faults were found at every value**. 4.0 K
+sits mid-range: comfortably above the control population (p50 ≈ 0.0 K, p90 ≈
++5.0 K per module) while still finding every known outage.
+
+⚠️ NOT ``SINGLE_CELL_DELTA_T_MIN_C`` (10 °C) and never to be set from it — that
+is the single-cell hotspot criterion, and every real fault measured here was
+below it. See the module docstring's category-error note.
+"""
+
+DEFAULT_LINK_M: float = 3.0
+"""Two module-pitches (1.13 m each). Links genuine neighbours in a row without
+bridging to a separate row ~6 m away."""
+
+DEFAULT_MIN_MODULES: int = 8
+"""Below this a cluster is not a string-scale event. A dead string is ~26-30
+modules; the two marked strings on block 072 measured 34 m and 39 m long. 8 keeps
+partial captures at a frame edge while rejecting the isolated warm modules that
+drive the ~65% per-module precision ceiling."""
+
+#: A cluster at least this long is reported as a string-scale event rather than a
+#: cluster of individually warm modules. ~15 modules at 1.13 m pitch.
+STRING_SCALE_MODULES: int = 15
+
+
+@dataclass
+class ModuleObservation:
+    """One module seen in one frame. The unit this detector consumes.
+
+    ``median_temp_c`` is the module's MEDIAN, deliberately — a uniformly warm
+    module is characterised by its level, not by any internal peak. Using a peak
+    here would reintroduce the intra-module thinking this module exists to escape.
+    """
+
+    lat: float
+    lon: float
+    median_temp_c: float
+    frame_order: int
+    frame_id: Optional[str] = None
+    module_id: Optional[str] = None
+
+
+@dataclass
+class UniformAnomaly:
+    """A contiguous group of uniformly-warm modules: a string or LBD outage."""
+
+    modules: list[ModuleObservation]
+    mean_excess_k: float
+
+    @property
+    def n_modules(self) -> int:
+        return len(self.modules)
+
+    @property
+    def centroid_lat_lon(self) -> tuple[float, float]:
+        n = len(self.modules)
+        return (sum(m.lat for m in self.modules) / n,
+                sum(m.lon for m in self.modules) / n)
+
+    @property
+    def extent_m(self) -> float:
+        """Greatest separation between any two modules in the group."""
+        pts = [(m.lat, m.lon) for m in self.modules]
+        worst = 0.0
+        for i, a in enumerate(pts):
+            for b in pts[i + 1:]:
+                worst = max(worst, _distance_m(a[0], a[1], b[0], b[1]))
+        return worst
+
+    @property
+    def pattern_hint(self) -> str:
+        """``full_string`` for string-scale runs, else ``full_module``.
+
+        Both already exist in ``record.PatternHint`` and map through
+        ``_PATTERN_HINT_TO_TNV`` to the IEC vocabulary — the taxonomy always
+        anticipated these faults; nothing could reach it.
+        """
+        return "full_string" if self.n_modules >= STRING_SCALE_MODULES else "full_module"
+
+
+@dataclass
+class UniformSummary:
+    n_observations: int = 0
+    n_flagged: int = 0
+    n_clusters: int = 0
+    n_reported: int = 0
+    excess_k: float = DEFAULT_EXCESS_K
+    link_m: float = DEFAULT_LINK_M
+    min_modules: int = DEFAULT_MIN_MODULES
+    largest_cluster: int = 0
+    baseline_span_c: tuple[float, float] = (0.0, 0.0)
+
+    def to_dict(self) -> dict:
+        return {
+            "n_observations": self.n_observations,
+            "n_flagged": self.n_flagged,
+            "n_clusters": self.n_clusters,
+            "n_reported": self.n_reported,
+            "largest_cluster": self.largest_cluster,
+            "baseline_span_c": [round(self.baseline_span_c[0], 2),
+                                round(self.baseline_span_c[1], 2)],
+            "params": {"excess_k": self.excess_k, "link_m": self.link_m,
+                       "min_modules": self.min_modules},
+        }
+
+
+def _distance_m(lat_a: float, lon_a: float, lat_b: float, lon_b: float) -> float:
+    mean_lat = math.radians((lat_a + lat_b) / 2.0)
+    dn = (lat_b - lat_a) * _METRES_PER_DEG_LAT
+    de = (lon_b - lon_a) * _METRES_PER_DEG_LAT * math.cos(mean_lat)
+    return math.hypot(de, dn)
+
+
+def rolling_baseline(
+    frame_medians: Sequence[float], *, window: int = 40
+) -> list[float]:
+    """Median of each frame's neighbours in CAPTURE ORDER, ±``window`` frames.
+
+    Removes sun drift, which is smooth in time, without removing a fault, which
+    is localised in space. Using each frame's OWN median instead would cancel any
+    fault larger than a single footprint — the failure this module exists to
+    avoid. Uses a median, not a mean, so a run of faulted frames inside the window
+    cannot drag the baseline up to meet them.
+    """
+    n = len(frame_medians)
+    out = []
+    for i in range(n):
+        lo = max(0, i - window)
+        hi = min(n, i + window + 1)
+        out.append(statistics.median(frame_medians[lo:hi]))
+    return out
+
+
+def find_uniform_anomalies(
+    observations: Iterable[ModuleObservation],
+    frame_medians: Sequence[float],
+    *,
+    excess_k: float = DEFAULT_EXCESS_K,
+    link_m: float = DEFAULT_LINK_M,
+    min_modules: int = DEFAULT_MIN_MODULES,
+    baseline_window: int = 40,
+) -> tuple[list[UniformAnomaly], UniformSummary]:
+    """Find contiguous groups of uniformly-warm modules.
+
+    ``frame_medians`` is the median temperature of each frame, indexed by
+    ``ModuleObservation.frame_order`` — the whole-frame value, so it tracks sun
+    drift rather than any individual module.
+
+    Returns ``(anomalies, summary)``. Never mutates the input. Groups smaller than
+    ``min_modules`` are counted in the summary but not returned: a lone warm
+    module is not a string outage, and reporting it would reintroduce the ~65%
+    per-module precision that clustering exists to escape.
+    """
+    obs = list(observations)
+    summary = UniformSummary(
+        n_observations=len(obs), excess_k=excess_k, link_m=link_m,
+        min_modules=min_modules,
+    )
+    if not obs or not frame_medians:
+        return [], summary
+
+    base = rolling_baseline(frame_medians, window=baseline_window)
+    summary.baseline_span_c = (min(base), max(base))
+
+    flagged: list[tuple[ModuleObservation, float]] = []
+    for m in obs:
+        idx = min(max(m.frame_order, 0), len(base) - 1)
+        exc = m.median_temp_c - base[idx]
+        if exc >= excess_k:
+            flagged.append((m, exc))
+    summary.n_flagged = len(flagged)
+    if not flagged:
+        return [], summary
+
+    # Single-link clustering over the flagged modules. Single-link is the right
+    # model here: a string is a CHAIN of neighbours, not a blob, so demanding
+    # mutual closeness would split it at every gap in coverage.
+    lat0 = statistics.median(m.lat for m, _ in flagged)
+    coslat = math.cos(math.radians(lat0))
+    xy = [((m.lon) * _METRES_PER_DEG_LAT * coslat,
+           (m.lat) * _METRES_PER_DEG_LAT) for m, _ in flagged]
+
+    unvisited = set(range(len(xy)))
+    clusters: list[list[int]] = []
+    while unvisited:
+        seed = unvisited.pop()
+        comp = [seed]
+        stack = [seed]
+        while stack:
+            i = stack.pop()
+            xi, yi = xy[i]
+            near = [
+                j for j in list(unvisited)
+                if abs(xy[j][0] - xi) <= link_m and abs(xy[j][1] - yi) <= link_m
+                and math.hypot(xy[j][0] - xi, xy[j][1] - yi) <= link_m
+            ]
+            for j in near:
+                unvisited.discard(j)
+                comp.append(j)
+                stack.append(j)
+        clusters.append(comp)
+
+    summary.n_clusters = len(clusters)
+    summary.largest_cluster = max((len(c) for c in clusters), default=0)
+
+    out: list[UniformAnomaly] = []
+    for comp in clusters:
+        if len(comp) < min_modules:
+            continue
+        members = [flagged[i][0] for i in comp]
+        mean_exc = sum(flagged[i][1] for i in comp) / len(comp)
+        out.append(UniformAnomaly(modules=members, mean_excess_k=mean_exc))
+    summary.n_reported = len(out)
+
+    # Deterministic order regardless of input ordering.
+    out.sort(key=lambda a: (-a.n_modules, a.centroid_lat_lon))
+
+    if summary.n_clusters and not out:
+        logger.info(
+            "uniform-anomaly: %d module(s) exceeded +%.1f K but formed no group "
+            "of >=%d — reporting nothing. Isolated warm modules are not a "
+            "string-scale event.",
+            summary.n_flagged, excess_k, min_modules,
+        )
+    return out, summary
+
+
+__all__ = [
+    "ModuleObservation",
+    "UniformAnomaly",
+    "UniformSummary",
+    "find_uniform_anomalies",
+    "rolling_baseline",
+    "DEFAULT_EXCESS_K",
+    "DEFAULT_LINK_M",
+    "DEFAULT_MIN_MODULES",
+    "STRING_SCALE_MODULES",
+]
