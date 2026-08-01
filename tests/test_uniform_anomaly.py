@@ -23,7 +23,7 @@ import pytest
 from ml.inference.solar.thermal.uniform_anomaly import (
     DEFAULT_EXCESS_K,
     DEFAULT_MIN_MODULES,
-    STRING_SCALE_MODULES,
+    MULTI_MODULE_RUN,
     ModuleObservation,
     find_uniform_anomalies,
     rolling_baseline,
@@ -81,19 +81,39 @@ def test_finds_a_dead_string():
     a = found[0]
     assert a.n_modules == 26
     assert a.mean_excess_k == pytest.approx(FAULT_EXCESS_K, abs=0.2)
-    assert a.pattern_hint == "full_string"
+    assert a.pattern_hint == "sub_string"
 
 
-def test_string_scale_run_is_reported_as_full_string():
-    found, _ = find_uniform_anomalies(_healthy() + _string(STRING_SCALE_MODULES),
+def test_multi_module_run_is_sub_string_never_full_string():
+    """⛔ full_string is a claim about TOPOLOGY the platform cannot make.
+
+    string_id is never populated and PANEL_GRID_SUPPLIED is False, so run length
+    cannot tell a whole string from part of one. Confirmed the hard way: the two
+    block-072 outages were first labelled full_string on run length alone and are
+    actually PARTIAL string failures.
+    """
+    found, _ = find_uniform_anomalies(_healthy() + _string(MULTI_MODULE_RUN),
                                       _medians(40))
-    assert found and found[0].pattern_hint == "full_string"
+    assert found
+    assert found[0].pattern_hint == "sub_string"
+    assert found[0].pattern_hint != "full_string"
 
 
-def test_short_run_is_full_module_not_full_string():
+def test_no_run_length_ever_yields_full_string():
+    """Guards the rule directly: not even a very long run may claim full_string,
+    because the length of a string here is unknown."""
+    for n in (16, 30, 60, 120):
+        found, _ = find_uniform_anomalies(_healthy() + _string(n), _medians(60))
+        assert found, n
+        assert found[0].pattern_hint != "full_string", (
+            f"a {n}-module run claimed full_string without topology"
+        )
+
+
+def test_short_run_is_full_module_not_a_string_claim():
     """A handful of warm modules is a module-scale event, not a string outage."""
     n = DEFAULT_MIN_MODULES + 1
-    assert n < STRING_SCALE_MODULES
+    assert n < MULTI_MODULE_RUN
     found, _ = find_uniform_anomalies(_healthy() + _string(n), _medians(40))
     assert found and found[0].pattern_hint == "full_module"
 
@@ -262,7 +282,8 @@ def test_summary_records_the_parameters_used():
 def test_extent_matches_a_real_string_length():
     """A ~30-module string at 1.13 m pitch is ~34 m — the two marked strings on
     block 072 measured 34 m and 39 m, which is how the ray-cast geometry was
-    independently corroborated."""
+    independently corroborated. Those are PARTIAL string outages, so a full
+    string on that site is longer still."""
     found, _ = find_uniform_anomalies(_healthy() + _string(30), _medians(40))
     assert found
     assert 30.0 <= found[0].extent_m <= 36.0
