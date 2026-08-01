@@ -115,6 +115,15 @@ headroom."""
 #: warm module. NOT a claim about strings — see ``UniformAnomaly.pattern_hint``.
 MULTI_MODULE_RUN: int = 15
 
+DEFAULT_BASELINE_WINDOW: int = 20
+"""Frames either side used for the rolling baseline.
+
+Wide enough that a fault cannot set its own reference — a 34 m outage spans a
+handful of frames, this spans ~41 — and narrow enough to track conditions, which
+move: over 40 frames the flight covers ~120 m and a couple of minutes of sun.
+Measured on block 072 against the four operator-confirmed faults, all of which
+survive at either width: w=20 flags 14.4% of modules, w=40 flags 15.3%."""
+
 
 @dataclass
 class ModuleObservation:
@@ -309,13 +318,15 @@ def find_uniform_anomalies(
     excess_k: float = DEFAULT_EXCESS_K,
     link_m: float = DEFAULT_LINK_M,
     min_modules: int = DEFAULT_MIN_MODULES,
-    baseline_window: int = 40,
+    baseline_window: int = DEFAULT_BASELINE_WINDOW,
 ) -> tuple[list[UniformAnomaly], UniformSummary]:
     """Find contiguous groups of uniformly-warm modules.
 
     ``frame_medians`` is the median temperature of each frame, indexed by
-    ``ModuleObservation.frame_order`` — the whole-frame value, so it tracks sun
-    drift rather than any individual module.
+    ``ModuleObservation.frame_order``. It no longer sets the baseline — that now
+    comes from the MODULE population, see below — and is kept because it defines
+    how many frames the flight had and supplies a value for frames on which
+    nothing was segmented.
 
     Returns ``(anomalies, summary)``. Never mutates the input. Groups covering
     fewer than ``min_modules`` DISTINCT modules are counted in the summary but
@@ -335,7 +346,35 @@ def find_uniform_anomalies(
     if not obs or not frame_medians:
         return [], summary
 
-    base = rolling_baseline(frame_medians, window=baseline_window)
+    # Baseline from the MODULE population, not the frame.
+    #
+    # This subtracted a rolling median of FRAME temperatures from MODULE
+    # temperatures — two different populations. A frame is mostly hot desert;
+    # the modules on it are the coolest things in the scene. Measured on block
+    # 072, the offset between the two swings 22.4 K across a single flight
+    # against a 4 K threshold, so the "excess" was tracking how hot the GROUND
+    # was rather than how hot a module was. In one operator-checked frame it
+    # flagged 51 of 58 modules whose median sat +0.1 K from that frame's own
+    # module median.
+    #
+    # Not the frame's OWN module median either, tempting as the rate looks
+    # (4.9% vs 14.4%): a fault larger than one 21x17 m footprint lifts the
+    # median it is measured against and erases itself. Tried on block 072 it
+    # lost one of the four operator-confirmed faults outright. The rolling
+    # window keeps a fault from setting its own reference.
+    by_order: dict[int, list[float]] = {}
+    for m in obs:
+        by_order.setdefault(m.frame_order, []).append(m.median_temp_c)
+    if by_order:
+        overall = statistics.median(
+            [v for vals in by_order.values() for v in vals])
+        module_medians = [
+            statistics.median(by_order[i]) if i in by_order else overall
+            for i in range(len(frame_medians))
+        ]
+    else:                       # nothing segmented anywhere; nothing to report
+        module_medians = list(frame_medians)
+    base = rolling_baseline(module_medians, window=baseline_window)
     summary.baseline_span_c = (min(base), max(base))
 
     flagged: list[tuple[ModuleObservation, float]] = []
