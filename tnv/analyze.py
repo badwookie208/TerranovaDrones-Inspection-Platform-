@@ -77,6 +77,10 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
             pattern_hints=d.get("pattern_hints", []),
             rgb_thumbnail=d.get("rgb_thumbnail"),
             thermal_thumbnail=d.get("thermal_thumbnail"),
+            # .get() so raw_anomalies.json written before this field existed
+            # still loads. Those are all per-frame detections, and None means
+            # "one module" -- which is what they were already priced at.
+            affected_module_count=d.get("affected_module_count"),
         ))
     return out
 

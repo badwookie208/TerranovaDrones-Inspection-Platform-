@@ -1607,7 +1607,8 @@ def _run_detect_body(
     # Field set MUST match tnv/analyze.py:_load_raw_anomalies() exactly.
     # Required (non-.get()): id, lat, lon, delta_t_c
     # Optional (.get() with defaults): module_id, inverter_id, string_id,
-    #     pattern_hints (default []), rgb_thumbnail, thermal_thumbnail
+    #     pattern_hints (default []), rgb_thumbnail, thermal_thumbnail,
+    #     affected_module_count (default None = one module)
     raw_rows = []
     for a in raw_anomalies:
         raw_rows.append({
@@ -1621,6 +1622,7 @@ def _run_detect_body(
             "pattern_hints": a.pattern_hints,
             "rgb_thumbnail": a.rgb_thumbnail,
             "thermal_thumbnail": a.thermal_thumbnail,
+            "affected_module_count": a.affected_module_count,
         })
     raw_anomalies_json.write_text(
         json.dumps(raw_rows, indent=2),

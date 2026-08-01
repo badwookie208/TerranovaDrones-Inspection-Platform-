@@ -33,7 +33,31 @@ class LossModel:
 
 
 def _module_count_for(a: ClassifiedAnomaly, model: LossModel) -> int:
-    """How many modules this anomaly affects."""
+    """How many modules this anomaly affects.
+
+    Order matters: a MEASURED count beats an assumed one.
+
+    1. ``affected_module_count`` — set by a detector that grouped real modules
+       and counted them. The uniform-warm outage post-pass sets it, because a
+       dead LBD or a partial string is ONE anomaly covering MANY modules. Before
+       this existed such a record fell through to the ``return 1`` below, and
+       the report priced a ~30-module outage as a single module: a ~30x
+       under-count on the most expensive fault class the platform detects.
+    2. ``string_outage`` with no measured count — fall back to the configured
+       ``default_string_size``. That is a site ASSUMPTION, not a measurement,
+       which is why a measured count outranks it: block 072's operator-marked
+       full string spans well beyond the default 28.
+    3. Everything else — one module. Every per-frame head emits one detection
+       per module crop, so this is correct rather than a default.
+
+    ⚠️ The count MUST be DISTINCT PHYSICAL modules. The detector sees each
+    module in ~5.5 overlapping frames, so an observation count would over-bill
+    by that factor; ``UniformAnomaly.n_distinct_modules`` collapses repeat views
+    and is what reaches this field.
+    """
+    n = a.affected_module_count
+    if n is not None and n > 0:
+        return int(n)
     if a.class_slug == "string_outage":
         return model.default_string_size
     # All other classes are scoped to a single module.
