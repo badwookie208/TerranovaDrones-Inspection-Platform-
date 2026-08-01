@@ -47,6 +47,7 @@ deliverable, even though the bypass still lets it analyze.
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import sys
@@ -1190,6 +1191,16 @@ def _run_detect_body(
     # Step 4: Iterate generator; cross-check; run inference
     # ------------------------------------------------------------------
     rich_records: list[SolarDetection] = []
+    #: Every module examined across the flight, plus each frame's median. The
+    #: uniform-warm detector is a whole-flight POST-PASS: its signal is a module
+    #: against a rolling-TIME baseline of neighbouring frames, which no single
+    #: frame can supply.
+    uniform_observations: list = []
+    uniform_frame_medians: list[float] = []
+    #: Provenance of the first frame that yielded modules — the post-pass emits
+    #: mission-level records, so it borrows a real extraction's provenance rather
+    #: than inventing one, keeping extractor_version/params in the audit trail.
+    uniform_provenance: dict = {}
     raw_anomalies = []
     seen_extractor_versions: set[str] = set()
     seen_quality_flags: set[str] = set()
@@ -1324,9 +1335,28 @@ def _run_detect_body(
             # Save per-detection crop thumbnails under analysis/thumbnails so the
             # review-queue card can show the actual defect (opt-in; ml.detect only
             # writes them on the crop-to-module rjpeg path).
+            # `module_sink` collects EVERY module examined, not just defective
+            # ones — the uniform-warm post-pass needs the healthy population as
+            # its baseline. Observations arrive with frame_order=-1 and are
+            # stamped here, because only this loop knows the capture order.
+            _frame_modules: list = []
             chunk: list[SolarDetection] = detect(
-                extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails"
+                extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails",
+                module_sink=_frame_modules,
             )
+            if _frame_modules:
+                if not uniform_provenance:
+                    uniform_provenance = copy.deepcopy(extraction.provenance)
+                _order = len(uniform_frame_medians)
+                for _m in _frame_modules:
+                    _m.frame_order = _order
+                uniform_observations.extend(_frame_modules)
+                _arr2 = getattr(extraction, "data", None)
+                if _arr2 is not None:
+                    import numpy as _np2
+                    uniform_frame_medians.append(float(_np2.median(_arr2)))
+                else:
+                    uniform_frame_medians.append(0.0)
             rich_records.extend(chunk)
             for d in chunk:
                 raw_anomalies.append(d.to_raw_anomaly())
@@ -1439,6 +1469,62 @@ def _run_detect_body(
             severity="warning",
             details={"unpublishable_reasons": unpublishable_reasons},
         )
+
+    # ------------------------------------------------------------------
+    # Step 5b: uniform-warm POST-PASS (whole-module / string / LBD outages)
+    # ------------------------------------------------------------------
+    #
+    # Runs here, not per frame, because its signal is each module against a
+    # rolling-TIME baseline of NEIGHBOURING frames — no single frame can supply
+    # that, and per-FRAME normalisation would cancel any fault larger than one
+    # 21x17 m footprint (a string outage is ~34 m).
+    #
+    # ⚠️ This ADDS DETECTIONS, deliberately. These faults were previously missed
+    # entirely: HotspotUNet segments hot regions WITHIN a module crop, so a
+    # uniformly hot open-circuit module produces no component at all. Measured on
+    # block 072 against four operator-marked faults (two dead LBDs, two partial
+    # string outages), the shipped detector emitted essentially nothing on all
+    # four while they ran +5.3 to +8.7 K above a 2,274-module control. Counts
+    # therefore go UP relative to any earlier run of the same flight.
+    uniform_summary: "Optional[dict]" = None
+    if uniform_observations and uniform_frame_medians:
+        try:
+            from ml.inference.solar.thermal.uniform_anomaly import (
+                find_uniform_anomalies, to_detections,
+            )
+
+            uniform_mv = str(MODEL_VERSION_REGISTRY["uniform"])
+            anomalies, u_summary = find_uniform_anomalies(
+                uniform_observations, uniform_frame_medians
+            )
+            uniform_summary = u_summary.to_dict()
+            u_dets = to_detections(
+                anomalies,
+                tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
+                source_type=source_type, model_version=uniform_mv,
+                extraction_provenance={**uniform_provenance,
+                                       "model_version": uniform_mv},
+            )
+            rich_records.extend(u_dets)
+            for d in u_dets:
+                raw_anomalies.append(d.to_raw_anomaly())
+            uniform_summary["n_detections_emitted"] = len(u_dets)
+            if u_dets:
+                logger.info(
+                    "uniform-warm: %d outage(s) found across %d module "
+                    "observations — a class the per-frame heads cannot see",
+                    len(u_dets), len(uniform_observations),
+                    extra={"tenant_id": tenant_id, "site_id": site_id,
+                           "mission_id": mission_id},
+                )
+        except Exception:
+            # A post-pass must never cost the run its real detections.
+            logger.exception(
+                "uniform-warm post-pass failed; continuing without it",
+                extra={"tenant_id": tenant_id, "site_id": site_id,
+                       "mission_id": mission_id},
+            )
+            uniform_summary = None
 
     # ------------------------------------------------------------------
     # Step 6: Write outputs
@@ -1605,6 +1691,9 @@ def _run_detect_body(
         # `n_tracks` is the estimated physical-module count; report it, do not
         # silently substitute it for the anomaly count.
         "frame_matching": frame_match_summary,
+        # Whole-module / string / LBD outages. These ADD to detection_count --
+        # they are a fault class the per-frame heads cannot see at all.
+        "uniform_warm": uniform_summary,
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     detect_summary_json.write_text(
@@ -1638,6 +1727,9 @@ def _run_detect_body(
         # when matching could not run.
         "frame_track_count": (
             frame_match_summary.get("n_tracks") if frame_match_summary else None
+        ),
+        "uniform_warm_count": (
+            uniform_summary.get("n_detections_emitted") if uniform_summary else None
         ),
         "unpublishable": unpublishable,
     }

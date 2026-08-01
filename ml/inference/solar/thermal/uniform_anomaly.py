@@ -68,6 +68,8 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Sequence
 
+from ml.inference.solar.thermal.record import SolarDetection
+
 logger = logging.getLogger(__name__)
 
 _METRES_PER_DEG_LAT: float = 111_320.0
@@ -322,14 +324,85 @@ def find_uniform_anomalies(
     return out, summary
 
 
+def to_detections(
+    anomalies: Sequence["UniformAnomaly"],
+    *,
+    tenant_id: str,
+    mission_id: str,
+    site_id: str,
+    source_type: str,
+    model_version: str,
+    extraction_provenance: Optional[dict] = None,
+) -> list:
+    """Project anomalies to ``SolarDetection`` records — ONE per anomaly.
+
+    One record per outage, not per warm module. A technician dispatches against
+    "this section of string is down", and emitting 30 module-level rows would
+    both bury that and inflate every count the platform reports.
+
+    ``delta_t_c`` carries the MODULE-LEVEL excess over the rolling baseline, which
+    is what this detector measures. ⚠️ Note that ``tnv/classify.py`` tiers
+    severity from ``delta_t_c`` using thresholds designed for single-cell
+    hotspots, so a 35%-of-a-string outage at +5 K will currently tier LOW despite
+    being a large production loss. That is a real gap in the severity model, not
+    something to paper over by inflating the number here — the honest ΔT is
+    reported and the severity model needs its own fix.
+
+    Geometry is the run's bounding box, so the record shows the outage's EXTENT
+    rather than a single point.
+    """
+    from shapely.geometry import Polygon
+
+    out = []
+    for a in anomalies:
+        lats = [m.lat for m in a.modules]
+        lons = [m.lon for m in a.modules]
+        pad_lat = 0.5 / _METRES_PER_DEG_LAT
+        pad_lon = 0.5 / (_METRES_PER_DEG_LAT *
+                         math.cos(math.radians(sum(lats) / len(lats))))
+        box = Polygon([
+            (min(lons) - pad_lon, min(lats) - pad_lat),
+            (max(lons) + pad_lon, min(lats) - pad_lat),
+            (max(lons) + pad_lon, max(lats) + pad_lat),
+            (min(lons) - pad_lon, max(lats) + pad_lat),
+        ])
+        primary = max(a.modules, key=lambda m: m.median_temp_c)
+        out.append(SolarDetection(
+            tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
+            source_type=source_type, geometry=box,
+            delta_t_c=float(a.mean_excess_k),
+            confidence=_confidence(a),
+            pattern_hint=a.pattern_hint,
+            model_version=model_version,
+            head_key="uniform",
+            extraction_provenance=dict(extraction_provenance or {}),
+            frame_id=primary.frame_id,
+        ))
+    return out
+
+
+def _confidence(a: "UniformAnomaly") -> float:
+    """Confidence from RUN LENGTH and excess — the two things actually measured.
+
+    Deliberately not a model score: nothing here is learned. Longer runs and
+    larger excesses are more certainly real, because per-module discrimination
+    caps near 65% while consecutive false positives do not line up. Capped at
+    0.95 — a rule-based detector should never claim certainty.
+    """
+    by_len = min(1.0, a.n_modules / float(2 * MULTI_MODULE_RUN))
+    by_exc = min(1.0, max(0.0, (a.mean_excess_k - DEFAULT_EXCESS_K) / 6.0))
+    return round(min(0.95, 0.35 + 0.4 * by_len + 0.25 * by_exc), 3)
+
+
 __all__ = [
     "ModuleObservation",
     "UniformAnomaly",
     "UniformSummary",
     "find_uniform_anomalies",
     "rolling_baseline",
+    "to_detections",
     "DEFAULT_EXCESS_K",
     "DEFAULT_LINK_M",
     "DEFAULT_MIN_MODULES",
-    "STRING_SCALE_MODULES",
+    "MULTI_MODULE_RUN",
 ]

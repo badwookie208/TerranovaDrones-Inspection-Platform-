@@ -611,3 +611,41 @@ def test_production_keep_drop_matches_the_shared_gate(monkeypatch):
     assert _gate(kept_head)[1] == "kept"
     _wire(monkeypatch, kept_head)
     assert len(sdetect.detect(_extraction())) > 0  # production keeps it too
+
+
+# --------------------------------------------------------------------------- #
+# module_sink: EVERY module examined, not just the defective ones              #
+# --------------------------------------------------------------------------- #
+
+
+def test_module_sink_receives_every_module_examined(monkeypatch):
+    """The uniform-warm post-pass compares a module against the HEALTHY
+    population, so the sink must receive all of them.
+
+    This test exists because the first version of the wiring tests could not
+    catch it: they monkeypatch `detect()` with a fake that fills the sink itself,
+    so disabling the real sink here left them green. Exercising the REAL
+    _detect_per_module is the only way to guard it.
+    """
+    head = _FakeHead(detect_on=lambda i: i == 3)   # exactly ONE defective module
+    _wire(monkeypatch, head)
+    sink = []
+    dets = sdetect.detect(_extraction(), module_sink=sink)
+
+    assert len(dets) == 1, "fixture should yield exactly one defective module"
+    assert len(head.calls) > 10, "many modules should have been examined"
+    assert len(sink) == len(head.calls), (
+        f"sink got {len(sink)} of {len(head.calls)} modules examined — healthy "
+        "modules are being dropped, which removes the detector's baseline"
+    )
+    for obs in sink:
+        assert -90 <= obs.lat <= 90 and -180 <= obs.lon <= 180
+        assert obs.median_temp_c > 0
+
+
+def test_module_sink_is_optional(monkeypatch):
+    """Omitting it must change nothing — the ortho path never passes one."""
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    assert len(sdetect.detect(_extraction())) == len(
+        sdetect.detect(_extraction(), module_sink=[]))

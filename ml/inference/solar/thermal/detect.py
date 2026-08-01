@@ -409,6 +409,43 @@ def _gated_module_verdict(
     return verdict, "kept"
 
 
+def _sink_module_observation(sink, thermal_crop, box, geotransform, crs,
+                             capture_pose, image_hw, gsd, frame_key, ts) -> None:
+    """Append one ``ModuleObservation`` for a module that was examined.
+
+    Best-effort by design: this feeds a DIAGNOSTIC post-pass, so a projection
+    failure here must never cost a real detection. Silently skips instead.
+    """
+    try:
+        # Both imported HERE: pixel_polygon_to_wgs84 is imported lazily inside
+        # _detect_per_module, so this separate function never saw it. The broad
+        # except below then swallowed the NameError and the sink silently
+        # collected nothing while every wiring test stayed green -- caught only
+        # by a test that exercises this real path.
+        from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
+        from ml.inference.solar.thermal.uniform_anomaly import ModuleObservation
+
+        geom = pixel_polygon_to_wgs84(
+            box, geotransform, crs, capture_pose=capture_pose,
+            image_hw=image_hw, gsd_m_per_px=gsd,
+        )
+        if geom is None:
+            return
+        import numpy as _np
+
+        cen = geom.centroid
+        sink.append(ModuleObservation(
+            lat=float(cen.y), lon=float(cen.x),
+            median_temp_c=float(_np.median(thermal_crop)),
+            frame_order=-1,                      # assigned by the caller per frame
+            frame_id=frame_key,
+            module_id=None,
+        ))
+    except Exception:  # pragma: no cover - diagnostics must not break detection
+        logger.debug("uniform-warm: could not record a module observation",
+                     exc_info=True)
+
+
 def _detect_per_module(
     head: Any,
     segmenter: Any,
@@ -427,6 +464,7 @@ def _detect_per_module(
     capture_timestamp_utc: Any = None,
     thumbnail_dir: "Optional[Path]" = None,
     panel_mask: Any = None,
+    module_sink: "Optional[list]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -487,6 +525,15 @@ def _detect_per_module(
     for crop in crops:
         thermal_crop = crop_to_array(temp_array, crop)
         box = crop_box_px(crop)
+        # Record EVERY module examined, before any defect gate. The uniform-warm
+        # detector compares a module against the healthy population, so it needs
+        # the modules that are fine — recording only defective ones would leave
+        # it with no baseline. Cheap: one median per crop.
+        if module_sink is not None:
+            _sink_module_observation(
+                module_sink, thermal_crop, box, geotransform, crs,
+                capture_pose, (h, w), gsd, frame_key, capture_timestamp_utc,
+            )
         # Warp the visible crop once (reused by the gates AND the RGB thumbnail).
         # `box` is in FRAME pixels and needs no geometry projection, so this is
         # available before the WGS84 projection below.
@@ -638,6 +685,7 @@ def detect(
     extraction: SolarThermalExtraction,
     *,
     thumbnail_dir: "Optional[Path]" = None,
+    module_sink: "Optional[list]" = None,
 ) -> list[SolarDetection]:
     """Run solar PV thermal inference on a single ``SolarThermalExtraction``.
 
@@ -775,6 +823,7 @@ def detect(
                 capture_timestamp_utc=extraction.capture_timestamp_utc,
                 thumbnail_dir=thumbnail_dir,
                 panel_mask=panel_mask,
+                module_sink=module_sink,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the
