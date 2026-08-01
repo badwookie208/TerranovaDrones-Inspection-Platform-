@@ -81,7 +81,25 @@ def test_finds_a_dead_string():
     a = found[0]
     assert a.n_modules == 26
     assert a.mean_excess_k == pytest.approx(FAULT_EXCESS_K, abs=0.2)
-    assert a.pattern_hint == "sub_string"
+    assert a.pattern_hint == "full_module"
+
+
+def test_never_sub_string_because_it_routes_to_replace_module():
+    """`sub_string` means "1/3 of ONE module hot" and maps to bypass_diode, whose
+    action is "Replace module; check for shorted diode". For a 30-module
+    open-circuit run that is the wrong work order by two orders of magnitude."""
+    from ml.inference.solar.thermal.record import _PATTERN_HINT_TO_TNV
+    from tnv.classify import PATTERN_TO_CLASS
+
+    for n in (8, 15, 30, 60):
+        found, _ = find_uniform_anomalies(_healthy() + _string(n), _medians(60))
+        assert found, n
+        assert found[0].pattern_hint != "sub_string"
+        routed = PATTERN_TO_CLASS[_PATTERN_HINT_TO_TNV[found[0].pattern_hint]]
+        assert routed != "bypass_diode", (
+            f"a {n}-module run routed to bypass_diode -> 'replace module'"
+        )
+        assert routed == "module_outage"
 
 
 def test_multi_module_run_is_sub_string_never_full_string():
@@ -95,7 +113,6 @@ def test_multi_module_run_is_sub_string_never_full_string():
     found, _ = find_uniform_anomalies(_healthy() + _string(MULTI_MODULE_RUN),
                                       _medians(40))
     assert found
-    assert found[0].pattern_hint == "sub_string"
     assert found[0].pattern_hint != "full_string"
 
 

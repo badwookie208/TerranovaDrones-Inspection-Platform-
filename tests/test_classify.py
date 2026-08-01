@@ -208,10 +208,43 @@ def test_fallback_pid_wins_in_pid_glass_overlap(thresholds: dict) -> None:
     assert _classify_one(raw, thresholds).class_slug == "pid"
 
 
-def test_fallback_string_outage_wins_for_negative_delta(thresholds: dict) -> None:
-    """ΔT=-10 fits string_outage AND module_outage; string first in fallback."""
+def test_a_cooler_module_is_not_an_outage(thresholds: dict) -> None:
+    """UPDATED 2026-07-31 with the outage sign correction.
+
+    This test used to assert ΔT=-10 -> string_outage, encoding the premise that
+    an outage reads COOLER than its neighbours. That is backwards: an
+    open-circuit module exports no power, so the ~20% of absorbed irradiance
+    that would have left as electricity becomes heat. Measured on four
+    operator-confirmed block-072 outages: +5.31 to +8.74 K, none cooler.
+
+    A negative ΔT must therefore NOT be an outage. (Nothing emits one anyway
+    since #475 drops colder-than-panel detections, so this is a guard against
+    the old premise creeping back rather than a live path.)
+    """
     raw = _raw(delta_t_c=-10.0)
-    assert _classify_one(raw, thresholds).class_slug == "string_outage"
+    assert _classify_one(raw, thresholds).class_slug not in (
+        "string_outage", "module_outage")
+
+
+def test_outage_classes_are_reachable_only_by_HINT(thresholds: dict) -> None:
+    """A consequence of the sign correction worth stating out loud.
+
+    With outage ranges positive (3..25 K), the earlier entries in
+    ``fallback_order`` — pid, soiling, multi_cell_hotspot, junction_box — already
+    span that band, so the ΔT-ONLY fallback can never reach an outage class.
+    Outages are classified from the ``module_uniform`` / ``string_uniform`` HINT,
+    which is exactly what the uniform-warm detector emits.
+
+    If that detector ever stops emitting a hint, its findings will silently
+    classify as pid or soiling instead — hence this is pinned.
+    """
+    for dt in (4.0, 5.4, 8.7, 12.0, 20.0):
+        assert _classify_one(_raw(delta_t_c=dt), thresholds).class_slug not in (
+            "string_outage", "module_outage"), dt
+    hinted = _classify_one(
+        _raw(delta_t_c=5.4, hints=["module_uniform"]), thresholds)
+    assert hinted.class_slug == "module_outage"
+    assert hinted.confidence >= 0.9
 
 
 def test_fallback_unclassified_for_near_zero_delta(thresholds: dict) -> None:

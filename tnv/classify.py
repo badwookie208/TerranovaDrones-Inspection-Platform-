@@ -10,8 +10,9 @@ driven by signed delta_t plus optional pattern hints. The thresholds come from
 config/iec_thresholds.toml so they can be tuned without code changes.
 
 Pattern hints accepted (all optional, lowercase strings):
-    "string_uniform"      - entire string uniformly cool (string outage signature)
-    "module_uniform"      - one module cool, neighbors normal (module outage)
+    "string_uniform"      - entire string uniformly HOT (open-circuit: exports no
+                            power, so absorbed energy becomes heat)
+    "module_uniform"      - one module uniformly HOT, neighbours normal (module outage)
     "substring"           - 1/3 or 2/3 of module hot (bypass-diode)
     "single_cell"         - single-cell hotspot
     "multi_cell"          - cluster of hot cells

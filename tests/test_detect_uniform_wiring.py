@@ -147,8 +147,10 @@ def test_string_outage_reaches_raw_anomalies(monkeypatch, tmp_path):
     raw = _load(tmp_path, "raw_anomalies.json")
     assert raw, "the outage never reached raw_anomalies.json"
     hints = [h for a in raw for h in (a.get("pattern_hints") or [])]
-    assert "substring" in hints, (
-        f"expected a 'substring' anomaly in the IEC vocabulary, got {hints}"
+    # module_uniform, NOT substring: substring maps to bypass_diode, whose action
+    # is "replace module" -- the wrong work order for an open-circuit run.
+    assert "module_uniform" in hints, (
+        f"expected a 'module_uniform' anomaly in the IEC vocabulary, got {hints}"
     )
     assert result["uniform_warm_count"] >= 1
 
@@ -162,7 +164,7 @@ def test_emitted_detection_is_attributable_to_the_uniform_source(monkeypatch, tm
     assert uni, "no detection attributed to the uniform source"
     for d in uni:
         assert d["model_version"].startswith("uniform_anomaly-")
-        assert d["pattern_hint"] in ("sub_string", "full_module")
+        assert d["pattern_hint"] == "full_module"
         assert d["delta_t_c"] > 0
 
 

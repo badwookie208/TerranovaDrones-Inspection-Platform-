@@ -167,14 +167,27 @@ class UniformAnomaly:
         *portion* of a string, so strings on that site are materially longer than
         the ~26-30 assumed.
 
-        ``sub_string`` is the honest label for a contiguous run of uniformly warm
-        modules of unknown topological extent: it asserts "a section of a string"
-        without claiming to know the whole. Upgrading to ``full_string`` needs an
-        asset model (the panel-grid work that ``PANEL_GRID_SUPPLIED`` reserves a
-        flag for), at which point ``n_modules`` and ``extent_m`` carried here are
-        exactly the evidence needed to decide.
+        ⛔ **And never ``sub_string`` either**, though an earlier version used it
+        for long runs. In the cv-ml vocabulary ``sub_string`` means "1/3 or 2/3 of
+        ONE MODULE hot" — the bypass-diode signature — and it maps through to the
+        ``bypass_diode`` class, whose recommended action is *"Replace module;
+        check for shorted diode and substring damage"*. Telling a technician to
+        replace a module when 30 of them are open-circuit is the wrong work
+        order by two orders of magnitude.
+
+        ``full_module`` is what is actually measured: each affected module is
+        uniformly hot. It claims no topology, and routes to ``module_outage``
+        ("check MC4 connectors and module junction box"), which is a circuit
+        check rather than a module swap.
+
+        ⚠️ Still imperfect for a long run: ``module_outage`` carries
+        ``production_derate = 1.0``, i.e. ONE module's loss, while this record
+        represents ``n_modules`` of them. A dedicated partial-string class with a
+        derate proportional to ``n_modules`` is the right fix and needs the string
+        topology that ``PANEL_GRID_SUPPLIED`` reserves a flag for. ``n_modules``
+        and ``extent_m`` are carried here as exactly that evidence.
         """
-        return "sub_string" if self.n_modules >= MULTI_MODULE_RUN else "full_module"
+        return "full_module"
 
 
 @dataclass
