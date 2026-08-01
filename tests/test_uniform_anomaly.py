@@ -25,6 +25,7 @@ from ml.inference.solar.thermal.uniform_anomaly import (
     DEFAULT_MIN_MODULES,
     MULTI_MODULE_RUN,
     ModuleObservation,
+    UniformAnomaly,
     find_uniform_anomalies,
     rolling_baseline,
 )
@@ -354,6 +355,44 @@ def test_a_genuine_run_still_passes_when_every_module_repeats():
     assert len(found) == 1
     assert found[0].n_distinct_modules == DEFAULT_MIN_MODULES
     assert found[0].n_modules == DEFAULT_MIN_MODULES * 5
+
+
+def test_confidence_does_not_rise_with_overflight_count():
+    """Confidence must describe the HARDWARE, not the mission plan.
+
+    Run length fed on `n_modules`, an observation count, so flying the same block
+    a second time raised the platform's stated confidence without a single new
+    observation of the panels. On block 072 a finding covering 9 real modules,
+    seen 34 times, scored 0.890 -- near the 0.95 cap, level with a genuine
+    27-module run.
+    """
+    from ml.inference.solar.thermal.uniform_anomaly import _confidence
+
+    def _mk(mods):
+        return UniformAnomaly(modules=mods, mean_excess_k=FAULT_EXCESS_K)
+
+    one_pass = _mk(_repeat_views(9, 1))
+    five_passes = _mk(_repeat_views(9, 5))
+
+    assert five_passes.n_modules == 5 * one_pass.n_modules, "precondition"
+    assert _confidence(five_passes) == _confidence(one_pass)
+
+
+def test_confidence_still_rises_with_a_genuinely_longer_run():
+    """The other direction: the length term must still do its job, or the fix is
+    just 'make every number smaller'."""
+    from ml.inference.solar.thermal.uniform_anomaly import _confidence
+
+    def _mk(mods):
+        return UniformAnomaly(modules=mods, mean_excess_k=FAULT_EXCESS_K)
+
+    short = _mk(_repeat_views(DEFAULT_MIN_MODULES, 4))       # 8 modules, 32 obs
+    long_ = _mk(_repeat_views(DEFAULT_MIN_MODULES * 3, 1))   # 24 modules, 24 obs
+    assert long_.n_modules < short.n_modules, (
+        "precondition: the LONGER run has FEWER observations, so a count-based "
+        "score would rank it lower"
+    )
+    assert _confidence(long_) > _confidence(short)
 
 
 def test_summary_reports_the_quantity_the_gate_actually_uses():

@@ -516,8 +516,15 @@ def _confidence(a: "UniformAnomaly") -> float:
     larger excesses are more certainly real, because per-module discrimination
     caps near 65% while consecutive false positives do not line up. Capped at
     0.95 — a rule-based detector should never claim certainty.
+
+    Run length is counted in DISTINCT modules. Using ``n_modules`` made
+    confidence a function of how often the block was overflown: on block 072 a
+    finding covering 9 real modules, seen 34 times, scored 0.890 — near the cap,
+    and level with a genuine 27-module run. Flying the same site twice would have
+    raised the platform's stated confidence without a single new observation of
+    the hardware.
     """
-    by_len = min(1.0, a.n_modules / float(2 * MULTI_MODULE_RUN))
+    by_len = min(1.0, a.n_distinct_modules / float(2 * MULTI_MODULE_RUN))
     by_exc = min(1.0, max(0.0, (a.mean_excess_k - DEFAULT_EXCESS_K) / 6.0))
     return round(min(0.95, 0.35 + 0.4 * by_len + 0.25 * by_exc), 3)
 
