@@ -236,6 +236,81 @@ def test_isolated_warm_modules_are_not_reported():
     assert found == [], "...but not REPORTED: no group reaches min_modules"
 
 
+def test_baseline_ignores_the_ground_temperature():
+    """THE bug. The baseline was a rolling median of FRAME temperatures, and a
+    frame is mostly hot desert while its modules are the coolest things on it.
+
+    Subtracting one population from the other made the "excess" track how hot the
+    GROUND was. On block 072 the offset between the two swings 22.4 K across a
+    single flight against a 4 K threshold; in one operator-checked frame it
+    flagged 51 of 58 modules whose median sat +0.1 K from that frame's own module
+    median.
+
+    Here the ground swings 25 K and every module stays healthy. Nothing may be
+    reported.
+    """
+    obs = []
+    for order in range(30):
+        obs += [_obs(*_at(i * MODULE_PITCH_M, 6.0), CONTROL_C, order)
+                for i in range(20)]
+    # frame medians run away from the modules entirely -- morning to midday desert
+    ground = [40.0 + 25.0 * (o / 29.0) for o in range(30)]
+
+    found, summary = find_uniform_anomalies(obs, ground)
+    assert summary.n_flagged == 0, (
+        f"{summary.n_flagged} healthy modules flagged because the GROUND warmed "
+        f"{ground[-1] - ground[0]:.0f} K"
+    )
+    assert found == []
+
+
+def test_a_real_fault_still_reads_through_a_moving_ground_temperature():
+    """The other direction: removing the ground from the baseline must not remove
+    the signal. Same 25 K ground swing, one genuine outage."""
+    obs = []
+    for order in range(30):
+        obs += [_obs(*_at(i * MODULE_PITCH_M, 6.0), CONTROL_C, order)
+                for i in range(20)]
+        if 10 <= order < 20:
+            obs += [_obs(*_at(i * MODULE_PITCH_M, 40.0),
+                         CONTROL_C + FAULT_EXCESS_K, order)
+                    for i in range(MODULES_PER_FRAME)]
+    ground = [40.0 + 25.0 * (o / 29.0) for o in range(30)]
+
+    found, _ = find_uniform_anomalies(obs, ground)
+    assert len(found) == 1
+    assert found[0].n_distinct_modules == MODULES_PER_FRAME
+    assert found[0].mean_excess_k == pytest.approx(FAULT_EXCESS_K, abs=0.5)
+
+
+def test_baseline_is_not_the_frames_own_module_median():
+    """Why the rolling window stays, despite a better-looking flag rate.
+
+    Comparing a module against its OWN frame's modules scored 4.9% on block 072
+    versus 14.4% -- and lost one of the four operator-confirmed faults, because a
+    fault larger than one 21x17 m footprint lifts the median it is measured
+    against and erases itself. That is the failure this module exists to avoid.
+
+    Here a fault fills EVERY module of the frames it appears in.
+    """
+    obs = []
+    for order in range(30):
+        if 12 <= order < 18:
+            # these frames see nothing but faulted modules
+            obs += [_obs(*_at(i * MODULE_PITCH_M, 40.0),
+                         CONTROL_C + FAULT_EXCESS_K, order)
+                    for i in range(MODULES_PER_FRAME)]
+        else:
+            obs += [_obs(*_at(i * MODULE_PITCH_M, 6.0), CONTROL_C, order)
+                    for i in range(20)]
+
+    found, _ = find_uniform_anomalies(obs, _medians(30))
+    assert found, (
+        "a fault that fills its own frames cancelled against itself -- the "
+        "baseline is being taken from the same frame"
+    )
+
+
 def test_min_modules_boundary_is_enforced():
     below, _ = find_uniform_anomalies(
         _healthy() + _string(DEFAULT_MIN_MODULES - 1), _medians(40))
