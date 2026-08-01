@@ -102,6 +102,21 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # (see _combine_model_versions), which is the ONLY way the publishability
     # gate can see a component that emits no records of its own.
     "segment":  ModelVersion("module_segmenter", "0.1.0", "candidate"),
+    # NOT A PER-FRAME HEAD, but it DOES emit SolarDetection records — the first
+    # key of that shape, which is why HEAD_KEYS/NON_HEAD_KEYS below now say what
+    # they actually mean.
+    #
+    # The uniform-warm detector runs as a POST-PASS over every module observed
+    # across the whole flight: its signal is each module against a rolling-TIME
+    # baseline of neighbouring frames, and a single frame cannot supply that. So
+    # it is never built by `_construct_head` and never reached via `_get_head`.
+    #
+    # It exists because HotspotUNet segments hot regions WITHIN a module crop, so
+    # a uniformly hot open-circuit module yields no component at all and is
+    # invisible upstream of any threshold. Measured on block 072 against four
+    # operator-marked faults: +5.3 to +8.7 K at module level, intra-module ΔT
+    # 2.75-3.19 K against a 2.48 K control, and essentially nothing emitted.
+    "uniform":  ModelVersion("uniform_anomaly", "0.1.0", "candidate"),
 }
 
 
@@ -116,11 +131,29 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
 #: Anything wanting the heads asks HEAD_KEYS. Anything wanting a version asks
 #: MODEL_VERSION_REGISTRY. Adding a model is then a DELIBERATE choice about
 #: head-ness rather than one inherited by default. Locked by tests/test_detect.py.
+#:
+#: ⚠️ HEAD_KEYS means specifically "a PER-FRAME head, built by
+#: ``_construct_head`` and reached through ``_get_head``" — NOT "anything that
+#: emits detections". ``uniform`` emits SolarDetection records but is a
+#: whole-flight post-pass, so it is deliberately NOT here: putting it in would
+#: make ``_get_head("uniform")`` a lie and would skew the from_pretrained drift
+#: guard in tests/test_detect.py, which counts non-rule-based HEAD_KEYS.
 HEAD_KEYS: frozenset[str] = frozenset({"hotspot", "pattern", "soiling"})
 
-#: Registry keys that are NOT heads (upstream / preprocessing components).
+#: Registry keys that are NOT per-frame heads. Two different reasons live here,
+#: and the distinction matters to anyone reading a summary:
+#:   ``segment`` — emits no records at all (a mask); its version rides along
+#:                 inside other detections' model_version.
+#:   ``uniform`` — DOES emit records, but as a post-pass over the whole flight
+#:                 rather than per frame.
 #: Explicit so ``HEAD_KEYS | NON_HEAD_KEYS == set(MODEL_VERSION_REGISTRY)`` is a
 #: checkable invariant: a new key must be CLASSIFIED, not forgotten.
-NON_HEAD_KEYS: frozenset[str] = frozenset({"segment"})
+NON_HEAD_KEYS: frozenset[str] = frozenset({"segment", "uniform"})
 
-__all__ = ["MODEL_VERSION_REGISTRY", "ModelVersion", "HEAD_KEYS", "NON_HEAD_KEYS"]
+#: Registry keys that emit SolarDetection records, whatever their architecture.
+#: Use this — not HEAD_KEYS — when the question is "where can a detection come
+#: from?", e.g. summary breakdowns and coverage checks.
+DETECTION_SOURCE_KEYS: frozenset[str] = HEAD_KEYS | frozenset({"uniform"})
+
+__all__ = ["MODEL_VERSION_REGISTRY", "ModelVersion", "HEAD_KEYS",
+           "NON_HEAD_KEYS", "DETECTION_SOURCE_KEYS"]

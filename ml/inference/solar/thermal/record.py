@@ -82,8 +82,13 @@ _VALID_PATTERN_HINTS: frozenset[str] = frozenset(
 )
 
 
-HeadKey = Literal["hotspot", "pattern", "soiling"]
-_VALID_HEAD_KEYS: frozenset[str] = frozenset({"hotspot", "pattern", "soiling"})
+#: Which component produced a detection. NOTE this is broader than
+#: ``_version.HEAD_KEYS``: ``uniform`` emits records but is a whole-flight
+#: post-pass rather than a per-frame head, so it belongs here and not there.
+HeadKey = Literal["hotspot", "pattern", "soiling", "uniform"]
+_VALID_HEAD_KEYS: frozenset[str] = frozenset(
+    {"hotspot", "pattern", "soiling", "uniform"}
+)
 
 
 # --------------------------------------------------------------------------- #
