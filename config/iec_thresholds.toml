@@ -47,17 +47,32 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # Positive = hotter than neighbors. Negative = cooler.
 
 [anomaly_classes.string_outage]
+# SIGN CORRECTED 2026-07-31. This range was -25..-5 (i.e. COOLER than
+# neighbours), which is backwards. An open-circuit module exports no power, so
+# the ~20% of absorbed irradiance that would have left as electricity becomes
+# heat instead: a disconnected string runs HOTTER, which is why IR thermography
+# finds outages as warm anomalies at all.
+#
+# Measured on block-072 against four faults the operator located BEFORE any
+# analysis (two dead LBDs, two partial string outages), against a 2,274-module
+# control: +5.38, +5.31, +5.39 and +8.74 K. Not one was cooler.
+#
+# Consequence of the old sign: every real outage fell outside its own class
+# range, so `_confidence_for` scored it 0.4 -- the LOWEST confidence in the
+# report -- while a routine single-cell hotspot scored 0.95.
 label             = "String / combiner outage"
-delta_t_c_min     = -25.0
-delta_t_c_max     = -5.0
+delta_t_c_min     = 3.0
+delta_t_c_max     = 25.0
 severity          = "High"
 default_action    = "Inverter / combiner electrical check; trace open circuit"
 production_derate = 1.0     # 100% string loss
 
 [anomaly_classes.module_outage]
+# SIGN CORRECTED 2026-07-31 — same reasoning as string_outage above. An
+# open-circuit module is HOTTER than its working neighbours, not cooler.
 label             = "Module outage"
-delta_t_c_min     = -25.0
-delta_t_c_max     = -5.0
+delta_t_c_min     = 3.0
+delta_t_c_max     = 25.0
 severity          = "High"
 default_action    = "Check MC4 connectors and module junction box"
 production_derate = 1.0     # 100% module loss
