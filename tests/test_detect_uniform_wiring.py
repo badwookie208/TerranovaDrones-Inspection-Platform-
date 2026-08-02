@@ -102,7 +102,11 @@ def _run(monkeypatch, site_dir, *, modules_per_frame, n_frames=12, dets=()):
         for i in range(n_frames):
             yield _extraction(i)
 
-    def _fake_detect(extraction, *, thumbnail_dir=None, module_sink=None):
+    # Mirrors ml...detect() EXACTLY, including `coverage_sink` (added 2026-08-02
+    # for the per-run coverage denominator). Kept explicit rather than **kwargs:
+    # a signature change should surface here as a deliberate edit, not be absorbed.
+    def _fake_detect(extraction, *, thumbnail_dir=None, module_sink=None,
+                     coverage_sink=None):
         order = int(extraction.provenance["raw_paths"][0][1:-4])
         if module_sink is not None:
             module_sink.extend(modules_per_frame(order))

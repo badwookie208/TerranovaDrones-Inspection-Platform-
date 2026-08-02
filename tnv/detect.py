@@ -793,6 +793,67 @@ def _build_unpublishable_reasons(
     return reasons
 
 
+def _summarize_coverage(frames: list[dict]) -> dict:
+    """Per-run completeness: of the modules the MASK found, how many were examined?
+
+    Reports the one completeness factor a single run can establish, and NAMES the one
+    it cannot — because the gap between those two is exactly where an ~81% silent miss
+    hid on block 072.
+
+    ``cropped_area_fraction`` = summed crop-box area / masked panel area. Both sides
+    are measured from the same frames, so it isolates the **mask -> crop** stage:
+    masked panel that never became a crop (``plausible_rows`` rejected the row, the
+    pitch derivation failed, the box clipped a frame edge).
+
+    ``panel_area_fraction_median`` = masked panel / frame area. This is the one that
+    would have caught block 072 from a SINGLE run: **0.076** under the old segmenter
+    against **0.339** under the new one, on a site whose arrays are dense.
+
+    WARNING: do NOT divide ``modules_examined`` by an area-derived module count and
+    call it a yield. The subdivision emits boxes INSET relative to a nominal
+    2.28 x 1.13 m module, so that ratio runs above 1 (measured 2.65 on real frames)
+    and reads as nonsense. Different geometry bases; not a ratio.
+
+    WARNING: it CANNOT see panels the mask never found, and no per-run quantity can.
+    That is mask RECALL and it needs ground truth
+    (``scripts/eval_module_segmenter_vs_truth.py``). The served segmenter's held-out
+    recall lives in its model card, deliberately NOT folded in here, so a reader
+    composes the two factors knowingly instead of being handed a false single number.
+
+    WARNING: this is not "N of M modules on the site". Distinct modules cannot be
+    resolved across a flight -- without RTK the per-frame GPS scatter (1-3 m) exceeds
+    the 1.13 m module pitch, so repeat views of one module are indistinguishable from
+    two different modules (measured dedup ratio: 1.00). Counts are module-FRAME
+    observations.
+    """
+    n = len(frames)
+    if not n:
+        return {"frames_measured": 0,
+                "note": "no per-frame coverage recorded (ortho path, or no segmenter)"}
+    examined = sum(int(f.get("modules_examined", 0)) for f in frames)
+    mask_px = sum(float(f.get("mask_px", 0.0)) for f in frames)
+    crop_px = sum(float(f.get("cropped_px", 0.0)) for f in frames)
+    areas = sorted(float(f.get("panel_area_fraction", 0.0)) for f in frames)
+    return {
+        "frames_measured": n,
+        "frames_with_modules": sum(1 for f in frames if f.get("modules_examined", 0) > 0),
+        "modules_examined": examined,
+        "modules_examined_per_frame_mean": round(examined / n, 2),
+        "cropped_area_fraction": round(crop_px / mask_px, 4) if mask_px > 0 else None,
+        "panel_area_fraction_median": round(areas[n // 2], 4),
+        "measures": "the mask->crop stage ONLY",
+        "does_not_measure": (
+            "panels the mask never found (that is segmenter recall, needs ground "
+            "truth: scripts/eval_module_segmenter_vs_truth.py) - compose the two "
+            "factors deliberately"
+        ),
+        "not_distinct_modules": (
+            "counts are module-FRAME observations; distinct modules cannot be "
+            "resolved across a flight without RTK (GPS scatter 1-3 m > 1.13 m pitch)"
+        ),
+    }
+
+
 def _summarize_rtk(
     *,
     rtk_fix_count: int,
@@ -1197,6 +1258,7 @@ def _run_detect_body(
     #: frame can supply.
     uniform_observations: list = []
     uniform_frame_medians: list[float] = []
+    coverage_frames: list[dict] = []
     #: Provenance of the first frame that yielded modules — the post-pass emits
     #: mission-level records, so it borrows a real extraction's provenance rather
     #: than inventing one, keeping extractor_version/params in the audit trail.
@@ -1343,6 +1405,7 @@ def _run_detect_body(
             chunk: list[SolarDetection] = detect(
                 extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails",
                 module_sink=_frame_modules,
+                coverage_sink=coverage_frames,
             )
             if _frame_modules:
                 if not uniform_provenance:
@@ -1696,6 +1759,11 @@ def _run_detect_body(
         # Whole-module / string / LBD outages. These ADD to detection_count --
         # they are a fault class the per-frame heads cannot see at all.
         "uniform_warm": uniform_summary,
+        # How COMPLETE was this run? The platform reported modules EXAMINED with
+        # nothing to divide it by, so every count it produced was of unknown
+        # completeness — which hid an ~81% miss (20.5 modules/frame examined against
+        # a true ~110) until two segmenter checkpoints were run side by side.
+        "coverage": _summarize_coverage(coverage_frames),
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     detect_summary_json.write_text(

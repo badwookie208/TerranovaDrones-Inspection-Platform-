@@ -446,6 +446,55 @@ def _sink_module_observation(sink, thermal_crop, box, geotransform, crs,
                      exc_info=True)
 
 
+def _sink_frame_coverage(sink, mask, crops, gsd: float) -> None:
+    """Record the per-frame numbers a COVERAGE ratio needs. Best-effort diagnostic.
+
+    The platform could report how many modules it EXAMINED but nothing to divide that
+    by, so every count it produced was of unknown completeness. Block 072 made the
+    cost concrete: the shipped segmenter examined **20.5 modules per frame against a
+    true ~110**, an ~81% silent miss that appeared in no output field and was
+    invisible until two checkpoints were run side by side.
+
+    Two numbers, deliberately on DIFFERENT bases, because neither alone is enough:
+
+    ``cropped_area_fraction`` — summed crop-box area / masked area. Self-consistent
+    (both measured from this frame), so it isolates the **mask -> crop** stage: masked
+    panel that never became a crop, because ``plausible_rows`` rejected the row, the
+    pitch derivation failed, or the box clipped the frame edge.
+
+    ``panel_area_fraction`` — masked panel / frame area. This is the one that would
+    have caught block 072 from a SINGLE run: 0.076 under the old segmenter against
+    0.339 under the new one, on a site whose arrays are dense. A near-empty frame over
+    a full array is visible here and nowhere else.
+
+    ⚠️ Do NOT divide ``modules_examined`` by an area-derived module count and call it a
+    yield. The subdivision emits boxes that are INSET relative to a nominal
+    2.28 x 1.13 m module, so that ratio runs above 1 (measured 2.65 on the old
+    segmenter) and reads as nonsense. Different geometry bases; not a ratio.
+
+    ⚠️ Neither number can see panels the mask NEVER FOUND — that is segmenter recall
+    and it needs ground truth (``scripts/eval_module_segmenter_vs_truth.py``). Nor are
+    these distinct modules: without RTK the per-frame GPS scatter (1-3 m) exceeds the
+    1.13 m module pitch, so counts are module-FRAME observations.
+    """
+    if sink is None:
+        return
+    try:
+        import numpy as _np
+
+        m = _np.asarray(mask)
+        mask_px = float((m > 0).sum())
+        crop_px = float(sum(float(c.w) * float(c.h) for c in crops))
+        sink.append({
+            "modules_examined": len(crops),
+            "mask_px": mask_px,
+            "cropped_px": crop_px,
+            "panel_area_fraction": mask_px / float(m.size) if m.size else 0.0,
+        })
+    except Exception as exc:  # pragma: no cover — a diagnostic must never sink a run
+        logger.debug("frame coverage record skipped: %s", exc)
+
+
 def _detect_per_module(
     head: Any,
     segmenter: Any,
@@ -465,6 +514,7 @@ def _detect_per_module(
     thumbnail_dir: "Optional[Path]" = None,
     panel_mask: Any = None,
     module_sink: "Optional[list]" = None,
+    coverage_sink: "Optional[list]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -490,6 +540,7 @@ def _detect_per_module(
     # soiling head so the segmenter runs once per frame); else segment here.
     mask = segmenter.segment(temp_array) if panel_mask is None else panel_mask
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
+    _sink_frame_coverage(coverage_sink, mask, crops, gsd)
     # Load the sibling visible frame once per frame (not per module) — used for both
     # the RGB thumbnail AND the reflection gate, so load it whenever the crop path
     # runs (best-effort: None when no _V sibling / not an rjpeg frame).
@@ -686,6 +737,7 @@ def detect(
     *,
     thumbnail_dir: "Optional[Path]" = None,
     module_sink: "Optional[list]" = None,
+    coverage_sink: "Optional[list]" = None,
 ) -> list[SolarDetection]:
     """Run solar PV thermal inference on a single ``SolarThermalExtraction``.
 
@@ -824,6 +876,7 @@ def detect(
                 thumbnail_dir=thumbnail_dir,
                 panel_mask=panel_mask,
                 module_sink=module_sink,
+                coverage_sink=coverage_sink,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the
