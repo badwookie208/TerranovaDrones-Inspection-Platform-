@@ -63,6 +63,35 @@ deliberately below the lowest IEC class threshold (``pid.delta_t_c_min = 2.0``)
 so we never filter out a candidate the downstream classifier would have
 acted on."""
 
+SHADOW_BELOW_FRAME_MEDIAN_K: float = -18.0
+"""A crop this far BELOW its frame's panel median is inter-row shadow, not a module.
+
+The subdivision can place a box across a row edge, so the crop is mostly the cold
+shadow under the tracker with a sliver of sunlit ground. That produces a large internal
+ΔT and reads as a hotspot. The operator adjudicated 4 such findings on block 072 and
+named every one of them "shadow".
+
+Calibrated against the operator's own verdicts and then checked against EVERY confirmed
+fault on record, on the same basis (module median vs healthy modules in the same frame):
+
+    the 4 shadow findings        -21.3 .. -23.2 K
+    every other v5 card          >= -16.1 K  (median -1.5)
+    36 confirmed real faults     worst -1.6 K  (hotspot); baddiode -0.6..+2.2,
+                                 deadstring +1.6..+9.7, reversepolarity +6.5..+7.0
+
+So -18.0 sits in a ~5 K gap above the shadow cluster and ~16 K below the most negative
+real fault. It is a wide separation, not a tuned one.
+
+⚠️ This rejects on a crop being COLD, which is the one thing the ground gate is
+forbidden to do (a hot module in shadow-free daylight must never be dropped for its
+temperature). It is safe ONLY because the margin is measured against every known fault
+class -- a real defect never sits 18 K below its neighbours, it sits at or above them.
+If a future fault class breaks that, this gate is wrong, not the class.
+
+⚠️ It does NOT catch specular reflections (-5.5..+17.5 K) -- those overlap real faults
+on this axis and still need a different mechanism.
+"""
+
 SINGLE_CELL_DELTA_T_MIN_C: float = 10.0
 """Minimum |ΔT| to emit a **single_cell** hotspot candidate specifically.
 
@@ -106,6 +135,7 @@ __all__ = [
     "IEC_THRESHOLDS_PATH",
     "load_iec_thresholds",
     "HOTSPOT_DELTA_T_MIN_C",
+    "SHADOW_BELOW_FRAME_MEDIAN_K",
     "HOTSPOT_MIN_PIXELS",
     "PATTERN_MIN_LINEAR_ASPECT",
     "PATTERN_MIN_STRING_LEN_PX",

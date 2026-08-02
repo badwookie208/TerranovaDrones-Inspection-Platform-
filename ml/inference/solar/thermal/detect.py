@@ -348,6 +348,7 @@ def _gated_module_verdict(
     site_id: str,
     model_version: str,
     source_type: str,
+    frame_panel_median_c: "Optional[float]" = None,
 ) -> "tuple[Optional[_ModuleVerdict], str]":
     """Classify ONE module crop and apply the production false-positive gates.
 
@@ -356,7 +357,8 @@ def _gated_module_verdict(
       - anything else            -> ``verdict is None``; the module is dropped.
         ``"no_detection"`` (head returned nothing), ``"below_floor"`` (sub-floor
         single-cell texture), ``"reflection"`` (specular sun glint),
-        ``"ground"`` (bare dirt masked as a panel).
+        ``"ground"`` (bare dirt masked as a panel), ``"shadow"`` (the crop is
+        inter-row shadow, not a module -- needs ``frame_panel_median_c``).
 
     **This is the single source of the per-module keep/drop decision.** Both the
     production path (``_detect_per_module``) and the gold-set eval scorer route
@@ -370,7 +372,10 @@ def _gated_module_verdict(
     handle that by declining to reject — identical to the production path, where
     ``visible`` is best-effort and often ``None`` on ``_V``-less frames.
     """
-    from ml.inference.solar.thermal.config import SINGLE_CELL_DELTA_T_MIN_C
+    from ml.inference.solar.thermal.config import (
+        SHADOW_BELOW_FRAME_MEDIAN_K,
+        SINGLE_CELL_DELTA_T_MIN_C,
+    )
     from ml.inference.solar.thermal.crop_thumbnails import (
         is_ground_crop,
         is_specular_reflection,
@@ -406,6 +411,20 @@ def _gated_module_verdict(
     # tan/brown in the RGB crop where glass stays dark — reject it.
     if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c):
         return None, "ground"
+    # Shadow gate: the box straddled a row edge, so the crop is mostly the cold
+    # shadow under the tracker plus a sliver of sunlit ground -- a big internal ΔT
+    # that reads as a hotspot. Placed AFTER `ground` on purpose: a crop that is both
+    # is more usefully reported as ground, and the two predicates are independent.
+    #
+    # Verified NOT redundant with the RGB gates: of the operator's 4 shadow findings
+    # on block 072, three are still `kept` once the ground gate has run with a real
+    # visible crop, and only one is caught as `ground`.
+    if frame_panel_median_c is not None:
+        import numpy as _np
+
+        if (float(_np.median(thermal_crop)) - float(frame_panel_median_c)
+                <= SHADOW_BELOW_FRAME_MEDIAN_K):
+            return None, "shadow"
     return verdict, "kept"
 
 
@@ -541,6 +560,15 @@ def _detect_per_module(
     mask = segmenter.segment(temp_array) if panel_mask is None else panel_mask
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
     _sink_frame_coverage(coverage_sink, mask, crops, gsd)
+    # Reference for the shadow gate: the frame's own panel median. Measured against
+    # the median-of-module-medians the calibration used, this proxy differs by at most
+    # 0.84 K over 12 real frames -- immaterial against an ~18 K threshold, and it costs
+    # one median instead of a second warp pass over every crop.
+    import numpy as _np_fm
+
+    _m = _np_fm.asarray(mask)
+    frame_panel_median_c = (float(_np_fm.median(temp_array[_m > 0]))
+                            if _m.any() else None)
     # Load the sibling visible frame once per frame (not per module) — used for both
     # the RGB thumbnail AND the reflection gate, so load it whenever the crop path
     # runs (best-effort: None when no _V sibling / not an rjpeg frame).
@@ -573,6 +601,7 @@ def _detect_per_module(
     n_below_floor = 0
     n_reflection = 0
     n_ground = 0
+    n_shadow = 0
     for crop in crops:
         thermal_crop = crop_to_array(temp_array, crop)
         box = crop_box_px(crop)
@@ -601,6 +630,7 @@ def _detect_per_module(
             site_id=site_id,
             model_version=model_version,
             source_type=source_type,
+            frame_panel_median_c=frame_panel_median_c,
         )
         if reason == "no_detection":
             continue
@@ -612,6 +642,9 @@ def _detect_per_module(
             continue
         if reason == "ground":
             n_ground += 1
+            continue
+        if reason == "shadow":
+            n_shadow += 1
             continue
         # reason == "kept": project the module box to WGS84 for the emitted record.
         geom = pixel_polygon_to_wgs84(
@@ -669,8 +702,9 @@ def _detect_per_module(
         )
     logger.info(
         "solar crop-to-module: %d module(s) examined, %d defective "
-        "(%d below single-cell ΔT floor, %d reflection/glint, %d ground rejected)",
-        len(crops), len(out), n_below_floor, n_reflection, n_ground,
+        "(%d below single-cell ΔT floor, %d reflection/glint, %d ground, "
+        "%d inter-row shadow rejected)",
+        len(crops), len(out), n_below_floor, n_reflection, n_ground, n_shadow,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )
