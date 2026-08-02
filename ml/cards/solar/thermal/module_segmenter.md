@@ -188,6 +188,28 @@ transit capture on a future flight is the only way to close this.
   *sign*. A site where panels are HOTTER than ground is a polarity this model has
   never seen. See `docs/scoping/multi-site-generalisation-2026-07-30.md` Tier 2b.
 
+## Downstream effect (block-072 A/B, 2026-08-02)
+
+Same 1,455 frames, same code, segmenter checkpoint the only difference. The segmenter
+feeds every head, so its metrics are not the whole story — this is what the platform
+actually does differently:
+
+| | 0.1.0 | 0.2.0 |
+|---|---|---|
+| module observations | 29,834 | **75,290** |
+| modules per frame (a frame holds ~110) | 20.5 | **51.7** |
+| hotspot detections | 197 | 1,004 |
+| hotspot flag rate | 0.66% | **1.33%** (a real site runs 1–3%) |
+| operator-marked fault regions covered | 3 / 4 | 3 / 4 |
+
+⚠️ **Detections grew ×5.1 while coverage grew ×2.5**, and the growth is **not**
+concentrated in the confirmed fault regions (×3.6 there). This comparison supports
+**no precision claim in either direction** — the 4 marked regions are not exhaustive
+ground truth for the block. Region 4 is missed by both versions (pre-existing).
+
+⚠️ **Counts feed the loss model.** Any loss figure from a pre-0.2.0 run is not
+comparable to one taken after it.
+
 ## Stage promotion criteria
 
 Stages: `scaffold` → `candidate` → `shadow` → `prod`.
