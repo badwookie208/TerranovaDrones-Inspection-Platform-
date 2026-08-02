@@ -172,6 +172,69 @@ def plausible_rows(rects: list[tuple],
     return keep
 
 
+def estimate_row_period_px(
+    profile: "np.ndarray",
+    expected_px: float,
+    *,
+    lo_frac: float = 0.6,
+    hi_frac: float = 1.6,
+) -> "tuple[Optional[float], float]":
+    """Module period along a row, measured from the row's own intensity profile.
+
+    ``profile`` is the row's depth-averaged °C sampled along its long axis. Modules
+    are separated by darker inter-module gaps, so that profile is periodic and its
+    autocorrelation peaks at the true period.
+
+    Returns ``(period_px, confidence)``. ``period_px`` is ``None`` when no peak
+    stands out, and the caller MUST fall back rather than invent one — a confidently
+    wrong period mis-slices every module in the row, which is the failure this
+    function exists to fix.
+
+    ``confidence`` is the **normalised autocorrelation peak height** (``ac[0] == 1``).
+    ⚠️ It was first written as peak-over-mean-in-window, which does NOT work: pure
+    white noise scores 2.2-3.9 on that metric and real rows score 3.4-3.7, so it
+    accepted noise as a confident period. Absolute peak height separates cleanly —
+    **noise 0.08-0.16 (white-noise expectation is 1/sqrt(N) ≈ 0.05), real rows
+    0.169-0.836 with median 0.413** over 27 measured rows. A caller wanting a
+    fallback threshold should use ~0.25, which retains 25 of 27 real rows.
+
+    **NOT WIRED IN YET** (2026-08-02). Landed with the measurement harness so the
+    estimator is under test before it moves any crop. See
+    ``docs/scoping/module-crop-phase-alignment-2026-08-02.md``.
+
+    Why this exists: ``derive_pitch_px`` infers the pitch from the row's measured
+    DEPTH times the module aspect ratio, so it inherits any error in the mask's extent.
+    Measured against the period actually present in the imagery over 27 real rows, it
+    is **typically close — median ratio 0.958 — but with a long tail (p90 1.673)**.
+    A row whose depth the mask got wrong gets a pitch wrong by the same factor, and
+    that error ACCUMULATES along the row, so the tail is what matters, not the median.
+    Measuring the period directly is robust to every candidate cause (wrong module
+    width, wrong aspect ratio, mask over- or under-run) and travels to a site with
+    different modules.
+
+    ``lo_frac``/``hi_frac`` bound the search around ``expected_px`` so the estimator
+    cannot lock onto a harmonic; they mirror ``_ROW_DEPTH_MIN_FRAC``/``MAX_FRAC``'s
+    role of letting the GSD bound a mask-derived quantity without replacing it.
+    """
+    p = np.asarray(profile, dtype=float).ravel()
+    if p.size < 8 or not np.isfinite(p).all():
+        return None, 0.0
+    p = p - p.mean()
+    if p.std() < 1e-6:
+        return None, 0.0          # a flat row carries no period
+    ac = np.correlate(p, p, mode="full")[p.size - 1:]
+    if ac[0] <= 0:
+        return None, 0.0
+    ac = ac / ac[0]
+    lo = max(2, int(lo_frac * expected_px))
+    hi = min(ac.size, int(hi_frac * expected_px) + 1)
+    if hi - lo < 2:
+        return None, 0.0
+    window = ac[lo:hi]
+    k = int(np.argmax(window))
+    return float(k + lo), float(window[k])
+
+
 def derive_pitch_px(rects: list[tuple]) -> Optional[float]:
     """Module pitch along a row, in px, from the frame's own geometry.
 
@@ -317,6 +380,7 @@ __all__ = [
     "module_crops_from_mask",
     "derive_pitch_px",
     "plausible_rows",
+    "estimate_row_period_px",
     "crop_to_array",
     "crop_box_px",
     "crop_gsd_m_per_px",

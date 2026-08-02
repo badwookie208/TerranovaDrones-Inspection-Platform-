@@ -58,26 +58,34 @@ Measured on 16 real rows (autocorrelation of the row's depth-averaged °C profil
 **✅ 14 of 16 rows show a clear autocorrelation peak near the module pitch.** The comb
 estimator has real periodic structure to lock onto; the approach is viable.
 
-🔴🔴 **But the peak is at 32–35 px, while the assumed pitch is 37.5 px** — i.e. the
-true inter-module spacing measures **≈0.99 m against the hardcoded
-`MODULE_SHORT_M = 1.13 m`. A ~12% error, in the same direction on every row.**
+⛔⛔ **CORRECTION (same day, PR-0): my "12% period error" was WRONG, and it was my own
+approximation that was wrong, not the code.** I computed the assumed pitch as
+`MODULE_SHORT_M / gsd` = 37.5 px. **The code does not do that** — `derive_pitch_px`
+infers pitch from the row's measured DEPTH times the module aspect ratio, and on real
+rows it returns ~31.6 px. Measured properly by calling it:
 
-That single number reframes the fix. Over a 20 m row the current code produces
-`n = round(20 / 1.13) = 18` crops of 1.11 m, laid over modules really spaced ~0.99 m:
-**drift ≈0.12 m per module, ~1.2 m by the tenth** — which is exactly the 0.5–1.9 m
-offsets measured on the bad diodes. **Phase is bounded at 0.57 m and cannot explain
-them; accumulated period error can, and does.**
+| derived ÷ measured period, 27 real rows | |
+|---|---|
+| median | **0.958** |
+| p10 / p90 | **0.907 / 1.673** |
 
-⇒ **PERIOD IS THE DOMINANT TERM, NOT PHASE.** The phases below are reordered
-accordingly. This also connects to
-`multi-site-generalisation-2026-07-30.md` Tier 1, which already lists hardcoded module
-geometry as debt — this is that debt, costing real detections at the home site.
+So the derived pitch is typically within ~4% and slightly BELOW the true period — not
+12% above. **The claim that period dominates does not survive.** Phase is bounded at
+0.57 m; a 4% period error over a 20 m row is ~0.8 m; neither alone explains the 1.77 m
+median offset, and both contribute.
 
-⚠️ Not yet established: whether 0.99 m is the true module width (the site's modules may
-simply not be 1.13 m), a GSD error, or off-nadir foreshortening. **The fix should
-measure the period from the data rather than replace one hardcoded constant with
-another** — that way it is right regardless of which explanation holds, and it travels
-to a site with different modules.
+🔎 **What IS real in the period story: the TAIL, not the median.** p90 = 1.673 means
+some rows get a pitch 67% wrong, and that error accumulates along the row. A row whose
+depth the mask got wrong gets a pitch wrong by the same factor. So period still needs
+fixing — for the tail, not the typical case.
+
+⇒ **Phases revert to PHASE first, PERIOD second** (the original ordering), and the
+period fix is justified by its tail rather than by a systematic bias that does not
+exist. **Both are needed; neither alone closes 1.77 m.**
+
+📌 The general lesson, and it is the third time today: **I approximated what the code
+does instead of calling it.** The approximation happened to be close enough to look
+plausible and was off by enough to invert a conclusion.
 
 ## Proposed fix
 
@@ -137,14 +145,13 @@ acceptance set; if the estimator is tuned against them, it needs a held-out spli
 * **PR-0 — measurement harness.** Script that reports crop-centre-to-mark offset across
   the 36 marks and within-crop contrast on the 11 bad diodes. Encodes the baselines
   above. No behaviour change. *This lands first so the fix has a scoreboard.*
-* **PR-1 — PERIOD from the data.** Derive the pitch per row from the autocorrelation
-  peak instead of `MODULE_SHORT_M / gsd`, with the GSD bound retained as a sanity range
-  (`plausible_rows` already anchors scale; keep it). This is the dominant term and it
-  changes `n`, so the module count moves — that is the point, and it is why the A/B
-  exists. ⚠️ Reordered from "conditional" after the premise check.
-* **PR-2 — PHASE.** Comb correlation for the offset applied to `start`, with a
-  confident-fallback to current behaviour. Bounded at 0.57 m, so it only matters once
-  period is right; doing it first would have been polishing the smaller term.
+* **PR-1 — PHASE.** Comb correlation for the offset applied to `start`, with a
+  confident-fallback to current behaviour. `step` and `n` untouched, so the module
+  COUNT does not move — the smallest blast radius, and it isolates phase from period.
+* **PR-2 — PERIOD from the data.** Use `estimate_row_period_px` per row instead of the
+  depth-derived pitch, keeping the GSD bound as a sanity range. Justified by the **tail**
+  (p90 = 1.673, i.e. some rows 67% wrong), not by a systematic bias — the median is 0.958.
+  Changes `n`, so the module count moves and the A/B is mandatory.
 * **PR-3 — block-072 A/B + promotion**, mirroring the segmenter promotion.
 
 ## Open questions
@@ -153,14 +160,15 @@ acceptance set; if the estimator is tuned against them, it needs a held-out spli
    frame-level phase would be more robust to a weak individual row — but rows at
    different distances from nadir have different apparent pitch. Recommend per-row with
    a frame-level fallback; measure before assuming.
-2. ~~**Is the inter-module gap resolvable at 3.3 cm/px?**~~ ✅ **ANSWERED before
-   scoping: yes, 14 of 16 rows show an autocorrelation peak at pitch** — and the peak
-   sits at ~0.99 m against the hardcoded 1.13 m, which is what reordered the phases.
-   ⏭️ Successor question: **is 0.99 m the true module width, a GSD error, or
-   foreshortening?** Deriving the period from data sidesteps needing the answer, but a
-   site with genuinely different modules will need it.
-3. **What confidence threshold retains current behaviour?** Needs the distribution of
-   correlation peak heights across real rows.
+2. ~~**Is the inter-module gap resolvable at 3.3 cm/px?**~~ ✅ **ANSWERED: yes** — 27
+   real rows give an autocorrelation peak with height 0.169-0.836 (median 0.413)
+   against 0.08-0.16 for pure noise, so the estimator has real structure to lock onto
+   and a usable confidence threshold at ~0.25.
+3. ~~**What confidence threshold retains current behaviour?**~~ ✅ **ANSWERED: ~0.25**
+   on the normalised autocorrelation peak, retaining 25 of 27 real rows while excluding
+   noise (0.08-0.16). ⚠️ The FIRST confidence metric — peak over mean-in-window — scored
+   noise 2.2-3.9 and real rows 3.4-3.7, i.e. it could not tell them apart at all. Caught
+   by a unit test in PR-0, before it could gate anything.
 4. **Do we renumber `index_in_row` or preserve it?** Renumbering is more correct and
    invalidates stored `module_id`s; preserving is a lie about which module is which.
    Recommend renumbering and treating it as a breaking change to `module_id`.
