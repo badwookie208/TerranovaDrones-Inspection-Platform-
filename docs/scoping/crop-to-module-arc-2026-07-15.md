@@ -660,6 +660,38 @@ clear `V >= 100`. A crop dominated by shadow rather than sunlit dirt does not re
 the 55% threshold and is not rejected. That is a shadow blind spot, not a vegetation
 one.
 
+### ✅ FIXED 2026-08-02 — the shadow blind spot
+
+A second, dimmer dirt band with the **same hue window**, relaxing only saturation and
+brightness and stopping short of black (`_GROUND_SHADOW_SAT_MIN=30`,
+`_GROUND_SHADOW_VAL_MIN=25`).
+
+⚠️ **Not a blanket lowering of the V floor.** That floor exists because hue is
+meaningless in a near-black pixel and module GLASS is dark too. Measured at V<100 the
+populations overlap badly — dark glass median hue 114 vs dark ground 50, but their
+10–90 ranges nearly coincide, and the best available rule recovers only **28.8%** of
+dark ground while catching **7.6%** of dark glass. That is a weak separator, so the
+band is deliberately narrow and the decision was made on CROP-level controls, not on
+the pixel rule:
+
+| control | today | + shadow band |
+|---|---|---|
+| crops verified 100% GROUND → rejected | 90.8% | **97.2%** |
+| crops verified ~100% PANEL → rejected | 0.5% | **0.5%** (unchanged) |
+
+The second row is the one with teeth and the reason this shipped: **a wrongly
+rejected module is an UN-INSPECTED module** — it emits no detection and cannot appear
+in any count of what went wrong. The band is licensed only because that number did
+not move. If a later change lifts it, revert rather than retune.
+
+🔬 Also re-confirmed the standing ban on a temperature-based ground test, from the
+opposite direction: operator-CONFIRMED faults sit **further below** their frame's
+module median (−11.2 K) than ordinary detections do (−2.9 K). "This crop reads cold"
+is as much a signature of a real defect as of shadow, so it cannot be used to reject.
+
+Tests are mutation-checked: removing the black floor, or dropping the hue window (a
+blanket V relaxation), both fail the suite.
+
 ⏭️ `module_segmenter` had **no model card** at all; the promotion writes it.
 
 ## Related

@@ -180,3 +180,60 @@ def test_mode1_still_judges_the_whole_crop_from_its_centre():
     vis[-60:, :] = (90, 140, 180)
     t = np.full((256, 256), 30.0, dtype="float32")   # nothing hot anywhere
     assert is_ground_crop(t, vis, 30.0) is False
+
+
+# --- inter-row SHADOW band (2026-08-02) ------------------------------------
+# `_GROUND_VAL_MIN = 100` made the gate blind to ground lying in the row shadow:
+# 32.6% of real ground pixels are too dark to qualify, and 9.2% of crops verified
+# to hold no panel at all survived because of it. A second, dimmer band with the
+# SAME hue window closes that, and was earned on two controls (ground-crop
+# rejection 90.8% -> 97.2%; panel-crop rejection 0.5% -> 0.5%, unchanged).
+
+
+def _shadowed_dirt():
+    """Tan/brown dirt in shade: same hue as _dirt(), roughly half the brightness."""
+    import cv2
+
+    hsv = np.zeros((256, 256, 3), dtype="uint8")
+    hsv[..., 0], hsv[..., 1], hsv[..., 2] = 20, 60, 60   # H tan, S/V dim
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+
+def _shadowed_glass():
+    """Module glass in shade — blue-grey hue, same brightness as shadowed dirt.
+
+    This is the control that stops the shadow band from being a blanket relaxation
+    of the V floor: it is exactly as DARK as the dirt above and must still pass.
+    """
+    import cv2
+
+    hsv = np.zeros((256, 256, 3), dtype="uint8")
+    hsv[..., 0], hsv[..., 1], hsv[..., 2] = 110, 60, 60  # H blue, same S/V
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+
+
+def test_shadowed_dirt_crop_is_ground():
+    """The blind spot itself: dirt too dark for the sunlit band is still dirt."""
+    assert is_ground_crop(_hot(), _shadowed_dirt(), 80.0) is True
+
+
+def test_shadowed_glass_is_NOT_ground():
+    """The cost side. A rejected module is an UN-INSPECTED module — it emits no
+    detection and cannot appear in any count of what went wrong, so the shadow band
+    must not swallow dark glass at the same brightness."""
+    assert is_ground_crop(_hot(), _shadowed_glass(), 80.0) is False
+
+
+def test_shadow_band_stops_short_of_black():
+    """Hue is meaningless in a near-black pixel, so the band has a floor."""
+    import cv2
+
+    hsv = np.zeros((256, 256, 3), dtype="uint8")
+    hsv[..., 0], hsv[..., 1], hsv[..., 2] = 20, 60, 10   # right hue, essentially black
+    almost_black = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+    assert is_ground_crop(_hot(), almost_black, 80.0) is False
+
+
+def test_sunlit_dirt_still_ground_after_shadow_band():
+    """Regression: the pre-existing sunlit path is untouched."""
+    assert is_ground_crop(_hot(), _dirt(), 80.0) is True
