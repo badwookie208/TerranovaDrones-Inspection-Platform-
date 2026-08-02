@@ -1,23 +1,39 @@
-"""Train ModuleSegmenter on the Permian panel-row corpus (crop-to-module Phase 2).
+"""Train ModuleSegmenter on the Permian panel-row corpora (crop-to-module Phase 2).
 
 Driver script — owns ``main()``; the reusable trainer lives in
 ``ml/training/solar/thermal/module_seg_train.py`` (house convention).
 
-Corpus: ``ml/training/solar/thermal/data/permian_modules_v1`` (ADR-0032).
-Build it first with ``scripts/adapt_permian_modules_to_npz.py`` — the tiles are
-derived from confidential customer imagery and are never committed.
+Corpora (ADR-0032 — tiles are derived from confidential customer imagery and are
+never committed; rebuild them with the adapters):
 
-Writes ``ml/training/solar/thermal/checkpoints/module_segmenter-0.1.0-candidate.pt``
-plus a ``training_run_*.json`` beside it, per the house checkpoint convention.
+* ``permian_modules_v1`` (49/12) — ``scripts/adapt_permian_modules_to_npz.py``
+* ``block072_rows_v1``   (24/9)  — ``scripts/adapt_block072_rows_to_npz.py``
+
+Pass ``--data-root`` more than once to train on several at once. ``--val-root``
+picks which corpus supplies the held-out split; it defaults to the FIRST
+``--data-root``.
+
+Writes ``<--out-name>`` into ``ml/training/solar/thermal/checkpoints/`` plus a
+``training_run_*.json`` beside it, per the house checkpoint convention.
+
+⚠️ **This driver does NOT overwrite the served checkpoint.** ``--out-name``
+defaults to a ``.new`` sidecar, and promoting a retrain to
+``module_segmenter-0.1.0-candidate.pt`` is a separate, deliberate copy — after
+``scripts/eval_module_segmenter_vs_truth.py`` says it beats the pinned bar on
+frames it never trained on. A trainer that writes straight over the weights the
+pipeline loads can silently regress every downstream head.
 
 Stage is ``-candidate``, and that is not a formality: the model card's ``-shadow``
-criteria require held-out-SITE evaluation, and this corpus is **one site, two
+criteria require held-out-SITE evaluation, and these corpora are **one site, three
 flights, one aircraft, one operator, one labeller**. A good number here licenses
 "works on 2W Permian across two seasons" — not "works on solar farms".
 
 Usage
 -----
-    python scripts/train_module_segmenter_permian.py --epochs 60
+    python scripts/train_module_segmenter_permian.py --epochs 60 \
+        --data-root ml/training/solar/thermal/data/permian_modules_v1 \
+        --data-root ml/training/solar/thermal/data/block072_rows_v1 \
+        --val-root  ml/training/solar/thermal/data/block072_rows_v1
 """
 from __future__ import annotations
 
@@ -35,13 +51,16 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from ml.training.solar.thermal.module_seg_train import (  # noqa: E402
     PermianModuleDataset,
+    build_train_dataset,
     evaluate,
     train,
 )
 
-DATA_ROOT = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "data" / "permian_modules_v1"
+DATA_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "data"
+DATA_ROOT = DATA_DIR / "permian_modules_v1"
 CKPT_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "checkpoints"
-CANDIDATE_NAME = "module_segmenter-0.1.0-candidate.pt"
+SERVED_NAME = "module_segmenter-0.1.0-candidate.pt"
+DEFAULT_OUT_NAME = "module_segmenter-retrain.new.pt"
 
 
 def _setup_logging() -> None:
@@ -58,26 +77,48 @@ def main() -> int:
     ap.add_argument("--batch-size", type=int, default=2)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--base-channels", type=int, default=16)
-    ap.add_argument("--data-root", type=Path, default=DATA_ROOT)
+    ap.add_argument("--data-root", type=Path, action="append", default=None,
+                    help="corpus root; repeat to train on several. "
+                         f"Default: {DATA_ROOT.name}")
+    ap.add_argument("--val-root", type=Path, default=None,
+                    help="corpus supplying the held-out val split "
+                         "(default: the first --data-root)")
+    ap.add_argument("--select", choices=("last", "best_val"), default="last",
+                    help="which epoch's weights to keep. 'last' (default) is the "
+                         "honest one — 'best_val' picks the epoch that scores best "
+                         "on the very split used to report the result.")
+    ap.add_argument("--out-name", default=DEFAULT_OUT_NAME,
+                    help="checkpoint filename under checkpoints/. Deliberately NOT "
+                         f"{SERVED_NAME} — promote by hand once it beats the bar.")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     _setup_logging()
     log = logging.getLogger("train_module_segmenter")
 
-    if not (a.data_root / "train").is_dir():
-        raise SystemExit(
-            f"corpus not found at {a.data_root}. Build it first:\n"
-            "  python scripts/adapt_permian_modules_to_npz.py --export-dir "
-            '"<Desktop>/permian data/module-seg-labelling"\n'
-            "(needs the SD card; tiles are never committed — ADR-0032)"
-        )
+    roots = [Path(r) for r in (a.data_root or [DATA_ROOT])]
+    for r in roots:
+        if not (r / "train").is_dir():
+            raise SystemExit(
+                f"corpus not found at {r}. Build it first with the matching "
+                "adapter in scripts/ (needs the SD card; tiles are never "
+                "committed — ADR-0032)"
+            )
+    val_root = a.val_root or roots[0]
+    if not (val_root / "val").is_dir():
+        raise SystemExit(f"val split not found at {val_root / 'val'}")
+
+    if a.out_name == SERVED_NAME:
+        log.warning("--out-name is the SERVED checkpoint: this run will replace the "
+                    "weights the pipeline loads, before anything has scored them")
 
     cfg = {
-        "data_root": str(a.data_root),
+        "data_root": [str(r) for r in roots],
+        "val_root": str(val_root),
         "epochs": a.epochs,
         "batch_size": a.batch_size,
         "lr": a.lr,
         "base_channels": a.base_channels,
+        "select": a.select,
     }
     if a.device:
         cfg["device"] = a.device
@@ -87,22 +128,37 @@ def main() -> int:
     device = torch.device(cfg.get("device", "cuda" if torch.cuda.is_available() else "cpu"))
     from torch.utils.data import DataLoader
 
-    val_dl = DataLoader(PermianModuleDataset(a.data_root, "val"), batch_size=a.batch_size)
-    train_dl = DataLoader(PermianModuleDataset(a.data_root, "train"), batch_size=a.batch_size)
+    val_dl = DataLoader(PermianModuleDataset(val_root, "val"), batch_size=a.batch_size)
+    train_dl = DataLoader(build_train_dataset(roots), batch_size=a.batch_size)
     val_m = evaluate(model, val_dl, device)
     train_m = evaluate(model, train_dl, device)
 
-    log.info("FINAL val  : %s", val_m)
-    log.info("FINAL train: %s", train_m)
-    # A large train-vs-val IoU gap on 49 tiles means memorisation, not learning.
+    log.info("FINAL val  (%s): %s", val_root.name, val_m)
+    log.info("FINAL train (%d corpora): %s", len(roots), train_m)
+    # A large train-vs-val IoU gap on a corpus this small means memorisation.
     if train_m["iou"] and val_m["iou"]:
-        log.info("train-val IoU gap: %.4f (large gap => overfitting 49 tiles)",
+        log.info("train-val IoU gap: %.4f (large gap => memorising, not learning)",
                  train_m["iou"] - val_m["iou"])
+    # ASCII only: the Windows console is cp1252 and a stray em-dash crashes the
+    # logging handler mid-run, after the training is already spent.
+    log.info("NOTE: these are TILE metrics at threshold 0.5. The bar is measured "
+             "through segment() at 0.6 - run scripts/eval_module_segmenter_vs_truth.py")
 
     CKPT_DIR.mkdir(parents=True, exist_ok=True)
-    out = CKPT_DIR / CANDIDATE_NAME
+    out = CKPT_DIR / a.out_name
     torch.save({"model_state_dict": model.state_dict()}, out)
     log.info("wrote %s", out)
+
+    # The other epoch's weights, saved beside it and labelled for what they are.
+    best_state = cfg.pop("_best_val_state", None)
+    if best_state is not None and a.select != "best_val":
+        alt = CKPT_DIR / a.out_name.replace(".pt", ".bestval.pt")
+        torch.save({"model_state_dict": best_state}, alt)
+        log.info("wrote %s (epoch %s, chosen BY the val split - optimistic)",
+                 alt, cfg.get("_best_val_epoch"))
+
+    history = cfg.pop("_history", [])
+    cfg.pop("_last_epoch_state", None)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     (CKPT_DIR / f"training_run_module_segmenter_{stamp}.json").write_text(
@@ -110,18 +166,29 @@ def main() -> int:
             "model": "module_segmenter",
             "semver": "0.1.0",
             "stage": "candidate",
+            "checkpoint": str(out),
             "cfg": cfg,
             "val": val_m,
             "train": train_m,
-            "corpus": "permian_modules_v1",
-            "corpus_manifest": str(a.data_root / "MANIFEST.json"),
+            "history": history,
+            "corpora": [r.name for r in roots],
+            "val_corpus": val_root.name,
+            "corpus_manifests": [str(r / "MANIFEST.json") for r in roots],
+            "metric_caveat": (
+                "val/train here are TILE-level pixel metrics at threshold 0.5. "
+                "The arc's bar is measured through ModuleSegmenter.segment() at "
+                "threshold 0.6 against the operator's row outlines "
+                "(scripts/eval_module_segmenter_vs_truth.py). The two are not "
+                "interchangeable."
+            ),
             "honest_scope": (
-                "One site (2W Permian), two flights (2026-07-14 summer noon / "
-                "2026-01-20 winter afternoon), one aircraft (M3T), one operator, "
-                "one labeller (no inter-rater agreement). Two seasons and two "
-                "tracker tilts, which is the failure mode most likely to bite "
-                "first -- but NOT site-general. Stage stays -candidate: the model "
-                "card's -shadow criteria require held-out-SITE evaluation."
+                "One site (2W Permian), three flights (2026-07-14 summer noon / "
+                "2026-01-20 winter afternoon / 2026-07-31 block 072), one aircraft "
+                "(M3T), one operator, one labeller (no inter-rater agreement). Two "
+                "seasons and two tracker tilts, which is the failure mode most "
+                "likely to bite first -- but NOT site-general. Stage stays "
+                "-candidate: the model card's -shadow criteria require "
+                "held-out-SITE evaluation."
             ),
             "completed_at_utc": datetime.now(timezone.utc).isoformat(),
         }, indent=2),
