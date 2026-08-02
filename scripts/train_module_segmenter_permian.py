@@ -49,6 +49,14 @@ import torch
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+# The module docstring is this script's --help text and it contains non-cp1252
+# characters, so on the Windows console `--help` dies inside argparse before printing
+# anything. House pattern, same as tnv/detect.py::cli.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 from ml.training.solar.thermal.module_seg_train import (  # noqa: E402
     PermianModuleDataset,
     build_train_dataset,
@@ -59,7 +67,13 @@ from ml.training.solar.thermal.module_seg_train import (  # noqa: E402
 DATA_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "data"
 DATA_ROOT = DATA_DIR / "permian_modules_v1"
 CKPT_DIR = REPO_ROOT / "ml" / "training" / "solar" / "thermal" / "checkpoints"
-SERVED_NAME = "module_segmenter-0.1.0-candidate.pt"
+#: Imported, NOT duplicated. This constant exists so the driver can refuse to
+#: overwrite the weights the pipeline actually loads — a copy of the literal would
+#: keep guarding 0.1.0 after 0.2.0 was promoted, i.e. it would guard the wrong file
+#: while still looking correct. Caught exactly that way during the 0.2.0 promotion.
+from ml.inference.solar.thermal.models.module_segmenter import (  # noqa: E402
+    _DEFAULT_CKPT as SERVED_NAME,
+)
 DEFAULT_OUT_NAME = "module_segmenter-retrain.new.pt"
 
 
@@ -90,6 +104,12 @@ def main() -> int:
     ap.add_argument("--out-name", default=DEFAULT_OUT_NAME,
                     help="checkpoint filename under checkpoints/. Deliberately NOT "
                          f"{SERVED_NAME} — promote by hand once it beats the bar.")
+    ap.add_argument("--semver", default=None,
+                    help="record a semver in the training-run JSON. Default None: a "
+                         "training run has no version until it is promoted.")
+    ap.add_argument("--stage", default=None,
+                    help="record a stage (candidate/shadow/prod) in the training-run "
+                         "JSON. Default None, for the same reason as --semver.")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     _setup_logging()
@@ -164,8 +184,14 @@ def main() -> int:
     (CKPT_DIR / f"training_run_module_segmenter_{stamp}.json").write_text(
         json.dumps({
             "model": "module_segmenter",
-            "semver": "0.1.0",
-            "stage": "candidate",
+            # A training run has NO version. The version is assigned at PROMOTION,
+            # when a checkpoint is copied to a semver filename and `_version.py` is
+            # moved to match. This field was hardcoded "0.1.0" until 2026-08-02, so
+            # every record the driver ever wrote — including the run that produced
+            # 0.2.0 — claimed to be 0.1.0. Pass --semver/--stage at promotion time
+            # if you want them recorded; otherwise they stay null, which is true.
+            "semver": a.semver,
+            "stage": a.stage,
             "checkpoint": str(out),
             "cfg": cfg,
             "val": val_m,

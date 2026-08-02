@@ -1,0 +1,90 @@
+{
+  "checkpoint": "ml\\training\\solar\\thermal\\checkpoints\\module_segmenter-0.1.0-candidate.pt",
+  "frames": "val",
+  "n_frames": 9,
+  "threshold": 0.6,
+  "iou": 0.5484,
+  "recall": 0.6127,
+  "precision": 0.8394,
+  "per_frame_recall_min_med_max": [
+    0.309,
+    0.666,
+    0.818
+  ],
+  "recall_inside_marked_faults": 0.302,
+  "recall_elsewhere": 0.6751,
+  "per_frame": [
+    {
+      "frame": "DJI_20260731133526_0001_T.JPG",
+      "truth_px": 92602,
+      "pred_px": 85282,
+      "iou": 0.656,
+      "recall": 0.761,
+      "precision": 0.826
+    },
+    {
+      "frame": "DJI_20260731133535_0014_T.JPG",
+      "truth_px": 96732,
+      "pred_px": 93147,
+      "iou": 0.714,
+      "recall": 0.818,
+      "precision": 0.849
+    },
+    {
+      "frame": "DJI_20260731133605_0057_T.JPG",
+      "truth_px": 74940,
+      "pred_px": 48205,
+      "iou": 0.344,
+      "recall": 0.42,
+      "precision": 0.653
+    },
+    {
+      "frame": "DJI_20260731133627_0089_T.JPG",
+      "truth_px": 113659,
+      "pred_px": 66956,
+      "iou": 0.526,
+      "recall": 0.547,
+      "precision": 0.929
+    },
+    {
+      "frame": "DJI_20260731133634_0099_T.JPG",
+      "truth_px": 114791,
+      "pred_px": 88008,
+      "iou": 0.674,
+      "recall": 0.711,
+      "precision": 0.928
+    },
+    {
+      "frame": "DJI_20260731133650_0122_T.JPG",
+      "truth_px": 110356,
+      "pred_px": 76900,
+      "iou": 0.58,
+      "recall": 0.623,
+      "precision": 0.894
+    },
+    {
+      "frame": "DJI_20260731133841_0280_T.JPG",
+      "truth_px": 110836,
+      "pred_px": 82220,
+      "iou": 0.618,
+      "recall": 0.666,
+      "precision": 0.897
+    },
+    {
+      "frame": "DJI_20260731134052_0467_T.JPG",
+      "truth_px": 73499,
+      "pred_px": 79148,
+      "iou": 0.48,
+      "recall": 0.673,
+      "precision": 0.625
+    },
+    {
+      "frame": "DJI_20260731134545_0839_T.JPG",
+      "truth_px": 113649,
+      "pred_px": 37911,
+      "iou": 0.302,
+      "recall": 0.309,
+      "precision": 0.927
+    }
+  ]
+}
