@@ -55,7 +55,11 @@ regions — the field's answer to specular glint is acquisition geometry, not a
 post-hoc filter, and a nadir lawnmower survey has too little angular diversity for any
 specular test to work.
 
-📌 **Method note worth carrying forward.** Three conclusions in this arc were wrong on
+✅ **Open question 4 (coverage) CLOSED 2026-08-02** — #501 added the measurement, #502
+the absolute reference and the warning. Both the refuted flight-relative design and the
+wide-band calibration are recorded under Q4, so neither gets re-derived.
+
+📌 **Method note worth carrying forward.** Conclusions in this arc that were wrong on
 first measurement and were caught only by a control: the crop-size story (my harness
 had the ground gate failing open), the green-vegetation story (0.0% of ground pixels
 actually read as green), and the v5 card layout (the subject box was buried under
@@ -310,14 +314,35 @@ the first honest precision/recall number the platform will ever have.
    un-inspected and cannot appear in any defect count. Coverage ("we inspected N of M
    modules in frame") probably needs to become a first-class, reported number — this is
    the same class of problem as the gate gap.
-   **🔴 STILL OPEN, and 2026-08-02 shows exactly why it matters.** The A/B measured the
-   shipped segmenter examining **20.5 modules per frame against a true ~110** — an ~81%
-   silent miss rate that appeared in **no** output field, and was invisible until two
-   checkpoints were run side by side. `detect_summary.json` reports
-   `uniform_warm.n_observations` (modules examined) but nothing to divide it BY, so
-   coverage still cannot be computed from a single run. **The denominator is the
-   missing number**, and until it exists every count the platform reports is of unknown
-   completeness.
+   **✅ RESOLVED 2026-08-02 (#501 measurement + #502 alarm), with its limits named.**
+   The A/B measured the shipped segmenter examining **20.5 modules per frame against a
+   true ~110** — an ~81% silent miss that appeared in **no** output field and was
+   invisible until two checkpoints ran side by side. `detect_summary.json` now carries
+   a `coverage` block: `panel_area_fraction`, `cropped_area_fraction`, an
+   `expected_panel_area_fraction` from the site's own nameplate
+   (`capacity_mw / module_w_dc` x module footprint, over the flight's bounding box),
+   and a `coverage_warning` outside a wide 0.4–2.5 band.
+
+   ⛔ **A flight-RELATIVE rule was tried first and REFUTED** — "flag frames far below
+   the flight median" fires **8/50 under the broken segmenter and 8/50 under the good
+   one**, because the under-masking is uniform and the median moves with it. It is
+   structurally blind to this failure. Do not retry it.
+
+   ⚠️ **The band is wide because the reference is coarse, and that was measured too.**
+   The nameplate expectation agreed to 2% on one flight segment — luck. Across the
+   three 2026-07-31 segments of block 072 the same nameplate gives 0.343 / 0.230 /
+   0.534 (a **2.3x swing** driven by how much ground each path enclosed) while measured
+   fill holds at 0.275–0.353. Good runs span **0.63–1.54**; the broken segmenter lands
+   at **0.13–0.29**. The gap is real, the precision is not, and the band does the work.
+   Calibrated on 3 good runs of ONE block; it warns and never gates.
+
+   🔴 **What is still NOT knowable per run, and is stated in the emitted JSON:** panels
+   the mask never found (that is segmenter RECALL, needs ground truth via
+   `scripts/eval_module_segmenter_vs_truth.py`), and DISTINCT modules — without RTK the
+   per-frame GPS scatter (1-3 m) exceeds the 1.13 m module pitch, so every count here is
+   module-FRAME observations. "We inspected N of M modules" remains unachievable as
+   literally worded; what exists is an absolute smell test that a uniformly
+   under-masking run can no longer pass silently.
 5. **Licensing/ADR for self-labelled customer imagery.** ADR-0001 pattern assumes a
    public dataset with a verifiable licence. Our labels derive from **confidential
    Ørsted imagery**. What exactly is committed — masks only? Does ADR-0032 record a
