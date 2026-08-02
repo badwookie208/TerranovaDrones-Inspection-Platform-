@@ -468,6 +468,77 @@ This closes the soiling half of open question 3. The hotspot 58%-flag-rate probl
 unchanged and remains gold-set-blocked (see the Phase 3b outcome above) — this arc
 removed soiling noise, it did **not** make HotspotUNet trustworthy.
 
+## ✅ 2026-08-02 — the segmenter retrain harness (#497); the ablation that saved it
+
+The segmenter's first ground-truth score was pinned in #496 (33 operator-marked July
+frames): **IoU 0.559 / recall 0.623**, with recall **inside** marked faults at
+**0.386** against **0.671** elsewhere. High precision, poor recall, worst exactly
+where a fault is — which is what training on a corpus that is 83% January and
+contains no module above 6.1σ predicts.
+
+#497 is the harness for fixing that. **No model is promoted in it.**
+
+- `train()` now takes a **list** of corpus roots with `val_root` separate, so
+  training can draw on both corpora while the bar stays block-072-only.
+- Epoch selection defaults to **last**, not best-val: the val split here is also the
+  reported bar, and keeping the epoch that scores best on it is selecting on the
+  test set.
+- The driver no longer writes over the **served** checkpoint (`--out-name` defaults
+  to a gitignored `*.new.pt`).
+- `scripts/eval_module_segmenter_vs_truth.py` scores a checkpoint **through
+  `segment()` at its served 0.6 threshold**, defaulting to `--frames val`. The
+  trainer's in-loop metric thresholds raw logits at 0.5 on pre-normalised tiles — a
+  different number for the same weights. It reproduces the pinned baseline to three
+  decimals.
+
+**The ablation is the finding.** Both arms 60 epochs, last epoch, through `segment()`
+on the 9 held-out frames:
+
+| | shipped 0.1.0 | block072-only | both corpora |
+|---|---|---|---|
+| IoU | 0.548 | **0.819** | 0.806 |
+| recall | 0.613 | 0.927 | **0.959** |
+| precision | 0.839 | **0.876** | 0.835 |
+| recall inside faults | 0.302 | 0.949 | 0.954 |
+| recall elsewhere | 0.675 | 0.922 | 0.960 |
+| January val IoU | 0.882 | **0.387** | 0.870 |
+| bare-ground frames painted | 0/4 | **4/4** | 1/4 |
+
+🔴 **`block072_rows_v1` has ZERO bare-ground frames.** Trained on it alone the model
+beats the July bar *and* paints panels onto **every** held-out bare-ground frame, up
+to **55% of a frame** — the original desert-firing failure, resurrected, and
+**invisible to a val split with no negatives in it**. Training on one corpus because
+it is the newest and most relevant is the intuitive move and it is wrong here.
+
+🟢 **The fault blindness closes:** at a fault the both-corpora model finds **99%** as
+much panel as elsewhere, against the shipped model's **45%**.
+
+**Three checks that could have made this fake, all run:**
+1. **Ink leakage** — truth is drawn on the same JPEGs the °C is extracted from, so a
+   model could learn to trace the pen. The °C arrays are **bit-identical** marked vs
+   unmarked (max |ΔT| **0.0000 K** across 24k ink pixels), and re-scoring on the
+   unmarked originals reproduces the numbers exactly.
+2. **Train/val overlap** — zero; the eval reads the held-out list from the MANIFEST.
+3. **Harness drift** — the new scorer reproduces the pinned baseline to 0.548 /
+   0.613 / 0.839.
+
+**The one honest regression, and its downstream size.** The both-corpora model paints
+**1,334 px** (0.4% of a frame) on one of 4 held-out bare-ground frames where the
+shipped model paints none. Measured through the consumer rather than judged on pixel
+count: those become **2 blobs** past `MIN_ROW_AREA_PX`, **0** survive
+`plausible_rows`, and therefore **0 module crops**. The GSD-anchored depth bound
+absorbs it — which is what it was added for.
+
+⚠️ **Untested: JULY bare ground.** The block-072 flights start and end on-array, so no
+off-array frames exist on disk; the negatives above are January. Worth a deliberate
+transit capture on the next flight.
+
+⏭️ Promotion to `module_segmenter-0.2.0-candidate` is a separate PR, gated on a full
+block-072 detect A/B (the segmenter feeds every head, so a better mask moves counts
+everywhere) and on `docs/templates/candidate-promotion-checklist.md`. Note that
+`module_segmenter` has **no model card** — one must be written as part of that
+promotion.
+
 ## Related
 
 - `panel-segmentation-gap-2026-07-15.md` — the finding that forced this; option 5 chosen
