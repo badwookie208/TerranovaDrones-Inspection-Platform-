@@ -118,3 +118,20 @@ site breaks Tier 4 first, and a different module format breaks Tier 1 first.
 **Cheapest real diagnostic for any prospect:** a few hundred thermal frames over
 one array answers polarity, ground-hue and pitch at once. For a site with relief,
 a topographic check is cheaper still and can be done before anyone flies.
+
+## 2026-08-02 — Tier 2 measured at the HOME site (and it is fine here)
+
+The desert-calibrated RGB ground gate (`is_ground_crop`, hue [5,35] / S>=50 / V>=100)
+was measured against block 072's real ground: **0.0% of ground pixels read as green**,
+67.3% read as dirt, and the gate rejects **90.8%** of crops verified to be 100% inter-row
+ground. So the tan/brown assumption HOLDS at 2W Permian — including the olive/khaki dry
+growth that looks green to the eye but sits inside the hue window.
+
+⚠️ **This does not de-risk Tier 2, it confirms the cliff is untested.** Hue 40-80 is
+outside the window by construction, and 0.0% green here means we have never once
+exercised that path. A green site still fails open, silently, exactly as this memo
+says. Galloway OH remains the case to measure.
+
+🔎 Newly visible: the gate's `V >= 100` floor makes it blind to ground in SHADOW —
+32.6% of ground pixels are too dark to qualify, and 9.2% of pure-ground crops survive.
+That is a second fail-open path, present at the home site, independent of terrain.

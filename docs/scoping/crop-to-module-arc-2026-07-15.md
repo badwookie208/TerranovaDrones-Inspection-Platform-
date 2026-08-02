@@ -624,6 +624,42 @@ is what exposed it: the extractor guessed at nested geometry keys while the reco
 carry bare top-level `lat`/`lon`. "Both arms score zero" reads like a discovery and
 was a bug.
 
+### ⛔ RETRACTED 2026-08-02 — the ground gate is NOT blind at this site
+
+I looked at the RGB panels on the v5 adjudication cards, saw green vegetation between
+the rows, and reasoned that `is_ground_crop` must fail open on it: the rule needs
+OpenCV hue in **[5,35]** (tan/brown) and green sits at 40-80, so it cannot fire on
+vegetation *by construction*. That is true as a statement about the rule, and it was
+the wrong conclusion about this site. Measured over 24 frames:
+
+| | |
+|---|---|
+| ground pixels reading as GREEN | **0.0%** |
+| ground pixels reading as DIRT | 67.3% |
+| neither (dark / inter-row shadow) | 32.6% |
+| **pure-ground crops rejected by `is_ground_crop`** | **287 / 316 = 90.8%** |
+| median dirt-rule coverage on those crops | 86.2% (Mode 1 needs 55%) |
+
+Test 2 is the one that counts: real module boxes slid perpendicular into the row gap
+and kept only when the panel mask says they hold **no panel at all**, then handed to
+the real gate. It rejects **90.8%** of them.
+
+**What I mistook for green is olive/khaki dry growth over tan soil, and hue 35 is
+already yellow-green — so it lands INSIDE the gate's window.** The RGB panel looked
+green to me; the pixels are not.
+
+⚠️ **This does NOT clear the risk for [[multi-site-generalisation]], it relocates
+it.** The 0.0% green figure means the vegetation case is **untested here, not safe**:
+the hue cliff at 40-80 is real and a genuinely green site (Galloway OH) would still
+walk straight through the gate. What changed is that block 072 is not an instance of
+it, so this cannot be a contributor to the flag-rate increase.
+
+🔎 **Residual worth keeping:** 9.2% of pure-ground crops (29 of 316) survive the gate,
+and 32.6% of ground pixels are "neither" — the inter-row SHADOW, which is too dark to
+clear `V >= 100`. A crop dominated by shadow rather than sunlit dirt does not reach
+the 55% threshold and is not rejected. That is a shadow blind spot, not a vegetation
+one.
+
 ⏭️ `module_segmenter` had **no model card** at all; the promotion writes it.
 
 ## Related
