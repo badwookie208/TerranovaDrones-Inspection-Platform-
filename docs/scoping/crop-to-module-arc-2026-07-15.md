@@ -1,10 +1,67 @@
 # Crop-to-module → classify — the architecture the detector always needed
 
-**Status:** **DECIDED (architecture) + PHASE 0 SETTLED + SCOPED (execution).** The
-architecture is the owner's call, 2026-07-15; Phase 0(a) and 0(b) are both decided
-(#405 + the decision box below). The remaining execution is proposals with
-recommendations and the open questions are real. **Date:** 2026-07-15. **Domain:**
+**Status:** **AS-SHIPPED.** The architecture landed, and as of 2026-08-02 the
+segmenter it depends on has been retrained, measured against real ground truth and
+promoted. What remains is not engineering — it is one human adjudication.
+**Opened:** 2026-07-15. **Last updated:** 2026-08-02. **Domain:**
 `ml/inference/solar/thermal/`, `ml/training/solar/thermal/`, `tnv/detect.py`.
+
+---
+
+## STATE AS OF 2026-08-02 — read this block first
+
+**Served:** `module_segmenter-0.2.0-candidate` (#498), alongside #497 (multi-corpus
+trainer + honest eval harness) and #499 (ground-gate shadow fix). All merged; zero
+open PRs.
+
+**On the 9 block-072 frames held out of training, scored through `segment()` at 0.6:**
+
+| | 0.1.0 | **0.2.0** |
+|---|---|---|
+| IoU | 0.548 | **0.806** |
+| recall | 0.613 | **0.959** |
+| precision | 0.839 | 0.835 |
+| recall **inside** operator-marked faults | **0.302** | **0.954** |
+| → at a fault it finds | 45% as much panel | **99%** |
+
+🟢 **The fault blindness is closed — that was the binding constraint on the whole
+detector.** A fault the segmenter never emits is invisible to every head at every
+threshold, and no threshold change can recover it.
+
+🟢 **What it had been costing, from the block-072 A/B** (same 1,455 frames, same code,
+checkpoint the only difference): **20.5 → 51.7 modules examined per frame**, against a
+true **~110**. Every head, the loss model and the review queue had been computing over
+roughly **a fifth of the array**. Hotspot flag rate 0.66% → **1.33%**, i.e. into the
+**1–3%** band a real site runs — the old model was *under*-flagging because it was
+barely looking.
+
+⛔ **THE ONE OPEN QUESTION, and code cannot answer it.** Newly-recovered modules flag
+at **2.59%** against **1.18%** for modules both versions found, and the shared set is
+*exactly flat* — so 100% of the increase is composition. Either those modules are
+enriched in real faults (the designed effect: what 0.1.0 missed is disproportionately
+faulty) or they are a new false-positive source. The 4 operator-marked regions are not
+exhaustive ground truth and cannot arbitrate it.
+
+⏭️ **NEXT: the blinded adjudication set, already built.**
+`D:\DCIM\block072_adjudicate_v5\` — 22 cards, three shuffled and indistinguishable
+classes (12 new-only / 6 shared / 4 known-real controls), `_key.csv` sealed until the
+verdicts are in. The controls are a check on the CARD, not on the operator: if known
+faults come back "not real", the format is broken and no verdict counts. ~30–45 min.
+
+⚠️ **Two asks that need a FLIGHT, not a commit:** a deliberate **transit capture** so
+July bare ground can be tested at all (these flights start and end on-array, so every
+negative we hold is January), and an **oblique or second-heading pass** over flagged
+regions — the field's answer to specular glint is acquisition geometry, not a
+post-hoc filter, and a nadir lawnmower survey has too little angular diversity for any
+specular test to work.
+
+📌 **Method note worth carrying forward.** Three conclusions in this arc were wrong on
+first measurement and were caught only by a control: the crop-size story (my harness
+had the ground gate failing open), the green-vegetation story (0.0% of ground pixels
+actually read as green), and the v5 card layout (the subject box was buried under
+another overlay). Each is corrected in place below rather than quietly rewritten.
+
+---
 
 ## The decision
 
@@ -234,6 +291,12 @@ the first honest precision/recall number the platform will ever have.
    synthesised masks are still what it learned from (`adapt_irsad_to_npz.py:165`), and
    the model card is explicit that a hand-annotated set is the only honest measure.
    **This arc removes an excuse, not necessarily a defect.** Phase 4 is what answers it.
+   **🟡 STILL OPEN 2026-08-02, and now precisely scoped.** With the segmenter fixed the
+   excuse is fully spent: the mask is no longer the limiting factor (recall 0.959, and
+   0.954 at faults). What the hotspot head does with a *correct* crop is exactly what
+   the v5 blinded adjudication set measures. **Note what did NOT happen:** the flag
+   rate on modules both segmenters found is unchanged (1.18% → 1.18%), so a better mask
+   bought no per-module improvement — as predicted, it removed the excuse only.
 3. **What happens to the soiling + pattern scaffolds?** They produced 12,030 of 24,462
    detections. Are they in scope for crop-to-module, or should they be disabled until
    they are real models? Running scaffolds in production at all deserves a decision.
@@ -247,6 +310,14 @@ the first honest precision/recall number the platform will ever have.
    un-inspected and cannot appear in any defect count. Coverage ("we inspected N of M
    modules in frame") probably needs to become a first-class, reported number — this is
    the same class of problem as the gate gap.
+   **🔴 STILL OPEN, and 2026-08-02 shows exactly why it matters.** The A/B measured the
+   shipped segmenter examining **20.5 modules per frame against a true ~110** — an ~81%
+   silent miss rate that appeared in **no** output field, and was invisible until two
+   checkpoints were run side by side. `detect_summary.json` reports
+   `uniform_warm.n_observations` (modules examined) but nothing to divide it BY, so
+   coverage still cannot be computed from a single run. **The denominator is the
+   missing number**, and until it exists every count the platform reports is of unknown
+   completeness.
 5. **Licensing/ADR for self-labelled customer imagery.** ADR-0001 pattern assumes a
    public dataset with a verifiable licence. Our labels derive from **confidential
    Ørsted imagery**. What exactly is committed — masks only? Does ADR-0032 record a
