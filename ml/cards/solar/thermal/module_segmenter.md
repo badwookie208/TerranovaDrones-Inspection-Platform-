@@ -207,6 +207,36 @@ concentrated in the confirmed fault regions (×3.6 there). This comparison suppo
 **no precision claim in either direction** — the 4 marked regions are not exhaustive
 ground truth for the block. Region 4 is missed by both versions (pre-existing).
 
+**RESOLVED 2026-08-02 — the flag-rate doubling is COMPOSITION, not degradation.**
+40 frames, both segmenters, every crop routed through the production
+`_gated_module_verdict`:
+
+| crop set | n | flag rate |
+|---|---|---|
+| shared (both arms) | 509 | 1.38% -> **1.77%** |
+| **new-only (0.2.0 recovered it)** | 1,773 | **3.21%** |
+| lost (0.1.0 only) | 176 | 3.41% |
+
+New-only crops are **78% of all crops** and flag at **1.8x the shared rate**; had they
+flagged at the shared rate the sample yields ~40 detections instead of 66. Secondary
+effect: crops are **1.75x larger** (median box 949 -> 1,663 px2) because the mask now
+covers whole modules rather than their centres, which is what lifts the shared set.
+
+Two expectations DROPPED on measurement: (a) "new crops are frame-edge junk" -- edge
+crops fall **53.9% -> 31.1%** and new-only are only 26.3% edge, so the new mask is MORE
+interior; (b) "the extra flags are weak" -- dT distributions are near-identical
+(p10 10.2 -> 10.5, p50 13.3 -> 14.2) and new-only crops supply ~86% of the new arm's
+detections, so they are the same strength.
+
+⚠️ **STILL OPEN: why the newly-found modules flag 1.8x more.** Either they are
+**enriched in real faults** -- the designed effect, since 0.1.0's recall inside marked
+faults was 0.302 vs 0.675 elsewhere, so what it missed is disproportionately faulty --
+or they are **intrinsically harder modules** yielding more false positives. Reading 1
+has the stronger prior but is NOT proven here, and the 4 marked regions are not
+exhaustive ground truth so they cannot arbitrate. **Resolution is operator
+adjudication of a sample of new-only detections.**
+
+
 ⚠️ **Counts feed the loss model.** Any loss figure from a pre-0.2.0 run is not
 comparable to one taken after it.
 
