@@ -7,20 +7,40 @@ In-package trainer, **no ``__main__``** — the driver
 ``scripts/train_module_segmenter_permian.py`` owns ``main()``. House convention;
 mirrors ``hotspot_train.py``.
 
-Corpus: ``ml/training/solar/thermal/data/permian_modules_v1`` (ADR-0032).
-**49 train / 12 val.** That is small, and the design answers to it:
+Corpora (ADR-0032 — tiles are derived from confidential imagery, never committed):
+
+* ``permian_modules_v1`` — 49 train / 12 val. **83% January**: diagonal rows,
+  panels colder than ground, and **no module more than 6.1σ above its
+  neighbours**. Effectively a fault-free corpus, in the wrong season.
+* ``block072_rows_v1`` — 24 train / 9 val. July, horizontal rows, built from the
+  frames the shipped model demonstrably gets wrong (recall **0.386** inside
+  operator-marked faults vs **0.671** elsewhere).
+
+``train()`` takes a **list** of training roots for exactly that reason: season and
+fault-presence are two different gaps, and closing both means drawing on both
+corpora. The val root is passed separately, so the held-out bar can come from one
+corpus while training draws on several.
+
+**73 training frames across both corpora.** That is small, and the design answers
+to it:
 
 * **Augmentation is mandatory here, unlike ``hotspot_train``.** That trainer has
-  none and doesn't need it — 4,002 IRSAD chips. We have 49 frames, and worse, the
-  rows appear in exactly **two orientations**: horizontal (July) and diagonal
-  (January). Without rotation the model memorises those two and calls it a day.
-  The original U-Net trained on ~30 images with heavy augmentation; this is the
-  same regime.
+  none and doesn't need it — 4,002 IRSAD chips. We have dozens of frames, and
+  worse, the rows appear in exactly **two orientations**: horizontal (July) and
+  diagonal (January). Without rotation the model memorises those two and calls it
+  a day. The original U-Net trained on ~30 images with heavy augmentation; this is
+  the same regime.
 * **``base_channels=16``** (half of HotspotUNet). Panel rows are high-contrast,
   rectilinear and repetitive. More capacity buys memorisation, not generalisation.
-* **Negatives are in the corpus on purpose** — 21 of 61 frames are bare desert
-  with an all-zero mask. "Ground is not a panel" is the lesson the hotspot head
-  never learned; BCE over those frames is where the segmenter learns it.
+* **Negatives are in the corpus on purpose** — 17 of ``permian_modules_v1``'s 49
+  training frames are bare desert with an all-zero mask. "Ground is not a panel"
+  is the lesson the hotspot head never learned; BCE over those frames is where the
+  segmenter learns it. ⚠️ **``block072_rows_v1`` contains ZERO bare-ground frames**,
+  so training on it alone removes that lesson entirely — measured, not feared: a
+  block-072-only arm painted panels onto **4 of 4** held-out bare-ground frames,
+  up to 55% of the frame, while beating the July bar. That is the original
+  desert-firing failure, and it is invisible to a val split with no negatives in
+  it. **Train on both corpora.**
 
 Loss: **Dice + BCE**. Not the focal-Tversky ``hotspot_train`` uses — that is tuned
 for tiny, rare hotspot blobs (α=.7/β=.3 penalises false negatives hard, because a
@@ -32,6 +52,7 @@ all-zero negative frames meaningful, which a pure-Dice loss would make degenerat
 
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +60,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import ConcatDataset, DataLoader, Dataset
 
 logger = logging.getLogger(__name__)
 
@@ -171,8 +192,36 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device,
     }
 
 
+def build_train_dataset(roots: Sequence[str | os.PathLike]) -> Dataset:
+    """Concatenate the ``train`` split of each corpus root.
+
+    One dataset per root rather than one root holding everything: the corpora have
+    different provenance, different labelling tools and different manifests, and
+    keeping them physically separate is what lets an ablation ask "did the second
+    corpus help?" instead of assuming it did.
+    """
+    parts = [PermianModuleDataset(r, "train", augment=True) for r in roots]
+    for r, p in zip(roots, parts):
+        logger.info("  corpus %s: %d train tiles", Path(r).name, len(p))
+    return parts[0] if len(parts) == 1 else ConcatDataset(parts)
+
+
 def train(cfg: dict) -> nn.Module:
-    """Train ModuleSegmenter. Returns the trained model; the driver saves it."""
+    """Train ModuleSegmenter. Returns the trained model; the driver saves it.
+
+    ``cfg["data_root"]`` may be one root or a list of roots. ``cfg["val_root"]``
+    defaults to the FIRST training root — pass it explicitly when the held-out bar
+    lives in a different corpus than the bulk of the training data.
+
+    **Selection.** The returned weights are the LAST epoch, not the best-val epoch,
+    when ``cfg["select"] == "last"`` (the default). That is deliberate: the val
+    split here is also the arc's held-out bar, and picking the epoch that scores
+    best on the bar is selecting on the test set — the same circularity that made
+    the DJI Terra work worthless. Cosine annealing takes the LR to ~0, so the last
+    epoch is a principled stopping point rather than an arbitrary one. The best-val
+    state is still tracked and returned in ``cfg["_best_val_state"]`` for reference,
+    clearly labelled as optimistic.
+    """
     from ml.inference.solar.thermal.models.module_segmenter import ModuleSegmenter
 
     torch.manual_seed(SEED)
@@ -181,9 +230,16 @@ def train(cfg: dict) -> nn.Module:
     device = torch.device(cfg.get("device", "cuda" if torch.cuda.is_available() else "cpu"))
     epochs = int(cfg["epochs"])
 
-    train_ds = PermianModuleDataset(cfg["data_root"], "train", augment=True)
-    val_ds = PermianModuleDataset(cfg["data_root"], "val", augment=False)
-    logger.info("train tiles=%d  val tiles=%d  device=%s", len(train_ds), len(val_ds), device)
+    roots = cfg["data_root"]
+    if isinstance(roots, (str, os.PathLike)):
+        roots = [roots]
+    roots = list(roots)
+    val_root = cfg.get("val_root") or roots[0]
+
+    train_ds = build_train_dataset(roots)
+    val_ds = PermianModuleDataset(val_root, "val", augment=False)
+    logger.info("train tiles=%d (%d corpora)  val tiles=%d from %s  device=%s",
+                len(train_ds), len(roots), len(val_ds), Path(val_root).name, device)
 
     train_dl = DataLoader(train_ds, batch_size=int(cfg["batch_size"]), shuffle=True,
                           num_workers=0, drop_last=False)
@@ -197,7 +253,8 @@ def train(cfg: dict) -> nn.Module:
     use_amp = bool(cfg.get("mixed_precision", device.type == "cuda"))
     scaler = torch.amp.GradScaler(enabled=use_amp)
 
-    best_iou, best_state = -1.0, None
+    best_iou, best_state, best_epoch = -1.0, None, 0
+    history: list[dict] = []
     for ep in range(1, epochs + 1):
         model.train()
         tot = 0.0
@@ -213,8 +270,9 @@ def train(cfg: dict) -> nn.Module:
         sched.step()
         m = evaluate(model, val_dl, device)
         iou = m["iou"] or 0.0
+        history.append({"epoch": ep, "train_loss": tot / len(train_ds), **m})
         if iou > best_iou:
-            best_iou = iou
+            best_iou, best_epoch = iou, ep
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         if ep % max(1, epochs // 10) == 0 or ep == 1 or ep == epochs:
             logger.info(
@@ -224,10 +282,27 @@ def train(cfg: dict) -> nn.Module:
                 m["negative_frames_with_false_positives"], m["negative_frames"],
             )
 
-    if best_state is not None:
-        model.load_state_dict(best_state)   # best-val, not last-epoch
-    logger.info("best val IoU: %.4f", best_iou)
+    # Hand both states back through cfg so the driver can save them side by side
+    # and label them honestly. `select` decides which one the model CARRIES.
+    cfg["_best_val_state"] = best_state
+    cfg["_best_val_iou"] = best_iou
+    cfg["_best_val_epoch"] = best_epoch
+    cfg["_last_epoch_state"] = {k: v.detach().cpu().clone()
+                                for k, v in model.state_dict().items()}
+    cfg["_history"] = history
+
+    select = cfg.get("select", "last")
+    if select == "best_val":
+        if best_state is not None:
+            model.load_state_dict(best_state)
+        logger.warning(
+            "select=best_val: epoch %d was chosen BY the val split, so its val "
+            "numbers are optimistic and are NOT a held-out result", best_epoch)
+    logger.info("last-epoch val IoU %.4f; best-val IoU %.4f (epoch %d); serving the %s epoch",
+                history[-1]["iou"] or 0.0, best_iou, best_epoch,
+                "best-val" if select == "best_val" else "last")
     return model
 
 
-__all__ = ["PermianModuleDataset", "dice_bce_loss", "evaluate", "train", "CHECKPOINT_DIR"]
+__all__ = ["PermianModuleDataset", "build_train_dataset", "dice_bce_loss",
+           "evaluate", "train", "CHECKPOINT_DIR"]

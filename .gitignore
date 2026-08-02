@@ -67,3 +67,10 @@ ruvector.db
 /.audit/
 /logs/
 /terranova/backend/stress-results/
+
+# Experimental retrain checkpoints from scripts/train_module_segmenter_permian.py.
+# The driver writes `*.new.pt` on purpose so a training run can never land on the
+# served weights; those are experiments, not artifacts. A PROMOTED checkpoint gets
+# a real semver name (module_segmenter-0.2.0-candidate.pt) and IS committed.
+ml/training/**/checkpoints/**/*.new.pt
+ml/training/**/checkpoints/**/*.new.bestval.pt

@@ -1,0 +1,115 @@
+{
+  "adapter_version": 1,
+  "seed": 42,
+  "tile_hw": [
+    512,
+    640
+  ],
+  "n_train": 24,
+  "n_val": 9,
+  "label_unit": "panel_row",
+  "classes": {
+    "0": "not_panel",
+    "1": "panel_row"
+  },
+  "split": {
+    "policy": "whole-frame, stratified by fault classes present",
+    "why": "tiles from one frame share ground, sun and row geometry, so a patch or pixel split leaks; stratified so val cannot come out all one fault class",
+    "val_frames": [
+      "DJI_20260731133526_0001_T",
+      "DJI_20260731133535_0014_T",
+      "DJI_20260731133605_0057_T",
+      "DJI_20260731133627_0089_T",
+      "DJI_20260731133634_0099_T",
+      "DJI_20260731133650_0122_T",
+      "DJI_20260731133841_0280_T",
+      "DJI_20260731134052_0467_T",
+      "DJI_20260731134545_0839_T"
+    ]
+  },
+  "normalisation": {
+    "method": "per_frame_percentile",
+    "percentiles": [
+      1.0,
+      99.0
+    ],
+    "note": "identical to permian_modules_v1 and to module_segmenter.NORM_PCTL; these three must not drift (train/serve mismatch, see #413)"
+  },
+  "labels": {
+    "tool": "magenta ink drawn on the _T.JPG preview",
+    "why_magenta": "only colour with zero natural pixels on a false-colour DJI preview (measured over 40 frames)",
+    "radiometry": "unaffected; the ink is in the JPEG preview and the thermal APP segments survive an editor round-trip (verified identical on 6 frames)",
+    "labeller": "platform owner (single labeller; no inter-rater agreement)"
+  },
+  "baseline_to_beat": {
+    "model": "module_segmenter-0.1.0-candidate",
+    "measured_before_any_of_these_frames_were_training_data": true,
+    "all_33_frames": {
+      "iou": 0.559,
+      "recall": 0.623,
+      "precision": 0.846,
+      "recall_inside_marked_faults": 0.386,
+      "recall_elsewhere": 0.671
+    },
+    "VAL_ONLY_the_actual_bar": {
+      "n": 9,
+      "iou": 0.548,
+      "recall": 0.613,
+      "precision": 0.839,
+      "per_frame_recall_min_med_max": [
+        0.31,
+        0.67,
+        0.82
+      ]
+    },
+    "train_for_reference": {
+      "n": 24,
+      "iou": 0.563,
+      "recall": 0.626,
+      "precision": 0.849
+    },
+    "note": "val and train baselines agree to 0.015 IoU, so the split is neither accidentally easy nor hard. Compare a retrain on VAL ONLY -- these frames are training data now and scoring on train is circular."
+  },
+  "source": {
+    "name": "2W Permian Solar Project (Orsted), Andrews County TX",
+    "block": "072",
+    "flight_date": "2026-07-31",
+    "why_these_frames": "they contain operator-confirmed faults and are the frames the shipped segmenter gets wrong; permian_modules_v1 is 83% January and has no module above 6.1 sigma",
+    "sha256": {
+      "DJI_20260731133526_0001_T": "6bbdb4c423de5750fd004f6160c82dd914aee0f76b3403af0d2114ef4357157f",
+      "DJI_20260731133527_0003_T": "c8c752bc468c41b928fc1cd758ae87da75b60504e538ef1410e83743b208bbd3",
+      "DJI_20260731133528_0004_T": "99331f7d6ea206d4c4ac9effa97016db0a57b08582c4b9ede3f0d58c98d863e9",
+      "DJI_20260731133530_0007_T": "de80ce27abef50f0a63e29f404e34f98018ceb6f86c64d293c7be377ebb91c8e",
+      "DJI_20260731133531_0009_T": "c48469a3d776c1c540724699965058d2b2d6a92ea645bf99e84b524fbad00dd6",
+      "DJI_20260731133535_0014_T": "29d4a34fbbd0348c6bb3d7df04aa505f26ae43651e5068c805fe26f97e934000",
+      "DJI_20260731133547_0032_T": "4c4a61a67960d4d7799ccadeebeb970337e3f675977303d95b7248bbc4dfbfc8",
+      "DJI_20260731133605_0057_T": "b1ec091d3e3d57389892088a42b96a48394ba1d993e2617acdb83439dea87f8c",
+      "DJI_20260731133624_0084_T": "e4851151e6ca97b02eaa12018becfb5fddaf38b3a8d8a928cc7b18ce5ed550ee",
+      "DJI_20260731133627_0089_T": "f4fe761cb03e1e069c2f1bcb7d25e2f45af6341a35dbc0a4d255f3f7fd26ce03",
+      "DJI_20260731133631_0095_T": "9274d62170ed831ac5d0d3e1f97237ee4b71bea24af36ad27241b1ee21076337",
+      "DJI_20260731133634_0099_T": "d6c4147d00aab145315389daac23d22941adbdc3d35e401e3908945c33eac124",
+      "DJI_20260731133638_0105_T": "4a005e68aba167c5b650b6f5b378f9f73b4be354dd4df1a770fec1415a7e08e8",
+      "DJI_20260731133648_0119_T": "e801af75fc69b144bf1a938706f26e215ade856f8a012884001ff533ae9db963",
+      "DJI_20260731133649_0120_T": "6b3082cb8494142268fdff9a10043fdbf7f6b12cb872c94a686769199fabf6ce",
+      "DJI_20260731133650_0122_T": "74452eddf95501e5a12b57ab538896c079579425c4cd4b94dbd4ae33dd57b7a9",
+      "DJI_20260731133706_0144_T": "f8fa492b5b422ff12153e42aa213a4a8f6d9e670c044d37d4d74eea957aac03a",
+      "DJI_20260731133718_0162_T": "5e2dccd17948a3ba7cd4a9716e90200769c995461953a5618416ebebe46f9f4d",
+      "DJI_20260731133755_0215_T": "88650e944b82bb4817f2b33d735ba28e5634140eef1f23e6865548730fa5e3f5",
+      "DJI_20260731133758_0218_T": "01121d7ff8ec4a475934b6c59da61f7119cc5a28644e237f9613b9cdbf816070",
+      "DJI_20260731133808_0233_T": "6db74b7c70e43670cc5b3260528759a5111131911cbfe348b2b5dc43b3969bff",
+      "DJI_20260731133841_0280_T": "bca97895827d46cc510b9f67ac06c55e4c4a0e24cadcab0611228fe28b8c0acb",
+      "DJI_20260731133907_0317_T": "128c9c0754fb94ce0bf18c66667a6f35adf49b04110b94a2720c0e7d9ccd49e9",
+      "DJI_20260731133929_0349_T": "7a56495886bbff54218e19ac36a9cd75b45dc50ede8fc4bcd18430cfad59a84d",
+      "DJI_20260731133951_0380_T": "2ae95bee469209b6531d9ba336f4da1238470ff0f943ebbbece6ec4fd84726a9",
+      "DJI_20260731133953_0383_T": "c2d99dfb8b1158a553cc72d2070499a53fd911ed7be6e5cda664614950827263",
+      "DJI_20260731134050_0464_T": "e255e4dd07788bf64663d0d354d24e8f33f83cc60061ac9c90a07473b90bfe85",
+      "DJI_20260731134052_0467_T": "197c22bd63422029e8b6cb086f92f539f0d57113ed108c481e16a7749d89a305",
+      "DJI_20260731134143_0540_T": "b345ab15a3a2b30876b5bcae6e39d86431c4ee448fbe5fc61c04fd7528bdea7d",
+      "DJI_20260731134545_0839_T": "07662a5fc95a93a56ea9a599f70fe8047e656b8fa1c3da3703a13c12b98fa34e",
+      "DJI_20260731134606_0870_T": "78b09c799864be3d23eab6279f8cb74e66d4321beda020ab08fefcdc7fc7a59d",
+      "DJI_20260731134638_0916_T": "ab0a92f7a38de3506ad144f2e15232f54e78f926bbba6627298940468ce1536e",
+      "DJI_20260731134836_1084_T": "3ef15bd11495d66ab45a554b0a99a5e364286f199bcb81097e98d32e1ea7e4e9"
+    }
+  },
+  "confidentiality": "Derived from confidential customer imagery (ADR-0032). Tiles are NEVER committed; rebuild from the marked frames + this adapter + seed."
+}
