@@ -213,15 +213,12 @@ ground truth for the block. Region 4 is missed by both versions (pre-existing).
 
 | crop set | n | flag rate |
 |---|---|---|
-| shared (both arms) | 509 | 1.38% -> **1.77%** |
-| **new-only (0.2.0 recovered it)** | 1,773 | **3.21%** |
-| lost (0.1.0 only) | 176 | 3.41% |
+| shared (both arms) | 509 | 1.18% -> **1.18%** (flat) |
+| **new-only (0.2.0 recovered it)** | 1,773 | **2.59%** |
+| lost (0.1.0 only) | 176 | 1.70% |
 
 New-only crops are **78% of all crops** and flag at **1.8x the shared rate**; had they
-flagged at the shared rate the sample yields ~40 detections instead of 66. Secondary
-effect: crops are **1.75x larger** (median box 949 -> 1,663 px2) because the mask now
-covers whole modules rather than their centres, which is what lifts the shared set.
-
+flagged at the shared rate the sample yields ~40 detections instead of 66. 
 Two expectations DROPPED on measurement: (a) "new crops are frame-edge junk" -- edge
 crops fall **53.9% -> 31.1%** and new-only are only 26.3% edge, so the new mask is MORE
 interior; (b) "the extra flags are weak" -- dT distributions are near-identical

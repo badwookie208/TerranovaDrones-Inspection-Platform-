@@ -569,14 +569,24 @@ hot region), or the recovered edges bring in ground-coupled pixels. **Not resolv
 
 | crop set | n | flag rate |
 |---|---|---|
-| shared (both arms) | 509 | 1.38% -> **1.77%** |
-| **new-only (0.2.0 recovered it)** | 1,773 | **3.21%** |
-| lost (0.1.0 only) | 176 | 3.41% |
+| shared (both arms) | 509 | 1.18% -> **1.18%** (exactly flat) |
+| **new-only (0.2.0 recovered it)** | 1,773 | **2.59%** |
+| lost (0.1.0 only) | 176 | 1.70% |
 
-New-only crops are **78% of all crops** and flag at **1.8x the shared rate**; had they
-flagged at the shared rate the sample yields ~40 detections instead of 66. Secondary
-effect: crops are **1.75x larger** (median box 949 -> 1,663 px2) because the mask now
-covers whole modules rather than their centres, which is what lifts the shared set.
+**The increase is ENTIRELY composition.** New-only crops are **78% of all crops** and
+flag at **2.2x the shared rate**, while the shared set does not move at all. The mask
+change does NOT make previously-found modules flag more.
+
+⚠️⚠️ **CORRECTION of my own first answer.** I initially reported shared 1.38% ->
+1.77% and attributed the rise to crops being 1.75x larger. That was an artifact of MY
+HARNESS: I passed `vis_crop=None` to `_gated_module_verdict`, which **fails open on
+the reflection AND ground gates** -- i.e. I measured a candidate false-positive
+mechanism with the test for it switched off. Worse, my second attempt passed the wrong
+argument to `warp_visible_to_crop` and a bare `except Exception` swallowed the error
+and silently restored fail-open, so two consecutive runs reproduced the wrong number
+byte-for-byte and looked like confirmation. The tell was that `ground` never once
+appeared in the drop-reason histogram. With the gates genuinely running (`ground` = 4
+and 12) the crop-size effect vanishes completely.
 
 Two expectations DROPPED on measurement: (a) "new crops are frame-edge junk" -- edge
 crops fall **53.9% -> 31.1%** and new-only are only 26.3% edge, so the new mask is MORE
