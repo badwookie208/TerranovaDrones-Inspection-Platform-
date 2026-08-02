@@ -793,7 +793,62 @@ def _build_unpublishable_reasons(
     return reasons
 
 
-def _summarize_coverage(frames: list[dict]) -> dict:
+def _expected_panel_fill(cfg: dict, poses: list) -> "tuple[float | None, str]":
+    """An ABSOLUTE reference for panel fill, from data the site already carries.
+
+    ``capacity_mw / module_w_dc`` gives the block's module count; times one module's
+    footprint gives its panel area; over the flight's bounding box gives the fill
+    fraction the segmenter ought to be finding. Nothing new to configure.
+
+    ⚠️ **The bounding box is the weak term, measured not assumed.** Across the three
+    2026-07-31 segments of block 072 the SAME nameplate produced expected fills of
+    0.343 / 0.230 / 0.534 -- a 2.3x swing driven purely by how much ground each
+    segment's path enclosed -- while the measured fill stayed at 0.275-0.353. An
+    earlier read of this agreed to 2% on one segment; that was luck, and checking the
+    other two segments is what showed it.
+
+    So this is a WIDE-BAND smell test, not a calibration. On those three good runs the
+    measured/expected ratio spanned **0.63-1.54**; the broken 0.1.0 segmenter would
+    have landed at **0.13-0.29** on the same flights. The gap is real and that is all
+    it is claimed to be.
+    """
+    try:
+        site = cfg.get("site") or {}
+        loss = cfg.get("loss_model") or {}
+        cap_mw = float(site.get("capacity_mw") or 0.0)
+        w_dc = float(loss.get("module_w_dc") or 0.0)
+        if cap_mw <= 0 or w_dc <= 0:
+            return None, "no capacity_mw / module_w_dc in site.toml"
+        # SolarCapturePose names these lat_deg / lon_deg. An earlier version read
+        # `.latitude` / `.longitude`, found nothing, and reported "too few poses" --
+        # which LOOKS like a correct decline and is actually a silent miss. The
+        # end-to-end run is what exposed it: 40 frames measured, 0 poses bounded.
+        pts = [(p.lat_deg, p.lon_deg) for p in poses
+               if getattr(p, "lat_deg", None) is not None
+               and getattr(p, "lon_deg", None) is not None]
+        if len(pts) < 8:
+            return None, "too few poses to bound the flight"
+        import math
+
+        m_per_deg = 111_320.0
+        lat0 = sorted(q[0] for q in pts)[len(pts) // 2]
+        xs = [q[1] * m_per_deg * math.cos(math.radians(lat0)) for q in pts]
+        ys = [q[0] * m_per_deg for q in pts]
+        box = (max(xs) - min(xs)) * (max(ys) - min(ys))
+        if box <= 0:
+            return None, "degenerate flight bounding box"
+        from ml.inference.solar.thermal.module_crops import (
+            MODULE_LONG_M, MODULE_SHORT_M,
+        )
+
+        panel_area = (cap_mw * 1e6 / w_dc) * (MODULE_LONG_M * MODULE_SHORT_M)
+        return panel_area / box, "nameplate / flight bounding box"
+    except Exception:
+        return None, "expected fill could not be derived"
+
+
+def _summarize_coverage(frames: list[dict], cfg: dict | None = None,
+                        poses: list | None = None) -> dict:
     """Per-run completeness: of the modules the MASK found, how many were examined?
 
     Reports the one completeness factor a single run can establish, and NAMES the one
@@ -834,7 +889,7 @@ def _summarize_coverage(frames: list[dict]) -> dict:
     mask_px = sum(float(f.get("mask_px", 0.0)) for f in frames)
     crop_px = sum(float(f.get("cropped_px", 0.0)) for f in frames)
     areas = sorted(float(f.get("panel_area_fraction", 0.0)) for f in frames)
-    return {
+    out = {
         "frames_measured": n,
         "frames_with_modules": sum(1 for f in frames if f.get("modules_examined", 0) > 0),
         "modules_examined": examined,
@@ -852,6 +907,28 @@ def _summarize_coverage(frames: list[dict]) -> dict:
             "resolved across a flight without RTK (GPS scatter 1-3 m > 1.13 m pitch)"
         ),
     }
+    # An ABSOLUTE reference, so a uniformly under-masking segmenter is visible. A
+    # flight-RELATIVE test cannot do this: measured on block 072, a "frame far below
+    # the flight median" rule fires 8/50 under the broken segmenter and 8/50 under
+    # the good one, because the under-masking is uniform and the median moves with it.
+    if cfg is not None and poses:
+        exp, basis = _expected_panel_fill(cfg, poses)
+        out["expected_panel_area_fraction"] = round(exp, 4) if exp else None
+        out["expected_basis"] = basis
+        if exp and exp > 0:
+            ratio = out["panel_area_fraction_median"] / exp
+            out["measured_over_expected"] = round(ratio, 3)
+            # Band is WIDE and PROVISIONAL: calibrated on 3 good runs of ONE block
+            # (ratios 0.63-1.54) against the broken segmenter (0.13-0.29). It warns,
+            # it does not gate -- a wrong nameplate or an irregular block must never
+            # block a run, and the bounding-box term alone swings 2.3x.
+            if not (0.4 <= ratio <= 2.5):
+                out["coverage_warning"] = (
+                    f"panel fill {out['panel_area_fraction_median']:.3f} is "
+                    f"{ratio:.2f}x the {exp:.3f} expected from nameplate/flight box - "
+                    f"the segmenter may be under- or over-masking this flight"
+                )
+    return out
 
 
 def _summarize_rtk(
@@ -1298,6 +1375,9 @@ def _run_detect_body(
     rtk_fix_count: int = 0
     rtk_no_fix_count: int = 0
     rtk_horizontal_accuracy_samples: list[float] = []
+    # Same poses, kept for the coverage block's expected-fill reference: the flight's
+    # bounding box is what the nameplate panel area is divided by.
+    poses_seen: list = []
 
     try:
         for extraction in extraction_iter:
@@ -1322,6 +1402,7 @@ def _run_detect_body(
             # needs to see, not one to skip.
             _pose = extraction.capture_pose
             if _pose is not None:
+                poses_seen.append(_pose)
                 if getattr(_pose, "rtk_fix", False):
                     rtk_fix_count += 1
                 else:
@@ -1763,7 +1844,7 @@ def _run_detect_body(
         # nothing to divide it by, so every count it produced was of unknown
         # completeness — which hid an ~81% miss (20.5 modules/frame examined against
         # a true ~110) until two segmenter checkpoints were run side by side.
-        "coverage": _summarize_coverage(coverage_frames),
+        "coverage": _summarize_coverage(coverage_frames, cfg, poses_seen),
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     detect_summary_json.write_text(

@@ -100,3 +100,87 @@ def test_coverage_is_a_diagnostic_and_never_sinks_a_run():
     _sink_frame_coverage(sink, object(), [_Box(4, 4)], GSD)   # not array-like
     assert sink == []
     _sink_frame_coverage(None, np.ones((8, 8), dtype=bool), [_Box(4, 4)], GSD)  # no sink
+
+
+# --- expected panel fill: an ABSOLUTE reference --------------------------------
+# A flight-RELATIVE test cannot do this job. Measured on block 072, "frame far below
+# the flight median" fires 8/50 under the BROKEN segmenter and 8/50 under the good
+# one -- the under-masking is uniform, so the median moves with it and nothing
+# deviates. The reference has to come from outside the run.
+
+
+class _Pose:
+    """Field names MUST match SolarCapturePose (lat_deg / lon_deg).
+
+    An earlier version of both this double and the code under test used
+    `.latitude` / `.longitude`. The unit tests passed -- because the double agreed
+    with the bug -- and the real run silently reported "too few poses to bound the
+    flight", which reads as a correct decline. Only the end-to-end run exposed it.
+    """
+
+    def __init__(self, lat, lon):
+        self.lat_deg, self.lon_deg = lat, lon
+
+
+_CFG = {"site": {"capacity_mw": 3.11}, "loss_model": {"module_w_dc": 400}}
+
+
+def _box_poses(width_m=369.0, height_m=158.0, n=40):
+    """Poses tracing a bounding box of a known ground size."""
+    m = 111_320.0
+    return [_Pose(32.11 + (height_m * (i % 2)) / m,
+                  -102.55 + (width_m * (i // 2) / max(n // 2 - 1, 1)) / (m * 0.847))
+            for i in range(n)]
+
+
+def test_expected_fill_comes_from_nameplate_and_needs_no_new_config():
+    """capacity_mw and module_w_dc already live in site.toml."""
+    from tnv.detect import _expected_panel_fill
+
+    exp, basis = _expected_panel_fill(_CFG, _box_poses())
+    assert exp is not None and 0.2 < exp < 0.6, exp
+    assert "nameplate" in basis
+
+
+def test_expected_fill_declines_rather_than_guessing():
+    """No capacity, no reference — it must not invent one."""
+    from tnv.detect import _expected_panel_fill
+
+    assert _expected_panel_fill({}, _box_poses())[0] is None
+    assert _expected_panel_fill(_CFG, [])[0] is None
+    assert _expected_panel_fill(_CFG, _box_poses()[:2])[0] is None
+
+
+def test_a_uniformly_under_masking_run_is_warned_about():
+    """The block-072 failure: fill ~0.067 against ~0.34 expected, uniform so a
+    flight-relative rule is blind to it."""
+    sink: list = []
+    broken = np.zeros((512, 640), dtype=bool)
+    broken.reshape(-1)[: int(0.067 * 512 * 640)] = True
+    for _ in range(5):
+        _sink_frame_coverage(sink, broken, [_Box(10, 10)], GSD)
+    out = _summarize_coverage(sink, _CFG, _box_poses())
+    assert out["measured_over_expected"] < 0.4
+    assert "coverage_warning" in out
+
+
+def test_a_healthy_run_is_not_warned_about():
+    """Good runs measured 0.275-0.353 across three real segments; none may warn."""
+    for fill in (0.275, 0.336, 0.353):
+        sink: list = []
+        good = np.zeros((512, 640), dtype=bool)
+        good.reshape(-1)[: int(fill * 512 * 640)] = True
+        for _ in range(5):
+            _sink_frame_coverage(sink, good, [_Box(10, 10)], GSD)
+        out = _summarize_coverage(sink, _CFG, _box_poses())
+        assert "coverage_warning" not in out, f"false alarm at real fill {fill}"
+
+
+def test_expected_fill_is_absent_not_faked_when_undecidable():
+    """Coverage still reports; it simply carries no reference."""
+    sink: list = []
+    _sink_frame_coverage(sink, np.ones((512, 640), dtype=bool), [_Box(40, 25)], GSD)
+    out = _summarize_coverage(sink, None, None)
+    assert "expected_panel_area_fraction" not in out
+    assert "coverage_warning" not in out
+    assert out["panel_area_fraction_median"] == 1.0
