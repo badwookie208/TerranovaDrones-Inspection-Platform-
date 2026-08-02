@@ -64,6 +64,27 @@ _GROUND_VAL_MIN = 100
 _GROUND_WHOLE_CROP_FRAC = 0.55     # whole crop is dirt -> ground outright
 _GROUND_FOOTPRINT_FRAC = 0.5       # the hot footprint itself sits on dirt (loose box)
 
+# Second, dimmer dirt band: ground lying in the INTER-ROW SHADOW (2026-08-02).
+# `_GROUND_VAL_MIN = 100` made the gate blind to it — measured over 24 real frames,
+# 32.6% of ground pixels are too dark to qualify, and 9.2% of crops verified to hold
+# no panel at all survived the gate as a result.
+#
+# The V floor is not arbitrary and is NOT simply lowered: hue is meaningless in a
+# near-black pixel, and module GLASS is dark too. At V<100 the two populations
+# overlap badly (dark glass median hue 114, dark ground 50, but their 10-90 ranges
+# nearly coincide), so this band is deliberately narrow and keeps the SAME hue
+# window — it only relaxes saturation and brightness, and stops well short of black.
+#
+# Earned on both controls, 25 frames (`shadow_rule_eval`):
+#   crops verified 100% ground -> rejected  90.8% -> 97.2%
+#   crops verified ~100% panel -> rejected   0.5% ->  0.5%   (unchanged)
+# The second row is the one with teeth: a wrongly rejected module is an
+# UN-INSPECTED module — it emits no detection and so cannot appear in any count of
+# what went wrong. This band is allowed to exist only because that number did not
+# move. If a future change lifts it, revert rather than retune.
+_GROUND_SHADOW_SAT_MIN = 30
+_GROUND_SHADOW_VAL_MIN = 25
+
 
 def _rel(base: str, kind: str) -> str:
     return f"{THUMBNAIL_SUBDIR}/{base}_{kind}.png"
@@ -242,7 +263,15 @@ def is_ground_crop(
     error, ⇒ keep the detection (never reject a real module for lack of RGB).
 
     Deliberately NOT a baseline-temperature test — that was measured to drop real
-    hot modules (midday July glass runs 55-66 °C) and miss cool ground.
+    hot modules (midday July glass runs 55-66 °C) and miss cool ground. Re-confirmed
+    2026-08-02 from the opposite direction: operator-CONFIRMED faults sit further
+    below their frame's module median (-11.2 K) than ordinary detections do (-2.9 K),
+    so "this crop reads cold" is a signature of a real defect as much as of shadow,
+    and cannot be used to reject.
+
+    Dirt is matched in TWO brightness bands, same hue window: sunlit, and the dimmer
+    inter-row SHADOW band (see ``_GROUND_SHADOW_*``). Without the second one the gate
+    was blind to a third of all ground pixels.
 
     Region choice, which differs per mode ON PURPOSE:
 
@@ -267,9 +296,14 @@ def is_ground_crop(
 
         hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
         H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        hue_ok = (H >= _GROUND_HUE_MIN) & (H <= _GROUND_HUE_MAX)
+        # Sunlit dirt, plus the dimmer band for dirt lying in the inter-row shadow.
+        # Same hue window for both — only saturation and brightness are relaxed, and
+        # not to black. See the constants for the two controls this was earned on.
         dirt = (
-            (H >= _GROUND_HUE_MIN) & (H <= _GROUND_HUE_MAX)
-            & (S >= _GROUND_SAT_MIN) & (V >= _GROUND_VAL_MIN)
+            (hue_ok & (S >= _GROUND_SAT_MIN) & (V >= _GROUND_VAL_MIN))
+            | (hue_ok & (S >= _GROUND_SHADOW_SAT_MIN)
+               & (V >= _GROUND_SHADOW_VAL_MIN) & (V < _GROUND_VAL_MIN))
         )
 
         # Mode 1 — centre only; see docstring.
