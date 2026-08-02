@@ -7105,3 +7105,47 @@ The architecture now covers the entire adoption lifecycle:
 **The discipline architecture Layer 3 is now structurally complete across the adoption lifecycle**: Phase A → adapter → training → promotion → smoke test. Future adoption work has a single coherent operational framework to follow.
 
 **No new event types**: no new audit-log event types introduced.
+
+## 79th follow-up — 2026-08-02 — `module_segmenter-0.2.0-candidate` promotion; the ablation that the checklist does not yet ask for
+
+### What happened
+
+`module_segmenter` was retrained and promoted `0.1.0-candidate` → `0.2.0-candidate`, against the candidate-promotion checklist (70th + 73rd + 75th).
+
+It is the first promotion in this series where the model had **real ground truth to be measured against**. The platform owner outlined panel rows on 33 block-072 July frames; the shipped 0.1.0 checkpoint was scored against them **before any of them became training data**, and that score was pinned in the corpus MANIFEST (#496) as the bar. Every number below is against the **9 frames held out of training**.
+
+| metric | 0.1.0 (superseded) | 0.2.0 (promoted) |
+|---|---|---|
+| IoU | 0.548 | **0.806** |
+| recall | 0.613 | **0.959** |
+| precision | 0.839 | 0.835 |
+| recall **inside** operator-marked faults | 0.302 | **0.954** |
+| recall elsewhere | 0.675 | 0.960 |
+
+Committed verbatim at `ml/training/solar/thermal/checkpoints/eval_module_segmenter_block072_val.json` (+ `..._0.1.0.json` for the bar). Harness: `scripts/eval_module_segmenter_vs_truth.py` (#497), which scores **through `segment()` at its served 0.6 threshold** — not the trainer's in-loop 0.5-on-tiles metric, which is a different number for the same weights.
+
+### The finding worth recording is the ablation, not the promotion
+
+Two arms were trained and scored side by side. Trained on the **new corpus alone** — `block072_rows_v1`, the newest, most relevant, fault-carrying data, and the intuitive choice — the model **beats the bar** (IoU 0.819 / recall 0.927) **and** paints panels onto **4 of 4** held-out bare-ground frames, up to **55% of a frame**, while its January IoU collapses 0.882 → 0.387.
+
+That is the original desert-firing failure (100% of 24,462 detections on hot desert, `panel-segmentation-gap-2026-07-15.md`) resurrected — and **a val split with no negatives in it is structurally blind to it**. `block072_rows_v1` contains zero bare-ground frames. The single-arm run would have passed every item on the checklist.
+
+**Proposed checklist amendment (not yet applied):** under **Evaluation**, the held-out split must be shown to contain the **negative class** the model can fail on, or the promotion must name what its held-out cannot see. "Held-out is cross-distribution" already gestures at this; it does not catch a held-out split that is cross-distribution *and* silent on the failure mode that matters.
+
+### Honest scope caveats
+
+- **One site, three flights, one aircraft, one operator, one labeller** (no inter-rater agreement). Two seasons and two tracker tilts — the failure most likely to bite first — but **not** site-general. `-shadow` requires held-out **SITE** and is blocked on data that does not exist yet.
+- **Label-derivation circularity was checked, not assumed.** Truth is drawn in ink on the same JPEGs the °C is extracted from, so a model could score well by tracing the operator's pen. The extracted °C arrays are **bit-identical** between marked and unmarked copies (max |ΔT| 0.0000 K across 24k ink pixels on all 9 held-out frames), and re-scoring on the unmarked originals reproduces the metrics exactly.
+- **Selection is the LAST epoch, not best-val** — the val split *is* the reported bar, so best-val selection would be selecting on the test set. Enforced in code and mutation-tested (#497).
+- **Known regression, bounded and measured through its consumer:** 0.2.0 paints 1,334 px (0.4%) on one held-out bare-ground frame where 0.1.0 painted none. That becomes 2 blobs past `MIN_ROW_AREA_PX`, **0** past `plausible_rows`, **0** module crops.
+- **Untested: July bare ground.** The block-072 flights start and end on-array; no off-array frames exist on disk. Every negative above is January.
+
+### Checklist status
+
+- **Code** — `_version.py` `"segment"` row and `module_segmenter._DEFAULT_CKPT` moved **together** (verified at runtime: served file sha256 == the trained arm, registry string == filename). `from_pretrained` still raises rather than random-inits (#409).
+- **Data** — `MANIFEST.json` committed for both corpora; tiles never committed (ADR-0032). Normalisation percentiles are asserted identical across both adapters and `NORM_PCTL` by test.
+- **Evaluation** — held-out eval JSON committed; `scripts/smoke_test_detect_e2e.py` reports **`SILENT_EXC (candidate): 0`**, SOLAR PASS (the pre-existing METHANE_TDLAS scaffold gap is unchanged, per the 75th/77th follow-ups).
+- **Documentation** — `ml/cards/solar/thermal/module_segmenter.md` **created**; the component had **no model card at all** despite being version-stamped into every detection's `model_version` and read by the publishability gate. That absence is itself a finding: the card discipline covered heads, and this component is not a head.
+- **Deferred** — the `reviewer`-agent run on the diff. Recorded here as the follow-up item, per the checklist's own "cannot be satisfied at commit time" clause.
+
+**No new event types**: no new audit-log event types introduced.

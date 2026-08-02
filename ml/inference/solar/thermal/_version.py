@@ -101,7 +101,14 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # stamped into each detection's model_version as a `segment:` component
     # (see _combine_model_versions), which is the ONLY way the publishability
     # gate can see a component that emits no records of its own.
-    "segment":  ModelVersion("module_segmenter", "0.1.0", "candidate"),
+    #
+    # 0.2.0 (2026-08-02) retrains on BOTH corpora — permian_modules_v1 (January,
+    # fault-free, 17 bare-ground negatives) AND block072_rows_v1 (July, operator-
+    # marked faults). On the 9 held-out block-072 frames, through segment(): IoU
+    # 0.548 -> 0.806, recall 0.613 -> 0.959, and recall inside marked faults 0.302
+    # -> 0.954, i.e. it no longer goes blind exactly where a fault is. Stays
+    # -candidate: one site, one aircraft, one labeller.
+    "segment":  ModelVersion("module_segmenter", "0.2.0", "candidate"),
     # NOT A PER-FRAME HEAD, but it DOES emit SolarDetection records — the first
     # key of that shape, which is why HEAD_KEYS/NON_HEAD_KEYS below now say what
     # they actually mean.

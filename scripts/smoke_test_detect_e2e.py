@@ -38,6 +38,15 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+# The summary prints ✓ / ⓘ, and the Windows console is cp1252 — without this the run
+# does all its work and then dies on the LAST line, taking the summary (including the
+# `SILENT_EXC (candidate)` count the promotion checklist reads) with it. House pattern,
+# same as tnv/detect.py::cli.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("smoke_test_detect_e2e")
 

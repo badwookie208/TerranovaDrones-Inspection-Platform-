@@ -59,7 +59,11 @@ _CKPT_DIR = (
     Path(__file__).resolve().parents[5]
     / "ml" / "training" / "solar" / "thermal" / "checkpoints"
 )
-_DEFAULT_CKPT = "module_segmenter-0.1.0-candidate.pt"
+#: ⚠️ This and the `"segment"` row in `_version.py` MUST move together. If the file
+#: says 0.2.0 and the registry says 0.1.0, every detection is stamped with a version
+#: the served weights are not — and the publishability gate is reading a label rather
+#: than a fact (the class of bug #409 was).
+_DEFAULT_CKPT = "module_segmenter-0.2.0-candidate.pt"
 
 #: Normalisation percentiles — must match scripts/adapt_permian_modules_to_npz.py.
 #: If these drift apart, the model is served an input distribution it never saw.

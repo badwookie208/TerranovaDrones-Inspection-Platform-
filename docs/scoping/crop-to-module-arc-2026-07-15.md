@@ -533,11 +533,134 @@ absorbs it — which is what it was added for.
 off-array frames exist on disk; the negatives above are January. Worth a deliberate
 transit capture on the next flight.
 
-⏭️ Promotion to `module_segmenter-0.2.0-candidate` is a separate PR, gated on a full
-block-072 detect A/B (the segmenter feeds every head, so a better mask moves counts
-everywhere) and on `docs/templates/candidate-promotion-checklist.md`. Note that
-`module_segmenter` has **no model card** — one must be written as part of that
-promotion.
+### The block-072 detect A/B — what the platform does differently (2026-08-02)
+
+Both arms: the same 1,455 R-JPEG frames, the same code, **only the segmenter
+checkpoint differs**. Run in parallel from two git worktrees.
+
+| | shipped 0.1.0 | retrained 0.2.0 |
+|---|---|---|
+| module observations | 29,834 | **75,290** (×2.5) |
+| modules per frame | 20.5 | **51.7** |
+| hotspot detections | 197 | 1,004 (×5.1) |
+| **hotspot flag rate** | 0.66% | **1.33%** |
+| uniform findings reported | 5 | 6 |
+| largest uniform cluster | 26 modules | 48 modules |
+| operator-marked regions covered | 3 / 4 | 3 / 4 |
+| detections inside marked regions | 18 | 64 |
+
+🟢 **Coverage is the story.** A frame at this altitude holds **~110 modules** (measured
+2026-08-01). The shipped segmenter was examining **20.5**; the retrain examines
+**51.7** — still conservative, but 2.5× closer to the truth. Everything downstream was
+being computed over roughly a fifth of the array.
+
+🟢 **The flag rate moves INTO the expected band.** 0.66% → **1.33%**, against the
+**1–3%** a real site runs. The shipped model was *under*-flagging largely because it
+was barely looking.
+
+🔴 **But detections grew ×5.1 while coverage grew ×2.5** — the per-module flag rate
+doubled, so this is not simply "more modules examined". Two readings remain open:
+crops now cover whole modules rather than their centres (more area, more chance of a
+hot region), or the recovered edges bring in ground-coupled pixels. **Not resolved.**
+
+**RESOLVED 2026-08-02 — the flag-rate doubling is COMPOSITION, not degradation.**
+40 frames, both segmenters, every crop routed through the production
+`_gated_module_verdict`:
+
+| crop set | n | flag rate |
+|---|---|---|
+| shared (both arms) | 509 | 1.18% -> **1.18%** (exactly flat) |
+| **new-only (0.2.0 recovered it)** | 1,773 | **2.59%** |
+| lost (0.1.0 only) | 176 | 1.70% |
+
+**The increase is ENTIRELY composition.** New-only crops are **78% of all crops** and
+flag at **2.2x the shared rate**, while the shared set does not move at all. The mask
+change does NOT make previously-found modules flag more.
+
+⚠️⚠️ **CORRECTION of my own first answer.** I initially reported shared 1.38% ->
+1.77% and attributed the rise to crops being 1.75x larger. That was an artifact of MY
+HARNESS: I passed `vis_crop=None` to `_gated_module_verdict`, which **fails open on
+the reflection AND ground gates** -- i.e. I measured a candidate false-positive
+mechanism with the test for it switched off. Worse, my second attempt passed the wrong
+argument to `warp_visible_to_crop` and a bare `except Exception` swallowed the error
+and silently restored fail-open, so two consecutive runs reproduced the wrong number
+byte-for-byte and looked like confirmation. The tell was that `ground` never once
+appeared in the drop-reason histogram. With the gates genuinely running (`ground` = 4
+and 12) the crop-size effect vanishes completely.
+
+Two expectations DROPPED on measurement: (a) "new crops are frame-edge junk" -- edge
+crops fall **53.9% -> 31.1%** and new-only are only 26.3% edge, so the new mask is MORE
+interior; (b) "the extra flags are weak" -- dT distributions are near-identical
+(p10 10.2 -> 10.5, p50 13.3 -> 14.2) and new-only crops supply ~86% of the new arm's
+detections, so they are the same strength.
+
+⚠️ **STILL OPEN: why the newly-found modules flag 1.8x more.** Either they are
+**enriched in real faults** -- the designed effect, since 0.1.0's recall inside marked
+faults was 0.302 vs 0.675 elsewhere, so what it missed is disproportionately faulty --
+or they are **intrinsically harder modules** yielding more false positives. Reading 1
+has the stronger prior but is NOT proven here, and the 4 marked regions are not
+exhaustive ground truth so they cannot arbitrate. **Resolution is operator
+adjudication of a sample of new-only detections.**
+
+
+🔴 **The growth is NOT concentrated where the confirmed faults are** — in-region
+detections rose ×3.6 against ×5.1 overall. **This A/B therefore supports no precision
+claim in either direction**: the 4 marked regions are not exhaustive ground truth for
+the block (it also carries hotspots and diodes elsewhere), so "spread out" is not the
+same as "false".
+
+⚠️ **Region 4 (34 × 8 m) is missed by BOTH arms** — a pre-existing gap, not a
+regression introduced by the promotion.
+
+⚠️ **Counts feed the loss model.** A ×5.1 detection count and a ×1.85 largest-cluster
+size move reported annual loss materially. Nothing publishes (`-candidate` ⇒
+unpublishable), but any figure quoted from a pre-0.2.0 run is not comparable to one
+taken after it.
+
+⚠️ **Harness note, recorded because it nearly became a finding:** the first run of the
+comparison reported **0 detections in every fault region, for both arms**. That is
+impossible — the shipped arm is known to cover those regions — and the contradiction
+is what exposed it: the extractor guessed at nested geometry keys while the records
+carry bare top-level `lat`/`lon`. "Both arms score zero" reads like a discovery and
+was a bug.
+
+### ⛔ RETRACTED 2026-08-02 — the ground gate is NOT blind at this site
+
+I looked at the RGB panels on the v5 adjudication cards, saw green vegetation between
+the rows, and reasoned that `is_ground_crop` must fail open on it: the rule needs
+OpenCV hue in **[5,35]** (tan/brown) and green sits at 40-80, so it cannot fire on
+vegetation *by construction*. That is true as a statement about the rule, and it was
+the wrong conclusion about this site. Measured over 24 frames:
+
+| | |
+|---|---|
+| ground pixels reading as GREEN | **0.0%** |
+| ground pixels reading as DIRT | 67.3% |
+| neither (dark / inter-row shadow) | 32.6% |
+| **pure-ground crops rejected by `is_ground_crop`** | **287 / 316 = 90.8%** |
+| median dirt-rule coverage on those crops | 86.2% (Mode 1 needs 55%) |
+
+Test 2 is the one that counts: real module boxes slid perpendicular into the row gap
+and kept only when the panel mask says they hold **no panel at all**, then handed to
+the real gate. It rejects **90.8%** of them.
+
+**What I mistook for green is olive/khaki dry growth over tan soil, and hue 35 is
+already yellow-green — so it lands INSIDE the gate's window.** The RGB panel looked
+green to me; the pixels are not.
+
+⚠️ **This does NOT clear the risk for [[multi-site-generalisation]], it relocates
+it.** The 0.0% green figure means the vegetation case is **untested here, not safe**:
+the hue cliff at 40-80 is real and a genuinely green site (Galloway OH) would still
+walk straight through the gate. What changed is that block 072 is not an instance of
+it, so this cannot be a contributor to the flag-rate increase.
+
+🔎 **Residual worth keeping:** 9.2% of pure-ground crops (29 of 316) survive the gate,
+and 32.6% of ground pixels are "neither" — the inter-row SHADOW, which is too dark to
+clear `V >= 100`. A crop dominated by shadow rather than sunlit dirt does not reach
+the 55% threshold and is not rejected. That is a shadow blind spot, not a vegetation
+one.
+
+⏭️ `module_segmenter` had **no model card** at all; the promotion writes it.
 
 ## Related
 

@@ -149,6 +149,32 @@ def test_default_selection_is_last_epoch(tmp_path):
     assert _states_equal(got, cfg["_last_epoch_state"])
 
 
+@pytest.mark.parametrize("script", ["train_module_segmenter_permian.py",
+                                    "eval_module_segmenter_vs_truth.py"])
+def test_help_survives_a_cp1252_console(script):
+    """`--help` must not die on the operator's own terminal.
+
+    Both scripts' help text is their module docstring, and those docstrings carry
+    ⚠ / → / em-dashes. On the Windows console (cp1252) argparse writes help to
+    stdout and raises UnicodeEncodeError *before printing anything* — the script
+    appears simply broken. Reproduced here by forcing the encoding, so the guard
+    fails on a Linux runner too rather than only where the bug bites.
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    p = subprocess.run([sys.executable, str(repo / "scripts" / script), "--help"],
+                       capture_output=True, env=env, cwd=str(repo))
+    assert p.returncode == 0, (
+        f"{script} --help failed on a cp1252 console:\n"
+        f"{p.stderr.decode('utf-8', 'replace')[-800:]}"
+    )
+
+
 def test_block072_manifest_pins_a_val_only_bar():
     """The bar must be reproducible off this machine, not just on the labeller's.
 
@@ -196,3 +222,10 @@ def test_driver_default_does_not_overwrite_the_served_checkpoint():
 
     assert mod.DEFAULT_OUT_NAME != mod.SERVED_NAME
     assert not mod.DEFAULT_OUT_NAME.startswith("module_segmenter-0.")
+
+    # SERVED_NAME must TRACK the served checkpoint, not a copy of its name at the
+    # time this was written. A duplicated literal keeps guarding 0.1.0 after 0.2.0
+    # is promoted — guarding the wrong file while still reading as correct.
+    from ml.inference.solar.thermal.models.module_segmenter import _DEFAULT_CKPT
+
+    assert mod.SERVED_NAME == _DEFAULT_CKPT
