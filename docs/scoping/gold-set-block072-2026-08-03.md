@@ -104,6 +104,51 @@ cell floor*, and does the shipped pipeline find them?
 ⛔ **This gold set cannot license `-prod` on its own.** One site, one operator, one
 labeller. It can only retire the *data-blocked* explanation.
 
+## Blindness — what it means, and where it still applies
+
+**Blind labelling means the labeller marks defects BEFORE seeing what the detector
+found.** It matters because a labeller who reads the detections first gets **anchored**:
+primed to confirm what was flagged, and not primed to hunt where the model stayed silent.
+The ground truth becomes partly a copy of the predictions, and recall then looks
+excellent *by construction* — in the limit, if every mark came from a detection, recall
+is 100% and means nothing. R1 states its blindness for exactly this reason.
+
+### Stratum B (the 37 marked frames): NOT blind, but independent — and it is measurable
+
+The marks were drawn **after** the first adjudication round (the marked-set note reads
+*"36 real faults vs 10 reflections (was 1 vs 4)"*, referencing the v4 card results), so
+the operator had seen detector output. Strictly, not blind.
+
+**But anchoring is testable, and the test clears these marks.** If they were copied from
+detections, nearly every mark would sit on one. Measured in pixel space through the real
+gate:
+
+* **12 of 36 marks have NO detection at all**, including **all 7 dead strings** — which
+  the hotspot head cannot produce **by design** (it segments hot regions *within* a crop;
+  a uniformly hot module offers none)
+* 15 more are `below_floor` — detected internally, never surfaced as findings
+* only **7** correspond to something the pipeline actually reports
+
+**A labeller copying the detector's output could not have produced 7 dead strings and 4
+hotspots it never flagged.** The marks contain faults the detector is structurally
+incapable of showing.
+
+⇒ Record stratum B as *"operator-marked after seeing v1–v4 adjudication output;
+independence evidenced by 12 of 36 marks having no corresponding detection"*. State it;
+do not claim blindness it does not have.
+
+### Stratum A: blindness is still achievable, and this is where it counts
+
+The ~40 systematically sampled frames **have not been labelled, and their detections have
+not been looked at.** So stratum A can be genuinely blind, and it is the stratum whose
+precision and recall could move `-prod`.
+
+⛔ **Operating rule when labelling stratum A: work from the raw thermal renders only. Do
+NOT open adjudication cards, detection overlays, or `raw_anomalies.json` for those frames
+first.** That single discipline is what makes the resulting numbers evidence rather than
+an echo. If it is broken for any frame, mark that frame anchored rather than discarding
+the whole stratum.
+
 ## Phases
 
 * **PR-0 — converter + manifest.** `scripts/adapt_block072_marks_to_gold_set.py`:
@@ -117,12 +162,9 @@ labeller. It can only retire the *data-blocked* explanation.
 
 ## Open questions
 
-1. **Were the 072 marks drawn BLIND to detector output?** R1's README makes blindness
-   explicit — *"the labeller did not see the detector's output first, so recall is real
-   and not anchored to the model"*. The 072 marks were drawn 2026-08-01, before the v5/v6
-   adjudication cards existed, which is encouraging but **not the same as confirmed.**
-   ⛔ **Settle this before scoring.** If the marks were drawn while looking at detections,
-   stratum B's recall is anchored and must be labelled as such.
+1. ~~**Were the 072 marks drawn BLIND to detector output?**~~ ✅ **ANSWERED 2026-08-03
+   — not blind, but demonstrably independent.** See the section below; it is settled and
+   testable rather than recalled.
 2. **Label unit for multi-module faults.** R1 used **one polygon per affected module**. A
    dead string spans ~30 modules and was marked as one region. Split to modules (matches
    R1, and matches how `n_distinct_modules` bills) or keep as-drawn (matches what the
