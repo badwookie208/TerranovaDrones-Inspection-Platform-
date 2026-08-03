@@ -15,10 +15,21 @@ write (already in the platform's dev surface; not a new dep).
 
 **IEC gating**. Per IEC TS 62446-3 §6.2 + the paper form's "STOP IF
 NO" markers, the wizard refuses to mark the checklist complete when
-irradiance / wind values fall outside the standard's required bands.
-Operator can override via ``--allow-noncompliant`` + a forced
-``bypass_reason`` (recorded to the audit log so compliance can review
-the override decision).
+irradiance / wind / sun-elevation values fall outside the standard's
+required bands **or are not recorded at all**. Operator can override
+via ``--allow-noncompliant`` + a forced ``bypass_reason`` (recorded to
+the audit log so compliance can review the override decision).
+
+🔴 **Unrecorded fails CLOSED (fixed 2026-08-03).** Previously only
+irradiance did; wind and sun elevation were tested as
+``is not None and > MAX``, so **absent meant PASS** — a flight where
+nobody measured the wind cleared the wind check. An unmeasured
+condition is *unverified*, not satisfied, and this gate exists to make
+conditions evidence rather than attestation. The operator who genuinely
+cannot measure has the bypass; silence must not be a second, undocumented
+one. Note the wizard PROMPTS for all four, so stored site.toml values
+are only defaults — this bites exactly when a prompt is skipped with
+nothing to fall back on.
 
 **Audit emit**. ``operator.wizard_completed`` (event #37) on every
 successful completion. Carries ``wizard_kind`` (``"preflight"``),
@@ -873,23 +884,68 @@ def _confirm_write(
 
 
 def _validate_iec(answers: WizardAnswers) -> IECValidation:
+    """Run the answers through the IEC §6.2 gate.
+
+    🔴 **Every condition fails CLOSED when unrecorded.** Until 2026-08-03 only
+    irradiance did: wind and sun elevation were checked as
+    ``is not None and > MAX``, so **absent meant PASS**. A flight where nobody
+    measured the wind cleared the wind check, and block-072 cleared the
+    sun-elevation check by having no sun elevation at all.
+
+    That is backwards for a "STOP IF NO" form. An unmeasured condition is not a
+    satisfied condition — it is an unverified one, and the whole point of the gate
+    is to make conditions *evidence* rather than an attestation. The operator who
+    genuinely cannot measure a value has a documented path: ``--allow-noncompliant``
+    with a ``bypass_reason``, which records the override to the audit log for
+    compliance to review. Silence must not be that path.
+
+    Not-recorded and out-of-band are reported as **distinct** failures, because they
+    call for different actions: go measure it, versus do not fly.
+    """
     failures: list[str] = []
-    if answers.irradiance_w_per_m2 is None or answers.irradiance_w_per_m2 < IEC_IRRADIANCE_MIN_W_M2:
+
+    if answers.irradiance_w_per_m2 is None:
+        failures.append(
+            "irradiance not recorded — IEC §6.2 requires it; measure it or pass "
+            "--allow-noncompliant with a reason"
+        )
+    elif answers.irradiance_w_per_m2 < IEC_IRRADIANCE_MIN_W_M2:
         failures.append(
             f"irradiance {answers.irradiance_w_per_m2} W/m² < "
             f"IEC §6.2 minimum {IEC_IRRADIANCE_MIN_W_M2} W/m²"
         )
-    if answers.wind_avg_m_per_s is not None and answers.wind_avg_m_per_s > IEC_WIND_AVG_MAX_M_S:
+
+    if answers.wind_avg_m_per_s is None:
+        failures.append(
+            "wind average not recorded — IEC §6.2 requires it; measure it or pass "
+            "--allow-noncompliant with a reason"
+        )
+    elif answers.wind_avg_m_per_s > IEC_WIND_AVG_MAX_M_S:
         failures.append(
             f"wind average {answers.wind_avg_m_per_s} m/s > "
             f"IEC §6.2 maximum {IEC_WIND_AVG_MAX_M_S} m/s"
         )
-    if answers.wind_gust_m_per_s is not None and answers.wind_gust_m_per_s > IEC_WIND_GUST_MAX_M_S:
+
+    if answers.wind_gust_m_per_s is None:
+        failures.append(
+            "wind gust not recorded — IEC §6.2 requires it; measure it or pass "
+            "--allow-noncompliant with a reason"
+        )
+    elif answers.wind_gust_m_per_s > IEC_WIND_GUST_MAX_M_S:
         failures.append(
             f"wind gust {answers.wind_gust_m_per_s} m/s > "
             f"IEC §6.2 maximum {IEC_WIND_GUST_MAX_M_S} m/s"
         )
-    if answers.sun_elevation_deg is not None and answers.sun_elevation_deg < IEC_SUN_ELEVATION_MIN_DEG:
+    if answers.sun_elevation_deg is None:
+        # Cheapest of the four to satisfy: the wizard derives this from the frames'
+        # own GPS + UTCAtExposure (tnv.solar_position), so "not recorded" here
+        # usually means no frames were configured yet rather than no pyranometer.
+        failures.append(
+            "sun elevation not recorded — IEC §6.2 requires it. It is DERIVED from "
+            "the frames when [detect.rjpeg_frame].frames_dir is set, so this "
+            "usually means the frames are not configured yet"
+        )
+    elif answers.sun_elevation_deg < IEC_SUN_ELEVATION_MIN_DEG:
         failures.append(
             f"sun elevation {answers.sun_elevation_deg}° < "
             f"IEC §6.2 minimum {IEC_SUN_ELEVATION_MIN_DEG}°"

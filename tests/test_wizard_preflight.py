@@ -872,3 +872,62 @@ def test_a_broken_checker_cannot_take_down_the_wizard(site_dir, monkeypatch) -> 
     result = run_wizard(site_dir, prompt=_scripted_prompt(*_clean_pass_script()),
                         audit_emit=audit_emit)
     assert result.written is True
+
+
+# ---------------------------------------------------------------------------
+# IEC gate fails CLOSED on unrecorded conditions (fixed 2026-08-03)
+# ---------------------------------------------------------------------------
+
+
+def _all_conditions_recorded(**overrides) -> WizardAnswers:
+    base = dict(irradiance_w_per_m2=750.0, wind_avg_m_per_s=3.0,
+                wind_gust_m_per_s=6.0, sun_elevation_deg=45.0)
+    base.update(overrides)
+    return WizardAnswers(**base)
+
+
+def test_all_conditions_recorded_and_in_band_passes():
+    assert validate_iec_thresholds(_all_conditions_recorded()).ok is True
+
+
+@pytest.mark.parametrize("missing", [
+    "irradiance_w_per_m2", "wind_avg_m_per_s", "wind_gust_m_per_s", "sun_elevation_deg",
+])
+def test_every_unrecorded_condition_fails_the_gate(missing):
+    """An unmeasured condition is UNVERIFIED, not satisfied.
+
+    Before 2026-08-03 only irradiance failed closed; wind and sun elevation used
+    `is not None and >`, so absent meant PASS. A flight where nobody measured the
+    wind cleared the wind check.
+    """
+    result = validate_iec_thresholds(_all_conditions_recorded(**{missing: None}))
+    assert result.ok is False, f"{missing}=None must fail the gate, not pass it"
+    assert any("not recorded" in f for f in result.failures)
+
+
+def test_unrecorded_and_out_of_band_are_distinct_failures():
+    """They call for different actions: go measure it, versus do not fly."""
+    absent = validate_iec_thresholds(_all_conditions_recorded(wind_avg_m_per_s=None))
+    too_high = validate_iec_thresholds(_all_conditions_recorded(wind_avg_m_per_s=99.0))
+    assert any("not recorded" in f for f in absent.failures)
+    assert not any("not recorded" in f for f in too_high.failures)
+    assert any("maximum" in f for f in too_high.failures)
+
+
+def test_failure_message_points_at_the_documented_escape_hatch():
+    """An operator who genuinely cannot measure must be told the supported path."""
+    result = validate_iec_thresholds(_all_conditions_recorded(wind_gust_m_per_s=None))
+    assert any("--allow-noncompliant" in f for f in result.failures)
+
+
+def test_absent_sun_elevation_mentions_that_it_is_derivable():
+    """It is derived from the frames, so the fix is usually 'configure frames_dir'."""
+    result = validate_iec_thresholds(_all_conditions_recorded(sun_elevation_deg=None))
+    msg = next(f for f in result.failures if "sun elevation" in f)
+    assert "DERIVED" in msg
+
+
+def test_all_conditions_absent_reports_all_four():
+    """One field at a time would send the operator back four times."""
+    result = validate_iec_thresholds(WizardAnswers())
+    assert len([f for f in result.failures if "not recorded" in f]) == 4
