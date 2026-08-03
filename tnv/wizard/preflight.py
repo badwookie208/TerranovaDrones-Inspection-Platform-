@@ -233,7 +233,7 @@ def run_wizard(
     # new-hire critique). Display the projected blocks + the field
     # list so the operator can catch a typo on irradiance / wind
     # before it lands on disk. Y proceeds; n aborts cleanly.
-    if not _confirm_write(prompt, fields, answers, iec):
+    if not _confirm_write(prompt, fields, answers, iec, new_doc, site_dir):
         return WizardResult(
             site_toml_path=site_toml_path,
             written=False,
@@ -646,6 +646,22 @@ _FLIGHT_FIELD_SPECS: tuple[tuple[str, str, str, float, float], ...] = (
 )
 
 
+def _configured_frames_dir(doc: dict, site_dir: Path) -> Path | None:
+    """The flight's frames directory from ``[detect.rjpeg_frame]``, or ``None``.
+
+    Relative paths resolve against the site directory, matching how the ingest
+    audit and detect stages read the same key.
+    """
+    try:
+        raw = ((doc.get("detect") or {}).get("rjpeg_frame") or {}).get("frames_dir")
+        if not raw:
+            return None
+        folder = Path(raw)
+        return folder if folder.is_absolute() else site_dir / folder
+    except Exception:
+        return None
+
+
 def _derive_sun_elevation(existing: dict, site_dir: Path):
     """Sun elevation across the flight, from the frames, or ``None``.
 
@@ -659,16 +675,11 @@ def _derive_sun_elevation(existing: dict, site_dir: Path):
     the sun angle themselves.
     """
     try:
-        frames_dir = (
-            (existing.get("detect") or {}).get("rjpeg_frame") or {}
-        ).get("frames_dir")
-        if not frames_dir:
+        folder = _configured_frames_dir(existing, site_dir)
+        if folder is None:
             return None
         from tnv.solar_position import derive_flight_sun_elevation
 
-        folder = Path(frames_dir)
-        if not folder.is_absolute():
-            folder = site_dir / folder
         return derive_flight_sun_elevation(folder)
     except Exception:
         # Never let a metadata convenience take down the pre-flight wizard.
@@ -777,11 +788,28 @@ def _ask_yes_no(
 # ---------------------------------------------------------------------------
 
 
+def _acquisition_findings(new_doc: dict, site_dir: Path | None):
+    """Plausibility findings for the block about to be written, best-effort.
+
+    Never raises: a sanity check that can break the wizard is worse than no sanity
+    check, because it turns an advisory into an outage.
+    """
+    try:
+        from tnv.acquisition_check import check_acquisition
+
+        frames = _configured_frames_dir(new_doc, site_dir) if site_dir else None
+        return check_acquisition(new_doc, frames_dir=frames)
+    except Exception:
+        return ()
+
+
 def _confirm_write(
     prompt: Callable[[str], str],
     fields: tuple[str, ...],
     answers: WizardAnswers,
     iec: IECValidation,
+    new_doc: dict | None = None,
+    site_dir: Path | None = None,
 ) -> bool:
     """Display the projected fields + ask for write confirmation.
 
@@ -816,6 +844,26 @@ def _confirm_write(
             else f"{answers.aircraft_model} (s/n {answers.aircraft_serial})"
         )
         print(f"[acquisition] aircraft profile applied: {label}")
+
+    # Plausibility pass over the values about to land. These are ADVISORY — the
+    # operator may have genuinely measured an unusual number, and only they can
+    # say. Surfacing them here is the last point before the values start driving
+    # every temperature in the flight.
+    if new_doc is not None:
+        findings = _acquisition_findings(new_doc, site_dir)
+        if findings:
+            errors = sum(1 for f in findings if f.severity == "error")
+            print(
+                f"\n{len(findings)} acquisition value(s) look wrong"
+                + (f" — {errors} physically impossible" if errors else "")
+                + ":"
+            )
+            for f in findings:
+                print(f"  {f}")
+            print(
+                "  These do not block the write. They DO change every derived "
+                "temperature, so correct them if they are placeholders."
+            )
     return _ask_yes_no(prompt, "Write to site.toml?", default_yes=True)
 
 

@@ -819,3 +819,56 @@ def test_provenance_reaches_the_audit_payload(site_dir, monkeypatch, tmp_path) -
     run_wizard(site_dir, prompt=_scripted_prompt(*_script_accepting_derived_sun()),
                audit_emit=spy)
     assert any(d.get("sun_elevation_from_frames") is True for d in captured)
+
+
+# ---------------------------------------------------------------------------
+# Acquisition plausibility findings surfaced at confirm-before-write (PR-2)
+# ---------------------------------------------------------------------------
+
+
+def _script_with_bad_humidity() -> tuple[str, ...]:
+    """Clean-pass script; the implausible value is injected into site.toml."""
+    return _clean_pass_script()
+
+
+def test_placeholder_zeros_are_surfaced_before_write(site_dir, capsys) -> None:
+    """rh_percent = 0.0 must be shown to the operator, not silently written."""
+    with open(site_dir / "site.toml", "a", encoding="utf-8") as f:
+        f.write('\n[acquisition]\nrh_percent = 0.0\npressure_hpa = 0.0\n')
+
+    run_wizard(site_dir, prompt=_scripted_prompt(*_clean_pass_script()),
+               audit_emit=audit_emit)
+    out = capsys.readouterr().out
+    assert "rh_percent" in out and "pressure_hpa" in out
+    assert "physically impossible" in out
+
+
+def test_findings_do_not_block_the_write(site_dir) -> None:
+    """These are advisory. The operator may have measured something unusual."""
+    with open(site_dir / "site.toml", "a", encoding="utf-8") as f:
+        f.write('\n[acquisition]\nrh_percent = 0.0\n')
+
+    result = run_wizard(site_dir, prompt=_scripted_prompt(*_clean_pass_script()),
+                        audit_emit=audit_emit)
+    assert result.written is True
+
+
+def test_healthy_config_prints_no_findings_block(site_dir, capsys) -> None:
+    """A checker that shouts on healthy input gets ignored, and then catches nothing."""
+    run_wizard(site_dir, prompt=_scripted_prompt(*_clean_pass_script()),
+               audit_emit=audit_emit)
+    out = capsys.readouterr().out
+    assert "look wrong" not in out
+
+
+def test_a_broken_checker_cannot_take_down_the_wizard(site_dir, monkeypatch) -> None:
+    """An advisory that can crash the wizard is worse than no advisory."""
+    import tnv.acquisition_check as ac
+
+    def explode(*a, **k):
+        raise RuntimeError("checker bug")
+    monkeypatch.setattr(ac, "check_acquisition", explode)
+
+    result = run_wizard(site_dir, prompt=_scripted_prompt(*_clean_pass_script()),
+                        audit_emit=audit_emit)
+    assert result.written is True
