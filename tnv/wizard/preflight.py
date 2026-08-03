@@ -114,6 +114,12 @@ class WizardAnswers:
     calibration_date_utc: str | None = None
     nuc_last_done_utc: str | None = None
     distance_to_target_m: float | None = None
+    # True when the operator accepted a sun elevation DERIVED from the frames'
+    # own GPS + UTCAtExposure rather than typing one. Mirrors
+    # ``flight_fields_from_kmz``: compliance needs to know whether an IEC gate
+    # value was computed from the flight or estimated by a person, because the
+    # two fail in different ways.
+    sun_elevation_from_frames: bool = False
 
 
 @dataclass(frozen=True)
@@ -405,11 +411,28 @@ def _collect_answers(
         default=_coerce_float(existing_acq.get("wind_gust_m_per_s")),
         min_value=0.0, max_value=40.0,
     )
-    sun_elevation = _ask_float(
+    # Sun elevation is the one IEC gate value that is EXACTLY computable from the
+    # frames themselves (their GPS + true UTC), so offer the derived number as the
+    # default rather than making the operator estimate it. The derived value wins
+    # over any existing site.toml value: it comes from THIS flight, whereas a
+    # stored one may be left over from a previous flight at the same site.
+    derived_sun = _derive_sun_elevation(existing, site_dir)
+    stored_sun = _coerce_float(existing_acq.get("sun_elevation_deg"))
+    if derived_sun is not None:
+        _emit(prompt, f"    computed from frames: {derived_sun.summary()}")
+        _emit(prompt, f"    using the MINIMUM ({derived_sun.gate_value_deg:.1f}°) — "
+                      f"the IEC criterion is a floor, so the lowest frame governs")
+        if stored_sun is not None and abs(stored_sun - derived_sun.gate_value_deg) > 2.0:
+            _emit(prompt, f"    ⚠ site.toml currently says {stored_sun:.1f}° — "
+                          f"that disagrees with the frames by "
+                          f"{abs(stored_sun - derived_sun.gate_value_deg):.1f}°")
+    sun_default = derived_sun.gate_value_deg if derived_sun is not None else stored_sun
+    sun_elevation, sun_accepted = _ask_float_with_default_tag(
         prompt, f"B Sun elevation [°; ≥{IEC_SUN_ELEVATION_MIN_DEG:.0f}]",
-        default=_coerce_float(existing_acq.get("sun_elevation_deg")),
+        default=sun_default,
         min_value=0.0, max_value=90.0,
     )
+    sun_from_frames = bool(derived_sun is not None and sun_accepted)
     notes = _ask_string(
         prompt, "C Post-flight notes (optional; affects interpretation)",
         default="",
@@ -425,6 +448,7 @@ def _collect_answers(
         wind_avg_m_per_s=wind_avg,
         wind_gust_m_per_s=wind_gust,
         sun_elevation_deg=sun_elevation,
+        sun_elevation_from_frames=sun_from_frames,
         post_flight_notes=notes,
         noncompliant_override=bool(allow_noncompliant and bypass_reason.strip()),
         bypass_reason=bypass_reason.strip(),
@@ -622,6 +646,35 @@ _FLIGHT_FIELD_SPECS: tuple[tuple[str, str, str, float, float], ...] = (
 )
 
 
+def _derive_sun_elevation(existing: dict, site_dir: Path):
+    """Sun elevation across the flight, from the frames, or ``None``.
+
+    Best-effort by design. Every failure path — no configured frames dir, the
+    folder is gone, no GPS, no ``UTCAtExposure`` — returns ``None`` so the wizard
+    falls back to asking the operator, which is exactly today's behaviour.
+
+    ⚠️ Deliberately NOT a hard gate. This value is an *aid* to the operator; the
+    IEC gate itself still runs on whatever value they confirm. A derivation that
+    cannot run must never block a flight, because the operator can always measure
+    the sun angle themselves.
+    """
+    try:
+        frames_dir = (
+            (existing.get("detect") or {}).get("rjpeg_frame") or {}
+        ).get("frames_dir")
+        if not frames_dir:
+            return None
+        from tnv.solar_position import derive_flight_sun_elevation
+
+        folder = Path(frames_dir)
+        if not folder.is_absolute():
+            folder = site_dir / folder
+        return derive_flight_sun_elevation(folder)
+    except Exception:
+        # Never let a metadata convenience take down the pre-flight wizard.
+        return None
+
+
 def _collect_flight_from_kmz(
     prompt: Callable[[str], str],
     mission: "DjiMissionTemplate",
@@ -749,6 +802,11 @@ def _confirm_write(
         print(
             "[flight] fields accepted from KMZ: "
             + ", ".join(answers.flight_fields_from_kmz)
+        )
+    if answers.sun_elevation_from_frames:
+        print(
+            "sun_elevation_deg computed from the frames' GPS + UTCAtExposure "
+            "(not typed)"
         )
     if answers.aircraft_serial:
         label = (
@@ -1032,6 +1090,11 @@ def _emit_wizard_event(
                 "kmz_parsed": result.kmz_parsed,
                 "flight_fields_from_kmz": list(
                     result.answers.flight_fields_from_kmz
+                ),
+                # Whether the IEC sun-elevation gate ran on a value computed
+                # from the flight's own frames or one a person estimated.
+                "sun_elevation_from_frames": (
+                    result.answers.sun_elevation_from_frames
                 ),
                 "noncompliant_override": (
                     result.answers.noncompliant_override

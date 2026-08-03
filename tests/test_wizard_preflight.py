@@ -692,3 +692,130 @@ def test_preflight_intake_completed_example_parses_as_toml() -> None:
     assert "flight" in doc
     # Load-bearing checklist field that unlocks tnv.analyze.
     assert doc["pre_flight_gate"].get("checklist_completed") is True
+
+
+# ---------------------------------------------------------------------------
+# Sun elevation derived from the frames (PR-1 of the intake auto-population arc)
+# ---------------------------------------------------------------------------
+
+
+def _fake_derivation(min_deg=67.0, median_deg=69.2, max_deg=71.0):
+    """A stand-in FlightSunElevation. The astronomy itself is covered by
+    tests/test_solar_position.py; these tests cover the WIRING."""
+    from datetime import datetime, timezone
+
+    from tnv.solar_position import FlightSunElevation
+    return FlightSunElevation(
+        min_deg=min_deg, median_deg=median_deg, max_deg=max_deg,
+        n_frames_used=25,
+        first_utc=datetime(2026, 7, 31, 17, 35, 43, tzinfo=timezone.utc),
+        last_utc=datetime(2026, 7, 31, 17, 59, 43, tzinfo=timezone.utc),
+        lat_deg=32.1125, lon_deg=-102.5557,
+    )
+
+
+def _script_accepting_derived_sun() -> tuple[str, ...]:
+    """Clean-pass script, but pressing Enter at the sun prompt to accept."""
+    lines = list(_clean_pass_script())
+    lines[8] = ""   # B sun_elevation -> accept the offered default
+    return tuple(lines)
+
+
+def _add_frames_dir(site_dir: Path, frames_dir: str) -> None:
+    with open(site_dir / "site.toml", "a", encoding="utf-8") as f:
+        f.write(f'\n[detect.rjpeg_frame]\nframes_dir = "{frames_dir}"\n')
+
+
+def test_sun_elevation_default_comes_from_the_frames(site_dir, monkeypatch) -> None:
+    """Enter at the sun prompt accepts the DERIVED value, not a typed one."""
+    _add_frames_dir(site_dir, "D:/DCIM/whatever")
+    import tnv.solar_position as sp
+    monkeypatch.setattr(sp, "derive_flight_sun_elevation", lambda *a, **k: _fake_derivation())
+
+    result = run_wizard(
+        site_dir,
+        prompt=_scripted_prompt(*_script_accepting_derived_sun()),
+        audit_emit=audit_emit,
+    )
+    assert result.written is True
+
+    import tomllib
+    with open(site_dir / "site.toml", "rb") as f:
+        doc = tomllib.load(f)
+    # The MINIMUM is what lands, because the IEC criterion is a floor.
+    assert doc["acquisition"]["sun_elevation_deg"] == 67.0
+    assert result.answers.sun_elevation_from_frames is True
+
+
+def test_typed_sun_elevation_is_not_marked_as_derived(site_dir, monkeypatch) -> None:
+    """Provenance must track how the value was OBTAINED, not what it equals.
+
+    Mirrors the KMZ rule: a typed value that happens to match the derived one
+    still counts as typed, because the operator took responsibility for it.
+    """
+    _add_frames_dir(site_dir, "D:/DCIM/whatever")
+    import tnv.solar_position as sp
+    monkeypatch.setattr(sp, "derive_flight_sun_elevation", lambda *a, **k: _fake_derivation())
+
+    script = list(_clean_pass_script())
+    script[8] = "67.0"    # types the SAME number the derivation offered
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*script), audit_emit=audit_emit)
+
+    assert result.answers.sun_elevation_deg == 67.0
+    assert result.answers.sun_elevation_from_frames is False
+
+
+def test_no_frames_dir_leaves_behaviour_unchanged(site_dir) -> None:
+    """Sites without a configured frames dir behave exactly as before."""
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*_clean_pass_script()), audit_emit=audit_emit)
+    assert result.written is True
+    assert result.answers.sun_elevation_deg == 45.0
+    assert result.answers.sun_elevation_from_frames is False
+
+
+def test_derivation_failure_never_blocks_the_wizard(site_dir, monkeypatch) -> None:
+    """A convenience must not be able to take down the pre-flight gate."""
+    _add_frames_dir(site_dir, "D:/DCIM/whatever")
+    import tnv.solar_position as sp
+
+    def explode(*a, **k):
+        raise OSError("SD card yanked mid-read")
+    monkeypatch.setattr(sp, "derive_flight_sun_elevation", explode)
+
+    result = run_wizard(
+        site_dir, prompt=_scripted_prompt(*_clean_pass_script()), audit_emit=audit_emit)
+    assert result.written is True
+    assert result.answers.sun_elevation_deg == 45.0
+    assert result.answers.sun_elevation_from_frames is False
+
+
+def test_disagreement_with_stored_value_is_surfaced(site_dir, monkeypatch, capsys) -> None:
+    """A stored value that contradicts the frames must be shown, not silently replaced."""
+    _add_frames_dir(site_dir, "D:/DCIM/whatever")
+    with open(site_dir / "site.toml", "a", encoding="utf-8") as f:
+        f.write('\n[acquisition]\nsun_elevation_deg = 41.0\n')
+    import tnv.solar_position as sp
+    monkeypatch.setattr(sp, "derive_flight_sun_elevation", lambda *a, **k: _fake_derivation())
+
+    run_wizard(site_dir, prompt=_scripted_prompt(*_script_accepting_derived_sun()),
+               audit_emit=audit_emit)
+    out = capsys.readouterr().out
+    assert "41.0" in out and "disagrees" in out
+
+
+def test_provenance_reaches_the_audit_payload(site_dir, monkeypatch, tmp_path) -> None:
+    """Compliance must be able to tell a computed gate value from an estimated one."""
+    _add_frames_dir(site_dir, "D:/DCIM/whatever")
+    import tnv.solar_position as sp
+    monkeypatch.setattr(sp, "derive_flight_sun_elevation", lambda *a, **k: _fake_derivation())
+
+    captured: list[dict] = []
+
+    def spy(*args, **kwargs):
+        captured.append(kwargs.get("details") or {})
+
+    run_wizard(site_dir, prompt=_scripted_prompt(*_script_accepting_derived_sun()),
+               audit_emit=spy)
+    assert any(d.get("sun_elevation_from_frames") is True for d in captured)
