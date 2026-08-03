@@ -15,6 +15,11 @@ Schema mirrors the operator-supplied subset of ``site.toml``:
   [site]                      -- name, capacity_mw, location
   [operator]                  -- pilot, pilot_credential, aircraft
   [terra_exports]             -- radiometric_tif, rgb_tif, at_report_pdf
+                                 On promote, radiometric_tif is ALSO mirrored to
+                                 ``[detect.validated_ortho].ortho_path`` — the key
+                                 detect actually reads. Writing only
+                                 ``[terra_exports]`` left the panel's output
+                                 invisible to the pipeline until 2026-08-03.
   [acquisition]               -- ambient C, wind, reflected, plus
                                  irradiance_readings table (list of
                                  ``{time: "HH:MM", w_per_m2: int}``)
@@ -383,6 +388,27 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
             "at_report_pdf": draft.at_report_pdf_path,
         }
     )
+
+    # Bridge the Terra panel to the key detect actually reads.
+    #
+    # Until 2026-08-03 these three paths were written to [terra_exports] and stopped
+    # there: detect's ortho branch requires ``[detect.validated_ortho].ortho_path``
+    # (tnv/detect.py:176) and NOTHING wrote it, so an operator could fill in the
+    # Terra Exports panel and have the pipeline never see the file. The intake
+    # never touched the [detect] block at all.
+    #
+    # Two deliberate limits on how far this goes:
+    #   * ``ortho_path`` is mirrored whenever a radiometric TIF is supplied. That is
+    #     harmless on its own — the table is only consulted when ``source_type``
+    #     selects the ortho branch.
+    #   * ``source_type`` is set ONLY when the operator has not already chosen one.
+    #     Overwriting an explicit ``rjpeg_frame`` because a stale TIF path lingered
+    #     in the draft would silently redirect the whole run to a different source.
+    if draft.radiometric_tif_path:
+        out.setdefault("detect", {})
+        out["detect"].setdefault("validated_ortho", {})
+        out["detect"]["validated_ortho"]["ortho_path"] = draft.radiometric_tif_path
+        out["detect"].setdefault("source_type", "validated_ortho")
 
     out["acquisition"]["ambient_c_takeoff"] = float(draft.ambient_c_takeoff)
     out["acquisition"]["ambient_c_landing"] = float(draft.ambient_c_landing)
