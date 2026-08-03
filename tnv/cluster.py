@@ -45,6 +45,8 @@ audit emit.
 """
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -157,6 +159,49 @@ class ClusteredAnomaly:
     cluster_size: int
     centroid_lat: float
     centroid_lon: float
+
+
+def derive_yoy_tolerance_m(
+    current_rtk: dict | None, prior_rtk: dict | None,
+) -> tuple[float, dict]:
+    """Dedup tolerance for matching anomalies ACROSS two inspections.
+
+    :func:`derive_spatial_tolerance_m` answers "how far apart can two detections be
+    and still be the same module *within one flight*". Year-over-year matching is a
+    different question, because **two independent position errors are involved** —
+    this year's and last year's — and the tolerance has to cover the error in their
+    *difference*.
+
+    Combined in quadrature (``sqrt(a² + b²)``), the standard treatment for two
+    independent uncertainties. Two useful properties fall out for free:
+
+    * ``sqrt(a² + b²) >= max(a, b)`` always, so a **mixed pair can never claim the
+      tighter year's accuracy** — an RTK flight matched against a non-RTK one
+      degrades, which is the honest direction and exactly what the RTK-tier scope
+      required.
+    * Floored at :data:`MODULE_WIDTH_M`, so the same module still matches itself
+      across years even with two perfect receivers.
+
+    ⚠️ Judgment call, stated as one: a linear sum (``a + b``) would be the strict
+    worst case and RSS is the expected case. RSS is chosen because the two flights'
+    GPS errors are genuinely independent, but the alternative is defensible and this
+    should be revisited if real year-over-year data shows matches being missed.
+
+    ⚠️ Note this is TIGHTER than the historical hardcoded 5.0 m default for a
+    non-RTK pair (~2.8 m). That default predates any RTK-awareness here; no location
+    has yet had two inspections on different dates, so nothing existing changes.
+    """
+    cur_t, cur_b = derive_spatial_tolerance_m(current_rtk)
+    pri_t, pri_b = derive_spatial_tolerance_m(prior_rtk)
+    combined = max(MODULE_WIDTH_M, math.sqrt(cur_t ** 2 + pri_t ** 2))
+    return combined, {
+        "yoy_tolerance_m": combined,
+        "yoy_basis": "quadrature_of_both_inspections",
+        "current_tolerance_m": cur_t,
+        "current_rtk_status": cur_b.get("rtk_status"),
+        "prior_tolerance_m": pri_t,
+        "prior_rtk_status": pri_b.get("rtk_status"),
+    }
 
 
 def cluster_anomalies(
