@@ -104,16 +104,57 @@ this platform that bad input would have quietly set a threshold.**
 **Valid-conditions runs only** (measured through the real `classify()` →
 `cluster_anomalies()` path, band = the 1–3 m consumer-GPS uncertainty):
 
-| run | count @2 m | band width |
-|---|---|---|
-| block-072-seg2 | 342 | **14%** |
-| block-072 | 155 | **17%** |
-| block-072-seg3 | 291 | **21%** |
-| r1-full | 266 | **25%** |
+| run | count @2 m | band width | detector state |
+|---|---|---|---|
+| ~~block-072-seg2~~ | ~~342~~ | ~~14%~~ | ⛔ **SUPERSEDED — see below** |
+| block-072 | 155 | 17% | ⚠️ stale |
+| block-072-seg3 | 291 | 21% | ⚠️ stale |
+| r1-full | 266 | 25% | ⚠️ stale |
 
-Excluding 085, the valid set clusters in a coherent **14–25%** — a far better basis for
-a threshold than a range polluted by 57% and 101%. ⚠️ Four runs from one site is still a
-thin basis; state the sample size wherever the threshold is recorded.
+⛔ **THIS TABLE IS NOT A THRESHOLD BASIS. Every row was measured on detections that
+predate the current detector.** See the section immediately below.
+
+## ⛔ RE-MEASURE ON CURRENT DETECTIONS — the numbers above are stale (2026-08-03, later)
+
+Block-072-seg2 (flight `003_072b`, the gold-set flight) was re-detected on current code
+with the corrected `[acquisition]` config. Same flight, same frames, same aircraft:
+
+| | before | after |
+|---|---|---|
+| hotspot detections | 434 | **1,379** |
+| uniform detections | 0 (pass never ran) | **14** |
+| segmenter | 0.1.0 | **0.2.0** |
+| **band width** | **±14%** | **±44%** |
+
+**The band tripled on the same flight.** So the 14–25% range above describes a detector
+that no longer exists. All four rows were measured on pre-re-detect output; only seg2 has
+been refreshed, and the other three would likely move the same way.
+
+⇒ **Re-detect every candidate run before deriving any threshold.** Mixing current and
+stale output would produce a threshold calibrated against a detector state that is
+already gone — the third time on this arc that stale input nearly set a number (after the
+RTK gate's 52k-detection calibration and the block-085 conditions).
+
+### 🔑 And the run got BETTER while getting LESS stable
+
+This is the sharpest evidence yet for the trap recorded above, arriving from the opposite
+direction. The re-detected run is unambiguously *better*: the promoted segmenter examines
+~2.5× more modules per frame, and the uniform pass found a **70-module cluster** — a dead
+string the per-frame head cannot see by construction. The ΔT distribution barely moved
+(p50 12.5 → 12.9) and the marginal 10–12 K share actually **fell** from 40% to 35%, so
+the extra detections are not noise squeaking over the floor.
+
+**A more capable detector produced a less stable count.** Stability and quality are not
+merely "different"; here they moved in *opposite* directions. Any gate on this statistic
+would have scored the improved run as worse.
+
+⇒ Reinforces, from both sides, that this must be **additive and never a quality proxy**:
+a stable count is not a good count, and an unstable count is not a bad detector.
+
+### Also: a third component now blocks publishability
+
+`uniform_anomaly-0.1.0-candidate` appears in detections for the first time, so the
+gate now sees **hotspot + segment + uniform**. Earlier analysis in this arc said two.
 
 *(Blocks 086 and 087 share the 2026-07-29 date but are unflown scaffolds with no
 analysis output, so nothing else is contaminated.)*
