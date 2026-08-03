@@ -79,11 +79,51 @@ model-stage gate (`-prod` on every component) stays exactly as it is; this only 
 the RTK reason. Pair it with the coverage denominator already in `detect_summary` so
 "stable" cannot be achieved by finding nothing.
 
+## ⛔ EXCLUDE BLOCK 085 FROM THE THRESHOLD DERIVATION (recorded 2026-08-03)
+
+**The operator recalls block 085 being flown under CLOUD.** That contradicts the
+`>1000 W/m²` in its `site.toml`, which was **pilot-reported, not pyranometer-measured**,
+in a config that also carries `ambient_c_takeoff` / `rh_percent` / `pressure_hpa` all at
+`0.0` — `acquisition_check` returns 4 findings, 2 errors on it.
+
+**Not confirmable from data on disk**, and the memo should not pretend otherwise:
+ΔT is truncated at the `SINGLE_CELL_DELTA_T_MIN_C = 10.0` gate, so the sub-10 K
+population where low irradiance would show is invisible; the saved thumbnails are
+per-crop normalised, so a flat scene is stretched back to full range; and the source
+frames are no longer on the SD card. **Circumstantial only:** same detector and
+aircraft, yet 085 yielded 3,366–6,591 detections against block 072's 197–434 (10–30×),
+with a compressed ΔT upper tail (p90 15.5 vs 21.6; max 27.5 vs 31.8) and visibly
+diffuse crops where 072's show crisp panel edges.
+
+🔑 **Why this matters more than it looks: block 085 supplies BOTH worst numbers — the
+57% and 101% band widths.** Those two runs would dominate any threshold derived from the
+full set. Calibrating on a poor-conditions flight would repeat precisely the mistake the
+RTK gate made when it was calibrated on a 52,000-detection run — **the second time on
+this platform that bad input would have quietly set a threshold.**
+
+**Valid-conditions runs only** (measured through the real `classify()` →
+`cluster_anomalies()` path, band = the 1–3 m consumer-GPS uncertainty):
+
+| run | count @2 m | band width |
+|---|---|---|
+| block-072-seg2 | 342 | **14%** |
+| block-072 | 155 | **17%** |
+| block-072-seg3 | 291 | **21%** |
+| r1-full | 266 | **25%** |
+
+Excluding 085, the valid set clusters in a coherent **14–25%** — a far better basis for
+a threshold than a range polluted by 57% and 101%. ⚠️ Four runs from one site is still a
+thin basis; state the sample size wherever the threshold is recorded.
+
+*(Blocks 086 and 087 share the 2026-07-29 date but are unflown scaffolds with no
+analysis output, so nothing else is contaminated.)*
+
 ## Open questions
 
 1. 🔴 **The threshold is a judgment call and must be stated as one.** No standard gives a
-   figure. Recommend deriving it from measurement across the existing runs rather than
-   picking a round number, and recording the derivation in the model card.
+   figure. Derive it from measurement across the existing runs rather than picking a
+   round number, and record the derivation in the model card.
+   ⛔ **But not from ALL runs — exclude block 085, per the section above.**
 2. 🔴 **Re-measure faithfully first.** The table above pooled all classes; the real
    `cluster_anomalies` groups by `class_slug` and unions **within** class, which merges
    less. Real swings are therefore likely *smaller* than shown — the argument gets
