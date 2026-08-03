@@ -1,110 +1,124 @@
 # Intake auto-population — stop typing what the SD card already knows
 
-**Status:** **SCOPED, not decided.** No code. **Date:** 2026-08-03. **Domain:**
-`terranova_operator/screens/inspection_intake.py`, `thermography/extract/solar/rjpeg.py`,
-`tnv/`.
+**Status:** ✅ **DELIVERED 2026-08-03** (PR #514, #515, #516). **Domain:**
+`tnv/solar_position.py`, `tnv/acquisition_check.py`, `tnv/wizard/preflight.py`.
 
-## Why now
+> ⚠️ **This memo was rewritten after implementation. Both of its original PRs were
+> scoped on premises that turned out to be false, and both were found false by
+> *testing them against real imagery before writing code*. The original plan is kept
+> below under "What was scoped and why it was wrong" so the dead ends are not
+> re-scoped by a future session.** [[feedback-verify-premises-before-building]]
 
-The one-command pipeline is **done** (automation arc A1: `tnv run` + the GUI
-`RunInspectionPanel`, ingest-audit → detect → analyze → report → deliver, one button,
-9 tests green). For an already-configured site, SD-card-to-report needs no operator
-input at all.
+## Why this arc existed
 
-So the remaining human interaction in the solar lifecycle is exactly two things:
+The one-command pipeline was already **done** (automation arc A1: `tnv run` + the GUI
+`RunInspectionPanel`, ingest-audit → detect → analyze → report → deliver, one button).
+For a configured site, SD-card-to-report needs no operator input at all. So the only
+remaining human interaction in the solar lifecycle was:
 
-1. **Intake** — ~20 fields typed per flight, most of which the imagery already knows.
-2. **Adjudication** — every run is unpublishable while the detector is `-candidate`, so
-   every run lands in the review queue.
+1. **Intake** — fields typed per flight ← what this arc addressed
+2. **Adjudication** — gated on `-prod`, **cannot be shortened with code**
 
-**(2) is gated on `-prod`** and cannot be shortened with code. **(1) is available now**
-and is what this memo scopes.
+## ✅ What actually shipped
 
-## Three tiers, and only one of them is irreducible
+### PR #514 — sun elevation derived from the frames
 
-**Tier 1 — DERIVABLE from EXIF/XMP, zero new dependencies.** Measured on real frames
-tonight; every one of these is already read by code in this repo:
+`sun_elevation_deg` is an IEC gate value (`IEC_SUN_ELEVATION_MIN_DEG = 30.0`) that was
+typed by hand, and is exactly computable from each frame's GPS + exposure time. The
+wizard now offers the derived value as the default; provenance
+(`sun_elevation_from_frames`) reaches the confirm-before-write summary and the audit
+payload, mirroring `flight_fields_from_kmz`.
 
-| field | source |
-|---|---|
-| flight date | `EXIF DateTimeOriginal` |
-| aircraft | `Image Model` / `drone-dji:DroneModel` (M3T) |
-| altitude AGL | `drone-dji:RelativeAltitude` (22.9 m) |
-| thermal GSD | altitude + `FocalLengthIn35mmFilm` (40 mm ⇒ 48.2° HFOV ⇒ 3.2 cm/px) |
-| overlap | consecutive-frame GPS spacing vs footprint (3.08 m / 16.4 m ⇒ **80%**) |
-| frame count, first/last timestamp | directory scan |
-| site match | GPS envelope vs each site's `location_id` |
-| `distance_to_target_m` | `RelativeAltitude` (nadir) |
+🔴 **The timezone trap, which is the reusable lesson.** `EXIF DateTimeOriginal` is the
+camera's **local clock**, not UTC. On block-072 the two differ by four hours, and
+Midland is UTC−5 — so the camera clock was not even set to the flight's local zone, and
+"derive the timezone from the GPS position" would *also* have been wrong. Measured:
 
-**Tier 2 — READABLE FROM THE CAMERA, and this is the finding.**
-`dirp_get_measurement_params` is **already implemented** in
-`thermography/extract/substation/thermal.py:1080`. It returns what the operator had
-configured on the aircraft: **emissivity, reflected apparent temperature, ambient
-temperature, relative humidity, distance.** The solar path only ever *sets* these from
-`site.toml`; it has never asked the file what the camera recorded.
+| timestamp used | elevation | outcome |
+|---|---|---|
+| `drone-dji:UTCAtExposure` | **67.0°** | correct, clears the gate |
+| `DateTimeOriginal` as UTC | **17.6°** | 49.4° error, fails the gate |
 
-⚠️ **They are NOT in EXIF** — verified: `SubjectDistance = 0/0`,
-`drone-dji:LRFTargetDistance = 0.000`, and no emissivity/humidity keys among the 90
-EXIF/XMP tags. They live in the thermal APP segments and need the SDK.
+Both look like plausible sun elevations. ⇒ read `UTCAtExposure`; **refuse to guess**
+when it is absent. The flight **minimum** is what is recorded, because the IEC
+criterion is a floor.
 
-**Tier 3 — IRREDUCIBLE.** `irradiance_readings` needs a pyranometer at the site; IEC TS
-62446-3 requires it and it cannot be derived or invented. Wind likewise. These stay
-manual, and that is correct.
+### PR #515 — `[acquisition]` plausibility checker
 
-## The safety win is bigger than the typing win
+`tnv/acquisition_check.py`: flags impossible zeros, out-of-range values, the Trefl
+signature (reflected temp far above ambient), IEC fields that are absent, and
+`distance_to_target_m` against the altitude actually flown. **Advisory, not a gate** —
+surfaced at confirm-before-write; the operator may have measured something unusual.
 
-Auto-population is convenience. **Cross-checking is a correctness control**, and this
-platform has already been bitten twice by exactly this:
+### PR #516 + block-072 config correction
 
-* **`rh_percent = 0.0` and `pressure_hpa = 0.0`** sit in the committed block-072
-  `site.toml` today. Those are unfilled defaults being fed to atmospheric correction as
-  if measured.
-* **The Trefl incident**: the operator measured reflected temperature at 77 °C; feeding
-  that to the SDK produced a scene median of 6.2 °C and p01 of −17.9 °C — impossible at
-  midday. It was caught by a human noticing an absurd number, and the site.toml note
-  records the whole diagnosis. A camera-vs-config comparison would have flagged it
-  mechanically.
+Corrected the real site config (untracked on disk — ADR-0032):
 
-⇒ **Read the camera's params, compare against `site.toml`, and warn on disagreement.**
-Do not silently overwrite: the operator's measured value may be the correct one and the
-camera's may be a stale default. **Disagreement is a question, not an answer.**
+| field | was | now | basis |
+|---|---|---|---|
+| `irradiance_w_per_m2` | **absent** | 1012.0 | measured; was stranded (below) |
+| `distance_to_target_m` | 30.6 | 22.9 | the file's own notes + EXIF |
+| `sun_elevation_deg` | absent | 67.0 | derived by #514 |
+| `rh_percent`, `pressure_hpa`, wind | 0.0 | **removed** | never measured; absent is honest |
 
-## Deliberately NOT in scope: changing the radiometry
+## 🔴 What was scoped and why it was wrong
 
-The solar extractor SETS measurement params from `site.toml` before inversion. This work
-**does not touch that path.** Tier 2 values are used for **intake pre-fill and
-cross-check only**, so a bad read cannot change a single temperature. That keeps the
-blast radius at "a form field was pre-filled" rather than "every °C moved".
+### Original "Tier 2": read the camera's measurement params — **REFUTED**
 
-## Phases
+The memo claimed `dirp_get_measurement_params` "reads back what the operator configured
+on the aircraft". **Probed on real imagery 2026-08-03: it does not.** Across 2,017
+block-072 frames the SDK returns constant factory defaults —
+`distance=5.0, humidity=50.0, emissivity=0.95, reflection=25.0` — identical at every
+sampled frame, and identical to what the substation code recorded for the *2026-07-14*
+flight. Two flights weeks apart, different conditions, same numbers.
 
-* **PR-1 — Tier 1 pre-fill.** Scan the frames dir at intake; propose date, aircraft,
-  altitude, GSD, overlap, frame count, distance, and the matching site. Operator confirms
-  or edits. No SDK, no network.
-* **PR-2 — Tier 2 read + cross-check.** Lift `dirp_get_measurement_params` into a shared
-  helper (it is substation-only today), read the camera's params, pre-fill, and **warn on
-  disagreement with `site.toml`** — including the "still at 0.0" case.
-* **PR-3 (optional) — weather backfill.** Ambient / RH / pressure / wind from a weather
-  API for the flight's time and GPS. ⚠️ Introduces a network dependency and a provenance
-  question: a modelled ambient is not a measured one, and IEC cares about the difference.
-  **Record the source per field** or do not do it at all.
+Pre-filling from them would have **overwritten** the operator's correct 0.88 emissivity
+with 0.95, a measured 33.9 °C reflected temp with 25.0, and a real 30.6 m distance with
+5.0 — degrading three good measurements *while wearing the authority of "read from the
+camera"*. ⛔ **Do not re-scope this.** The M3T does not record operator settings.
 
-## Open questions
+### Original "Tier 1": pre-fill flight params from EXIF — **ALREADY BUILT**
 
-1. **What if the camera's params are factory defaults?** Reading them then pre-fills
-   plausible-looking wrong values, which is worse than an empty box. Needs a "camera
-   default vs deliberately set" heuristic, or the pre-fill must be visibly labelled as
-   *from camera, unverified*.
-2. **Which wins on disagreement?** Recommend: neither — surface both and make the
-   operator choose, exactly once, and record which they picked in the site.toml note.
-3. **Is the GSD derivation trustworthy at frame edges?** The 3.2 cm/px figure is a nadir
-   centre value; off-nadir it changes. Fine for intake metadata, wrong for anything
-   metric — do not let it leak into geometry.
-4. **Does the SDK read cost a per-frame call?** `dirp_get_measurement_params` needs a
-   handle per file. Reading ONE frame per flight is enough for intake; do not do 2,000.
+Altitude, side/front overlap, speed, gimbal pitch, course angle and
+`distance_to_target_m` were already auto-populated from the **DJI Pilot 2 KMZ**
+(`_collect_flight_from_kmz`, with per-field `from_kmz` provenance) and the **aircraft
+profile**. Both are better sources than EXIF — the KMZ is the planned mission, the
+profile is device-physical truth. Only sun elevation was genuinely still typed.
+
+## Findings worth acting on separately
+
+1. 🔴 **A measurement stranded under an unread key.** block-072 recorded its
+   pyranometer reading as `irradiance_readings = [1012.0]`, but the pipeline reads
+   `irradiance_w_per_m2` (`tnv/detect.py:257`, `tnv/report.py:149`) — the list is an
+   intake-GUI draft field. A real measurement sat in the file while `detect` saw
+   `None`. **A present-but-unread key looks exactly like a filled-in form.** Worth
+   auditing other sites for the same shape.
+2. 🔴 **The IEC gate is asymmetric on missing values.** `irradiance=None` fails closed,
+   but `wind_avg`, `wind_gust` and `sun_elevation` use `is not None and >`, so **absent
+   means PASS**. block-072 had no `sun_elevation_deg` and cleared that check. **Open
+   decision** — tightening could block existing sites.
+3. ⚠️ **The corrected config moves the numbers.** Removing the placeholder zeros and
+   supplying real irradiance shifted median scene temperature **+2.6 to +4.9 °C** and
+   widened the p99−p50 spread by ~1.6–2.4 °C — roughly **15% on ΔT against a 10 K IEC
+   floor**. ⇒ **the recall figures measured 2026-08-02 (7/36 strict, 9/36 generous,
+   head fires on 22/36) were computed under the old config and are SUPERSEDED.** Score
+   the gold set on the corrected config.
+4. ⚠️ **`rh_percent` absent falls back to 50%** (`rjpeg.py:390`), but the Permian in
+   July is realistically 20–30%. The fallback is a documented code-level default rather
+   than a site claim, so it is defensible — but recovering the real RH is worth a few
+   degrees.
+
+## Not done, and why
+
+* **PR-3 weather backfill** — still unbuilt and still carries the provenance objection:
+  a modelled ambient is not a measured one, and IEC cares about the difference. If ever
+  built, record the source per field.
+* **Irreducible by design**: `irradiance_readings` and wind need instruments at the
+  site. IEC requires measurement; they stay manual, and that is correct.
+* **Adjudication** — `-prod`-gated. Not a code problem.
 
 ## Related
 
-- `automation-and-active-learning-arc-2026-07-20.md` — Workstream A, whose A1 is done
-- `thermography/extract/substation/thermal.py:1080` — the existing SDK read to lift
-- `sites/permian-block072-2026-07-31/site.toml` — the Trefl note, and the 0.0 placeholders
+- `automation-and-active-learning-arc-2026-07-20.md` — Workstream A, complete
+- `gold-set-block072-2026-08-03.md` — the scoring this arc's corrections feed
+- ADR-0032 — site configs and imagery are never committed
