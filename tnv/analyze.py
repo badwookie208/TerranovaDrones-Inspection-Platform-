@@ -281,6 +281,25 @@ def _apply_clustering(
     except Exception:  # pragma: no cover — clusterer is pure-Python
         return [], tolerance_basis
 
+    # How far the count moves across this run's position uncertainty. REPORTED, not
+    # gated — see tnv/count_stability.py for why the threshold is deliberately not
+    # applied in the change that first measures the thing. Best-effort: a reporting
+    # statistic must never be able to fail an analyze run.
+    try:
+        from tnv.count_stability import assess_count_stability
+
+        stability = assess_count_stability(
+            classified,
+            tolerance_m=spatial_tolerance_m,
+            tolerance_basis=tolerance_basis,
+            cluster_fn=cluster_anomalies,
+        )
+        if stability is not None:
+            tolerance_basis = {**tolerance_basis,
+                               "count_stability": stability.to_dict()}
+    except Exception:
+        logger.debug("count-stability assessment skipped", exc_info=True)
+
     _emit_clustered(site_dir, cfg, classified, clusters, spatial_tolerance_m, tolerance_basis)
     return clusters, tolerance_basis
 
