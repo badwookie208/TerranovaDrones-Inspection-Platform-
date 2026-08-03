@@ -339,3 +339,55 @@ def test_list_drafts_skips_malformed_draft(tmp_path):
     (bad_dir / DRAFT_FILENAME).write_text("this is not valid toml {{{", encoding="utf-8")
     drafts = list_drafts(tmp_path)
     assert [d.short_id for d in drafts] == ["good-2026-05-31"]  # bad one skipped, no crash
+
+
+# ---------------------------------------------------------------------------
+# Terra exports are bridged to the key detect actually reads (2026-08-03)
+# ---------------------------------------------------------------------------
+
+
+def _draft_with_tif(**kw):
+    from terranova_operator.services.intake_draft import IntakeDraft
+    return IntakeDraft(short_id="s1", radiometric_tif_path=r"C:\Terra\result.tif", **kw)
+
+
+def test_radiometric_tif_reaches_detect_validated_ortho():
+    """The panel used to write only [terra_exports], which detect never reads."""
+    from terranova_operator.services.intake_draft import _apply_draft_to_site_dict
+    out = _apply_draft_to_site_dict({}, _draft_with_tif())
+    assert out["detect"]["validated_ortho"]["ortho_path"] == r"C:\Terra\result.tif"
+    # The original block is still written — it is the operator-facing record.
+    assert out["terra_exports"]["radiometric_tif"] == r"C:\Terra\result.tif"
+
+
+def test_source_type_is_set_when_the_operator_has_not_chosen_one():
+    from terranova_operator.services.intake_draft import _apply_draft_to_site_dict
+    out = _apply_draft_to_site_dict({}, _draft_with_tif())
+    assert out["detect"]["source_type"] == "validated_ortho"
+
+
+def test_an_explicit_source_type_is_never_overwritten():
+    """A stale TIF path must not silently redirect a configured R-JPEG run."""
+    from terranova_operator.services.intake_draft import _apply_draft_to_site_dict
+    existing = {"detect": {"source_type": "rjpeg_frame",
+                           "rjpeg_frame": {"frames_dir": "D:/DCIM/flight"}}}
+    out = _apply_draft_to_site_dict(existing, _draft_with_tif())
+    assert out["detect"]["source_type"] == "rjpeg_frame"
+    assert out["detect"]["rjpeg_frame"]["frames_dir"] == "D:/DCIM/flight"
+    # ortho_path is still mirrored; it is inert while source_type says rjpeg_frame.
+    assert out["detect"]["validated_ortho"]["ortho_path"] == r"C:\Terra\result.tif"
+
+
+def test_no_tif_leaves_the_detect_block_untouched():
+    from terranova_operator.services.intake_draft import (
+        IntakeDraft, _apply_draft_to_site_dict)
+    out = _apply_draft_to_site_dict({}, IntakeDraft(short_id="s1"))
+    assert "detect" not in out
+
+
+def test_existing_detect_keys_survive_the_merge():
+    from terranova_operator.services.intake_draft import _apply_draft_to_site_dict
+    existing = {"detect": {"tenant_id": "abc-123"}}
+    out = _apply_draft_to_site_dict(existing, _draft_with_tif())
+    assert out["detect"]["tenant_id"] == "abc-123"
+    assert out["detect"]["validated_ortho"]["ortho_path"] == r"C:\Terra\result.tif"
