@@ -8,12 +8,22 @@ every ΔT, every IEC severity call, and every finding in the customer's report.
 
 Why this exists, concretely
 ---------------------------
-Two failures on this platform, both real:
+Three failures on this platform, all real:
 
-* **Placeholders shipped as measurements.** The committed block-072 ``site.toml``
-  carries ``rh_percent = 0.0``, ``pressure_hpa = 0.0`` and ``wind_avg_m_per_s = 0.0``.
-  0% relative humidity and 0 hPa of atmosphere are not measurements; they are unfilled
-  fields being fed to the correction as though they were.
+* **Placeholders shipped as measurements.** The block-072 ``site.toml`` carried
+  ``rh_percent = 0.0``, ``pressure_hpa = 0.0`` and ``wind_avg_m_per_s = 0.0`` (site
+  configs live on disk and are never committed — ADR-0032). 0% relative humidity and
+  0 hPa of atmosphere are not measurements; they are unfilled fields being fed to the
+  correction as though they were. Corrected 2026-08-03, which moved that flight's
+  median scene temperature by **+2.6 to +4.9 °C** — the cost was not theoretical.
+
+* **A measurement stranded under a key nothing reads.** That same file recorded the
+  pyranometer reading as ``irradiance_readings = [1012.0]``, but the pipeline reads
+  ``irradiance_w_per_m2`` (``tnv/detect.py:257``, ``tnv/report.py:149``); the list is
+  an intake-GUI draft field. So a genuinely measured value never reached the
+  radiometry, and ``detect`` saw irradiance as ``None``. ⚠️ A present-but-unread key
+  looks exactly like a filled-in form — which is why this module checks for the key
+  the pipeline actually consumes, not for "did the operator write something down".
 * **The Trefl incident.** A reflected apparent temperature of 77 °C was entered against
   a 33.9 °C ambient. The resulting scene had a median of 6.2 °C and a p01 of −17.9 °C —
   impossible at midday in July. It was caught only because a human noticed an absurd
