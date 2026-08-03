@@ -254,3 +254,53 @@ def test_the_real_block072_config_is_caught():
     errors = {f.field for f in findings if f.severity == "error"}
     assert errors == {"rh_percent", "pressure_hpa"}
     assert {"irradiance_w_per_m2", "sun_elevation_deg"} <= _fields(findings)
+
+
+# --------------------------------------------------------------------------
+# Ambient drift across the flight — a CONDITIONS signal, not a radiometric one
+# --------------------------------------------------------------------------
+
+def test_large_ambient_drift_is_warned():
+    findings = check_acquisition(_cfg(ambient_c_takeoff=28.0, ambient_c_landing=36.0))
+    d = [f for f in findings if f.field == "ambient_c_landing"]
+    assert d and d[0].severity == "warning"
+    assert "+8.0 K" in d[0].message
+
+
+def test_drift_finding_disclaims_radiometric_impact():
+    """It must not be mistaken for a temperature-accuracy problem.
+
+    air_temp_c never reaches _invert_dji_radiometric; moving ambient 33.9 -> 41.9
+    changes derived temperature by 0.00 C on real frames.
+    """
+    findings = check_acquisition(_cfg(ambient_c_takeoff=28.0, ambient_c_landing=36.0))
+    d = [f for f in findings if f.field == "ambient_c_landing"][0]
+    assert "does NOT affect derived temperature" in d.evidence
+
+
+def test_small_ambient_drift_is_silent():
+    """Normal warming over a flight must not fire."""
+    assert "ambient_c_landing" not in _fields(
+        check_acquisition(_cfg(ambient_c_takeoff=33.9, ambient_c_landing=36.9)))
+
+
+def test_no_drift_is_silent():
+    assert "ambient_c_landing" not in _fields(
+        check_acquisition(_cfg(ambient_c_takeoff=33.9, ambient_c_landing=33.9)))
+
+
+def test_template_zeros_do_not_produce_a_drift_finding():
+    """0.0/0.0 is an unfilled template, not a 0 K drift worth reporting."""
+    assert "ambient_c_landing" not in _fields(
+        check_acquisition(_cfg(ambient_c_takeoff=0.0, ambient_c_landing=0.0)))
+
+
+def test_drift_needs_both_ends():
+    assert "ambient_c_landing" not in _fields(
+        check_acquisition(_cfg(ambient_c_takeoff=28.0)))
+
+
+def test_negative_drift_is_caught_too():
+    """Cooling is just as much a conditions change as warming."""
+    findings = check_acquisition(_cfg(ambient_c_takeoff=36.0, ambient_c_landing=28.0))
+    assert "ambient_c_landing" in _fields(findings)
