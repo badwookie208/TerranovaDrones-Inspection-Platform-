@@ -55,7 +55,7 @@ PySide6==6.11.1
 # pandas==3.0.3 (geopandas requires >=2.0.0). Surfaced by pip-audit dry-run
 # during the A.8.8 vulnerability-management workstream; verified clean
 # resolution against the full requirements.txt at 1.57.0.
-streamlit==1.59.2
+streamlit==1.60.0
 folium==0.20.0
 streamlit-folium==0.26.2
 
@@ -71,11 +71,11 @@ pytest-qt==4.5.0
 # field-tablet UI shipped as a vanilla HTML/JS form served by a small
 # FastAPI app running on a QThread inside the operator GUI. Pinned to
 # the same posture as PySide6 / numpy: known-stable release line.
-# uvicorn==0.51.0 was already a transitive dep via streamlit; pinning
+# uvicorn==0.52.0 was already a transitive dep via streamlit; pinning
 # both explicitly so the field-tablet server doesn't drift on env
 # refreshes.
 fastapi==0.141.1
-uvicorn==0.51.0
+uvicorn==0.52.0
 # httpx pulled in for fastapi.testclient.TestClient (which we use to drive
 # the field-tablet endpoints in tests without binding a real port).
 httpx==0.28.1
@@ -109,7 +109,7 @@ anthropic==0.120.2
 # boto3; TNV_SMTP_* for SMTP) — never logged, never written to disk. Apache
 # 2.0. Calls gated on the env vars at runtime so a fresh install without
 # AWS creds gracefully fails rather than crashing the operator workflow.
-boto3==1.35.36
+boto3==1.43.61
 
 # TLS verification against the OS trust store (tnv/_tls.py), enabled once at
 # CLI + GUI start-up. Python verifies against a bundled CA list, NOT the OS
