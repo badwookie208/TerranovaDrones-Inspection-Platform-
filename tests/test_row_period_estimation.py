@@ -94,7 +94,11 @@ def test_estimator_is_not_wired_in_yet():
     from ml.inference.solar.thermal import module_crops
 
     src = inspect.getsource(module_crops.module_crops_from_mask)
-    assert "estimate_row_period_px" not in src, (
-        "estimate_row_period_px is wired into subdivision — that is PR-1, and it "
-        "changes every module_id, so it needs its own A/B"
-    )
+    for fn in ("estimate_row_period_px", "estimate_row_phase_px"):
+        assert fn not in src, (
+            f"{fn} is wired into subdivision. Measured 2026-08-02: the crops are "
+            "already within 0.25 m of the marked fault and 100% panel, so there is no "
+            "alignment problem to fix — the 1.66 m that motivated one was a lat/lon "
+            "projection artifact in the measurement. Wiring this in needs new evidence "
+            "and its own A/B."
+        )

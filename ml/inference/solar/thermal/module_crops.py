@@ -172,6 +172,98 @@ def plausible_rows(rects: list[tuple],
     return keep
 
 
+#: Minimum autocorrelation-peak confidence for a measured period/phase to be trusted.
+#: Measured 2026-08-02 over 27 real rows: real rows score 0.169-0.836 (median 0.413),
+#: pure white noise 0.08-0.16 (its expectation is 1/sqrt(N)). 0.25 keeps 25 of 27 real
+#: rows and excludes noise. Below it the row is subdivided exactly as before — a
+#: confidently WRONG phase would move crops that are currently right.
+ROW_PERIOD_CONFIDENCE_MIN = 0.25
+
+
+def sample_row_profile(
+    image: "np.ndarray",
+    centre: "tuple[float, float]",
+    long_px: float,
+    short_px: float,
+    angle_deg: float,
+    *,
+    depth_frac: float = 0.3,
+    n_depth: int = 5,
+) -> "np.ndarray":
+    """The row's intensity averaged across its depth, sampled along its long axis.
+
+    Index 0 is the row's START (the ``-long/2`` end), which is the same origin
+    subdivision measures its offsets from — so a shift computed here applies directly.
+
+    Only the middle ``depth_frac`` of the row is sampled: the row's long edges are
+    where the mask is least certain and where inter-row ground bleeds in, and either
+    would blur the very gaps this profile exists to find.
+    """
+    img = np.asarray(image, dtype=float)
+    h, w = img.shape[:2]
+    th = np.deg2rad(angle_deg)
+    ux, uy = np.cos(th), np.sin(th)
+    cx, cy = centre
+    ts = np.arange(-long_px / 2.0, long_px / 2.0)
+    ds = np.linspace(-depth_frac * short_px, depth_frac * short_px, max(1, n_depth))
+    xs = cx + ts[:, None] * ux - ds[None, :] * uy
+    ys = cy + ts[:, None] * uy + ds[None, :] * ux
+    xi = np.clip(np.rint(xs).astype(int), 0, w - 1)
+    yi = np.clip(np.rint(ys).astype(int), 0, h - 1)
+    return img[yi, xi].mean(axis=1)
+
+
+def estimate_row_phase_px(
+    profile: "np.ndarray", period_px: float
+) -> "Optional[float]":
+    """Where the module boundaries actually fall, as a shift in px.
+
+    Subdivision currently places the first module centre half a step from the row's
+    end, which assumes the mask stops exactly at a module boundary. It does not — the
+    mask stops wherever the segmenter stopped — so every crop in the row inherits that
+    error, bounded by half a pitch.
+
+    Takes the phase of the profile's FUNDAMENTAL Fourier component at ``period_px``:
+    the inter-module gap is the darkest phase, and module centres sit half a period from
+    it. Returns the shift to ADD to the current ``start``, wrapped into
+    ``[-period/2, +period/2)``, or ``None`` if it cannot be measured.
+
+    ⚠️ Written first as "fold modulo the period and take the darkest bin", which fails
+    whenever the gap STRADDLES THE WRAP: with a 6 px gap in a 34 px period, a row rolled
+    by -5 px put half the gap at bin 29 and half at bin 0, ``argmin`` picked bin 0, and
+    the estimator reported a shift of 0 for a row that was 5 px out. The Fourier phase
+    is a circular statistic and has no wrap seam.
+
+    Deliberately independent of ``estimate_row_period_px``: that one answers "how far
+    apart", this one "starting where". They fail differently and are gated together on
+    the period confidence, which is the quantity actually validated against real rows.
+    """
+    p = np.asarray(profile, dtype=float).ravel()
+    if p.size < 8 or period_px < 2 or not np.isfinite(p).all():
+        return None
+    if p.size < 2 * period_px:
+        return None
+    p = p - p.mean()
+    if p.std() < 1e-9:
+        return None
+    k = np.arange(p.size)
+    comp = np.sum(p * np.exp(-2j * np.pi * k / period_px))
+    if not np.isfinite(comp) or abs(comp) < 1e-9:
+        return None
+    # `-comp` because the gap is a MINIMUM of the profile; its phase gives the gap's
+    # position within one period. The sign is NEGATED because shifting a signal right
+    # by r multiplies its transform by exp(-2*pi*i*r/P), i.e. the phase runs backwards
+    # against position — getting this wrong reported a shift of exactly -r for a row
+    # that was +r out, which is worse than not correcting at all.
+    gap = (-np.angle(-comp) / (2.0 * np.pi)) * period_px % period_px
+    first_centre = (gap + period_px / 2.0) % period_px
+    shift = first_centre - period_px / 2.0
+    # wrap into [-p/2, +p/2): a shift of +0.9p is really -0.1p, and leaving it
+    # unwrapped would push the first crop most of a module off the row's end.
+    half = period_px / 2.0
+    return float((shift + half) % period_px - half)
+
+
 def estimate_row_period_px(
     profile: "np.ndarray",
     expected_px: float,
@@ -381,6 +473,9 @@ __all__ = [
     "derive_pitch_px",
     "plausible_rows",
     "estimate_row_period_px",
+    "estimate_row_phase_px",
+    "sample_row_profile",
+    "ROW_PERIOD_CONFIDENCE_MIN",
     "crop_to_array",
     "crop_box_px",
     "crop_gsd_m_per_px",

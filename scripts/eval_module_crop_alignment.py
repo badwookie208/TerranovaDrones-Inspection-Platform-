@@ -1,37 +1,45 @@
 """Score how well module crops land on the modules that are actually faulty.
 
-The scoreboard for `docs/scoping/module-crop-phase-alignment-2026-08-02.md`. It exists
-before the fix so the fix has something to beat, and so a later change cannot quietly
-claim an improvement it did not make.
+The scoreboard for `docs/scoping/module-crop-phase-alignment-2026-08-02.md`.
 
-WHAT IT MEASURES, and why each one
+⛔⛔ **CORRECTED 2026-08-02, same day it was written.** The first version located the
+operator's marks through a **lat/lon round-trip** and reported a median crop-to-mark
+offset of **1.66 m**, which read as "the crops land on the wrong module" and drove a
+whole scoping memo and an (unshipped) phase-alignment fix.
 
-* **offset_m** — distance from a crop's centre to the operator's mark, for the nearest
-  crop, over the 36 confirmed faults in ``marked_measurements.csv``. This is the
-  headline: **baseline median 1.66 m**, target **< 0.6 m** (half a module pitch, the
-  best any alignment fix can reach by construction).
-* **within-crop contrast** — ``max - median`` of the crop the pipeline produced, versus
-  the same box geometry re-centred on the mark. **Baseline median 2.7 K against a 12.2 K
-  ceiling**, and re-centring helps on **26 of 36**: the head is handed roughly a fifth
-  of the signal that is present. The re-centred number is a CEILING, not a target — a
-  re-aligned crop cannot beat a perfectly centred one.
-* **period** — the pitch ``derive_pitch_px`` infers from the row's measured DEPTH,
-  against the period ``estimate_row_period_px`` measures from the row's own intensity
-  profile. **Median ratio 0.982**, i.e. ~-0.36 m of accumulated drift over a 20 m row.
-  ⚠️ An earlier note claimed ~12% and "period dominates"; that came from approximating
-  the pitch as ``MODULE_SHORT_M / gsd`` instead of calling ``derive_pitch_px``, and it
-  is wrong. Period matters for its TAIL (p90 = 1.673, some rows 67% off), not for a
-  systematic bias.
+**That number was the PROJECTION, not the pipeline.** Measured in the coordinate system
+both the crops and the marks already live in — frame pixels — the offsets collapse:
 
-**6 of 36 offsets exceed 3 m.** Those modules were never segmented at all; no alignment
-fix reaches them and they belong to segmenter recall.
+| | pixel space | via lat/lon |
+|---|---|---|
+| total | **0.25 m** | 1.66 m |
+| along-row | 0.21 m | 0.33 m |
+| across-row | **0.06 m** | 1.30 m |
 
-⚠️ These 36 marks are the ACCEPTANCE set. If an estimator is ever tuned against them
-they stop measuring anything — hold out a split first. Same rule that makes the
-segmenter's held-out bar meaningful.
+Corroborated independently: scored against the operator's own ROW outlines (also
+projection-free), the mask's centreline is off by **+0.01 m**. The crops are on the
+modules and are 100% panel.
 
-Needs the marked frames and the flight on disk (confidential customer imagery,
-ADR-0032, never committed).
+So this harness now measures in **pixel space only**. The marks come from the magenta
+ink on ``D:/DCIM/to_mark/*_T<class>.png`` rather than from ``marked_measurements.csv``
+lat/lon, because the ink is where the operator actually pointed.
+
+WHAT IT MEASURES
+
+* **offset** (total / along-row / across-row) from a crop's centre to the mark. Along-
+  row is what a phase or period fix could move; across-row is what it cannot. Splitting
+  them is what revealed the original error — a scalar distance hid the structure.
+* **within-crop contrast** — ``max - median`` of the pipeline's crop versus the same box
+  centred on the mark. **4.3 K → 6.6 K**: a real but modest gain, not the 2.7 → 12.2 K
+  the lat/lon version claimed (that "ceiling" was a crop placed 1.3 m away).
+* **period** — ``derive_pitch_px`` against ``estimate_row_period_px``. Projection-free
+  and therefore unaffected by the above; median ratio 0.982.
+
+⚠️ These marks are the ACCEPTANCE set. Tune an estimator against them and they stop
+measuring anything.
+
+Needs the marked PNGs and the flight on disk (confidential customer imagery, ADR-0032,
+never committed).
 
 Usage
 -----
@@ -45,7 +53,7 @@ import csv
 import json
 import logging
 import math
-import statistics
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,56 +78,23 @@ M_PER_DEG = 111_320.0
 #: (n=11), where the effect is largest. These all-36 numbers are the ones this harness
 #: reproduces, and a fix must be scored against them, not against the subset.
 BASELINE = {
+    "offset_m_median": 0.25,
+    "offset_along_row_m_median": 0.21,
+    "offset_across_row_m_median": 0.06,
+    "pipeline_contrast_k_median": 4.3,
+    "recentred_contrast_k_median": 6.6,
+    "derived_over_measured_period": 0.982,
+}
+
+#: ⛔ The lat/lon-derived numbers this file used to pin. Kept so the retraction is
+#: legible from the code, not just from the memo: an offset metric that ran through a
+#: projection measured 1.66 m where the pixel-space truth is 0.25 m.
+SUPERSEDED_LATLON_BASELINE = {
     "offset_m_median": 1.66,
     "pipeline_contrast_k_median": 2.7,
     "recentred_contrast_k_median": 12.2,
-    "recentring_helps": "26/36",
-    "derived_over_measured_period": 0.982,
-    "n_offsets_over_3m": 6,
+    "why_wrong": "located marks via a lat/lon round-trip; measured the projection",
 }
-
-
-def _pose_of(path, read_exif):
-    ex = read_exif(path)
-
-    def f(*keys):
-        for k in keys:
-            v = ex.get(k)
-            if v not in (None, ""):
-                try:
-                    return float(str(v).lstrip("+"))
-                except ValueError:
-                    pass
-        return None
-
-    return (f("drone-dji:GpsLatitude", "drone-dji:Latitude"),
-            f("drone-dji:GpsLongitude", "drone-dji:Longitude"),
-            f("drone-dji:RelativeAltitude"), f("drone-dji:GimbalYawDegree"))
-
-
-def _px_to_latlon(pose, u, v, w, h, gsd):
-    la, lo, _agl, yaw = pose
-    if None in (la, lo, yaw):
-        return None
-    du, dv = (u - w / 2.0) * gsd, -(v - h / 2.0) * gsd
-    r = math.radians(yaw)
-    return (la + (-du * math.sin(r) + dv * math.cos(r)) / M_PER_DEG,
-            lo + (du * math.cos(r) + dv * math.sin(r))
-            / (M_PER_DEG * math.cos(math.radians(la))))
-
-
-def _latlon_to_px(pose, tlat, tlon, w, h, gsd):
-    la, lo, _agl, yaw = pose
-    e = (tlon - lo) * M_PER_DEG * math.cos(math.radians(la))
-    n = (tlat - la) * M_PER_DEG
-    r = math.radians(yaw)
-    return (w / 2.0 + (e * math.cos(r) - n * math.sin(r)) / gsd,
-            h / 2.0 - (e * math.sin(r) + n * math.cos(r)) / gsd)
-
-
-def _metres(a, b):
-    return math.hypot((a[0] - b[0]) * M_PER_DEG,
-                      (a[1] - b[1]) * M_PER_DEG * math.cos(math.radians(a[0])))
 
 
 def main() -> int:
@@ -127,10 +102,9 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--frames-dir", type=Path,
                     default=Path("D:/DCIM/DJI_202607311333_003_072b"))
-    ap.add_argument("--marks-csv", type=Path,
-                    default=Path("D:/DCIM/to_mark/marked_measurements.csv"))
-    ap.add_argument("--checkpoint", type=Path, default=None,
-                    help="segmenter to score; default = the served candidate")
+    ap.add_argument("--marks-dir", type=Path, default=Path("D:/DCIM/to_mark"),
+                    help="operator's marked PNGs; the ink IS the ground-truth position")
+    ap.add_argument("--checkpoint", type=Path, default=None)
     ap.add_argument("--json-out", type=Path, default=None)
     a = ap.parse_args()
 
@@ -138,13 +112,16 @@ def main() -> int:
     import warnings
     warnings.filterwarnings("ignore")
 
+    import cv2
+    from PIL import Image
+
     from thermography.extract.solar.contract import SolarAmbient, SolarCalibration
-    from thermography.extract.solar.rjpeg import (
-        RJPEGExtractionParams, extract_frame, read_exif)
+    from thermography.extract.solar.rjpeg import RJPEGExtractionParams, extract_frame
     from ml.inference.solar.thermal.models.module_segmenter import ModuleSegmenter
     from ml.inference.solar.thermal.module_crops import (
         ModuleCrop, _row_rects, crop_to_array, derive_pitch_px,
-        estimate_row_period_px, module_crops_from_mask, plausible_rows)
+        estimate_row_period_px, module_crops_from_mask, plausible_rows,
+        sample_row_profile)
 
     ambient = SolarAmbient(air_temp_c=33.9, rh_percent=25.0, irradiance_w_per_m2=1012.0)
     calib = SolarCalibration(
@@ -152,123 +129,136 @@ def main() -> int:
         sensor_calibration_id="operator-marked-block072", camera_model="M3T",
         calibration_date_utc=datetime(2026, 7, 31, tzinfo=timezone.utc))
     params = RJPEGExtractionParams(rtk_gate_bypass=True, skip_bad_exif=True)
-    seg = ModuleSegmenter.from_pretrained(
-        str(a.checkpoint) if a.checkpoint else None)
+    seg = ModuleSegmenter.from_pretrained(str(a.checkpoint) if a.checkpoint else None)
 
-    marks = [r for r in csv.DictReader(open(a.marks_csv, encoding="utf-8",
-                                            errors="replace"))
-             if r["class"] != "reflection"]
-    print(f"{len(marks)} operator-confirmed faults (reflections excluded)\n")
+    def magenta(rgb):
+        """The operator's ink. Same rule as the corpus adapter and the mark parsers."""
+        r, g_, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+        return (r > 110) & (b > 110) & (r - g_ > 55) & (b - g_ > 55)
 
     rows, periods = [], []
-    print(f"  {'frame':<10}{'class':<16}{'offset m':>9}{'pipeline K':>11}"
-          f"{'recentred K':>12}")
-    for m in marks:
-        p = a.frames_dir / m["frame"]
-        if not p.is_file():
+    hdr = "  {:<10}{:<16}{:>9}{:>8}{:>8}{:>8}{:>10}".format(
+        "frame", "class", "offset m", "along", "across", "pipe K", "centred K")
+    print(hdr)
+    for png in sorted(a.marks_dir.glob("*_T*.png")):
+        m = re.match(r"(DJI_\d+_\d+_T)([a-z]+)\.png$", png.name)
+        if not m or m.group(2) == "reflection":
+            continue
+        stem, cls = m.group(1), m.group(2)
+        src = a.frames_dir / (stem + ".JPG")
+        if not src.is_file():
+            continue
+        ink = magenta(np.asarray(Image.open(png).convert("RGB"), dtype=np.int16))
+        if ink.sum() < 40:
             continue
         try:
             ex = next(iter(extract_frame(
-                image_paths=[p], ambient=ambient, calibration=calib, tenant_id="tnv",
+                image_paths=[src], ambient=ambient, calibration=calib, tenant_id="tnv",
                 site_id="permian", mission_id="block072", params=params)))
         except Exception:
             continue
         arr = np.asarray(ex.data, dtype=np.float32)
         h, w = arr.shape
         gsd = ex.gsd_m_per_px or 0.033
+        if ink.shape != (h, w):
+            ink = np.asarray(Image.fromarray(ink.astype(np.uint8) * 255)
+                             .resize((w, h), Image.NEAREST)) > 127
         mask = np.asarray(seg.segment(arr)).astype(bool)
         crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
         if not crops:
             continue
-        pose = _pose_of(p, read_exif)
-        mark_ll = (float(m["lat"]), float(m["lon"]))
+        maskf = mask.astype(np.float32)
 
-        def offset(c):
-            ll = _px_to_latlon(pose, c.cx, c.cy, w, h, gsd)
-            return _metres(ll, mark_ll) if ll else 9e9
+        n_lab, lab = cv2.connectedComponents(ink.astype(np.uint8))
+        for i in range(1, n_lab):
+            ys, xs = np.nonzero(lab == i)
+            if xs.size < 40:
+                continue
+            mx, my = float(xs.mean()), float(ys.mean())
+            best = min(crops, key=lambda c: math.hypot(c.cx - mx, c.cy - my))
+            th = math.radians(best.angle_deg)
+            ux, uy = math.cos(th), math.sin(th)
+            ddx, ddy = (mx - best.cx) * gsd, (my - best.cy) * gsd
+            along, across = abs(ddx * ux + ddy * uy), abs(-ddx * uy + ddy * ux)
+            tot = math.hypot(ddx, ddy)
+            tc = crop_to_array(arr, best)
+            centred = ModuleCrop(cx=mx, cy=my, w=best.w, h=best.h,
+                                 angle_deg=best.angle_deg, row_index=best.row_index,
+                                 index_in_row=best.index_in_row)
+            tcm = crop_to_array(arr, centred)
+            rows.append({
+                "frame": stem + ".JPG", "class": cls,
+                "offset_m": round(tot, 2), "along_row_m": round(along, 2),
+                "across_row_m": round(across, 2),
+                "pipeline_contrast_k": round(float(tc.max() - np.median(tc)), 1),
+                "centred_contrast_k": round(float(tcm.max() - np.median(tcm)), 1),
+                "crop_panel_fraction": round(float(crop_to_array(maskf, best).mean()), 2),
+            })
+            r = rows[-1]
+            print("  {:<10}{:<16}{:>9.2f}{:>8.2f}{:>8.2f}{:>8.1f}{:>10.1f}".format(
+                stem[-12:-6], cls, tot, along, across,
+                r["pipeline_contrast_k"], r["centred_contrast_k"]))
 
-        best = min(crops, key=offset)
-        off = offset(best)
-        tc = crop_to_array(arr, best)
-        pipe_k = float(tc.max() - np.median(tc))
-        mx, my = _latlon_to_px(pose, *mark_ll, w, h, gsd)
-        centred = ModuleCrop(cx=mx, cy=my, w=best.w, h=best.h,
-                             angle_deg=best.angle_deg, row_index=best.row_index,
-                             index_in_row=best.index_in_row)
-        tcm = crop_to_array(arr, centred)
-        cen_k = float(tcm.max() - np.median(tcm))
-        rows.append({"frame": m["frame"], "class": m["class"],
-                     "offset_m": round(off, 2),
-                     "pipeline_contrast_k": round(pipe_k, 1),
-                     "recentred_contrast_k": round(cen_k, 1)})
-        print(f"  {m['frame'][-12:-6]:<10}{m['class']:<16}{off:>9.2f}"
-              f"{pipe_k:>11.1f}{cen_k:>12.1f}")
-
-        # period: what the code derives vs what the imagery contains
         rects = plausible_rows(_row_rects(mask), gsd)
         derived = derive_pitch_px(rects)
         if derived and rects:
-            import cv2
-
-            (cx, cy), (rw, rh), ang = max(rects, key=lambda r: max(r[1]))
+            (cx, cy), (rw, rh), ang = max(rects, key=lambda q: max(q[1]))
             long_s, short_s = (rw, rh) if rw >= rh else (rh, rw)
             angle = ang if rw >= rh else ang + 90.0
-            rot = cv2.warpAffine(arr, cv2.getRotationMatrix2D((cx, cy), angle, 1.0),
-                                 (w, h), flags=cv2.INTER_LINEAR)
-            x0, x1 = int(max(0, cx - long_s / 2)), int(min(w, cx + long_s / 2))
-            y0, y1 = int(max(0, cy - short_s * 0.35)), int(min(h, cy + short_s * 0.35))
-            if x1 - x0 > 4 * derived and y1 - y0 >= 3:
-                meas, conf = estimate_row_period_px(
-                    rot[y0:y1, x0:x1].mean(axis=0), derived)
+            if long_s > 4 * derived:
+                meas, _conf = estimate_row_period_px(
+                    sample_row_profile(arr, (cx, cy), long_s, short_s, angle), derived)
                 if meas:
-                    periods.append((derived, meas, conf))
+                    periods.append(derived / meas)
 
     if not rows:
-        raise SystemExit("no marks could be scored — check --frames-dir")
+        raise SystemExit("no marks could be scored - check --marks-dir / --frames-dir")
 
-    offs = sorted(r["offset_m"] for r in rows)
-    pipe = sorted(r["pipeline_contrast_k"] for r in rows)
-    cen = sorted(r["recentred_contrast_k"] for r in rows)
-    med = lambda v: v[len(v) // 2]  # noqa: E731
-    improved = sum(1 for r in rows
-                   if r["recentred_contrast_k"] > r["pipeline_contrast_k"] + 1.0)
+    def med(v):
+        return sorted(v)[len(v) // 2]
 
-    print("\n" + "=" * 66)
-    print(f"{len(rows)} confirmed faults scored")
-    print("=" * 66)
-    print(f"  offset crop->mark      median {med(offs):5.2f} m   "
-          f"(baseline {BASELINE['offset_m_median']}, target < 0.60)")
-    print(f"  within-crop contrast   median {med(pipe):5.1f} K   "
-          f"(baseline {BASELINE['pipeline_contrast_k_median']})")
-    print(f"  re-centred contrast    median {med(cen):5.1f} K   "
-          f"<- CEILING, not a target")
-    print(f"  re-centring helps      {improved}/{len(rows)}")
+    tot = [r["offset_m"] for r in rows]
+    alo = [r["along_row_m"] for r in rows]
+    acr = [r["across_row_m"] for r in rows]
+    pipe = [r["pipeline_contrast_k"] for r in rows]
+    cen = [r["centred_contrast_k"] for r in rows]
+    panel = [r["crop_panel_fraction"] for r in rows]
+
+    print("\n" + "=" * 68)
+    print("{} operator-confirmed faults, located in PIXEL space".format(len(rows)))
+    print("=" * 68)
+    print("  offset crop->mark    median {:5.2f} m   (baseline {})".format(
+        med(tot), BASELINE["offset_m_median"]))
+    print("    along-row          median {:5.2f} m   <- a phase/period fix moves this"
+          .format(med(alo)))
+    print("    across-row         median {:5.2f} m   <- it cannot".format(med(acr)))
+    print("  within-crop contrast median {:5.1f} K -> {:5.1f} K when centred".format(
+        med(pipe), med(cen)))
+    print("  crop panel fraction  median {:5.0f}%".format(100 * med(panel)))
     if periods:
-        ratio = sorted(d / m for d, m, _ in periods)
-        print(f"  derived / measured period  median {med(ratio):.3f}   "
-              f"(baseline {BASELINE['derived_over_measured_period']}, target ~1.00)")
-        print(f"    -> over a 20 m row that is "
-              f"{20 * (med(ratio) - 1):+.2f} m of accumulated drift")
-    print("\n  offsets over 3 m are NOT an alignment problem — the module was never"
-          "\n  segmented. Those belong to segmenter recall, not to this fix.")
-    print(f"    {sum(1 for x in offs if x > 3.0)}/{len(offs)} are in that bucket")
+        print("  derived / measured period  median {:.3f}".format(med(periods)))
+    print("\n  The superseded lat/lon metric read {} m for these same crops."
+          .format(SUPERSEDED_LATLON_BASELINE["offset_m_median"]))
+    print("  It was measuring the projection. Keep this in pixel space.")
 
     if a.json_out:
         a.json_out.parent.mkdir(parents=True, exist_ok=True)
         a.json_out.write_text(json.dumps({
             "checkpoint": str(a.checkpoint) if a.checkpoint else "served_default",
+            "coordinate_space": "frame pixels (no lat/lon round-trip)",
             "n_marks": len(rows),
-            "offset_m_median": med(offs),
+            "offset_m_median": med(tot),
+            "offset_along_row_m_median": med(alo),
+            "offset_across_row_m_median": med(acr),
             "pipeline_contrast_k_median": med(pipe),
-            "recentred_contrast_k_median": med(cen),
-            "recentring_helps": improved,
-            "derived_over_measured_period_median": (
-                med(sorted(d / m for d, m, _ in periods)) if periods else None),
-            "n_offsets_over_3m": sum(1 for x in offs if x > 3.0),
+            "centred_contrast_k_median": med(cen),
+            "crop_panel_fraction_median": med(panel),
+            "derived_over_measured_period_median": med(periods) if periods else None,
             "baseline": BASELINE,
+            "superseded": SUPERSEDED_LATLON_BASELINE,
             "per_mark": rows,
         }, indent=2), encoding="utf-8")
-        print(f"\nwrote {a.json_out}")
+        print("\nwrote {}".format(a.json_out))
     return 0
 
 

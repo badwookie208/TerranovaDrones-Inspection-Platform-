@@ -1,8 +1,45 @@
 # Module crop phase alignment — the crops are on the wrong modules
 
-**Status:** **SCOPED, not decided.** Measured cause, proposed fix, open questions are
-real. No code written. **Date:** 2026-08-02. **Domain:**
-`ml/inference/solar/thermal/module_crops.py`.
+> # ⛔⛔ RETRACTED 2026-08-02, the same day it was written
+>
+> **The crops were never on the wrong modules. The measurement was.**
+>
+> Everything below was derived from a crop-to-mark offset of **1.66 m**, obtained by
+> locating the operator's marks through a **lat/lon round-trip**. Measured in the
+> coordinate system the crops and the marks both already live in — frame pixels — the
+> same crops, the same marks, the same checkpoint:
+>
+> | | pixel space | via lat/lon |
+> |---|---|---|
+> | total offset | **0.25 m** | 1.66 m |
+> | along-row | 0.21 m | 0.33 m |
+> | across-row | **0.06 m** | 1.30 m |
+>
+> The crops land within a quarter-metre of the marked fault and are **100% panel**.
+> Corroborated independently against the operator's own ROW outlines (also
+> projection-free): the mask's centreline is off by **+0.01 m** over 149 rows.
+>
+> The **12.5 K "ceiling"** was inflated by the same error — it was a crop placed 1.3 m
+> away. Honest re-centring gives **4.3 K → 6.6 K**, a real but modest gain.
+>
+> **So there is no alignment problem to fix**, and the phase work this memo scoped was
+> built and deliberately **not shipped** (`feat/crop-phase-alignment`): it moved the
+> metric it could move from 0.33 m to 0.30 m and changed nothing that mattered.
+>
+> **Where bad diodes actually stand:** the crop on the real fault carries **4.3 K** of
+> within-crop contrast — above `HOTSPOT_DELTA_T_MIN_C` (2.0) and far below
+> `SINGLE_CELL_DELTA_T_MIN_C` (10.0). That is the **same IEC-floor story as the
+> hotspots**, i.e. the known "`-prod` is DATA-blocked" finding, not a geometry bug.
+>
+> **The lesson worth keeping:** *prefer the coordinate system the thing under test
+> already lives in.* The crops live in frame pixels and so did the marks; converting to
+> lat/lon to compare them added ~1.3 m of error and nothing else. Two independent
+> projection-free checks both said the pipeline was fine.
+>
+> `scripts/eval_module_crop_alignment.py` now measures in pixel space and keeps the
+> superseded numbers in `SUPERSEDED_LATLON_BASELINE` so the error stays legible from
+> the code. **The rest of this memo is retained as the reasoning that was wrong**, not
+> as a plan.
 
 ## The finding that forces this
 
