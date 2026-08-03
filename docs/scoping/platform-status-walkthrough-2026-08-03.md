@@ -10,10 +10,10 @@ Grounded in the code as it stands at `795f8c44`, not in recollection.
 The **engineering is in good shape and the constraint is elsewhere.** SD-card-to-report
 runs from one button; intake is down to the two fields IEC requires a human to measure;
 171 test files, 33 ADRs, CI green on five shards. What stops a customer being invoiced is
-three things, only one of which is code: **no detector has reached `-prod`**, **no
-delivery can pass the RTK gate**, and **there is no quoting surface at all**. The first
-is gated on tomorrow's gold set plus a second site; the second on a threshold decision;
-the third is simply unbuilt.
+**two** things, neither of which is code: **no detector has reached `-prod`** and **no
+delivery can pass the RTK gate**. The first is gated on the gold set plus a second site;
+the second on a threshold decision. *(A third — "no quoting surface" — was reported here
+and is RETRACTED; see the commercial-surface section.)*
 
 ---
 
@@ -44,10 +44,19 @@ backend + frontend + mobile + ingestion + infrastructure, deployed. The edge→c
 is verified live and **correctly publishes nothing**, because the detector is
 `-candidate`. It cannot demonstrate value until the gate opens.
 
-### 🔴 Commercial surface — **absent**
-`quote-system-arc-2026-06-30` is SCOPED with pricing formulas locked, and **nothing is
-built**. There is no `tnv/quote*` or `tnv/pricing*`. A platform that cannot produce a
-quote cannot take an order, and this is the least-discussed gap on the board.
+### ✅ Commercial surface — **BUILT** (correction, 2026-08-03)
+🔴 **This section originally read "absent — nothing is built". That was WRONG.** The
+quote system is complete: `app/services/pricing.py` (D9/D10 formulas exactly),
+`quote_service.py`, `quote_pdf.py`, `api/v1/quotes.py`, migration `0010_quotes_tables`,
+`/admin/quotes/{new,[id]}`, a customer-facing `/quotes`, and **e-signing** — four backend
+test files, green in the `terranova/backend` CI shard.
+
+**Two compounding errors produced the false finding:** the arc memo's status line still
+said "SCOPED", never updated when it shipped; and this survey grepped `tnv/quote*` —
+the **desktop** package — when the arc explicitly targets `terranova/backend/app/`. The
+memo's own PR-β description names `app/services/quote_service.py`, so reading it
+properly would have caught it. **A grep that finds nothing proves nothing until you have
+confirmed you grepped where the thing would live.**
 
 ### ⏸️ Parked by decision — agriculture, oil & gas, substation
 Under `terranova/parked/`. Substation has real assets (a `-candidate` component
@@ -66,7 +75,7 @@ classifier, NETA severity logic, an agent) but the arc is owner-deferred behind 
       first; all prior numbers are stale (`count-stability-gate-2026-08-03.md`).
       *Owner + compliance, not engineering.*
 - [ ] **Flip the RTK gate** to count-stability once a threshold exists.
-- [ ] **Build the quote system** — scoped, formulas locked, zero code.
+- [x] ~~Build the quote system~~ — **already shipped**; this line was a survey error.
 - [ ] **A second site with comparable geometry** for `module_segmenter`'s `-shadow`.
       Nadir, similar GSD. *Needs a customer flight; the Mendeley shortcut is closed.*
 
