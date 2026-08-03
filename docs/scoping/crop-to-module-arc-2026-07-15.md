@@ -42,6 +42,39 @@ enriched in real faults (the designed effect: what 0.1.0 missed is disproportion
 faulty) or they are a new false-positive source. The 4 operator-marked regions are not
 exhaustive ground truth and cannot arbitrate it.
 
+### Recall on 36 operator-confirmed faults — measured in PIXEL space (2026-08-02)
+
+⚠️ **Every earlier recall figure for this arc went through a lat/lon round-trip and is
+wrong** — it scored whichever crop sat nearest a mis-projected point. Re-measured with
+the operator's marks located in frame pixels, through the real production gate:
+
+| class | kept | below_floor | no_detection | other |
+|---|---|---|---|---|
+| **baddiode (11)** | **6** | 2 | 1 | 1 reflection, 1 ground |
+| hotspot (15) | 0 | **11** | 4 | |
+| deadstring (7) | 0 | 0 | **7** | |
+| reversepolarity (3) | 1 | 2 | 0 | |
+| **total (36)** | **7** | 15 | 12 | 2 |
+
+*(strict = nearest crop only; best crop within one module gives 9/36.)*
+
+🟢 **The head FIRES on 22 of 36 (61%)**, and **bad diodes are the strongest class at 6 of
+11 kept**. The earlier "1 of 36" and "9 of 11 bad diodes produce nothing" are both
+retracted — artifacts of the projection, not of the detector.
+
+🔴 **What stops the rest is the IEC 10 K single-cell floor, not detection.** 15 findings
+are declined there; hotspots are 11 of them, with real ΔT of **2.7–9.1 K** — genuinely
+sub-threshold, so the platform is declining them CORRECTLY. Detections that clear the
+floor run ΔT 10.0–18.4 K (median 11.8).
+
+🔎 The 12 `no_detection` are **7 dead strings** — HotspotUNet segments hot regions
+*within* a crop, so a uniformly hot module offers no internal structure. That is by
+design; the uniform-warm post-pass is what catches them (4/4 on the marked faults).
+
+⇒ **The binding constraint is the IEC floor, not head recall** — the same conclusion the
+July gold-set re-run reached by a different route. **`-prod` is DATA-blocked: it needs a
+block with separable ≥10 K defects.** ⛔ Do not lower the bar.
+
 ⏭️ **NEXT: the blinded adjudication set, already built.**
 `D:\DCIM\block072_adjudicate_v5\` — 22 cards, three shuffled and indistinguishable
 classes (12 new-only / 6 shared / 4 known-real controls), `_key.csv` sealed until the

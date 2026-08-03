@@ -26,10 +26,20 @@
 > built and deliberately **not shipped** (`feat/crop-phase-alignment`): it moved the
 > metric it could move from 0.33 m to 0.30 m and changed nothing that mattered.
 >
-> **Where bad diodes actually stand:** the crop on the real fault carries **4.3 K** of
-> within-crop contrast — above `HOTSPOT_DELTA_T_MIN_C` (2.0) and far below
-> `SINGLE_CELL_DELTA_T_MIN_C` (10.0). That is the **same IEC-floor story as the
-> hotspots**, i.e. the known "`-prod` is DATA-blocked" finding, not a geometry bug.
+> **Where bad diodes actually stand — and the premise dies here too.** Re-measuring
+> recall with the marks in pixel space, **bad diodes are the BEST class: 6 of 11 kept**
+> by the real production gate. The claim that started this memo — *9 of 11 bad diodes
+> produce `no_detection`* — was the same projection artifact: it scored whichever crop
+> sat nearest a mis-projected point. There was never a bad-diode gap.
+>
+> Across all 36 confirmed faults the head fires on **22 (61%)**; **7 are kept**, and 15
+> are declined by the **IEC 10 K single-cell floor** because their ΔT is genuinely
+> 2.7–9.1 K. The 12 `no_detection` are mostly **dead strings (7)**, which HotspotUNet
+> cannot see by design and the uniform-warm post-pass handles.
+>
+> ⇒ The binding constraint is the **IEC floor**, not head recall — the same place the
+> July gold-set re-run landed. `-prod` is **DATA-blocked**, not geometry- or
+> model-blocked.
 >
 > **The lesson worth keeping:** *prefer the coordinate system the thing under test
 > already lives in.* The crops live in frame pixels and so did the marks; converting to
