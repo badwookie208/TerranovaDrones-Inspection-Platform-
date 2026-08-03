@@ -80,6 +80,12 @@ _PV_EMISSIVITY = (0.80, 0.95)
 #: at or BELOW ambient. A reflected temp far above ambient is the Trefl signature.
 _REFLECTED_ABOVE_AMBIENT_MAX_K = 25.0
 
+#: Takeoff-to-landing ambient swing that suggests conditions did not hold for the
+#: flight. ⚠️ A JUDGMENT THRESHOLD, not a standard — IEC gives no figure for this.
+#: Set wide deliberately: a couple of degrees over an hour is normal desert warming
+#: and firing on it would train the operator to skim the findings list.
+_AMBIENT_DRIFT_WARN_K = 5.0
+
 #: IEC TS 62446-3 §6.2 wants these recorded for the flight. Absent is not the same
 #: as out-of-range, and the IEC gate itself only fails closed on irradiance — the
 #: other three pass when missing, so an absence here is genuinely unguarded.
@@ -215,6 +221,31 @@ def check_acquisition(
                     "but this is the shape of an unfilled field",
             observed=wind_avg,
         ))
+
+    # --- 2c. Ambient drift across the flight ------------------------------
+    # ⚠️ NOT a radiometric check, and it must not be read as one. `air_temp_c`
+    # never reaches the DJI inversion — `_invert_dji_radiometric` takes emissivity,
+    # distance, reflected temp, RH and pressure, and nothing else. Measured on real
+    # frames 2026-08-03: moving ambient 33.9 -> 41.9 °C changes derived temperature
+    # by 0.00 °C. Ambient's only role is as a DEFAULT for reflected apparent
+    # temperature when none was supplied.
+    #
+    # What a large drift DOES signal is that conditions moved during the flight, so
+    # the single irradiance reading is less likely to represent the whole of it —
+    # which is an IEC stable-conditions concern, not a temperature-accuracy one.
+    takeoff, landing = num("ambient_c_takeoff"), num("ambient_c_landing")
+    if takeoff is not None and landing is not None and not (takeoff == 0.0 and landing == 0.0):
+        drift = landing - takeoff
+        if abs(drift) >= _AMBIENT_DRIFT_WARN_K:
+            findings.append(AcquisitionFinding(
+                field="ambient_c_landing", severity="warning",
+                message=f"ambient moved {drift:+.1f} K between takeoff ({takeoff} °C) "
+                        f"and landing ({landing} °C) — conditions changed during the "
+                        f"flight, so a single irradiance reading may not represent it",
+                observed=landing,
+                evidence="does NOT affect derived temperature: air_temp_c is not an "
+                         "input to the DJI inversion (verified on real frames)",
+            ))
 
     # --- 3. Emissivity for PV glass ---------------------------------------
     emissivity = num("emissivity")
