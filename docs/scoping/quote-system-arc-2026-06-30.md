@@ -1,21 +1,19 @@
 # Quote system arc — sales-team-on-site PDF quoting (2026-06-30)
 
-**Status:** SCOPED + pricing formulas locked. All load-bearing decisions
-resolved via AskUserQuestion; both solar (Q1) and substation (Q2)
-tier-base formulas finalized 2026-06-30 same session. PR α (this memo)
-ready to merge; **PR β fully unblocked** and can start immediately
-after merge.
+**Status:** ✅ **SHIPPED — arc complete, and then some.** PR α (this memo) + PR β
+(backend engine, `app/services/pricing.py` matching D9/D10 exactly, `quote_service.py`,
+`quote_pdf.py`, `api/v1/quotes.py`, migration `0010_quotes_tables`) + PR γ
+(`/admin/quotes/new`) + PR δ (`/admin/quotes`, `/admin/quotes/[id]`) all built. **Beyond
+the original scope:** a customer-facing `/quotes` surface, `use-my-quotes`, a
+`/mine/{id}/accept` endpoint and **e-signing** (#361, #382). Backend tests:
+`test_quote_service`, `test_quotes_endpoint`, `test_quote_pdf`, `test_quote_esign`.
 
-**Source analysis:** session-level pivot 2026-06-30. Move #2 PR β
-(`/get-started` lead-intake form at #235) shipped on the assumption
-that the funnel was inbound-web. Founder reframed: **leads and sales
-are acquired by team on the ground during site visits**, not via the
-web form. The `/get-started` form becomes a secondary backup channel
-for inbound web traffic; the primary funnel is now field-sales.
-
-A quoting workflow is the missing piece. Without it the sales team
-returns from a site visit with notes but no professional artifact to
-hand the customer. PDF-quote-on-tablet closes that gap.
+⚠️ **This status line said "SCOPED … PR β can start immediately" until 2026-08-03** —
+long after the code shipped. A stale status line on a merged memo is actively
+misleading: the 2026-08-03 platform walkthrough read it, grepped the wrong package
+(`tnv/`, the desktop app, rather than `terranova/backend/`), and wrongly reported "there
+is no quoting surface at all" as a top-priority gap. **Update the status line when an arc
+ships, not later.**
 
 ## Why this exists
 
