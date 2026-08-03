@@ -460,12 +460,53 @@ def _apply_repeat_tagging(
         # tagger doesn't compare current against itself.
         current_short_id = cfg.get("site", {}).get("short_id", "")
         prior_runs = [r for r in runs if r.short_id != current_short_id]
+        # 🔴 A run flown on the SAME DATE is not a prior INSPECTION — it is another
+        # segment of this one. Block 072 and block 085 each have three site dirs
+        # sharing a location_id AND a flight.date, because one block was flown in
+        # three passes within the hour. Matching against those would stamp
+        # `prior_run_match` on defects seen twice in sixty minutes, and that field
+        # reads on a customer report as "also present at the previous inspection" —
+        # i.e. a persistent fault. Requiring a strictly earlier date is what makes
+        # the label mean what it says.
+        current_date = _flight_date(cfg)
+        if current_date is not None:
+            prior_runs = [
+                r for r in prior_runs
+                if r.flight_date is not None and r.flight_date < current_date
+            ]
         if prior_runs:
             prior_run = prior_runs[-1]
 
-    stats = tag_repeat_anomalies(classified, prior_run)
+    # Year-over-year matching spans TWO inspections, so the tolerance has to cover
+    # both years' position error, not just this one's (RTK-tier scope, PR-1). Falls
+    # through to the historical default when either side's RTK signal is unreadable.
+    yoy_kwargs: dict = {}
+    if prior_run is not None:
+        try:
+            from .cluster import derive_yoy_tolerance_m
+
+            tol, _basis = derive_yoy_tolerance_m(
+                _read_rtk_info(site_dir), _read_rtk_info(prior_run.site_dir))
+            yoy_kwargs["spatial_tolerance_m"] = tol
+        except Exception:
+            pass
+
+    stats = tag_repeat_anomalies(classified, prior_run, **yoy_kwargs)
     _emit_repeat_matched(site_dir, cfg, stats)
     return stats
+
+
+def _flight_date(cfg: dict):
+    """``[flight].date`` as a date, or None when absent/unparseable."""
+    from datetime import date as _date
+    raw = (cfg.get("flight") or {}).get("date")
+    if isinstance(raw, _date):
+        return raw
+    try:
+        from datetime import datetime as _dt
+        return _dt.strptime(str(raw), "%Y-%m-%d").date()
+    except Exception:
+        return None
 
 
 def _find_repo_root(site_dir: Path) -> Path | None:
