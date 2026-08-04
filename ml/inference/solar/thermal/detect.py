@@ -459,6 +459,10 @@ def _sink_module_observation(sink, thermal_crop, box, geotransform, crs,
             frame_order=-1,                      # assigned by the caller per frame
             frame_id=frame_key,
             module_id=None,
+            # Kept in PIXEL space so the uniform pass can be scored against a
+            # pixel-space gold set without projecting the labels.
+            pixel_box=tuple((float(x), float(y)) for x, y in box),
+            frame_hw=(int(image_hw[0]), int(image_hw[1])) if image_hw else None,
         ))
     except Exception:  # pragma: no cover - diagnostics must not break detection
         logger.debug("uniform-warm: could not record a module observation",
