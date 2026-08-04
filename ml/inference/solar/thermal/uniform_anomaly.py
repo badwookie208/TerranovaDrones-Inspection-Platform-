@@ -140,6 +140,15 @@ class ModuleObservation:
     frame_order: int
     frame_id: Optional[str] = None
     module_id: Optional[str] = None
+    #: The module's crop box in the SOURCE FRAME's pixel space, and that frame's
+    #: (h, w). Carried so a uniform detection can be scored against a pixel-space
+    #: gold set WITHOUT projecting the ground truth into lat/lon — projecting the
+    #: labels rather than staying in the frame the marks were drawn in is exactly
+    #: the mistake that produced a spurious 1.66 m offset on 2026-08-02.
+    #: ``None`` on any path with no pixel geometry to give (e.g. the ortho source),
+    #: which simply leaves ``pixel_polygon`` unset on the detection.
+    pixel_box: Optional[tuple] = None
+    frame_hw: Optional[tuple] = None
 
 
 @dataclass
@@ -494,6 +503,19 @@ def to_detections(
             (min(lons) - pad_lon, max(lats) + pad_lat),
         ])
         primary = max(a.modules, key=lambda m: m.median_temp_c)
+        # Pixel extent of THIS anomaly's modules as seen in the primary frame —
+        # the same frame `frame_id` names, so the two agree. An anomaly spans many
+        # frames; emitting one frame's geometry keeps the record honest about which
+        # frame it describes rather than blending several into a meaningless box.
+        same_frame = [m for m in a.modules
+                      if m.frame_id == primary.frame_id and m.pixel_box]
+        pixel_polygon = None
+        frame_hw = primary.frame_hw
+        if same_frame:
+            xs = [x for m in same_frame for x, _ in m.pixel_box]
+            ys = [y for m in same_frame for _, y in m.pixel_box]
+            pixel_polygon = [(min(xs), min(ys)), (max(xs), min(ys)),
+                             (max(xs), max(ys)), (min(xs), max(ys))]
         out.append(SolarDetection(
             tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
             source_type=source_type, geometry=box,
@@ -504,6 +526,8 @@ def to_detections(
             head_key="uniform",
             extraction_provenance=dict(extraction_provenance or {}),
             frame_id=primary.frame_id,
+            pixel_polygon=pixel_polygon,
+            frame_hw=frame_hw,
             affected_module_count=a.n_distinct_modules,
         ))
     return out
