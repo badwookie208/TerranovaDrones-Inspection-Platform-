@@ -93,6 +93,24 @@ severity          = "Medium-High"
 default_action    = "Schedule module replacement; possible cell crack or soldering defect"
 production_derate = 0.05    # estimated single-cell production impact
 
+[anomaly_classes.warm_cell_monitor]
+# NOT an IEC anomaly class — a MONITOR tier for warm cells the standard does not
+# call reportable. Added 2026-08-05 after block 072's gold set showed the detector
+# fires on 34 of 39 operator-marked hotspots and every one measures 2.2-8.4 K, so
+# all 39 were discarded by the single-cell floor and the customer saw nothing
+# where a human could see a warm cell. Emitted from ΔT 4.0 (the volume/recall
+# trade in ml/inference/solar/thermal/config.py) up to the 10.0 floor.
+#
+# ⚠️ production_derate is 0.0 ON PURPOSE. These carry no production-loss claim:
+# tnv/production_loss.py multiplies by this number, and a 6.7x increase in
+# findings must not move a dollar figure the customer is shown.
+label             = "Warm cell below IEC threshold (MONITOR)"
+delta_t_c_min     = 4.0
+delta_t_c_max     = 10.0
+severity          = "Low"
+default_action    = "Monitor; re-inspect next cycle. Below the IEC single-cell threshold — not a work order"
+production_derate = 0.0
+
 [anomaly_classes.multi_cell_hotspot]
 label             = "Multi-cell hotspot"
 delta_t_c_min     = 10.0

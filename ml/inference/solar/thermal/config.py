@@ -104,6 +104,45 @@ defect is dropped — removes ~90% of that false population. Multi-cell / cluste
 hints keep the generic floor. Detection-stage signal/noise, NOT an IEC severity
 threshold."""
 
+SUB_FLOOR_MONITOR_MIN_DELTA_T_C: float = 4.0
+"""Minimum |ΔT| for a sub-floor single-cell signature to be REPORTED as a
+low-severity *monitor* finding instead of being discarded.
+
+Between this and ``SINGLE_CELL_DELTA_T_MIN_C`` a module is emitted with
+``pattern_hint="sub_floor_single_cell"`` -> IEC class ``warm_cell_monitor``,
+severity Low, **production_derate 0.0**. Below it, the module is dropped exactly
+as before. The IEC floor itself is untouched: nothing here changes what qualifies
+as a single-cell hotspot, and a monitor record never claims that severity.
+
+**Why this exists.** Block 072's gold set: the operator marked 39 hotspots, the
+head FIRED on 34 of them, and every one measured 2.2-8.2 K — so all 39 were
+dropped by the 10 K floor and the platform reported nothing where a human could
+see a warm cell. Re-centring each crop on the operator's own mark moved ΔT by a
+median of -0.1 K, so that sub-floor reading is the module's real contrast, not a
+crop-placement artefact.
+
+**Why 4.0 and not lower.** Measured over stratum A's 2,068 modules (41 frames
+sampled by position, so representative of the block rather than of the fault
+regions), the sub-floor population is 259 modules — **12.5% of everything
+examined**, against 18 findings kept today. Reporting all of it would multiply the
+findings ~14x with ordinary thermal texture, which is precisely what the floor
+exists to reject:
+
+| floor | operator's 39 marks kept | items / 41 frames | vs kept today |
+|---|---|---|---|
+| none | 39 | 259 | 14.4x |
+| **4.0** | **23** | **121** | **6.7x** |
+| 5.0 | 14 | 88 | 4.9x |
+| 6.0 | 7 | 69 | 3.8x |
+
+⚠️ **No ΔT value separates the marks from the background** — the marks run p50
+4.6 K and the sub-floor population p50 3.8 K, the same distribution. 4.0 is a
+deliberate volume/recall trade chosen by the owner (2026-08-05), NOT a
+discriminator, and it keeps a little over half of what a human marked. If a
+separator is ever found, it belongs here instead of a bigger number.
+⚠️ Calibrated on ONE block, one operator. Re-measure at a new site before
+trusting the volume."""
+
 HOTSPOT_MIN_PIXELS: int = 4
 """Minimum connected-component area in the post-threshold mask. Anything
 smaller is single-pixel sensor noise or a remnant of morphological opening."""
@@ -136,6 +175,8 @@ __all__ = [
     "load_iec_thresholds",
     "HOTSPOT_DELTA_T_MIN_C",
     "SHADOW_BELOW_FRAME_MEDIAN_K",
+    "SINGLE_CELL_DELTA_T_MIN_C",
+    "SUB_FLOOR_MONITOR_MIN_DELTA_T_C",
     "HOTSPOT_MIN_PIXELS",
     "PATTERN_MIN_LINEAR_ASPECT",
     "PATTERN_MIN_STRING_LEN_PX",
