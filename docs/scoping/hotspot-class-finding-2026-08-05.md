@@ -100,10 +100,42 @@ single-cell hotspot.
 * Two pre-existing tests encoded the old drop-at-7.5 K behaviour and were updated
   deliberately, with the reason written into them, rather than being made to pass.
 
-## Not done
+## ✅ The 5 no-detection hotspots: chased, and there is no model work in them either
 
-* ⏭️ **The 5 hotspots the head does not detect at all** — the only genuine model gap this
-  measurement supports, and the agreed next target.
+The one place a model change still looked justified. Each mark was re-run through
+`predict()` with **its own log records captured** rather than ΔT recomputed — recomputing
+what the code does is how this arc produced two wrong answers — plus the mask pipeline's
+intermediate state, guarded by a control crop `predict()` *did* accept (guard passed: 2
+usable components, max sigmoid 1.000).
+
+| mark | crop contrast | what actually happened |
+|---|---|---|
+| 0101 #0 | 2.5 K | mask never lit — max sigmoid **0.026** |
+| 0101 #1 | 2.1 K | component found → **ΔT < 2.0 K signal-noise floor** |
+| 0101 #1 (2nd crop) | 3.3 K | component found but **COLDER** than its surround → cold-drop |
+| 0351 #0 | 3.6 K | lit **1 pixel** (0.513) → morphological opening erased it |
+| 1087 #4 | 4.9 K | component found → **ΔT < 2.0 K signal-noise floor** |
+| 1449 #2 | 2.7 K | mask never lit — max sigmoid **0.214** |
+
+🔑 **The decisive number is the middle column.** Crop contrast (max − median) is an upper
+bound on any ΔT the head could report from that crop, and it runs **2.1–4.9 K, with 4 of
+the 5 marks at or under 3.6 K — below the 4.0 K monitor floor.** So a perfect head would
+change the outcome for **at most 1 of these 5**, and only into the monitor tier; **none
+can become an IEC-reportable finding.** Two are genuine model non-response (max sigmoid
+0.03 and 0.21) — and fixing those buys findings at 2.5 and 2.7 K, beneath even the tier
+just created for faint ones.
+
+⇒ **There is no model work worth doing in the hotspot class.** It is floor-limited end to
+end: 34 of 39 declined by the IEC 10 K floor at p50 4.6 K, and the remaining 5 sitting at
+or under the 2 K radiometric noise floor.
+
+⏭️ **The lever for this class is DATA, not the model** — a block carrying genuinely
+≥10 K single-cell hotspots. Note what that does NOT re-open: dead strings are already
+served at 79–92% recall, so "data-blocked" now applies to *one class*, not the platform.
+
+⚠️ n=5. This names mechanisms; it does not support a rate.
+
+## Not done
 * ⚠️ Calibrated on **one block, one operator**. The 12.5% sub-floor population is a
   property of block 072 in July; re-measure before trusting the volume at a new site.
 * No customer has seen a monitor-tier report yet. The 6.7× increase is in *findings*, not
