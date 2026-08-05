@@ -3,7 +3,23 @@
   "gold_set": "stratum_a",
   "coordinate_frame": "pixel",
   "matcher": "pixel_containment_prf(containment_frac=0.3)",
-  "generated_at_utc": "2026-08-04T00:09:54.397036+00:00",
+  "generated_at_utc": "2026-08-05T22:49:15.411699+00:00",
+  "component_scored": "hotspot_unet",
+  "stratum_measures": "precision AND recall",
+  "class_vocabulary": [
+    "hotspot",
+    "baddiode",
+    "deadstring",
+    "reversepolarity",
+    "reflection"
+  ],
+  "non_defect_classes": [
+    "reflection"
+  ],
+  "accountable_classes": [
+    "hotspot",
+    "baddiode"
+  ],
   "n_frames_scored": 41,
   "n_frames_missing": 0,
   "frames_missing": [],
@@ -25,21 +41,44 @@
       "dets_on_clean_frames": 6,
       "dets_on_defect_frames": 16,
       "recall_by_class": {
-        "single_cell": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 4,
+          "gt": 7,
+          "recall": 0.5714285714285714
+        },
+        "deadstring": {
+          "matched": 1,
+          "gt": 24,
+          "recall": 0.041666666666666664
+        },
+        "reversepolarity": {
           "matched": 0,
           "gt": 0,
           "recall": null
         },
-        "multi_cell": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
-        },
-        "diode": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
+        "reflection": {
+          "matched": 1,
+          "gt": 9,
+          "recall": 0.1111111111111111
         }
+      },
+      "accountable": {
+        "component": "hotspot_unet",
+        "classes": [
+          "baddiode",
+          "hotspot"
+        ],
+        "gt": 12,
+        "matched": 4,
+        "recall": 0.3333333333333333,
+        "precision_strict": 0.18181818181818182,
+        "precision_any_real_defect": 0.22727272727272727,
+        "flags_on_unmarked_area": 16
       }
     },
     {
@@ -54,21 +93,44 @@
       "dets_on_clean_frames": 2,
       "dets_on_defect_frames": 5,
       "recall_by_class": {
-        "single_cell": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 0,
+          "gt": 7,
+          "recall": 0.0
+        },
+        "deadstring": {
+          "matched": 0,
+          "gt": 24,
+          "recall": 0.0
+        },
+        "reversepolarity": {
           "matched": 0,
           "gt": 0,
           "recall": null
         },
-        "multi_cell": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
-        },
-        "diode": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
+        "reflection": {
+          "matched": 1,
+          "gt": 9,
+          "recall": 0.1111111111111111
         }
+      },
+      "accountable": {
+        "component": "hotspot_unet",
+        "classes": [
+          "baddiode",
+          "hotspot"
+        ],
+        "gt": 12,
+        "matched": 0,
+        "recall": 0.0,
+        "precision_strict": 0.0,
+        "precision_any_real_defect": 0.0,
+        "flags_on_unmarked_area": 6
       }
     },
     {
@@ -83,21 +145,44 @@
       "dets_on_clean_frames": 2,
       "dets_on_defect_frames": 4,
       "recall_by_class": {
-        "single_cell": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 0,
+          "gt": 7,
+          "recall": 0.0
+        },
+        "deadstring": {
+          "matched": 0,
+          "gt": 24,
+          "recall": 0.0
+        },
+        "reversepolarity": {
           "matched": 0,
           "gt": 0,
           "recall": null
         },
-        "multi_cell": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
-        },
-        "diode": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
+        "reflection": {
+          "matched": 1,
+          "gt": 9,
+          "recall": 0.1111111111111111
         }
+      },
+      "accountable": {
+        "component": "hotspot_unet",
+        "classes": [
+          "baddiode",
+          "hotspot"
+        ],
+        "gt": 12,
+        "matched": 0,
+        "recall": 0.0,
+        "precision_strict": 0.0,
+        "precision_any_real_defect": 0.0,
+        "flags_on_unmarked_area": 5
       }
     },
     {
@@ -112,21 +197,44 @@
       "dets_on_clean_frames": 0,
       "dets_on_defect_frames": 0,
       "recall_by_class": {
-        "single_cell": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 0,
+          "gt": 7,
+          "recall": 0.0
+        },
+        "deadstring": {
+          "matched": 0,
+          "gt": 24,
+          "recall": 0.0
+        },
+        "reversepolarity": {
           "matched": 0,
           "gt": 0,
           "recall": null
         },
-        "multi_cell": {
+        "reflection": {
           "matched": 0,
-          "gt": 0,
-          "recall": null
-        },
-        "diode": {
-          "matched": 0,
-          "gt": 0,
-          "recall": null
+          "gt": 9,
+          "recall": 0.0
         }
+      },
+      "accountable": {
+        "component": "hotspot_unet",
+        "classes": [
+          "baddiode",
+          "hotspot"
+        ],
+        "gt": 12,
+        "matched": 0,
+        "recall": 0.0,
+        "precision_strict": null,
+        "precision_any_real_defect": null,
+        "flags_on_unmarked_area": 0
       }
     }
   ],

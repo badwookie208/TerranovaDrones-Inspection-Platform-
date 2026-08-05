@@ -1,0 +1,32 @@
+{
+  "frame_id": "DJI_20260731134625_0897_T",
+  "image_hw": [
+    512,
+    640
+  ],
+  "coordinate_frame": "pixel",
+  "polygons": [
+    [
+      [
+        0.0,
+        91.0
+      ],
+      [
+        0.0,
+        156.0
+      ],
+      [
+        61.0,
+        169.0
+      ],
+      [
+        83.0,
+        103.0
+      ]
+    ]
+  ],
+  "classes": [
+    "deadstring"
+  ],
+  "source_thermal_sha256": "dec9f51b4cef8d3011b9cd87ba19c4a4745b8c8bd4e6217dbb9c04aa9a4482ba"
+}

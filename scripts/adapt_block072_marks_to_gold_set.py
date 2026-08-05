@@ -128,17 +128,26 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stratum", choices=["a", "b"], required=True)
     ap.add_argument("--labelled-dir", type=Path, default=None,
-                    help="default: D:/DCIM/block072_stratum_<s>_labelled")
+                    help="default: the folder the stratum's README told the operator "
+                         "to save into")
     ap.add_argument("--frame-list", type=Path, default=None)
     ap.add_argument("--out-dir", type=Path, default=None)
     ap.add_argument("--dry-run", action="store_true",
                     help="report what would be written, touch nothing")
+    ap.add_argument("--not-returned-note", default=None,
+                    help="What the operator says the un-returned frames were. Recorded "
+                         "verbatim; it is NEVER read as 'clean' (see below).")
     a = ap.parse_args()
 
     from PIL import Image
 
     s = a.stratum
-    labelled = a.labelled_dir or Path(f"D:/DCIM/block072_stratum_{s}_labelled")
+    # Stratum B's OUT folder carries "_enriched" because that is the name its
+    # README gave the operator. Guessing the other name made the script fail with
+    # "labelled folder not found" on a folder that was sitting right there.
+    labelled = a.labelled_dir or Path(
+        "D:/DCIM/block072_stratum_a_labelled" if s == "a"
+        else "D:/DCIM/block072_stratum_b_enriched_labelled")
     frame_list = a.frame_list or GOLD_DIR / (
         "stratum_a_frames.json" if s == "a" else "stratum_b_enriched_frames.json")
     out_dir = a.out_dir or GOLD_DIR / f"stratum_{s}"
@@ -268,6 +277,13 @@ def main() -> int:
         "defects_by_class": dict(counts),
         "n_not_returned_excluded": len(missing),
         "not_returned_excluded": missing,
+        # The operator's own account of what those frames were, verbatim. It is
+        # recorded and NOT acted on: "some were nothing found and the others I
+        # couldn't tell" is two different things, and the harness cannot tell
+        # them apart from the outside. A can't-tell frame may hold a real fault,
+        # so promoting any of them to verified-clean would inflate precision
+        # exactly the way this script exists to prevent.
+        "not_returned_operator_note": a.not_returned_note,
         "anchored_frames": sorted(peeked),
         "provenance": (
             "operator magenta-ink marks over clean white-hot renders; converted by "
