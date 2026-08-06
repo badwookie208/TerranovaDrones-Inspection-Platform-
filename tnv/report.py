@@ -224,6 +224,19 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
     anomalies = _read_json(analysis_dir / "anomalies.json")
     summary = _read_json(analysis_dir / "summary.json")
 
+    # 🔴 WITHHELD findings never reach a customer-facing page. analysis/anomalies.json
+    # deliberately holds BOTH sets — adjudication needs the withheld ones — so the
+    # report must filter, exactly as the punch-list exports do.
+    #
+    # Filtering in only one of the two paths is not a partial fix, it is a worse
+    # bug: a rendered report stated "It does not report single cell hotspot" three
+    # paragraphs above a table listing single-cell hotspots. Found by reading the
+    # page; both halves individually looked correct in code.
+    #
+    # `.get(...)` so an anomalies.json written before this flag existed renders
+    # unchanged.
+    anomalies = [a for a in anomalies if not a.get("withheld_from_deliverable")]
+
     short_id = site_cfg["site"]["short_id"]
     flight = site_cfg["flight"]
     loss_model = site_cfg["loss_model"]

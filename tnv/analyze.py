@@ -171,6 +171,8 @@ def run(site_dir: Path) -> dict:
         # gate has never covered. Treated as delivered, exactly as before.
         (delivered if mv is None or _is_publishable_model_version(mv)
          else withheld).append(a)
+    for a in withheld:
+        a.withheld_from_deliverable = True
     coverage = _coverage_statement(delivered, withheld)
 
     # 2. Production loss
