@@ -312,10 +312,13 @@
 </table>
 
 {% if summary.has_loss_range %}
-<p class="footnote">A range (e.g. $1,200&ndash;$19,000) is shown where a fault is larger
-than a single thermal frame. Its module count is then bounded below by what one frame
-resolved and above by its footprint area; the true figure lies between. Faults that fit
-within a frame are counted exactly and carry a single number.</p>
+{# No illustrative figures. An invented example ("$1,200-$19,000") rendered inches
+   from the real ones ($1,311-$9,052) and read as if the report were quoting itself
+   wrongly. The rows carry the numbers; this sentence only says what they mean. #}
+<p class="footnote">A range is shown where a fault is larger than a single thermal
+frame. Its module count is then bounded below by what one frame resolved and above by
+its footprint area; the true figure lies between. Faults that fit within a frame are
+counted exactly and carry a single number.</p>
 {% endif %}
 
 <h2>Recommended actions</h2>
