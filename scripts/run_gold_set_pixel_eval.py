@@ -201,8 +201,10 @@ def _run_uniform(a) -> int:
     print(f"  accountable for:   {', '.join(report['accountable_classes']) or 'nothing'}")
     if measures_recall_only(report):
         print(f"\n  ⚠️  {report['stratum_measures']}")
-    print(f"\n  {'excess_k':>9}{'recall':>18}{'anomalies':>11}"
-          f"{'boxes on labelled':>19}   per-class (matched/gt)")
+    # The flag rate is printed BESIDE the recall, never below it: a recall read
+    # without it invites an assumption of competence that was not measured.
+    print(f"\n  {'excess_k':>9}{'recall':>18}{'flag-rate':>11}"
+          f"{'on CLEAN frames':>17}{'anomalies':>11}   per-class (matched/gt)")
     for row in report["per_excess_k"]:
         acc = row["accountable"]
         rec = (f"{100*acc['recall']:.1f}% ({acc['matched']}/{acc['gt']})"
@@ -211,10 +213,19 @@ def _run_uniform(a) -> int:
         rc_str = "  ".join(f"{c[:5]} {rc[c]['matched']}/{rc[c]['gt']}"
                            for c in report["class_vocabulary"] if rc[c]["gt"])
         mark = " *" if row["is_shipped_default"] else "  "
-        print(f"  {row['excess_k']:>8.1f}{mark}{rec:>17}"
-              f"{row['n_anomalies_reported']:>11}"
-              f"{row['labelled_frames_with_predictions']:>19}   {rc_str}")
+        fr = row["flag_rate"]["all_labelled_frames"]["flag_rate"]
+        clean = row["flag_rate"]["clean_frames"]
+        fr_s = f"{100*fr:.1f}%" if fr is not None else "—"
+        clean_s = (f"{100*clean['flag_rate']:.1f}% ({clean['n_flagged']}/"
+                   f"{clean['n_modules_examined']})"
+                   if clean["flag_rate"] is not None else "no clean frames")
+        print(f"  {row['excess_k']:>8.1f}{mark}{rec:>17}{fr_s:>11}{clean_s:>17}"
+              f"{row['n_anomalies_reported']:>11}   {rc_str}")
     print("  * shipped default (uniform_anomaly.DEFAULT_EXCESS_K)")
+    if report["per_excess_k"] and not report["per_excess_k"][0][
+            "flag_rate"]["clean_frames"]["n_frames"]:
+        print("  ⚠️  No clean frames in this stratum — the flag rate has no "
+              "false-positive interpretation here.")
     print(f"\n  wrote {out_path}")
     return 0
 

@@ -1,0 +1,520 @@
+{
+  "detector_label": "uniform",
+  "component_scored": "uniform_anomaly",
+  "gold_set": "stratum_a",
+  "coordinate_frame": "pixel",
+  "matcher": "pixel_containment_prf(containment_frac=0.3)",
+  "generated_at_utc": "2026-08-05T23:18:51.945533+00:00",
+  "stratum_measures": "precision AND recall",
+  "class_vocabulary": [
+    "hotspot",
+    "baddiode",
+    "deadstring",
+    "reversepolarity",
+    "reflection"
+  ],
+  "non_defect_classes": [
+    "reflection"
+  ],
+  "accountable_classes": [
+    "deadstring",
+    "reversepolarity"
+  ],
+  "n_flight_frames": 2017,
+  "n_frames_with_modules": 1983,
+  "n_module_observations": 101119,
+  "n_frames_scored": 41,
+  "n_frames_missing": 0,
+  "n_gt_defects": 45,
+  "per_excess_k": [
+    {
+      "precision": 0.07255520504731862,
+      "recall": 0.5111111111111111,
+      "f1": 0.1270718232044199,
+      "tp": 23,
+      "fp": 294,
+      "fn": 22,
+      "n_flagged": 317,
+      "dets_on_clean_frames": 0,
+      "dets_on_defect_frames": 317,
+      "recall_by_class": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 0,
+          "gt": 7,
+          "recall": 0.0
+        },
+        "deadstring": {
+          "matched": 20,
+          "gt": 24,
+          "recall": 0.8333333333333334
+        },
+        "reversepolarity": {
+          "matched": 0,
+          "gt": 0,
+          "recall": null
+        },
+        "reflection": {
+          "matched": 3,
+          "gt": 9,
+          "recall": 0.3333333333333333
+        }
+      },
+      "accountable": {
+        "component": "uniform_anomaly",
+        "classes": [
+          "deadstring",
+          "reversepolarity"
+        ],
+        "gt": 24,
+        "matched": 20,
+        "recall": 0.8333333333333334,
+        "precision_strict": 0.06309148264984227,
+        "precision_any_real_defect": 0.06309148264984227,
+        "flags_on_unmarked_area": 294
+      },
+      "excess_k": 3.0,
+      "flag_rate": {
+        "all_labelled_frames": {
+          "n_frames": 41,
+          "n_modules_examined": 2068,
+          "n_flagged": 317,
+          "flag_rate": 0.1532882011605416
+        },
+        "clean_frames": {
+          "n_frames": 18,
+          "n_modules_examined": 750,
+          "n_flagged": 0,
+          "flag_rate": 0.0
+        },
+        "marked_frames": {
+          "n_frames": 23,
+          "n_modules_examined": 1318,
+          "n_flagged": 317,
+          "flag_rate": 0.24051593323216997
+        }
+      },
+      "is_shipped_default": false,
+      "n_anomalies_reported": 17,
+      "n_distinct_modules_largest": 76,
+      "cluster_summary": {
+        "n_observations": 101119,
+        "n_flagged": 15565,
+        "n_clusters": 219,
+        "n_reported": 17,
+        "largest_cluster": 6743,
+        "largest_cluster_modules": 76,
+        "baseline_span_c": [
+          59.84,
+          75.34
+        ],
+        "params": {
+          "excess_k": 3.0,
+          "link_m": 3.0,
+          "min_modules": 8
+        }
+      },
+      "frames_with_predictions": 613,
+      "labelled_frames_with_predictions": 11
+    },
+    {
+      "precision": 0.07526881720430108,
+      "recall": 0.4666666666666667,
+      "f1": 0.12962962962962962,
+      "tp": 21,
+      "fp": 258,
+      "fn": 24,
+      "n_flagged": 279,
+      "dets_on_clean_frames": 0,
+      "dets_on_defect_frames": 279,
+      "recall_by_class": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 0,
+          "gt": 7,
+          "recall": 0.0
+        },
+        "deadstring": {
+          "matched": 19,
+          "gt": 24,
+          "recall": 0.7916666666666666
+        },
+        "reversepolarity": {
+          "matched": 0,
+          "gt": 0,
+          "recall": null
+        },
+        "reflection": {
+          "matched": 3,
+          "gt": 9,
+          "recall": 0.3333333333333333
+        }
+      },
+      "accountable": {
+        "component": "uniform_anomaly",
+        "classes": [
+          "deadstring",
+          "reversepolarity"
+        ],
+        "gt": 24,
+        "matched": 19,
+        "recall": 0.7916666666666666,
+        "precision_strict": 0.06810035842293907,
+        "precision_any_real_defect": 0.06810035842293907,
+        "flags_on_unmarked_area": 258
+      },
+      "excess_k": 4.0,
+      "flag_rate": {
+        "all_labelled_frames": {
+          "n_frames": 41,
+          "n_modules_examined": 2068,
+          "n_flagged": 279,
+          "flag_rate": 0.1349129593810445
+        },
+        "clean_frames": {
+          "n_frames": 18,
+          "n_modules_examined": 750,
+          "n_flagged": 0,
+          "flag_rate": 0.0
+        },
+        "marked_frames": {
+          "n_frames": 23,
+          "n_modules_examined": 1318,
+          "n_flagged": 279,
+          "flag_rate": 0.2116843702579666
+        }
+      },
+      "is_shipped_default": true,
+      "n_anomalies_reported": 11,
+      "n_distinct_modules_largest": 70,
+      "cluster_summary": {
+        "n_observations": 101119,
+        "n_flagged": 12787,
+        "n_clusters": 186,
+        "n_reported": 11,
+        "largest_cluster": 5510,
+        "largest_cluster_modules": 70,
+        "baseline_span_c": [
+          59.84,
+          75.34
+        ],
+        "params": {
+          "excess_k": 4.0,
+          "link_m": 3.0,
+          "min_modules": 8
+        }
+      },
+      "frames_with_predictions": 536,
+      "labelled_frames_with_predictions": 11
+    },
+    {
+      "precision": 0.10096153846153846,
+      "recall": 0.4666666666666667,
+      "f1": 0.16600790513833993,
+      "tp": 21,
+      "fp": 187,
+      "fn": 24,
+      "n_flagged": 208,
+      "dets_on_clean_frames": 0,
+      "dets_on_defect_frames": 208,
+      "recall_by_class": {
+        "hotspot": {
+          "matched": 0,
+          "gt": 5,
+          "recall": 0.0
+        },
+        "baddiode": {
+          "matched": 0,
+          "gt": 7,
+          "recall": 0.0
+        },
+        "deadstring": {
+          "matched": 19,
+          "gt": 24,
+          "recall": 0.7916666666666666
+        },
+        "reversepolarity": {
+          "matched": 0,
+          "gt": 0,
+          "recall": null
+        },
+        "reflection": {
+          "matched": 3,
+          "gt": 9,
+          "recall": 0.3333333333333333
+        }
+      },
+      "accountable": {
+        "component": "uniform_anomaly",
+        "classes": [
+          "deadstring",
+          "reversepolarity"
+        ],
+        "gt": 24,
+        "matched": 19,
+        "recall": 0.7916666666666666,
+        "precision_strict": 0.09134615384615384,
+        "precision_any_real_defect": 0.09134615384615384,
+        "flags_on_unmarked_area": 187
+      },
+      "excess_k": 5.0,
+      "flag_rate": {
+        "all_labelled_frames": {
+          "n_frames": 41,
+          "n_modules_examined": 2068,
+          "n_flagged": 208,
+          "flag_rate": 0.10058027079303675
+        },
+        "clean_frames": {
+          "n_frames": 18,
+          "n_modules_examined": 750,
+          "n_flagged": 0,
+          "flag_rate": 0.0
+        },
+        "marked_frames": {
+          "n_frames": 23,
+          "n_modules_examined": 1318,
+          "n_flagged": 208,
+          "flag_rate": 0.15781487101669195
+        }
+      },
+      "is_shipped_default": false,
+      "n_anomalies_reported": 9,
+      "n_distinct_modules_largest": 66,
+      "cluster_summary": {
+        "n_observations": 101119,
+        "n_flagged": 9586,
+        "n_clusters": 167,
+        "n_reported": 9,
+        "largest_cluster": 4484,
+        "largest_cluster_modules": 66,
+        "baseline_span_c": [
+          59.84,
+          75.34
+        ],
+        "params": {
+          "excess_k": 5.0,
+          "link_m": 3.0,
+          "min_modules": 8
+        }
+      },
+      "frames_with_predictions": 487,
+      "labelled_frames_with_predictions": 11
+    }
+  ],
+  "per_frame": [
+    {
+      "frame_id": "DJI_20260731133526_0001_T",
+      "n_gt": 1,
+      "n_modules_examined": 65
+    },
+    {
+      "frame_id": "DJI_20260731133601_0051_T",
+      "n_gt": 0,
+      "n_modules_examined": 71
+    },
+    {
+      "frame_id": "DJI_20260731133636_0101_T",
+      "n_gt": 2,
+      "n_modules_examined": 72
+    },
+    {
+      "frame_id": "DJI_20260731133711_0151_T",
+      "n_gt": 1,
+      "n_modules_examined": 69
+    },
+    {
+      "frame_id": "DJI_20260731133746_0201_T",
+      "n_gt": 0,
+      "n_modules_examined": 69
+    },
+    {
+      "frame_id": "DJI_20260731133821_0251_T",
+      "n_gt": 1,
+      "n_modules_examined": 70
+    },
+    {
+      "frame_id": "DJI_20260731133856_0301_T",
+      "n_gt": 0,
+      "n_modules_examined": 6
+    },
+    {
+      "frame_id": "DJI_20260731133931_0351_T",
+      "n_gt": 2,
+      "n_modules_examined": 69
+    },
+    {
+      "frame_id": "DJI_20260731134006_0401_T",
+      "n_gt": 0,
+      "n_modules_examined": 69
+    },
+    {
+      "frame_id": "DJI_20260731134041_0451_T",
+      "n_gt": 0,
+      "n_modules_examined": 67
+    },
+    {
+      "frame_id": "DJI_20260731134116_0501_T",
+      "n_gt": 0,
+      "n_modules_examined": 69
+    },
+    {
+      "frame_id": "DJI_20260731134151_0551_T",
+      "n_gt": 0,
+      "n_modules_examined": 68
+    },
+    {
+      "frame_id": "DJI_20260731134226_0601_T",
+      "n_gt": 0,
+      "n_modules_examined": 56
+    },
+    {
+      "frame_id": "DJI_20260731134301_0651_T",
+      "n_gt": 1,
+      "n_modules_examined": 48
+    },
+    {
+      "frame_id": "DJI_20260731134336_0701_T",
+      "n_gt": 0,
+      "n_modules_examined": 33
+    },
+    {
+      "frame_id": "DJI_20260731134411_0751_T",
+      "n_gt": 0,
+      "n_modules_examined": 36
+    },
+    {
+      "frame_id": "DJI_20260731134446_0801_T",
+      "n_gt": 0,
+      "n_modules_examined": 39
+    },
+    {
+      "frame_id": "DJI_20260731134553_0851_T",
+      "n_gt": 3,
+      "n_modules_examined": 58
+    },
+    {
+      "frame_id": "DJI_20260731134628_0901_T",
+      "n_gt": 1,
+      "n_modules_examined": 64
+    },
+    {
+      "frame_id": "DJI_20260731134703_0951_T",
+      "n_gt": 4,
+      "n_modules_examined": 64
+    },
+    {
+      "frame_id": "DJI_20260731134738_1001_T",
+      "n_gt": 3,
+      "n_modules_examined": 62
+    },
+    {
+      "frame_id": "DJI_20260731134813_1051_T",
+      "n_gt": 1,
+      "n_modules_examined": 60
+    },
+    {
+      "frame_id": "DJI_20260731134848_1101_T",
+      "n_gt": 1,
+      "n_modules_examined": 54
+    },
+    {
+      "frame_id": "DJI_20260731134923_1151_T",
+      "n_gt": 1,
+      "n_modules_examined": 57
+    },
+    {
+      "frame_id": "DJI_20260731134958_1201_T",
+      "n_gt": 2,
+      "n_modules_examined": 56
+    },
+    {
+      "frame_id": "DJI_20260731135033_1251_T",
+      "n_gt": 4,
+      "n_modules_examined": 59
+    },
+    {
+      "frame_id": "DJI_20260731135108_1301_T",
+      "n_gt": 6,
+      "n_modules_examined": 55
+    },
+    {
+      "frame_id": "DJI_20260731135143_1351_T",
+      "n_gt": 1,
+      "n_modules_examined": 55
+    },
+    {
+      "frame_id": "DJI_20260731135218_1401_T",
+      "n_gt": 1,
+      "n_modules_examined": 56
+    },
+    {
+      "frame_id": "DJI_20260731135253_1451_T",
+      "n_gt": 2,
+      "n_modules_examined": 57
+    },
+    {
+      "frame_id": "DJI_20260731135328_1501_T",
+      "n_gt": 0,
+      "n_modules_examined": 19
+    },
+    {
+      "frame_id": "DJI_20260731135403_1551_T",
+      "n_gt": 2,
+      "n_modules_examined": 60
+    },
+    {
+      "frame_id": "DJI_20260731135438_1601_T",
+      "n_gt": 0,
+      "n_modules_examined": 61
+    },
+    {
+      "frame_id": "DJI_20260731135513_1651_T",
+      "n_gt": 0,
+      "n_modules_examined": 10
+    },
+    {
+      "frame_id": "DJI_20260731135548_1701_T",
+      "n_gt": 1,
+      "n_modules_examined": 48
+    },
+    {
+      "frame_id": "DJI_20260731135623_1751_T",
+      "n_gt": 0,
+      "n_modules_examined": 29
+    },
+    {
+      "frame_id": "DJI_20260731135658_1801_T",
+      "n_gt": 0,
+      "n_modules_examined": 11
+    },
+    {
+      "frame_id": "DJI_20260731135733_1851_T",
+      "n_gt": 1,
+      "n_modules_examined": 23
+    },
+    {
+      "frame_id": "DJI_20260731135808_1901_T",
+      "n_gt": 0,
+      "n_modules_examined": 24
+    },
+    {
+      "frame_id": "DJI_20260731135843_1951_T",
+      "n_gt": 0,
+      "n_modules_examined": 13
+    },
+    {
+      "frame_id": "DJI_20260731135918_2001_T",
+      "n_gt": 3,
+      "n_modules_examined": 37
+    }
+  ]
+}
