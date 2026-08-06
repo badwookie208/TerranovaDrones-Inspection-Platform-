@@ -32,6 +32,20 @@ def test_unmappable_classes_return_none():
         assert is_trainable_iec_class(slug) is False
 
 
+def test_warm_cell_monitor_is_deliberately_not_a_training_target():
+    """🔴 It must never be mapped to ``single_cell``.
+
+    A monitor finding is a warm cell measured BELOW the IEC single-cell floor
+    (2.2-8.4 K on block 072). Feeding it in as a ``single_cell`` label would teach
+    the head that sub-floor texture is a reportable hotspot — creating the exact
+    over-calling the floor exists to prevent, from labels the standard says are
+    not that class. Absent from the map is the correct state; this test exists so
+    a later 'completeness' pass has to argue with it rather than fill the gap.
+    """
+    assert map_iec_to_gold_set("warm_cell_monitor") is None
+    assert is_trainable_iec_class("warm_cell_monitor") is False
+
+
 def test_none_and_empty_are_unmappable():
     assert map_iec_to_gold_set(None) is None
     assert map_iec_to_gold_set("") is None

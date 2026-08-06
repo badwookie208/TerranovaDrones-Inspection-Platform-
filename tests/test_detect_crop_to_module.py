@@ -522,12 +522,17 @@ def test_soiling_runs_full_strength_on_the_ortho_path(monkeypatch):
 
 def test_single_cell_below_delta_t_floor_is_dropped(monkeypatch):
     """A `single_cell` hint below 10 °C is thermal texture the classifier would
-    still over-call single_cell_hotspot; the detection-side floor drops it."""
-    head = _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
+    still over-call single_cell_hotspot; the detection-side floor drops it.
+
+    ⚠️ Asserted at 3.0 K, below the MONITOR floor as well. At 7.5 K — the value
+    this test used before 2026-08-05 — the module is now emitted as a Low-severity
+    monitor record instead of discarded, so keeping 7.5 here would have made the
+    test fail for the right reason and read as a regression."""
+    head = _FakeHead(delta_t_c=3.0, pattern_hint="single_cell")
     _wire(monkeypatch, head)
     dets = sdetect.detect(_extraction())
     assert len(head.calls) > 10, "modules were examined"
-    assert dets == [], "sub-10 °C single_cell must be dropped by the floor"
+    assert dets == [], "single_cell under the monitor floor must be dropped"
 
 
 def test_single_cell_above_floor_is_kept(monkeypatch):
@@ -575,8 +580,56 @@ def test_gated_verdict_no_detection():
 
 
 def test_gated_verdict_below_floor():
-    verdict, reason = _gate(_FakeHead(delta_t_c=7.5, pattern_hint="single_cell"))
+    """Under the MONITOR floor (4.0 K) as well as the IEC one: still discarded.
+
+    ⚠️ This case used to assert 7.5 K. That value now returns ``monitor`` — see
+    the test below — so "dropped entirely" has to be asserted under 4.0 K or the
+    test would keep passing on the wrong outcome.
+    """
+    verdict, reason = _gate(_FakeHead(delta_t_c=3.0, pattern_hint="single_cell"))
     assert reason == "below_floor" and verdict is None
+
+
+def test_gated_verdict_monitor_tier():
+    """Between the monitor floor and the IEC floor: a record, not a discard.
+
+    Block 072's gold set is why this exists: the head fired on 34 of the 39
+    operator-marked hotspots and every one measured 2.2-8.4 K, so all 39 were
+    discarded and the platform reported nothing where a human could see the fault.
+    """
+    verdict, reason = _gate(_FakeHead(delta_t_c=7.5, pattern_hint="single_cell"))
+    assert reason == "monitor"
+    assert verdict is not None
+    # The hint MUST be rewritten. Routed downstream as single_cell this would be
+    # tiered an IEC single-cell hotspot, claiming a severity 7.5 K does not have.
+    assert verdict.pattern_hint == "sub_floor_single_cell"
+    assert verdict.delta_t_c == 7.5
+
+
+@pytest.mark.parametrize("delta_t", [4.0, 9.9])
+def test_monitor_band_is_inclusive_at_the_bottom_exclusive_at_the_top(delta_t):
+    _v, reason = _gate(_FakeHead(delta_t_c=delta_t, pattern_hint="single_cell"))
+    assert reason == "monitor"
+
+
+def test_monitor_tier_never_touches_a_real_hotspot():
+    """At the IEC floor the verdict is kept and the hint is left alone."""
+    verdict, reason = _gate(_FakeHead(delta_t_c=10.0, pattern_hint="single_cell"))
+    assert reason == "kept"
+    assert verdict.pattern_hint == "single_cell"
+
+
+def test_monitor_is_not_counted_as_a_kept_detection_by_the_eval_scorer():
+    """🔴 THE METRIC-PROTECTION TEST.
+
+    The gold-set seg-head scorer keys on ``reason == "kept"``. If a monitor record
+    counted as a detection, stratum A's measured flag rate would jump ~7x and its
+    precision would collapse — silently changing the number the detector is judged
+    by, without the detector having changed at all.
+    """
+    verdict, reason = _gate(_FakeHead(delta_t_c=7.5, pattern_hint="single_cell"))
+    score = float(verdict.confidence) if reason == "kept" else None   # the scorer's rule
+    assert score is None
 
 
 def test_gated_verdict_reflection(monkeypatch):
@@ -601,8 +654,11 @@ def test_gated_verdict_kept():
 def test_production_keep_drop_matches_the_shared_gate(monkeypatch):
     """Production's emitted set IS the 'kept' set of the shared gate: a below-floor
     single_cell that _gated_module_verdict drops is emitted by neither the
-    production path nor (by construction, same helper) the eval scorer."""
-    dropped_head = _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
+    production path nor (by construction, same helper) the eval scorer.
+
+    ⚠️ 3.0 K, not the 7.5 K this used to use: 7.5 is now a MONITOR record, which
+    production emits on purpose (see the monitor test below)."""
+    dropped_head = _FakeHead(delta_t_c=3.0, pattern_hint="single_cell")
     assert _gate(dropped_head)[1] == "below_floor"
     _wire(monkeypatch, dropped_head)
     assert sdetect.detect(_extraction()) == []  # production drops it too
@@ -611,6 +667,33 @@ def test_production_keep_drop_matches_the_shared_gate(monkeypatch):
     assert _gate(kept_head)[1] == "kept"
     _wire(monkeypatch, kept_head)
     assert len(sdetect.detect(_extraction())) > 0  # production keeps it too
+
+
+def test_production_emits_a_monitor_record_and_it_reaches_the_report_as_LOW(monkeypatch):
+    """End to end: a 7.5 K single cell becomes a record, and the whole vocabulary
+    chain keeps it OUT of the IEC hotspot class and out of the money.
+
+    Three hops have to agree — cv-ml hint -> RawAnomaly slug -> IEC class — and
+    each was a place the finding could have been silently promoted."""
+    from tnv.classify import classify
+
+    head = _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
+    _wire(monkeypatch, head)
+    dets = sdetect.detect(_extraction())
+
+    assert dets, "a sub-floor warm cell above the monitor floor must be emitted"
+    assert all(d.pattern_hint == "sub_floor_single_cell" for d in dets)
+
+    raw = dets[0].to_raw_anomaly()
+    assert raw.pattern_hints == ["sub_threshold_warm_cell"]
+
+    classified = classify([raw])[0]
+    assert classified.class_slug == "warm_cell_monitor"
+    assert classified.severity == "Low"
+    assert classified.priority == "P3"
+    # 🔴 Zero derate is load-bearing: tnv/production_loss.py multiplies by it, and
+    # a ~7x increase in findings must not move a dollar figure shown to a customer.
+    assert classified.production_derate == 0.0
 
 
 # --------------------------------------------------------------------------- #

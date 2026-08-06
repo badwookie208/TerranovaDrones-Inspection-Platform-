@@ -353,12 +353,19 @@ def _gated_module_verdict(
     """Classify ONE module crop and apply the production false-positive gates.
 
     Returns ``(verdict, reason)``:
-      - ``reason == "kept"``     -> ``verdict`` is the surviving ``_ModuleVerdict``.
+      - ``reason == "kept"``     -> ``verdict`` is the surviving ``_ModuleVerdict``,
+        an IEC-reportable finding.
+      - ``reason == "monitor"``  -> ``verdict`` is a real but SUB-IEC-FLOOR warm
+        cell (ΔT between ``SUB_FLOOR_MONITOR_MIN_DELTA_T_C`` and
+        ``SINGLE_CELL_DELTA_T_MIN_C``), hint rewritten to
+        ``sub_floor_single_cell``. Emitted at Low severity with zero production
+        derate; **never counted as a kept detection** — see the gate below.
       - anything else            -> ``verdict is None``; the module is dropped.
         ``"no_detection"`` (head returned nothing), ``"below_floor"`` (sub-floor
-        single-cell texture), ``"reflection"`` (specular sun glint),
-        ``"ground"`` (bare dirt masked as a panel), ``"shadow"`` (the crop is
-        inter-row shadow, not a module -- needs ``frame_panel_median_c``).
+        single-cell texture under the monitor floor too), ``"reflection"``
+        (specular sun glint), ``"ground"`` (bare dirt masked as a panel),
+        ``"shadow"`` (the crop is inter-row shadow, not a module -- needs
+        ``frame_panel_median_c``).
 
     **This is the single source of the per-module keep/drop decision.** Both the
     production path (``_detect_per_module``) and the gold-set eval scorer route
@@ -372,9 +379,12 @@ def _gated_module_verdict(
     handle that by declining to reject — identical to the production path, where
     ``visible`` is best-effort and often ``None`` on ``_V``-less frames.
     """
+    from dataclasses import replace
+
     from ml.inference.solar.thermal.config import (
         SHADOW_BELOW_FRAME_MEDIAN_K,
         SINGLE_CELL_DELTA_T_MIN_C,
+        SUB_FLOOR_MONITOR_MIN_DELTA_T_C,
     )
     from ml.inference.solar.thermal.crop_thumbnails import (
         is_ground_crop,
@@ -397,10 +407,26 @@ def _gated_module_verdict(
     # classifier would still label single_cell_hotspot (bypassing its 20 °C IEC
     # floor via the hint). Drop it here — still below the IEC floor, so no real
     # defect is lost. (Multi-cell / cluster hints keep the generic 2 °C floor.)
+    #
+    # Between SUB_FLOOR_MONITOR_MIN_DELTA_T_C and that floor the module is NOT
+    # discarded: it comes back as ``"monitor"``, a real and visible warm cell the
+    # standard does not call a reportable single-cell hotspot. Block 072's gold
+    # set is why — the head fired on 34 of the operator's 39 marked hotspots and
+    # every one measured 2.2-8.2 K, so the platform said nothing where a human
+    # could see the fault.
+    #
+    # 🔑 ``"monitor"`` is a DISTINCT reason, never a second flavour of ``kept``.
+    # The gold-set scorer keys on ``reason == "kept"``, so a monitor record cannot
+    # slip into the precision/recall numbers — which would have multiplied the
+    # measured flag rate ~7x and quietly destroyed the metric this gate is judged
+    # by. The hint is rewritten here so nothing downstream can tier it as an IEC
+    # single-cell hotspot.
     if (
         verdict.pattern_hint == "single_cell"
         and abs(verdict.delta_t_c) < SINGLE_CELL_DELTA_T_MIN_C
     ):
+        if abs(verdict.delta_t_c) >= SUB_FLOOR_MONITOR_MIN_DELTA_T_C:
+            return replace(verdict, pattern_hint="sub_floor_single_cell"), "monitor"
         return None, "below_floor"
     # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
     # a near-white patch in the RGB crop (or peaks non-physically hot).
@@ -606,6 +632,7 @@ def _detect_per_module(
     n_reflection = 0
     n_ground = 0
     n_shadow = 0
+    n_monitor = 0
     for crop in crops:
         thermal_crop = crop_to_array(temp_array, crop)
         box = crop_box_px(crop)
@@ -650,7 +677,13 @@ def _detect_per_module(
         if reason == "shadow":
             n_shadow += 1
             continue
-        # reason == "kept": project the module box to WGS84 for the emitted record.
+        if reason == "monitor":
+            # Falls THROUGH to the emit block deliberately: a monitor finding is a
+            # real record, just a Low-severity one carrying zero production
+            # derate. Counted separately so the run summary never blends it into
+            # the IEC-reportable count.
+            n_monitor += 1
+        # reason in ("kept", "monitor"): project the module box to WGS84.
         geom = pixel_polygon_to_wgs84(
             box,
             geotransform,
@@ -705,10 +738,12 @@ def _detect_per_module(
                    "site_id": site_id},
         )
     logger.info(
-        "solar crop-to-module: %d module(s) examined, %d defective "
-        "(%d below single-cell ΔT floor, %d reflection/glint, %d ground, "
+        "solar crop-to-module: %d module(s) examined, %d record(s) emitted "
+        "(%d IEC-reportable + %d sub-floor MONITOR) "
+        "(%d below the monitor floor, %d reflection/glint, %d ground, "
         "%d inter-row shadow rejected)",
-        len(crops), len(out), n_below_floor, n_reflection, n_ground, n_shadow,
+        len(crops), len(out), len(out) - n_monitor, n_monitor,
+        n_below_floor, n_reflection, n_ground, n_shadow,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )

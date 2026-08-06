@@ -58,6 +58,15 @@ from tnv.classify import RawAnomaly
 
 PatternHint = Literal[
     "single_cell",
+    #: A single-cell signature whose ΔT is BELOW the IEC single-cell floor
+    #: (``SINGLE_CELL_DELTA_T_MIN_C``). A distinct hint, not a flag on
+    #: ``single_cell``, because the difference must survive every downstream
+    #: lookup: routed as ``single_cell`` it would be tiered as an IEC
+    #: single-cell hotspot and claim a severity the measurement does not
+    #: support. Measured on block 072's gold set: the operator marked 39
+    #: hotspots, the head fired on 34, and every one ran 2.2-8.2 K — real,
+    #: visible, and under the line the standard draws.
+    "sub_floor_single_cell",
     "sub_string",
     "full_string",
     "full_module",
@@ -71,6 +80,7 @@ PatternHint = Literal[
 _VALID_PATTERN_HINTS: frozenset[str] = frozenset(
     {
         "single_cell",
+        "sub_floor_single_cell",
         "sub_string",
         "full_string",
         "full_module",
@@ -128,6 +138,10 @@ _VALID_HEAD_KEYS: frozenset[str] = frozenset(
 # classifier uses its ΔT-only fallback ordering).
 _PATTERN_HINT_TO_TNV: dict[str, Optional[str]] = {
     "single_cell":     "single_cell",
+    # Deliberately NOT "single_cell": that slug routes to single_cell_hotspot,
+    # whose severity this finding does not have. Its own slug keeps the sub-floor
+    # reading visible all the way to the report instead of promoting it.
+    "sub_floor_single_cell": "sub_threshold_warm_cell",
     "sub_string":      "substring",
     "full_string":     "string_uniform",
     "full_module":     "module_uniform",

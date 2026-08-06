@@ -64,6 +64,10 @@ PATTERN_TO_CLASS = {
     "module_uniform":    "module_outage",
     "substring":         "bypass_diode",
     "single_cell":       "single_cell_hotspot",
+    # A warm cell measured BELOW the IEC single-cell floor. Its own class so it
+    # can never be read as a single-cell hotspot: severity Low, ZERO production
+    # derate, and an action that says monitor rather than dispatch.
+    "sub_threshold_warm_cell": "warm_cell_monitor",
     "multi_cell":        "multi_cell_hotspot",
     "edge_gradient":     "pid",
     "junction_box":      "junction_box",
