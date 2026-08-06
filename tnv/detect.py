@@ -1845,16 +1845,18 @@ def _run_detect_body(
             "thermal_thumbnail": a.thermal_thumbnail,
             "affected_module_count": a.affected_module_count,
             # The bracket's upper end. Dropping it here silently collapses a large
-            # fault's price back to the floor at the NEXT stage, which is exactly
+            # fault's price back to the floor at the NEXT stage — which is exactly
             # what happened the first time this shipped: the ml side computed
             # 62-428 modules, this line wrote only the 62, and analyze had nothing
             # to build a range from.
             "affected_module_count_max": a.affected_module_count_max,
-            # The bracket's upper end. Dropping it here silently collapses a large
-            # fault's price back to the floor at the NEXT stage, which is exactly
-            # what happened the first time this shipped: the ml side computed
-            # 62-428 modules, this line wrote only the 62, and analyze had nothing
-            # to build a range from.
+            # Which components produced this finding. tnv.analyze needs it to
+            # deliver only the proven ones and to say which classes it covered.
+            # Omitted at first — a scripted edit whose anchor did not match, and
+            # which reported success anyway — so every finding arrived with
+            # model_version None, nothing was ever withheld, and a run that should
+            # have held back its -candidate hotspot findings delivered all of them.
+            "model_version": a.model_version,
         })
     raw_anomalies_json.write_text(
         json.dumps(raw_rows, indent=2),
