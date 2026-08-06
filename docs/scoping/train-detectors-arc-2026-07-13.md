@@ -30,11 +30,28 @@
 > from committed code (**#539**); a sub-floor **MONITOR tier** so the platform stops
 > being silent on warm cells the standard will not report (**#540**).
 >
+> **Then the reporting half, same evening (#542–#546).** Detection was no longer the
+> weakest link — what the report SAID about a detection was:
+>
+> * action labels were built from a loop index, so a **P0** safety-tier outage
+>   printed as "P1" and a fourth class produced a nonexistent "P4" (**#542**);
+> * the monitor tier entered `anomaly_count`, which feeds the **YoY delta, dashboard
+>   rollup and CMMS payload** — every site's first re-flight would have shown a large
+>   spurious increase (**#543**);
+> * an LBD-scale outage was priced from a module count **capped by a 21 × 17 m
+>   frame**, understating the most expensive class 10–16× (**#545/#546**).
+>
+> 🔴 **Every one was CI-green and found by rendering a report and reading it.**
+> Details, plus the site-topology anchor (one inverter = one block ≈ 9,700 modules)
+> and a retracted premise about LBD fragmentation:
+> **`outage-sizing-and-report-fidelity-2026-08-05.md`**.
+>
 > **Still true, and not softened by any of the above:** one site, one operator, one
 > labeller — this does not license `-prod`, and `-shadow` needs a held-out SITE.
 >
 > Findings: `stratum-a-finding-2026-08-04.md`, `stratum-b-finding-2026-08-05.md`,
-> `uniform-scorer-finding-2026-08-05.md`, `hotspot-class-finding-2026-08-05.md`.
+> `uniform-scorer-finding-2026-08-05.md`, `hotspot-class-finding-2026-08-05.md`,
+> `outage-sizing-and-report-fidelity-2026-08-05.md`.
 > The gold set that produced them: `gold-set-block072-2026-08-03.md`.
 
 **Status (2026-07-20 — SUPERSEDED by the block above; the "the data is the bottleneck"
