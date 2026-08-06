@@ -366,7 +366,22 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
     template = env.get_template("report.html.j2")
     html = template.render(**context.__dict__)
 
-    deliverable = site_dir / "deliverable"
+    # 🔴 The report goes wherever the GATE says, exactly as the punch-list exports
+    # do. It used to write to deliverable/ unconditionally, so an unpublishable run
+    # scattered its outputs across two directories: the xlsx/geojson/kml correctly
+    # quarantined in deliverable_unpublishable/ beside the README explaining why, and
+    # the PDF sitting in deliverable/ looking ready to send. Of the two, the PDF is
+    # the one someone emails.
+    #
+    # Imported from tnv.analyze rather than re-read here on purpose: two code paths
+    # deciding the same thing independently is what produced the split, and a second
+    # reader would drift the same way.
+    from tnv.analyze import _read_publishability
+
+    unpublishable, _reasons = _read_publishability(site_dir)
+    deliverable = site_dir / (
+        "deliverable_unpublishable" if unpublishable else "deliverable"
+    )
     deliverable.mkdir(parents=True, exist_ok=True)
     html_path = deliverable / f"{short_id}-inspection-report.html"
     html_path.write_text(html, encoding="utf-8")

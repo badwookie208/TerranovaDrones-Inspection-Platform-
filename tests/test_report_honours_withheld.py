@@ -90,3 +90,45 @@ def test_the_template_scope_section_and_the_tables_cannot_disagree():
     import tnv.analyze
     src = inspect.getsource(tnv.analyze)
     assert "summarize(delivered, lm)" in src
+
+
+def test_the_yoy_trend_panel_also_excludes_withheld_findings():
+    """🔴 THE THIRD CODE PATH, found on page 3 of a rendered PDF.
+
+    The Trend page's "Class mix shift" table listed 297 warm-cell-monitor, 33
+    single-cell and 3 multi-cell rows — the exact three classes the Scope section on
+    page 2 had just said were not reported.
+
+    Every YoY consumer reads through ``load_run_anomalies``, so the filter lives
+    there rather than in each caller. Two consumers were fixed one at a time before
+    this; a shared reader is what stops there being a fourth.
+    """
+    import inspect
+
+    import tnv.yoy.yoy as yoy_mod
+
+    src = inspect.getsource(yoy_mod.load_run_anomalies)
+    assert "withheld_from_deliverable" in src, (
+        "the YoY loader does not filter withheld findings — the trend panel will "
+        "contradict the report's own scope statement")
+
+
+def test_the_yoy_loader_filters_and_keeps_history_intact(tmp_path):
+    """Behavioural, not just structural: withheld out, and a PRIOR run written before
+    the flag existed still counts in full."""
+    import json
+
+    from tnv.yoy.yoy import load_run_anomalies
+
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "anomalies.json").write_text(json.dumps([
+        {"id": "a", "class_slug": "module_outage"},                       # legacy row
+        {"id": "b", "class_slug": "module_outage",
+         "withheld_from_deliverable": False},
+        {"id": "c", "class_slug": "single_cell_hotspot",
+         "withheld_from_deliverable": True},                              # withheld
+    ]), encoding="utf-8")
+
+    rows = load_run_anomalies(tmp_path)
+
+    assert [r["id"] for r in rows] == ["a", "b"]

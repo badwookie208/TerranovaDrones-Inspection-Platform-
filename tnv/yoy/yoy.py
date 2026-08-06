@@ -55,7 +55,22 @@ def load_run_anomalies(site_dir: Path) -> list[dict]:
     except (OSError, json.JSONDecodeError) as exc:
         logger.debug("yoy: could not read %s: %s", path, exc)
         return []
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    # 🔴 WITHHELD findings are dropped HERE — the single point every YoY consumer
+    # reads through. anomalies.json deliberately holds BOTH sets (adjudication needs
+    # the withheld ones), so any consumer that does not filter will show findings the
+    # report's own Scope section says it does not report.
+    #
+    # Not hypothetical: the Trend page's "Class mix shift" table listed 297
+    # warm-cell-monitor, 33 single-cell and 3 multi-cell rows — the exact three
+    # classes page 2 had just said were not reported. Third code path to make this
+    # mistake, after the punch-list exports and the findings table.
+    #
+    # `.get(...)`: a PRIOR run's anomalies.json, written before this flag existed,
+    # counts in full — which is the correct historical comparison.
+    return [a for a in data
+            if isinstance(a, dict) and not a.get("withheld_from_deliverable")]
 
 
 def load_run_summary(site_dir: Path) -> dict:
