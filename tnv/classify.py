@@ -109,6 +109,10 @@ class RawAnomaly:
     #: modules (the uniform-warm outage post-pass), and consumed by
     #: ``tnv/production_loss.py``. See ``_module_count_for`` there.
     affected_module_count: Optional[int] = None
+    #: Upper end of the count BRACKET, set only when the fault is bigger than one
+    #: frame can resolve, in which case ``affected_module_count`` is a floor rather
+    #: than a measurement and the loss is quoted as a range.
+    affected_module_count_max: Optional[int] = None
 
 
 @dataclass
@@ -129,6 +133,11 @@ class ClassifiedAnomaly:
     thermal_thumbnail: Optional[str] = None
     kw_affected: float = 0.0           # Filled in by production_loss module
     annual_loss_usd: float = 0.0       # Filled in by production_loss module (per-anomaly $ loss)
+    #: Upper end of the loss BRACKET, filled in by production_loss only for a fault
+    #: bigger than one frame (see affected_module_count_max). 0.0 = no range: the
+    #: frame contained the whole fault and annual_loss_usd is the answer.
+    kw_affected_max: float = 0.0
+    annual_loss_usd_max: float = 0.0
     priority: str = "P3"               # Derived from severity via SEVERITY_TO_PRIORITY
     # PR γ of the YoY trend arc — stamped by tnv.yoy.tag_repeat_anomalies
     # when the analyze pipeline finds a prior inspection at the same
@@ -151,6 +160,9 @@ class ClassifiedAnomaly:
     #: Carried straight through from RawAnomaly. ``None`` = one module. The
     #: report shows it so a reader can see WHY a line item costs what it does.
     affected_module_count: Optional[int] = None
+    #: Upper end of the bracket (see RawAnomaly). ``None`` = the frame contained
+    #: the whole fault, so there is one number and no range to show.
+    affected_module_count_max: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -355,5 +367,6 @@ def classify(raws: list[RawAnomaly]) -> list[ClassifiedAnomaly]:
         # by however many modules the anomaly covers, without any error.
         # Pass-through fields belong in the one place they cannot be missed.
         c.affected_module_count = r.affected_module_count
+        c.affected_module_count_max = r.affected_module_count_max
         out.append(c)
     return out

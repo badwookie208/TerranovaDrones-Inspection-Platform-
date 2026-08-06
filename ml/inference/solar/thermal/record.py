@@ -274,6 +274,16 @@ class SolarDetection:
     #: multiplies dollars by this number.
     affected_module_count: Optional[int] = None
 
+    #: Upper end of the module-count BRACKET, set only when the fault is bigger
+    #: than one frame can resolve. ``None`` means the frame contained the whole
+    #: fault, so ``affected_module_count`` is a measurement and not a floor.
+    #:
+    #: Validated on block 072's two operator-marked dead LBDs: the truth (~990 and
+    #: ~632 modules) sits between the floor (62, 67) and this (1,602, 1,079) on
+    #: both. Quoting the floor alone understates an LBD 10-16x, and the loss model
+    #: multiplies it.
+    affected_module_count_max: Optional[int] = None
+
     detection_id: UUID = field(default_factory=uuid4)
     created_at_utc: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -572,6 +582,7 @@ class SolarDetection:
             rgb_thumbnail=self.rgb_thumbnail,
             thermal_thumbnail=self.thermal_thumbnail,
             affected_module_count=self.affected_module_count,
+            affected_module_count_max=self.affected_module_count_max,
         )
 
     # ------------------------------------------------------------------ #
@@ -634,6 +645,11 @@ class SolarDetection:
             "affected_module_count": (
                 int(self.affected_module_count)
                 if self.affected_module_count is not None
+                else None
+            ),
+            "affected_module_count_max": (
+                int(self.affected_module_count_max)
+                if self.affected_module_count_max is not None
                 else None
             ),
             "model_version": self.model_version,

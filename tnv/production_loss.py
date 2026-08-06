@@ -64,6 +64,23 @@ def _module_count_for(a: ClassifiedAnomaly, model: LossModel) -> int:
     return 1
 
 
+def _module_count_max_for(a: ClassifiedAnomaly, model: LossModel) -> "int | None":
+    """Upper end of the count bracket, or ``None`` when the count is exact.
+
+    Set only for a fault BIGGER THAN ONE FRAME, where ``affected_module_count`` is
+    the largest number resolved in a single frame and therefore a floor. Validated
+    on block 072's two operator-marked dead LBDs: the truth (~990, ~632) lies
+    between the floor (62, 67) and this (1,602, 1,079) on both, so quoting the floor
+    alone under-bills an LBD by an order of magnitude — on the most expensive class
+    the platform detects.
+    """
+    n_max = a.affected_module_count_max
+    if n_max is None:
+        return None
+    n_min = _module_count_for(a, model)
+    return int(n_max) if int(n_max) > n_min else None
+
+
 def compute_per_anomaly_loss(
     anomalies: Iterable[ClassifiedAnomaly],
     model: LossModel,
@@ -71,12 +88,26 @@ def compute_per_anomaly_loss(
     """
     Mutates each anomaly's kw_affected and returns a list of dicts with the
     full per-anomaly loss line items added.
+
+    A fault larger than one frame also gets ``kw_affected_max`` /
+    ``annual_loss_usd_max``: the same arithmetic on the upper end of the bracket, so
+    the report can say "$X–$Y" instead of a point estimate it cannot support. The
+    low end stays exactly what it always was, so nothing that reads only
+    ``annual_loss_usd`` changes its number.
     """
     out: list[ClassifiedAnomaly] = []
     for a in anomalies:
         n = _module_count_for(a, model)
         kw_affected = (model.module_w_dc / 1000.0) * a.production_derate * n
         a.kw_affected = round(kw_affected, 3)
+
+        n_max = _module_count_max_for(a, model)
+        if n_max is not None:
+            a.kw_affected_max = round(
+                (model.module_w_dc / 1000.0) * a.production_derate * n_max, 3)
+            a.annual_loss_usd_max = round(
+                a.kw_affected_max * model.specific_yield_kwh_per_kw
+                * model.performance_ratio * model.tariff_usd_per_kwh, 0)
         # Per-anomaly $ loss (salvaged from HelioSight 2026-05-26). The
         # template's punchlist column reads this directly; the by_class
         # aggregation in summarize() also uses it (no double-counting).
@@ -227,11 +258,36 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
             "target_completion": target_by_sev.get(r["severity"], "TBD"),
         })
 
+    # Upper end of the site total — computed from kW exactly as the low end is, NOT
+    # by summing the per-anomaly dollar figures.
+    #
+    # 🔴 Summing them was the first version and it produced "$3,552-$3,549": a range
+    # running BACKWARDS. Each anomaly's annual_loss_usd is rounded to the dollar,
+    # while the headline total comes from unrounded kW, so the two disagree by the
+    # accumulated rounding — and on a run with no large fault the "max" landed
+    # BELOW the headline. Same arithmetic, same inputs, or the comparison is
+    # meaningless.
+    total_kw_max = round(sum(
+        (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
+    total_annual_usd_max = round(
+        total_kw_max * model.specific_yield_kwh_per_kw
+        * model.performance_ratio * model.tariff_usd_per_kwh,
+        0,
+    )
+    # Belt and braces: a range can never run backwards, whatever the arithmetic.
+    total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
+    has_loss_range = any(
+        getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
+
     return {
         # REPORTABLE anomalies only — see the split above. Comparable with every
         # run delivered before the monitor tier existed, which is what keeps the
         # YoY delta, the dashboard rollup and the CMMS payload honest.
         "anomaly_count": len(reportable),
+        # The low end stays the headline number, so every existing consumer keeps
+        # reading what it always read; the range is additive.
+        "annual_revenue_loss_usd_max": total_annual_usd_max,
+        "has_loss_range": has_loss_range,
         #: Sub-threshold warm cells, reported separately and never added in.
         "monitor_count": len(monitor),
         "high_severity_count": high_sev_count,

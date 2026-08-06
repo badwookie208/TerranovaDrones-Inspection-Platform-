@@ -311,6 +311,13 @@
 </tfoot>
 </table>
 
+{% if summary.has_loss_range %}
+<p class="footnote">A range (e.g. $1,200&ndash;$19,000) is shown where a fault is larger
+than a single thermal frame. Its module count is then bounded below by what one frame
+resolved and above by its footprint area; the true figure lies between. Faults that fit
+within a frame are counted exactly and carry a single number.</p>
+{% endif %}
+
 <h2>Recommended actions</h2>
 <ol class="actions">
 {% for action in summary.priority_actions %}
@@ -518,8 +525,13 @@
   <td>{{ a.class_name }}</td>
   <td>{{ a.address }}</td>
   <td>{{ "%+.1f"|format(a.delta_t_c) }} &deg;C</td>
-  <td>{{ "%.2f"|format(a.kw_affected) }}</td>
-  <td>${{ "{:,.0f}".format(a.annual_loss_usd) }}</td>
+  {# A fault bigger than one frame is quoted as a RANGE: its module count is a
+     floor (the most any single frame resolved), not a measurement. Validated on
+     block 072's two dead LBDs, where the true counts sat between the floor and the
+     footprint-area estimate. A point estimate here would be certainty we do not
+     have, in the direction that under-bills the customer. #}
+  <td>{% if a.kw_affected_max %}{{ "%.2f"|format(a.kw_affected) }}&ndash;{{ "%.2f"|format(a.kw_affected_max) }}{% else %}{{ "%.2f"|format(a.kw_affected) }}{% endif %}</td>
+  <td>{% if a.annual_loss_usd_max %}${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}{% endif %}</td>
   <td><span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span> <span class="sev-{{ a.severity|lower }}">{{ a.severity }}</span></td>
   <td>
     {{ a.recommended_action }}
@@ -553,7 +565,7 @@
     <div class="meta">
       {{ a.address }}
       &middot; &Delta;T {{ "%+.1f"|format(a.delta_t_c) }}&deg;C
-      &middot; ${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr
+      &middot; {% if a.annual_loss_usd_max %}${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}/yr{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr{% endif %}
       &middot; ({{ "%.6f"|format(a.lat) }}, {{ "%.6f"|format(a.lon) }})
     </div>
     <div class="images">

@@ -298,6 +298,23 @@ class UniformAnomaly:
         return int(round(area / (MODULE_LONG_M * MODULE_SHORT_M)))
 
     @property
+    def exceeds_frame_capture(self) -> bool:
+        """Is this outage bigger than one frame can resolve?
+
+        When it is, ``n_distinct_modules`` — the largest count in any ONE frame — is
+        a floor rather than a measurement, and the loss must be quoted as a RANGE.
+        When it is not, the frame contained the whole fault and the floor IS the
+        count, so a range would invent uncertainty that was measured away.
+
+        Detected from the two counts disagreeing rather than from a frame footprint
+        in metres: the footprint depends on AGL and lens, both of which vary per
+        flight, while the disagreement is exactly the symptom. Measured on block
+        072: both dead LBDs (92 x 45 m, 88 x 32 m) trip it at 26x and 16x, while
+        every string-scale outage that fits in a frame stays below the threshold.
+        """
+        return self.n_modules_from_area > 1.5 * max(self.n_distinct_modules, 1)
+
+    @property
     def module_count_is_ambiguous(self) -> bool:
         """Do the two independent counts disagree enough to matter?
 
@@ -623,6 +640,14 @@ def to_detections(
             pixel_polygon=pixel_polygon,
             frame_hw=frame_hw,
             affected_module_count=a.n_distinct_modules,
+            # The upper end of the bracket, set ONLY when the outage outgrew what a
+            # frame can resolve. On a fault that fits, the floor is the measurement
+            # and a range would manufacture uncertainty; on an LBD the floor
+            # understates 10-16x and quoting it alone under-bills the most expensive
+            # class the platform detects.
+            affected_module_count_max=(
+                a.n_modules_from_area if a.exceeds_frame_capture else None
+            ),
         ))
     return out
 

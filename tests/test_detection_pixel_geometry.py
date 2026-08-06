@@ -263,6 +263,7 @@ _REFINE_PRESERVES = {
     "module_id", "inverter_id", "string_id", "rgb_thumbnail",
     "thermal_thumbnail", "frame_id", "frame_timestamp_utc", "pixel_polygon",
     "frame_hw", "detection_id", "created_at_utc", "affected_module_count",
+    "affected_module_count_max",
 }
 
 
