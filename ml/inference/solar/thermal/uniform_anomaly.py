@@ -221,6 +221,52 @@ class UniformAnomaly:
         return max(Counter(m.frame_id for m in mods).values())
 
     @property
+    def n_modules_from_extent(self) -> int:
+        """Modules along the outage's LONGEST axis: ``extent_m / MODULE_SHORT_M``.
+
+        The independent second opinion on :attr:`n_distinct_modules`, and it fails in
+        the OPPOSITE direction — which is exactly why both are reported.
+
+        * ``n_distinct_modules`` is capped by what one frame can see (~21 x 17 m), so
+          it under-counts a fault LONGER than a frame.
+        * this is a LINEAR measure along one axis, so it under-counts a fault that is
+          WIDER than one row.
+
+        Measured on block 072's 11 reported outages, the pair spans **0.33x to 1.54x**
+        per cluster while agreeing to **1%** in aggregate (334 vs 339). That aggregate
+        agreement — which this module's own docstring has cited since it was written —
+        is CANCELLATION, not accuracy: outage 1 is multi-row inside a single frame
+        (70 vs 23) and outage 3 is long and thin (62 vs 89). A single number cannot
+        represent both shapes, so neither is promoted to "the" count.
+
+        ⚠️ Assumes modules sit at ``MODULE_SHORT_M`` pitch along the axis measured.
+        Mounting geometry is UNVERIFIED at this site (2-up tables, or a string
+        snaking across tiers, break it) — the same caveat that made "~86 modules"
+        untrustworthy when it was derived by dividing a 97.7 m string by the pitch.
+        The LENGTH is measured; the module count from it is an assumption.
+        """
+        from ml.inference.solar.thermal.module_crops import MODULE_SHORT_M
+
+        return int(round(self.extent_m / MODULE_SHORT_M)) if self.extent_m else 0
+
+    @property
+    def module_count_is_ambiguous(self) -> bool:
+        """Do the two independent counts disagree enough to matter?
+
+        True when they differ by more than 1.5x either way — the signal that this
+        outage's SHAPE (long and thin, or wide and multi-row) is defeating one of the
+        two measures. On block 072 this fires on 2 of 11: the 3x multi-row case and
+        the 1.54x long-thin one.
+
+        It exists so a consumer can say "between 62 and 89 modules" instead of
+        picking one and sounding certain.
+        """
+        a, b = self.n_distinct_modules, self.n_modules_from_extent
+        if not a or not b:
+            return False
+        return max(a, b) / min(a, b) > 1.5
+
+    @property
     def pattern_hint(self) -> str:
         """``sub_string`` for a multi-module run, else ``full_module``.
 
