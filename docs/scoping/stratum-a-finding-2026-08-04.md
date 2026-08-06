@@ -86,11 +86,24 @@ dead, and the FP problem lies elsewhere.
 
 ## What follows
 
-1. **Build a `uniform_anomaly` scorer for the harness** — half the ground truth is
-   currently unmeasurable, and that component now gates publishability.
-2. **Attack the hotspot class specifically.** 0/5 is not a tuning problem.
-3. **Do not re-flight for this.** The data was never the constraint; it is now measured
-   not to be.
+*(All three resolved 2026-08-05 — outcomes recorded inline.)*
+
+1. ✅ **Build a `uniform_anomaly` scorer for the harness** — DONE (#539). It scores
+   **79.2% (19/24)** here and **92.0% (138/150)** on stratum B, with **0 flags on the
+   18 verified-clean frames**. The half of the ground truth that was unmeasurable is now
+   the platform's strongest result.
+2. ⛔ **"Attack the hotspot class specifically. 0/5 is not a tuning problem."** —
+   **the first half was right, the second half wrong, and 0/5 was too small to tell
+   which.** At 39 marks (this stratum plus B): the head **fires on 34 of them**; the IEC
+   10 K floor declines every one, because they measure **2.2–8.4 K**; re-centring the
+   crop on the mark moves ΔT by **−0.1 K**; and the 5 with no detection at all sit at or
+   under the 2 K noise floor. **Not a tuning problem and not a model problem either —
+   the class is floor-limited end to end.** What shipped instead is a sub-floor MONITOR
+   tier (#540), so the platform stops being silent on warm cells the standard will not
+   report. See `hotspot-class-finding-2026-08-05.md`.
+3. ✅ **"Do not re-flight for this."** — still correct **for the platform**, now wrong
+   **for one class**: the hotspot class's only remaining lever IS data, a block carrying
+   genuinely ≥10 K single-cell hotspots. Dead strings need no such flight.
 
 ## Related
 
