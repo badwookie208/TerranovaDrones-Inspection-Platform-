@@ -28,18 +28,46 @@ from tnv.classify import RawAnomaly
 _NOT_SERIALISED: dict[str, str] = {}
 
 
+def _serialiser_block() -> str:
+    """The dict literal in tnv/detect.py that writes raw_anomalies.json.
+
+    ⚠️ SCOPED ON PURPOSE. This test first searched the WHOLE module and passed
+    while `model_version` was missing from the serialiser — because the string
+    `"model_version"` appears once elsewhere (the uniform provenance dict). A guard
+    that can be satisfied by unrelated code is not a guard: every finding shipped
+    with model_version None, so nothing was ever withheld from a deliverable and a
+    run delivered its -candidate hotspot findings intact.
+    """
+    import tnv.detect
+
+    src = inspect.getsource(tnv.detect)
+    start = src.index("raw_rows.append({")
+    end = src.index("})", start)
+    return src[start:end]
+
+
+def _reader_block() -> str:
+    """The RawAnomaly(...) reconstruction in tnv/analyze.py, scoped for the same
+    reason."""
+    import tnv.analyze
+
+    src = inspect.getsource(tnv.analyze)
+    start = src.index("RawAnomaly(")
+    end = src.index("))", start)
+    return src[start:end]
+
+
 def test_every_raw_anomaly_field_survives_the_json_hop():
     """🔴 THE LOAD-BEARING TEST.
 
     Reads the two hand-written blocks in tnv/detect.py and tnv/analyze.py and
     asserts each RawAnomaly field appears in both. A field added to the dataclass
-    and forgotten in either place fails here instead of silently mispricing a fault.
+    and forgotten in either place fails here instead of silently mispricing a fault
+    — or, as happened with ``model_version``, silently delivering findings that
+    should have been withheld.
     """
-    import tnv.analyze
-    import tnv.detect
-
-    writer = inspect.getsource(tnv.detect)
-    reader = inspect.getsource(tnv.analyze)
+    writer = _serialiser_block()
+    reader = _reader_block()
 
     missing_write, missing_read = [], []
     for f in fields(RawAnomaly):

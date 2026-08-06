@@ -113,6 +113,11 @@ class RawAnomaly:
     #: frame can resolve, in which case ``affected_module_count`` is a floor rather
     #: than a measurement and the loss is quoted as a range.
     affected_module_count_max: Optional[int] = None
+    #: The composed model_version of the detection this came from. Carried so the
+    #: DELIVERABLE can be filtered to proven components: a run may legitimately
+    #: contain both -prod and -candidate findings, and only the former may reach a
+    #: customer. ``None`` on paths with no in-house model (hand-authored rows).
+    model_version: Optional[str] = None
 
 
 @dataclass
@@ -163,6 +168,18 @@ class ClassifiedAnomaly:
     #: Upper end of the bracket (see RawAnomaly). ``None`` = the frame contained
     #: the whole fault, so there is one number and no range to show.
     affected_module_count_max: Optional[int] = None
+    #: Carried through from RawAnomaly so the deliverable can exclude findings from
+    #: components that are not -prod. See tnv.analyze's delivered/withheld split.
+    model_version: Optional[str] = None
+    #: True when this finding is HELD BACK from the customer deliverable because the
+    #: component that produced it is not -prod. It stays in analysis/ and the review
+    #: queue for adjudication; every customer-facing surface must skip it.
+    #:
+    #: A FLAG ON THE RECORD, not a filtered copy: the report and the punch-list
+    #: exports are built by different code paths, and filtering in one of them is
+    #: how a report came to say "does not report single cell hotspot" while listing
+    #: single-cell hotspots in its own tables.
+    withheld_from_deliverable: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -368,5 +385,6 @@ def classify(raws: list[RawAnomaly]) -> list[ClassifiedAnomaly]:
         # Pass-through fields belong in the one place they cannot be missed.
         c.affected_module_count = r.affected_module_count
         c.affected_module_count_max = r.affected_module_count_max
+        c.model_version = r.model_version
         out.append(c)
     return out

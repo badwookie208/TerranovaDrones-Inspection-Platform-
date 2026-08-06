@@ -271,6 +271,20 @@
 
 <p class="lead">{{ summary.headline }}</p>
 
+{# WHAT THIS INSPECTION COVERS. Added 2026-08-06 with the delivered/withheld
+   split: uniform_anomaly is -prod, hotspot_unet is not, so a report can now
+   legitimately contain dead strings and no hotspots. Saying so is not optional —
+   a reader who is not told cannot tell "none found" from "not reported", and
+   would reasonably assume the latter never happened. #}
+{% if summary.coverage and summary.coverage.withheld_count %}
+<h2>Scope of this inspection</h2>
+<p>This report covers the fault classes listed in the findings below. It does
+<strong>not</strong> report
+{% for c in summary.coverage.withheld_classes %}{% if not loop.first %}, {% endif %}<strong>{{ c|replace('_',' ') }}</strong>{% endfor %}:
+{{ summary.coverage.withheld_reason }}
+Those observations are retained for internal review and are available on request.</p>
+{% endif %}
+
 <h2>Findings by class</h2>
 <table class="data">
 <thead><tr><th>Class</th><th>Count</th><th>Priority</th><th>Severity</th><th>kW affected</th><th>Annual $ loss</th></tr></thead>

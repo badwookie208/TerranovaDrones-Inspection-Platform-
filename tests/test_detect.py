@@ -142,11 +142,28 @@ def test_unpublishable_reasons_empty_when_all_clean() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags=set(),
         total_extractions=1,
+        # Named because the -prod scope check (2026-08-06) fails CLOSED without a
+        # site: those detectors are validated for ONE site only. This test asserts
+        # that no OTHER reason fires, so it names the validated site.
+        location_id="2w-permian-block-072",
     )
     assert reasons == []
 
 
-def test_unpublishable_reasons_flags_non_prod_model() -> None:
+def test_a_mixed_run_is_not_blocked_because_the_deliverable_is_split() -> None:
+    """CHANGED 2026-08-06, deliberately, and this is the reasoning.
+
+    This test used to assert that ANY non-prod record blocked the whole run. That
+    was right while every component shared one stage. It stopped being right when
+    `uniform_anomaly` reached -prod while `hotspot_unet` stayed -candidate: the
+    blanket rule then blocked validated dead-string findings because an unvalidated
+    head also ran.
+
+    The protection did not go away, it moved: `tnv.analyze` splits delivered from
+    withheld per finding, the export contains only the proven ones, and the report
+    names the withheld classes (`tests/test_delivered_withheld_split.py`). What the
+    gate still refuses is a run with nothing publishable in it — see below.
+    """
     reasons = _build_unpublishable_reasons(
         rich_records=[
             _fake_detection("hotspot_unet-0.1.0-scaffold"),
@@ -155,10 +172,27 @@ def test_unpublishable_reasons_flags_non_prod_model() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags=set(),
         total_extractions=2,
+        location_id="2w-permian-block-072",
     )
-    assert any("Non-production model version" in r for r in reasons)
-    # Only the scaffold version is in the offender list (prod is fine).
+    assert reasons == []
+
+
+def test_a_run_with_nothing_publishable_is_still_blocked() -> None:
+    """🔴 The floor under the change above. An empty deliverable that calls itself
+    publishable is the failure the blanket rule was protecting against."""
+    reasons = _build_unpublishable_reasons(
+        rich_records=[
+            _fake_detection("hotspot_unet-0.1.0-scaffold"),
+            _fake_detection("hotspot_unet-0.4.0-candidate"),
+        ],
+        seen_extractor_versions={"solar-0.1.0-prod"},
+        union_quality_flags=set(),
+        total_extractions=2,
+        location_id="2w-permian-block-072",
+    )
+    assert any("No detections from a production model" in r for r in reasons)
     assert any("scaffold" in r for r in reasons)
+    assert any("candidate" in r for r in reasons)
 
 
 def test_unpublishable_reasons_flags_non_prod_extractor() -> None:
@@ -250,6 +284,7 @@ def test_unpublishable_reasons_no_rtk_flag_stays_clean() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags={"ambient_too_cold"},
         total_extractions=1,
+        location_id="2w-permian-block-072",     # see the -prod scope check above
     )
     assert reasons == []
 
@@ -1136,6 +1171,7 @@ def test_all_prod_with_segmenter_is_publishable() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags=set(),
         total_extractions=1,
+        location_id="2w-permian-block-072",     # see the -prod scope check above
     )
     assert reasons == []
 

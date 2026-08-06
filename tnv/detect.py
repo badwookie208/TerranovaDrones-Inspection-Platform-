@@ -128,6 +128,27 @@ def _load_iec_thresholds(site_dir: Path) -> dict:
 # by _is_publishable_model_version below — split on "+" first, check [0].
 PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)
 
+#: Sites where the -prod solar detectors have actually been VALIDATED.
+#:
+#: `uniform_anomaly` and `module_segmenter` went to -prod on 2026-08-06 against a
+#: blind gold set — 79-92% recall, zero false positives across 750 modules on 18
+#: verified-clean frames — but **all of that evidence is one site, one aircraft,
+#: one labeller**. The promotion was taken deliberately with that on the table, on
+#: the condition that it does not travel.
+#:
+#: 🔴 This constant is what stops it travelling. A stage suffix is GLOBAL: the day
+#: a model reads `-prod`, every site would publish with it. Without this check the
+#: scope limit would live only in a comment — and a limit that nothing enforces
+#: FAILS OPEN, which is exactly how site-specific constants have burned this
+#: platform before.
+#:
+#: Matched as a PREFIX on `site.toml`'s `[site].location_id`, so sibling blocks of
+#: a validated site are covered (the segmenter's own corpus already spans two
+#: blocks of this one) while any other site is not. Adding an entry is a deliberate
+#: claim that the detectors were validated THERE — make it with evidence, the way
+#: this one was, and not because a run was inconvenient.
+PROD_VALIDATED_LOCATION_PREFIXES: tuple[str, ...] = ("2w-permian-",)
+
 # Only extractor versions ending in one of these suffixes are considered
 # production.
 PUBLISHABLE_EXTRACTOR_SUFFIXES = ("-prod",)
@@ -717,22 +738,49 @@ def _build_unpublishable_reasons(
     seen_extractor_versions: set[str],
     union_quality_flags: set[str],
     total_extractions: int,
+    location_id: "Optional[str]" = None,
 ) -> list[str]:
     reasons: list[str] = []
 
-    # Non-prod model versions in actual detections — check originating head
-    non_prod_model_versions = sorted(
-        {
-            d.model_version
-            for d in rich_records
-            if not _is_publishable_model_version(d.model_version)
-        }
-    )
-    if non_prod_model_versions:
+    # Site scope of the -prod promotion. A stage suffix is global; the evidence
+    # behind it is not. Fails CLOSED on a missing location_id: "I could not tell
+    # which site this is" must never read as "publish it".
+    if not location_id:
         reasons.append(
-            f"Non-production model version(s) in detections: "
+            "Site has no [site].location_id, so the detectors' validated scope "
+            "cannot be checked. The -prod solar detectors were validated on one "
+            "site only; publication requires naming the site."
+        )
+    elif not any(location_id.startswith(p)
+                 for p in PROD_VALIDATED_LOCATION_PREFIXES):
+        reasons.append(
+            f"Site {location_id!r} is outside the validated scope of the -prod "
+            f"solar detectors {list(PROD_VALIDATED_LOCATION_PREFIXES)}. They were "
+            f"promoted on single-site evidence (one site, one aircraft, one "
+            f"labeller) and deliberately do not travel; validate here before "
+            f"publishing."
+        )
+
+    # Model versions. Since 2026-08-06 a run legitimately mixes stages: the
+    # uniform stack is -prod while hotspot_unet is -candidate. A non-prod finding
+    # is therefore WITHHELD from the deliverable (tnv.analyze splits delivered from
+    # withheld and the report states which classes it covers) rather than tainting
+    # the whole run — previously one candidate record blocked everything, including
+    # findings from components that had passed validation.
+    #
+    # 🔴 What still blocks: having NOTHING left to deliver. An empty deliverable
+    # that reports itself as publishable is the failure this replaces the old
+    # blanket rule with, not a loosening of it.
+    publishable_records = [
+        d for d in rich_records if _is_publishable_model_version(d.model_version)
+    ]
+    if rich_records and not publishable_records:
+        non_prod_model_versions = sorted({d.model_version for d in rich_records})
+        reasons.append(
+            f"No detections from a production model: "
             f"{non_prod_model_versions}. "
-            "Only -prod model versions may be delivered to customers."
+            "Only -prod model versions may be delivered to customers, and nothing "
+            "in this run qualifies."
         )
 
     # Non-prod extractor versions seen across all yields
@@ -1569,6 +1617,90 @@ def _run_detect_body(
             )
 
     # ------------------------------------------------------------------
+    # Step 5b: uniform-warm POST-PASS (whole-module / string / LBD outages)
+    # ------------------------------------------------------------------
+    #
+    # Runs here, not per frame, because its signal is each module against a
+    # rolling-TIME baseline of NEIGHBOURING frames — no single frame can supply
+    # that, and per-FRAME normalisation would cancel any fault larger than one
+    # 21x17 m footprint (a string outage is ~34 m).
+    #
+    # ⚠️ This ADDS DETECTIONS, deliberately. These faults were previously missed
+    # entirely: HotspotUNet segments hot regions WITHIN a module crop, so a
+    # uniformly hot open-circuit module produces no component at all. Measured on
+    # block 072 against four operator-marked faults (two dead LBDs, two partial
+    # string outages), the shipped detector emitted essentially nothing on all
+    # four while they ran +5.3 to +8.7 K above a 2,274-module control. Counts
+    # therefore go UP relative to any earlier run of the same flight.
+    uniform_summary: "Optional[dict]" = None
+    if uniform_observations and uniform_frame_medians:
+        try:
+            from ml.inference.solar.thermal.uniform_anomaly import (
+                find_uniform_anomalies, to_detections,
+            )
+
+            # 🔴 STAMP THE SEGMENTER. Every module observation this post-pass
+            # clusters came out of `module_sink`, which is filled inside
+            # `_detect_per_module` AFTER `segmenter.segment()` — so the uniform
+            # detector sits entirely downstream of the segmenter, exactly as the
+            # hotspot head does, and the segmenter emits no records of its own.
+            #
+            # Without this the gate cannot see it: a uniform record read
+            # `uniform_anomaly-x.y.z-<stage>` alone, so promoting uniform to -prod
+            # would publish findings whose every input came from a -candidate
+            # segmenter. That is the hole #405 closed for the hotspot path — see
+            # `_combine_model_versions`, whose docstring says the stamping, not the
+            # check, is the weak link. The uniform path was added later and never
+            # got it.
+            #
+            # ⚠️ Unconditional on purpose: uniform observations exist ONLY on the
+            # crop-to-module path, which always segments. If that ever stops being
+            # true, this must pass segmenting=None deliberately, never by omission.
+            from ml.inference.solar.thermal.detect import _combine_model_versions
+
+            uniform_mv = _combine_model_versions(
+                str(MODEL_VERSION_REGISTRY["uniform"]),
+                segmenting=str(MODEL_VERSION_REGISTRY["segment"]),
+            )
+            anomalies, u_summary = find_uniform_anomalies(
+                uniform_observations, uniform_frame_medians
+            )
+            uniform_summary = u_summary.to_dict()
+            u_dets = to_detections(
+                anomalies,
+                tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
+                source_type=source_type, model_version=uniform_mv,
+                extraction_provenance={**uniform_provenance,
+                                       "model_version": uniform_mv},
+            )
+            rich_records.extend(u_dets)
+            for d in u_dets:
+                raw_anomalies.append(d.to_raw_anomaly())
+            uniform_summary["n_detections_emitted"] = len(u_dets)
+            if u_dets:
+                logger.info(
+                    "uniform-warm: %d outage(s) found across %d module "
+                    "observations — a class the per-frame heads cannot see",
+                    len(u_dets), len(uniform_observations),
+                    extra={"tenant_id": tenant_id, "site_id": site_id,
+                           "mission_id": mission_id},
+                )
+        except Exception:
+            # A post-pass must never cost the run its real detections.
+            logger.exception(
+                "uniform-warm post-pass failed; continuing without it",
+                extra={"tenant_id": tenant_id, "site_id": site_id,
+                       "mission_id": mission_id},
+            )
+            uniform_summary = None
+
+    # ⚠️ ORDER IS LOAD-BEARING: the uniform POST-PASS runs BEFORE publishability.
+    # It appends its records to rich_records, and since 2026-08-06 those are the
+    # only -prod records a run produces. Gating first made them invisible: a real
+    # run reported "No detections from a production model" while listing 7 uniform
+    # outages in its own log. The by_head_key audit below was undercounting for the
+    # same reason.
+    # ------------------------------------------------------------------
     # Step 5: Publishability
     # ------------------------------------------------------------------
     unpublishable_reasons = _build_unpublishable_reasons(
@@ -1576,6 +1708,7 @@ def _run_detect_body(
         seen_extractor_versions=seen_extractor_versions,
         union_quality_flags=seen_quality_flags,
         total_extractions=total_extractions,
+        location_id=(cfg.get("site") or {}).get("location_id"),
     )
     unpublishable = bool(unpublishable_reasons)
 
@@ -1613,62 +1746,6 @@ def _run_detect_body(
             severity="warning",
             details={"unpublishable_reasons": unpublishable_reasons},
         )
-
-    # ------------------------------------------------------------------
-    # Step 5b: uniform-warm POST-PASS (whole-module / string / LBD outages)
-    # ------------------------------------------------------------------
-    #
-    # Runs here, not per frame, because its signal is each module against a
-    # rolling-TIME baseline of NEIGHBOURING frames — no single frame can supply
-    # that, and per-FRAME normalisation would cancel any fault larger than one
-    # 21x17 m footprint (a string outage is ~34 m).
-    #
-    # ⚠️ This ADDS DETECTIONS, deliberately. These faults were previously missed
-    # entirely: HotspotUNet segments hot regions WITHIN a module crop, so a
-    # uniformly hot open-circuit module produces no component at all. Measured on
-    # block 072 against four operator-marked faults (two dead LBDs, two partial
-    # string outages), the shipped detector emitted essentially nothing on all
-    # four while they ran +5.3 to +8.7 K above a 2,274-module control. Counts
-    # therefore go UP relative to any earlier run of the same flight.
-    uniform_summary: "Optional[dict]" = None
-    if uniform_observations and uniform_frame_medians:
-        try:
-            from ml.inference.solar.thermal.uniform_anomaly import (
-                find_uniform_anomalies, to_detections,
-            )
-
-            uniform_mv = str(MODEL_VERSION_REGISTRY["uniform"])
-            anomalies, u_summary = find_uniform_anomalies(
-                uniform_observations, uniform_frame_medians
-            )
-            uniform_summary = u_summary.to_dict()
-            u_dets = to_detections(
-                anomalies,
-                tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
-                source_type=source_type, model_version=uniform_mv,
-                extraction_provenance={**uniform_provenance,
-                                       "model_version": uniform_mv},
-            )
-            rich_records.extend(u_dets)
-            for d in u_dets:
-                raw_anomalies.append(d.to_raw_anomaly())
-            uniform_summary["n_detections_emitted"] = len(u_dets)
-            if u_dets:
-                logger.info(
-                    "uniform-warm: %d outage(s) found across %d module "
-                    "observations — a class the per-frame heads cannot see",
-                    len(u_dets), len(uniform_observations),
-                    extra={"tenant_id": tenant_id, "site_id": site_id,
-                           "mission_id": mission_id},
-                )
-        except Exception:
-            # A post-pass must never cost the run its real detections.
-            logger.exception(
-                "uniform-warm post-pass failed; continuing without it",
-                extra={"tenant_id": tenant_id, "site_id": site_id,
-                       "mission_id": mission_id},
-            )
-            uniform_summary = None
 
     # ------------------------------------------------------------------
     # Step 6: Write outputs
@@ -1768,16 +1845,18 @@ def _run_detect_body(
             "thermal_thumbnail": a.thermal_thumbnail,
             "affected_module_count": a.affected_module_count,
             # The bracket's upper end. Dropping it here silently collapses a large
-            # fault's price back to the floor at the NEXT stage, which is exactly
+            # fault's price back to the floor at the NEXT stage — which is exactly
             # what happened the first time this shipped: the ml side computed
             # 62-428 modules, this line wrote only the 62, and analyze had nothing
             # to build a range from.
             "affected_module_count_max": a.affected_module_count_max,
-            # The bracket's upper end. Dropping it here silently collapses a large
-            # fault's price back to the floor at the NEXT stage, which is exactly
-            # what happened the first time this shipped: the ml side computed
-            # 62-428 modules, this line wrote only the 62, and analyze had nothing
-            # to build a range from.
+            # Which components produced this finding. tnv.analyze needs it to
+            # deliver only the proven ones and to say which classes it covered.
+            # Omitted at first — a scripted edit whose anchor did not match, and
+            # which reported success anyway — so every finding arrived with
+            # model_version None, nothing was ever withheld, and a run that should
+            # have held back its -candidate hotspot findings delivered all of them.
+            "model_version": a.model_version,
         })
     raw_anomalies_json.write_text(
         json.dumps(raw_rows, indent=2),

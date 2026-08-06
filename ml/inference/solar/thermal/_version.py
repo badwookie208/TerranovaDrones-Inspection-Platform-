@@ -108,7 +108,22 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # 0.548 -> 0.806, recall 0.613 -> 0.959, and recall inside marked faults 0.302
     # -> 0.954, i.e. it no longer goes blind exactly where a fault is. Stays
     # -candidate: one site, one aircraft, one labeller.
-    "segment":  ModelVersion("module_segmenter", "0.2.0", "candidate"),
+    # ⬆️ PROMOTED TO -prod 2026-08-06, SCOPE-LIMITED. Owner's decision, taken with
+    # the single-site basis on the table. Evidence: on the 9 HELD-OUT block-072
+    # frames, through segment() at its served threshold — IoU 0.806, recall 0.959,
+    # precision 0.835, and recall INSIDE marked faults 0.302 -> 0.954, i.e. it no
+    # longer goes blind exactly where a fault is. Three fake-result checks ran
+    # (ink-leak: °C bit-identical marked vs unmarked; zero train/val overlap; the
+    # scorer reproduces the pinned 0.548/0.613/0.839 baseline before scoring
+    # anything new).
+    #
+    # ⛔ THE EVIDENCE IS ONE SITE, ONE AIRCRAFT, ONE LABELLER, and that has not
+    # changed. This promotion does NOT license the model anywhere else, and the
+    # limit is ENFORCED, not remembered: tnv.detect.PROD_VALIDATED_LOCATION_PREFIXES
+    # blocks publication at any site outside the validated set, so a new site forces
+    # a fresh decision instead of inheriting this one. A recorded limit that nothing
+    # checks fails open — see docs/scoping/multi-site-generalisation.
+    "segment":  ModelVersion("module_segmenter", "0.2.0", "prod"),
     # NOT A PER-FRAME HEAD, but it DOES emit SolarDetection records — the first
     # key of that shape, which is why HEAD_KEYS/NON_HEAD_KEYS below now say what
     # they actually mean.
@@ -123,7 +138,25 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # invisible upstream of any threshold. Measured on block 072 against four
     # operator-marked faults: +5.3 to +8.7 K at module level, intra-module ΔT
     # 2.75-3.19 K against a 2.48 K control, and essentially nothing emitted.
-    "uniform":  ModelVersion("uniform_anomaly", "0.1.0", "candidate"),
+    # ⬆️ PROMOTED TO -prod 2026-08-06, SCOPE-LIMITED. Owner's decision. This is
+    # the component that carries the money: on the block-072 demo it accounted for
+    # $13,746 of $13,792 of modelled annual loss.
+    #
+    # Evidence, scored through the real gate against the blind gold set
+    # (docs/scoping/uniform-scorer-finding-2026-08-05.md):
+    #   recall 79.2% (19/24) on stratum A, 92.0% (138/150) on stratum B
+    #   ZERO false positives across 750 modules on 18 verified-clean frames
+    #   stable across excess_k 3/4/5 K, and 4.0 was NOT tuned on the gold set
+    # The clean-frame rate is the load-bearing number: it says the 21% flag rate on
+    # marked frames is concentrated where the faults are, not sprayed.
+    # ⚠️ n=750 puts the 95% upper bound on that zero near 0.4%, not at zero.
+    #
+    # ⛔ SAME SCOPE LIMIT AS `segment`, and for the same reason: one site, one
+    # labeller. Enforced by tnv.detect.PROD_VALIDATED_LOCATION_PREFIXES.
+    # ⛔ `hotspot` deliberately stays -candidate: it finds 0 of 39 marked hotspots
+    # and is floor-limited (docs/scoping/hotspot-class-finding-2026-08-05.md). It
+    # must not ride along on this promotion.
+    "uniform":  ModelVersion("uniform_anomaly", "0.1.0", "prod"),
 }
 
 
