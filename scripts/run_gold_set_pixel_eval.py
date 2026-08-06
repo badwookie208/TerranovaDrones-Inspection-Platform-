@@ -39,7 +39,10 @@ from typing import Optional
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from ml.eval.solar.thermal.gold_set_pixel_eval import run  # noqa: E402
+from ml.eval.solar.thermal.gold_set_pixel_eval import (  # noqa: E402
+    measures_recall_only,
+    run,
+)
 
 _DEFAULT_GT_DIR = (
     REPO_ROOT / "ml" / "eval" / "solar" / "thermal"
@@ -165,19 +168,74 @@ def _build_scorer(detector: str, weights: Optional[Path]):
     raise SystemExit(f"unknown detector: {detector!r}")
 
 
+#: Which pipeline component each ``--detector`` IS, for the gold set's
+#: ``accountable_detector`` map. Both per-module heads here are the crop-to-module
+#: path; the uniform-warm pass is a separate component with no scorer yet, so a
+#: gold set's ``uniform_anomaly`` classes stay unscored (and are reported as such)
+#: rather than being charged to whichever head happens to be running.
+_DETECTOR_COMPONENT = {
+    "seg-head": "hotspot_unet",
+    "classifier": "hotspot_unet",
+    "anomaly": None,
+}
+
+
+def _run_uniform(a) -> int:
+    """``--detector uniform``: score the uniform-warm pass over a whole flight."""
+    from ml.eval.solar.thermal.uniform_gold_set_eval import run_uniform, write_report
+
+    report = run_uniform(
+        a.frames_dir, a.gt_dir, verify_sha256=not a.no_verify_sha256)
+    out_path = a.out or (a.gt_dir / "uniform_eval_report.json")
+    write_report(report, out_path)
+
+    print(f"\n{'='*72}")
+    print(f"GOLD-SET PIXEL EVAL: uniform  ({report['gold_set']})")
+    print(f"{'='*72}")
+    print(f"  flight frames:     {report['n_flight_frames']} "
+          f"({report['n_frames_with_modules']} yielded modules)")
+    print(f"  observations:      {report['n_module_observations']}")
+    print(f"  labelled frames:   {report['n_frames_scored']}"
+          + (f"  MISSING {report['n_frames_missing']}"
+             if report['n_frames_missing'] else ""))
+    print(f"  accountable for:   {', '.join(report['accountable_classes']) or 'nothing'}")
+    if measures_recall_only(report):
+        print(f"\n  ⚠️  {report['stratum_measures']}")
+    print(f"\n  {'excess_k':>9}{'recall':>18}{'anomalies':>11}"
+          f"{'boxes on labelled':>19}   per-class (matched/gt)")
+    for row in report["per_excess_k"]:
+        acc = row["accountable"]
+        rec = (f"{100*acc['recall']:.1f}% ({acc['matched']}/{acc['gt']})"
+               if acc["gt"] else "—")
+        rc = row["recall_by_class"]
+        rc_str = "  ".join(f"{c[:5]} {rc[c]['matched']}/{rc[c]['gt']}"
+                           for c in report["class_vocabulary"] if rc[c]["gt"])
+        mark = " *" if row["is_shipped_default"] else "  "
+        print(f"  {row['excess_k']:>8.1f}{mark}{rec:>17}"
+              f"{row['n_anomalies_reported']:>11}"
+              f"{row['labelled_frames_with_predictions']:>19}   {rc_str}")
+    print("  * shipped default (uniform_anomaly.DEFAULT_EXCESS_K)")
+    print(f"\n  wrote {out_path}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--frames-dir", required=True, type=Path,
                     help="Operator-supplied confidential _T.JPG frames (never committed).")
     ap.add_argument("--gt-dir", type=Path, default=_DEFAULT_GT_DIR)
     ap.add_argument("--detector", required=True,
-                    choices=("seg-head", "classifier", "anomaly"))
+                    choices=("seg-head", "classifier", "anomaly", "uniform"))
     ap.add_argument("--weights", type=Path, default=None,
                     help="Override checkpoint (classifier / anomaly).")
     ap.add_argument("--out", type=Path, default=None,
                     help="eval_report.json path (default: <gt-dir>/eval_report.json).")
     ap.add_argument("--no-verify-sha256", action="store_true",
                     help="Skip the frame-hash integrity check.")
+    ap.add_argument("--component", default=None,
+                    help="Pipeline component this scorer IS, matched against the "
+                         "gold set's accountable_detector map (default: seg-head "
+                         "/ classifier -> hotspot_unet, anomaly -> none).")
     a = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -190,6 +248,12 @@ def main() -> int:
               f"scripts/adapt_labelme_gold_set.py first", file=sys.stderr)
         return 2
 
+    if a.detector == "uniform":
+        # Not a ModuleScorer and cannot be one: its baseline is temporal and its
+        # decision is made on clusters, so it runs the WHOLE flight rather than
+        # the labelled frames. Separate entry point, same report conventions.
+        return _run_uniform(a)
+
     scorer, thresholds = _build_scorer(a.detector, a.weights)
     report = run(
         a.frames_dir,
@@ -198,6 +262,7 @@ def main() -> int:
         thresholds=thresholds,
         detector_label=a.detector,
         verify_sha256=not a.no_verify_sha256,
+        component=a.component or _DETECTOR_COMPONENT.get(a.detector),
     )
 
     out_path = a.out or (a.gt_dir / "eval_report.json")
@@ -217,22 +282,59 @@ def main() -> int:
           "  flag-rate @min:    n/a")
     print(f"\n  {'thr':>6}{'prec':>8}{'recall':>8}{'flag':>7}   "
           f"recall-by-class (matched/gt)     clean/defect dets")
+    # Classes come from the gold set, not a hard-coded list: block 072 labels
+    # deadstring/reversepolarity, and printing R1's trio showed "0/0" three times
+    # while the classes actually present went unreported.
+    vocab = report.get("class_vocabulary") or ("single_cell", "multi_cell", "diode")
+    # A stratum selected for containing faults has no verified-clean frames, so
+    # there is nowhere a false positive could have been observed. Its "precision"
+    # measures the frame picker. Print a dash rather than a number that will be
+    # quoted later by someone who did not read the manifest.
+    recall_only = measures_recall_only(report)
+    if recall_only:
+        print(f"\n  ⚠️  {report['stratum_measures']}")
     for row in report["per_threshold"]:
         rc = row["recall_by_class"]
         rc_str = "  ".join(
-            f"{c[:5]} {rc[c]['matched']}/{rc[c]['gt']}" for c in
-            ("single_cell", "multi_cell", "diode"))
+            f"{c[:5]} {rc[c]['matched']}/{rc[c]['gt']}"
+            for c in vocab if rc[c]["gt"])
         # Precision is UNDEFINED when nothing was predicted. The metric returns
         # 1.0 there by the vacuous-truth convention (no predictions => no false
         # positives), which is defensible arithmetic and actively misleading in
         # a table: a detector that fired nothing reads as "100.0% precision"
         # sitting next to "0.0% recall". Print a dash instead — this eval exists
         # because numbers about this detector have lied before.
-        prec = (f"{100*row['precision']:>7.1f}%" if row["n_flagged"]
-                else f"{'—':>8}")
+        prec = (f"{100*row['precision']:>7.1f}%"
+                if row["n_flagged"] and not recall_only else f"{'—':>8}")
         print(f"  {row['threshold']:>6.2f}{prec}"
               f"{100*row['recall']:>7.1f}%{row['n_flagged']:>7}   {rc_str}   "
               f"{row['dets_on_clean_frames']}/{row['dets_on_defect_frames']}")
+
+    # The number to quote. The table above charges the detector for every
+    # labelled polygon, including non-defect probes and classes another
+    # component owns — a floor, not its score.
+    acc = report["per_threshold"][0].get("accountable") if report["per_threshold"] else None
+    if acc:
+        unowned = [c for c in vocab
+                   if c not in acc["classes"]
+                   and c not in report.get("non_defect_classes", [])]
+        print(f"\n  ACCOUNTABLE — {acc['component']} on {', '.join(acc['classes']) or 'nothing'}")
+        for row in report["per_threshold"]:
+            r = row["accountable"]
+            ps = (f"{100*r['precision_strict']:.1f}%"
+                  if r["precision_strict"] is not None and not recall_only else "—")
+            pa = (f"{100*r['precision_any_real_defect']:.1f}%"
+                  if r["precision_any_real_defect"] is not None and not recall_only
+                  else "—")
+            rec = f"{100*r['recall']:.1f}% ({r['matched']}/{r['gt']})" if r["gt"] else "—"
+            print(f"    thr {row['threshold']:.2f}   recall {rec:>18}   "
+                  f"precision {ps:>6} strict / {pa:>6} any-real-defect   "
+                  f"{r['flags_on_unmarked_area']} flags on unmarked area")
+        if unowned:
+            n_unowned = sum(report["per_threshold"][0]["recall_by_class"][c]["gt"]
+                            for c in unowned)
+            print(f"    ⚠️  {n_unowned} labelled polygon(s) in {', '.join(unowned)} are "
+                  f"NOT scored here — no scorer exists for their component.")
     print(f"\n  wrote {out_path}")
     return 0
 

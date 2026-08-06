@@ -71,9 +71,65 @@ logger = logging.getLogger(__name__)
 #: without it the eval measured a pre-gate number (fidelity gap C4).
 ModuleScorer = Callable[[np.ndarray, "Optional[np.ndarray]"], Optional[float]]
 
-#: The three defect classes the gold set labels, reported separately because a
+#: The three defect classes the R1 gold set labels, reported separately because a
 #: single roll-up recall hides that a detector may see diodes and miss cells.
+#: Used only as a fallback: a gold set that declares its own vocabulary in its
+#: MANIFEST is scored in THAT vocabulary. Block 072 labels ``deadstring`` and
+#: ``reversepolarity``, which have no R1 equivalent — hard-coding this trio made
+#: every per-class recall on that set report ``null``, i.e. the harness silently
+#: measured nothing for the classes the block was flown for.
 _CLASSES = ("single_cell", "multi_cell", "diode")
+
+
+class GoldSetVocabulary:
+    """What a gold set labels, and which detector owns each class.
+
+    Read from the gold set's own MANIFEST so the harness never has to be edited
+    to score a new vocabulary. Three distinctions the roll-up numbers cannot make:
+
+    * **non-defect classes** (block 072's ``reflection``) are labelled as
+      false-positive *probes*. They are not faults to find, so counting them in
+      the recall denominator would penalise a detector for correctly ignoring
+      glint, and counting a hit on one as a match would score a false positive as
+      a success. Both happen with a flat vocabulary.
+    * **accountable classes** — the platform runs two detectors with disjoint
+      competencies. HotspotUNet segments hot regions WITHIN a crop, so a
+      uniformly hot module (``deadstring``, ``reversepolarity``) offers it
+      nothing to find; those belong to ``uniform_anomaly``. Scoring the seg-head
+      against them understates it by construction.
+    * everything else is a real defect some OTHER component owns — see
+      ``precision_any_real_defect``.
+    """
+
+    def __init__(self, classes, non_defect, accountable):
+        self.classes = tuple(classes)
+        self.non_defect = frozenset(non_defect)
+        self.accountable = dict(accountable)
+
+    def defect_classes(self) -> tuple[str, ...]:
+        """Real faults — everything the operator marked that is not a probe."""
+        return tuple(c for c in self.classes if c not in self.non_defect)
+
+    def classes_owned_by(self, component: Optional[str]) -> tuple[str, ...]:
+        """Real defect classes ``component`` is accountable for finding."""
+        if not component:
+            return ()
+        return tuple(c for c in self.defect_classes()
+                     if self.accountable.get(c) == component)
+
+
+def _load_vocabulary(gt_dir: pathlib.Path) -> GoldSetVocabulary:
+    """Gold set MANIFEST -> vocabulary. Falls back to the R1 trio."""
+    manifest_path = gt_dir / "MANIFEST.json"
+    manifest = {}
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    classes = manifest.get("class_vocabulary") or _CLASSES
+    return GoldSetVocabulary(
+        classes=classes,
+        non_defect=manifest.get("non_defect_classes") or (),
+        accountable=manifest.get("accountable_detector") or {},
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -108,6 +164,25 @@ def _frame_ids(gt_dir: pathlib.Path) -> list[dict]:
     """All frames from the gold-set MANIFEST (labelled AND verified-clean)."""
     manifest = json.loads((gt_dir / "MANIFEST.json").read_text(encoding="utf-8"))
     return manifest["frames"]
+
+
+def _stratum_measures(gt_dir: pathlib.Path) -> Optional[str]:
+    """What this stratum can measure, in its own words. ``None`` if unstated."""
+    p = gt_dir / "MANIFEST.json"
+    if not p.exists():
+        return None
+    return json.loads(p.read_text(encoding="utf-8")).get("measures")
+
+
+def measures_recall_only(report: dict) -> bool:
+    """Does this report come from a stratum whose frames were SELECTED for faults?
+
+    Such a stratum's precision describes the frame picker, not the detector: every
+    frame holds a fault by construction, so there is no verified-clean denominator
+    in which a false positive could have occurred. Callers use this to refuse to
+    print a precision number rather than print one nobody should read.
+    """
+    return "RECALL ONLY" in (report.get("stratum_measures") or "").upper()
 
 
 # --------------------------------------------------------------------------- #
@@ -211,20 +286,41 @@ def _score_frame(frame_path: pathlib.Path, scorer: ModuleScorer):
 # --------------------------------------------------------------------------- #
 
 
-def _score_at_threshold(per_frame: list[dict], threshold: float) -> dict:
+def _score_at_threshold(
+    per_frame: list[dict],
+    threshold: float,
+    vocab: Optional[GoldSetVocabulary] = None,
+    component: Optional[str] = None,
+) -> dict:
     """Aggregate precision/recall/per-class-recall at one score threshold.
 
     Uses ``pixel_containment_prf`` per frame (the sanctioned matcher — matching
     is one-to-one per frame, so two boxes on one GT module count once) and sums
     tp/fp/fn across frames. Per-class recall re-runs the matcher with GT
     restricted to each class: its ``recall`` is then exactly that class's recall.
+
+    Two levels of number come out, and they answer different questions:
+
+    * the **top-level** ``precision``/``recall`` treat every labelled polygon as
+      something to find. On a gold set with non-defect probes or classes another
+      component owns, that is a floor, not the detector's score — a seg-head is
+      charged for every dead string it structurally cannot see.
+    * the **``accountable``** block scores ``component`` against only the classes
+      the MANIFEST says it owns. That is the number to quote.
     """
+    vocab = vocab or GoldSetVocabulary(_CLASSES, (), {})
+    owned = set(vocab.classes_owned_by(component))
+    real_defect = set(vocab.defect_classes())
+
     tp = fp = fn = 0
     total_flagged = 0
     dets_on_clean = 0
     dets_on_defect = 0
-    class_matched = {c: 0 for c in _CLASSES}
-    class_gt = {c: 0 for c in _CLASSES}
+    class_matched = {c: 0 for c in vocab.classes}
+    class_gt = {c: 0 for c in vocab.classes}
+    owned_matched = owned_gt = 0
+    any_defect_matched = 0
+    matched_any_label = 0
 
     for fr in per_frame:
         gt_polys = fr["gt_polys"]
@@ -244,9 +340,10 @@ def _score_at_threshold(per_frame: list[dict], threshold: float) -> dict:
         tp += prf["matched"]
         fp += prf["unmatched_pred"]
         fn += prf["unmatched_gt"]
+        matched_any_label += prf["matched"]
 
         # Per-class recall: same matcher, GT filtered to the class, all preds.
-        for cls in _CLASSES:
+        for cls in vocab.classes:
             cls_polys = [g for g, c in zip(gt_polys, gt_classes) if c == cls]
             if not cls_polys:
                 continue
@@ -254,10 +351,25 @@ def _score_at_threshold(per_frame: list[dict], threshold: float) -> dict:
             cls_prf = pixel_containment_prf(pred_boxes, cls_polys)
             class_matched[cls] += cls_prf["matched"]
 
+        # Accountable: GT restricted to the classes this component owns.
+        if owned:
+            owned_polys = [g for g, c in zip(gt_polys, gt_classes) if c in owned]
+            owned_gt += len(owned_polys)
+            if owned_polys:
+                owned_matched += pixel_containment_prf(
+                    pred_boxes, owned_polys)["matched"]
+
+        # ... and against every REAL defect, whoever owns it. The gap between
+        # this and the accountable count is mis-attribution, not error.
+        defect_polys = [g for g, c in zip(gt_polys, gt_classes) if c in real_defect]
+        if defect_polys:
+            any_defect_matched += pixel_containment_prf(
+                pred_boxes, defect_polys)["matched"]
+
     precision = 1.0 if (tp + fp) == 0 else tp / (tp + fp)
     recall = 1.0 if (tp + fn) == 0 else tp / (tp + fn)
     f1 = 0.0 if (precision + recall) == 0 else 2 * precision * recall / (precision + recall)
-    return {
+    row = {
         "threshold": float(threshold),
         "precision": float(precision),
         "recall": float(recall),
@@ -277,9 +389,32 @@ def _score_at_threshold(per_frame: list[dict], threshold: float) -> dict:
                     if class_gt[cls] else None
                 ),
             }
-            for cls in _CLASSES
+            for cls in vocab.classes
         },
     }
+
+    if component:
+        row["accountable"] = {
+            "component": component,
+            "classes": sorted(owned),
+            "gt": int(owned_gt),
+            "matched": int(owned_matched),
+            "recall": float(owned_matched / owned_gt) if owned_gt else None,
+            # Strict: a flag on anything this component does not own is an FP —
+            # the convention stratum A's headline used, kept for comparability.
+            "precision_strict": (
+                float(owned_matched / total_flagged) if total_flagged else None
+            ),
+            # Lenient: a flag on ANY real defect counts, whoever owns the class.
+            # Reported beside the strict figure rather than instead of it: the
+            # difference is the share of "false positives" that are real faults
+            # found by the wrong head, which is a different problem to fix.
+            "precision_any_real_defect": (
+                float(any_defect_matched / total_flagged) if total_flagged else None
+            ),
+            "flags_on_unmarked_area": int(total_flagged - matched_any_label),
+        }
+    return row
 
 
 def run(
@@ -290,6 +425,7 @@ def run(
     thresholds: Iterable[float] = (0.0, 0.3, 0.4, 0.5),
     detector_label: str = "unspecified",
     verify_sha256: bool = True,
+    component: Optional[str] = None,
 ) -> dict:
     """Evaluate one detector against the pixel gold set and return a report.
 
@@ -313,6 +449,11 @@ def run(
     verify_sha256 : bool
         If set, each frame's sha256 must match the GT's recorded hash. Guards
         against scoring the detector on the wrong (or a tampered) frame.
+    component : str, optional
+        Which pipeline component this scorer IS (e.g. ``"hotspot_unet"``), matched
+        against the gold set MANIFEST's ``accountable_detector`` map to produce
+        the ``accountable`` block — the number to quote. Omit and only the
+        charge-it-for-everything roll-up is reported.
 
     Returns
     -------
@@ -324,6 +465,7 @@ def run(
     gt_dir = pathlib.Path(gt_dir)
 
     frames = _frame_ids(gt_dir)
+    vocab = _load_vocabulary(gt_dir)
     per_frame: list[dict] = []
     total_modules = 0
     n_clean_frames = 0
@@ -369,7 +511,7 @@ def run(
         )
 
     per_threshold = [
-        _score_at_threshold(per_frame, thr) for thr in thresholds
+        _score_at_threshold(per_frame, thr, vocab, component) for thr in thresholds
     ]
 
     flag_rate_at_min = (
@@ -383,6 +525,14 @@ def run(
         "coordinate_frame": "pixel",
         "matcher": "pixel_containment_prf(containment_frac=0.3)",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "component_scored": component,
+        # Carried through from the gold set so a consumer of the report cannot
+        # read a precision figure off a stratum that was SELECTED for containing
+        # faults. Block 072's stratum B says "RECALL ONLY" and means it.
+        "stratum_measures": _stratum_measures(gt_dir),
+        "class_vocabulary": list(vocab.classes),
+        "non_defect_classes": sorted(vocab.non_defect),
+        "accountable_classes": list(vocab.classes_owned_by(component)),
         "n_frames_scored": len(per_frame),
         "n_frames_missing": len(missing),
         "frames_missing": missing,

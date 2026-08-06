@@ -154,6 +154,30 @@ def test_unreturned_frames_are_excluded_not_clean(tmp_path, monkeypatch):
     assert set(man["not_returned_excluded"]) == set(ids[2:])
 
 
+def test_operator_note_is_recorded_without_promoting_frames_to_clean(tmp_path, monkeypatch):
+    """The operator's account of the un-returned frames is evidence, not a verdict.
+
+    On stratum B the answer was "some were nothing found and the others I couldn't
+    tell" — two different things, inseparable from outside. A can't-tell frame may
+    hold a real fault, so the note is recorded and the frames stay excluded.
+    """
+    import sys
+
+    ids, fl, lab, out = _fixture(tmp_path, {"DJI_20260731130000_0000_T": "hotspot"})
+    note = "some were nothing found and the others i couldnt tell"
+    monkeypatch.setattr(sys, "argv", [
+        "prog", "--stratum", "b", "--frame-list", str(fl),
+        "--labelled-dir", str(lab), "--out-dir", str(out),
+        "--not-returned-note", note])
+    assert MOD.main() == 0
+    man = json.loads((out / "MANIFEST.json").read_text(encoding="utf-8"))
+
+    assert man["not_returned_operator_note"] == note
+    assert man["n_not_returned_excluded"] == 4
+    assert man["n_clean_frames"] == 0                  # none promoted
+    assert man["n_frames"] == 1                        # the note adds no frames
+
+
 def test_clean_frame_gets_no_gt_file_but_is_in_the_manifest(tmp_path, monkeypatch):
     """That combination is precisely how the harness records a negative."""
     ids, fl, lab, out = _fixture(tmp_path, {"DJI_20260731130000_0000_T": None})
