@@ -54,6 +54,7 @@ from pathlib import Path
 from .audit_log import emit as _audit_emit
 from .classify import RawAnomaly, ClassifiedAnomaly, classify
 from .cluster import ClusteredAnomaly, cluster_anomalies, derive_spatial_tolerance_m
+from .detect import _is_publishable_model_version
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .punchlist import export_all
@@ -84,8 +85,38 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
             # .get() for the same reason: a file written before the bracket
             # existed has no max, which correctly means "no range".
             affected_module_count_max=d.get("affected_module_count_max"),
+            model_version=d.get("model_version"),
         ))
     return out
+
+
+def _coverage_statement(delivered: list, withheld: list) -> dict:
+    """What this inspection actually reports on, and what it does not.
+
+    🔴 A deliverable that silently omits a fault class is worse than one that never
+    looked for it: the reader cannot distinguish "no hotspots found" from "hotspots
+    not reported". So the withheld classes are named in the report, with the reason,
+    rather than vanishing.
+
+    Counts are by IEC class slug — the vocabulary a customer already reads in the
+    findings table — not by model name, which means nothing to them.
+    """
+    from collections import Counter
+
+    delivered_classes = Counter(a.class_slug for a in delivered)
+    withheld_classes = Counter(a.class_slug for a in withheld)
+    return {
+        "delivered_classes": sorted(delivered_classes),
+        "delivered_count": len(delivered),
+        "withheld_classes": sorted(withheld_classes),
+        "withheld_count": len(withheld),
+        "withheld_by_class": dict(withheld_classes),
+        # Named so the report can say WHY, in the customer's terms rather than ours.
+        "withheld_reason": (
+            "Detected by a component that has not completed validation, so these "
+            "findings are held for internal review and are not reported here."
+        ) if withheld else None,
+    }
 
 
 def _load_site_cfg(site_dir: Path) -> dict:
@@ -120,6 +151,28 @@ def run(site_dir: Path) -> dict:
     # 1. Classify
     classified = classify(raws)
 
+    # 1b. DELIVERED vs WITHHELD, by the publishability of the component that
+    # produced each finding.
+    #
+    # A run legitimately contains both now: uniform_anomaly and module_segmenter are
+    # -prod (scope-limited to the validated site), while hotspot_unet stays
+    # -candidate because it finds 0 of 39 marked hotspots. Only proven findings may
+    # reach a customer — but the ones held back are NOT deleted: they stay in
+    # analysis/ and the review queue, which is where adjudication happens.
+    #
+    # 🔴 The withheld set is what the report's coverage section is built from. A
+    # deliverable that silently omits a whole fault class is worse than one that
+    # never looked: the reader cannot tell the difference between "no hotspots
+    # found" and "hotspots not reported".
+    delivered, withheld = [], []
+    for a in classified:
+        mv = a.model_version
+        # No model_version at all = a hand-authored or Terra-era row, which this
+        # gate has never covered. Treated as delivered, exactly as before.
+        (delivered if mv is None or _is_publishable_model_version(mv)
+         else withheld).append(a)
+    coverage = _coverage_statement(delivered, withheld)
+
     # 2. Production loss
     lm = LossModel(
         module_w_dc=float(cfg["loss_model"]["module_w_dc"]),
@@ -127,8 +180,13 @@ def run(site_dir: Path) -> dict:
         tariff_usd_per_kwh=float(cfg["loss_model"]["tariff_usd_per_kwh"]),
         performance_ratio=float(cfg["loss_model"].get("performance_ratio", 0.83)),
     )
-    classified = compute_per_anomaly_loss(classified, lm)
-    summary = summarize(classified, lm)
+    # Loss + summary describe what is DELIVERED. Pricing withheld findings would
+    # put a dollar figure on output the platform is not willing to stand behind.
+    compute_per_anomaly_loss(withheld, lm)          # still costed for the review queue
+    delivered = compute_per_anomaly_loss(delivered, lm)
+    classified = delivered + withheld               # analysis/ keeps everything
+    summary = summarize(delivered, lm)
+    summary["coverage"] = coverage
 
     # 2b. YoY repeat-anomaly tagging (PR γ of the YoY trend arc).
     # Best-effort — failures fall back to "no tagging applied" so a
@@ -197,9 +255,12 @@ def run(site_dir: Path) -> dict:
     # adjacent-frame observations the primary represents); geojson +
     # kml keep all records since they're per-coordinate spatial files
     # and a cluster's constituents represent distinct frame positions.
-    primary_only = [a for a in classified if a.is_cluster_primary]
+    # 🔴 DELIVERED only. `classified` still holds the withheld findings — they are
+    # in analysis/ and the review queue for adjudication — but a customer export
+    # must contain nothing the platform will not stand behind.
+    primary_only = [a for a in delivered if a.is_cluster_primary]
     exports = export_all(
-        classified,
+        delivered,
         deliverable_dir,
         short_id=cfg["site"]["short_id"],
         site_name=cfg["site"]["name"],

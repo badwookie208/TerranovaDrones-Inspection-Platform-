@@ -583,6 +583,8 @@ class SolarDetection:
             thermal_thumbnail=self.thermal_thumbnail,
             affected_module_count=self.affected_module_count,
             affected_module_count_max=self.affected_module_count_max,
+            # So the deliverable can be filtered to proven components downstream.
+            model_version=self.model_version,
         )
 
     # ------------------------------------------------------------------ #
