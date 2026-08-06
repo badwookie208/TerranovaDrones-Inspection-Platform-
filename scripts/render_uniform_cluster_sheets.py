@@ -268,18 +268,19 @@ def main() -> int:
             })
 
         lat, lon = anom.centroid_lat_lon
-        # BOTH counts, always. They fail in opposite directions — the per-frame count
-        # is capped by a 21 x 17 m frame, the extent-derived one is linear and misses
-        # extra rows — so a single number would sound certain about the one shape it
-        # gets wrong. On block 072 they span 0.33x-1.54x per outage.
-        counts = (f"{anom.n_distinct_modules} modules seen in one frame  |  "
-                  f"{anom.n_modules_from_extent} from extent/pitch")
-        if anom.module_count_is_ambiguous:
-            lo, hi = sorted((anom.n_distinct_modules, anom.n_modules_from_extent))
-            counts += f"   ⚠️ THEY DISAGREE — read it as {lo}-{hi} modules"
+        # A BRACKET, never one number. Validated against the operator's own marks:
+        # the two dead LBDs measured ~990 and ~632 modules, and the pair
+        # [per-frame floor, area estimate] contained the truth on both — 62..1602
+        # and 67..1079. Quoting the floor alone understates an LBD 10-16x, and the
+        # floor is what the loss model multiplies today.
+        ns, ew = anom.footprint_m
+        lo, hi = anom.n_distinct_modules, anom.n_modules_from_area
+        counts = (f"{lo}-{hi} modules   "
+                  f"({lo} resolved in one frame = FLOOR; {hi} from footprint area "
+                  f"= over-estimate, box includes healthy gaps)")
         header = [
-            f"OUTAGE {n} of {len(anomalies)}   —   extent {anom.extent_m:.0f} m, "
-            f"mean +{anom.mean_excess_k:.1f} K",
+            f"OUTAGE {n} of {len(anomalies)}   —   footprint {ns:.0f} x {ew:.0f} m, "
+            f"extent {anom.extent_m:.0f} m, mean +{anom.mean_excess_k:.1f} K",
             counts,
             f"{_interpret(anom.n_distinct_modules, topo)}",
             f"seen in {len(orders)} frames"
