@@ -57,6 +57,20 @@ def severity_to_priority(severity: str) -> str:
     return SEVERITY_TO_PRIORITY.get(severity, "P3")
 
 
+#: The MONITOR tier's class slug, defined once so "is this a reportable anomaly?"
+#: has a single answer. It is NOT an IEC anomaly class: it holds warm cells measured
+#: BELOW the single-cell floor (block 072: the detector fires on 34 of 39 marked
+#: hotspots and every one runs 2.2-8.4 K), reported at Low severity with zero
+#: production derate so the operator sees them without them becoming work orders.
+#:
+#: ⚠️ Counting these as anomalies corrupts more than a sentence: ``anomaly_count``
+#: feeds the YEAR-OVER-YEAR delta (``tnv/yoy/yoy.py``), the portfolio dashboard
+#: rollup and the CMMS payload. A site's first post-monitor inspection would show a
+#: large jump against a prior run from before this tier existed — reading as "the
+#: array got much worse" when nothing changed but the reporting.
+MONITOR_CLASS_SLUG = "warm_cell_monitor"
+
+
 # Pattern -> class slug. Most-specific hints first.
 PATTERN_TO_CLASS = {
     "angle_dependent":   "reflection_artifact",

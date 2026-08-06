@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Iterable
 
-from .classify import ClassifiedAnomaly, severity_to_priority
+from .classify import MONITOR_CLASS_SLUG, ClassifiedAnomaly, severity_to_priority
 
 
 @dataclass
@@ -107,6 +107,22 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
     # Exclude rejected reflection artifacts from totals — they aren't real defects.
     real = [a for a in anomalies if a.severity != "Reject"]
 
+    # Split the MONITOR tier out of every count that means "anomalies found".
+    #
+    # These are warm cells the standard does not call reportable, carried at Low
+    # severity with zero derate so the operator can see them. On a real block-072
+    # run they were 289 of 370 records — 78% — so counting them as anomalies would
+    # have made "370 anomalies identified" the number a customer quotes back.
+    #
+    # 🔴 And it is not only a sentence: ``anomaly_count`` feeds the YEAR-OVER-YEAR
+    # delta, the portfolio dashboard rollup and the CMMS payload. Every prior
+    # inspection was scored before this tier existed, so including it would show a
+    # site's first post-monitor run as a large YoY increase — "the array got much
+    # worse" — when nothing changed but the reporting. Excluding keeps the count
+    # comparable with every run already delivered.
+    monitor = [a for a in real if a.class_slug == MONITOR_CLASS_SLUG]
+    reportable = [a for a in real if a.class_slug != MONITOR_CLASS_SLUG]
+
     # Per-class aggregation
     by_class_map: dict[str, dict] = {}
     for a in real:
@@ -135,13 +151,17 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         r["kw_affected"] = round(r["kw_affected"], 2)
         r["annual_loss_usd"] = round(r["annual_loss_usd"], 0)
 
-    total_kw = round(sum(a.kw_affected for a in real), 2)
+    # Over REPORTABLE only. Monitor items carry production_derate 0.0, so this is
+    # the same number today — computing it over the same population the count uses
+    # means it stays the same number if that derate is ever touched.
+    total_kw = round(sum(a.kw_affected for a in reportable), 2)
     total_annual_usd = round(
         total_kw * model.specific_yield_kwh_per_kw
         * model.performance_ratio * model.tariff_usd_per_kwh,
         0,
     )
-    high_sev_count = sum(1 for a in real if a.severity in ("High", "Medium-High"))
+    high_sev_count = sum(
+        1 for a in reportable if a.severity in ("High", "Medium-High"))
 
     # P0 + P1 recoverable headline (salvaged from HelioSight CEO Brief §7).
     # CFO-friendly figure for the report cover hero card: estimated annual
@@ -157,18 +177,26 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         0,
     )
 
-    # Headline sentence
-    if not real:
+    # Headline sentence. The monitor tier gets its own clause rather than being
+    # folded into the anomaly count — it is real, the operator asked to see it, and
+    # it is explicitly not a work order. Both facts belong in the sentence.
+    monitor_clause = (
+        f" {len(monitor)} sub-threshold warm cell"
+        f"{'s' if len(monitor) != 1 else ''} recorded for monitoring "
+        f"(below the IEC single-cell threshold; no action required)."
+        if monitor else ""
+    )
+    if not reportable:
         headline = (
             "No anomalies found within IEC TS 62446-3 classification thresholds. "
-            "Array is performing within expected thermal signature."
+            "Array is performing within expected thermal signature." + monitor_clause
         )
     else:
         headline = (
-            f"{len(real)} anomalies identified, {high_sev_count} requiring near-term "
-            f"intervention. Estimated annual revenue loss "
+            f"{len(reportable)} anomalies identified, {high_sev_count} requiring "
+            f"near-term intervention. Estimated annual revenue loss "
             f"${total_annual_usd:,.0f} at the modeled tariff of "
-            f"${model.tariff_usd_per_kwh:.3f}/kWh."
+            f"${model.tariff_usd_per_kwh:.3f}/kWh." + monitor_clause
         )
 
     # Priority actions: highest-severity classes first, with target windows
@@ -200,7 +228,12 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         })
 
     return {
-        "anomaly_count": len(real),
+        # REPORTABLE anomalies only — see the split above. Comparable with every
+        # run delivered before the monitor tier existed, which is what keeps the
+        # YoY delta, the dashboard rollup and the CMMS payload honest.
+        "anomaly_count": len(reportable),
+        #: Sub-threshold warm cells, reported separately and never added in.
+        "monitor_count": len(monitor),
         "high_severity_count": high_sev_count,
         "affected_kw": total_kw,
         "annual_revenue_loss_usd": total_annual_usd,

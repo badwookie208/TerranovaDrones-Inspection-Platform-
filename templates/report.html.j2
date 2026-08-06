@@ -287,13 +287,27 @@
 {% endfor %}
 </tbody>
 <tfoot>
-  <tr class="total"><td>Total</td>
+  {# The MONITOR row above is listed but NOT summed here: it sits below the IEC
+     single-cell threshold, carries no production impact, and is excluded from
+     anomaly_count so the number stays comparable with inspections predating the
+     tier. Labelling this "reportable" is what keeps the table honest — otherwise
+     the rows visibly out-sum their own total. #}
+  <tr class="total"><td>Total (reportable)</td>
     <td>{{ summary.anomaly_count }}</td>
     <td>&mdash;</td>
     <td>&mdash;</td>
     <td>{{ "%.2f"|format(summary.affected_kw) }}</td>
     <td>${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</td>
   </tr>
+{% if summary.monitor_count %}
+  <tr class="monitor-note"><td>Monitor (not counted above)</td>
+    <td>{{ summary.monitor_count }}</td>
+    <td><span class="priority-pill priority-P3">P3</span></td>
+    <td>Low</td>
+    <td>0.00</td>
+    <td>$0</td>
+  </tr>
+{% endif %}
 </tfoot>
 </table>
 
