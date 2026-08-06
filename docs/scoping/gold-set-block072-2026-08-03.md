@@ -1,8 +1,40 @@
 # Gold set on block 072 — the block that may already clear the IEC floor
 
-**Status:** **SCOPED, not decided.** No code, no labels written. Open questions are real
-and two of them are load-bearing. **Date:** 2026-08-03. **Domain:**
+**Status:** ✅ **DELIVERED AND ANSWERED (2026-08-05).** Both strata are labelled,
+committed and scored per accountable detector; the question this scope existed to answer
+is answered. **Date:** 2026-08-03; closed 2026-08-05. **Domain:**
 `ml/eval/solar/thermal/gold_sets/`.
+
+> ## ✅ What it produced — read this before the scope below
+>
+> | | stratum A (systematic, 41 frames) | stratum B (enriched, 136 of 198) |
+> |---|---|---|
+> | polygons | 45 | 264 |
+> | `hotspot_unet` recall | 33.3% (4/12) | 7.8% (5/64) |
+> | `uniform_anomaly` recall | 79.2% (19/24) | **92.0% (138/150)** |
+> | flags on the 18 verified-clean frames | seg-head 6 | uniform **0 of 750 modules** |
+>
+> **Both load-bearing questions in this scope were answered as scoped, not around.**
+> The strata were built and scored **separately and never pooled** (#511, #512, **#538**),
+> and the gold set **records which detector is accountable per class** — which mattered
+> more than expected: the harness had been charging the seg-head for 150 dead strings it
+> cannot structurally see, and counting 50 non-defect glint probes as faults to find.
+>
+> **The verdict it was built for: `-prod` is MODEL-blocked, not DATA-blocked — and that
+> then split by class.** `uniform_anomaly` finds dead strings well; `hotspot_unet` finds
+> **0 of 39 marked hotspots**, because every one measures 2.2–8.4 K against a 10 K IEC
+> floor. **The hotspot class is floor-limited end to end**
+> (`hotspot-class-finding-2026-08-05.md`), so its lever is a block carrying genuinely
+> ≥10 K single-cell hotspots — a **one-class** data gap, not a platform one.
+>
+> ⚠️ **Unchanged by any of this:** one site, one operator, one labeller. This does not
+> license `-prod`, and `-shadow` still needs a held-out SITE.
+> ⚠️ **Region 3 is in neither stratum** — no frame centre passes within ~13 m of it.
+> ⚠️ Stratum B's 62 un-returned frames are "some nothing found, some couldn't tell"
+> (operator, verbatim in the MANIFEST) — **excluded, never counted as clean**.
+>
+> Findings: `stratum-a-finding-2026-08-04.md`, `stratum-b-finding-2026-08-05.md`,
+> `uniform-scorer-finding-2026-08-05.md`, `hotspot-class-finding-2026-08-05.md`.
 
 ## Why this, and why now
 

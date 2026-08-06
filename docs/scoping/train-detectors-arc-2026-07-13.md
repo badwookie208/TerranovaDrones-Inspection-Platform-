@@ -1,6 +1,45 @@
 # Train-the-Detectors Arc — bring in-house defect detection to production
 
-**Status:** ⏹️ **CONCLUDED 2026-07-20 — no usable detector on this data; the
+> ## 📍 CURRENT STATE — 2026-08-05. Everything below this block is history.
+>
+> **Both detectors are now measured against blind ground truth, with a real negative
+> control. The arc's question is no longer "is the detector any good" but "which
+> class".**
+>
+> | | `hotspot_unet` | `uniform_anomaly` |
+> |---|---|---|
+> | recall, stratum A (systematic) | 33.3% (4/12) | 79.2% (19/24) |
+> | recall, stratum B (enriched) | 7.8% (5/64) | **92.0% (138/150)** |
+> | marked hotspots found | **0 of 39** | — |
+> | flags on the 18 verified-clean frames | 6 | **0 of 750 modules** |
+>
+> **⇒ The platform finds dead strings well and does not find hotspots at all.**
+>
+> 🔑 **And "does not find hotspots" is NOT a model failure.** The head fires on **34 of
+> 39** marked hotspots; the IEC 10 K single-cell floor declines every one, because they
+> measure **2.2–8.4 K**. Re-centring each crop on the operator's own mark moves ΔT by
+> **−0.1 K**, so that reading is real and not a crop artefact. The 5 the head misses
+> entirely sit at or under the **2 K radiometric noise floor** — a perfect head would
+> move at most 1 of them, and only into the monitor tier.
+> ⇒ **The hotspot class is floor-limited END TO END. Its lever is DATA — a block with
+> genuinely ≥10 K single-cell hotspots — not a retrain.** That is a **one-class** gap:
+> dead strings are already served.
+>
+> **Shipped 2026-08-05:** stratum B labelled + both strata scored per accountable
+> detector (**#538**); a `uniform_anomaly` scorer, so both detectors are reproducible
+> from committed code (**#539**); a sub-floor **MONITOR tier** so the platform stops
+> being silent on warm cells the standard will not report (**#540**).
+>
+> **Still true, and not softened by any of the above:** one site, one operator, one
+> labeller — this does not license `-prod`, and `-shadow` needs a held-out SITE.
+>
+> Findings: `stratum-a-finding-2026-08-04.md`, `stratum-b-finding-2026-08-05.md`,
+> `uniform-scorer-finding-2026-08-05.md`, `hotspot-class-finding-2026-08-05.md`.
+> The gold set that produced them: `gold-set-block072-2026-08-03.md`.
+
+**Status (2026-07-20 — SUPERSEDED by the block above; the "the data is the bottleneck"
+conclusion held until block 072 was labelled, and is now a per-class statement):**
+⏹️ **CONCLUDED 2026-07-20 — no usable detector on this data; the
 benchmark to build one is landed.** The arc ran end-to-end: crop-to-module shipped
 (#412), a blind gold set + pixel-space eval was built and MERGED (PR #419), and
 FOUR detector attempts (seg-head `hotspot_unet-0.4.0`, IRSAD classifier, field-fine-

@@ -26,6 +26,15 @@
 > built and deliberately **not shipped** (`feat/crop-phase-alignment`): it moved the
 > metric it could move from 0.33 m to 0.30 m and changed nothing that mattered.
 >
+> ✅ **CONFIRMED A THIRD TIME, 2026-08-05, on the blind gold set** (a set that did not
+> exist when this was written, so it could have refuted it): crop-centre-to-mark offsets
+> measure **p50 0.33 m** across 76 marked hotspots and bad diodes, and re-centring each
+> crop on its mark changes ΔT by a **median −0.1 K** — for bad diodes too, where the
+> 2026-08-02 measurement had shown +10.1 K. Whatever placement debt existed appears to
+> have been paid by the segmenter retrain (#498). ⚠️ Different mark sets, so not a clean
+> A/B — but **do not build PR-1 without re-measuring first**; on current evidence there
+> is nothing left for it to recover.
+>
 > **Where bad diodes actually stand — and the premise dies here too.** Re-measuring
 > recall with the marks in pixel space, **bad diodes are the BEST class: 6 of 11 kept**
 > by the real production gate. The claim that started this memo — *9 of 11 bad diodes
