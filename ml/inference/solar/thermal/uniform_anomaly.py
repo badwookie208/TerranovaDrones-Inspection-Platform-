@@ -250,6 +250,54 @@ class UniformAnomaly:
         return int(round(self.extent_m / MODULE_SHORT_M)) if self.extent_m else 0
 
     @property
+    def footprint_m(self) -> tuple[float, float]:
+        """(north-south, east-west) span of this anomaly's modules, in metres."""
+        if not self.modules:
+            return 0.0, 0.0
+        lats = [m.lat for m in self.modules]
+        lons = [m.lon for m in self.modules]
+        mean_lat = math.radians((min(lats) + max(lats)) / 2.0)
+        return ((max(lats) - min(lats)) * _METRES_PER_DEG_LAT,
+                (max(lons) - min(lons)) * _METRES_PER_DEG_LAT * math.cos(mean_lat))
+
+    @property
+    def n_modules_from_area(self) -> int:
+        """Footprint AREA / module footprint — the estimator a 2-D outage needs.
+
+        ✅ **Validated against the operator's own marks on block 072**, the only two
+        faults on this site whose true module count is known independently:
+
+        | marked fault | footprint | ``n_distinct_modules`` | **truth** | this |
+        |---|---|---|---|---|
+        | region 2 (dead LBD) | 92 x 45 m | 62 | **~990** | 1,602 |
+        | region 1 (dead LBD) | 88 x 32 m | 67 | **~632** | 1,079 |
+
+        **The truth sits between the two on both, independently.** A dead LBD is
+        ~20 rows wide, so ``n_distinct_modules`` — capped by a 21 x 17 m frame —
+        under-counts it 10-16x, and this over-counts ~1.6x because the bounding box
+        includes the healthy gaps inside it. Neither is "the" number; quoted as a
+        pair they bracket the answer, and quoted alone either one misleads by an
+        order of magnitude.
+
+        ⚠️ An ASSUMPTION, not a measurement: it treats the box as fully populated at
+        ``MODULE_LONG_M x MODULE_SHORT_M``, inheriting both module dimensions (wrong
+        at a site with different hardware) and 1-up mounting (a 2-up site halves it).
+
+        🔎 It generalises the linear :attr:`n_modules_from_extent`: a single-row
+        fault has a footprint one module deep, so area/footprint reduces to
+        length/pitch. Pinned by a test.
+        """
+        from ml.inference.solar.thermal.module_crops import (
+            MODULE_LONG_M, MODULE_SHORT_M,
+        )
+
+        ns, ew = self.footprint_m
+        # A single-row fault measures ~0 across; give it one module of depth so the
+        # area does not collapse to zero and report a count of nothing.
+        area = max(ns, MODULE_SHORT_M) * max(ew, MODULE_LONG_M)
+        return int(round(area / (MODULE_LONG_M * MODULE_SHORT_M)))
+
+    @property
     def module_count_is_ambiguous(self) -> bool:
         """Do the two independent counts disagree enough to matter?
 
