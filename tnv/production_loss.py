@@ -182,9 +182,16 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         "Medium": "within next O&M window (60-90 days)",
         "Low": "next scheduled maintenance",
     }
-    for i, r in enumerate(by_severity[:5]):  # top 5
+    for r in by_severity[:5]:  # top 5
         priority_actions.append({
-            "priority": f"P{i+1}",
+            # The class's OWN priority, not its rank in this list. Labelling by
+            # loop index called the most urgent action "P1" when it was P0 — the
+            # safety / fire-risk tier — pushed every class one tier below its true
+            # urgency, and, once a fourth class existed, emitted "P4", which is not
+            # a tier at all (SEVERITY_TO_PRIORITY spans P0-P3). Rank and priority
+            # are different quantities; they only ever coincided because the report
+            # happened to carry three classes arriving in severity order.
+            "priority": r["priority"],
             "description": (
                 f"{r['class_name']}: {r['count']} affected, "
                 f"{r['kw_affected']:.1f} kW, ${r['annual_loss_usd']:,.0f}/yr"
