@@ -78,7 +78,20 @@ from .contract import (
 from . import quality
 
 
-__version__ = "0.1.0"
+#: ⚠️ CARRIES A STAGE, and the publishability gate reads it: a run cannot be
+#: delivered unless this ends in "-prod" (tnv.detect.PUBLISHABLE_EXTRACTOR_SUFFIXES).
+#: It was a bare "0.1.0" until 2026-08-06 — unstaged, which the gate correctly
+#: refused but which also left a reader unable to tell "not staged" from "not
+#: validated".
+#:
+#: -candidate, not -prod, and the reason is specific: the reflected-apparent-
+#: temperature input shifts every absolute °C, and until check_scene_plausibility
+#: (added alongside this) has run against real flights beyond the two it was
+#: derived from, absolute temperatures are not something to stand behind. delta-T
+#: — and therefore detection and IEC severity — is near-independent of Trefl
+#: (2.56 -> 2.84 °C across Trefl 0-45 on block 85), which is why detection work
+#: has been sound throughout on this same extractor.
+__version__ = "0.1.0-candidate"
 
 
 # ---------------------------------------------------------------------------
@@ -474,6 +487,23 @@ def extract_frame(
                 frame_quality_flags.append("rtk_absent_acknowledged")
             else:
                 frame_quality_flags.append(rtk_flag)
+
+        # --- (6b) Is the EXTRACTED scene physically possible?
+        #
+        # Every check above inspects an INPUT. The reflected-apparent-temperature
+        # input shifts every absolute °C in the frame, and the input check only
+        # catches the factory default (25 °C) — so 0.0, the value that ships when
+        # nobody measures, sails through and puts a whole block 15-23 K too hot.
+        # Both real failures this platform has had were caught by a human noticing
+        # the RESULT was impossible, which is what this asks.
+        #
+        # Runs on the extracted array, so it belongs here rather than with the
+        # acquisition checks.
+        scene_flag = quality.check_scene_plausibility(
+            data_celsius, getattr(ambient, "air_temp_c", None),
+        )
+        if scene_flag:
+            frame_quality_flags.append(scene_flag)
 
         # --- (7) Yield the canonical SolarThermalExtraction record.
         yield SolarThermalExtraction(

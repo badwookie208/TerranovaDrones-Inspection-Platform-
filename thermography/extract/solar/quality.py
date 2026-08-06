@@ -73,6 +73,11 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
     # --- Calibration ------------------------------------------------------
     "emissivity_out_of_range",     # < 0.80 or > 0.95
     "reflected_temp_missing",      # Trefl absent or factory-default 25 °C
+    "scene_temps_implausible",     # the EXTRACTED scene cannot be right: its
+                                   # distribution sits impossibly far from ambient.
+                                   # Almost always a bad reflected-temperature
+                                   # input, which shifts every absolute °C without
+                                   # changing anything a per-input check inspects.
     "nuc_stale",                   # microbolometer NUC > 5 min ago
     "camera_model_mismatch",       # EXIF camera != mission calibration.camera_model
                                    # (soft flag — cv-ml may still process; audit only)
@@ -101,6 +106,10 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
 # stop detection — the operator may still want to see the detector output for
 # context, even if it cannot be billed against the IEC report.
 BLOCKING_FLAGS: frozenset[str] = frozenset({
+    # An impossible scene must never reach a customer: every absolute °C in the
+    # run is shifted, so severity, the punch list and the $ figures are all built
+    # on numbers that cannot be true.
+    "scene_temps_implausible",
     "irradiance_too_low",
     "wind_too_high",
     "gsd_too_coarse",
@@ -214,6 +223,82 @@ def collect_environment_flags(
 # ---------------------------------------------------------------------------
 # Frame-level checks (R-JPEG path)
 # ---------------------------------------------------------------------------
+
+
+#: How far the scene's COLD END may sit ABOVE ambient before the radiometry is
+#: not believable. Some part of a PV scene — shaded ground, a sky-facing edge —
+#: reads at or below air temperature; a 1st percentile far above ambient means the
+#: whole scale has been pushed up.
+#:
+#: Measured on block 85, processed with reflected_temp_c = 0.0 (the value that
+#: ships when nobody measures, and the one the factory-default check misses):
+#:     Trefl 0  -> scene p01 50.9 °C, p50 68.2, p99 81.3   ← impossible
+#:     Trefl 35 -> scene p01 35.7 °C, p50 53.9, p99 70.2
+#:     Trefl 45 -> scene p01 28.1 °C, p50 48.0, p99 65.1   ← plausible West Texas
+#: Ambient there was ~35-40 °C, so the bad run sat ~+15 K above ambient at p01
+#: while a good one sat at or below it. 10 K leaves room for a genuinely warm
+#: scene without admitting that failure.
+SCENE_P01_MAX_ABOVE_AMBIENT_K: float = 10.0
+
+#: How far the scene's MEDIAN may sit BELOW ambient. Under inspection irradiance
+#: (>= 600 W/m² by the IEC gate) panels run well ABOVE air temperature — NOCT puts
+#: them at 55-65 °C for ~1000 W/m² — so a median below ambient means the scale has
+#: been pushed down.
+#:
+#: Measured on block 072, where the operator's reflected-temperature reading of
+#: 77 °C was tested and rejected:
+#:     Trefl 77   -> scene p50 6.2 °C, p01 -17.9   ← impossible at midday
+#:     Trefl 33.9 -> scene p50 56.1 °C, p99 69.2   ← matches the NOCT expectation
+#: Ambient was 33.9 °C, so the bad reading put the median 27.7 K BELOW ambient.
+#: 10 K again: a cold-morning flight can legitimately run a few K under.
+SCENE_P50_MAX_BELOW_AMBIENT_K: float = 10.0
+
+
+def check_scene_plausibility(
+    temp_array: Any,
+    ambient_air_temp_c: Optional[float],
+) -> Optional[str]:
+    """Is the EXTRACTED scene physically possible against this flight's ambient?
+
+    🔴 Why this exists, and why it tests the OUTPUT rather than the input. The
+    reflected-apparent-temperature input shifts every absolute °C in the run, and
+    the existing check only catches the factory default (25 °C ± 0.5). Both real
+    failures this platform has had slipped it:
+
+    * **0.0 °C** — 25 K away from the default, so it passed cleanly; block 85's
+      temperatures came out 15-23 K too hot and its p01 was 50.9 °C.
+    * **77 °C** — a genuine instrument reading of the wrong thing; it would have
+      put block 072's midday median at 6.2 °C.
+
+    Both were caught by a human looking at the resulting distribution. Neither
+    would be caught by any list of known-bad inputs, because neither value is
+    special — what is wrong is the SCENE they produce. So this asks the question
+    that actually distinguishes them.
+
+    Returns ``"scene_temps_implausible"`` or ``None``. Returns ``None`` when
+    ambient is unknown: without a reference this cannot judge, and inventing a
+    verdict from an absolute band would re-introduce the site-specific constant
+    this check exists to avoid. (An absent ambient is its own problem, flagged
+    separately by the acquisition checks.)
+    """
+    if ambient_air_temp_c is None or temp_array is None:
+        return None
+
+    import numpy as np
+
+    arr = np.asarray(temp_array, dtype="float64")
+    if arr.size == 0 or not np.isfinite(arr).any():
+        return None
+    finite = arr[np.isfinite(arr)]
+
+    p01 = float(np.percentile(finite, 1))
+    p50 = float(np.percentile(finite, 50))
+
+    if p01 - ambient_air_temp_c > SCENE_P01_MAX_ABOVE_AMBIENT_K:
+        return "scene_temps_implausible"
+    if ambient_air_temp_c - p50 > SCENE_P50_MAX_BELOW_AMBIENT_K:
+        return "scene_temps_implausible"
+    return None
 
 
 def check_nuc_age(
