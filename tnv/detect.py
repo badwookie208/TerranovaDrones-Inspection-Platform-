@@ -1637,7 +1637,29 @@ def _run_detect_body(
                 find_uniform_anomalies, to_detections,
             )
 
-            uniform_mv = str(MODEL_VERSION_REGISTRY["uniform"])
+            # 🔴 STAMP THE SEGMENTER. Every module observation this post-pass
+            # clusters came out of `module_sink`, which is filled inside
+            # `_detect_per_module` AFTER `segmenter.segment()` — so the uniform
+            # detector sits entirely downstream of the segmenter, exactly as the
+            # hotspot head does, and the segmenter emits no records of its own.
+            #
+            # Without this the gate cannot see it: a uniform record read
+            # `uniform_anomaly-x.y.z-<stage>` alone, so promoting uniform to -prod
+            # would publish findings whose every input came from a -candidate
+            # segmenter. That is the hole #405 closed for the hotspot path — see
+            # `_combine_model_versions`, whose docstring says the stamping, not the
+            # check, is the weak link. The uniform path was added later and never
+            # got it.
+            #
+            # ⚠️ Unconditional on purpose: uniform observations exist ONLY on the
+            # crop-to-module path, which always segments. If that ever stops being
+            # true, this must pass segmenting=None deliberately, never by omission.
+            from ml.inference.solar.thermal.detect import _combine_model_versions
+
+            uniform_mv = _combine_model_versions(
+                str(MODEL_VERSION_REGISTRY["uniform"]),
+                segmenting=str(MODEL_VERSION_REGISTRY["segment"]),
+            )
             anomalies, u_summary = find_uniform_anomalies(
                 uniform_observations, uniform_frame_medians
             )
