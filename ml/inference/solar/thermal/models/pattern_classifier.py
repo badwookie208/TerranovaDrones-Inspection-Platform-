@@ -345,6 +345,10 @@ def _with_refined_hint(
         # multi-module outage as ONE module in tnv/production_loss.py — a silent
         # order-of-magnitude error in a customer-facing dollar figure.
         affected_module_count=det.affected_module_count,
+        # ...nor the upper end of its bracket. Dropping this would silently
+        # collapse a large fault's price range back to the floor, which is the
+        # under-billing the bracket exists to fix.
+        affected_module_count_max=det.affected_module_count_max,
     )
     # Preserve the original detection_id so the projection to RawAnomaly
     # remains a stable identifier across the refinement step. The default
