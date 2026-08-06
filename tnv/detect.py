@@ -1767,6 +1767,17 @@ def _run_detect_body(
             "rgb_thumbnail": a.rgb_thumbnail,
             "thermal_thumbnail": a.thermal_thumbnail,
             "affected_module_count": a.affected_module_count,
+            # The bracket's upper end. Dropping it here silently collapses a large
+            # fault's price back to the floor at the NEXT stage, which is exactly
+            # what happened the first time this shipped: the ml side computed
+            # 62-428 modules, this line wrote only the 62, and analyze had nothing
+            # to build a range from.
+            "affected_module_count_max": a.affected_module_count_max,
+            # The bracket's upper end. Dropping it here silently collapses a large
+            # fault's price back to the floor at the NEXT stage, which is exactly
+            # what happened the first time this shipped: the ml side computed
+            # 62-428 modules, this line wrote only the 62, and analyze had nothing
+            # to build a range from.
         })
     raw_anomalies_json.write_text(
         json.dumps(raw_rows, indent=2),

@@ -258,10 +258,24 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
             "target_completion": target_by_sev.get(r["severity"], "TBD"),
         })
 
-    # Upper end of the site total: the same sum with each large fault's bracket at
-    # its top. Equal to the headline when nothing outgrew a frame.
-    total_annual_usd_max = round(sum(
-        (a.annual_loss_usd_max or a.annual_loss_usd) for a in reportable), 0)
+    # Upper end of the site total — computed from kW exactly as the low end is, NOT
+    # by summing the per-anomaly dollar figures.
+    #
+    # 🔴 Summing them was the first version and it produced "$3,552-$3,549": a range
+    # running BACKWARDS. Each anomaly's annual_loss_usd is rounded to the dollar,
+    # while the headline total comes from unrounded kW, so the two disagree by the
+    # accumulated rounding — and on a run with no large fault the "max" landed
+    # BELOW the headline. Same arithmetic, same inputs, or the comparison is
+    # meaningless.
+    total_kw_max = round(sum(
+        (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
+    total_annual_usd_max = round(
+        total_kw_max * model.specific_yield_kwh_per_kw
+        * model.performance_ratio * model.tariff_usd_per_kwh,
+        0,
+    )
+    # Belt and braces: a range can never run backwards, whatever the arithmetic.
+    total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
     has_loss_range = any(
         getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
 

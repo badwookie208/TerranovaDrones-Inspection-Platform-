@@ -81,6 +81,9 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
             # still loads. Those are all per-frame detections, and None means
             # "one module" -- which is what they were already priced at.
             affected_module_count=d.get("affected_module_count"),
+            # .get() for the same reason: a file written before the bracket
+            # existed has no max, which correctly means "no range".
+            affected_module_count_max=d.get("affected_module_count_max"),
         ))
     return out
 

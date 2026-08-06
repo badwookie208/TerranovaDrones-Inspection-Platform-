@@ -88,6 +88,21 @@ def test_summary_carries_both_ends_and_flags_that_a_range_exists():
         round(s["affected_kw"] * 1820 * 0.83 * 0.035, 0), abs=2)
 
 
+def test_the_site_total_range_never_runs_backwards():
+    """🔴 Found by rendering a real report: the summary printed "$3,552-$3,549".
+
+    The max was summed from per-anomaly dollar figures (each rounded), while the
+    headline came from unrounded kW — so on a run with NO large fault the "max"
+    landed below the headline. Both ends must come from the same arithmetic.
+    """
+    anoms = compute_per_anomaly_loss(
+        [_anom(i, count=c) for i, c in enumerate([7, 13, 29, 3, 41], 1)], MODEL)
+    s = summarize(anoms, MODEL)
+
+    assert s["annual_revenue_loss_usd_max"] >= s["annual_revenue_loss_usd"]
+    assert s["annual_revenue_loss_usd_max"] == s["annual_revenue_loss_usd"]
+
+
 def test_a_run_with_no_large_faults_reports_no_range():
     """Every inspection before this change, and every one at a site whose faults fit
     in a frame, must look identical to before."""
