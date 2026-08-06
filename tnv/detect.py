@@ -761,19 +761,26 @@ def _build_unpublishable_reasons(
             f"publishing."
         )
 
-    # Non-prod model versions in actual detections — check originating head
-    non_prod_model_versions = sorted(
-        {
-            d.model_version
-            for d in rich_records
-            if not _is_publishable_model_version(d.model_version)
-        }
-    )
-    if non_prod_model_versions:
+    # Model versions. Since 2026-08-06 a run legitimately mixes stages: the
+    # uniform stack is -prod while hotspot_unet is -candidate. A non-prod finding
+    # is therefore WITHHELD from the deliverable (tnv.analyze splits delivered from
+    # withheld and the report states which classes it covers) rather than tainting
+    # the whole run — previously one candidate record blocked everything, including
+    # findings from components that had passed validation.
+    #
+    # 🔴 What still blocks: having NOTHING left to deliver. An empty deliverable
+    # that reports itself as publishable is the failure this replaces the old
+    # blanket rule with, not a loosening of it.
+    publishable_records = [
+        d for d in rich_records if _is_publishable_model_version(d.model_version)
+    ]
+    if rich_records and not publishable_records:
+        non_prod_model_versions = sorted({d.model_version for d in rich_records})
         reasons.append(
-            f"Non-production model version(s) in detections: "
+            f"No detections from a production model: "
             f"{non_prod_model_versions}. "
-            "Only -prod model versions may be delivered to customers."
+            "Only -prod model versions may be delivered to customers, and nothing "
+            "in this run qualifies."
         )
 
     # Non-prod extractor versions seen across all yields
@@ -1610,53 +1617,6 @@ def _run_detect_body(
             )
 
     # ------------------------------------------------------------------
-    # Step 5: Publishability
-    # ------------------------------------------------------------------
-    unpublishable_reasons = _build_unpublishable_reasons(
-        rich_records=rich_records,
-        seen_extractor_versions=seen_extractor_versions,
-        union_quality_flags=seen_quality_flags,
-        total_extractions=total_extractions,
-        location_id=(cfg.get("site") or {}).get("location_id"),
-    )
-    unpublishable = bool(unpublishable_reasons)
-
-    if unpublishable:
-        logger.warning(
-            "detect run is UNPUBLISHABLE",
-            extra={
-                "reasons": unpublishable_reasons,
-                "tenant_id": tenant_id,
-                "site_id": site_id,
-                "mission_id": mission_id,
-            },
-        )
-
-    # Emit detection summary audit event (before writing outputs).
-    by_head_key_audit: dict[str, int] = {}
-    for d in rich_records:
-        by_head_key_audit[d.head_key] = by_head_key_audit.get(d.head_key, 0) + 1
-
-    _audit_emit(
-        **_audit_common,
-        event_type="detection.emitted",
-        severity="info",
-        details={
-            "count": len(rich_records),
-            "model_versions": sorted({d.model_version for d in rich_records}),
-            "by_head_key": by_head_key_audit,
-        },
-    )
-
-    if unpublishable:
-        _audit_emit(
-            **_audit_common,
-            event_type="publishability.gate_fired",
-            severity="warning",
-            details={"unpublishable_reasons": unpublishable_reasons},
-        )
-
-    # ------------------------------------------------------------------
     # Step 5b: uniform-warm POST-PASS (whole-module / string / LBD outages)
     # ------------------------------------------------------------------
     #
@@ -1733,6 +1693,59 @@ def _run_detect_body(
                        "mission_id": mission_id},
             )
             uniform_summary = None
+
+    # ⚠️ ORDER IS LOAD-BEARING: the uniform POST-PASS runs BEFORE publishability.
+    # It appends its records to rich_records, and since 2026-08-06 those are the
+    # only -prod records a run produces. Gating first made them invisible: a real
+    # run reported "No detections from a production model" while listing 7 uniform
+    # outages in its own log. The by_head_key audit below was undercounting for the
+    # same reason.
+    # ------------------------------------------------------------------
+    # Step 5: Publishability
+    # ------------------------------------------------------------------
+    unpublishable_reasons = _build_unpublishable_reasons(
+        rich_records=rich_records,
+        seen_extractor_versions=seen_extractor_versions,
+        union_quality_flags=seen_quality_flags,
+        total_extractions=total_extractions,
+        location_id=(cfg.get("site") or {}).get("location_id"),
+    )
+    unpublishable = bool(unpublishable_reasons)
+
+    if unpublishable:
+        logger.warning(
+            "detect run is UNPUBLISHABLE",
+            extra={
+                "reasons": unpublishable_reasons,
+                "tenant_id": tenant_id,
+                "site_id": site_id,
+                "mission_id": mission_id,
+            },
+        )
+
+    # Emit detection summary audit event (before writing outputs).
+    by_head_key_audit: dict[str, int] = {}
+    for d in rich_records:
+        by_head_key_audit[d.head_key] = by_head_key_audit.get(d.head_key, 0) + 1
+
+    _audit_emit(
+        **_audit_common,
+        event_type="detection.emitted",
+        severity="info",
+        details={
+            "count": len(rich_records),
+            "model_versions": sorted({d.model_version for d in rich_records}),
+            "by_head_key": by_head_key_audit,
+        },
+    )
+
+    if unpublishable:
+        _audit_emit(
+            **_audit_common,
+            event_type="publishability.gate_fired",
+            severity="warning",
+            details={"unpublishable_reasons": unpublishable_reasons},
+        )
 
     # ------------------------------------------------------------------
     # Step 6: Write outputs
