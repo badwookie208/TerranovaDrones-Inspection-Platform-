@@ -142,6 +142,10 @@ def test_unpublishable_reasons_empty_when_all_clean() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags=set(),
         total_extractions=1,
+        # Named because the -prod scope check (2026-08-06) fails CLOSED without a
+        # site: those detectors are validated for ONE site only. This test asserts
+        # that no OTHER reason fires, so it names the validated site.
+        location_id="2w-permian-block-072",
     )
     assert reasons == []
 
@@ -250,6 +254,7 @@ def test_unpublishable_reasons_no_rtk_flag_stays_clean() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags={"ambient_too_cold"},
         total_extractions=1,
+        location_id="2w-permian-block-072",     # see the -prod scope check above
     )
     assert reasons == []
 
@@ -1136,6 +1141,7 @@ def test_all_prod_with_segmenter_is_publishable() -> None:
         seen_extractor_versions={"solar-0.1.0-prod"},
         union_quality_flags=set(),
         total_extractions=1,
+        location_id="2w-permian-block-072",     # see the -prod scope check above
     )
     assert reasons == []
 

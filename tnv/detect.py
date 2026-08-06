@@ -128,6 +128,27 @@ def _load_iec_thresholds(site_dir: Path) -> dict:
 # by _is_publishable_model_version below — split on "+" first, check [0].
 PUBLISHABLE_STAGE_SUFFIXES = ("-prod",)
 
+#: Sites where the -prod solar detectors have actually been VALIDATED.
+#:
+#: `uniform_anomaly` and `module_segmenter` went to -prod on 2026-08-06 against a
+#: blind gold set — 79-92% recall, zero false positives across 750 modules on 18
+#: verified-clean frames — but **all of that evidence is one site, one aircraft,
+#: one labeller**. The promotion was taken deliberately with that on the table, on
+#: the condition that it does not travel.
+#:
+#: 🔴 This constant is what stops it travelling. A stage suffix is GLOBAL: the day
+#: a model reads `-prod`, every site would publish with it. Without this check the
+#: scope limit would live only in a comment — and a limit that nothing enforces
+#: FAILS OPEN, which is exactly how site-specific constants have burned this
+#: platform before.
+#:
+#: Matched as a PREFIX on `site.toml`'s `[site].location_id`, so sibling blocks of
+#: a validated site are covered (the segmenter's own corpus already spans two
+#: blocks of this one) while any other site is not. Adding an entry is a deliberate
+#: claim that the detectors were validated THERE — make it with evidence, the way
+#: this one was, and not because a run was inconvenient.
+PROD_VALIDATED_LOCATION_PREFIXES: tuple[str, ...] = ("2w-permian-",)
+
 # Only extractor versions ending in one of these suffixes are considered
 # production.
 PUBLISHABLE_EXTRACTOR_SUFFIXES = ("-prod",)
@@ -717,8 +738,28 @@ def _build_unpublishable_reasons(
     seen_extractor_versions: set[str],
     union_quality_flags: set[str],
     total_extractions: int,
+    location_id: "Optional[str]" = None,
 ) -> list[str]:
     reasons: list[str] = []
+
+    # Site scope of the -prod promotion. A stage suffix is global; the evidence
+    # behind it is not. Fails CLOSED on a missing location_id: "I could not tell
+    # which site this is" must never read as "publish it".
+    if not location_id:
+        reasons.append(
+            "Site has no [site].location_id, so the detectors' validated scope "
+            "cannot be checked. The -prod solar detectors were validated on one "
+            "site only; publication requires naming the site."
+        )
+    elif not any(location_id.startswith(p)
+                 for p in PROD_VALIDATED_LOCATION_PREFIXES):
+        reasons.append(
+            f"Site {location_id!r} is outside the validated scope of the -prod "
+            f"solar detectors {list(PROD_VALIDATED_LOCATION_PREFIXES)}. They were "
+            f"promoted on single-site evidence (one site, one aircraft, one "
+            f"labeller) and deliberately do not travel; validate here before "
+            f"publishing."
+        )
 
     # Non-prod model versions in actual detections — check originating head
     non_prod_model_versions = sorted(
@@ -1576,6 +1617,7 @@ def _run_detect_body(
         seen_extractor_versions=seen_extractor_versions,
         union_quality_flags=seen_quality_flags,
         total_extractions=total_extractions,
+        location_id=(cfg.get("site") or {}).get("location_id"),
     )
     unpublishable = bool(unpublishable_reasons)
 
