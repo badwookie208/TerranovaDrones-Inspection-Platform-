@@ -1,0 +1,57 @@
+{
+  "model": "module_segmenter",
+  "semver": "0.1.0",
+  "stage": "candidate",
+  "checkpoint": "C:\\Users\\badwo\\TerranovaDrones-Inspection-Platform\\ml\\training\\solar\\thermal\\checkpoints\\module_segmenter-timing.new.pt",
+  "cfg": {
+    "data_root": [
+      "ml\\training\\solar\\thermal\\data\\permian_modules_v1",
+      "ml\\training\\solar\\thermal\\data\\block072_rows_v1"
+    ],
+    "val_root": "ml\\training\\solar\\thermal\\data\\block072_rows_v1",
+    "epochs": 1,
+    "batch_size": 2,
+    "lr": 0.0003,
+    "base_channels": 16,
+    "select": "last",
+    "_best_val_iou": 0.3176450397327771,
+    "_best_val_epoch": 1
+  },
+  "val": {
+    "iou": 0.3176450397327771,
+    "precision": 0.3178200106422296,
+    "recall": 0.9982698232312022,
+    "negative_frames": 0,
+    "negative_frames_with_false_positives": 0
+  },
+  "train": {
+    "iou": 0.235420845091392,
+    "precision": 0.2359138875181724,
+    "recall": 0.9912007131295132,
+    "negative_frames": 18,
+    "negative_frames_with_false_positives": 18
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.6691747438417722,
+      "iou": 0.3176450397327771,
+      "precision": 0.3178200106422296,
+      "recall": 0.9982698232312022,
+      "negative_frames": 0,
+      "negative_frames_with_false_positives": 0
+    }
+  ],
+  "corpora": [
+    "permian_modules_v1",
+    "block072_rows_v1"
+  ],
+  "val_corpus": "block072_rows_v1",
+  "corpus_manifests": [
+    "ml\\training\\solar\\thermal\\data\\permian_modules_v1\\MANIFEST.json",
+    "ml\\training\\solar\\thermal\\data\\block072_rows_v1\\MANIFEST.json"
+  ],
+  "metric_caveat": "val/train here are TILE-level pixel metrics at threshold 0.5. The arc's bar is measured through ModuleSegmenter.segment() at threshold 0.6 against the operator's row outlines (scripts/eval_module_segmenter_vs_truth.py). The two are not interchangeable.",
+  "honest_scope": "One site (2W Permian), three flights (2026-07-14 summer noon / 2026-01-20 winter afternoon / 2026-07-31 block 072), one aircraft (M3T), one operator, one labeller (no inter-rater agreement). Two seasons and two tracker tilts, which is the failure mode most likely to bite first -- but NOT site-general. Stage stays -candidate: the model card's -shadow criteria require held-out-SITE evaluation.",
+  "completed_at_utc": "2026-08-02T14:01:20.464296+00:00"
+}
