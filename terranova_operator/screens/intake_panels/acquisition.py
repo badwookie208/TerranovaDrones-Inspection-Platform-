@@ -743,11 +743,37 @@ class AcquisitionPanel(IntakePanelBase):
         if not isinstance(serial, str) or not serial:
             return  # picker is "(none)" — nothing to apply
 
+        # 🔴 THIS GUARD USED TO INSPECT THE WRONG FIELDS.
+        #
+        # It checked only the three STRING fields below, while the autofill writes
+        # FIVE — including `emissivity` and `distance_to_target_m`. Any aircraft
+        # profile whose cal-ID/date/NUC strings are blank (common: not every airframe
+        # has a factory cal ID on file) left the guard permanently true, so EVERY
+        # visit to this panel silently re-wrote those two numbers from the profile.
+        #
+        # Consequences seen in review: an operator typed emissivity 0.85 / distance
+        # 45.0, navigated away and back, and the draft held 0.95 / 12.0 again. Worse,
+        # `populate_from_draft` runs on every field-tablet submission, so a pilot's
+        # measured values were overwritten by the profile the moment they arrived.
+        #
+        # ⚠️ Emissivity feeds the Planck inversion — it sets EVERY temperature in the
+        # flight. This is the #555 class of harm: a measured value silently replaced
+        # by a default that looks just as plausible.
+        #
+        # The guard now asks the question that actually matters: has ANY field this
+        # autofill would write already been set? A blank string, a 0.0 distance and
+        # the untouched IEC default emissivity together mean "nothing entered yet".
         sensor_blank = not self._sensor_cal_id_edit.text().strip()
         cal_date_blank = not self._cal_date_edit.text().strip()
         nuc_blank = not self._nuc_date_edit.text().strip()
-        if not (sensor_blank and cal_date_blank and nuc_blank):
-            return  # draft already has calibration values; don't overwrite
+        distance_blank = float(self._distance_spin.value()) == 0.0
+        emissivity_untouched = (
+            abs(float(self._emissivity_spin.value()) - DEFAULT_EMISSIVITY_PV_GLASS)
+            < 1e-9
+        )
+        if not (sensor_blank and cal_date_blank and nuc_blank
+                and distance_blank and emissivity_untouched):
+            return  # something here was entered already; never overwrite it
 
         try:
             from tnv.aircraft_profiles import get_profile_by_serial

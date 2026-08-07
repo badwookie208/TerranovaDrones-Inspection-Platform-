@@ -25,6 +25,7 @@ the event loop. This keeps the smoke test fast (~50ms) and deterministic
 under ``QT_QPA_PLATFORM=offscreen``.
 """
 
+import logging
 from typing import Sequence
 
 from PySide6.QtCore import Qt
@@ -72,6 +73,21 @@ def build_main_window(app: QApplication) -> MainWindow:
 
 def run(argv: Sequence[str] | None = None) -> int:
     """Production entry point. Returns the Qt event-loop exit code."""
+    # FIRST, before anything that might need to report a problem: give the app
+    # somewhere to log. Until 2026-08-07 there was NO handler anywhere, and the
+    # shipped launcher is a .pyw under pythonw where stderr is None — so every
+    # "best-effort, but we log it" handler in this app was `except: pass` in
+    # production. See terranova_operator/logging_setup.py.
+    from terranova_operator.logging_setup import (
+        configure_logging,
+        install_qt_exception_logging,
+    )
+
+    _log_path = configure_logging()
+    install_qt_exception_logging()
+    logging.getLogger(__name__).info(
+        "operator app starting (log: %s)", _log_path or "unavailable")
+
     # Verify TLS against the OS trust store before any panel can reach the
     # network. TLS-inspecting antivirus re-signs HTTPS with a locally-trusted
     # root Python doesn't know, which silently breaks delivery + cloud-publish
