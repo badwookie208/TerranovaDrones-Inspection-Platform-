@@ -66,6 +66,11 @@ _AIRCRAFT_PICKER_NONE_DATA = ""
 #: other three calibration-card fields (rh_percent, pressure_hpa,
 #: reflected_temp_c) are site-meteorological per the G7 scoping
 #: memo Q3 resolution and stay hand-edited per-flight.
+#: Spin value meaning "sun elevation not captured". Below the physical range so it
+#: can never collide with a real reading, and rendered as empty text — 0° is a REAL
+#: elevation (horizon), so the 0.0 sentinel the other fields use would be a lie here.
+SUN_ELEVATION_UNSET = -1.0
+
 _AIRCRAFT_AUTOFILL_FIELDS = (
     "emissivity",
     "sensor_calibration_id",
@@ -135,6 +140,7 @@ class AcquisitionPanel(IntakePanelBase):
     section_title = "Acquisition conditions"
 
     def __init__(self, parent=None) -> None:
+        self._sun_from_frames = False
         super().__init__(parent)
         self._suspend_signals = False
 
@@ -199,6 +205,30 @@ class AcquisitionPanel(IntakePanelBase):
         self._wind_avg = self._make_wind_spin(card, "intakeWindAvgSpin")
         self._wind_gust = self._make_wind_spin(card, "intakeWindGustSpin")
         self._reflected_temp = self._make_temp_spin(card, "intakeReflectedSpin", lo=-50.0, hi=80.0)
+        # Sun elevation. IEC §6.2 floors it at 30°, and the gate fails CLOSED when it
+        # is absent — so a GUI-created site could not clear the gate at all until this
+        # field existed (#514 built the derivation; only the CLI wizard used it).
+        #
+        # ⚠️ The spin must be able to mean "not captured". 0° is a REAL sun elevation
+        # (horizon), so the usual 0.0-sentinel would be a false measurement. -1 is below
+        # the physical range and renders as an empty box via setSpecialValueText.
+        self._sun_elevation = QDoubleSpinBox(card)
+        self._sun_elevation.setObjectName("intakeSunElevationSpin")
+        self._sun_elevation.setRange(SUN_ELEVATION_UNSET, 90.0)
+        self._sun_elevation.setDecimals(1)
+        self._sun_elevation.setSuffix(" °")
+        self._sun_elevation.setSpecialValueText("not captured")
+        self._sun_elevation.valueChanged.connect(self._on_sun_edited)
+        self._sun_derive_btn = QPushButton("Derive from frames", card)
+        self._sun_derive_btn.setObjectName("intakeSunDeriveButton")
+        self._sun_derive_btn.setToolTip(
+            "Compute sun elevation from the frames' own GPS + UTCAtExposure. "
+            "Records the flight MINIMUM, because the IEC criterion is a floor."
+        )
+        self._sun_derive_btn.clicked.connect(self._derive_sun_elevation)
+        self._sun_note = QLabel("", card)
+        self._sun_note.setObjectName("intakeSunElevationNote")
+        self._sun_note.setWordWrap(True)
         self._notes_edit = QLineEdit(card)
         self._notes_edit.setObjectName("intakeAcquisitionNotesEdit")
         self._notes_edit.setPlaceholderText("Cloud cover, soiling notes, etc.")
@@ -209,6 +239,12 @@ class AcquisitionPanel(IntakePanelBase):
         sub_form.addRow("Wind avg", self._wind_avg)
         sub_form.addRow("Wind gust", self._wind_gust)
         sub_form.addRow("Reflected temp", self._reflected_temp)
+        _sun_row = QHBoxLayout()
+        _sun_row.addWidget(self._sun_elevation)
+        _sun_row.addWidget(self._sun_derive_btn)
+        _sun_row.addStretch(1)
+        sub_form.addRow("Sun elevation", _sun_row)
+        sub_form.addRow("", self._sun_note)
         sub_form.addRow("Notes", self._notes_edit)
         card_layout.addLayout(sub_form)
 
@@ -419,6 +455,13 @@ class AcquisitionPanel(IntakePanelBase):
 
     def populate_from_draft(self, draft: IntakeDraft) -> None:
         self._suspend_signals = True
+        self._sun_from_frames = bool(draft.sun_elevation_from_frames)
+        self._sun_elevation.setValue(
+            SUN_ELEVATION_UNSET if draft.sun_elevation_deg is None
+            else float(draft.sun_elevation_deg))
+        self._sun_note.setText(
+            "Derived from the frames' GPS + UTCAtExposure."
+            if draft.sun_elevation_from_frames else "")
         self._table.blockSignals(True)
         self._table.setRowCount(0)
         for reading in draft.irradiance_readings:
@@ -454,6 +497,77 @@ class AcquisitionPanel(IntakePanelBase):
         # entered values on an edit-mode draft.
         self._apply_first_paint_autofill_if_appropriate()
 
+    def _on_sun_edited(self, *_args) -> None:
+        """Typing over a derived value makes it operator-estimated again.
+
+        Otherwise the provenance flag would outlive the number it describes, and the
+        audit would claim a hand-typed elevation came from the frames.
+        """
+        if not self._suspend_signals:
+            self._sun_from_frames = False
+            self._sun_note.setText("")
+        self._field_changed()
+
+    def _derive_sun_elevation(self) -> None:
+        """Compute sun elevation from the frames, as the CLI wizard does (#514).
+
+        Records the flight MINIMUM (`gate_value_deg`) because the IEC criterion is a
+        floor. Best-effort: every failure path — no site yet, no frames_dir, folder
+        gone, no GPS, no UTCAtExposure — tells the operator and leaves the field alone,
+        because they can always measure the sun angle themselves.
+        """
+        frames = self._configured_frames_dir()
+        if frames is None:
+            self._sun_note.setText(
+                "No frames folder configured for this site yet — type the angle, or "
+                "set [detect.rjpeg_frame].frames_dir first.")
+            return
+        try:
+            from tnv.solar_position import derive_flight_sun_elevation
+
+            result = derive_flight_sun_elevation(frames)
+        except Exception as exc:  # noqa: BLE001 - reported, never raised at the operator
+            self._sun_note.setText(f"Could not derive from frames: {exc}")
+            return
+        if result is None:
+            self._sun_note.setText(
+                "Frames carry no usable GPS + UTCAtExposure — type the angle instead.")
+            return
+
+        self._suspend_signals = True
+        self._sun_elevation.setValue(float(result.gate_value_deg))
+        self._suspend_signals = False
+        self._sun_from_frames = True
+        self._sun_note.setText(
+            f"Derived: {result.summary()} — using the MINIMUM "
+            f"({result.gate_value_deg:.1f}°), the value the IEC floor is judged against.")
+        self._field_changed()
+
+    def _configured_frames_dir(self):
+        """The site's `[detect.rjpeg_frame].frames_dir`, or None.
+
+        The GUI intake does not capture this — it comes from the scaffolded site.toml,
+        the same place `run_inspection` and the confirm-before-write check read it.
+        """
+        from pathlib import Path
+        import tomllib
+
+        short_id = getattr(self, "_short_id", "") or ""
+        repo_root = getattr(self, "_repo_root", None)
+        if not short_id or repo_root is None:
+            return None
+        site_toml = Path(repo_root) / "sites" / short_id / "site.toml"
+        try:
+            with open(site_toml, "rb") as fh:
+                data = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        raw = ((data.get("detect") or {}).get("rjpeg_frame") or {}).get("frames_dir")
+        if not raw:
+            return None
+        folder = Path(raw)
+        return folder if folder.is_dir() else None
+
     def apply_to_draft(self, draft: IntakeDraft) -> None:
         draft.irradiance_readings = self._readings_from_table()
         draft.ambient_c_takeoff = float(self._ambient_takeoff.value())
@@ -461,6 +575,10 @@ class AcquisitionPanel(IntakePanelBase):
         draft.wind_avg_m_per_s = float(self._wind_avg.value())
         draft.wind_gust_m_per_s = float(self._wind_gust.value())
         draft.reflected_temp_c = float(self._reflected_temp.value())
+        _sun = float(self._sun_elevation.value())
+        draft.sun_elevation_deg = None if _sun <= SUN_ELEVATION_UNSET else _sun
+        draft.sun_elevation_from_frames = (
+            self._sun_from_frames and draft.sun_elevation_deg is not None)
         draft.acquisition_notes = self._notes_edit.text().strip()
         draft.emissivity = float(self._emissivity_spin.value())
         draft.rh_percent = float(self._rh_spin.value())

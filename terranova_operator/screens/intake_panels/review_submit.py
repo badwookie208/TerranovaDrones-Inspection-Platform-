@@ -149,13 +149,12 @@ class ReviewSubmitPanel(IntakePanelBase):
             # A validation aid must never be the reason intake cannot be submitted.
             return True
 
-        # ⚠️ `sun_elevation_deg` is dropped for THIS surface only. The GUI has no field
-        # for it and cannot: #514 DERIVES it from the frames' own GPS + UTCAtExposure,
-        # which at intake time may not be imported yet. Left in, it would warn on every
-        # single GUI submission — and a check that fires on everything gets clicked
-        # through, which is how a check stops catching anything. Its absence is still
-        # caught downstream by the IEC pre-flight gate, which fails closed on it.
-        findings = tuple(f for f in findings if f.field != "sun_elevation_deg")
+        # 🔁 The `sun_elevation_deg` filter that lived here was REMOVED once the
+        # acquisition panel gained a field + "Derive from frames" button. Its
+        # justification was "the GUI has no field for it and cannot" — that is no
+        # longer true, and a filter whose stated reason has expired suppresses a
+        # warning the operator can now act on. The IEC gate fails CLOSED on this
+        # value, so hearing about it at intake is strictly better than at pre-flight.
         if not findings:
             return True
 
