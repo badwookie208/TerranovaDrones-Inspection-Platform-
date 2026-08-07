@@ -245,6 +245,70 @@ def test_run_summary_aggregates_loss(tmp_path) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# run() — count-stability persistence                                          #
+# --------------------------------------------------------------------------- #
+#
+# The measurement was computed on every run and then dropped: it is stuffed into
+# `tolerance_basis`, which the audit emitter flattens to its basis string. No run on
+# disk carried one, which reads as "this has not shipped yet" rather than "it ships
+# and is discarded" — and the RTK gate's replacement is blocked on accumulating
+# exactly these numbers.
+
+
+def _summary(site_dir: Path) -> dict:
+    return json.loads(
+        Path(run(site_dir)["summary_json"]).read_text(encoding="utf-8"))
+
+
+def test_count_stability_is_persisted_to_summary_json(tmp_path) -> None:
+    """🔴 The regression guard: computed-and-dropped is indistinguishable from
+    never-computed anywhere outside the process that computed it."""
+    stability = _summary(_make_site(tmp_path)).get("count_stability")
+
+    assert stability is not None, (
+        "the stability measurement never reached summary.json — which is what the "
+        "report, the dashboard and any threshold derivation actually read"
+    )
+    # The whole triple, not just the scalar: a threshold cannot be derived from a
+    # fraction alone, and the counts are what make it auditable after the fact.
+    assert set(stability) >= {"tolerance_m", "band_low_m", "band_high_m",
+                              "count_tight", "count_at_tolerance", "count_loose",
+                              "band_fraction", "basis"}
+    assert stability["basis"] == "consumer_gps_band"
+
+
+def test_a_run_with_no_anomalies_carries_no_stability_figure(tmp_path) -> None:
+    """🔴 Absent must stay absent. A fabricated "0% variation" on an empty run would
+    read as a maximally trustworthy count, which is the opposite of the truth."""
+    site_dir = _make_site(tmp_path)
+    (site_dir / "analysis" / "raw_anomalies.json").write_text("[]", encoding="utf-8")
+
+    assert _summary(site_dir).get("count_stability") is None
+
+
+def test_the_persisted_spread_reflects_the_actual_geometry(tmp_path) -> None:
+    """Not merely present — right. Anomalies packed inside the GPS error band merge
+    differently at 1 m than at 3 m, and the stored counts have to show it.
+
+    The fixture's own two anomalies sit ~25 m apart, so they are perfectly stable and
+    would let a hard-coded zero pass. These sit ~2 m apart.
+    """
+    site_dir = _make_site(tmp_path)
+    packed = [dict(_RAW_ANOMALIES[0], id=f"p{i}",
+                   lat=31.97582 + 0.000018 * i, lon=-102.07731)
+              for i in range(8)]
+    (site_dir / "analysis" / "raw_anomalies.json").write_text(
+        json.dumps(packed), encoding="utf-8")
+
+    stability = _summary(site_dir)["count_stability"]
+
+    assert stability["count_tight"] > stability["count_loose"], (
+        "a looser tolerance can only merge more — monotonic by construction"
+    )
+    assert stability["band_fraction"] > 0.0
+
+
+# --------------------------------------------------------------------------- #
 # run() — masking integration                                                  #
 # --------------------------------------------------------------------------- #
 
