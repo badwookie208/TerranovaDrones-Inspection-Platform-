@@ -90,6 +90,16 @@ class IntakeDraft:
     wind_avg_m_per_s: float = 0.0
     wind_gust_m_per_s: float = 0.0
     reflected_temp_c: float = 0.0
+    # ⚠️ OPTIONAL, unlike its neighbours: `None` means "not captured", and it is
+    # written to site.toml only when set. The 0.0 sentinel the other acquisition
+    # fields use would be WRONG here — 0° is a real sun elevation (horizon), and the
+    # IEC gate floors at 30°, so a 0.0 default would fail every GUI-created site for
+    # a reason that has nothing to do with the flight.
+    sun_elevation_deg: float | None = None
+    # True when the value was DERIVED from the frames' GPS + UTCAtExposure rather
+    # than typed. Mirrors the CLI wizard's flag of the same name (#514): compliance
+    # needs to tell a computed IEC gate value from an estimated one.
+    sun_elevation_from_frames: bool = False
     acquisition_notes: str = ""
 
     # Camera calibration (PR α of the camera-calibration arc).
@@ -184,6 +194,14 @@ def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
             "calibration_date_utc": draft.calibration_date_utc,
             "nuc_last_done_utc": draft.nuc_last_done_utc,
             "distance_to_target_m": float(draft.distance_to_target_m),
+            # Optional: omitted when not captured, so a saved-and-reloaded draft
+            # does not gain a 0.0 that claims the sun was on the horizon. tomli_w
+            # cannot serialise None, so the key is simply absent.
+            **({"sun_elevation_deg": float(draft.sun_elevation_deg)}
+               if draft.sun_elevation_deg is not None else {}),
+            **({"sun_elevation_from_frames": True}
+               if draft.sun_elevation_deg is not None
+               and draft.sun_elevation_from_frames else {}),
         },
         "_meta": {
             "last_saved_utc": draft.last_saved_utc,
@@ -247,6 +265,15 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
         wind_avg_m_per_s=_float(acq, "wind_avg_m_per_s"),
         wind_gust_m_per_s=_float(acq, "wind_gust_m_per_s"),
         reflected_temp_c=_float(acq, "reflected_temp_c"),
+        # Round-tripped as OPTIONAL: `_float` would coerce a missing key to 0.0 and
+        # silently claim the sun was on the horizon. A reload must preserve "not
+        # captured" as absent, or every load-edit-save cycle would invent a value.
+        sun_elevation_deg=(
+            float(acq["sun_elevation_deg"])
+            if isinstance(acq.get("sun_elevation_deg"), (int, float))
+            else None
+        ),
+        sun_elevation_from_frames=bool(acq.get("sun_elevation_from_frames", False)),
         acquisition_notes=_str(acq, "notes"),
         emissivity=_float(acq, "emissivity", DEFAULT_EMISSIVITY_PV_GLASS),
         rh_percent=_float(acq, "rh_percent"),
@@ -421,6 +448,17 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         {"time": r.time, "w_per_m2": int(r.w_per_m2)}
         for r in draft.irradiance_readings
     ]
+    # Written only when captured — see the field comment. Absent is honest; 0.0
+    # would be a false claim that the sun was on the horizon.
+    if draft.sun_elevation_deg is not None:
+        out["acquisition"]["sun_elevation_deg"] = float(draft.sun_elevation_deg)
+    # ⚠️ The `sun_elevation_from_frames` PROVENANCE is deliberately NOT written to
+    # site.toml. The CLI wizard does not write it either — it carries the flag to
+    # the confirm-before-write echo and the audit event only, and nothing in
+    # tnv/ reads it back. Persisting it here would invent a key no consumer
+    # reads, which is precisely the stranded-key bug #555 fixed (and the guard in
+    # tests/test_site_toml_keys_are_consumed.py caught this on the first attempt).
+    # It IS kept in the draft, so the panel can restore it across a save/reload.
     out["acquisition"]["emissivity"] = float(draft.emissivity)
     out["acquisition"]["rh_percent"] = float(draft.rh_percent)
     out["acquisition"]["pressure_hpa"] = float(draft.pressure_hpa)

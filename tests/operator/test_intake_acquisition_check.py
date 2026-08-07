@@ -137,34 +137,6 @@ def test_the_confirmation_defaults_to_no(qtbot, tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_a_well_filled_draft_submits_without_a_confirmation(
-        qtbot, tmp_path, monkeypatch):
-    """🔴 Guards the guard. If the check fired on everything, operators would learn to
-    click through it and it would stop meaning anything."""
-    asked = []
-    monkeypatch.setattr(QMessageBox, "question",
-                        staticmethod(lambda *a, **kw: asked.append(1) or
-                                     QMessageBox.StandardButton.Yes))
-    monkeypatch.setattr(QMessageBox, "information",
-                        staticmethod(lambda *a, **kw: asked.append(1)))
-
-    good = _draft(
-        ambient_c_takeoff=33.9, ambient_c_landing=34.5, reflected_temp_c=33.9,
-        emissivity=0.88, wind_avg_m_per_s=3.1, wind_gust_m_per_s=5.0,
-        rh_percent=25.0, pressure_hpa=1010.0, distance_to_target_m=22.9,
-        # Without this the checker warns "IEC 6.2 expects irradiance recorded" —
-        # correctly. (`sun_elevation_deg` is NOT set here: the GUI has no field for it,
-        # so the panel filters that one finding — see the test below.)
-        irradiance_readings=[IrradianceReading(time="13:05", w_per_m2=1012)],
-    )
-    panel = _panel(qtbot, tmp_path, good)
-
-    panel._on_submit()
-
-    assert not asked, "a properly filled draft still prompted the operator"
-    assert (tmp_path / "sites" / "acq-check-2026-08-08" / "site.toml").is_file()
-
-
 def test_a_failing_check_never_blocks_submission(qtbot, tmp_path, monkeypatch):
     """A validation aid must not become the reason intake cannot be submitted."""
     monkeypatch.setattr(
@@ -198,34 +170,53 @@ def test_preview_matches_what_promote_writes(tmp_path):
     assert previewed["acquisition"] == written["acquisition"]
 
 
-def test_the_gui_does_not_nag_about_sun_elevation(qtbot, tmp_path, monkeypatch):
-    """🔴 Guards the guard, the other way. The GUI has NO sun-elevation field — #514
-    derives it from the frames, which at intake time may not be imported. Left
-    unfiltered it would warn on EVERY submission, and a check that fires on everything
-    gets clicked through until it catches nothing.
+def test_sun_elevation_is_now_warned_about_because_the_gui_can_capture_it(
+        qtbot, tmp_path, monkeypatch):
+    """🔁 REVERSED 2026-08-07, deliberately. This test previously asserted the panel
+    stayed SILENT about `sun_elevation_deg`, because the GUI had no field for it — a
+    warning nobody could act on would have been trained away.
 
-    Its absence is still caught downstream: the IEC pre-flight gate fails closed on it.
+    The acquisition panel now has the field and a "Derive from frames" button, so the
+    justification expired. The IEC gate fails CLOSED on this value: hearing about it at
+    intake beats discovering it at pre-flight.
     """
-    from tnv.acquisition_check import check_acquisition
-
-    good = _draft(
-        ambient_c_takeoff=33.9, ambient_c_landing=34.5, reflected_temp_c=33.9,
-        emissivity=0.88, wind_avg_m_per_s=3.1, wind_gust_m_per_s=5.0,
-        rh_percent=25.0, pressure_hpa=1010.0, distance_to_target_m=22.9,
-        irradiance_readings=[IrradianceReading(time="13:05", w_per_m2=1012)],
-    )
-    raw = check_acquisition(preview_site_toml(tmp_path, good))
-
-    # The checker itself DOES report it — the filtering is the panel's decision.
-    assert any(f.field == "sun_elevation_deg" for f in raw), (
-        "fixture no longer exercises the sun-elevation case")
-
     asked = []
     monkeypatch.setattr(QMessageBox, "question",
                         staticmethod(lambda *a, **kw: asked.append(1) or
                                      QMessageBox.StandardButton.Yes))
     monkeypatch.setattr(QMessageBox, "information",
                         staticmethod(lambda *a, **kw: asked.append(1)))
+
+    good = _draft(
+        ambient_c_takeoff=33.9, ambient_c_landing=34.5, reflected_temp_c=33.9,
+        emissivity=0.88, wind_avg_m_per_s=3.1, wind_gust_m_per_s=5.0,
+        rh_percent=25.0, pressure_hpa=1010.0, distance_to_target_m=22.9,
+        irradiance_readings=[IrradianceReading(time="13:05", w_per_m2=1012)],
+    )  # note: NO sun_elevation_deg
     _panel(qtbot, tmp_path, good)._on_submit()
 
-    assert not asked, "the panel nagged about a field the GUI cannot supply"
+    assert asked, "sun elevation is now capturable, so its absence must be surfaced"
+
+
+def test_a_fully_filled_draft_including_sun_elevation_is_silent(
+        qtbot, tmp_path, monkeypatch):
+    """🔴 Guards the guard. With every field captured the operator must not be
+    prompted at all, or the check becomes noise and gets clicked through."""
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **kw: asked.append(1) or
+                                     QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(QMessageBox, "information",
+                        staticmethod(lambda *a, **kw: asked.append(1)))
+
+    good = _draft(
+        ambient_c_takeoff=33.9, ambient_c_landing=34.5, reflected_temp_c=33.9,
+        emissivity=0.88, wind_avg_m_per_s=3.1, wind_gust_m_per_s=5.0,
+        rh_percent=25.0, pressure_hpa=1010.0, distance_to_target_m=22.9,
+        irradiance_readings=[IrradianceReading(time="13:05", w_per_m2=1012)],
+        sun_elevation_deg=67.0, sun_elevation_from_frames=True,
+    )
+    _panel(qtbot, tmp_path, good)._on_submit()
+
+    assert not asked, "a fully filled draft still prompted the operator"
+    assert (tmp_path / "sites" / "acq-check-2026-08-08" / "site.toml").is_file()
