@@ -27,6 +27,8 @@ import tomllib  # Python 3.11+
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from tnv.irradiance import resolve_irradiance_w_per_m2
+
 
 # Standard Edge paths on Windows
 EDGE_PATHS = [
@@ -146,7 +148,12 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
     acq = site_cfg.get("acquisition", {})
     iec = _load_iec_thresholds(repo_root)
 
-    irr = acq.get("irradiance_w_per_m2", 0)
+    # Resolved rather than read directly: the intake GUI writes the operator's
+    # pyranometer log to `irradiance_readings` and never writes this scalar, so the
+    # IEC conditions table printed "0 W/m^2 - failed" for flights whose irradiance had
+    # in fact been measured. See tnv/irradiance.py. The `or 0` preserves the
+    # nothing-recorded rendering exactly as it was: 0, and a failed row.
+    irr = resolve_irradiance_w_per_m2(acq)[0] or 0
     wind_avg = acq.get("wind_avg_m_per_s", 0)
     wind_gust = acq.get("wind_gust_m_per_s", 0)
     refl = acq.get("reflected_temp_c", 0)

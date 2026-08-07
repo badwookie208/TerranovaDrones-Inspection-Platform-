@@ -52,6 +52,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from tnv.irradiance import resolve_irradiance_w_per_m2
+
 logger = logging.getLogger(__name__)
 
 
@@ -409,7 +411,10 @@ def _collect_answers(
     _emit(prompt, "\nIEC §6.2 gating conditions (STOP markers below):\n")
     irradiance = _ask_float(
         prompt, f"B Irradiance [W/m²; ≥{IEC_IRRADIANCE_MIN_W_M2:.0f}]",
-        default=_coerce_float(existing_acq.get("irradiance_w_per_m2")),
+        # Offers the operator's own readings log as the default when no scalar is
+        # set, rather than asking them to re-type a number they already recorded on
+        # the tablet. Still a default, not a decision — it can be overridden here.
+        default=resolve_irradiance_w_per_m2(existing_acq)[0],
         min_value=0.0, max_value=1500.0,
     )
     wind_avg = _ask_float(
