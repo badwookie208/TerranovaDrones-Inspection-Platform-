@@ -74,3 +74,37 @@ ruvector.db
 # a real semver name (module_segmenter-0.2.0-candidate.pt) and IS committed.
 ml/training/**/checkpoints/**/*.new.pt
 ml/training/**/checkpoints/**/*.new.bestval.pt
+
+# ─────────────────────────────────────────────────────────────────────────────
+# REAL SITE DIRECTORIES — customer data, NEVER committed (ADR-0032).
+#
+# `sites/` holds two very different things: a handful of committed demo/example
+# fixtures, and every real flight the operator has processed. The real ones carry
+# confidential customer imagery, coordinates and findings. Until 2026-08-07
+# nothing stopped them being staged — the only protection was nobody typing
+# `git add -A` in this tree, and that protection failed (a `git add -A` began
+# staging block-072 deliverables and was stopped by a command timeout, not by any
+# safeguard).
+#
+# So: ignore ALL of sites/, then re-admit the committed fixtures BY EXACT NAME.
+#
+# ⚠️ Exact names, not prefixes, because the naming does not separate the two
+# kinds: `permian-demo-block-a-2026-05-18` is a committed fixture while
+# `permian/`, `permian-test/` and `permian-block066-2026-07-31/` are real
+# customer flights. A `!sites/permian-*/` rule would re-admit all of them. Fail
+# closed instead — a new fixture that genuinely belongs in git needs a line here,
+# which is the deliberate decision it ought to be.
+#
+# NOTE: .gitignore never untracks what is already tracked, so the fixtures below
+# stay tracked and their contents stay stageable (the demo bundle is regenerated
+# periodically and must remain committable).
+sites/*
+!sites/acme-energy-bighorn-2-2026-05-15/
+!sites/acme-energy-crescent-1-2025-11-30/
+!sites/acme-energy-mojave-3-2024-10-15/
+!sites/acme-energy-permian-block-7-2026-06-15/
+!sites/demo-review-2026-05-22/
+!sites/example-agriculture-2026-05-22/
+!sites/example-methane-2026-05-20/
+!sites/example-substation-2026-05-22/
+!sites/permian-demo-block-a-2026-05-18/
