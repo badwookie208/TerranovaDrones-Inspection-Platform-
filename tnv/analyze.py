@@ -47,6 +47,7 @@ Run as module:
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import tomllib
 from pathlib import Path
@@ -60,6 +61,8 @@ from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .punchlist import export_all
 from .site_history import list_runs_for_location, location_id_from_site_toml
 from .yoy import TaggingStats, tag_repeat_anomalies
+
+logger = logging.getLogger(__name__)
 
 
 def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
@@ -560,18 +563,36 @@ def _apply_repeat_tagging(
     # both years' position error, not just this one's (RTK-tier scope, PR-1). Falls
     # through to the historical default when either side's RTK signal is unreadable.
     yoy_kwargs: dict = {}
+    yoy_basis: dict | None = None
     if prior_run is not None:
         try:
             from .cluster import derive_yoy_tolerance_m
 
-            tol, _basis = derive_yoy_tolerance_m(
+            tol, yoy_basis = derive_yoy_tolerance_m(
                 _read_rtk_info(site_dir), _read_rtk_info(prior_run.site_dir))
             yoy_kwargs["spatial_tolerance_m"] = tol
         except Exception:
-            pass
+            # The fallback itself is DESIGNED (see the docstring above), but it used
+            # to be invisible: a bare `pass` dropped the run onto the historical 5.0 m
+            # default with no log and no record. 5.0 m is ~4 module widths, so a
+            # silently-widened tolerance can match this year's fault to the wrong
+            # module — and `prior_run_match` reads on a customer report as "also
+            # present at the previous inspection".
+            #
+            # Note derive_spatial_tolerance_m already handles absent/unreadable RTK
+            # info by falling back internally, so reaching this handler means a BUG,
+            # not a data condition. Warn, do not raise: a tolerance derivation must
+            # not take down an analyze run.
+            logger.warning(
+                "year-over-year tolerance derivation failed; falling back to the "
+                "historical default. Matches are being made at a wider tolerance "
+                "than this pair of flights warrants.",
+                exc_info=True,
+            )
+            yoy_basis = {"yoy_basis": "historical_default_after_error"}
 
     stats = tag_repeat_anomalies(classified, prior_run, **yoy_kwargs)
-    _emit_repeat_matched(site_dir, cfg, stats)
+    _emit_repeat_matched(site_dir, cfg, stats, yoy_basis)
     return stats
 
 
@@ -597,10 +618,19 @@ def _find_repo_root(site_dir: Path) -> Path | None:
 
 
 def _emit_repeat_matched(
-    site_dir: Path, cfg: dict, stats: TaggingStats
+    site_dir: Path, cfg: dict, stats: TaggingStats,
+    yoy_basis: dict | None = None,
 ) -> None:
     """Best-effort audit emit. Catches all exceptions so an audit-log
-    write failure never breaks the analyze pipeline."""
+    write failure never breaks the analyze pipeline.
+
+    ``yoy_basis`` is the tolerance provenance from
+    :func:`tnv.cluster.derive_yoy_tolerance_m` — both years' RTK status and the
+    combined tolerance the match counts were produced at. It was previously computed
+    and discarded, which left the audit trail recording HOW MANY anomalies matched
+    with no record of the distance threshold that decided it. A match count is not
+    interpretable without its tolerance: the same two flights yield very different
+    counts at 1.13 m and at 5 m."""
     try:
         detect_cfg = cfg.get("detect", {}) if isinstance(cfg.get("detect"), dict) else {}
         _audit_emit(
@@ -621,6 +651,7 @@ def _emit_repeat_matched(
                 "same_count": stats.same_count,
                 "new_count": stats.new_count,
                 "resolved_count": stats.resolved_count,
+                **(yoy_basis or {}),
             },
         )
     except Exception:  # pragma: no cover — best-effort
