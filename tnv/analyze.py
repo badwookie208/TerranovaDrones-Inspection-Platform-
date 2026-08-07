@@ -235,6 +235,19 @@ def run(site_dir: Path) -> dict:
     summary["anomaly_count_caveat"] = (
         "non-RTK — tolerance-dependent" if rtk_status in ("no_rtk", "mixed") else None
     )
+    # 🔴 PERSIST the count-stability measurement. It is computed inside
+    # _apply_clustering and stuffed into `tolerance_basis` — which the audit emitter
+    # FLATTENS to its basis string. So the figure was being calculated on every run
+    # and then dropped on the floor: no run on disk carried one, which reads as "the
+    # measurement has not shipped" rather than "it ships and is discarded". The
+    # difference matters because the RTK gate's replacement is blocked on
+    # accumulating exactly these numbers.
+    #
+    # summary.json is the right home: it is what the report, the dashboard and any
+    # threshold derivation actually read. Absent stays absent — an empty run has no
+    # stability, and a fabricated "0% variation" would read as perfectly stable.
+    if tolerance_basis.get("count_stability") is not None:
+        summary["count_stability"] = tolerance_basis["count_stability"]
     summary_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     # 4. Publishability gate (Phase 0, train-detectors arc). The in-house
