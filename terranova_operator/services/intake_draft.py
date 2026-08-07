@@ -437,17 +437,54 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         out["detect"]["validated_ortho"]["ortho_path"] = draft.radiometric_tif_path
         out["detect"].setdefault("source_type", "validated_ortho")
 
-    out["acquisition"]["ambient_c_takeoff"] = float(draft.ambient_c_takeoff)
-    out["acquisition"]["ambient_c_landing"] = float(draft.ambient_c_landing)
-    out["acquisition"]["wind_avg_m_per_s"] = float(draft.wind_avg_m_per_s)
-    out["acquisition"]["wind_gust_m_per_s"] = float(draft.wind_gust_m_per_s)
-    out["acquisition"]["reflected_temp_c"] = float(draft.reflected_temp_c)
+    # 🔴 THESE WRITES USED TO BE UNCONDITIONAL, AND THAT DESTROYED REAL DATA.
+    #
+    # Nothing hydrates an IntakeDraft from an existing site.toml — `load_draft` reads
+    # only `.intake-draft.toml`. So an operator who picked an existing site from the
+    # Customer & Site picker to fix a typo, never opened the Acquisition panel, and
+    # pressed Submit wrote a draft full of 0.0 sentinels straight over the flight's
+    # measured radiometry:
+    #
+    #     ambient 33.9 -> 0.0 · reflected_temp 33.9 -> 0.0 · rh 25.0 -> 0.0
+    #     pressure 1010.0 -> 0.0 · irradiance_readings [1012] -> []
+    #
+    # `reflected_temp_c = 0.0` is exactly the value that makes 100% of a flight's
+    # frames read implausible, and an empty readings list fails the IEC irradiance
+    # gate closed — on a flight where irradiance WAS measured. Silent, and only
+    # detectable at detect time, after the drive home.
+    #
+    # 🔑 The fix is possible because this function already receives `existing`: a
+    # draft that has nothing to say about a field must not overwrite what is on disk.
+    # `0.0` is this app's "not entered" sentinel for these fields (see IntakeDraft),
+    # so a 0.0 draft value carries no information — it is silence, not a measurement.
+    # An operator who genuinely means to change a value types a real one, and that
+    # still writes through.
+    #
+    # ⚠️ NOT a general "skip falsy" rule: `sun_elevation_deg` is optional-with-None
+    # precisely because 0 degrees is a REAL elevation, and that field is handled
+    # separately below. The sentinel is per-field, not a blanket truth.
+    def _keep(key: str, value: float) -> None:
+        """Write `value`, unless it is the unset sentinel and disk has something."""
+        if value == 0.0 and out["acquisition"].get(key) not in (None, 0.0):
+            return
+        out["acquisition"][key] = float(value)
+
+    _keep("ambient_c_takeoff", draft.ambient_c_takeoff)
+    _keep("ambient_c_landing", draft.ambient_c_landing)
+    _keep("wind_avg_m_per_s", draft.wind_avg_m_per_s)
+    _keep("wind_gust_m_per_s", draft.wind_gust_m_per_s)
+    _keep("reflected_temp_c", draft.reflected_temp_c)
     if draft.acquisition_notes:
         out["acquisition"]["notes"] = draft.acquisition_notes
-    out["acquisition"]["irradiance_readings"] = [
-        {"time": r.time, "w_per_m2": int(r.w_per_m2)}
-        for r in draft.irradiance_readings
-    ]
+    # Same reasoning: an EMPTY readings list is "the draft never loaded them", not
+    # "the operator deleted every reading". Deleting the last reading deliberately is
+    # possible from the panel but vanishingly rare next to the silent-wipe path, and
+    # a lost pyranometer log costs a flight.
+    if draft.irradiance_readings or not out["acquisition"].get("irradiance_readings"):
+        out["acquisition"]["irradiance_readings"] = [
+            {"time": r.time, "w_per_m2": int(r.w_per_m2)}
+            for r in draft.irradiance_readings
+        ]
     # Written only when captured — see the field comment. Absent is honest; 0.0
     # would be a false claim that the sun was on the horizon.
     if draft.sun_elevation_deg is not None:
@@ -459,16 +496,18 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     # reads, which is precisely the stranded-key bug #555 fixed (and the guard in
     # tests/test_site_toml_keys_are_consumed.py caught this on the first attempt).
     # It IS kept in the draft, so the panel can restore it across a save/reload.
+    # emissivity defaults to the IEC PV-glass value, not 0.0, so it always carries
+    # information and writes unconditionally.
     out["acquisition"]["emissivity"] = float(draft.emissivity)
-    out["acquisition"]["rh_percent"] = float(draft.rh_percent)
-    out["acquisition"]["pressure_hpa"] = float(draft.pressure_hpa)
+    _keep("rh_percent", draft.rh_percent)
+    _keep("pressure_hpa", draft.pressure_hpa)
     if draft.sensor_calibration_id:
         out["acquisition"]["sensor_calibration_id"] = draft.sensor_calibration_id
     if draft.calibration_date_utc:
         out["acquisition"]["calibration_date_utc"] = draft.calibration_date_utc
     if draft.nuc_last_done_utc:
         out["acquisition"]["nuc_last_done_utc"] = draft.nuc_last_done_utc
-    out["acquisition"]["distance_to_target_m"] = float(draft.distance_to_target_m)
+    _keep("distance_to_target_m", draft.distance_to_target_m)
     return out
 
 
