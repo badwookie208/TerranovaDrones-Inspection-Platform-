@@ -52,6 +52,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from tnv.irradiance import resolve_irradiance_w_per_m2
+
 #: Fields where an exact 0.0 is physically impossible rather than merely unusual —
 #: a vacuum and a bone-dry atmosphere. These are unfilled-form tells, not readings.
 _IMPOSSIBLE_ZERO = {
@@ -274,9 +276,48 @@ def check_acquisition(
                          "median of 6.2 °C and a p01 of -17.9 °C at midday",
             ))
 
+    # --- 4b. The OTHER direction: exactly 0.0, the unfilled default --------
+    #
+    # The check above catches Trefl far ABOVE ambient. It had no lower side, and the
+    # lower side is the one that actually bites: 0.0 is where `IntakeDraft` and the
+    # scaffolded site.toml both start, and what `_build_calibration` substitutes when
+    # the key is absent entirely (tnv/detect.py:599).
+    #
+    # ⚠️ Deliberately narrow — EXACTLY 0.0, not "far below ambient". Reflected
+    # apparent temperature tracks sky temperature, and a clear dry sky genuinely
+    # reads tens of K below air temperature, so a general below-ambient threshold
+    # would need data this platform does not have. Inventing one would repeat the
+    # scene check's mistake: a threshold cut from conditions too narrow to
+    # generalise. What IS defensible is that a bit-exact 0.0 is far likelier to be an
+    # unfilled field than a measurement.
+    #
+    # WARNING, not error: a genuine 0.0 is physically possible and the operator is
+    # the one who knows.
+    if reflected is not None and reflected == 0.0:
+        findings.append(AcquisitionFinding(
+            field="reflected_temp_c", severity="warning",
+            message="0.0 °C is also the value this field starts at when nobody "
+                    "fills it in. If you measured a cold clear sky, keep it — "
+                    "otherwise set it to what you measured, or to ambient",
+            observed=reflected,
+            evidence="block 85 at Trefl 0.0 made 100% of its frames read "
+                     "implausible; since the run-fraction gate that blocks the "
+                     "whole run at detect time",
+        ))
+
     # --- 5. IEC-expected fields that are simply absent ---------------------
+    #
+    # 🔑 Irradiance is RESOLVED, not read raw. This module's own docstring describes
+    # the stranded-key bug (a pyranometer reading recorded as `irradiance_readings`
+    # while the pipeline read `irradiance_w_per_m2`) — and until 2026-08-07 this loop
+    # reproduced it: it checked the scalar directly, so it reported "absent" on a site
+    # whose reading WAS recorded, in the readings list the GUI actually writes. The
+    # checker warning about the very bug it documents.
+    resolved_irradiance, _prov = resolve_irradiance_w_per_m2(acq)
     for key in _IEC_EXPECTED:
-        if acq.get(key) is None:
+        present = (resolved_irradiance if key == "irradiance_w_per_m2"
+                   else acq.get(key))
+        if present is None:
             findings.append(AcquisitionFinding(
                 field=key, severity="warning",
                 message="absent — IEC TS 62446-3 §6.2 expects this recorded for "

@@ -186,7 +186,16 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
         {
             "parameter": "Reflected apparent temperature",
             "required": "Measured from sky (NOT 25 C default)",
-            "measured": f"{refl} C",
+            # 🔑 States WHERE the value came from, not only what it was. When the
+            # operator accepted ambient instead of measuring the sky, the wizard
+            # records `reflected_temp_from_ambient` and the report says so — a
+            # radiometric input that was ASSUMED must not read as one that was
+            # MEASURED. Absolute temperatures depend on it; ΔT, and therefore every
+            # severity call, is near-independent of it.
+            "measured": (
+                f"{refl} C (assumed = ambient; sky not measured)"
+                if acq.get("reflected_temp_from_ambient") else f"{refl} C"
+            ),
             "passed": refl != 25 and refl != 0,
         },
         {

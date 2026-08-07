@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QMessageBox
 
 pytest.importorskip("PySide6")
 pytest.importorskip("pytestqt")
@@ -633,6 +634,18 @@ def test_submit_enables_pipeline_sub_nav_and_pre_populates_panels(
         "terranova_operator.screens.intake_panels.review_submit.QMessageBox.critical",
         lambda *a, **kw: None,
     )
+    # Submit also runs the [acquisition] plausibility check now, and these seeded
+    # drafts carry the zeroed defaults it is built to catch. Accept both dialogs so
+    # these tests keep testing the sub-nav wiring; the check itself is covered in
+    # test_intake_acquisition_check.py.
+    monkeypatch.setattr(
+        "terranova_operator.screens.intake_panels.review_submit.QMessageBox.question",
+        lambda *a, **kw: QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        "terranova_operator.screens.intake_panels.review_submit.QMessageBox.information",
+        lambda *a, **kw: None,
+    )
 
     screen = InspectionIntakeScreen(repo_root=synthetic_repo)
     qtbot.addWidget(screen)
@@ -668,6 +681,18 @@ def test_pipeline_panel_signal_proxied_via_intake_signal(
     )
     monkeypatch.setattr(
         "terranova_operator.screens.intake_panels.review_submit.QMessageBox.critical",
+        lambda *a, **kw: None,
+    )
+    # Submit also runs the [acquisition] plausibility check now, and these seeded
+    # drafts carry the zeroed defaults it is built to catch. Accept both dialogs so
+    # these tests keep testing the sub-nav wiring; the check itself is covered in
+    # test_intake_acquisition_check.py.
+    monkeypatch.setattr(
+        "terranova_operator.screens.intake_panels.review_submit.QMessageBox.question",
+        lambda *a, **kw: QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        "terranova_operator.screens.intake_panels.review_submit.QMessageBox.information",
         lambda *a, **kw: None,
     )
 

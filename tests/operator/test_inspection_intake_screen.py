@@ -189,6 +189,19 @@ def test_submit_promotes_draft_to_site_toml(
         "terranova_operator.screens.intake_panels.review_submit.QMessageBox.critical",
         lambda *a, **kw: None,
     )
+    # Submit now runs the [acquisition] plausibility check first, and this seeded
+    # draft carries exactly the zeroed defaults that check is built to catch. Accept
+    # both dialogs so this test keeps testing the SUBMIT path; the check's own
+    # behaviour is covered in test_intake_acquisition_check.py.
+    from PySide6.QtWidgets import QMessageBox as _QMB
+    monkeypatch.setattr(
+        "terranova_operator.screens.intake_panels.review_submit.QMessageBox.question",
+        lambda *a, **kw: _QMB.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        "terranova_operator.screens.intake_panels.review_submit.QMessageBox.information",
+        lambda *a, **kw: None,
+    )
 
     screen = InspectionIntakeScreen(repo_root=synthetic_repo)
     qtbot.addWidget(screen)

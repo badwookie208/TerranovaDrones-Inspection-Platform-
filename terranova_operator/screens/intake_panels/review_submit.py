@@ -27,7 +27,13 @@ from terranova_operator.screens.intake_panels._base import (
     make_card,
     make_section_header,
 )
-from terranova_operator.services.intake_draft import IntakeDraft, promote_to_site_toml
+from tnv.acquisition_check import check_acquisition
+
+from terranova_operator.services.intake_draft import (
+    IntakeDraft,
+    preview_site_toml,
+    promote_to_site_toml,
+)
 
 
 class ReviewSubmitPanel(IntakePanelBase):
@@ -111,6 +117,73 @@ class ReviewSubmitPanel(IntakePanelBase):
         # Review/Submit has no editable fields — it only reflects state.
         return
 
+    def _acquisition_findings_accepted(self) -> bool:
+        """Run the `[acquisition]` plausibility check and let the operator decide.
+
+        🔴 WHY THIS EXISTS. `tnv.acquisition_check` was built (#515) to catch exactly
+        the placeholder values this panel can write, but it was wired ONLY into the
+        CLI wizard — while the GUI is the canonical operator path. So an operator
+        could submit with `reflected_temp_c` at its `0.0` DEFAULT and nothing said a
+        word. 0.0 is not a neutral placeholder: it is the value that made 100% of
+        block 85's frames read implausible, and since the run-fraction gate it costs
+        the whole run at detect time — i.e. after the drive home. Same GUI/CLI parity
+        gap that stranded the pyranometer reading (#555).
+
+        ADVISORY, not a gate — the module is explicit that it "cannot tell a plausible
+        wrong number from a right one", and the operator may have measured something
+        genuinely unusual. Errors get a Yes/No defaulting to NO, so clicking through
+        is a decision rather than a reflex; warnings are shown and pass on OK.
+
+        Checked against `preview_site_toml` — the exact document about to be written,
+        not a re-derivation of it.
+        """
+        draft = self._current_draft
+        if draft is None:
+            return True
+        try:
+            doc = preview_site_toml(self._repo_root, draft)
+            frames = ((doc.get("detect") or {}).get("rjpeg_frame") or {}).get(
+                "frames_dir")
+            findings = check_acquisition(doc, frames_dir=frames or None)
+        except Exception:
+            # A validation aid must never be the reason intake cannot be submitted.
+            return True
+
+        # ⚠️ `sun_elevation_deg` is dropped for THIS surface only. The GUI has no field
+        # for it and cannot: #514 DERIVES it from the frames' own GPS + UTCAtExposure,
+        # which at intake time may not be imported yet. Left in, it would warn on every
+        # single GUI submission — and a check that fires on everything gets clicked
+        # through, which is how a check stops catching anything. Its absence is still
+        # caught downstream by the IEC pre-flight gate, which fails closed on it.
+        findings = tuple(f for f in findings if f.field != "sun_elevation_deg")
+        if not findings:
+            return True
+
+        if not findings:
+            return True
+
+        errors = [f for f in findings if f.severity == "error"]
+        body = "\n".join(f"  • {f}" for f in findings)
+
+        if errors:
+            answer = QMessageBox.question(
+                self,
+                "Acquisition values look wrong",
+                f"{len(errors)} value(s) look impossible rather than measured:\n\n"
+                f"{body}\n\n"
+                "These feed the radiometry — a wrong one shifts every temperature "
+                "in the flight, and detect may refuse the run entirely.\n\n"
+                "Submit anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            return answer == QMessageBox.StandardButton.Yes
+
+        QMessageBox.information(
+            self, "Acquisition values worth a second look",
+            f"{body}\n\nSubmitting anyway is fine if these are what you measured.")
+        return True
+
     def _on_submit(self) -> None:
         if self._current_draft is None or not self._current_draft.short_id:
             QMessageBox.warning(
@@ -120,6 +193,10 @@ class ReviewSubmitPanel(IntakePanelBase):
                 "before submitting — it's the key the site.toml is written to.",
             )
             return
+
+        if not self._acquisition_findings_accepted():
+            return
+
         try:
             path = promote_to_site_toml(self._repo_root, self._current_draft)
         except (OSError, ValueError) as exc:
