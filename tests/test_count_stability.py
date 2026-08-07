@@ -111,10 +111,76 @@ def test_single_anomaly_is_stable_and_reported():
     assert cs.band_fraction == 0.0
 
 
-def test_reportable_states_the_uncertainty():
-    cs = _assess(_anoms([(32.0 + 0.00002 * i, -102.0) for i in range(6)]))
-    text = cs.reportable
-    assert "findings" in text and "±" in text and "dedup tolerance" in text
+# --------------------------------------------------------------------------
+# The human-facing phrasing — checked on its ARITHMETIC, not its punctuation
+# --------------------------------------------------------------------------
+
+#: Block 072 segment 1, measured 2026-08-06 over 4,957 classified anomalies. The
+#: midpoint (1455) is nowhere near the count actually in use (1184), which is the
+#: whole reason this phrasing states a range instead of a ±.
+BLOCK_072_SEG1 = CountStability(
+    tolerance_m=2.0, band_low_m=1.0, band_high_m=3.0,
+    count_tight=2257, count_at_tolerance=1184, count_loose=653,
+    band_fraction=1.102405498281787, basis="consumer_gps_band",
+)
+
+
+def test_reportable_quotes_the_measured_range_and_the_count_in_use():
+    text = BLOCK_072_SEG1.reportable
+
+    assert "653-2257 findings" in text
+    assert "1-3 m dedup tolerance" in text
+    assert "1184 at the 2 m tolerance used" in text
+
+
+def test_reportable_never_quotes_a_plus_minus():
+    """🔴 THE BUG THIS REPLACES. The old phrasing read '1184 findings (±110%)':
+
+      * ± of a FULL-WIDTH spread, doubling the stated uncertainty (the honest half is
+        55%), and
+      * a percentage computed against the midpoint 1455 but printed against 1184, so
+        a reader reconstructing the interval gets 530-1838 — a range that was never
+        measured, and that excludes the true tight end of 2257.
+
+    The predecessor test asserted only that the string contained "±", so it passed on
+    both errors. Asserting the ± is ABSENT is what keeps it from coming back.
+    """
+    text = BLOCK_072_SEG1.reportable
+
+    assert "±" not in text
+    assert "%" not in text
+    # And specifically not the two numbers the broken form produced.
+    assert "110" not in text and "55" not in text
+
+
+def test_reportable_does_not_print_a_range_when_there_is_none():
+    """A stable run should read as one number, not '155-155 findings'."""
+    stable = CountStability(
+        tolerance_m=2.0, band_low_m=1.0, band_high_m=3.0,
+        count_tight=155, count_at_tolerance=155, count_loose=155,
+        band_fraction=0.0, basis="consumer_gps_band",
+    )
+
+    assert stable.reportable == "155 findings"
+
+
+def test_band_fraction_stays_a_full_width_spread_over_the_midpoint():
+    """🔴 The stored definition is load-bearing and must NOT drift.
+
+    ``band_fraction`` is already persisted in shipped ``summary.json`` files. Quietly
+    redefining it (to a half-width, say, or over ``count_at_tolerance``) would leave
+    old and new runs incomparable with nothing marking the change. The phrasing above
+    was fixed instead, precisely so this number could stay put.
+    """
+    cs = BLOCK_072_SEG1
+    midpoint = (cs.count_tight + cs.count_loose) / 2.0
+
+    assert cs.band_fraction == pytest.approx(
+        abs(cs.count_tight - cs.count_loose) / midpoint)
+    assert midpoint != cs.count_at_tolerance, (
+        "this fixture exists to pin the midpoint-vs-count-in-use gap; a fixture where "
+        "they coincide would let the old bug pass"
+    )
 
 
 def test_measurements_are_independent_of_each_other():
