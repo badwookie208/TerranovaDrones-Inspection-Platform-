@@ -434,6 +434,23 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     return out
 
 
+def preview_site_toml(repo_root: Path, draft: IntakeDraft) -> dict:
+    """The EXACT document :func:`promote_to_site_toml` would write, without writing it.
+
+    Exists so a caller can validate what is about to reach disk — the
+    confirm-before-write screen runs ``tnv.acquisition_check`` against this.
+
+    🔑 ``promote_to_site_toml`` calls this rather than rebuilding the merge itself.
+    Two code paths constructing "the document" separately would drift, and the check
+    would then be validating a document that is not the one written — a guard passing
+    on the wrong artifact, which is worse than no guard at all.
+    """
+    if not draft.short_id:
+        raise ValueError("preview_site_toml: draft.short_id is required")
+    site_dir = repo_root / "sites" / draft.short_id
+    return _apply_draft_to_site_dict(_read_site_toml(site_dir), draft)
+
+
 def promote_to_site_toml(
     repo_root: Path, draft: IntakeDraft, *, delete_after: bool = True
 ) -> Path:
@@ -443,8 +460,7 @@ def promote_to_site_toml(
         raise ValueError("promote_to_site_toml: draft.short_id is required")
     site_dir = repo_root / "sites" / draft.short_id
     site_dir.mkdir(parents=True, exist_ok=True)
-    existing = _read_site_toml(site_dir)
-    merged = _apply_draft_to_site_dict(existing, draft)
+    merged = preview_site_toml(repo_root, draft)
 
     path = site_dir / "site.toml"
     with open(path, "wb") as f:
