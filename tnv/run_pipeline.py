@@ -62,6 +62,12 @@ STAGES: tuple[str, ...] = ("Ingest audit", "Detect", "Analyze", "Report")
 StageCallback = Callable[[str, str], None]
 #: should_cancel() -> bool, polled between stages for cooperative cancel.
 CancelCheck = Callable[[], bool]
+#: on_progress(stage_name, done, total) — WITHIN a stage, unlike on_stage which fires
+#: only at its edges. Detect is ~95% of a run's wall clock, so stage-edge events alone
+#: leave the operator watching a "running" row for an hour with no way to tell a slow
+#: run from a hung one. Only Detect reports today; the signature is stage-tagged so
+#: another long stage can start reporting without a callback change.
+ProgressCallback = Callable[[str, int, int], None]
 
 
 class PipelineGateFailed(Exception):
@@ -166,10 +172,10 @@ def _checkpoint(should_cancel: Optional[CancelCheck]) -> None:
 
 
 def _run_stage(name: str, fn, arg, results: InspectionResult,
-               on_stage: Optional[StageCallback]) -> object:
+               on_stage: Optional[StageCallback], **fn_kwargs) -> object:
     _emit(on_stage, name, "start")
     try:
-        result = fn(arg)
+        result = fn(arg, **fn_kwargs)
     except PipelineGateFailed:
         _emit(on_stage, name, "failed")
         raise
@@ -224,6 +230,7 @@ def run_inspection(
     deliver_options: Optional[DeliverOptions] = None,
     on_stage: Optional[StageCallback] = None,
     should_cancel: Optional[CancelCheck] = None,
+    on_progress: Optional[ProgressCallback] = None,
 ) -> InspectionResult:
     """Run the automatable inspection span for one configured site.
 
@@ -244,6 +251,9 @@ def run_inspection(
         Channel / sensitivity / actor for the ship; defaults to ``DeliverOptions()``.
     on_stage, should_cancel : callbacks
         Progress + cooperative cancel; see the type aliases above.
+    on_progress : callback | None
+        Frame-level progress WITHIN Detect — ``(stage, done, total)``. Optional, and
+        best-effort: detect swallows anything this raises rather than losing the run.
 
     Returns
     -------
@@ -272,7 +282,18 @@ def run_inspection(
         _emit(on_stage, "Ingest audit", "done")
 
     _checkpoint(should_cancel)
-    _run_stage("Detect", detect_run, site_dir, results, on_stage)
+    # The kwarg is passed ONLY when a caller actually wants progress, so the default
+    # path calls detect exactly as it always did — which also keeps every test double
+    # that stands in for a stage with a one-argument callable working.
+    #
+    # The stage name is tagged here rather than inside detect: detect counts frames and
+    # has no business knowing what the pipeline calls the step it runs inside.
+    detect_kwargs = {}
+    if on_progress is not None:
+        detect_kwargs["on_progress"] = (
+            lambda done, total: on_progress("Detect", done, total)
+        )
+    _run_stage("Detect", detect_run, site_dir, results, on_stage, **detect_kwargs)
     _checkpoint(should_cancel)
     analyze_result = _run_stage("Analyze", analyze_run, site_dir, results, on_stage)
     # The publishability gate lives in tnv.analyze (PR #377): its result carries

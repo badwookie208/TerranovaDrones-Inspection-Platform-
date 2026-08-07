@@ -12,6 +12,8 @@ Signal contract (mirrors ``ProcessWorker`` so a panel wires it identically):
 
 * ``stage_started(name)`` / ``stage_finished(name, payload)`` per stage, driven by
   the engine's ``on_stage(name, event)`` callback.
+* ``stage_progress(stage, done, total)`` — frame-level progress from INSIDE a stage.
+  Only Detect reports today, and it is the one that matters: it is ~95% of the run.
 * ``gate_stopped(stage, reason)`` — a gate (bad ingest audit, or no customer record
   at deliver) is a *fix-and-re-run* stop, not a crash. We surface the readable
   reason (Priority #2) instead of letting a ``PipelineGateFailed`` traceback reach
@@ -35,6 +37,10 @@ class FullPipelineWorker(PipelineWorker):
     stage_started = Signal(str)
     stage_finished = Signal(str, object)
     gate_stopped = Signal(str, str)  # (stage, operator-readable reason)
+    #: (stage, done, total) — frame-level progress WITHIN a stage. Detect is ~95% of
+    #: the run's wall clock, so the stage-edge signals above leave the operator staring
+    #: at a "running" row for an hour with nothing to distinguish slow from hung.
+    stage_progress = Signal(str, int, int)
 
     def __init__(
         self,
@@ -62,6 +68,11 @@ class FullPipelineWorker(PipelineWorker):
             elif event == "failed":
                 self.emit_log(f"-- {name}: FAILED --")
 
+        def on_progress(name: str, done: int, total: int) -> None:
+            # Signal only — no log line. This fires once per frame (~1,500 a run), and
+            # writing that to the log pane would bury every message that matters.
+            self.stage_progress.emit(name, int(done), int(total))
+
         try:
             return run_inspection(
                 self._site_dir,
@@ -70,6 +81,7 @@ class FullPipelineWorker(PipelineWorker):
                 deliver_options=self._deliver_options,
                 on_stage=on_stage,
                 should_cancel=self.should_cancel,
+                on_progress=on_progress,
             )
         except PipelineGateFailed as exc:
             self.emit_log(f"Stopped at {exc.stage}: {exc.reason}")

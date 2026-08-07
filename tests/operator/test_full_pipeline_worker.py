@@ -34,7 +34,11 @@ def _sync_start(monkeypatch):
 
 
 def _patch_stages(monkeypatch, *, unpublishable=True):
-    monkeypatch.setattr(run_pipeline, "detect_run", lambda a: {"anomalies": 3})
+    # `on_progress` mirrors the real ``tnv.detect.run`` signature. The worker always
+    # supplies a progress callback, so a double that cannot accept one would fail the
+    # run for a reason that has nothing to do with what these tests check.
+    monkeypatch.setattr(run_pipeline, "detect_run",
+                        lambda a, on_progress=None: {"anomalies": 3})
     monkeypatch.setattr(run_pipeline, "analyze_run", lambda a: {"unpublishable": unpublishable})
     monkeypatch.setattr(run_pipeline, "report_generate", lambda a: a / "deliverable" / "report.pdf")
 

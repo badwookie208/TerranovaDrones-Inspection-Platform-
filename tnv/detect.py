@@ -55,6 +55,7 @@ import tomllib
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable, Optional
 
 from thermography.extract.solar import (
     SolarAmbient,
@@ -1046,7 +1047,13 @@ def _summarize_rtk(
 # ---------------------------------------------------------------------------
 
 
-def run(site_dir: Path, *, force: bool = False) -> dict:
+#: on_progress(done, total) — called once per extracted frame. Best-effort: detect
+#: swallows anything it raises rather than losing an hour of work to a display bug.
+ProgressCallback = Callable[[int, int], None]
+
+
+def run(site_dir: Path, *, force: bool = False,
+        on_progress: Optional[ProgressCallback] = None) -> dict:
     """
     Orchestrate thermography solar extraction -> ML solar inference.
 
@@ -1066,6 +1073,11 @@ def run(site_dir: Path, *, force: bool = False) -> dict:
     force
         If True, overwrite a prior run's ``analysis/detect_summary.json``.
         Default False (refuses to overwrite — working agreement #6).
+    on_progress
+        Optional ``(done, total)`` callback, fired once per extracted frame so a
+        caller can show a progress bar over the ~hour this takes. ``total`` is the
+        frame count resolved before extraction starts (1 for the ortho path).
+        Best-effort: anything it raises is logged at debug and the run continues.
 
     Returns
     -------
@@ -1113,6 +1125,7 @@ def run(site_dir: Path, *, force: bool = False) -> dict:
 
     try:
         result = _run_detect_body(
+            on_progress=on_progress,
             site_dir=site_dir,
             cfg=cfg,
             dcfg=dcfg,
@@ -1148,6 +1161,7 @@ def run(site_dir: Path, *, force: bool = False) -> dict:
 
 def _run_detect_body(
     *,
+    on_progress: Optional[ProgressCallback] = None,
     site_dir: Path,
     cfg: dict,
     dcfg: dict,
@@ -1316,6 +1330,10 @@ def _run_detect_body(
         ortho_path = _resolve_path(dcfg["validated_ortho"]["ortho_path"], site_dir)
         _input_path_summary["ortho_path"] = str(ortho_path)
 
+        # One ortho is one extraction: a bar over a single item is noise, so the
+        # total is 1 and the renderer simply completes.
+        expected_frame_total = 1
+
         # OrthoValidationError is NOT caught — it is the thermography agent's
         # intentional hard-fail on a bad ortho.  Let it propagate.
         extraction_iter = extract_ortho(
@@ -1363,6 +1381,10 @@ def _run_detect_body(
             rtk_gate_bypass=rtk_gate["bypass"],
         )
 
+        # What progress is measured against. Known before the first frame is read,
+        # which is what lets the run say "312/1455" rather than counting upward into
+        # the dark.
+        expected_frame_total = len(rjpeg_paths)
         extraction_iter = extract_rjpeg(
             image_paths=rjpeg_paths,
             ambient=ambient,
@@ -1486,6 +1508,16 @@ def _run_detect_body(
                 )
 
             total_extractions += 1
+
+            # Progress. Detect is ~95% of a run's wall clock and used to announce
+            # "starting" and then nothing for an hour, so an operator could not tell
+            # a slow run from a hung one. Best-effort by design: a progress callback
+            # is a display concern and must never be able to sink a detect run.
+            if on_progress is not None:
+                try:
+                    on_progress(total_extractions, expected_frame_total)
+                except Exception:  # pragma: no cover - display must not break work
+                    logger.debug("progress callback failed", exc_info=True)
 
             # Radiometric per-frame stats accumulation (γ.5 follow-up).
             # R-JPEG only — ortho path skips this branch because Terra /
@@ -2012,7 +2044,41 @@ def cli() -> int:
     if not site_dir.is_dir():
         print(f"Not a directory: {site_dir}", file=sys.stderr)
         return 2
-    result = run(site_dir, force=force)
+    # A live one-line bar on the terminal these runs are actually launched from.
+    #
+    # Written to STDERR and only when stderr is a TTY: stdout carries the JSON result
+    # that callers parse, and a carriage-return bar in a redirected log or a CI
+    # transcript is thousands of unreadable lines. Piping the output therefore gets
+    # exactly what it got before.
+    import time
+
+    from tnv.progress import RollingETA, render_bar
+
+    tracker: "dict[str, RollingETA | None]" = {"eta": None}
+    show = False
+    try:
+        show = sys.stderr.isatty()
+    except Exception:      # a replaced stderr need not implement isatty
+        pass
+
+    def _on_progress(done: int, total: int) -> None:
+        eta = tracker["eta"]
+        if eta is None or eta.total != total:
+            eta = tracker["eta"] = RollingETA(total)
+        eta.tick(time.monotonic())
+        # Repaint every frame is wasteful and flickers over SSH; every 5 (and on the
+        # last) keeps it lively without spamming.
+        if done % 5 == 0 or done == total:
+            print("\r" + render_bar(done, total, eta.eta_s), end="",
+                  file=sys.stderr, flush=True)
+
+    # No terminal -> no callback at all, rather than a callback that returns early:
+    # the redirected path then calls run() exactly as it always has, and pays nothing
+    # per frame for a bar nobody will see.
+    result = (run(site_dir, force=force, on_progress=_on_progress) if show
+              else run(site_dir, force=force))
+    if show and tracker["eta"] is not None:
+        print(file=sys.stderr)          # close the bar's line before the JSON
     print(json.dumps(result, indent=2))
     return 0
 
