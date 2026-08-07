@@ -743,12 +743,42 @@ def _is_publishable_extractor_version(ev: str) -> bool:
     return any(ev.endswith(s) for s in PUBLISHABLE_EXTRACTOR_SUFFIXES)
 
 
+#: Flags judged on the RUN-LEVEL FRACTION of frames, not on any single frame.
+#: Value = the fraction that must be EXCEEDED to block.
+#:
+#: 🔑 `scene_temps_implausible` is here because its per-frame form could not tell a
+#: real fault from tight framing, and it was refusing correct flights. Measured
+#: 2026-08-07:
+#:
+#:   block 85 @ Trefl 0.0 (the real fault it was cut from)  -> 100.0% of frames
+#:   block 85 @ Trefl 25.0 (factory default)                ->   7.5%
+#:   block 85 @ Trefl 37.5 / 45.0 (plausible West Texas)    ->   0.0%
+#:   block 072, correct settings, 3 segments                -> 2.5% / 4.4% / 19.3%
+#:
+#: The physics behind the separation: reflected apparent temperature is a PER-RUN
+#: CONSTANT, so a wrong one inverts every frame the same wrong way (100%). Framing
+#: varies frame to frame — block 072 flew at 22.9 m AGL, low enough to fill a frame
+#: edge-to-edge with panel, leaving no cool reference to anchor p01. That is why its
+#: three segments differ threefold under identical settings; a constant error cannot
+#: do that.
+#:
+#: 0.50 sits in the measured gap: 2.6x above the worst good run (19.3%) and 2x below
+#: the fault (100%). ⚠️ KNOWN LIMIT, stated rather than hidden: a MODERATELY wrong
+#: Trefl (25 °C -> 7.5%) stays under the threshold. The per-frame gate could not catch
+#: that either — this is strictly better, not complete. ΔT is near-independent of
+#: Trefl, so the residual harm is to ABSOLUTE temperatures only.
+FRACTION_GATED_FLAGS: dict[str, float] = {
+    "scene_temps_implausible": 0.50,
+}
+
+
 def _build_unpublishable_reasons(
     rich_records: list[SolarDetection],
     seen_extractor_versions: set[str],
     union_quality_flags: set[str],
     total_extractions: int,
     location_id: "Optional[str]" = None,
+    quality_flag_frame_counts: "Optional[dict[str, int]]" = None,
 ) -> list[str]:
     reasons: list[str] = []
 
@@ -807,14 +837,32 @@ def _build_unpublishable_reasons(
             "Upgrade to a production extractor before delivering results."
         )
 
-    # Blocking quality flags — fires regardless of detection count
-    blocking_present = any(f in BLOCKING_FLAGS for f in union_quality_flags)
-    if blocking_present:
-        blocking_fired = sorted(f for f in union_quality_flags if f in BLOCKING_FLAGS)
+    # Blocking quality flags — fires regardless of detection count.
+    #
+    # FRACTION_GATED_FLAGS are excluded here and judged below on the run-level
+    # fraction instead: for those, one frame proves nothing.
+    blocking_now = {f for f in union_quality_flags
+                    if f in BLOCKING_FLAGS and f not in FRACTION_GATED_FLAGS}
+    if blocking_now:
         reasons.append(
             "Blocking quality flag(s) present in extraction: "
-            + ", ".join(blocking_fired)
+            + ", ".join(sorted(blocking_now))
         )
+
+    # Fraction-gated flags. See FRACTION_GATED_FLAGS for the measurement this
+    # threshold comes from.
+    for flag, min_fraction in FRACTION_GATED_FLAGS.items():
+        if flag not in union_quality_flags or total_extractions <= 0:
+            continue
+        n = (quality_flag_frame_counts or {}).get(flag, 0)
+        fraction = n / total_extractions
+        if fraction > min_fraction:
+            reasons.append(
+                f"Quality flag {flag!r} on {n}/{total_extractions} frames "
+                f"({fraction:.0%}) — above the {min_fraction:.0%} run-level "
+                f"threshold, which indicates a per-run calibration fault rather "
+                f"than frame composition."
+            )
 
     # Zero extractions is itself a taint signal
     if total_extractions == 0:
@@ -1422,6 +1470,9 @@ def _run_detect_body(
     raw_anomalies = []
     seen_extractor_versions: set[str] = set()
     seen_quality_flags: set[str] = set()
+    #: Per-flag FRAME counts, not just the union. Needed because some flags are
+    #: only meaningful as a run-level fraction — see FRACTION_GATED_FLAGS.
+    quality_flag_frame_counts: dict[str, int] = {}
     total_extractions: int = 0
     any_blocking_gate_fired: bool = False
 
@@ -1474,6 +1525,9 @@ def _run_detect_body(
             if ev:
                 seen_extractor_versions.add(ev)
             seen_quality_flags.update(extraction.quality_flags)
+            for _flag in extraction.quality_flags:
+                quality_flag_frame_counts[_flag] = (
+                    quality_flag_frame_counts.get(_flag, 0) + 1)
 
             # RTK / accuracy accumulation (gap-review C5). Runs regardless of
             # the blocking-quality-gate outcome below — a frame with a
@@ -1748,6 +1802,7 @@ def _run_detect_body(
         rich_records=rich_records,
         seen_extractor_versions=seen_extractor_versions,
         union_quality_flags=seen_quality_flags,
+        quality_flag_frame_counts=quality_flag_frame_counts,
         total_extractions=total_extractions,
         location_id=(cfg.get("site") or {}).get("location_id"),
     )
@@ -1961,6 +2016,10 @@ def _run_detect_body(
         "unpublishable": unpublishable,
         "unpublishable_reasons": unpublishable_reasons,
         "quality_flags": sorted(seen_quality_flags),
+        # Per-flag FRAME counts. Without these a fraction-gated flag that did
+        # NOT block leaves no trace of how close it came — and "19% of frames
+        # looked implausible" is exactly what an operator should see.
+        "quality_flag_frame_counts": dict(sorted(quality_flag_frame_counts.items())),
         "any_blocking_gate_fired": any_blocking_gate_fired,
         "rtk": rtk_summary,
         # Association DIAGNOSTICS. `detection_count` and `raw_anomaly_count`
