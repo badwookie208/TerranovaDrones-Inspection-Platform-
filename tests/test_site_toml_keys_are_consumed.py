@@ -43,7 +43,18 @@ REPO = Path(__file__).resolve().parent.parent
 CONSUMER_PATHS = ("tnv", "thermography", "ml")
 
 #: Files that WRITE the [acquisition] block.
-WRITER_FILES = ("tnv/wizard/preflight.py", "tnv/wizard/site.py")
+#:
+#: 🔴 `intake_draft.py` was ADDED 2026-08-07, and its absence is why this guard did
+#: not prevent the bug it was written for. It watched the CLI wizard; the key that
+#: stranded is written by the GUI / field-tablet intake, which it never read. So it
+#: reported "every key the intake writes is read by something" while
+#: `irradiance_readings` sat unconsumed in every GUI-created site — a guard green
+#: because it was pointed at the wrong surface, not because the surface was clean.
+WRITER_FILES = (
+    "tnv/wizard/preflight.py",
+    "tnv/wizard/site.py",
+    "terranova_operator/services/intake_draft.py",
+)
 
 #: Keys that legitimately have no consumer, each with the reason. Keep this SHORT —
 #: it is the escape hatch, and a long escape hatch is how the guard stops guarding.
@@ -88,6 +99,9 @@ def _written_acquisition_keys() -> set[str]:
             r'doc\[\s*["\']acquisition["\']\s*\]\s*=\s*\{(.*?)\}', src, re.S
         ):
             keys |= set(re.findall(r'["\'](\w+)["\']\s*:', block))
+        # out["acquisition"]["key"] = ...  — the GUI / field-tablet intake's shape
+        keys |= set(re.findall(
+            r'\[\s*["\']acquisition["\']\s*\]\s*\[\s*["\'](\w+)["\']\s*\]\s*=', src))
     return keys
 
 
@@ -114,18 +128,31 @@ def test_writer_extraction_finds_a_meaningful_number_of_keys():
 
 
 def test_guard_can_actually_fire():
-    """Canary: reproduce the real bug.
+    """Canary: the detector must be able to return BOTH answers.
 
-    ``irradiance_readings`` is the key that was stranded on block-072. It must come
-    back UNCONSUMED, and its sibling ``irradiance_w_per_m2`` must come back CONSUMED.
-    If this inverts, the guard's verdicts are noise.
+    This used ``irradiance_readings`` as its unconsumed example — the real stranded
+    key from block-072. **That key now HAS a consumer** (``tnv/irradiance.py``, 2026-08-07),
+    so the canary moved to a synthetic name, which is the more durable choice: it
+    cannot be invalidated by someone fixing a bug, and it tests the detector rather
+    than the state of the codebase.
     """
     corpus = _consumer_corpus()
-    assert not _is_consumed("irradiance_readings", corpus), (
-        "irradiance_readings now looks consumed — if a real consumer was added, "
-        "update this canary; otherwise the detector is broken"
+    assert not _is_consumed("a_key_no_surface_will_ever_read_xyzzy", corpus), (
+        "the detector calls an absent key consumed — its verdicts are noise"
     )
     assert _is_consumed("irradiance_w_per_m2", corpus)
+
+
+def test_the_block_072_key_is_now_actually_consumed():
+    """🔴 Regression pin for the bug this whole guard exists for.
+
+    ``irradiance_readings`` was written by the intake GUI and the field tablet and
+    read by NOTHING, so a pyranometer reading taken in the field reached site.toml and
+    stopped. ``tnv/irradiance.py`` now resolves it for detect, report and the IEC
+    pre-flight gate. If this goes back to unconsumed, the measurement is stranded
+    again — silently, exactly as before.
+    """
+    assert _is_consumed("irradiance_readings", _consumer_corpus())
 
 
 # --------------------------------------------------------------------------

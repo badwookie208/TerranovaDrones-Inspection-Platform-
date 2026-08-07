@@ -78,6 +78,7 @@ from ml.inference.solar.thermal import (
 logger = logging.getLogger(__name__)
 
 from .audit_log import emit as _audit_emit  # noqa: E402
+from .irradiance import resolve_irradiance_w_per_m2  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # IEC threshold defaults
@@ -276,9 +277,17 @@ def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
         acq = cfg.get("acquisition", {})
         # air_temp_c: use ambient_c_takeoff from [acquisition].
         air_temp_c = float(acq.get("ambient_c_takeoff", 0.0))
-        irradiance = acq.get("irradiance_w_per_m2")
-        if irradiance is not None:
-            irradiance = float(irradiance)
+        # Resolved, not read directly: the intake GUI and the field tablet write the
+        # operator's pyranometer log to `irradiance_readings` and never write this
+        # scalar, so reading the scalar alone stranded a real measurement in every
+        # GUI-created site. An explicit scalar still wins. See tnv/irradiance.py.
+        irradiance, irradiance_provenance = resolve_irradiance_w_per_m2(acq)
+        if irradiance_provenance == "derived_from_readings_min":
+            logger.info(
+                "irradiance %.1f W/m² derived from the [acquisition] readings log "
+                "(flight minimum); no irradiance_w_per_m2 was set",
+                irradiance,
+            )
         wind_avg = acq.get("wind_avg_m_per_s")
         if wind_avg is not None:
             wind_avg = float(wind_avg)
