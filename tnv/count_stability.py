@@ -30,7 +30,12 @@ were arbitrary, so the statistic was too. What is *physical* is the position unc
 non-RTK GPS error is ~1–3 m, and an RTK run's uncertainty is whatever its receiver
 reported. Evaluating the count across **that** band answers a question a customer can
 act on — "how much does this number move within the accuracy we actually have?" — and
-yields a reportable figure like "155 findings, ±17%".
+yields a reportable figure like "134-158 findings across a 1-3 m dedup tolerance".
+
+The human-facing phrasing states that RANGE, not a derived ``±``: the count is not
+centred on its own uncertainty (see :attr:`CountStability.reportable`), and at block
+072's measured spreads a percentage reads like a tolerance on a good number when the
+real message is that the count is a function of the tolerance.
 """
 from __future__ import annotations
 
@@ -52,8 +57,20 @@ class CountStability:
     """How far the clustered count moves across the run's position uncertainty.
 
     ``count_tight`` uses the low end of the band (less merging ⇒ MORE clusters) and
-    ``count_loose`` the high end (more merging ⇒ FEWER). ``band_fraction`` is the
-    spread as a fraction of the band's midpoint — the reportable "±x%".
+    ``count_loose`` the high end (more merging ⇒ FEWER).
+
+    ⚠️ ``band_fraction`` is the FULL-WIDTH spread — ``|tight - loose| / midpoint``,
+    where midpoint is ``(tight + loose) / 2``. It is **not** a ``±``: half of it is.
+    And its denominator is that midpoint, NOT ``count_at_tolerance`` — the two differ
+    whenever the count is convex in tolerance, which it usually is. Block 072 seg 1
+    measured 2257 / 1184 / 653, so the midpoint is 1455 while the count actually in use
+    is 1184; attaching this fraction to 1184 would quote a percentage of a number it
+    was not computed against.
+
+    The definition is deliberately left alone rather than "fixed" to a half-width:
+    ``band_fraction`` is already persisted in shipped ``summary.json`` files, and
+    silently changing what a stored number means makes old and new runs incomparable
+    with nothing to mark the change. Use :attr:`reportable` for anything a human reads.
     """
     tolerance_m: float
     band_low_m: float
@@ -69,10 +86,27 @@ class CountStability:
 
     @property
     def reportable(self) -> str:
-        """A phrasing that states the uncertainty instead of hiding it."""
-        return (f"{self.count_at_tolerance} findings "
-                f"(±{self.band_fraction * 100:.0f}% across "
-                f"{self.band_low_m:g}-{self.band_high_m:g} m dedup tolerance)")
+        """A phrasing that states the uncertainty instead of hiding it.
+
+        States the measured RANGE rather than a derived ``±``. Two reasons:
+
+        * A ``±`` implies the count sits at the centre of its own uncertainty, and it
+          does not — 1184 is not the midpoint of 653-2257. Quoting "1184 ±55%" invites
+          the reader to reconstruct 530-1838, which is not what was measured.
+        * At these spreads the percentage is the wrong unit anyway. "±55%" reads like a
+          tolerance on a good number; "653-2257" makes it obvious the count is a
+          function of the dedup tolerance rather than a property of the site.
+
+        A stable run degrades to the honest short form ("155 findings") rather than
+        printing "155-155".
+        """
+        used = f"{self.count_at_tolerance} findings"
+        if self.count_tight == self.count_loose:
+            return used
+        return (f"{self.count_loose}-{self.count_tight} findings across a "
+                f"{self.band_low_m:g}-{self.band_high_m:g} m dedup tolerance "
+                f"({self.count_at_tolerance} at the {self.tolerance_m:g} m "
+                f"tolerance used)")
 
 
 def derive_tolerance_band_m(
