@@ -133,6 +133,23 @@ class WizardAnswers:
     # value was computed from the flight or estimated by a person, because the
     # two fail in different ways.
     sun_elevation_from_frames: bool = False
+    # True when the operator accepted AMBIENT as the reflected apparent temperature
+    # rather than measuring the sky. Same reason as the flag above: a reader must be
+    # able to tell an ASSUMED radiometric input from a measured one.
+    #
+    # ⚠️ It is an assumption with a KNOWN DIRECTION of error. Reflected apparent
+    # temperature tracks SKY temperature, and a clear dry sky is radiatively far
+    # colder than the air — so Trefl = ambient is right for overcast and too HIGH
+    # under clear sky, which biases computed panel temperatures LOW (~0.5 K per K of
+    # Trefl error, measured on block 85). Block 072 uses it and lands at p50 56.1 °C,
+    # the LOW end of the 55-65 °C NOCT expectation: consistent with a mild
+    # underestimate, and equally consistent with being correct. No independent
+    # temperature reference exists on this platform to tell the two apart.
+    #
+    # Still the safest available default — it cannot produce the 0.0 case (100% of
+    # frames implausible, run blocked) or the 77 °C case, and delta-T, hence detection
+    # and IEC severity, is near-independent of Trefl either way.
+    reflected_temp_from_ambient: bool = False
 
 
 @dataclass(frozen=True)
@@ -402,10 +419,31 @@ def _collect_answers(
         default=emissivity_default,
         min_value=0.0, max_value=1.0,
     )
+    # Reflected apparent temperature. When none is on file, AMBIENT is offered as the
+    # default rather than nothing — because "nothing" becomes 0.0 downstream
+    # (`_build_calibration`), and 0.0 is the value that made 100% of block 85's frames
+    # read implausible. Ambient is never absurd, and delta-T is near-independent of
+    # Trefl, so detection and severity are unaffected either way.
+    #
+    # 🔑 Accepting the default is RECORDED (`reflected_temp_from_ambient`), not
+    # silently absorbed. It is an assumption with a known direction of error, and a
+    # reader of the report is entitled to know a radiometric input was assumed rather
+    # than measured.
+    _existing_trefl = _coerce_float(existing_acq.get("reflected_temp_c"))
+    _ambient = _coerce_float(existing_acq.get("ambient_c_takeoff"))
     reflected = _ask_float(
-        prompt, "A.4 Reflected apparent temperature [°C]",
-        default=_coerce_float(existing_acq.get("reflected_temp_c")),
+        prompt,
+        "A.4 Reflected apparent temperature [°C]"
+        + (" — blank accepts AMBIENT (assumption, will be recorded as such)"
+           if _existing_trefl is None and _ambient is not None else ""),
+        default=_existing_trefl if _existing_trefl is not None else _ambient,
         min_value=-50.0, max_value=80.0,
+    )
+    reflected_from_ambient = bool(
+        _existing_trefl is None
+        and _ambient is not None
+        and reflected is not None
+        and float(reflected) == float(_ambient)
     )
 
     _emit(prompt, "\nIEC §6.2 gating conditions (STOP markers below):\n")
@@ -465,6 +503,7 @@ def _collect_answers(
         wind_gust_m_per_s=wind_gust,
         sun_elevation_deg=sun_elevation,
         sun_elevation_from_frames=sun_from_frames,
+        reflected_temp_from_ambient=reflected_from_ambient,
         post_flight_notes=notes,
         noncompliant_override=bool(allow_noncompliant and bypass_reason.strip()),
         bypass_reason=bypass_reason.strip(),
@@ -852,6 +891,11 @@ def _confirm_write(
             "sun_elevation_deg computed from the frames' GPS + UTCAtExposure "
             "(not typed)"
         )
+    if answers.reflected_temp_from_ambient:
+        print(
+            "reflected_temp_c ASSUMED equal to ambient (sky not measured) — "
+            "delta-T is near-independent of this, absolute temperatures are not"
+        )
     if answers.aircraft_serial:
         label = (
             f"{answers.aircraft_display_name} (s/n {answers.aircraft_serial})"
@@ -999,6 +1043,13 @@ def _project_to_toml(
         acq_block["emissivity"] = float(answers.emissivity)
     if answers.reflected_temp_c is not None:
         acq_block["reflected_temp_c"] = float(answers.reflected_temp_c)
+        # Persisted, not just audited: the report needs to be able to say the
+        # value was assumed. Written only when True so an existing measured
+        # config is never annotated with a claim about how it was obtained.
+        if answers.reflected_temp_from_ambient:
+            acq_block["reflected_temp_from_ambient"] = True
+        else:
+            acq_block.pop("reflected_temp_from_ambient", None)
     if answers.irradiance_w_per_m2 is not None:
         acq_block["irradiance_w_per_m2"] = float(answers.irradiance_w_per_m2)
     if answers.wind_avg_m_per_s is not None:
@@ -1204,6 +1255,11 @@ def _emit_wizard_event(
                 # from the flight's own frames or one a person estimated.
                 "sun_elevation_from_frames": (
                     result.answers.sun_elevation_from_frames
+                ),
+                # Whether the reflected apparent temperature was measured or
+                # assumed equal to ambient. Absolute temperatures depend on it.
+                "reflected_temp_from_ambient": (
+                    result.answers.reflected_temp_from_ambient
                 ),
                 "noncompliant_override": (
                     result.answers.noncompliant_override
