@@ -116,3 +116,29 @@ sites/*
 !sites/example-methane-2026-05-20/
 !sites/example-substation-2026-05-22/
 !sites/permian-demo-block-a-2026-05-18/
+
+# ─────────────────────────────────────────────────────────────────────────────
+# REAL CUSTOMER RECORDS — same exposure as sites/, same treatment.
+#
+# `customers/` holds committed fixtures (`_template`, `acme-energy`) beside real
+# customer records. `customers/permian/` is a real one — customer.toml,
+# CUSTOMER-INTAKE.md, PRE-FLIGHT-INTAKE.md, onboarding notes — with ZERO tracked
+# files.
+#
+# 🔴 Until 2026-08-07 its ONLY protection was a `customers/` line in this clone's
+# `.git/info/exclude`, which is never committed. So it was safe on one machine and
+# stageable on every other. Worse, that same local rule made the exposure invisible:
+# `git status --porcelain customers/` came back clean *because* of it, and this
+# directory was recorded as "verified, no exposure" on the strength of that.
+# ⇒ ask `git status --ignored` when the question is "is anything untracked here".
+#
+# ⚠️ Exact names, not prefixes — for the same reason as sites/ above. `permian`
+# happens not to collide with either fixture today, but a future
+# `acme-energy-<realcustomer>/` would be re-admitted by an `!customers/acme-energy*`
+# pattern. Fail closed: a new committed fixture needs a line here.
+#
+# NOTE: .gitignore never untracks what is already tracked, so both fixtures stay
+# tracked and new files inside them stay stageable.
+customers/*
+!customers/_template/
+!customers/acme-energy/
