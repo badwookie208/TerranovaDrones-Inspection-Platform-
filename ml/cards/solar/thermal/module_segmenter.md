@@ -258,6 +258,36 @@ construction and on purpose.
 | 0.1.0-candidate | 2026-07-16 | `permian_modules_v1` | 0.548 / 0.613 | **SUPERSEDED 2026-08-02.** Retained on disk as lineage. Went blind at faults (45% of elsewhere-recall). |
 | **0.2.0-candidate** | **2026-08-02** | + `block072_rows_v1` | **0.806 / 0.959** | Current default. Fault blindness closed (99%). |
 
+### How 0.2.0 was selected — and which file it actually is
+
+0.2.0 came out of a **two-arm comparison**, both 60 epochs, run 2026-08-02. The
+training records are committed alongside the weights:
+
+| arm | corpora | own-val IoU / P / R | record |
+|---|---|---|---|
+| A | `block072_rows_v1` only | 0.817 / 0.855 / 0.948 | `training_run_module_segmenter_20260802T140706Z.json` |
+| **B — promoted** | both corpora | 0.797 / 0.817 / **0.970** | `training_run_module_segmenter_20260802T142207Z.json` |
+| (timing) | both | 0.318 / 0.318 / 0.998 | 1-epoch smoke run, `...20260802T140120Z.json` — not a result |
+
+⚠️ **Arm A scored HIGHER on its own validation split and was still not chosen.** That
+split is block-072-only, so its numbers are not comparable to B's; B trains on both
+sites' corpora and wins on **recall** (0.970 vs 0.948), which is the metric that
+matters here — a module the segmenter misses is one the crop-to-module head never gets
+to look at. The held-out table above (0.806 / 0.959) is the comparable measurement:
+nine held-out block-072 frames scored through `segment()` at its served threshold.
+
+🔑 **Each record names a checkpoint file you will not find in the repo.** The trainer
+writes `*.new.pt` deliberately, so a run can never land on served weights, and
+`.gitignore` excludes those. Arm B's checkpoint was promoted by copy:
+
+```
+module_segmenter-armB-both.new.pt  ==  module_segmenter-0.2.0-candidate.pt
+sha256 d42c97d98012f779…            (verified byte-identical, 2026-08-07)
+```
+
+Without that line the committed record reads as an experiment that went nowhere,
+rather than as the training provenance for the segmenter now in the `-prod` stack.
+
 ## Reproducing
 
 ```bash

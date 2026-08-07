@@ -1,0 +1,16 @@
+{
+  "_README": "Which training run produced each PROMOTED checkpoint. Needed because the semver is assigned at PROMOTION, not at training: a run's own record self-reports the version it had while training (0.1.0 here), so it cannot identify itself as the provenance for the name it was later given. Verified by sha256 \u2014 the promoted file is a byte-identical copy of the arm's output.",
+  "module_segmenter-0.2.0-candidate.pt": {
+    "promoted_from": "module_segmenter-armB-both.new.pt",
+    "training_record": "training_run_module_segmenter_20260802T142207Z.json",
+    "sha256": "d42c97d98012f77959cbf80e33cf4a98d11642a470a1794940b8fcdb854c6fed",
+    "model": "module_segmenter",
+    "semver": "0.2.0",
+    "selected_over": {
+      "arm": "module_segmenter-armA-block072only.new.pt",
+      "record": "training_run_module_segmenter_20260802T140706Z.json",
+      "why": "Arm A scored higher on its OWN val split (IoU 0.817 vs 0.797) but that split is block-072-only and not comparable. Arm B trains on both corpora and wins on recall (0.970 vs 0.948) \u2014 a module the segmenter misses is one the crop-to-module head never sees."
+    },
+    "verified_at_utc": "2026-08-07"
+  }
+}
