@@ -18,6 +18,7 @@ from ``site.toml``), so "from the SD card" needs no extra operator input — the
 source is already configured at intake.
 """
 
+import time
 import tomllib
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from tnv.progress import RollingETA, format_eta
 from tnv.run_pipeline import DeliverOptions
 
 from terranova_operator.screens.intake_panels._base import (
@@ -78,6 +80,9 @@ class RunInspectionPanel(PipelinePanelBase):
         self._repo_root = repo_root
         self._worker: FullPipelineWorker | None = None
         self._stage_states: dict[str, str] = {}
+        #: Per-stage "312/1455  ~52 min left" tail, and the estimator behind it.
+        self._stage_progress: dict[str, str] = {}
+        self._stage_etas: dict[str, RollingETA] = {}
         self._result: object = None
         self._busy: bool = False
 
@@ -188,6 +193,7 @@ class RunInspectionPanel(PipelinePanelBase):
         )
         worker.log.connect(self._append_log)
         worker.stage_started.connect(self._on_stage_started)
+        worker.stage_progress.connect(self._on_stage_progress)
         worker.stage_finished.connect(self._on_stage_finished)
         worker.gate_stopped.connect(self._on_gate_stopped)
         worker.finished_work.connect(self._on_finished)
@@ -224,7 +230,14 @@ class RunInspectionPanel(PipelinePanelBase):
 
     def _stage_text(self, name: str) -> str:
         state = self._stage_states.get(name, STAGE_STATE_PENDING)
-        return f"  {_STAGE_PREFIX[state]}  {name}"
+        text = f"  {_STAGE_PREFIX[state]}  {name}"
+        # The progress tail belongs to the RUNNING stage only: leaving "1455/1455"
+        # frozen on a finished row reads like the stage is still going.
+        if state == STAGE_STATE_RUNNING:
+            tail = self._stage_progress.get(name)
+            if tail:
+                text += f"   {tail}"
+        return text
 
     def _refresh_stage_row(self, name: str) -> None:
         for row in range(self._stages_list.count()):
@@ -238,7 +251,27 @@ class RunInspectionPanel(PipelinePanelBase):
 
     def _on_stage_started(self, name: str) -> None:
         self._stage_states[name] = STAGE_STATE_RUNNING
+        self._stage_etas.pop(name, None)      # a re-run starts its own estimate
+        self._stage_progress.pop(name, None)
         self._refresh_stage_row(name)
+
+    def _on_stage_progress(self, name: str, done: int, total: int) -> None:
+        """Frame-level progress for the running stage.
+
+        Fires once per frame (~1,500 a run). Repainting a list row that often is
+        wasted work on the UI thread, so the row is rewritten every 10 frames and on
+        the last one — still well under a second between updates at observed rates.
+        """
+        eta = self._stage_etas.get(name)
+        if eta is None or eta.total != total:
+            eta = self._stage_etas[name] = RollingETA(total)
+        eta.tick(time.monotonic())
+        self._stage_progress[name] = (
+            f"{done}/{total}  {format_eta(eta.eta_s)}" if total
+            else f"{done}  {format_eta(eta.eta_s)}"
+        )
+        if done % 10 == 0 or done == total:
+            self._refresh_stage_row(name)
 
     def _on_stage_finished(self, name: str, _payload: object) -> None:
         self._stage_states[name] = STAGE_STATE_DONE

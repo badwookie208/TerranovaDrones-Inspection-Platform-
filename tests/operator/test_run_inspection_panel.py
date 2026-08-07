@@ -29,7 +29,10 @@ def _sync_start(monkeypatch):
 
 
 def _patch_stages(monkeypatch, *, unpublishable=True):
-    monkeypatch.setattr(run_pipeline, "detect_run", lambda a: {"anomalies": 2})
+    # `on_progress` mirrors the real ``tnv.detect.run`` signature — the panel's worker
+    # always supplies one (see test_run_inspection_progress.py).
+    monkeypatch.setattr(run_pipeline, "detect_run",
+                        lambda a, on_progress=None: {"anomalies": 2})
     monkeypatch.setattr(run_pipeline, "analyze_run", lambda a: {"unpublishable": unpublishable})
     monkeypatch.setattr(run_pipeline, "report_generate", lambda a: a / "report.pdf")
 
@@ -112,7 +115,7 @@ def test_run_failure_surfaces_plain_language_not_traceback(
     RAISES (not a gate stop) must surface a plain-language line in the log, never the
     stack trace or the raw exception message."""
 
-    def _boom(_a):
+    def _boom(_a, on_progress=None):
         raise ValueError("synthetic detect failure")
 
     monkeypatch.setattr(run_pipeline, "detect_run", _boom)
