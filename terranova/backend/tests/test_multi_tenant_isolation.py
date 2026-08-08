@@ -154,30 +154,60 @@ async def test_get_by_id_returns_404_cross_org(
     )
 
 
+def _stub_pdf_writer(html_str: str, base_url: str | None) -> bytes:
+    """A PDF writer that does not need WeasyPrint.
+
+    🔴 THIS TEST USED TO SKIP IN CI, AND ONLY IN CI. It called
+    `generate_report` with no `pdf_writer`, which reaches
+    `reporting/renderer.py` → `from weasyprint import HTML`. CI deliberately
+    does not install WeasyPrint (`ci.yml` says so), the resulting ImportError
+    was caught by a bare `except Exception`, and the cross-org assertion below
+    was converted into a skip. It passed locally — where WeasyPrint IS
+    installed — so the gap was invisible from a developer machine.
+
+    ⚠️ And the route is listed in `KNOWN_ISOLATION_COVERED`, so the drift guard
+    was actively certifying this path as isolation-reviewed on the strength of a
+    test that never ran there.
+
+    Mutation that used to survive CI: delete the `Site.organization_id.in_(...)`
+    filter from `report_service.get_report`. Org A could then fetch org B's
+    report — including its S3 PDF URL — by id, with nothing going red.
+
+    ⚠️ The bare `except Exception` was the second half of the problem: it would
+    equally have swallowed a genuine 200-instead-of-404 regression inside
+    `generate_report`. A security test must fail, not skip.
+    """
+    return b"%PDF-1.4\n%stub\n%%EOF\n"
+
+
+@pytest.mark.asyncio
 async def test_get_report_returns_404_cross_org(
-    client, two_org_world, seeded_other_org, admin_headers,
+    client, two_org_world, seeded_other_org, admin_headers, tmp_path,
 ):
     """Reports are nested under inspections. Generate a report on
     org-B's inspection via the service layer (the async enqueue
     endpoint returns a job_id, not a report_id; the worker isn't
-    running in tests), then attempt to fetch it as org-A by report ID."""
+    running in tests), then attempt to fetch it as org-A by report ID.
+
+    The writer and store are stubbed so this exercises the ISOLATION boundary
+    on every machine — the same pattern `test_report_endpoint` and
+    `test_invoice_pdf` already use. No try/except: if report generation breaks,
+    this test must go red rather than quietly stop checking.
+    """
     from app.db.session import AsyncSessionLocal
+    from app.ingestion.storage import LocalStore
     from app.services import report_service
 
     other_org = seeded_other_org[0]
     async with AsyncSessionLocal() as s:
-        try:
-            report = await report_service.generate_report(
-                s,
-                org_id=other_org.id,
-                inspection_id=two_org_world["b"]["inspection_id"],
-                generated_by=None,
-            )
-        except Exception as e:
-            pytest.skip(
-                f"report generation raised {type(e).__name__}; "
-                f"isolation check skipped (not a multi-tenant concern). {e}"
-            )
+        report = await report_service.generate_report(
+            s,
+            org_id=other_org.id,
+            inspection_id=two_org_world["b"]["inspection_id"],
+            generated_by=None,
+            store=LocalStore(tmp_path),
+            pdf_writer=_stub_pdf_writer,
+        )
     r = await client.get(f"/api/v1/reports/{report.id}", headers=admin_headers)
     assert r.status_code == 404, (
         f"GET /api/v1/reports/{report.id} as org-A leaked org-B report: "
