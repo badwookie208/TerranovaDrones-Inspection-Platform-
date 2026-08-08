@@ -3,8 +3,19 @@
 Strategy:
 - Env vars set BEFORE app modules import (so the engine binds to the test DB
   and AUTH_DEV_BYPASS is on).
-- Schema created once per session via `Base.metadata.create_all`. We do not
-  run Alembic in tests — migrations get a separate `integration` marker test.
+- Schema built once per session by RUNNING THE MIGRATIONS — the same
+  `alembic upgrade head` Render runs as its preDeployCommand.
+
+  🔴 It used to be `Base.metadata.create_all`, and that made the suite test a
+  schema that exists nowhere. Tests ran against exactly what the models
+  declare; production ran the migrations and got something else. Nothing
+  compared them, so 34 differences accumulated over 29 migrations unseen —
+  including 23 timestamp columns that are naive in production while every test
+  saw them as timezone-aware (#578, and `alembic/drift_baseline.txt`). A model
+  change with no migration passed the entire suite and 500'd on deploy.
+
+  The shortcut was faster; the cost was that green said nothing about the
+  thing that ships.
 - Each test truncates all tables before running, then creates the org/users
   it needs via the `seeded_org` fixture.
 
@@ -14,6 +25,9 @@ postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_test).
 from __future__ import annotations
 
 import os
+import pathlib
+import subprocess
+import sys
 from uuid import uuid4
 
 # IMPORTANT: env must be set before importing app.*
@@ -55,16 +69,47 @@ def event_loop():
     loop.close()
 
 
+def _run_migrations() -> None:
+    """`alembic upgrade head`, in a subprocess, against DATABASE_URL.
+
+    A subprocess rather than `alembic.command.upgrade` because alembic's env.py
+    ends in `asyncio.run(...)`, which cannot nest inside the loop pytest-asyncio
+    is already running. Shelling out also means the suite executes the EXACT
+    command Render runs at deploy time — which is the property this whole change
+    exists to buy.
+    """
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(pathlib.Path(__file__).resolve().parent.parent),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "alembic upgrade head failed while building the test schema.\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+
+
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def setup_database():
-    """Create schema and seed defect_types once per test session."""
+    """Build the schema from the MIGRATIONS, then seed, once per session."""
+    # Clean slate first: `alembic upgrade head` starts from nothing, and a
+    # schema left by a create_all-era run would make it fail at 0001. Dropping
+    # the schema takes the postgis extension with it — migration 0001 recreates
+    # it, which is exactly what happens on a fresh production database.
     async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+    await engine.dispose()
+
+    _run_migrations()
+
     yield
+
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
     await engine.dispose()
 
 
