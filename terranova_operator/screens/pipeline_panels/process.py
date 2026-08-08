@@ -12,6 +12,13 @@ Stage progress + log + cancel mirrors the wizard implementation —
 same signal contract, same icons.
 """
 
+import logging
+
+# Module-level, defined once, above every use. An undefined `logger` inside an
+# `except` raises NameError and takes down the very path it was protecting —
+# that shipped once already (#558) and survived review plus a green suite.
+logger = logging.getLogger(__name__)
+
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -165,6 +172,19 @@ class ProcessPipelinePanel(PipelinePanelBase):
         # set_site means the panel reflects the most-recent run's
         # calibration events when the operator expands it.
         self._ai_panel.set_site(site_dir, repo_root=self._repo_root)
+
+    def shutdown(self) -> None:
+        """Forward the app-close teardown to the embedded assistant panel.
+
+        `InspectionIntakeScreen.shutdown_panels` walks the pipeline panels and
+        calls `shutdown()` on each; the assistant lives INSIDE this one, so
+        without this hop its worker thread is never stopped and Qt prints
+        "QThread: Destroyed while thread is still running" on the way out.
+        """
+        try:
+            self._ai_panel.shutdown()
+        except Exception:  # noqa: BLE001 - closing must not be blockable
+            logger.warning("assistant panel did not shut down", exc_info=True)
 
     def reset_for_new_site(self) -> None:
         """Same per-run state as the Run panel: the log and status line are

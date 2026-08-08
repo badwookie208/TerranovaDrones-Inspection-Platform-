@@ -40,6 +40,11 @@ from PySide6.QtWidgets import (
 )
 
 from terranova_operator.screens.approval_dialog import build_approval_gate
+from terranova_operator.workers.assistant_worker import (
+    ApprovalBridge,
+    AssistantAskWorker,
+    AssistantLoopWorker,
+)
 from terranova_operator.screens.intake_panels._base import make_card, make_section_header
 from terranova_operator.services.assistant_context import (
     AssistantContext,
@@ -103,6 +108,10 @@ class AIAssistantPanel(QWidget):
     #: response (success or unavailable) for the parent screen to log
     #: or refresh related widgets if desired.
     explainFinished = Signal(object)
+    #: Emitted with the AssistantRunResult when the tool loop finishes, or
+    #: None if it failed. `ask_assistant` used to RETURN the result; it now
+    #: starts a worker and cannot, so this is how callers observe the outcome.
+    askFinished = Signal(object)
 
     section_title = "AI assistant"
 
@@ -120,6 +129,9 @@ class AIAssistantPanel(QWidget):
         self._snapshot: ContextSnapshot | None = None
         self._last_assistant_result: AssistantRunResult | None = None
         self._last_assistant_context: AssistantContext | None = None
+        #: The in-flight worker, or None. One at a time by construction.
+        self._worker = None
+        self._approval_bridge = None
         # Suggested-action buttons rebuilt per set_site / per snapshot.
         # Tracked in a list so the rebuilder can tear them down cleanly.
         self._suggestion_buttons: list[QPushButton] = []
@@ -336,13 +348,31 @@ class AIAssistantPanel(QWidget):
                 history_turn_count=0,
             )
 
-        result = run_assistant_loop(
-            client=client,
-            request=request,
-            tools=tools,
+        # 🔴 THIS USED TO RUN INLINE, ON THE GUI THREAD. `run_assistant_loop`
+        # makes up to DEFAULT_MAX_ROUNDS sequential API calls, so the window
+        # froze for the whole conversation — unmovable, uncloseable, no cancel,
+        # and (until `DEFAULT_REQUEST_TIMEOUT_S`) up to 600 s per call.
+        #
+        # 🔑 The gate is wrapped in an ApprovalBridge, not passed raw: the loop
+        # calls it synchronously from the worker thread, and it shows a modal
+        # QDialog, which may only be touched on the GUI thread.
+        self._approval_bridge = ApprovalBridge(build_approval_gate(self), self)
+        worker = AssistantLoopWorker(
+            client, request, tools,
             audit_emit=self._build_audit_emit(ctx),
-            approval_gate=build_approval_gate(self),
+            approval_gate=self._approval_bridge.ask,
+            parent=self,
         )
+        self._worker = worker
+        self._set_busy(True, "Thinking…")
+        worker.finished_work.connect(
+            lambda result, c=ctx: self._on_assistant_finished(result, c))
+        worker.failed.connect(self._on_assistant_failed)
+        worker.start()
+        return None
+
+    def _on_assistant_finished(self, result, ctx) -> None:
+        self._set_busy(False)
         self._last_assistant_result = result
 
         if self._site_dir is not None and result.last_response is not None:
@@ -364,7 +394,16 @@ class AIAssistantPanel(QWidget):
             )
 
         self._render_assistant_result(result, ctx)
-        return result
+        self.askFinished.emit(result)
+
+    def _on_assistant_failed(self, exc_type: str, tb: str) -> None:
+        """A worker-side crash must reach the operator. Qt would otherwise drop
+        it: the old inline call at least raised into a slot, and even that was
+        swallowed to a stderr that is None under pythonw."""
+        logger.warning("assistant loop failed: %s%s%s", exc_type, chr(10), tb)
+        self._set_busy(False)
+        self._status_label.setText(f"Assistant failed: {exc_type}")
+        self.askFinished.emit(None)
 
     def explain_calibration_warnings(self) -> None:
         """Trigger an AI assistance call. Idempotent; safe to click
@@ -389,7 +428,22 @@ class AIAssistantPanel(QWidget):
         client = get_client_for(
             context.sensitivity_class, tenant_dir=context.tenant_dir
         )
-        response = client.ask(context.request)
+        worker = AssistantAskWorker(client, context.request, parent=self)
+        self._worker = worker
+        self._set_busy(True, "Asking…")
+        worker.finished_work.connect(
+            lambda response, c=context: self._on_explain_finished(response, c))
+        worker.failed.connect(self._on_explain_failed)
+        worker.start()
+
+    def _on_explain_failed(self, exc_type: str, tb: str) -> None:
+        logger.warning("assistant explain failed: %s%s%s", exc_type, chr(10), tb)
+        self._set_busy(False)
+        self._status_label.setText(f"Assistant failed: {exc_type}")
+        self.explainFinished.emit(None)
+
+    def _on_explain_finished(self, response, context) -> None:
+        self._set_busy(False)
         self._last_response = response
 
         emit_query_event(
@@ -432,6 +486,44 @@ class AIAssistantPanel(QWidget):
     # ------------------------------------------------------------------
     # Test affordances
     # ------------------------------------------------------------------
+
+    def is_busy(self) -> bool:
+        """True while an assistant call is in flight on a worker thread."""
+        return self._worker is not None and self._worker.isRunning()
+
+    def _set_busy(self, busy: bool, message: str = "") -> None:
+        """Disable the two entry points while a call is in flight.
+
+        Not merely cosmetic: without it a second click starts a second worker,
+        the first result is overwritten by whichever finishes last, and the
+        audit chain gains two `ai_assistance.query` events for one visible
+        answer. The old inline call was serialised by the frozen UI — the freeze
+        was the concurrency control.
+        """
+        self._ask_btn.setEnabled(not busy)
+        self._explain_btn.setEnabled(not busy)
+        self._question_input.setEnabled(not busy)
+        if busy:
+            self._status_label.setText(message)
+        if not busy:
+            self._worker = None
+            self._refresh_enablement()
+
+    def shutdown(self) -> None:
+        """Stop waiting on a call when the app is closing.
+
+        A QThread still running at interpreter shutdown prints
+        "QThread: Destroyed while thread is still running" and can crash on the
+        way out; #566 established that panels get an explicit teardown.
+        """
+        worker = self._worker
+        if worker is None:
+            return
+        try:
+            worker.cancel()
+            worker.wait(2000)
+        except Exception:  # noqa: BLE001 — closing must not be blockable
+            logger.warning("assistant worker did not stop cleanly", exc_info=True)
 
     def last_response(self) -> AskResponse | None:
         return self._last_response

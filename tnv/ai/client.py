@@ -49,6 +49,22 @@ DEFAULT_MODEL = "claude-sonnet-4-6"
 DEFAULT_MAX_TOKENS = 1024
 HISTORY_TURNS_MAX = 8
 
+#: Seconds before an API call is abandoned.
+#:
+#: 🔴 NOTHING PASSED A TIMEOUT, so every call inherited the SDK default of
+#: **600 s**. The operator GUI called this straight from a Qt slot, and the
+#: assistant loop makes up to ``DEFAULT_MAX_ROUNDS`` calls in sequence — so one
+#: stalled connection could freeze the whole application for ten minutes, and a
+#: stalled tool loop for considerably longer, with no cancel and nothing on
+#: screen to say anything was wrong.
+#:
+#: 90 s clears a slow-but-real answer by a wide margin (observed latencies are
+#: single-digit seconds; a long tool-use turn is tens) while bounding the damage
+#: of a dead connection. The failure path already exists and is graceful: the SDK
+#: raises, the ``except`` below catches, and the caller gets
+#: ``unavailable=True, reason="api_call_failed"``.
+DEFAULT_REQUEST_TIMEOUT_S = 90.0
+
 UnavailableReason = Literal[
     "sdk_missing",
     "api_key_missing",
@@ -249,7 +265,7 @@ class ClaudeAPIClient(LLMClient):
 
         started = time.monotonic()
         try:
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(timeout=DEFAULT_REQUEST_TIMEOUT_S)
             response = client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
@@ -353,7 +369,7 @@ class ClaudeAPIClient(LLMClient):
 
         started = time.monotonic()
         try:
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(timeout=DEFAULT_REQUEST_TIMEOUT_S)
             response = client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
