@@ -27,6 +27,7 @@ import pytest
 
 from tnv import detect as detect_mod
 from tnv.detect import (
+    FRACTION_GATED_FLAGS,
     PUBLISHABLE_EXTRACTOR_SUFFIXES,
     PUBLISHABLE_STAGE_SUFFIXES,
     _build_ambient,
@@ -206,9 +207,35 @@ def test_unpublishable_reasons_flags_non_prod_extractor() -> None:
     assert any("scaffold" in r for r in reasons)
 
 
-def test_unpublishable_reasons_flags_blocking_quality_flag() -> None:
+def _a_presence_blocking_flag() -> str:
+    """A blocking flag whose mere PRESENCE blocks publication.
+
+    🔴 These two tests used to sample with ``next(iter(BLOCKING_FLAGS))``, and a
+    frozenset of strings iterates in PYTHONHASHSEED order — so the flag under
+    test was drawn fresh on every CI run. Roughly one run in eight drew
+    ``scene_temps_implausible``, which #562 changed to gate on RUN FRACTION
+    rather than presence (Trefl is a per-run constant: a real fault flags 100%
+    of frames, a framing artefact 2.5-19.3%). Presence alone stopped being a
+    reason, and these tests failed red on whatever unrelated PR was open.
+
+    Excluding the fraction-gated flags makes the sample both deterministic and
+    actually about the behaviour named in the test. The fraction gate has its
+    own coverage in ``test_scene_check_gates_on_run_fraction.py``, which passes
+    the frame counts these tests deliberately do not.
+    """
     from thermography.extract.solar import BLOCKING_FLAGS
-    a_blocking = next(iter(BLOCKING_FLAGS))
+
+    candidates = sorted(set(BLOCKING_FLAGS) - set(FRACTION_GATED_FLAGS))
+    assert candidates, (
+        "every blocking flag is now fraction-gated, so presence alone blocks "
+        "nothing and these tests no longer assert anything — rewrite them "
+        "against quality_flag_frame_counts rather than deleting this guard"
+    )
+    return candidates[0]
+
+
+def test_unpublishable_reasons_flags_blocking_quality_flag() -> None:
+    a_blocking = _a_presence_blocking_flag()
     reasons = _build_unpublishable_reasons(
         rich_records=[_fake_detection("hotspot_unet-0.1.0-prod")],
         seen_extractor_versions={"solar-0.1.0-prod"},
@@ -217,6 +244,29 @@ def test_unpublishable_reasons_flags_blocking_quality_flag() -> None:
     )
     assert any("Blocking quality flag" in r for r in reasons)
     assert any(a_blocking in r for r in reasons)
+
+
+def test_a_fraction_gated_flag_does_not_block_on_presence_alone() -> None:
+    """The inverse of the flake above, stated on purpose.
+
+    ``scene_temps_implausible`` in the union set is NOT a reason by itself —
+    #562 made it depend on the share of frames carrying it, because framing
+    artefacts raise it on a minority of frames while a genuine fault raises it
+    on all of them. Sampling that flag into a presence test asserted the
+    opposite of the shipped behaviour, and only intermittently. Pinning it here
+    means the next person to add a fraction-gated flag sees why the helper
+    excludes them, in the file where the mistake was made.
+    """
+    for flag in FRACTION_GATED_FLAGS:
+        reasons = _build_unpublishable_reasons(
+            rich_records=[_fake_detection("hotspot_unet-0.1.0-prod")],
+            seen_extractor_versions={"solar-0.1.0-prod"},
+            union_quality_flags={flag},
+            total_extractions=1,
+        )
+        assert not any(flag in r for r in reasons), (
+            f"{flag} blocked on presence alone; it is fraction-gated"
+        )
 
 
 def test_unpublishable_reasons_flags_zero_extractions() -> None:
@@ -230,8 +280,7 @@ def test_unpublishable_reasons_flags_zero_extractions() -> None:
 
 
 def test_unpublishable_reasons_multiple_issues_accumulate() -> None:
-    from thermography.extract.solar import BLOCKING_FLAGS
-    a_blocking = next(iter(BLOCKING_FLAGS))
+    a_blocking = _a_presence_blocking_flag()
     reasons = _build_unpublishable_reasons(
         rich_records=[_fake_detection("hotspot_unet-0.1.0-scaffold")],
         seen_extractor_versions={"solar-0.1.0-scaffold"},
