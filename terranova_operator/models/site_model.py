@@ -14,6 +14,12 @@ screen, not on the model.
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
+from terranova_operator.models._sortable import (
+    SortableTableModel,
+    as_float,
+    as_text,
+)
+
 from terranova_operator.services.customers import Site
 
 COLUMN_NAME = 0
@@ -33,10 +39,29 @@ _HEADERS: tuple[str, ...] = (
 )
 
 
-class SiteTableModel(QAbstractTableModel):
+class SiteTableModel(SortableTableModel):
     def __init__(self, sites: list[Site] | None = None, parent=None) -> None:
         super().__init__(parent)
         self._sites: list[Site] = list(sites or [])
+
+    #: Capacity renders as `f"{x:g}"`, so a TEXT sort puts 10 before 9.
+    SORT_KEYS = {
+        COLUMN_NAME: lambda s: as_text(s.name or s.short_id),
+        COLUMN_FLIGHT_DATE: lambda s: as_text(s.flight_date),   # ISO -> lexical
+        # ⚠️ `data()` renders BLANK for a falsy capacity — 0.0 is this codebase's
+        # not-recorded sentinel. The key has to agree, or a cell that LOOKS
+        # empty sorts among the numbers and the column reads as nonsense.
+        COLUMN_CAPACITY_MW: lambda s: as_float(s.capacity_mw) or None,
+        COLUMN_LOCATION: lambda s: as_text(s.location),
+        COLUMN_AIRCRAFT: lambda s: as_text(s.aircraft),
+        COLUMN_SHORT_ID: lambda s: as_text(s.short_id),
+    }
+
+    def _rows(self) -> list:
+        return self._sites
+
+    def _set_rows(self, rows: list) -> None:
+        self._sites = list(rows)
 
     def set_sites(self, sites: list[Site]) -> None:
         self.beginResetModel()

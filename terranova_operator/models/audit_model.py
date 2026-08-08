@@ -9,6 +9,12 @@ and errors stand out when scanning a long log.
 """
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+
+from terranova_operator.models._sortable import (
+    SortableTableModel,
+    as_float,
+    as_text,
+)
 from PySide6.QtGui import QBrush, QColor
 
 COLUMN_TIMESTAMP = 0
@@ -38,10 +44,27 @@ _SEVERITY_COLOR: dict[str, QColor] = {
 }
 
 
-class AuditTableModel(QAbstractTableModel):
+class AuditTableModel(SortableTableModel):
     def __init__(self, events: list[dict] | None = None, parent=None) -> None:
         super().__init__(parent)
         self._events: list[dict] = list(events or [])
+
+    #: Events are plain dicts off the audit log, so every key goes through
+    #: `.get` — a missing field must sort, not raise.
+    SORT_KEYS = {
+        COLUMN_TIMESTAMP: lambda e: as_text(e.get("timestamp_utc")),
+        COLUMN_SEVERITY: lambda e: as_text(e.get("severity")),
+        COLUMN_DOMAIN: lambda e: as_text(e.get("domain")),
+        COLUMN_EVENT_TYPE: lambda e: as_text(e.get("event_type")),
+        COLUMN_ACTOR: lambda e: as_text(e.get("actor")),
+        COLUMN_SITE: lambda e: as_text(e.get("site_id")),
+    }
+
+    def _rows(self) -> list:
+        return self._events
+
+    def _set_rows(self, rows: list) -> None:
+        self._events = list(rows)
 
     def set_events(self, events: list[dict]) -> None:
         self.beginResetModel()
