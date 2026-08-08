@@ -154,7 +154,10 @@ def test_explain_click_bcsi_routes_to_unavailable(qtbot, tmp_path):
     site_dir = _seed_site(tmp_path, vertical="substation")
     _seed_iec_warning(site_dir)
     panel.set_site(site_dir, repo_root=tmp_path)
-    panel.explain_calibration_warnings()
+    # Runs on a worker thread now (it used to block the GUI thread, for up to
+    # 600 s per call before the timeout landed). The signal already existed.
+    with qtbot.waitSignal(panel.explainFinished, timeout=5000):
+        panel.explain_calibration_warnings()
     response = panel.last_response()
     assert response is not None
     assert response.unavailable is True
@@ -184,7 +187,10 @@ def test_explain_click_solar_no_api_key_routes_to_unavailable(
     site_dir = _seed_site(tmp_path)
     _seed_iec_warning(site_dir)
     panel.set_site(site_dir, repo_root=tmp_path)
-    panel.explain_calibration_warnings()
+    # Runs on a worker thread now (it used to block the GUI thread, for up to
+    # 600 s per call before the timeout landed). The signal already existed.
+    with qtbot.waitSignal(panel.explainFinished, timeout=5000):
+        panel.explain_calibration_warnings()
     response = panel.last_response()
     assert response is not None
     assert response.unavailable is True
@@ -288,7 +294,9 @@ def test_ask_assistant_substation_route_to_unavailable(
     qtbot.addWidget(panel)
     site_dir = _seed_site(tmp_path, vertical="substation")
     panel.set_site(site_dir, repo_root=tmp_path)
-    result = panel.ask_assistant("what is going on?")
+    with qtbot.waitSignal(panel.askFinished, timeout=5000) as blocker:
+        panel.ask_assistant("what is going on?")
+    result = blocker.args[0]
     assert result is not None
     assert result.unavailable is True
     assert result.reason == "backend_not_yet_wired"
@@ -304,7 +312,9 @@ def test_ask_assistant_solar_no_api_key_routes_to_unavailable(
     qtbot.addWidget(panel)
     site_dir = _seed_site(tmp_path)
     panel.set_site(site_dir, repo_root=tmp_path)
-    result = panel.ask_assistant("what is going on?")
+    with qtbot.waitSignal(panel.askFinished, timeout=5000) as blocker:
+        panel.ask_assistant("what is going on?")
+    result = blocker.args[0]
     assert result is not None
     assert result.unavailable is True
     assert result.reason == "tenant_not_opted_in"
