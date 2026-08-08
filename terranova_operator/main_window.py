@@ -31,6 +31,12 @@ from PySide6.QtWidgets import (
 )
 
 from terranova_operator.__version__ import __version__
+
+# Module-level, above every use. `import logging` was already here but no
+# logger was ever bound, so a `logger.warning` inside an `except` would raise
+# NameError and take down the path it was protecting — the #558 bug. Second
+# time this file pattern has bitten in one session (see process.py).
+logger = logging.getLogger(__name__)
 from terranova_operator.navigation import NAV_ENTRIES
 from terranova_operator.screens.aircraft import AircraftScreen
 from terranova_operator.screens.audit import AuditScreen
@@ -147,7 +153,7 @@ class MainWindow(QMainWindow):
             screen.setObjectName(f"screen-{entry.screen_id}")
             self._stack_index_by_id[entry.screen_id] = self._stack.addWidget(screen)
 
-        self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
+        self._nav.currentRowChanged.connect(self._on_nav_changed)
         self._nav.setCurrentRow(0)
 
         layout.addWidget(nav_container)
@@ -179,6 +185,31 @@ class MainWindow(QMainWindow):
         label.setFixedWidth(_NAV_RAIL_WIDTH)
         label.setContentsMargins(12, 16, 12, 16)
         return label
+
+    def _on_nav_changed(self, index: int) -> None:
+        """Switch screens, and let the incoming one re-read from disk.
+
+        🔴 Every screen is constructed ONCE at startup and was never rebuilt, so
+        anything reading a list at construction time showed a snapshot of the
+        moment the app launched. Add a customer on the Customers screen, switch
+        to intake, and it was not in the picker — with no indication why and no
+        fix short of restarting.
+
+        Best-effort per screen: one that cannot refresh must still be reachable,
+        so a failure is logged and navigation proceeds. Under pythonw the log
+        file is the only place that can go (#565).
+        """
+        self._stack.setCurrentIndex(index)
+        screen = self._stack.widget(index)
+        for name in ("reload_reference_data", "refresh"):
+            fn = getattr(screen, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001 - navigation must not be blockable
+                    logger.warning("%s failed on %s", name,
+                                   type(screen).__name__, exc_info=True)
+                return
 
     def _wire_cross_screen_signals(self) -> None:
         self.customers_screen.customerSelected.connect(self._goto_sites_for)
