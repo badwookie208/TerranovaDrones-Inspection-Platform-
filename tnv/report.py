@@ -27,6 +27,7 @@ import tomllib  # Python 3.11+
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from tnv.ground_truth import load_ground_truth
 from tnv.irradiance import resolve_irradiance_w_per_m2
 
 
@@ -210,7 +211,35 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
             "measured": f"{emissivity}",
             "passed": True,
         },
+        *_ground_truth_rows(acq),
     ]
+
+
+def _ground_truth_rows(acq: dict) -> list:
+    """The flight's independent temperature reference, when one was taken.
+
+    Rendered only when captured — IEC TS 62446-3 does not require it, so an
+    absent reading is not a failure and must not print a row that reads like
+    one. (Contrast the rows above, which the standard DOES require and which
+    therefore print a failure when unmeasured.)
+
+    ``passed`` follows INDEPENDENCE, not agreement: this table records what was
+    measured, and nothing here has compared the reading to the imagery yet. An
+    IR-gun reading applies the same emissivity assumption as the camera, so it
+    is marked not-passed with the reason on the row — otherwise a reader sees a
+    tick next to "reference reading" and concludes absolute temperatures were
+    verified, which is exactly the claim this platform is not yet entitled to
+    make.
+    """
+    reading = load_ground_truth(acq)
+    if reading is None:
+        return []
+    return [{
+        "parameter": "Independent temperature reference",
+        "required": "Contact reading on a named module (optional; not required by IEC)",
+        "measured": reading.describe(),
+        "passed": reading.is_independent,
+    }]
 
 
 def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
