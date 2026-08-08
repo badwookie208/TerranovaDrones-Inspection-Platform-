@@ -84,6 +84,10 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._items: list = []                      # list[ReviewItem]
         self._total_flagged: int = 0                 # full count before the top-N cap
         self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
+        #: True when `_pending` holds verdicts not yet on disk. Drives the flush
+        #: on navigation / rebind / close — see `_flush_unsaved`. Overlaying a
+        #: verdict that came FROM disk does not set it; only operator edits do.
+        self._dirty: bool = False
         self._current: Optional[int] = None
         # Canonical (slug, label) IEC classes for the class picker.
         try:
@@ -180,11 +184,76 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         super().set_site(short_id, vertical)
         self.refresh()
 
+    def reset_for_new_site(self) -> None:
+        """Rebinding to a different site: flush first, then drop the state.
+
+        ``PipelinePanelBase.set_site`` calls this BEFORE assigning the new
+        short_id, so ``_resolved_site_dir()`` still points at the site whose
+        verdicts these are — the flush lands in the right directory. Clearing
+        afterwards is what stops one site's labels leaking onto another.
+        """
+        self._flush_unsaved()
+        self._pending = {}
+        self._dirty = False
+
+    def shutdown(self) -> None:
+        """Called by the shell's ``closeEvent``. Last chance before the process
+        goes away — an operator who adjudicates and then closes the window has
+        done nothing wrong."""
+        self._flush_unsaved()
+
+    def has_unsaved_adjudications(self) -> bool:
+        return self._dirty
+
+    def _flush_unsaved(self) -> dict[str, dict]:
+        """Persist verdicts the operator has not explicitly saved.
+
+        Returns the pending map when it could NOT be written, so the caller can
+        keep it on screen rather than discarding work into a failed save.
+        ``save()`` already merges over what is on disk and raises its own
+        operator-facing dialog on failure, so this is a thin, quiet wrapper:
+        nothing to flush is the common case and must not touch the disk at all.
+        """
+        if not self._dirty:
+            return {}
+        carried = dict(self._pending)
+        if self.save() is None:          # save() has already told the operator
+            return carried
+        self._dirty = False
+        return {}
+
     def refresh(self) -> None:
+        # 🔴 THIS METHOD USED TO BEGIN BY DISCARDING THE OPERATOR'S WORK.
+        #
+        # `self._pending = {}` below is unconditional, and the shell calls
+        # `refresh()` on EVERY entry into a pipeline panel
+        # (`InspectionIntakeScreen._on_section_changed`). So adjudicating
+        # twenty detections, clicking Punchlist to check a number, and clicking
+        # back discarded all twenty — silently, with the stats line quietly
+        # resetting to "0 adjudicated · 20 left". Driven before this fix:
+        #
+        #     adjudicated             : 20
+        #     after one sub-nav click : 0
+        #
+        # This is the one screen whose output is irreplaceable human labour —
+        # every verdict is a field-defect label the train-detectors arc exists
+        # to collect — and it had no unsaved-work protection of any kind.
+        #
+        # 🔑 The fix is to PERSIST rather than to guard. Adjudications live in
+        # their own `adjudications.json` and `save()` merges over what is
+        # already there, so writing partial work is harmless and idempotent —
+        # there is no "discard my labels" workflow for an early save to break.
+        # Guarding `refresh()` instead would have left the same work exposed to
+        # a site rebind, a close, or a crash.
+        carried = self._flush_unsaved()
+
         site_dir = self._resolved_site_dir()
         self._items = []
         self._total_flagged = 0
-        self._pending = {}
+        # Anything the flush could not write stays in the panel and stays dirty,
+        # so the reload never becomes the thing that loses it.
+        self._pending = dict(carried)
+        self._dirty = bool(carried)
         self._current = None
         self._items_list.clear()
 
@@ -213,7 +282,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             verdict_class = rec.get("verdict_class") if isinstance(rec, dict) else None
             # Only overlay a VALID verdict — a malformed/wrong-typed one (schema drift
             # or a hand-edited file) is ignored, not allowed to crash the detail combos.
-            if verdict in VERDICTS:
+            # A carried verdict is NEWER than the file (the write is what failed),
+            # so disk must not overwrite it.
+            if verdict in VERDICTS and it.detection_id not in carried:
                 self._pending[it.detection_id] = {
                     "verdict": verdict,
                     "verdict_class": verdict_class if verdict == "confirmed" else None,
@@ -256,6 +327,12 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                 "verdict": verdict,
                 "verdict_class": verdict_class if verdict == "confirmed" else None,
             }
+        # Every route into a verdict change lands here — the combos, the tests,
+        # and any future keyboard shortcut — so this is the one place the dirty
+        # flag needs setting. CLEARING a verdict counts: the removal is itself
+        # unsaved work, and `save()` is authoritative for loaded ids, so the
+        # flush is what makes the deletion stick.
+        self._dirty = True
         self._refresh_row_for(detection_id)
         if detection_id == self.current_detection_id():
             self._load_detail(self._current)  # keep combos in sync
@@ -297,6 +374,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             )
             return None
 
+        self._dirty = False
         n = len(self._pending)
         self._status_label.setText(f"Saved {n} adjudication{'s' if n != 1 else ''}.")
         return out
