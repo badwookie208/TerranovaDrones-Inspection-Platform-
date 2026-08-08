@@ -163,6 +163,65 @@ jobs:
         # loop-scope hang that #161 fixed before it eats a CI minute budget.
         run: pytest tests/ --timeout=60 --timeout-method=thread --verbose
 
+  migration-drift:
+    # The models and the migrations had drifted 34 ways over 29 migrations
+    # before anything compared them (2026-08-08). The reason is structural: the
+    # backend test suite builds its schema with `Base.metadata.create_all`, so
+    # tests run against exactly what the models declare while production runs
+    # the migrations and gets something else. A model change with no migration
+    # therefore passes every test and 500s on deploy.
+    #
+    # Own job, own database: it needs a schema built by `alembic upgrade head`,
+    # which is NOT what the pytest job's database contains.
+    name: migration drift (terranova/backend)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terranova/backend
+    services:
+      postgres:
+        image: postgis/postgis:15-3.4
+        env:
+          POSTGRES_USER: terranova
+          POSTGRES_PASSWORD: terranova
+          POSTGRES_DB: terranova_drift
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U terranova -d terranova_drift"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: terranova/backend/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+
+      - name: Build the schema the way production does
+        env:
+          DATABASE_URL: postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_drift
+          ENV: test
+        # This is the same command Render runs as its preDeployCommand, so a
+        # migration that cannot apply fails here rather than mid-deploy.
+        run: alembic upgrade head
+
+      - name: Compare the migrated schema against the models
+        env:
+          DATABASE_URL: postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_drift
+          ENV: test
+        run: python scripts/check_migration_drift.py
+
   e2e:
     name: playwright (terranova frontend)
     runs-on: ubuntu-latest

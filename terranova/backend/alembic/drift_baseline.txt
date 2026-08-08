@@ -1,0 +1,60 @@
+# KNOWN migration drift — a DEBT LEDGER, not an ignore list.
+#
+# Every line is a real difference between what the migrations build and what
+# app/db/models.py declares. They are recorded, not accepted: scripts/
+# check_migration_drift.py fails on anything NOT in this file, and equally on
+# any line here that no longer reproduces. Fix drift, then delete its line.
+#
+# Discovered 2026-08-08 by running the comparison for the first time. 34
+# differences had accumulated over 29 migrations, unseen because the test suite
+# builds its schema with Base.metadata.create_all — so tests ran against what
+# the models declare while production ran the migrations.
+#
+#   modify_type (23)     migrations made `TIMESTAMP` (naive); the models declare
+#                        `DateTime(timezone=True)` and default from
+#                        `_utcnow() = datetime.now(timezone.utc)`. Values read
+#                        back NAIVE, so aware/naive comparisons raise TypeError
+#                        and API timestamps carry no offset.
+#   modify_nullable (8)  models say NOT NULL, the database allows NULL. Every
+#                        one has a server default, which is why nothing has
+#                        blown up yet.
+#   add/remove_index (3) index definitions differ (a DESC expression, and one
+#                        index present in the DB but absent from the models).
+#
+# ⚠️ FIXING THESE MEANS `ALTER COLUMN TYPE` ON LIVE PRODUCTION — a table rewrite
+# on audit_log, inspections and defects. It needs its own PR, window and
+# rollback plan; it is deliberately NOT bundled with the guard that found it.
+add_index:audit_log.idx_audit_log_org_timestamp
+modify_nullable:assets.metadata
+modify_nullable:defect_types.default_severity
+modify_nullable:defects.affected_module_count
+modify_nullable:defects.correlation_notes
+modify_nullable:feedback_submissions.context
+modify_nullable:inspections.processing_log
+modify_nullable:organizations.settings
+modify_nullable:sites.settings
+modify_type:assets.created_at
+modify_type:assets.updated_at
+modify_type:defects.acknowledged_at
+modify_type:defects.created_at
+modify_type:defects.resolved_at
+modify_type:defects.updated_at
+modify_type:feedback_submissions.created_at
+modify_type:feedback_submissions.updated_at
+modify_type:inspections.capture_end
+modify_type:inspections.capture_start
+modify_type:inspections.created_at
+modify_type:inspections.inspection_date
+modify_type:inspections.updated_at
+modify_type:inverter_readings.timestamp
+modify_type:organizations.created_at
+modify_type:organizations.updated_at
+modify_type:reports.created_at
+modify_type:reports.updated_at
+modify_type:sites.commissioned_date
+modify_type:sites.created_at
+modify_type:sites.updated_at
+modify_type:users.created_at
+modify_type:users.updated_at
+remove_index:audit_log.idx_audit_log_org_timestamp
+remove_index:quotes.idx_quotes_organization
