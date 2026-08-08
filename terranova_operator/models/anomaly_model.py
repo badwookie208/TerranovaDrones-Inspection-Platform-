@@ -11,6 +11,12 @@ is the source of truth for the mapping).
 """
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+
+from terranova_operator.models._sortable import (
+    SortableTableModel,
+    as_float,
+    as_text,
+)
 from PySide6.QtGui import QBrush, QColor
 
 from tnv.classify import ClassifiedAnomaly, SEVERITY_TO_PRIORITY
@@ -49,12 +55,33 @@ def priority_color(priority: str) -> QColor | None:
     return _PRIORITY_COLOR.get(priority)
 
 
-class AnomalyTableModel(QAbstractTableModel):
+class AnomalyTableModel(SortableTableModel):
     def __init__(
         self, anomalies: list[ClassifiedAnomaly] | None = None, parent=None
     ) -> None:
         super().__init__(parent)
         self._anomalies: list[ClassifiedAnomaly] = list(anomalies or [])
+
+    #: delta_T renders `f"{x:+.1f}"` and loss `f"${x:,.0f}"` — both sort wrongly
+    #: as text ("$1,200" before "$900"), which is the whole point of keying on
+    #: the underlying value.
+    SORT_KEYS = {
+        COLUMN_PRIORITY: lambda a: as_text(
+            a.priority or SEVERITY_TO_PRIORITY.get(a.severity, "P3")),
+        COLUMN_ADDRESS: lambda a: as_text(a.address or a.id),
+        COLUMN_CLASS: lambda a: as_text(a.class_name),
+        COLUMN_SEVERITY: lambda a: as_text(a.severity),
+        COLUMN_DELTA_T: lambda a: as_float(a.delta_t_c),
+        COLUMN_CONFIDENCE: lambda a: as_float(a.confidence),
+        COLUMN_KW: lambda a: as_float(a.kw_affected),
+        COLUMN_LOSS: lambda a: as_float(a.annual_loss_usd),
+    }
+
+    def _rows(self) -> list:
+        return self._anomalies
+
+    def _set_rows(self, rows: list) -> None:
+        self._anomalies = list(rows)
 
     def set_anomalies(self, anomalies: list[ClassifiedAnomaly]) -> None:
         self.beginResetModel()
