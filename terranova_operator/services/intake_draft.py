@@ -156,6 +156,12 @@ class DraftSummary:
     customer_slug: str
     site_name: str
     last_saved_utc: str
+    #: True when a ``site.toml`` sits beside the draft, i.e. this inspection was
+    #: already SUBMITTED and the draft holds edits made afterwards that have not
+    #: been applied. Those two states look identical on disk (a draft file is a
+    #: draft file) but mean opposite things to an operator: "unfinished work" vs
+    #: "finished work with a correction the pipeline cannot see yet".
+    has_site_toml: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -467,8 +473,13 @@ def _site_shape_to_draft_shape(data: dict, short_id: str) -> dict:
 
 def list_drafts(repo_root: Path) -> list[DraftSummary]:
     """Every unfinished intake draft (``sites/*/.intake-draft.toml``), newest-saved
-    first. Skips unreadable/malformed draft files (best-effort). A submitted
-    inspection has no draft file, so this lists only work still in progress."""
+    first. Skips unreadable/malformed draft files (best-effort).
+
+    ⚠️ "A submitted inspection has no draft file" WAS the assumption here, and it is
+    false: editing any field after Submit re-arms the autosave and recreates one.
+    Such a draft is not unfinished work — it is a correction that has not reached
+    ``site.toml``, and the pipeline still runs the old value. ``has_site_toml``
+    distinguishes them so the Sites screen can stop calling both "a draft"."""
     sites_dir = repo_root / "sites"
     if not sites_dir.is_dir():
         return []
@@ -486,6 +497,7 @@ def list_drafts(repo_root: Path) -> list[DraftSummary]:
                 customer_slug=draft.customer_slug,
                 site_name=draft.site_name,
                 last_saved_utc=draft.last_saved_utc,
+                has_site_toml=(child / "site.toml").is_file(),
             )
         )
     summaries.sort(key=lambda d: d.last_saved_utc, reverse=True)

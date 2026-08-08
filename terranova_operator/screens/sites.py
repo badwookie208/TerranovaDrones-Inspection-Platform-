@@ -115,6 +115,9 @@ class SitesScreen(QWidget):
         self._drafts: list[DraftSummary] = []
         drafts_header = QHBoxLayout()
         self._drafts_label = QLabel("Continue a draft", self)
+        self._drafts_label.setToolTip(
+            "Unfinished intakes, plus any submitted inspection whose later "
+            "edits have not been applied to site.toml yet (marked ⚠).")
         self._drafts_label.setObjectName("draftsLabel")
         drafts_header.addWidget(self._drafts_label)
         drafts_header.addStretch(1)
@@ -182,7 +185,22 @@ class SitesScreen(QWidget):
         when = "not yet saved" if not d.last_saved_utc else (
             "saved " + d.last_saved_utc.replace("T", " ").replace("Z", " UTC")
         )
+        # 🔴 TWO DIFFERENT THINGS USED TO RENDER IDENTICALLY HERE.
+        #
+        # A draft beside a `site.toml` is not unfinished work — that inspection
+        # was submitted and this file holds a correction made afterwards, which
+        # `site.toml` (the file detect reads) does NOT have. Listing it as "a
+        # draft" invited the operator to treat a stale-pipeline warning as a
+        # to-do item, and the row said "saved <timestamp>" while the run kept
+        # using the old value.
+        if d.has_site_toml:
+            return (f"⚠  {d.short_id}  ·  {who}  ·  {site}  ·  "
+                    f"submitted, with edits NOT yet in site.toml  ·  {when}")
         return f"{d.short_id}  ·  {who}  ·  {site}  ·  {when}"
+
+    def _selected_draft(self) -> DraftSummary | None:
+        short_id = self._selected_draft_short_id()
+        return next((d for d in self._drafts if d.short_id == short_id), None)
 
     def select_customer(self, slug: str) -> None:
         for index in range(self._customer_picker.count()):
@@ -317,10 +335,25 @@ class SitesScreen(QWidget):
         short_id = self._selected_draft_short_id()
         if not short_id:
             return
+        # The two cases need different words. Discarding an unfinished intake
+        # throws away the whole inspection; discarding a post-submit draft throws
+        # away only the un-applied edits and leaves site.toml exactly as it is.
+        # Telling an operator their submitted inspection is about to be deleted
+        # would stop them clearing a stale draft they genuinely want gone.
+        selected = self._selected_draft()
+        if selected is not None and selected.has_site_toml:
+            body = (
+                f"'{short_id}' was already submitted. Discarding drops only the "
+                f"edits made since then — the ones not yet applied to site.toml. "
+                f"The submitted inspection and its site.toml are untouched."
+                f"\n\nThis can't be undone."
+            )
+        else:
+            body = f"Delete the unfinished draft '{short_id}'? This can't be undone."
         resp = QMessageBox.question(
             self,
             "Discard draft?",
-            f"Delete the unfinished draft '{short_id}'? This can't be undone.",
+            body,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

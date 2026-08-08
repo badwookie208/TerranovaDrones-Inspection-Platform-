@@ -105,6 +105,11 @@ class InspectionIntakeScreen(QWidget):
         super().__init__(parent)
         self._repo_root = repo_root or locate_repo_root()
         self._draft = IntakeDraft()
+        #: short_id of an inspection submitted in this session, or reopened
+        #: from the Sites screen. Both mean the same thing for editing: the
+        #: authoritative copy is `site.toml`, and anything typed afterwards
+        #: reaches it only through Submit.
+        self._submitted_short_id: str = ""
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -318,6 +323,7 @@ class InspectionIntakeScreen(QWidget):
         self._refresh_status()
 
     def _on_submitted(self, short_id: str) -> None:
+        self._submitted_short_id = short_id
         self._refresh_status()
         self._activate_pipeline_panels(short_id, self._draft.vertical or "solar")
         self.inspectionSubmitted.emit(short_id)
@@ -386,6 +392,11 @@ class InspectionIntakeScreen(QWidget):
             )
 
         self.populate_from_draft(draft)
+        # Reopening puts the operator in the same position as a fresh Submit:
+        # `site.toml` is the authoritative copy and anything typed from here
+        # reaches it only through Submit. Without this, an edit made after
+        # reopening autosaves to the draft and the status line calls it saved.
+        self._submitted_short_id = short_id
         self._activate_pipeline_panels(short_id, draft.vertical or "solar")
         # Land on the first pipeline section rather than back at Customer &
         # Site: an operator opening a submitted site is here for the pipeline.
@@ -399,8 +410,35 @@ class InspectionIntakeScreen(QWidget):
             )
             return
         last = self._draft.last_saved_utc or "(not yet saved)"
+        if self._edited_since_submit():
+            # 🔴 "last saved" WAS SHOWN HERE TOO, AND IT WAS A LIE.
+            #
+            # After Submit, a corrected value autosaves to the DRAFT while
+            # `site.toml` — the file detect actually reads — keeps the old one.
+            # Driven: ambient corrected 33.9 -> 35.5 left site.toml at 33.9 with
+            # the status line reading "last saved <timestamp>". The operator has
+            # every reason to believe the correction landed; the run uses the old
+            # number. Same shape as the stranded pyranometer reading (#555) and
+            # the wiped acquisition block (#565): an operator-entered measurement
+            # that never reaches the pipeline, behind a surface that says it did.
+            self._status_label.setText(
+                f"{self._draft.short_id} was submitted — these edits are saved to "
+                f"the draft but NOT yet in site.toml. Press Submit to apply them."
+            )
+            return
         self._status_label.setText(
             f"Draft for {self._draft.short_id} · last saved {last}"
+        )
+
+    def _edited_since_submit(self) -> bool:
+        """True when the open draft belongs to an inspection already submitted.
+
+        Keyed on the short_id rather than a bare flag so switching to another
+        site cannot leave the warning behind on a genuinely unfinished draft.
+        """
+        return bool(
+            self._submitted_short_id
+            and self._draft.short_id == self._submitted_short_id
         )
 
     # ------------------------------------------------------------------
