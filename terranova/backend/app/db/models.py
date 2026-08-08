@@ -839,7 +839,12 @@ class AuditLog(Base):
     extra: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 
     __table_args__ = (
-        Index("idx_audit_log_org_timestamp", "organization_id", "timestamp"),
+        # DESC to match what the migration actually created. A plain
+        # composite would serve the same "newest first, per org" queries via
+        # a backward scan, so rebuilding this index on a live audit_log buys
+        # nothing — the declaration was the thing out of step.
+        Index("idx_audit_log_org_timestamp", "organization_id",
+              text("timestamp DESC")),
         Index("idx_audit_log_resource", "resource_type", "resource_id"),
         Index("idx_audit_log_user", "user_id", postgresql_where="user_id IS NOT NULL"),
     )
@@ -913,6 +918,11 @@ class Quote(Base):
     )
 
     __table_args__ = (
+        # Present in the database since 0021 but never declared here, so the
+        # drift check proposed DROPPING it. It backs every per-tenant quote
+        # query (quote_service.list, document_service) and Postgres does not
+        # auto-index foreign keys — the model was wrong, not the database.
+        Index("idx_quotes_organization", "organization_id"),
         Index("idx_quotes_status_created", "status", text("created_at DESC")),
         Index("idx_quotes_customer_email", "customer_email"),
         Index("idx_quotes_expires_at", "expires_at"),
