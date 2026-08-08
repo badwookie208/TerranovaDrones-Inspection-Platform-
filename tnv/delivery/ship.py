@@ -450,14 +450,32 @@ def _read_customer_toml(customer_dir: Path) -> dict:
 
 
 def _read_site_toml(site_dir: Path) -> dict:
+    """The site's declared identity, for the delivery record.
+
+    🔴 SWALLOWING THE PARSE ERROR MISATTRIBUTED THE SHIPMENT. This returned
+    ``{}`` on a decode error, and the caller then falls back to DIRECTORY NAMES
+    for ``customer_slug``, ``site_id`` and ``mission_id``. Those look like real
+    values, so a delivery to a customer would be audited against identifiers the
+    site never declared — silently, on the one record that says who received
+    what. On a BCSI/CEII job that is a compliance artifact, not a cosmetic one.
+
+    Absent still returns ``{}``: the caller has documented fallbacks for a site
+    with no site.toml, and that is a different situation from one whose site.toml
+    cannot be read.
+    """
     path = site_dir / "site.toml"
     if not path.is_file():
         return {}
     try:
         with open(path, "rb") as f:
             return tomllib.load(f)
-    except tomllib.TOMLDecodeError:
-        return {}
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(
+            f"ship: {path} could not be parsed, so this site's customer, site "
+            f"and mission identifiers cannot be established: {exc}. Refusing to "
+            f"ship rather than record the delivery against directory names. "
+            f"(A BOM written by PowerShell is the usual cause.)"
+        ) from exc
 
 
 def _extract_recipient(customer: dict) -> str:
