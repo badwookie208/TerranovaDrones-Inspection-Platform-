@@ -817,9 +817,12 @@ class AuditLog(Base):
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )
+    # RESTRICT, not CASCADE (0031): deleting an org used to erase its entire
+    # audit trail — including, silently, the entry for the deletion itself.
+    # The audit log is evidence; it outlives the tenant.
     organization_id: Mapped[UUID] = mapped_column(
         PgUUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
     )
     user_id: Mapped[UUID | None] = mapped_column(
@@ -964,9 +967,11 @@ class Invoice(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
     )
+    # RESTRICT, not CASCADE (0031): deleting an org used to destroy its
+    # invoices. A financial record outlives the tenant it was raised against.
     organization_id: Mapped[UUID] = mapped_column(
         PgUUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
     )
     # Nullable: an invoice can be raised manually or from an accepted quote.

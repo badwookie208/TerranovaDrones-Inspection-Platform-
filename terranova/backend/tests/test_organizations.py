@@ -89,11 +89,20 @@ async def test_delete_organization_requires_staff(
     ).scalar_one()
     assert still_there == 1
 
-    # Terranova staff (whose own org IS this one) → 204.
+    # Terranova staff (whose own org IS this one) → past the gate.
+    #
+    # 409, not 204, and deterministically so: the two rejected attempts above
+    # are themselves audited (403 sits inside the audited status range), so this
+    # org now holds exactly 2 audit entries — and since migration 0031 an org
+    # carrying audit history or invoices is refused, with them named. The
+    # retention rule has its own file, `test_org_delete_retains_records.py`;
+    # what this test still proves is that staff get a DIFFERENT answer from the
+    # 403 above, i.e. that the authz gate opened for them.
     r = await client.delete(
         f"/api/v1/organizations/{org.id}", headers=staff_headers
     )
-    assert r.status_code == 204, r.text
+    assert r.status_code == 409, r.text
+    assert "audit entries must be retained" in r.json()["error"]["message"]
 
 
 async def test_create_organization_requires_staff(

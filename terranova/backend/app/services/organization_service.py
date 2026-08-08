@@ -12,9 +12,10 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Organization
+from app.db.models import AuditLog, Invoice, Organization
 from app.schemas.organization import (
     OrganizationCreate,
     OrganizationRead,
@@ -136,6 +137,19 @@ async def update(
     return _to_read(org)
 
 
+#: Records that must outlive the tenant they belong to, and the noun to use when
+#: refusing. Migration 0031 backs each with ON DELETE RESTRICT — this list only
+#: decides how the refusal READS; the database is what makes it true.
+_RETAINED: tuple[tuple[type, str, str], ...] = (
+    (Invoice, "invoice", "invoices"),
+    (AuditLog, "audit entry", "audit entries"),
+)
+
+
+def _count_phrase(n: int, singular: str, plural: str) -> str:
+    return f"{n:,} {singular if n == 1 else plural}"
+
+
 async def delete(session: AsyncSession, org_id: UUID, target_id: UUID) -> None:
     if target_id != org_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
@@ -143,5 +157,47 @@ async def delete(session: AsyncSession, org_id: UUID, target_id: UUID) -> None:
     org = result.scalar_one_or_none()
     if not org:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
-    await session.delete(org)
-    await session.commit()
+
+    # 🔴 THIS DELETE USED TO CASCADE THROUGH THE INVOICES AND THE AUDIT LOG.
+    # Seven tables cascade off an organization; five hold operational data that
+    # can be re-derived, and two hold the records you specifically need after a
+    # tenant is gone — the money and the trail of what happened. Worse, the
+    # audit entry for THIS request is written after the response with the
+    # now-deleted org id, so it violated the FK and was swallowed by the
+    # middleware's `except Exception` — the most destructive call in the API
+    # left no trace of itself.
+    #
+    # Migration 0031 makes both RESTRICT. This check exists so the refusal says
+    # what is being retained instead of surfacing an IntegrityError.
+    blocking: list[str] = []
+    for model, singular, plural in _RETAINED:
+        n = (
+            await session.execute(
+                select(func.count())
+                .select_from(model)
+                .where(model.organization_id == org_id)
+            )
+        ).scalar_one()
+        if n:
+            blocking.append(_count_phrase(n, singular, plural))
+    if blocking:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Cannot delete {org.name}: "
+            + " and ".join(blocking)
+            + " must be retained. Financial records and the audit trail outlive "
+            "the organization.",
+        )
+
+    try:
+        await session.delete(org)
+        await session.commit()
+    except IntegrityError as exc:
+        # Anything else still referencing the org — today `feedback_submissions`
+        # is NO ACTION, and a sub-org parent is RESTRICT. Without this the
+        # caller gets a 500 for what is a refusal, not a fault.
+        await session.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Cannot delete this organization: other records still reference it.",
+        ) from exc
