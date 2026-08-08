@@ -100,6 +100,40 @@ test('staff generates an invoice from an accepted quote', async ({ page }) => {
   expect(req.url()).toContain('/invoices/from-quote/101');
 });
 
+test('a quote that is already invoiced shows WHICH invoice', async ({ page }) => {
+  // 🔴 The double-billing refusal is only useful if the operator can read it.
+  // The hook used to look for FastAPI's bare `detail`, but the API returns the
+  // `{ error: { code, message } }` envelope — so this message was replaced by a
+  // generic "Failed to generate invoice" and the operator had no idea which
+  // invoice already existed.
+  await setup(page);
+  await page.unroute('**/api/v1/invoices/from-quote/*');
+  await page.route('**/api/v1/invoices/from-quote/*', (route: Route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: {
+          code: 'CONFLICT',
+          message:
+            'Quote 101 is already invoiced as INV-00042 (status "sent"). ' +
+            'Void that invoice to reissue.',
+          details: {},
+        },
+      }),
+    }),
+  );
+
+  await page.goto('/admin/invoices');
+  await expect(page.getByTestId('accepted-quotes-card')).toBeVisible({
+    timeout: 10_000,
+  });
+  await page.getByTestId('generate-invoice-101').click();
+
+  await expect(page.getByText(/INV-00042/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/Void that invoice to reissue/)).toBeVisible();
+});
+
 test('staff changes an invoice status', async ({ page }) => {
   await setup(page);
   await page.goto('/admin/invoices');

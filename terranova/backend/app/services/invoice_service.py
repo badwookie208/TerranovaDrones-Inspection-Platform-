@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status as http_status
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Invoice, InvoiceLineItem, Organization, Quote
@@ -21,6 +22,12 @@ from app.schemas.invoice import (
     InvoiceList,
     InvoiceRead,
 )
+
+
+#: The partial unique index added by migration 0030. Named here so the
+#: IntegrityError handler below can tell "this quote is already invoiced" apart
+#: from any other constraint violation, which must keep propagating.
+INVOICE_QUOTE_UNIQUE_INDEX = "uq_invoices_quote_id_live"
 
 
 def _number(invoice_id: int) -> str:
@@ -96,6 +103,33 @@ async def create_from_quote(
             http_status.HTTP_409_CONFLICT,
             f"Quote must be accepted to invoice (status '{quote.status}')",
         )
+    # 🔴 DOUBLE-BILLING. Nothing stopped this endpoint running twice, and a
+    # second call raised a second payable invoice for the same quote with
+    # nothing on either one referencing the other. Migration 0030 adds the
+    # partial unique index that makes it impossible; this check exists so the
+    # ordinary case gets an answer naming WHICH invoice already exists, rather
+    # than an IntegrityError.
+    #
+    # Voided invoices are deliberately not counted — see the index comment in
+    # models.py. Voiding is how a mistaken invoice is cancelled, and the quote
+    # has to stay re-invoiceable afterwards.
+    existing = (
+        (
+            await session.execute(
+                select(Invoice)
+                .where(Invoice.quote_id == quote.id, Invoice.status != "void")
+                .order_by(Invoice.id)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(
+            http_status.HTTP_409_CONFLICT,
+            f"Quote {quote.id} is already invoiced as {_number(existing.id)} "
+            f"(status '{existing.status}'). Void that invoice to reissue.",
+        )
     inv = Invoice(
         organization_id=quote.organization_id,
         quote_id=quote.id,
@@ -140,7 +174,33 @@ async def create_from_quote(
         ))
     inv.line_items = items
     session.add(inv)
-    await session.commit()
+    # The check above loses to a race: two staff clicking at once both see no
+    # existing invoice and both insert. The index is what actually prevents the
+    # double bill.
+    #
+    # The global IntegrityError handler in app/middleware/errors.py already
+    # turns that into a 409, so this is not the difference between 409 and 500 —
+    # it is the difference between "Database integrity constraint violated" and
+    # a message naming the quote and the remedy. Anything that is NOT this index
+    # keeps propagating to that handler untouched.
+    #
+    # ⚠️ `quote.id` is read into a local BEFORE the rollback. Rolling back
+    # expires every ORM object on the session, so reading an attribute off
+    # `quote` afterwards triggers a lazy reload — synchronous IO inside async
+    # code, i.e. MissingGreenlet, and the handler would crash on the one path it
+    # exists to handle.
+    quote_ref = quote.id
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        if INVOICE_QUOTE_UNIQUE_INDEX not in str(exc.orig):
+            raise
+        raise HTTPException(
+            http_status.HTTP_409_CONFLICT,
+            f"Quote {quote_ref} was invoiced by another request. "
+            "Void that invoice to reissue.",
+        ) from exc
     await session.refresh(inv, ["line_items"])
     return inv
 
