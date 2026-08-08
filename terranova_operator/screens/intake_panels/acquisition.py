@@ -52,6 +52,11 @@ from terranova_operator.services.intake_draft import (
     IrradianceReading,
 )
 from terranova_operator.theme import BLUE, CARD, CARD_BORDER, NAVY, TEXT, WARNING
+from tnv.ground_truth import (
+    METHOD_CONTACT,
+    METHOD_IR_THERMOMETER,
+    METHODS as GROUND_TRUTH_METHODS,
+)
 
 
 IEC_IRRADIANCE_THRESHOLD_W_PER_M2 = 600
@@ -70,6 +75,11 @@ _AIRCRAFT_PICKER_NONE_DATA = ""
 #: can never collide with a real reading, and rendered as empty text — 0° is a REAL
 #: elevation (horizon), so the 0.0 sentinel the other fields use would be a lie here.
 SUN_ELEVATION_UNSET = -1.0
+
+#: Same shape for the reference reading, and for the same reason: 0 °C is a real
+#: temperature, so "not taken" needs a value outside the physical range rather
+#: than a falsy one. -300 is below absolute zero and cannot be a measurement.
+GROUND_TRUTH_TEMP_UNSET = -300.0
 
 _AIRCRAFT_AUTOFILL_FIELDS = (
     "emissivity",
@@ -218,6 +228,17 @@ class AcquisitionPanel(IntakePanelBase):
         self._sun_elevation.setDecimals(1)
         self._sun_elevation.setSuffix(" °")
         self._sun_elevation.setSpecialValueText("not captured")
+        # 🔴 A QDoubleSpinBox STARTS AT 0.0, NOT AT ITS MINIMUM. Without this
+        # line an untouched form reported sun_elevation_deg = 0.0 rather than
+        # None, `setSpecialValueText` never showed (it renders only AT the
+        # minimum), and site.toml recorded a horizon sun for every GUI-created
+        # flight nobody typed an angle into. The IEC gate floors at 30 deg, so
+        # the run failed with "sun elevation 0.0 deg < minimum 30 deg" — a
+        # measurement that was never taken, reported as one that was taken and
+        # was bad, sending the operator to look at the sky instead of the form.
+        # The optional-None design in IntakeDraft was correct; the widget was
+        # simply never initialised to the sentinel it depends on.
+        self._sun_elevation.setValue(SUN_ELEVATION_UNSET)
         self._sun_elevation.valueChanged.connect(self._on_sun_edited)
         self._sun_derive_btn = QPushButton("Derive from frames", card)
         self._sun_derive_btn.setObjectName("intakeSunDeriveButton")
@@ -229,6 +250,47 @@ class AcquisitionPanel(IntakePanelBase):
         self._sun_note = QLabel("", card)
         self._sun_note.setObjectName("intakeSunElevationNote")
         self._sun_note.setWordWrap(True)
+        # ----- Independent temperature reference -----
+        # OPTIONAL and not required by IEC, so it is unset by default and an
+        # untouched flight records nothing. It matters because the repo has no
+        # independent absolute-temperature reference of any kind, which is the
+        # stated reason the rjpeg extractor sits at `-candidate`.
+        self._ground_truth_temp = QDoubleSpinBox(card)
+        self._ground_truth_temp.setObjectName("intakeGroundTruthTempSpin")
+        self._ground_truth_temp.setRange(GROUND_TRUTH_TEMP_UNSET, 200.0)
+        self._ground_truth_temp.setDecimals(1)
+        self._ground_truth_temp.setSuffix(" °C")
+        self._ground_truth_temp.setSpecialValueText("not taken")
+        self._ground_truth_temp.setValue(GROUND_TRUTH_TEMP_UNSET)   # see above
+        self._ground_truth_temp.valueChanged.connect(self._on_ground_truth_edited)
+
+        self._ground_truth_method = QComboBox(card)
+        self._ground_truth_method.setObjectName("intakeGroundTruthMethodCombo")
+        self._ground_truth_method.addItem("(method not recorded)", userData="")
+        for value, label in GROUND_TRUTH_METHODS:
+            self._ground_truth_method.addItem(label, userData=value)
+        self._ground_truth_method.currentIndexChanged.connect(
+            self._on_ground_truth_edited)
+
+        self._ground_truth_target = QLineEdit(card)
+        self._ground_truth_target.setObjectName("intakeGroundTruthTargetEdit")
+        self._ground_truth_target.setPlaceholderText("Module — e.g. row 12, module 8")
+        self._ground_truth_target.textChanged.connect(self._field_changed)
+
+        self._ground_truth_time = QLineEdit(card)
+        self._ground_truth_time.setObjectName("intakeGroundTruthTimeEdit")
+        self._ground_truth_time.setPlaceholderText("HH:MM")
+        self._ground_truth_time.textChanged.connect(self._field_changed)
+
+        self._ground_truth_instrument = QLineEdit(card)
+        self._ground_truth_instrument.setObjectName("intakeGroundTruthInstrumentEdit")
+        self._ground_truth_instrument.setPlaceholderText("Instrument make/model")
+        self._ground_truth_instrument.textChanged.connect(self._field_changed)
+
+        self._ground_truth_note = QLabel("", card)
+        self._ground_truth_note.setObjectName("intakeGroundTruthNote")
+        self._ground_truth_note.setWordWrap(True)
+
         self._notes_edit = QLineEdit(card)
         self._notes_edit.setObjectName("intakeAcquisitionNotesEdit")
         self._notes_edit.setPlaceholderText("Cloud cover, soiling notes, etc.")
@@ -245,6 +307,17 @@ class AcquisitionPanel(IntakePanelBase):
         _sun_row.addStretch(1)
         sub_form.addRow("Sun elevation", _sun_row)
         sub_form.addRow("", self._sun_note)
+        _gt_row = QHBoxLayout()
+        _gt_row.addWidget(self._ground_truth_temp)
+        _gt_row.addWidget(self._ground_truth_method)
+        _gt_row.addStretch(1)
+        sub_form.addRow("Reference reading", _gt_row)
+        _gt_row2 = QHBoxLayout()
+        _gt_row2.addWidget(self._ground_truth_target, stretch=2)
+        _gt_row2.addWidget(self._ground_truth_time, stretch=1)
+        _gt_row2.addWidget(self._ground_truth_instrument, stretch=2)
+        sub_form.addRow("", _gt_row2)
+        sub_form.addRow("", self._ground_truth_note)
         sub_form.addRow("Notes", self._notes_edit)
         card_layout.addLayout(sub_form)
 
@@ -475,6 +548,14 @@ class AcquisitionPanel(IntakePanelBase):
         self._wind_avg.setValue(float(draft.wind_avg_m_per_s))
         self._wind_gust.setValue(float(draft.wind_gust_m_per_s))
         self._reflected_temp.setValue(float(draft.reflected_temp_c))
+        self._ground_truth_temp.setValue(
+            GROUND_TRUTH_TEMP_UNSET if draft.ground_truth_temp_c is None
+            else float(draft.ground_truth_temp_c))
+        self._ground_truth_target.setText(draft.ground_truth_target)
+        self._ground_truth_time.setText(draft.ground_truth_time_local)
+        self._ground_truth_instrument.setText(draft.ground_truth_instrument)
+        _gt_idx = self._ground_truth_method.findData(draft.ground_truth_method or "")
+        self._ground_truth_method.setCurrentIndex(max(_gt_idx, 0))
         self._notes_edit.setText(draft.acquisition_notes)
         self._emissivity_spin.setValue(float(draft.emissivity))
         self._rh_spin.setValue(float(draft.rh_percent))
@@ -496,6 +577,11 @@ class AcquisitionPanel(IntakePanelBase):
         # calibration fields look untouched. Won't overwrite hand-
         # entered values on an edit-mode draft.
         self._apply_first_paint_autofill_if_appropriate()
+        # Re-derive the reference-reading caveat for a RELOADED draft. Without
+        # this, reopening a flight whose reading was taken with an IR gun shows
+        # the number with no warning attached — and the warning is the part that
+        # governs how much the number is worth.
+        self._refresh_ground_truth_note()
 
     def _on_sun_edited(self, *_args) -> None:
         """Typing over a derived value makes it operator-estimated again.
@@ -507,6 +593,49 @@ class AcquisitionPanel(IntakePanelBase):
             self._sun_from_frames = False
             self._sun_note.setText("")
         self._field_changed()
+
+    def _on_ground_truth_edited(self, *_args) -> None:
+        """Operator edit: update the caveat, then report the change."""
+        self._refresh_ground_truth_note()
+        self._field_changed()
+
+    def _refresh_ground_truth_note(self) -> None:
+        """Say on screen what the reading is worth, at the moment it is entered.
+
+        ⚠️ Deliberately does NOT emit `fieldChanged` — `populate_from_draft`
+        calls it, and populate emitting a change arms the 350 ms autosave, which
+        recreates `.intake-draft.toml` for an already-submitted site and makes it
+        reappear forever under "Continue a draft". Caught by
+        `test_opening_does_not_resurrect_a_draft` when this was one method.
+
+        🔑 An IR spot thermometer applies the SAME emissivity and reflected-
+        temperature assumptions the camera does, so a matching reading is the
+        same measurement taken twice, not corroboration. The operator is the
+        only person who can choose the contact probe instead, and the only
+        moment that choice is live is while they are standing in the array —
+        which is why this warning belongs here and not in a report footnote
+        read weeks later.
+        """
+        method = self._ground_truth_method.currentData() or ""
+        taken = self._ground_truth_temp.value() > GROUND_TRUTH_TEMP_UNSET
+        if not taken:
+            self._ground_truth_note.setText("")
+        elif method == METHOD_CONTACT:
+            self._ground_truth_note.setText(
+                "Independent of the camera — this is the reference that can "
+                "actually check an absolute temperature."
+            )
+        elif method == METHOD_IR_THERMOMETER:
+            self._ground_truth_note.setText(
+                "⚠ An IR spot reading shares the camera's emissivity and "
+                "reflected-temperature assumptions, so agreement does NOT verify "
+                "absolute temperature. Use a contact probe if you have one."
+            )
+        else:
+            self._ground_truth_note.setText(
+                "⚠ Record how it was measured — without that, the reading cannot "
+                "be treated as an independent reference."
+            )
 
     def _derive_sun_elevation(self) -> None:
         """Compute sun elevation from the frames, as the CLI wizard does (#514).
@@ -579,6 +708,12 @@ class AcquisitionPanel(IntakePanelBase):
         draft.sun_elevation_deg = None if _sun <= SUN_ELEVATION_UNSET else _sun
         draft.sun_elevation_from_frames = (
             self._sun_from_frames and draft.sun_elevation_deg is not None)
+        _gt = float(self._ground_truth_temp.value())
+        draft.ground_truth_temp_c = None if _gt <= GROUND_TRUTH_TEMP_UNSET else _gt
+        draft.ground_truth_target = self._ground_truth_target.text().strip()
+        draft.ground_truth_time_local = self._ground_truth_time.text().strip()
+        draft.ground_truth_instrument = self._ground_truth_instrument.text().strip()
+        draft.ground_truth_method = self._ground_truth_method.currentData() or ""
         draft.acquisition_notes = self._notes_edit.text().strip()
         draft.emissivity = float(self._emissivity_spin.value())
         draft.rh_percent = float(self._rh_spin.value())

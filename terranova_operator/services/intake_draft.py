@@ -102,6 +102,31 @@ class IntakeDraft:
     # than typed. Mirrors the CLI wizard's flag of the same name (#514): compliance
     # needs to tell a computed IEC gate value from an estimated one.
     sun_elevation_from_frames: bool = False
+
+    # ------------------------------------------------------------------
+    # Ground-truth reference reading
+    # ------------------------------------------------------------------
+    # An INDEPENDENT temperature measurement taken on a named module during the
+    # flight. There is no independent absolute-temperature reference anywhere in
+    # this repo today, and that is precisely why the rjpeg extractor is pinned at
+    # `-candidate`: the reflected-apparent-temperature input shifts every
+    # absolute °C, so absolute temperatures are not something to stand behind
+    # (thermography/extract/solar/rjpeg.py:87-90). ΔT — and therefore every
+    # severity call — is near-independent of it, which is why the platform can
+    # ship at all while this stays open.
+    #
+    # ⚠️ `ground_truth_method` is the load-bearing field, NOT the temperature.
+    # An IR spot thermometer applies the SAME emissivity and reflected-temperature
+    # assumptions the extractor does, so agreeing with it proves nothing — it is
+    # the same measurement taken twice, and would manufacture false confidence in
+    # exactly the number under suspicion. A contact probe reads the module itself
+    # and is the only genuinely independent reference of the two.
+    ground_truth_temp_c: float | None = None   # None = not captured; 0 °C is real
+    ground_truth_target: str = ""              # which module — "row 12, module 8"
+    ground_truth_time_local: str = ""          # "HH:MM", as the irradiance log
+    ground_truth_instrument: str = ""          # make/model, for traceability
+    ground_truth_method: str = ""              # see tnv.ground_truth.METHODS
+
     acquisition_notes: str = ""
 
     # Camera calibration (PR α of the camera-calibration arc).
@@ -319,6 +344,18 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
             else None
         ),
         sun_elevation_from_frames=bool(acq.get("sun_elevation_from_frames", False)),
+        # Optional for the same reason as sun_elevation_deg: a missing reading
+        # must survive a load-edit-save cycle as missing, not become 0 °C.
+        ground_truth_temp_c=(
+            float(acq["ground_truth_temp_c"])
+            if isinstance(acq.get("ground_truth_temp_c"), (int, float))
+            and not isinstance(acq.get("ground_truth_temp_c"), bool)
+            else None
+        ),
+        ground_truth_target=_str(acq, "ground_truth_target"),
+        ground_truth_time_local=_str(acq, "ground_truth_time_local"),
+        ground_truth_instrument=_str(acq, "ground_truth_instrument"),
+        ground_truth_method=_str(acq, "ground_truth_method"),
         acquisition_notes=_str(acq, "notes"),
         emissivity=_float(acq, "emissivity", DEFAULT_EMISSIVITY_PV_GLASS),
         rh_percent=_float(acq, "rh_percent"),
@@ -623,6 +660,22 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     # It IS kept in the draft, so the panel can restore it across a save/reload.
     # emissivity defaults to the IEC PV-glass value, not 0.0, so it always carries
     # information and writes unconditionally.
+    # Ground-truth reference reading. Written only when a temperature was
+    # actually captured — same reasoning as sun_elevation_deg above: absent is
+    # honest, and 0.0 would be a fabricated measurement in the deliverable. The
+    # descriptive fields ride with it rather than standing alone, because a
+    # target or an instrument without a reading describes nothing.
+    if draft.ground_truth_temp_c is not None:
+        out["acquisition"]["ground_truth_temp_c"] = float(draft.ground_truth_temp_c)
+        out["acquisition"]["ground_truth_target"] = draft.ground_truth_target
+        out["acquisition"]["ground_truth_time_local"] = draft.ground_truth_time_local
+        out["acquisition"]["ground_truth_instrument"] = draft.ground_truth_instrument
+        # ⚠️ Always written, even blank. `tnv.ground_truth` treats an unrecorded
+        # method as NOT independent, so a missing key fails closed — but a
+        # present, empty key makes the omission visible in the file rather than
+        # leaving a reader to wonder whether it was dropped in transit.
+        out["acquisition"]["ground_truth_method"] = draft.ground_truth_method
+
     out["acquisition"]["emissivity"] = float(draft.emissivity)
     _keep("rh_percent", draft.rh_percent)
     _keep("pressure_hpa", draft.pressure_hpa)
