@@ -73,6 +73,7 @@ from .quality import (
     BLOCKING_FLAGS,
     QUALITY_FLAGS,
     collect_environment_flags,
+    scene_temperature_stats,
 )
 
 
@@ -92,6 +93,8 @@ __all__ = [
     # Extractors
     "extract_rjpeg",
     "extract_ortho",
+    # Absolute-temperature evidence (retained per frame, see tnv.detect)
+    "scene_temperature_stats",
     # Param objects + errors
     "RJPEGExtractionParams",
     "OrthoExtractionParams",

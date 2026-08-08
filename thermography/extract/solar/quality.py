@@ -281,7 +281,38 @@ def check_scene_plausibility(
     this check exists to avoid. (An absent ambient is its own problem, flagged
     separately by the acquisition checks.)
     """
-    if ambient_air_temp_c is None or temp_array is None:
+    if ambient_air_temp_c is None:
+        return None
+    stats = scene_temperature_stats(temp_array)
+    if stats is None:
+        return None
+
+    if stats["p01"] - ambient_air_temp_c > SCENE_P01_MAX_ABOVE_AMBIENT_K:
+        return "scene_temps_implausible"
+    if ambient_air_temp_c - stats["p50"] > SCENE_P50_MAX_BELOW_AMBIENT_K:
+        return "scene_temps_implausible"
+    return None
+
+
+def scene_temperature_stats(temp_array: Any) -> Optional[dict]:
+    """The frame's ABSOLUTE temperature distribution, in °C.
+
+    🔑 WHY THIS IS SPLIT OUT RATHER THAN LEFT INSIDE THE GATE. These percentiles
+    were already computed on every frame and then discarded, and the run record
+    kept only ``delta_t_c`` — so the platform retained no absolute temperature
+    anywhere. That is a circular position for a codebase whose extractor is
+    pinned at ``-candidate`` *because its absolute temperatures are unverified*:
+    the evidence needed to settle the question was being thrown away, frame by
+    frame, by the very check that computed it.
+
+    Same array, same finite mask, same percentiles the gate uses — ONE
+    implementation, so a retained p01 can never disagree with the p01 that
+    decided the flag.
+
+    Returns ``None`` for an absent, empty, or all-non-finite array: no
+    distribution exists, and zeros would be a fabricated measurement.
+    """
+    if temp_array is None:
         return None
 
     import numpy as np
@@ -291,14 +322,14 @@ def check_scene_plausibility(
         return None
     finite = arr[np.isfinite(arr)]
 
-    p01 = float(np.percentile(finite, 1))
-    p50 = float(np.percentile(finite, 50))
-
-    if p01 - ambient_air_temp_c > SCENE_P01_MAX_ABOVE_AMBIENT_K:
-        return "scene_temps_implausible"
-    if ambient_air_temp_c - p50 > SCENE_P50_MAX_BELOW_AMBIENT_K:
-        return "scene_temps_implausible"
-    return None
+    return {
+        "p01": float(np.percentile(finite, 1)),
+        "p50": float(np.percentile(finite, 50)),
+        "p99": float(np.percentile(finite, 99)),
+        "min": float(finite.min()),
+        "max": float(finite.max()),
+        "n_finite": int(finite.size),
+    }
 
 
 def check_nuc_age(

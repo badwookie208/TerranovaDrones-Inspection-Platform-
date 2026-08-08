@@ -64,6 +64,7 @@ from thermography.extract.solar import (
     RJPEGExtractionParams,
     extract_ortho,
     extract_rjpeg,
+    scene_temperature_stats,
 )
 from thermography.standards.atmospheric_transmission import (
     FORMULA_VERSION as ATMOSPHERIC_FORMULA_VERSION,
@@ -953,6 +954,39 @@ def _expected_panel_fill(cfg: dict, poses: list) -> "tuple[float | None, str]":
         return None, "expected fill could not be derived"
 
 
+def _summarize_scene_temperatures(rows: list[dict]) -> dict:
+    """Run-level absolute temperature, from the per-frame rows.
+
+    Deliberately reports the SPREAD across frames, not just an average. The two
+    real radiometric failures this platform has had were whole-run offsets — a
+    Trefl of 0.0 put block 85 15-23 K too hot, and a Trefl of 77 would have put
+    block 072's midday median at 6.2 °C. A mean alone hides neither, but it also
+    proves nothing; the min/max of the per-frame medians is what shows whether
+    the run sat at one wrong level or drifted.
+
+    ``frames: 0`` for a run with no usable distribution (ortho path, or every
+    frame non-finite) — an empty block that says so, rather than a missing key
+    a reader has to interpret.
+    """
+    if not rows:
+        return {"frames": 0}
+    p50s = sorted(r["p50"] for r in rows)
+    return {
+        "frames": len(rows),
+        "median_of_frame_medians_c": p50s[len(p50s) // 2],
+        "min_frame_median_c": p50s[0],
+        "max_frame_median_c": p50s[-1],
+        "min_c": min(r["min"] for r in rows),
+        "max_c": max(r["max"] for r in rows),
+        # How many frames the plausibility gate considered implausible. Already
+        # in quality_flag_frame_counts, repeated here so the temperature block
+        # is readable on its own — this is the number that qualifies every
+        # other number beside it.
+        "frames_scene_flagged": sum(1 for r in rows if r["scene_flagged"]),
+        "detail": "analysis/scene_temperatures.json",
+    }
+
+
 def _summarize_coverage(frames: list[dict], cfg: dict | None = None,
                         poses: list | None = None) -> dict:
     """Per-run completeness: of the modules the MASK found, how many were examined?
@@ -1473,6 +1507,10 @@ def _run_detect_body(
     #: Per-flag FRAME counts, not just the union. Needed because some flags are
     #: only meaningful as a run-level fraction — see FRACTION_GATED_FLAGS.
     quality_flag_frame_counts: dict[str, int] = {}
+    #: Per-frame ABSOLUTE temperature distributions — the evidence the
+    #: extractor's `-candidate` pin is about. Written to
+    #: analysis/scene_temperatures.json; see the accumulation site below.
+    scene_temp_rows: list[dict] = []
     total_extractions: int = 0
     any_blocking_gate_fired: bool = False
 
@@ -1569,6 +1607,44 @@ def _run_detect_body(
                         "source_type": source_type,
                     },
                 )
+
+            # --- Retain the frame's ABSOLUTE temperature distribution.
+            #
+            # 🔴 The platform kept `delta_t_c` and nothing else. Every absolute
+            # temperature the extractor produced was discarded at the end of
+            # this loop — including the percentiles `check_scene_plausibility`
+            # had just computed to decide the flag. That is circular: the
+            # extractor is pinned at `-candidate` BECAUSE its absolute
+            # temperatures are unverified, and the evidence that would settle it
+            # was being thrown away frame by frame.
+            #
+            # Retaining it costs one dict per frame and makes the question
+            # answerable against a field reference reading
+            # (`[acquisition].ground_truth_*`, #571) without re-running detect.
+            # Best-effort: a stats failure must never sink a run that is
+            # otherwise fine — this is evidence collection, not a gate.
+            try:
+                _stats = scene_temperature_stats(extraction.data)
+            except Exception:  # noqa: BLE001 — never break a run to take a note
+                logger.warning("scene temperature stats failed for a frame",
+                               exc_info=True)
+                _stats = None
+            if _stats is not None:
+                _raw = (extraction.provenance.get("raw_paths") or [""])[0]
+                scene_temp_rows.append({
+                    "frame": Path(_raw).name if _raw else "",
+                    "captured_utc": (
+                        extraction.capture_timestamp_utc.isoformat()
+                        if extraction.capture_timestamp_utc is not None else None
+                    ),
+                    # The ambient this frame was judged against, so a row is
+                    # self-contained: "p01 was 8 K above ambient" is only
+                    # checkable if the ambient used is on the row.
+                    "ambient_air_temp_c": getattr(
+                        extraction.ambient, "air_temp_c", None),
+                    "scene_flagged": "scene_temps_implausible" in extraction.quality_flags,
+                    **_stats,
+                })
 
             total_extractions += 1
 
@@ -2035,8 +2111,33 @@ def _run_detect_body(
         # completeness — which hid an ~81% miss (20.5 modules/frame examined against
         # a true ~110) until two segmenter checkpoints were run side by side.
         "coverage": _summarize_coverage(coverage_frames, cfg, poses_seen),
+        # ABSOLUTE temperature, retained at last. Run-level here (small, always
+        # read); per-frame rows in analysis/scene_temperatures.json. Everything
+        # else in this summary is a ΔT or a count, which is exactly why the
+        # extractor's absolute output has never been checkable after the fact.
+        "scene_temperature": _summarize_scene_temperatures(scene_temp_rows),
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
+    if scene_temp_rows:
+        (analysis_dir / "scene_temperatures.json").write_text(
+            json.dumps({
+                "units": "celsius",
+                "note": (
+                    "Per-frame absolute temperature distribution AS EXTRACTED. "
+                    "These are the values the rjpeg extractor's -candidate pin is "
+                    "about: they depend on the reflected-apparent-temperature "
+                    "input and have never been checked against an independent "
+                    "reference. Compare against [acquisition].ground_truth_* when "
+                    "a contact reading was taken. "
+                    "captured_utc is UTC; a reference reading's time is recorded "
+                    "in LOCAL clock time and the flight's UTC offset is NOT "
+                    "stored, so aligning the two is a manual step — guessing the "
+                    "offset would silently compare the wrong frame."
+                ),
+                "frames": scene_temp_rows,
+            }, indent=2),
+            encoding="utf-8",
+        )
     detect_summary_json.write_text(
         json.dumps(detect_summary, indent=2),
         encoding="utf-8",
