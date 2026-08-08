@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 """Persistent draft for the inspection-intake form.
 
 When the operator enters intake data, the screen auto-saves a draft
@@ -136,8 +138,51 @@ class DraftSummary:
 # ---------------------------------------------------------------------------
 
 
+#: A site short id is a DIRECTORY NAME. Anything else is a path — and this value
+#: arrives over HTTP from the field tablet.
+SHORT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+class UnsafeShortId(ValueError):
+    """Raised when a short id could escape the sites/ directory."""
+
+
+def validate_short_id(short_id: str) -> str:
+    """Return *short_id* if it is a safe single directory name, else raise.
+
+    THIS IS A SECURITY BOUNDARY. `short_id` is joined straight into
+    ``repo_root / "sites" / short_id`` and reaches that join from an HTTP POST on
+    the office LAN (the field-tablet server, guarded only by a 6-digit code).
+
+    On Windows the join does not merely traverse UPWARD — it can be REPLACED
+    outright, because an absolute or UNC component discards everything before it:
+
+        "../../../../Users/x"   ->  climbs out of the repo
+        "C:/Windows/Temp/x"     ->  drive-absolute wins, lands anywhere
+        "//attacker/share/x"    ->  UNC wins, lands on a REMOTE host
+
+    `save_draft` then calls `mkdir(parents=True)`. The UNC case therefore makes
+    the operator workstation authenticate outbound to an attacker-controlled SMB
+    server, leaking a NetNTLMv2 hash — credential theft from one POST.
+
+    Belt AND braces: the pattern rejects the obvious shapes, and the resolved-
+    prefix check in `draft_path` catches anything the pattern missed on a
+    platform-specific quirk. Neither alone is worth trusting here.
+    """
+    if not isinstance(short_id, str) or not SHORT_ID_RE.match(short_id):
+        raise UnsafeShortId(
+            f"short_id {short_id!r} is not a plain site directory name")
+    return short_id
+
+
 def draft_path(repo_root: Path, short_id: str) -> Path:
-    return repo_root / "sites" / short_id / DRAFT_FILENAME
+    """Path to a site draft. Validates, so every caller inherits the check."""
+    validate_short_id(short_id)
+    sites = (Path(repo_root) / "sites").resolve()
+    candidate = (sites / short_id / DRAFT_FILENAME).resolve()
+    if not candidate.is_relative_to(sites):
+        raise UnsafeShortId(f"short_id {short_id!r} escapes the sites directory")
+    return Path(repo_root) / "sites" / short_id / DRAFT_FILENAME
 
 
 def has_draft(repo_root: Path, short_id: str) -> bool:

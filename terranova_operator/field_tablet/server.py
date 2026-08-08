@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 """HTTP server for the field-tablet UI.
 
 The office operator runs the operator GUI; the pilot opens the
@@ -42,6 +44,8 @@ from PySide6.QtCore import QThread, Signal
 from pydantic import BaseModel, Field
 
 from terranova_operator.services.intake_draft import (
+    UnsafeShortId,
+    validate_short_id,
     DEFAULT_EMISSIVITY_PV_GLASS,
     IntakeDraft,
     IrradianceReading,
@@ -152,8 +156,17 @@ def build_app(
 
     @app.post("/api/intake-submit")
     def intake_submit(payload: IntakeSubmissionPayload) -> dict:
-        if auth_code is not None and payload.auth_code != auth_code:
+        # constant-time: the code is the only control in front of a filesystem write
+        if auth_code is not None and not secrets.compare_digest(
+                payload.auth_code or "", auth_code):
             raise HTTPException(status_code=401, detail="invalid or missing auth_code")
+        # `short_id` becomes a DIRECTORY NAME under sites/. `draft_path` enforces this
+        # too — it is the real boundary — but rejecting here turns a 500 into a
+        # truthful 400 and keeps the reason out of the operator's submissions log.
+        try:
+            validate_short_id(payload.short_id)
+        except UnsafeShortId:
+            raise HTTPException(status_code=400, detail="invalid short_id")
         draft = load_draft(repo_root, payload.short_id) or IntakeDraft(
             short_id=payload.short_id
         )
@@ -248,6 +261,19 @@ def generate_auth_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def _bind_failure_message(exc: BaseException, port: int) -> str:
+    """A sentence the operator can act on, not `str(SystemExit(1))` == "1".
+
+    uvicorn exits rather than raising on a bind failure, so the exception carries no
+    useful text — the actionable fact is the port, and that the usual cause is this
+    app's own previous run (shutdown was never wired until 2026-08-07).
+    """
+    if isinstance(exc, SystemExit) or not str(exc).strip():
+        return (f"Could not start: port {port} is already in use. "
+                f"Close any other copy of this app and try again.")
+    return f"Could not start on port {port}: {exc}"
+
+
 class FieldTabletServer(QThread):
     started_listening = Signal(str)
     stopped_listening = Signal()
@@ -291,12 +317,43 @@ class FieldTabletServer(QThread):
         )
         server = uvicorn.Server(config)
         self._uvicorn_server = server
-        self.started_listening.emit(self.url())
+
+        # 🔴 THIS USED TO EMIT BEFORE THE BIND, AND THE FAILURE PATH COULD NOT FIRE.
+        #
+        # Two bugs that compounded into the worst outcome this panel has:
+        #
+        #  * `started_listening` was emitted BEFORE `server.run()`, so the panel showed
+        #    a live URL, QR code and auth code for a socket that might never open.
+        #  * uvicorn does not RAISE on a bind failure — it logs and calls `sys.exit(1)`
+        #    (uvicorn/server.py). `SystemExit` derives from BaseException, so the
+        #    `except Exception` below never ran and `failed` was never emitted.
+        #
+        # Net effect: port 8765 already in use (very often the app's own previous run,
+        # because shutdown never happened) and the office laptop displays a healthy
+        # server while a pilot in the field fills in pyranometer, wind and reflected
+        # temperature against nothing. Those measurements are unrecoverable once the
+        # crew leaves site.
+        #
+        # Now: bind explicitly first, announce only on success, and catch BaseException
+        # so SystemExit reaches the operator as a failure.
         try:
-            server.run()
-        except Exception as exc:  # pragma: no cover — defensive
-            self.failed.emit(str(exc))
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(server.startup())      # binds here, or raises
+            except BaseException as exc:                        # noqa: BLE001
+                self.failed.emit(_bind_failure_message(exc, self._port))
+                return
+            self.started_listening.emit(self.url())            # only now is it true
+            try:
+                loop.run_until_complete(server.main_loop())
+            finally:
+                loop.run_until_complete(server.shutdown())
+        except BaseException as exc:  # noqa: BLE001 — SystemExit included, see above
+            self.failed.emit(_bind_failure_message(exc, self._port))
             return
+        finally:
+            self._uvicorn_server = None
         self.stopped_listening.emit()
 
     def request_stop(self) -> None:

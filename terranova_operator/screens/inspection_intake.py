@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 """Inspection-intake screen.
 
 Replaces the wizard placeholder for the operator's primary entry
@@ -69,6 +71,8 @@ from terranova_operator.screens.pipeline_panels.punchlist import PunchlistPanel
 from terranova_operator.screens.pipeline_panels.review_adjudication import (
     ReviewAdjudicationPanel,
 )
+
+logger = logging.getLogger(__name__)
 from terranova_operator.screens.pipeline_panels.run_inspection import RunInspectionPanel
 from terranova_operator.services.config import locate_repo_root
 from terranova_operator.services.intake_draft import (
@@ -321,3 +325,38 @@ class InspectionIntakeScreen(QWidget):
         self._status_label.setText(
             f"Draft for {self._draft.short_id} · last saved {last}"
         )
+
+    # ------------------------------------------------------------------
+    # Shutdown
+    # ------------------------------------------------------------------
+
+    def shutdown_panels(self) -> None:
+        """Stop background work and flush pending saves. Called on app close.
+
+        Two things are lost without this, both silently:
+
+        * the field-tablet uvicorn QThread keeps running and keeps TCP 8765
+          bound, so the next launch cannot bind;
+        * the 350 ms autosave debounce swallows the operator's last edit if they
+          close the window straight after typing.
+
+        Each step is independent and best-effort — one failure must not prevent
+        the others, or stop the app closing.
+        """
+        try:
+            if self._save_timer.isActive():
+                self._save_timer.stop()
+                self._perform_autosave()      # flush, do not discard
+        except Exception:
+            logger.warning("autosave flush failed on close", exc_info=True)
+
+        for panel in self._all_panels:
+            shutdown = getattr(panel, "shutdown", None)
+            if not callable(shutdown):
+                continue
+            try:
+                shutdown()
+            except Exception:
+                logger.warning(
+                    "panel %s failed to shut down", type(panel).__name__,
+                    exc_info=True)

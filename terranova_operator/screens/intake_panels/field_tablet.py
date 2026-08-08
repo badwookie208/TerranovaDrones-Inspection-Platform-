@@ -275,7 +275,16 @@ class FieldTabletPanel(IntakePanelBase):
 
     @Slot(str)
     def _on_server_failed(self, message: str) -> None:
-        self._url_label.setText(f"Server error: {message}")
+        # 🔴 THIS USED TO STRAND THE OPERATOR. It re-enabled Start but never
+        # cleared `self._server`, and `_on_start_clicked` begins with
+        # `if self._server is not None: return` — so the button looked live and
+        # did nothing, forever. The only exit was restarting the app, on the most
+        # common failure there is (port already in use, usually from this app's
+        # own previous run, because shutdown was never wired).
+        if self._server is not None:
+            self._server.deleteLater()
+            self._server = None
+        self._url_label.setText(message)
         self._start_btn.setEnabled(self._draft_has_short_id)
         self._stop_btn.setEnabled(False)
         self._qr_label.clear()
@@ -298,7 +307,15 @@ class FieldTabletPanel(IntakePanelBase):
         self.submissionReceived.emit(short_id)
 
     def shutdown(self) -> None:
-        """Best-effort stop, called by :class:`MainWindow` on close."""
+        """Best-effort stop. Called by MainWindow.closeEvent.
+
+        ⚠️ This docstring claimed a MainWindow caller from the day it was written
+        and there was none — no `closeEvent` existed anywhere. Closing the app
+        with the server running left a live uvicorn QThread bound to the port,
+        so Qt warned "QThread: Destroyed while thread is still running", the
+        process could hang on exit, and the NEXT launch failed to bind — which
+        is the failure the handler above could not report either.
+        """
         if self._server is None:
             return
         self._server.request_stop()

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 """Main window: left-rail navigation + QStackedWidget of six screens.
 
 Each screen owns its own data refresh. The window's role is to lay
@@ -307,3 +309,31 @@ class MainWindow(QMainWindow):
         customer = cfg.get("customer") if isinstance(cfg.get("customer"), dict) else {}
         slug = customer.get("slug", "")
         return slug.strip() if isinstance(slug, str) else ""
+
+    # ------------------------------------------------------------------
+    # Shutdown
+    # ------------------------------------------------------------------
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        """Stop anything still running before the window goes away.
+
+        🔴 THERE WAS NO closeEvent AT ALL. `FieldTabletPanel.shutdown()` had said
+        "called by MainWindow on close" since the day it was written, and grep
+        found zero callers. Closing the app with the field-tablet server running
+        left a live uvicorn QThread bound to TCP 8765: Qt warned "QThread:
+        Destroyed while thread is still running", the process could hang on exit,
+        and the port stayed held — so the NEXT launch could not bind, which is
+        exactly the failure the panel could not report.
+
+        Also flushes the intake autosave, which otherwise loses the last edit made
+        inside the 350 ms debounce window.
+
+        Best-effort throughout: a teardown error must never stop the window from
+        closing, or the operator cannot quit the app.
+        """
+        try:
+            self.wizard_screen.shutdown_panels()
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "panel shutdown failed on close", exc_info=True)
+        super().closeEvent(event)
