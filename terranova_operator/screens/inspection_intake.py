@@ -343,6 +343,36 @@ class InspectionIntakeScreen(QWidget):
             if item is not None:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEnabled)
 
+    def reload_reference_data(self) -> None:
+        """Re-read the on-disk lists the intake panels offer as CHOICES.
+
+        Customers, their sites, and aircraft profiles are created on OTHER
+        screens. Every picker here was built once in ``__init__`` and
+        ``MainWindow`` constructs each screen at startup and never rebuilds it,
+        so a record added minutes ago simply did not exist as far as intake was
+        concerned until the whole application restarted.
+
+        ⚠️ Reference data ONLY. This must never touch the draft: it runs on every
+        entry to the screen, and re-populating fields from disk here would
+        discard whatever the operator has typed and not yet saved. The panels
+        capture and restore their current selections for the same reason.
+        """
+        for panel in self._intake_panels:
+            reload_fn = getattr(panel, "reload_reference_data", None)
+            if callable(reload_fn):
+                try:
+                    reload_fn()
+                except Exception:  # noqa: BLE001 - a stale list beats a dead screen
+                    logger.warning("reference reload failed for %s",
+                                   type(panel).__name__, exc_info=True)
+            aircraft_fn = getattr(panel, "reload_aircraft_profiles", None)
+            if callable(aircraft_fn):
+                try:
+                    aircraft_fn()
+                except Exception:  # noqa: BLE001
+                    logger.warning("aircraft reload failed for %s",
+                                   type(panel).__name__, exc_info=True)
+
     def busy_panel_title(self) -> str:
         """Title of a pipeline panel with a run in flight, else ``""``.
 

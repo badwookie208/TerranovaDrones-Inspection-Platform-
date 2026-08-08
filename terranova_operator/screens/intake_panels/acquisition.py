@@ -786,18 +786,37 @@ class AcquisitionPanel(IntakePanelBase):
             # caller never repopulates today (PR γ doesn't ship a
             # "refresh" affordance) but the guard keeps the future
             # additive.
+            # ⚠️ Whatever the operator has ALREADY chosen wins over the cache.
+            # This method now runs on every entry to the intake screen (so a
+            # profile added on the Aircraft screen shows up without a restart),
+            # and re-applying `last_serial` each time would silently swap the
+            # aircraft mid-intake to whichever was used last. Signals stay
+            # blocked throughout, so no autofill fires either way — and that
+            # matters: the autofill overwrites emissivity and
+            # distance_to_target_m, which is the wipe #565 fixed.
+            keep_serial = self._aircraft_picker.currentData() or ""
             while self._aircraft_picker.count() > 1:
                 self._aircraft_picker.removeItem(1)
             for profile in profiles:
                 self._aircraft_picker.addItem(
                     profile.display_label(), profile.serial,
                 )
-            if last_serial:
-                idx = self._aircraft_picker.findData(last_serial)
+            restore_to = keep_serial or last_serial
+            if restore_to:
+                idx = self._aircraft_picker.findData(restore_to)
                 if idx >= 0:
                     self._aircraft_picker.setCurrentIndex(idx)
         finally:
             self._aircraft_picker.blockSignals(False)
+
+    def reload_aircraft_profiles(self) -> None:
+        """Public entry point for the shell: re-read the profile list from disk.
+
+        A profile added on the Aircraft screen was invisible to intake until the
+        application restarted, because this list was built once at construction
+        and `MainWindow` never rebuilt it.
+        """
+        self._populate_aircraft_picker()
 
     def _on_aircraft_picker_changed(self, index: int) -> None:
         """Autofill (or clear) the five calibration fields based on

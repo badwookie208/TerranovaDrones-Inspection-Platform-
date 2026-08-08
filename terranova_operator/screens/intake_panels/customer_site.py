@@ -140,6 +140,44 @@ class CustomerSitePanel(IntakePanelBase):
             self._customer_picker.addItem(customer.display_name, customer.slug)
         self._customer_picker.blockSignals(False)
 
+    def reload_reference_data(self) -> None:
+        """Re-read customers + sites from disk, keeping the operator's choice.
+
+        🔴 The pickers were populated ONCE, in `__init__`, and `MainWindow` builds
+        every screen at startup and never rebuilt them. So a customer added on
+        the Customers screen did not exist as far as intake was concerned until
+        the whole application was restarted — and the operator has no reason to
+        suspect that, because the record is plainly there on the other screen.
+
+        ⚠️ PRESERVING THE SELECTION IS THE POINT, not a nicety. This runs on every
+        entry to the screen, so a reload that reset the picker would silently
+        drop the customer an operator had already chosen mid-intake — turning a
+        stale-list annoyance into a data-loss bug. The slug is captured before
+        the rebuild and restored after; a customer that has since been deleted
+        simply no longer matches, which is honest.
+        """
+        keep_slug = self._customer_picker.currentData() or ""
+        # The site picker is EDITABLE — the operator types a new short_id into
+        # it — so its value is the text, not a data role. Capturing currentData
+        # here would silently discard a short_id being typed for a site that
+        # does not exist yet, which is every new inspection.
+        keep_site_text = self._site_picker.currentText()
+
+        self._customers = load_customers(self._repo_root)
+        self._all_sites = load_sites(self._repo_root)
+        self._populate_customer_picker()
+
+        if keep_slug:
+            index = self._customer_picker.findData(keep_slug)
+            if index >= 0:
+                self._customer_picker.blockSignals(True)
+                self._customer_picker.setCurrentIndex(index)
+                self._customer_picker.blockSignals(False)
+        self._refresh_site_picker(keep_slug)
+        self._site_picker.blockSignals(True)
+        self._site_picker.setEditText(keep_site_text)
+        self._site_picker.blockSignals(False)
+
     def set_customer_slug(self, slug: str) -> None:
         """Pre-select the customer picker without touching any other
         field. Used by the Sites screen's "New inspection…" button so
