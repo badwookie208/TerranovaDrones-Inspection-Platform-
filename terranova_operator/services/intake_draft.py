@@ -350,6 +350,86 @@ def load_draft(repo_root: Path, short_id: str) -> IntakeDraft | None:
     return _toml_dict_to_draft(data, short_id)
 
 
+class UnreadableSiteToml(Exception):
+    """``site.toml`` exists but could not be parsed.
+
+    Distinct from "no such site" ON PURPOSE. Treating the two the same is what
+    lets a corrupt file be silently replaced by defaults — see
+    ``_read_site_toml``, which returns ``{}`` on a decode error, and the
+    PowerShell-BOM class of breakage that produces exactly that error.
+    """
+
+
+def load_submitted_site(repo_root: Path, short_id: str) -> IntakeDraft | None:
+    """Rehydrate a SUBMITTED inspection from ``sites/<short_id>/site.toml``.
+
+    Submit promotes the draft to ``site.toml`` and deletes the draft, so from
+    the next launch onward this file is the only record of the inspection. This
+    is the read side of that promotion: it lets the shell reopen a site — and
+    the pipeline panels bound to it — without asking the operator to retype an
+    intake they already completed.
+
+    Returns ``None`` when the site has no ``site.toml`` (never submitted).
+    Raises :class:`UnreadableSiteToml` when the file is there but unparseable,
+    so the caller can say which of the two happened.
+    """
+    site_toml = draft_path(repo_root, short_id).parent / "site.toml"
+    if not site_toml.is_file():
+        return None
+    try:
+        with open(site_toml, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        logger.warning("intake_draft: could not read %s: %s", site_toml, exc)
+        raise UnreadableSiteToml(str(exc)) from exc
+    return _toml_dict_to_draft(_site_shape_to_draft_shape(data, short_id), short_id)
+
+
+def _site_shape_to_draft_shape(data: dict, short_id: str) -> dict:
+    """Re-key a ``site.toml`` dict into the ``.intake-draft.toml`` shape.
+
+    ⚠️ THE TWO FILES ARE NOT THE SAME SHAPE, and reading one with the other's
+    parser loses fields silently. ``_apply_draft_to_site_dict`` writes the
+    identifier under ``[site].short_id`` and the crew under ``[flight]``
+    (``pilot`` / ``pilot_credential`` / ``aircraft`` / ``date``); the draft
+    reader looks for ``[identity].short_id`` and ``[operator].*`` with
+    ``flight_date``. Everything else — ``[customer]``, ``[terra_exports]`` and
+    the whole of ``[acquisition]`` — already shares key names, which is exactly
+    what makes the mismatch easy to miss: the round-trip mostly works, and just
+    drops the pilot, their credential, the aircraft and the flight date.
+
+    Only the differing blocks are translated here; ``_toml_dict_to_draft`` then
+    does the real parsing, so the sentinel handling (0.0-means-unset,
+    ``sun_elevation_deg`` staying optional, the irradiance readings) has one
+    implementation rather than a second copy that can drift.
+    """
+    def _block(key: str) -> dict:
+        value = data.get(key)
+        return value if isinstance(value, dict) else {}
+
+    site = _block("site")
+    flight = _block("flight")
+    out = dict(data)
+    out["identity"] = {
+        "short_id": site.get("short_id", short_id),
+        # ⚠️ Nothing writes [identity].vertical to site.toml today — the GUI
+        # captures it at intake and `promote_to_site_toml` drops it (an open
+        # owner decision, since it also drives the sensitivity class). Read it
+        # anyway: when that is settled this path needs no change, and until
+        # then the caller's "solar" default is the same assumption the rest of
+        # the app already makes for a site.toml with no vertical.
+        **({"vertical": _block("identity")["vertical"]}
+           if isinstance(_block("identity").get("vertical"), str) else {}),
+    }
+    out["operator"] = {
+        "pilot": flight.get("pilot", ""),
+        "pilot_credential": flight.get("pilot_credential", ""),
+        "aircraft": flight.get("aircraft", ""),
+        "flight_date": flight.get("date", ""),
+    }
+    return out
+
+
 def list_drafts(repo_root: Path) -> list[DraftSummary]:
     """Every unfinished intake draft (``sites/*/.intake-draft.toml``), newest-saved
     first. Skips unreadable/malformed draft files (best-effort). A submitted

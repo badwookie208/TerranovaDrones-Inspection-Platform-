@@ -60,6 +60,12 @@ class SitesScreen(QWidget):
     #: Emitted with a draft's short_id when the operator picks it from the
     #: "Continue a draft" list to resume an unfinished inspection.
     resumeDraftRequested = Signal(str)
+    #: Emitted with a site's short_id when the operator opens an inspection
+    #: that has ALREADY been submitted, to get at the pipeline panels (Run /
+    #: Process / Punchlist / Review queue / Deliver). A submitted site has no
+    #: draft, so "Continue a draft" above can never list it — without this
+    #: there was no route back into the pipeline once the app closed.
+    openInspectionRequested = Signal(str)
 
     def __init__(self, repo_root: Path | None = None, parent=None) -> None:
         super().__init__(parent)
@@ -84,6 +90,17 @@ class SitesScreen(QWidget):
         top_row.addWidget(self._customer_picker)
 
         top_row.addStretch(1)
+
+        self._open_inspection_btn = QPushButton("Open inspection", self)
+        self._open_inspection_btn.setObjectName("openInspectionButton")
+        self._open_inspection_btn.setProperty("secondary", True)
+        self._open_inspection_btn.setToolTip(
+            "Open the selected site's pipeline — Run, Process, Punchlist, "
+            "Review queue and Deliver — without redoing its intake."
+        )
+        self._open_inspection_btn.setEnabled(False)
+        self._open_inspection_btn.clicked.connect(self._on_open_inspection_clicked)
+        top_row.addWidget(self._open_inspection_btn)
 
         self._new_inspection_btn = QPushButton("New inspection…", self)
         self._new_inspection_btn.setObjectName("newInspectionButton")
@@ -127,6 +144,10 @@ class SitesScreen(QWidget):
         self._table.horizontalHeader().setSectionResizeMode(
             COLUMN_NAME, QHeaderView.ResizeMode.Stretch
         )
+        self._table.doubleClicked.connect(self._on_site_double_clicked)
+        selection = self._table.selectionModel()
+        if selection is not None:
+            selection.selectionChanged.connect(self._on_site_selection_changed)
         layout.addWidget(self._table)
 
         self._status = QLabel("", self)
@@ -176,6 +197,27 @@ class SitesScreen(QWidget):
     def site_at_row(self, row: int) -> Site | None:
         return self._model.site_at(row)
 
+    def selected_site(self) -> Site | None:
+        """The site under the table's current row, or ``None``."""
+        selection = self._table.selectionModel()
+        if selection is None or not selection.hasSelection():
+            return None
+        rows = selection.selectedRows()
+        if not rows:
+            return None
+        return self._model.site_at(rows[0].row())
+
+    def selected_short_id(self) -> str | None:
+        """The selected site's short_id.
+
+        ``MainWindow._resolve_selected_site_dir`` has looked this method up
+        with ``getattr(..., None)`` since it was written, and it did not exist —
+        so the AI assistant's site context silently resolved to ``None`` on
+        that path every time. Adding it here is what makes both callers work.
+        """
+        site = self.selected_site()
+        return site.short_id if site is not None else None
+
     def _rebuild_customer_picker(self) -> None:
         prior_slug = self.selected_customer_slug()
         self._customer_picker.blockSignals(True)
@@ -217,6 +259,8 @@ class SitesScreen(QWidget):
         self._status.setText(
             f"{len(visible)} inspection{'s' if len(visible) != 1 else ''} for {label}"
         )
+        # The rows just changed underneath any previous selection.
+        self._on_site_selection_changed()
 
     def _on_customer_changed(self, _index: int) -> None:
         self._apply_filter()
@@ -224,6 +268,22 @@ class SitesScreen(QWidget):
     def _on_new_inspection_clicked(self) -> None:
         slug = self.selected_customer_slug() or ""
         self.newInspectionRequested.emit(slug)
+
+    # -- Open an already-submitted inspection ----------------------------
+
+    def _on_site_selection_changed(self, *_args) -> None:
+        self._open_inspection_btn.setEnabled(self.selected_short_id() is not None)
+
+    def _on_open_inspection_clicked(self) -> None:
+        short_id = self.selected_short_id()
+        if short_id:
+            self.openInspectionRequested.emit(short_id)
+
+    def _on_site_double_clicked(self, index) -> None:
+        """Double-click a row opens it, matching the drafts list above."""
+        site = self._model.site_at(index.row()) if index.isValid() else None
+        if site is not None and site.short_id:
+            self.openInspectionRequested.emit(site.short_id)
 
     # -- Continue-a-draft ------------------------------------------------
 

@@ -35,12 +35,23 @@ Pipeline gating
 
 The pipeline panels (Run inspection / Process / Punchlist / Review
 queue / Deliver) are appended to the sub-nav at construction time but their list-items are
-flagged as not-enabled. When :meth:`_on_submitted` fires, each
-pipeline panel's :meth:`PipelinePanelBase.set_site` is called with
-the just-submitted ``(short_id, vertical)`` pair and the sub-nav
-items are re-enabled. The operator can then click into them in
-order: Process to run, Punchlist to review, Deliver to open the
-bundle folder.
+flagged as not-enabled. :meth:`_activate_pipeline_panels` calls each
+pipeline panel's :meth:`PipelinePanelBase.set_site` with a
+``(short_id, vertical)`` pair and re-enables the sub-nav items. The
+operator can then click into them in order: Process to run, Punchlist
+to review, Deliver to open the bundle folder.
+
+Two things activate them:
+
+* :meth:`_on_submitted` — the intake was just submitted, this sitting.
+* :meth:`open_submitted_inspection` — the operator picked an
+  already-submitted site on the Sites screen. Submit was once the only
+  activator, which made the pipeline unreachable the moment the app
+  closed: Submit deletes the draft, so the site was gone from "Continue
+  a draft" too, and the only way back to Punchlist or the Review queue
+  was to retype the intake and submit over the existing ``site.toml``.
+  Adjudication is by definition a later sitting than the flight, so that
+  was the normal path, not an edge case.
 """
 
 from pathlib import Path
@@ -77,7 +88,9 @@ from terranova_operator.screens.pipeline_panels.run_inspection import RunInspect
 from terranova_operator.services.config import locate_repo_root
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
+    UnreadableSiteToml,
     load_draft,
+    load_submitted_site,
     save_draft,
 )
 
@@ -306,14 +319,78 @@ class InspectionIntakeScreen(QWidget):
 
     def _on_submitted(self, short_id: str) -> None:
         self._refresh_status()
-        # Enable pipeline panels in the sub-nav.
-        vertical = self._draft.vertical or "solar"
+        self._activate_pipeline_panels(short_id, self._draft.vertical or "solar")
+        self.inspectionSubmitted.emit(short_id)
+
+    def _activate_pipeline_panels(self, short_id: str, vertical: str) -> None:
+        """Bind every pipeline panel to ``short_id`` and un-grey its sub-nav row.
+
+        Extracted from :meth:`_on_submitted` because Submit used to be the ONLY
+        caller — which meant the pipeline was reachable only in the same sitting
+        as the intake, and only by submitting. Adjudicating on Tuesday what you
+        flew on Monday meant retyping the whole intake and re-submitting over
+        your own ``site.toml``. See :meth:`open_submitted_inspection`.
+        """
         for offset, panel in enumerate(self._pipeline_panels):
             panel.set_site(short_id, vertical)
             item = self._sub_nav.item(self._intake_panel_count + offset)
             if item is not None:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEnabled)
-        self.inspectionSubmitted.emit(short_id)
+
+    def busy_panel_title(self) -> str:
+        """Title of a pipeline panel with a run in flight, else ``""``.
+
+        Rebinding mid-run would leave the stage list, log and status line
+        describing the newly-opened site while the worker thread keeps writing
+        into the old one.
+        """
+        for panel in self._pipeline_panels:
+            if panel.is_busy():
+                return panel.section_title
+        return ""
+
+    def open_submitted_inspection(self, short_id: str) -> str:
+        """Reopen an already-submitted inspection: rehydrate the intake panels
+        from ``site.toml``, enable the pipeline, and land on Run inspection.
+
+        Returns ``""`` on success, otherwise a sentence to show the operator.
+        Deliberately does NOT create a draft — ``populate_from_draft`` does not
+        emit ``fieldChanged``, so nothing arms the autosave and the site does
+        not reappear under "Continue a draft" merely for having been opened.
+        The draft is recreated only if the operator actually edits a field,
+        which is the case where wanting it saved is the whole point.
+        """
+        if not short_id:
+            return "No site selected."
+        busy = self.busy_panel_title()
+        if busy:
+            return (
+                f"{busy} is still running. Wait for it to finish (or cancel it) "
+                f"before opening another inspection."
+            )
+        try:
+            draft = load_submitted_site(self._repo_root, short_id)
+        except UnreadableSiteToml as exc:
+            logger.warning("could not open inspection %s: %s", short_id, exc)
+            return (
+                f"'{short_id}' has a site.toml that can't be parsed, so it "
+                f"can't be opened without overwriting it: {exc}"
+            )
+        except Exception as exc:  # noqa: BLE001 — e.g. UnsafeShortId
+            logger.warning("could not open inspection %s: %s", short_id, exc)
+            return f"'{short_id}' is not a site this app can open."
+        if draft is None:
+            return (
+                f"'{short_id}' has no site.toml yet — its intake was never "
+                f"submitted, so there is no inspection to open."
+            )
+
+        self.populate_from_draft(draft)
+        self._activate_pipeline_panels(short_id, draft.vertical or "solar")
+        # Land on the first pipeline section rather than back at Customer &
+        # Site: an operator opening a submitted site is here for the pipeline.
+        self._sub_nav.setCurrentRow(self._intake_panel_count)
+        return ""
 
     def _refresh_status(self) -> None:
         if not self._draft.short_id:
