@@ -17,7 +17,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -50,6 +50,53 @@ def _user_can_see_classified(user_role: str | None) -> bool:
     bypass set. Unknown roles (None or unrecognized strings) default
     to denied — fail closed."""
     return user_role in _ROLES_BYPASSING_NERC_CIP_GATE
+
+
+def classified_visibility_clause(user_role: str | None, vertical):
+    """The NERC CIP predicate, in ONE place, for every surface that reads defects.
+
+    Returns a SQLAlchemy clause, or ``None`` when the role bypasses the gate.
+
+    `vertical` accepts either a :class:`VerticalType` (callers that already hold
+    the site) or ``Site.vertical`` (queries that join Site) so multi-site and
+    single-site callers share one definition rather than each writing their own.
+
+    🔴 WHY THIS EXISTS. The gate was implemented only inside this module's
+    `list` and `get`. Three other surfaces read the same Defect rows and applied
+    no CIP filter at all: `field_sync_service` (GET /field/sites/{id}/sync),
+    `punch_list_service` (punch-list.csv/.pdf) and `correlation_service`. Each
+    carries a "Customer-visibility gate (PR 5)" comment in exactly the spot this
+    predicate belongs — the two gates were added together and only one was
+    applied everywhere. A viewer refused a BCSI defect on /defects could
+    download the same defect, with GPS coordinates, from punch-list.csv.
+
+    ⚠️ AND THE DEFAULT WAS OPEN. `nerc_cip_classification` is nullable, and
+    NULL meant "visible to everyone". On the ingest path the field is optional
+    (`inspection_findings.py`: `str | None = None`), so a substation batch that
+    simply omits it landed entirely outside the gate. NULL is now treated as
+    CLASSIFIED on substation-vertical sites — the platform's own rule is that
+    substation imagery is BCSI until cleared, and this makes the code agree.
+
+    🔑 It is NOT treated as classified elsewhere, and that is deliberate rather
+    than a compromise: `site_service._validate_nerc_cip_field` REJECTS the field
+    with a 422 on any non-substation site, so every solar defect has NULL. A
+    blanket "NULL means classified" would hide every solar defect from every
+    viewer and field tech on the platform.
+    """
+    if _user_can_see_classified(user_role):
+        return None
+
+    public = Defect.nerc_cip_classification == NercCipClassification.PUBLIC
+    unclassified = Defect.nerc_cip_classification.is_(None)
+
+    if isinstance(vertical, VerticalType):
+        # Caller holds the site: decide in Python.
+        if vertical == VerticalType.SUBSTATION:
+            return public
+        return or_(public, unclassified)
+
+    # Query joins Site: decide in SQL, per row.
+    return or_(public, and_(unclassified, vertical != VerticalType.SUBSTATION))
 
 
 def _status_from_str(v: str) -> DefectStatus:
@@ -186,16 +233,13 @@ async def list_for_org(
         base = base.where(Defect.created_at >= date_from)
     if date_to is not None:
         base = base.where(Defect.created_at <= date_to)
-    # NERC CIP gate: viewers + field_techs see only NULL or 'public'
-    # defects. Admins + analysts see everything. Filter is on the
-    # subquery so the pagination count matches what's visible.
-    if not _user_can_see_classified(user_role):
-        base = base.where(
-            or_(
-                Defect.nerc_cip_classification.is_(None),
-                Defect.nerc_cip_classification == NercCipClassification.PUBLIC,
-            )
-        )
+    # NERC CIP gate. Filter is on the subquery so the pagination count
+    # matches what's visible. Site is already joined above, so the
+    # per-row vertical decides whether NULL means "unclassified" or
+    # "not cleared yet" — see `classified_visibility_clause`.
+    cip = classified_visibility_clause(user_role, Site.vertical)
+    if cip is not None:
+        base = base.where(cip)
 
     total = (
         await session.execute(select(func.count()).select_from(base.subquery()))
@@ -217,15 +261,25 @@ async def get(
     is_staff: bool = False,
 ) -> DefectRead:
     d = await _load(session, org_ids, defect_id, visible_sites, is_staff=is_staff)
-    # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/unknown
+    # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/uncleared
     # defect get 404 (same information-theoretic isolation as multi-
     # tenant boundaries — discriminating 403/404 would leak existence).
-    if (
-        d.nerc_cip_classification is not None
-        and d.nerc_cip_classification != NercCipClassification.PUBLIC
-        and not _user_can_see_classified(user_role)
-    ):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")
+    #
+    # ⚠️ The vertical is loaded rather than assumed: an UNCLASSIFIED defect on a
+    # substation site is "not cleared yet", not "public", and the old check let
+    # exactly that case through.
+    if not _user_can_see_classified(user_role):
+        vertical = await session.scalar(
+            select(Site.vertical)
+            .join(Inspection, Inspection.site_id == Site.id)
+            .where(Inspection.id == d.inspection_id)
+        )
+        cls = d.nerc_cip_classification
+        blocked = (
+            cls is not None and cls != NercCipClassification.PUBLIC
+        ) or (cls is None and vertical == VerticalType.SUBSTATION)
+        if blocked:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")
     return _to_read(d)
 
 

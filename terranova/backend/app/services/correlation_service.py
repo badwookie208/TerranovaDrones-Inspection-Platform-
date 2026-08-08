@@ -150,11 +150,23 @@ _DESCENDANTS_SQL = text(
 )
 
 
+from sqlalchemy import true
+
+from app.services.defect_service import classified_visibility_clause
+
+
+def _cip_clause(user_role, vertical):
+    """Shared CIP predicate, or an always-true clause for bypassing roles."""
+    clause = classified_visibility_clause(user_role, vertical)
+    return true() if clause is None else clause
+
+
 async def build_correlation(
     session: AsyncSession,
     org_id: UUID,
     site_id: UUID,
     window_days: int = 30,
+    user_role: str | None = None,
 ) -> SiteCorrelation:
     site = await _load_site(session, org_id, site_id)
     settings = site.settings or {}
@@ -274,6 +286,10 @@ async def build_correlation(
                     # Customer-visibility gate (PR 5): the correlation view is
                     # customer-facing — staff-hidden defects are excluded.
                     Defect.visible_to_customer.is_(True),
+                    # NERC CIP gate: this view returns defect id, severity, code
+                    # and thermal_image_url — ungated, it handed classified
+                    # substation findings to viewers and field techs.
+                    _cip_clause(user_role, site.vertical),
                 )
             )
             defect_rows = (await session.execute(defect_q)).all()

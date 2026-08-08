@@ -137,16 +137,27 @@ async def defects_with_mixed_classifications(db, substation_setup):
 async def test_viewer_sees_only_public_and_null_defects(
     client, defects_with_mixed_classifications, viewer_headers,
 ):
-    """Viewer hits GET /defects → only `public` + NULL defects returned."""
+    """Viewer hits GET /defects on a SUBSTATION site → only `public` returned.
+
+    🔴 THIS TEST USED TO EXPECT `{"public", None}` — i.e. it asserted that an
+    UNCLASSIFIED defect on a substation site was visible to a viewer. That was
+    the fail-open default, written down as intended behaviour.
+
+    `nerc_cip_classification` is optional on the ingest path
+    (`inspection_findings.py`: `str | None = None`), so a substation batch that
+    simply omits it produced defects that no gate touched. On a substation site
+    NULL means "not cleared yet", not "public" — the platform's own rule is that
+    substation imagery is BCSI until cleared. The code now agrees.
+    """
     r = await client.get(
         f"/api/v1/defects?inspection_id={defects_with_mixed_classifications['inspection_id']}",
         headers=viewer_headers,
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["total"] == 2
+    assert body["total"] == 1
     cips = {d["nerc_cip_classification"] for d in body["items"]}
-    assert cips == {"public", None}
+    assert cips == {"public"}
 
 
 @pytest.mark.asyncio
@@ -188,14 +199,20 @@ async def test_viewer_get_public_defect_succeeds(
 
 
 @pytest.mark.asyncio
-async def test_viewer_get_null_defect_succeeds(
+async def test_viewer_get_uncleared_substation_defect_is_denied(
     client, defects_with_mixed_classifications, viewer_headers,
 ):
-    """Solar defects (nerc_cip_classification IS NULL) are always
-    visible to viewers."""
+    """🔴 RENAMED AND INVERTED. This asserted 200 and was titled "solar defects
+    are always visible to viewers" — but the fixture seeds on a SUBSTATION site.
+    The stated intent (solar NULL is fine) and what it actually pinned
+    (substation NULL is fine) had drifted apart, and the gap is what let the
+    fail-open ship. Solar is now covered by
+    `test_viewer_sees_null_defect_on_a_SOLAR_site`, which tests what this
+    docstring always claimed to.
+    """
     null_id = defects_with_mixed_classifications["by_cip"][None]
     r = await client.get(f"/api/v1/defects/{null_id}", headers=viewer_headers)
-    assert r.status_code == 200
+    assert r.status_code == 404
 
 
 # ---------------------------------------------------------------------------

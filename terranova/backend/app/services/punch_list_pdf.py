@@ -106,6 +106,7 @@ async def build_and_render_pdf(
     visible_sites: set[UUID] | None = None,
     writer: Callable[[str, str | None], bytes] | None = None,
     generated_at: datetime | None = None,
+    user_role: str | None = None,
 ) -> tuple[bytes, str]:
     """Gather → view-model → PDF bytes. Returns (pdf_bytes, filename).
     Org-subtree-scoped + field_tech site-scoped (404 via gather_punch_list).
@@ -115,7 +116,7 @@ async def build_and_render_pdf(
     the CSV export."""
     data = await punch_list_service.gather_punch_list(
         session, org_ids=org_ids, inspection_id=inspection_id,
-        visible_sites=visible_sites,
+        visible_sites=visible_sites, user_role=user_role,
     )
     if len(data.rows) > PUNCH_LIST_PDF_MAX_ROWS:
         raise PunchListTooLargeForPdf(len(data.rows), PUNCH_LIST_PDF_MAX_ROWS)
