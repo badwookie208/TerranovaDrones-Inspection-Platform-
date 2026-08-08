@@ -102,10 +102,43 @@ async def create_from_quote(
         amount_total_usd=quote.total_amount_usd,
         created_by=created_by,
     )
-    inv.line_items = [
-        InvoiceLineItem(position=li.position, label=li.label, amount_usd=li.amount_usd)
-        for li in quote.line_items
+    # 🔴 THE LINE ITEMS USED TO BE COPIED ALONE, AND THEY DO NOT SUM TO THE
+    # TOTAL. A quote's total is `tier_base_amount_usd + sum(line_items)`, and the
+    # QUOTE pdf renders an explicit "Inspection program — base" row so it
+    # balances. The invoice template renders only line items — its synthetic
+    # "Inspection services" row appears ONLY when there are none. So any quote
+    # with even one line item produced a customer invoice like:
+    #
+    #     Expedited turnaround        $500.00
+    #     Total due                 $5,020.00
+    #
+    # a $4,520 gap on a document sent to a paying customer. The suite missed it
+    # because its fixture quote has NO line items, which lands on exactly the
+    # fallback branch that balances.
+    #
+    # 🔑 The residual is computed rather than copied from
+    # `tier_base_amount_usd`. `create_quote` lets the caller OVERRIDE
+    # `total_amount_usd`, in which case `tier_base + sum(items)` does not equal
+    # the total either — copying the tier base would balance the ordinary case
+    # and stay wrong for the overridden one. Deriving it from the total makes
+    # "line items sum to the total" true by construction, whichever path built
+    # the quote.
+    items = [
+        InvoiceLineItem(position=li.position + 1, label=li.label,
+                        amount_usd=li.amount_usd)
+        for li in sorted(quote.line_items, key=lambda li: li.position)
     ]
+    residual = Decimal(quote.total_amount_usd) - sum(
+        (Decimal(li.amount_usd) for li in quote.line_items), Decimal("0.00")
+    )
+    if residual != 0:
+        items.insert(0, InvoiceLineItem(
+            position=0,
+            # Matches the wording the customer already saw on the quote.
+            label=("Inspection program — base" if residual > 0 else "Adjustment"),
+            amount_usd=residual,
+        ))
+    inv.line_items = items
     session.add(inv)
     await session.commit()
     await session.refresh(inv, ["line_items"])
