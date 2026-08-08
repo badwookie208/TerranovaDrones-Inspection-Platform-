@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+"""The run record keeps the ABSOLUTE temperatures the extractor produced.
+
+🔴 THE GAP. `detect_summary.json` retained `delta_t_c` and counts, and nothing
+else. Every absolute temperature was discarded at the end of the extraction
+loop — including the percentiles `check_scene_plausibility` had just computed to
+decide the scene flag.
+
+That is circular. The rjpeg extractor is pinned at `-candidate` **because its
+absolute temperatures are unverified** (thermography/extract/solar/rjpeg.py:87-90),
+and the evidence needed to settle it was being computed and thrown away, frame
+by frame, by the very check that computed it. With a field reference reading now
+capturable (#571), the comparison would still have had nothing on the other side.
+
+The retained values come from ONE implementation shared with the gate, so a
+recorded p01 can never disagree with the p01 that decided the flag.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from thermography.extract.solar.quality import (
+    SCENE_P01_MAX_ABOVE_AMBIENT_K,
+    check_scene_plausibility,
+    scene_temperature_stats,
+)
+from tnv.detect import _summarize_scene_temperatures
+
+
+# --------------------------------------------------------------------------- #
+# The stats themselves                                                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_it_reports_the_distribution_not_just_a_mean():
+    """A whole-run radiometric offset moves the entire distribution. Both real
+    failures this platform has had were exactly that — a Trefl of 0.0 put block
+    85 15-23 K too hot — so the percentiles are the point."""
+    arr = np.linspace(20.0, 60.0, 10_000)
+
+    stats = scene_temperature_stats(arr)
+
+    assert stats["min"] == pytest.approx(20.0)
+    assert stats["max"] == pytest.approx(60.0)
+    assert stats["p50"] == pytest.approx(40.0, abs=0.1)
+    assert stats["p01"] == pytest.approx(20.4, abs=0.2)
+    assert stats["p99"] == pytest.approx(59.6, abs=0.2)
+    assert stats["n_finite"] == 10_000
+
+
+def test_non_finite_pixels_are_excluded_not_counted():
+    """NaN is how a dead pixel or a masked region arrives. Including it would
+    poison every percentile; counting it would overstate the sample."""
+    arr = np.array([20.0, 30.0, np.nan, 40.0, np.inf])
+
+    stats = scene_temperature_stats(arr)
+
+    assert stats["n_finite"] == 3
+    assert stats["max"] == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize("empty", [None, np.array([]), np.array([np.nan, np.nan])])
+def test_no_distribution_is_none_not_zeros(empty):
+    """🔑 Zeros would be a fabricated measurement — and 0 °C is a value the
+    plausibility gate treats as meaningful, so inventing it is worse than
+    absent."""
+    assert scene_temperature_stats(empty) is None
+
+
+def test_the_gate_and_the_record_cannot_disagree():
+    """🔑 ONE implementation. If the gate re-derived its own p01, a run could
+    report a p01 that is not the p01 the flag was decided on — and the whole
+    point of retaining these is to be able to audit that decision."""
+    arr = np.full((64, 64), 80.0)          # far above any plausible ambient
+    ambient = 20.0
+
+    stats = scene_temperature_stats(arr)
+    flag = check_scene_plausibility(arr, ambient)
+
+    assert flag == "scene_temps_implausible"
+    assert stats["p01"] - ambient > SCENE_P01_MAX_ABOVE_AMBIENT_K
+
+
+def test_the_gate_still_abstains_without_ambient():
+    """Unchanged behaviour: with no reference the check cannot judge, and an
+    absolute band would re-introduce the site-specific constant it exists to
+    avoid. The stats are still computable — they need no ambient."""
+    arr = np.full((8, 8), 80.0)
+
+    assert check_scene_plausibility(arr, None) is None
+    assert scene_temperature_stats(arr) is not None
+
+
+# --------------------------------------------------------------------------- #
+# The run-level block                                                          #
+# --------------------------------------------------------------------------- #
+
+
+def _rows(*p50s: float, flagged: int = 0) -> list[dict]:
+    return [
+        {"p01": p - 5, "p50": p, "p99": p + 10, "min": p - 8, "max": p + 15,
+         "n_finite": 100, "scene_flagged": i < flagged,
+         "frame": f"DJI_{i:04d}.JPG", "captured_utc": None,
+         "ambient_air_temp_c": 33.9}
+        for i, p in enumerate(p50s)
+    ]
+
+
+def test_the_run_block_shows_the_spread_across_frames():
+    """A mean alone hides whether the run sat at one wrong level or drifted;
+    the min/max of the frame medians is what distinguishes them."""
+    summary = _summarize_scene_temperatures(_rows(30.0, 34.0, 38.0))
+
+    assert summary["frames"] == 3
+    assert summary["median_of_frame_medians_c"] == 34.0
+    assert summary["min_frame_median_c"] == 30.0
+    assert summary["max_frame_median_c"] == 38.0
+    assert summary["min_c"] == 22.0
+    assert summary["max_c"] == 53.0
+
+
+def test_it_carries_the_flagged_frame_count():
+    """The number that qualifies every other number beside it: a median of
+    34 °C means something different when half the frames were implausible."""
+    assert _summarize_scene_temperatures(
+        _rows(30.0, 34.0, 38.0, flagged=2))["frames_scene_flagged"] == 2
+
+
+def test_a_run_with_no_distribution_says_so():
+    """`frames: 0` rather than a missing key — an absent block leaves a reader
+    guessing whether the run predates this or produced nothing."""
+    assert _summarize_scene_temperatures([]) == {"frames": 0}
+
+
+def test_the_block_points_at_the_per_frame_detail():
+    """The run block is a summary; the comparison against a contact reading
+    needs the individual frame, so the summary has to say where it lives."""
+    assert _summarize_scene_temperatures(_rows(30.0))["detail"] == (
+        "analysis/scene_temperatures.json")
+
+
+# --------------------------------------------------------------------------- #
+# What a reader of the artifact is told                                        #
+# --------------------------------------------------------------------------- #
+
+
+def _run_detect(monkeypatch, site_dir: Path, temps: list[float]):
+    """A real `detect.run()` over synthetic frames at the given temperatures.
+
+    🔑 Everything above tests that the numbers can be COMPUTED. This is the only
+    thing that shows they ARRIVE — computed-and-dropped looks exactly like
+    never-built from the outside, and dropping absolute temperatures on the
+    floor is the precise bug being fixed.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    import tnv.detect as detect_mod
+    from thermography.extract.solar import (
+        SolarAmbient,
+        SolarCalibration,
+        SolarCapturePose,
+        SolarThermalExtraction,
+    )
+
+    t0 = datetime(2026, 8, 8, 18, 40, tzinfo=timezone.utc)
+    (site_dir / "frames").mkdir(parents=True, exist_ok=True)
+    (site_dir / "site.toml").write_text(
+        '[detect]\nsource_type = "rjpeg_frame"\ntenant_id = "tnt"\n'
+        'site_id = "ste"\nmission_id = "msn"\ncamera_model = "M3T"\n'
+        '[detect.rjpeg_frame]\nframes_dir = "frames"\n'
+        '[acquisition]\nambient_c_takeoff = 22.0\nirradiance_w_per_m2 = 900.0\n'
+        'rh_percent = 55.0\nemissivity = 0.88\nreflected_temp_c = 15.0\n',
+        encoding="utf-8")
+
+    def _fake_extract(**_kw):
+        for i, temp in enumerate(temps):
+            yield SolarThermalExtraction(
+                source_type="rjpeg_frame",
+                data=np.full((8, 8), temp, dtype=np.float32),
+                crs=None, geotransform=None, tile_bounds=None,
+                gsd_m_per_px=0.033,
+                capture_timestamp_utc=t0 + timedelta(seconds=i),
+                capture_pose=SolarCapturePose(
+                    lat_deg=32.1, lon_deg=-102.0, alt_m_wgs84=1100.0,
+                    yaw_deg=0.0, pitch_deg=0.0, roll_deg=0.0,
+                    rtk_fix=False, gimbal_pitch_deg=-90.0),
+                ambient=SolarAmbient(air_temp_c=22.0, irradiance_w_per_m2=900.0,
+                                     rh_percent=55.0),
+                calibration=SolarCalibration(
+                    emissivity=0.88, reflected_apparent_temp_c=15.0,
+                    sensor_calibration_id="M3T-2025-01",
+                    calibration_date_utc=datetime(2025, 1, 1, tzinfo=timezone.utc),
+                    camera_model="M3T"),
+                quality_flags=[],
+                provenance={
+                    "raw_paths": [f"DJI_{i:04d}.JPG"],
+                    "raw_sha256": {f"DJI_{i:04d}.JPG": "abc"},
+                    "extractor_version": "thermography.extract.solar.rjpeg-1.0.0-prod",
+                    "extractor_params": {},
+                    "tenant_id": "tnt", "site_id": "ste", "mission_id": "msn",
+                })
+
+    monkeypatch.setattr(detect_mod, "extract_rjpeg", _fake_extract)
+    monkeypatch.setattr(detect_mod, "detect", lambda extraction, **kw: [])
+    monkeypatch.setattr(detect_mod, "_peek_exif_nuc", lambda **kw: None)
+    detect_mod.run(site_dir, force=True)
+    return json.loads(
+        (site_dir / "analysis" / "detect_summary.json").read_text(encoding="utf-8"))
+
+
+def test_a_real_run_writes_the_per_frame_file(monkeypatch, tmp_path):
+    """🔴 THE ARRIVAL ASSERTION. Every other test here would pass on a version
+    that computes the stats perfectly and never records them — which is exactly
+    what the codebase did before this change."""
+    summary = _run_detect(monkeypatch, tmp_path, [30.0, 34.0, 38.0])
+
+    path = tmp_path / "analysis" / "scene_temperatures.json"
+    assert path.is_file(), "the per-frame absolute temperatures were not written"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert len(doc["frames"]) == 3
+    assert doc["units"] == "celsius"
+
+    first = doc["frames"][0]
+    assert first["frame"] == "DJI_0000.JPG"
+    assert first["captured_utc"].startswith("2026-08-08T18:40")
+    assert first["p50"] == pytest.approx(30.0)
+    assert first["ambient_air_temp_c"] == 22.0, (
+        "a row must carry the ambient it was judged against, or it is not "
+        "self-contained")
+
+    assert summary["scene_temperature"]["frames"] == 3
+    assert summary["scene_temperature"]["median_of_frame_medians_c"] == pytest.approx(34.0)
+
+
+def test_a_run_that_yields_no_frames_writes_no_file(monkeypatch, tmp_path):
+    """No distribution, no artifact — an empty file would read as "we measured
+    and found nothing"."""
+    summary = _run_detect(monkeypatch, tmp_path, [])
+
+    assert not (tmp_path / "analysis" / "scene_temperatures.json").exists()
+    assert summary["scene_temperature"] == {"frames": 0}
+
+
+def test_stats_failure_does_not_sink_the_run(monkeypatch, tmp_path):
+    """Evidence collection, not a gate. A run that produced good detections must
+    not fail because a note could not be taken about it."""
+    import tnv.detect as detect_mod
+
+    monkeypatch.setattr(
+        detect_mod, "scene_temperature_stats",
+        lambda arr: (_ for _ in ()).throw(RuntimeError("synthetic")))
+
+    summary = _run_detect(monkeypatch, tmp_path, [30.0, 34.0])
+
+    assert summary["scene_temperature"] == {"frames": 0}
+    assert summary["total_extractions"] == 2, "the run itself completed"
+
+
+def test_the_written_file_warns_about_the_timezone_mismatch(tmp_path):
+    """🔑 Frames are stamped UTC; a reference reading is recorded in LOCAL clock
+    time (the operator reads a wristwatch), and the flight's UTC offset is not
+    stored anywhere. Silently matching the two would compare the wrong frame and
+    produce a confident, wrong verdict on absolute temperature. The artifact
+    says so rather than leaving it to be rediscovered.
+
+    Asserts against the SOURCE so the warning cannot be dropped without this
+    failing — the file itself is only written by a real detect run.
+    """
+    src = (Path(__file__).resolve().parent.parent / "tnv" / "detect.py").read_text(
+        encoding="utf-8")
+
+    block = src[src.index('"units": "celsius"'):]
+    block = block[:block.index("frames\": scene_temp_rows")]
+    assert "LOCAL clock time" in block
+    assert "UTC offset is NOT" in block
+    assert "ground_truth_" in block, "does not point at the reading to compare with"
