@@ -60,12 +60,25 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "site").lower()).strip("-") or "site"
 
 
+from sqlalchemy import true
+
+from app.services.defect_service import classified_visibility_clause
+
+
+def _cip_clause(user_role, vertical):
+    """The shared CIP predicate, or an always-true clause for roles that bypass
+    it — so the query builder above stays a single unbroken chain."""
+    clause = classified_visibility_clause(user_role, vertical)
+    return true() if clause is None else clause
+
+
 async def gather_punch_list(
     session: AsyncSession,
     *,
     org_ids: set[UUID],
     inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
+    user_role: str | None = None,
 ) -> PunchListData:
     """Load an inspection's site/EPC header + all defect rows (org-scoped).
     Raises 404 if the inspection isn't in the caller's org — or, for a field_tech
@@ -92,6 +105,10 @@ async def gather_punch_list(
             # Customer-visibility gate (PR 5): the punch-list is a customer
             # deliverable — staff-hidden defects are excluded.
             .where(Defect.visible_to_customer.is_(True))
+            # NERC CIP gate. This deliverable LEAVES the platform (CSV/PDF to an
+            # EPC or contractor) and carries lat/lng per row, so an ungated
+            # download is the worst of the three bypasses.
+            .where(_cip_clause(user_role, site.vertical))
             .order_by(Defect.severity.desc(), Defect.created_at.asc())
         )
     ).all()
@@ -131,11 +148,12 @@ async def build_punch_list_csv(
     org_ids: set[UUID],
     inspection_id: UUID,
     visible_sites: set[UUID] | None = None,
+    user_role: str | None = None,
 ) -> tuple[str, str]:
     """Build the punch-list CSV. Returns (csv_text, filename)."""
     data = await gather_punch_list(
         session, org_ids=org_ids, inspection_id=inspection_id,
-        visible_sites=visible_sites,
+        visible_sites=visible_sites, user_role=user_role,
     )
     buf = io.StringIO()
     writer = csv.writer(buf)

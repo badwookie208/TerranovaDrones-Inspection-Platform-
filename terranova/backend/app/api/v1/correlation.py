@@ -52,5 +52,6 @@ async def get_site_correlation(
         await site_access.visible_site_ids(session, user), site_id
     )
     return await correlation_service.build_correlation(
-        session, user.organization_id, site_id, window_days=window_days
+        session, user.organization_id, site_id, window_days=window_days,
+        user_role=user.role,
     )

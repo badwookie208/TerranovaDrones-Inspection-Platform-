@@ -145,7 +145,7 @@ async def download_punch_list_csv(
     org_ids = await org_access.accessible_org_ids(session, user)
     csv_text, filename = await punch_list_service.build_punch_list_csv(
         session, org_ids=org_ids, inspection_id=inspection_id,
-        visible_sites=visible,
+        visible_sites=visible, user_role=user.role,
     )
     return Response(
         content=csv_text,
@@ -166,7 +166,7 @@ async def download_punch_list_pdf(
     try:
         pdf_bytes, filename = await punch_list_pdf.build_and_render_pdf(
             session, org_ids=org_ids, inspection_id=inspection_id,
-            visible_sites=visible,
+            visible_sites=visible, user_role=user.role,
         )
     except punch_list_pdf.PunchListTooLargeForPdf as exc:
         raise HTTPException(

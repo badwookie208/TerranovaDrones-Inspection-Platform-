@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Defect, DefectDeletion, Inspection, Site
 from app.schemas.field_sync import FieldSyncResponse
 from app.services import defect_service, inspection_service, site_service
+from app.services.defect_service import classified_visibility_clause
 
 
 async def build_sync(
@@ -27,6 +28,7 @@ async def build_sync(
     site_id: UUID,
     since: datetime | None,
     visible_sites: set[UUID] | None,
+    user_role: str | None = None,
 ) -> FieldSyncResponse:
     site = (
         await session.execute(
@@ -49,6 +51,12 @@ async def build_sync(
         # staff-hidden defects must not sync to the device.
         .where(Defect.visible_to_customer.is_(True))
     )
+    # NERC CIP gate: the same predicate `/defects` uses. Without it this
+    # surface returned BCSI/CEII defects — with GPS coordinates — to the
+    # exact roles the gate exists to exclude.
+    cip = classified_visibility_clause(user_role, site.vertical)
+    if cip is not None:
+        def_stmt = def_stmt.where(cip)
     if since is not None:
         def_stmt = def_stmt.where(Defect.updated_at >= since)
     defects = list((await session.execute(def_stmt)).scalars().all())

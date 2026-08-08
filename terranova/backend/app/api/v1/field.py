@@ -33,4 +33,5 @@ async def sync_site(
         site_id=site_id,
         since=since,
         visible_sites=visible,
+        user_role=user.role,
     )
