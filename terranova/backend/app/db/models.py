@@ -994,6 +994,23 @@ class Invoice(Base):
 
     __table_args__ = (
         Index("idx_invoices_org", "organization_id"),
+        # 🔴 A quote may carry at most ONE live invoice. Nothing enforced this,
+        # so POSTing /invoices/from-quote/{id} twice billed the customer twice —
+        # two invoices, two totals, both payable, and nothing linking them.
+        #
+        # Partial rather than absolute: voiding is the normal accounting way to
+        # cancel an invoice (you do not delete it), and after a void the quote
+        # must stay re-invoiceable. An absolute constraint would let a single
+        # misclick strand the quote forever and force a hand-built replacement
+        # carrying no `quote_id` — severing the invoice from what the customer
+        # actually signed. Excluding voided rows blocks the double-billing
+        # without creating that trapdoor.
+        Index(
+            "uq_invoices_quote_id_live",
+            "quote_id",
+            unique=True,
+            postgresql_where=text("quote_id IS NOT NULL AND status <> 'void'"),
+        ),
     )
 
 

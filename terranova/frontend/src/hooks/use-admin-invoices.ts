@@ -62,11 +62,20 @@ export function useGenerateInvoiceFromQuoteMutation() {
         `/api/v1/invoices/from-quote/${quoteId}`,
       );
       if (res.error) {
-        const detail =
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (res.error as any)?.detail ?? 'Failed to generate invoice';
+        // The API returns app/middleware/errors.py's envelope,
+        // `{ error: { code, message, details } }` — NOT FastAPI's bare
+        // `detail`. Reading `.detail` always missed and fell through to the
+        // generic string, so the 409 that names which invoice already exists
+        // ("Quote 12 is already invoiced as INV-00042 … Void that invoice to
+        // reissue.") never reached the operator. `.detail` is kept as a
+        // fallback for any endpoint that still returns the bare shape.
+        const err = res.error as {
+          error?: { message?: string };
+          detail?: unknown;
+        };
+        const message = err?.error?.message ?? err?.detail;
         throw new Error(
-          typeof detail === 'string' ? detail : 'Failed to generate invoice',
+          typeof message === 'string' ? message : 'Failed to generate invoice',
         );
       }
       return res.data;
