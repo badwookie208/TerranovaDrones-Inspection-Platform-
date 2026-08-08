@@ -59,6 +59,7 @@ from app.db.models import (  # noqa: E402
 )
 from app.db.session import AsyncSessionLocal, engine  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.db_reset import reset_public_schema  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -98,9 +99,11 @@ async def setup_database():
     # schema left by a create_all-era run would make it fail at 0001. Dropping
     # the schema takes the postgis extension with it — migration 0001 recreates
     # it, which is exactly what happens on a fresh production database.
+    # reset_public_schema bounds the wait for the exclusive lock and, on
+    # timeout, names the connections holding it. Unbounded, this hung with zero
+    # output whenever a second run shared the database — see tests/db_reset.py.
     async with engine.begin() as conn:
-        await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
-        await conn.execute(text("CREATE SCHEMA public"))
+        await reset_public_schema(conn)
     await engine.dispose()
 
     _run_migrations()
@@ -108,8 +111,7 @@ async def setup_database():
     yield
 
     async with engine.begin() as conn:
-        await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
-        await conn.execute(text("CREATE SCHEMA public"))
+        await reset_public_schema(conn)
     await engine.dispose()
 
 
