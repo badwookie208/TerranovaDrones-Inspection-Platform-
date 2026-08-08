@@ -153,6 +153,19 @@ class RunInspectionPanel(PipelinePanelBase):
         self._reset_stages(self._planned_stages())
         self._run_btn.setEnabled(bool(short_id))
 
+    def reset_for_new_site(self) -> None:
+        """The log and the status line describe a RUN, and a run belongs to one
+        site. ``_reset_stages`` already clears the stage list; these two were
+        left showing the previous site's outcome — most misleadingly
+        "Complete — delivered to the customer." above a site that has never
+        been run, let alone delivered."""
+        self._status_label.setText("Idle.")
+        self._log.clear()
+        self._result = None
+
+    def is_busy(self) -> bool:
+        return self._busy
+
     # ------------------------------------------------------------------
     # public test affordances
     # ------------------------------------------------------------------

@@ -209,6 +209,25 @@ class DeliverPanel(PipelinePanelBase):
         self._apply_default_sensitivity(vertical)
         self.refresh()
 
+    def reset_for_new_site(self) -> None:
+        """🔴 The DLP tick is a per-SITE attestation and must not survive a
+        rebind.
+
+        ``_refresh_ship_state`` re-gates Ship on every ``refresh()``, so the
+        deliverable-exists and credentials halves of the gate follow the new
+        site correctly. The checklist half did not: it is operator state, it
+        lived in the checkbox, and nothing cleared it. Ship on site B then
+        turned on the moment B had files — carrying an attestation made for
+        site A, potentially a different customer, into
+        ``pre_flight_checklist_completed=True`` on B's delivery record.
+
+        Reachable before this change only by submitting twice in one session;
+        now that the Sites screen can open any submitted site, it is one click.
+        """
+        self._checklist_check.setChecked(False)
+        self._ship_status_label.setText("")
+        self._readiness_label.setText("")
+
     def _apply_default_sensitivity(self, vertical: str) -> None:
         """Pick the DLP default for the vertical. Doesn't lock — the
         operator can still override before clicking Ship."""

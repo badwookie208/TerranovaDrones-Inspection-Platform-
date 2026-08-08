@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMessageBox,
     QStackedWidget,
     QStatusBar,
     QVBoxLayout,
@@ -183,6 +184,7 @@ class MainWindow(QMainWindow):
         self.customers_screen.customerSelected.connect(self._goto_sites_for)
         self.sites_screen.newInspectionRequested.connect(self._goto_wizard)
         self.sites_screen.resumeDraftRequested.connect(self._resume_draft)
+        self.sites_screen.openInspectionRequested.connect(self._open_inspection)
 
     def _goto_sites_for(self, slug: str) -> None:
         self.sites_screen.select_customer(slug)
@@ -204,6 +206,22 @@ class MainWindow(QMainWindow):
             self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
         else:
             self.sites_screen.refresh()
+
+    def _open_inspection(self, short_id: str) -> None:
+        """Open an already-SUBMITTED site's pipeline panels.
+
+        The sibling of ``_resume_draft``, for the other half of the lifecycle:
+        a draft is work not yet submitted, this is work already submitted. Only
+        the first half had a route back in, which meant the panels an operator
+        needs most — Punchlist, Review queue, Deliver — were unreachable in any
+        sitting after the flight.
+        """
+        problem = self.wizard_screen.open_submitted_inspection(short_id)
+        if problem:
+            QMessageBox.warning(self, "Can't open inspection", problem)
+            self.sites_screen.refresh()
+            return
+        self._nav.setCurrentRow(self._stack_index_by_id["wizard"])
 
     def nav_entry_count(self) -> int:
         return self._nav.count()

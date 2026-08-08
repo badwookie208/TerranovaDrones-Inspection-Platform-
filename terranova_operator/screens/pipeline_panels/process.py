@@ -166,6 +166,16 @@ class ProcessPipelinePanel(PipelinePanelBase):
         # calibration events when the operator expands it.
         self._ai_panel.set_site(site_dir, repo_root=self._repo_root)
 
+    def reset_for_new_site(self) -> None:
+        """Same per-run state as the Run panel: the log and status line are
+        about the previous site's pipeline, not this one."""
+        self._status_label.setText("Idle.")
+        self._log.clear()
+        self._result = None
+
+    def is_busy(self) -> bool:
+        return self._busy
+
     # ------------------------------------------------------------------
     # public test affordances
     # ------------------------------------------------------------------

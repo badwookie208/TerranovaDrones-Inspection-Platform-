@@ -26,12 +26,42 @@ class PipelinePanelBase(QWidget):
         self._vertical: str = ""
 
     def set_site(self, short_id: str, vertical: str) -> None:
-        """Called by the shell after the intake's Submit succeeds.
+        """Bind the panel to a site — after the intake's Submit, or when the
+        operator opens an already-submitted site from the Sites screen.
 
-        Subclasses override to populate themselves from the site dir.
+        Subclasses override to populate themselves from the site dir, and call
+        ``super().set_site(...)`` FIRST so the per-site reset below happens
+        before they repopulate.
         """
+        if short_id != self._short_id:
+            # 🔴 Widget state is per-panel, but the data it describes is
+            # per-SITE. Anything the operator toggled for the previous site
+            # keeps its value across the rebind unless the panel clears it, and
+            # `refresh()` only rebuilds what it reads off disk. Verified before
+            # this hook existed: tick the Deliver panel's DLP checklist for
+            # site A, rebind to site B, and Ship is enabled on B against a
+            # checklist that was never completed for it — across customers.
+            self.reset_for_new_site()
         self._short_id = short_id
         self._vertical = vertical
+
+    def reset_for_new_site(self) -> None:
+        """Drop operator-entered widget state that belongs to the OLD site.
+
+        Called by :meth:`set_site` only when the site actually changes, so a
+        re-submit of the site already open does not throw away work in
+        progress. Default is a no-op: panels that render purely from disk
+        (Punchlist, Review queue) rebuild themselves in ``refresh()``.
+        """
+
+    def is_busy(self) -> bool:
+        """True while this panel owns a running worker.
+
+        The shell refuses to rebind the panels mid-run: the log, the stage
+        list and the status line would then describe site B while the thread
+        is still writing into site A.
+        """
+        return False
 
     def short_id(self) -> str:
         return self._short_id
