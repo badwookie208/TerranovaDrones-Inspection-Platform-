@@ -94,6 +94,21 @@ class ApprovalDialog(QDialog):
             "Reject", QDialogButtonBox.ButtonRole.RejectRole
         )
         self._reject_btn.setObjectName("approvalRejectBtn")
+
+        # 🔴 ENTER USED TO APPROVE. Qt promotes the first `autoDefault` button to the
+        # dialog's default when it is shown, and that was Approve — so a single Return
+        # keystroke, pure muscle memory after typing a question into the assistant,
+        # approved a side-effecting tool call (e.g. `classify.recategorise`, which
+        # rewrites anomalies.json on disk) and recorded `approved_by_operator=True` in
+        # the audit trail.
+        #
+        # A consent dialog must not have a one-keystroke YES. Reject is the default, so
+        # Enter is the SAFE answer and approving requires a deliberate click.
+        self._approve_btn.setAutoDefault(False)
+        self._approve_btn.setDefault(False)
+        self._reject_btn.setAutoDefault(True)
+        self._reject_btn.setDefault(True)
+
         self._buttons.accepted.connect(self._on_approved)
         self._buttons.rejected.connect(self._on_rejected)
         layout.addWidget(self._buttons)
@@ -126,6 +141,19 @@ class ApprovalDialog(QDialog):
     def _on_rejected(self) -> None:
         self.approved = False
         self.reject()
+
+    def reject(self) -> None:
+        """Deny explicitly, however the dialog was dismissed.
+
+        ⚠️ Escape and the window's X call `QDialog.reject()` DIRECTLY — they do not go
+        through the button box, so `_on_rejected` never runs for them. That was safe
+        only because `approved` happens to default to False: the denial rested on an
+        initialiser, not on the dismissal being handled. Overriding here makes "any
+        way of closing this without clicking Approve is a NO" true by construction
+        rather than by luck.
+        """
+        self.approved = False
+        super().reject()
 
 
 def build_approval_gate(
