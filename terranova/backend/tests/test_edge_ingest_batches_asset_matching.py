@@ -1,0 +1,313 @@
+"""Edge ingest resolves assets in a fixed number of queries, not per finding.
+
+🔴 THE DEFECT. `batch_ingest_detection_findings` looped over every finding and
+called `match_defect_to_asset` — TWO spatial queries each (ST_Contains, then
+nearest ST_DWithin) — and, for findings carrying an `asset_external_id` instead,
+issued its own SELECT per finding. A utility-scale batch of ~40k findings meant
+~80k round trips inside a single request.
+
+⚠️ A BATCHED MATCHER ALREADY EXISTED and had existed since the ingestion
+pipeline was written — `asset_matcher.match_defects_to_assets_batch`, same
+ST_Contains → nearest → None precedence, one query per 1000 points. It was used
+by `app/ingestion/pipeline.py` and by nobody else. The slow path was not a
+missing capability, it was an unused one.
+
+🔑 WHAT THESE TESTS MEASURE. Two different claims, and they need different
+tests:
+
+  - COUNT: the spatial queries no longer scale with the number of findings.
+    Asserted by counting statements, because "it feels faster" is not a result
+    and a timing assertion would flake.
+  - EQUIVALENCE: the batched path returns exactly what the per-finding path
+    returned, for contains / nearest / out-of-radius / text-id / miss. A fast
+    matcher that maps defects to the WRONG module is far worse than a slow one.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import event, select
+
+from app.db.models import (
+    Asset, AssetType, Defect, DefectType, Inspection, Site, VerticalType,
+)
+from app.db.session import engine
+
+PROD_MV = "hotspot_unet-0.4.0-prod"
+
+# The seeded module sits here; findings reusing it hit ST_Contains.
+_LAT = 31.90
+_LNG = -102.10
+
+
+@pytest_asyncio.fixture
+async def solar_setup(db, seeded_org):
+    org, _admin, _viewer = seeded_org
+    dtype = DefectType(
+        id=uuid4(), vertical=VerticalType.SOLAR, code="hotspot_multi",
+        display_name="Multi-cell hotspot", default_severity=4,
+    )
+    db.add(dtype)
+    await db.flush()
+
+    site = Site(id=uuid4(), organization_id=org.id, name="Sunny",
+                vertical=VerticalType.SOLAR)
+    db.add(site)
+    await db.flush()
+
+    # A real polygon, so ST_Contains has something to contain — a bare POINT
+    # can only ever be matched by the nearest-within-radius branch, which would
+    # leave the contains precedence untested.
+    module = Asset(
+        id=uuid4(), site_id=site.id, asset_type=AssetType.MODULE,
+        external_id="INV1-CB1-S1-M1", name="M1",
+        geometry=(
+            "SRID=4326;POLYGON(("
+            f"{_LNG - 0.0001} {_LAT - 0.0001}, {_LNG + 0.0001} {_LAT - 0.0001}, "
+            f"{_LNG + 0.0001} {_LAT + 0.0001}, {_LNG - 0.0001} {_LAT + 0.0001}, "
+            f"{_LNG - 0.0001} {_LAT - 0.0001}))"
+        ),
+    )
+    db.add(module)
+    await db.flush()
+
+    inspection = Inspection(id=uuid4(), site_id=site.id,
+                            inspection_date=datetime.now(timezone.utc))
+    db.add(inspection)
+    await db.commit()
+    return {"site": site, "module": module, "inspection": inspection}
+
+
+def _envelope(findings):
+    return {
+        "schema_version": 1,
+        "idempotency_key": f"key-{uuid4()}",
+        "generated_at_utc": "2026-07-25T00:00:00Z",
+        "publishability": {
+            "unpublishable": False,
+            "unpublishable_reasons": [],
+            "model_versions": [PROD_MV],
+        },
+        "findings": findings,
+    }
+
+
+def _finding(**over):
+    base = {
+        "source_detection_id": str(uuid4()),
+        "defect_type_code": "hotspot_multi",
+        "severity": 4,
+        "model_version": PROD_MV,
+    }
+    base.update(over)
+    return base
+
+
+class _StatementCounter:
+    """Counts emitted SQL matching a pattern.
+
+    Hooks the engine rather than timing anything: the claim is "the number of
+    spatial queries stopped scaling with the number of findings", and that is
+    exactly what this measures. A wall-clock assertion would flake on CI and
+    would not distinguish a batched query from a fast machine."""
+
+    def __init__(self, pattern: str):
+        self._re = re.compile(pattern, re.I)
+        self.matched: list[str] = []
+
+    def __enter__(self):
+        event.listen(engine.sync_engine, "before_cursor_execute", self._on)
+        return self
+
+    def __exit__(self, *exc):
+        event.remove(engine.sync_engine, "before_cursor_execute", self._on)
+        return False
+
+    def _on(self, _conn, _cur, statement, *_a, **_kw):
+        if self._re.search(statement):
+            self.matched.append(statement)
+
+    def __len__(self) -> int:
+        return len(self.matched)
+
+
+async def _ingest(client, headers, inspection_id, findings):
+    r = await client.post(
+        f"/api/v1/inspections/{inspection_id}/detection-findings",
+        headers=headers, json=_envelope(findings),
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# --------------------------------------------------------------------------- #
+# ⭐ COUNT — the queries stopped scaling with the batch                        #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("n_findings", [1, 25])
+async def test_spatial_matching_costs_one_query_whatever_the_batch_size(
+    client, admin_headers, solar_setup, n_findings
+):
+    """🔴 THE DEFECT ITSELF. This used to be 2 queries per finding — 50 for the
+    25-finding case. Parameterised over two sizes so the assertion is about
+    INDEPENDENCE from batch size, not a magic number that happens to hold at
+    one size."""
+    findings = [
+        _finding(location={"lat": _LAT, "lng": _LNG}) for _ in range(n_findings)
+    ]
+    with _StatementCounter(r"ST_Contains|ST_DWithin") as counter:
+        body = await _ingest(
+            client, admin_headers, solar_setup["inspection"].id, findings
+        )
+
+    assert body["inserted"] == n_findings
+    assert len(counter) == 1, (
+        f"{n_findings} findings issued {len(counter)} spatial queries; "
+        "the batched matcher should issue one per 1000 points"
+    )
+
+
+@pytest.mark.parametrize("n_findings", [1, 25])
+async def test_external_id_matching_costs_one_query_too(
+    client, admin_headers, solar_setup, n_findings
+):
+    """The second N+1, which the audit did not name: findings without a
+    location resolved their `asset_external_id` one SELECT at a time."""
+    findings = [
+        _finding(asset_external_id="INV1-CB1-S1-M1") for _ in range(n_findings)
+    ]
+    with _StatementCounter(r"FROM assets\b(?![\s\S]*ST_)") as counter:
+        body = await _ingest(
+            client, admin_headers, solar_setup["inspection"].id, findings
+        )
+
+    assert body["inserted"] == n_findings
+    assert len(counter) == 1, (
+        f"{n_findings} findings issued {len(counter)} asset lookups: "
+        + "\n".join(counter.matched)
+    )
+
+
+# --------------------------------------------------------------------------- #
+# ⭐ EQUIVALENCE — a fast matcher that maps to the WRONG asset is worse        #
+# --------------------------------------------------------------------------- #
+
+
+async def _asset_ids(db, inspection_id) -> list:
+    rows = await db.execute(
+        select(Defect.source_detection_id, Defect.asset_id)
+        .where(Defect.inspection_id == inspection_id)
+    )
+    return {str(sid): aid for sid, aid in rows.all()}
+
+
+async def test_contains_nearest_and_miss_all_resolve_as_before(
+    client, admin_headers, solar_setup, db
+):
+    """The three spatial outcomes in one batch, so the precedence is exercised
+    together rather than one branch at a time:
+
+      inside the polygon      -> ST_Contains hit
+      ~0.55 m outside it      -> nearest, within the 1 m default radius
+      ~1.1 km away            -> no match, and NOT an error row
+
+    ⚠️ The offsets are in DEGREES and the radius is in METRES; 0.0001° of
+    latitude is ~11.1 m, so the polygon is ~±11 m and "just outside" has to be
+    ~0.000005°. My first attempt used 0.00015 thinking it was centimetres — it
+    was 5.5 m, five times the radius, and the test failed for a reason that had
+    nothing to do with the code under test.
+    """
+    inside = _finding(location={"lat": _LAT, "lng": _LNG})
+    near = _finding(location={"lat": _LAT + 0.000105, "lng": _LNG})
+    far = _finding(location={"lat": _LAT + 0.01, "lng": _LNG})
+
+    body = await _ingest(
+        client, admin_headers, solar_setup["inspection"].id, [inside, near, far]
+    )
+    assert body["inserted"] == 3
+    assert body["errors"] == [], "an unmatched defect is unmapped, not an error"
+
+    by_sid = await _asset_ids(db, solar_setup["inspection"].id)
+    module_id = solar_setup["module"].id
+    assert by_sid[inside["source_detection_id"]] == module_id
+    assert by_sid[near["source_detection_id"]] == module_id
+    assert by_sid[far["source_detection_id"]] is None
+
+
+async def test_external_id_hit_and_miss_resolve_as_before(
+    client, admin_headers, solar_setup, db
+):
+    hit = _finding(asset_external_id="INV1-CB1-S1-M1")
+    miss = _finding(asset_external_id="NO-SUCH-MODULE")
+
+    body = await _ingest(
+        client, admin_headers, solar_setup["inspection"].id, [hit, miss]
+    )
+    assert body["inserted"] == 2
+    assert body["errors"] == []
+
+    by_sid = await _asset_ids(db, solar_setup["inspection"].id)
+    assert by_sid[hit["source_detection_id"]] == solar_setup["module"].id
+    assert by_sid[miss["source_detection_id"]] is None
+
+
+async def test_a_location_still_wins_over_an_external_id(
+    client, admin_headers, solar_setup, db
+):
+    """⚠️ GUARDS THE PRECEDENCE. The original is `if location ... elif
+    external_id`, so a finding carrying BOTH is matched spatially and its
+    external id ignored — including when the location matches nothing. Resolving
+    both up front makes it easy to accidentally fall back to the text id."""
+    both_far = _finding(
+        location={"lat": _LAT + 0.01, "lng": _LNG},
+        asset_external_id="INV1-CB1-S1-M1",
+    )
+    body = await _ingest(
+        client, admin_headers, solar_setup["inspection"].id, [both_far]
+    )
+    assert body["inserted"] == 1
+
+    by_sid = await _asset_ids(db, solar_setup["inspection"].id)
+    assert by_sid[both_far["source_detection_id"]] is None, (
+        "the external id was used as a fallback; the original never did that"
+    )
+
+
+async def test_duplicates_and_unknown_types_still_behave(
+    client, admin_headers, solar_setup
+):
+    """⚠️ Pre-resolving matches every finding, including ones the loop later
+    skips. That must not change what the loop decides — the within-batch
+    duplicate rule and the error rows are the fiddly parts."""
+    sid = str(uuid4())
+    dup_a = _finding(source_detection_id=sid, location={"lat": _LAT, "lng": _LNG})
+    dup_b = _finding(source_detection_id=sid, location={"lat": _LAT, "lng": _LNG})
+    bad = _finding(defect_type_code="not_in_taxonomy",
+                   location={"lat": _LAT, "lng": _LNG})
+
+    body = await _ingest(
+        client, admin_headers, solar_setup["inspection"].id, [dup_a, dup_b, bad]
+    )
+    assert body["inserted"] == 1
+    assert body["skipped_duplicate"] == 1
+    assert len(body["errors"]) == 1
+    assert body["errors"][0]["source_detection_id"] == bad["source_detection_id"]
+
+
+async def test_a_batch_with_no_locations_at_all_issues_no_spatial_query(
+    client, admin_headers, solar_setup
+):
+    """🔑 RECORD THE ZERO. `match_defects_to_assets_batch([])` must not be
+    called with an empty point list and must not cost a round trip — otherwise
+    "one query per batch" quietly becomes "one query per batch, always"."""
+    findings = [_finding(asset_external_id="INV1-CB1-S1-M1") for _ in range(3)]
+    with _StatementCounter(r"ST_Contains|ST_DWithin") as counter:
+        await _ingest(
+            client, admin_headers, solar_setup["inspection"].id, findings
+        )
+    assert len(counter) == 0, counter.matched
