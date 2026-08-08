@@ -31,6 +31,7 @@ from tnv.acquisition_check import check_acquisition
 
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
+    UnreadableSiteToml,
     preview_site_toml,
     promote_to_site_toml,
 )
@@ -198,6 +199,31 @@ class ReviewSubmitPanel(IntakePanelBase):
 
         try:
             path = promote_to_site_toml(self._repo_root, self._current_draft)
+        except UnreadableSiteToml as exc:
+            # 🔴 A DISTINCT MESSAGE ON PURPOSE, and it has to reach the operator.
+            #
+            # Nothing was written: the EXISTING file could not be read, so the
+            # merge was refused rather than performed against an empty base.
+            # "Could not write site.toml" would describe the opposite of what
+            # happened and send them to look at permissions.
+            #
+            # ⚠️ `UnreadableSiteToml` is not a ValueError, so the generic handler
+            # below does NOT catch it. Left uncaught it would escape this slot,
+            # and Qt swallows slot exceptions to a stderr that is None under
+            # pythonw — a Submit button that silently does nothing, which is the
+            # exact failure mode the 2026-08-07 audit was about.
+            QMessageBox.critical(
+                self,
+                "Submit refused — site.toml could not be read",
+                f"{exc}\n\nNothing was changed. Submitting would have written a "
+                f"new site.toml over the unreadable one, losing whatever it "
+                f"holds — typically [detect] (which tells the pipeline where the "
+                f"frames are), plus [notes] and [branding].\n\n"
+                f"The usual cause on this machine is a BOM written by "
+                f"PowerShell. Open the file, fix the offending line, save it as "
+                f"UTF-8 without a BOM, and submit again.",
+            )
+            return
         except (OSError, ValueError) as exc:
             QMessageBox.critical(
                 self, "Submit failed", f"Could not write site.toml: {exc}"

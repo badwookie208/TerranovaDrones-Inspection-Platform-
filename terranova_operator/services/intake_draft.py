@@ -413,12 +413,10 @@ def load_submitted_site(repo_root: Path, short_id: str) -> IntakeDraft | None:
     site_toml = draft_path(repo_root, short_id).parent / "site.toml"
     if not site_toml.is_file():
         return None
-    try:
-        with open(site_toml, "rb") as f:
-            data = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        logger.warning("intake_draft: could not read %s: %s", site_toml, exc)
-        raise UnreadableSiteToml(str(exc)) from exc
+    # Shares `_read_site_toml` with the merge path rather than keeping its own
+    # copy of the try/except: two readers of the same file that disagree about
+    # what "unreadable" means is how one of them ends up overwriting it.
+    data = _read_site_toml(site_toml.parent)
     return _toml_dict_to_draft(_site_shape_to_draft_shape(data, short_id), short_id)
 
 
@@ -526,15 +524,47 @@ def delete_draft(repo_root: Path, short_id: str) -> bool:
 
 
 def _read_site_toml(site_dir: Path) -> dict:
+    """The existing site.toml, as the base for a merge.
+
+    🔴 THIS USED TO RETURN ``{}`` ON A PARSE ERROR, AND THAT DESTROYED CONFIG.
+
+    ``{}`` means "there is nothing here yet". A file that fails to parse is not
+    nothing — it is a file whose contents could not be read. Conflating the two
+    made the next Submit merge the draft onto an empty base and write the result
+    straight over the unreadable original. Driven 2026-08-08:
+
+        [notes]    -> gone
+        [branding] -> gone
+        [detect]   -> gone      <- source_type + frames_dir
+
+    ``[detect]`` is the serious loss: the site is left unable to run at all,
+    silently, and the operator-authored blocks this merge was specifically
+    written to preserve are exactly what disappears.
+
+    ⚠️ The trigger is not hypothetical here. A PowerShell-written BOM breaks
+    ``tomllib`` and has done so TWICE on this machine
+    (``reference-powershell-bom-breaks-toml``): one stray ``Set-Content`` turns a
+    good site.toml into an unparseable one, and the next Submit then replaced it.
+
+    ABSENT still returns ``{}`` — a first Submit for a new site has no file yet,
+    and that is a normal state rather than an error.
+    """
     path = site_dir / "site.toml"
     if not path.is_file():
         return {}
     try:
         with open(path, "rb") as f:
             return tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        logger.warning("intake_draft: could not read existing %s: %s", path, exc)
-        return {}
+    except tomllib.TOMLDecodeError as exc:
+        logger.warning("intake_draft: %s could not be parsed: %s", path, exc)
+        raise UnreadableSiteToml(
+            f"{path} exists but could not be parsed: {exc}") from exc
+    except OSError as exc:
+        # Unreadable for a filesystem reason (locked, permissions, a failing
+        # drive) is likewise NOT "no file"; overwriting would be just as lossy.
+        logger.warning("intake_draft: %s could not be opened: %s", path, exc)
+        raise UnreadableSiteToml(
+            f"{path} exists but could not be opened: {exc}") from exc
 
 
 def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
