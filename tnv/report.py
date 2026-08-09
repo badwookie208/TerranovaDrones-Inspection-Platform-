@@ -126,6 +126,72 @@ def _resolve_customer_logo(repo_root: Path, slug: str, customer_cfg: Optional[di
     return ""
 
 
+def _load_aircraft_models(repo_root: Path) -> dict:
+    """Read ``config/aircraft_models.toml`` -> ``{model: {payload, ...}}``.
+
+    Empty dict if the file is missing, so running outside a checked-out repo
+    degrades to "Not specified" rather than raising.
+    """
+    cfg_path = repo_root / "config" / "aircraft_models.toml"
+    if not cfg_path.exists():
+        return {}
+    return _load_toml(cfg_path).get("models", {})
+
+
+def resolve_aircraft_specs(
+    aircraft: str, models: dict
+) -> tuple[str, str, str]:
+    """``(payload, thermal_sensor, thermal_resolution)`` for an aircraft string.
+
+    🔴 THIS WAS A HARDCODED if/elif LADDER in `render_html`. Two problems: adding
+    a drone meant editing Python — even though the operator can already add an
+    airframe from the GUI (the G7 catalog) — and only M3T and M400 were handled,
+    so M30T / XT2 / H20T rendered "Not specified" in all three cells despite
+    being supported models.
+
+    🔑 MATCHING IS TOLERANT ON PURPOSE. `[flight].aircraft` is free text written
+    by an operator, not a validated enum: existing sites carry "M3T", and the old
+    ladder matched with `startswith` / `in`. An exact-key lookup alone would
+    silently REGRESS any site whose string is "DJI M3T" or "M400 + H30T" —
+    turning a correct equipment table into three blank cells. So: exact match
+    first, then the same loose match the ladder used.
+
+    ⚠️ Unknown or empty stays "Not specified" for the sensor fields. A model this
+    file does not describe must not be described anyway — that is the invented-
+    specification failure this arc exists to remove, not to relocate.
+    """
+    if not aircraft:
+        return "Not specified", "Not specified", "Not specified"
+
+    def _specs(entry: dict) -> tuple[str, str, str]:
+        return (
+            entry.get("payload") or aircraft,
+            entry.get("thermal_sensor") or "Not specified",
+            entry.get("thermal_resolution") or "Not specified",
+        )
+
+    needle = aircraft.upper()
+    for key, entry in models.items():
+        if key.upper() == needle:
+            return _specs(entry)
+    # Loose pass, preserving the old ladder's behaviour for free-text strings.
+    #
+    # ⚠️ COMPOUND KEYS ARE MATCHED COMPONENT-WISE. "M400+H30T" names two things,
+    # and the old ladder matched it on `"M400" in ...` — so an operator who typed
+    # "M400 + H30T" (with spaces) or "DJI M400" was described correctly. Testing
+    # the whole compound key as one substring is STRICTER than the ladder and
+    # would have blanked exactly those strings. Caught by a test, not by review.
+    for key, entry in models.items():
+        for part in key.upper().split("+"):
+            part = part.strip()
+            if part and (needle.startswith(part) or part in needle):
+                return _specs(entry)
+
+    # Unknown: echo what the operator wrote as the payload (the old `else`
+    # branch did this) but claim nothing about the sensor.
+    return aircraft, "Not specified", "Not specified"
+
+
 def _load_iec_thresholds(repo_root: Path) -> dict:
     """Read config/iec_thresholds.toml so the report's conditions table
     stays in lockstep with the platform's canonical IEC thresholds.
@@ -373,18 +439,9 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         )
 
     aircraft = flight.get("aircraft", "")
-    if aircraft.upper().startswith("M3T"):
-        payload = "DJI M3T integrated (Wide + Infrared 640x512)"
-        thermal_sensor = "Uncooled microbolometer"
-        thermal_resolution = "640 x 512"
-    elif "M400" in aircraft.upper():
-        payload = "DJI H30T (RGB + Telephoto + Infrared)"
-        thermal_sensor = "Uncooled microbolometer (H30T)"
-        thermal_resolution = "1280 x 1024"
-    else:
-        payload = aircraft or "Not specified"
-        thermal_sensor = "Not specified"
-        thermal_resolution = "Not specified"
+    payload, thermal_sensor, thermal_resolution = resolve_aircraft_specs(
+        aircraft, _load_aircraft_models(repo_root)
+    )
 
     equipment = {
         "aircraft": aircraft or "Not specified",

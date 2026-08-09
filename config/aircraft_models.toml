@@ -1,0 +1,60 @@
+# Aircraft MODEL specifications — payload / thermal sensor / thermal resolution
+# for each model the platform supports.
+#
+# Model list source of truth: tnv.aircraft_profiles.MODELS.
+# Consumed by: tnv.report (the deliverable's equipment table).
+#
+# Why this file exists: these three strings used to be a hardcoded if/elif
+# ladder inside tnv/report.py::render_html, matching on the free-text
+# `[flight].aircraft` string. Two consequences:
+#
+#   1. Adding a drone meant editing Python. The operator-facing aircraft
+#      catalog (config/aircraft_profiles.toml, the G7 arc) already lets an
+#      operator add an airframe from the GUI — but the report could not
+#      describe it, because the specs lived in code.
+#   2. Only M3T and M400 were handled. M30T, XT2 and H20T are all in
+#      `MODELS` and all rendered "Not specified" for payload, thermal sensor
+#      AND thermal resolution — three blank cells in the customer-facing
+#      equipment table for an aircraft the platform fully supports.
+#
+# A model with no entry here still renders "Not specified", exactly as before,
+# so an unknown or free-text aircraft string is never described with invented
+# specifications. Adding a model is a data edit; describing one wrongly is not
+# possible from this file alone.
+#
+# ⚠️ SPECS ARE PER MODEL, NOT PER AIRFRAME. Two M3Ts share these strings; what
+# differs between them (calibration id, NUC date, emissivity) lives per-serial
+# in aircraft_profiles.toml. When the payload split lands (G8 PR γ) the
+# thermal_sensor / thermal_resolution keys move to the payload entity, because
+# that is what physically carries them.
+
+[models.M3T]
+payload            = "DJI M3T integrated (Wide + Infrared 640x512)"
+thermal_sensor     = "Uncooled microbolometer"
+thermal_resolution = "640 x 512"
+
+[models.M30T]
+payload            = "DJI M30T integrated (Wide + Zoom + Infrared 640x512)"
+thermal_sensor     = "Uncooled microbolometer"
+thermal_resolution = "640 x 512"
+
+# Compound airframe+payload string, kept verbatim from `MODELS` until the
+# payload split (G8 PR γ) separates the M400 airframe from the H30T sensor.
+[models."M400+H30T"]
+payload            = "DJI H30T (RGB + Telephoto + Infrared)"
+thermal_sensor     = "Uncooled microbolometer (H30T)"
+thermal_resolution = "1280 x 1024"
+
+[models.H20T]
+payload            = "DJI H20T (Wide + Zoom + Infrared 640x512)"
+thermal_sensor     = "Uncooled microbolometer"
+thermal_resolution = "640 x 512"
+
+[models.XT2]
+payload            = "FLIR XT2 (RGB + Infrared)"
+thermal_sensor     = "Uncooled microbolometer (FLIR Tau 2)"
+thermal_resolution = "640 x 512"
+
+# "Other" is deliberately absent: it names no specific hardware, so there is
+# nothing truthful to say about its payload or sensor. It falls through to
+# "Not specified".
