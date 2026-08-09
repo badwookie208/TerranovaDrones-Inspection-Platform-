@@ -311,3 +311,133 @@ async def test_a_batch_with_no_locations_at_all_issues_no_spatial_query(
             client, admin_headers, solar_setup["inspection"].id, findings
         )
     assert len(counter) == 0, counter.matched
+
+
+# --------------------------------------------------------------------------- #
+# ⭐ ADR-0033 D5 — spatial for solar, TEXT-ID for substation                   #
+# --------------------------------------------------------------------------- #
+
+
+_BAY_LAT = 32.50
+_BAY_LNG = -101.50
+
+
+@pytest_asyncio.fixture
+async def substation_setup(db, seeded_org):
+    """A substation site whose BAY carries both an external id and geometry —
+    so a finding reporting coordinates has something it *could* wrongly match,
+    and the test distinguishes "linked by bay id" from "linked by luck"."""
+    org, _admin, _viewer = seeded_org
+    dtype = DefectType(
+        id=uuid4(), vertical=VerticalType.SUBSTATION, code="hot_bushing",
+        display_name="Hot bushing", default_severity=4,
+    )
+    db.add(dtype)
+    await db.flush()
+
+    site = Site(id=uuid4(), organization_id=org.id, name="Switchyard",
+                vertical=VerticalType.SUBSTATION)
+    db.add(site)
+    await db.flush()
+
+    bay = Asset(
+        id=uuid4(), site_id=site.id, asset_type=AssetType.BAY,
+        external_id="BAY-07", name="Bay 07",
+        geometry=f"SRID=4326;POINT({_BAY_LNG} {_BAY_LAT})",
+    )
+    db.add(bay)
+    await db.flush()
+
+    inspection = Inspection(id=uuid4(), site_id=site.id,
+                            inspection_date=datetime.now(timezone.utc))
+    db.add(inspection)
+    await db.commit()
+    return {"site": site, "bay": bay, "inspection": inspection}
+
+
+def _sub_finding(**over):
+    base = {
+        "source_detection_id": str(uuid4()),
+        "defect_type_code": "hot_bushing",
+        "severity": 4,
+        "model_version": PROD_MV,
+    }
+    base.update(over)
+    return base
+
+
+async def test_a_substation_finding_with_coordinates_still_uses_its_bay_id(
+    client, admin_headers, substation_setup, db
+):
+    """🔴 THE BUG. The arm used to be chosen by whether a location was present,
+    and the spatial arm hardcoded `AssetType.MODULE` — which a substation does
+    not have. So a finding reporting coordinates matched nothing, and because
+    the arms were `if/elif` it never fell through to its `bay_id`. It landed
+    UNMAPPED while carrying a perfectly good bay id: the exact field ADR-0033 D5
+    says to use for this vertical."""
+    f = _sub_finding(
+        location={"lat": _BAY_LAT, "lng": _BAY_LNG},
+        asset_external_id="BAY-07",
+    )
+    body = await _ingest(
+        client, admin_headers, substation_setup["inspection"].id, [f]
+    )
+    assert body["inserted"] == 1
+
+    by_sid = await _asset_ids(db, substation_setup["inspection"].id)
+    assert by_sid[f["source_detection_id"]] == substation_setup["bay"].id, (
+        "the substation finding is unmapped despite carrying its bay id"
+    )
+
+
+async def test_a_substation_finding_runs_no_spatial_query_at_all(
+    client, admin_headers, substation_setup
+):
+    """🔑 D5 is a strategy choice, not a fallback chain. Spatial matching is not
+    merely useless on a substation — it must not be attempted, or the batch pays
+    for a query whose answer is discarded."""
+    findings = [
+        _sub_finding(location={"lat": _BAY_LAT, "lng": _BAY_LNG},
+                     asset_external_id="BAY-07")
+        for _ in range(5)
+    ]
+    with _StatementCounter(r"ST_Contains|ST_DWithin") as counter:
+        await _ingest(
+            client, admin_headers, substation_setup["inspection"].id, findings
+        )
+    assert len(counter) == 0, counter.matched
+
+
+async def test_a_substation_bay_id_that_matches_nothing_is_unmapped(
+    client, admin_headers, substation_setup, db
+):
+    """Guards the guard: the fix must link a REAL bay id, not link everything."""
+    f = _sub_finding(
+        location={"lat": _BAY_LAT, "lng": _BAY_LNG},
+        asset_external_id="BAY-99",
+    )
+    body = await _ingest(
+        client, admin_headers, substation_setup["inspection"].id, [f]
+    )
+    assert body["inserted"] == 1
+    assert body["errors"] == []
+
+    by_sid = await _asset_ids(db, substation_setup["inspection"].id)
+    assert by_sid[f["source_detection_id"]] is None
+
+
+async def test_a_substation_finding_with_no_bay_id_is_unmapped(
+    client, admin_headers, substation_setup, db
+):
+    """⚠️ NO REGRESSION FOR THE CASE THAT ALREADY WORKED. Coordinates alone,
+    no bay id: unmapped before the fix (MODULE match found nothing) and unmapped
+    after (D5 does not consult geometry on this vertical). Same outcome, and
+    this records that it is intended rather than incidental."""
+    f = _sub_finding(location={"lat": _BAY_LAT, "lng": _BAY_LNG})
+    body = await _ingest(
+        client, admin_headers, substation_setup["inspection"].id, [f]
+    )
+    assert body["inserted"] == 1
+
+    by_sid = await _asset_ids(db, substation_setup["inspection"].id)
+    assert by_sid[f["source_detection_id"]] is None
