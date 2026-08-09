@@ -24,16 +24,21 @@ from terranova_operator.app import APPLICATION_NAME, build_app, build_main_windo
 from terranova_operator.navigation import NAV_ENTRIES
 
 
+# The nav rail's exact contents and ORDER. This tuple is a guard, not a
+# restatement: G8 β2b added "basestations" and this test failed until the
+# addition was made deliberately here — which is the point. Order matters
+# because operators navigate by position.
 EXPECTED_SCREEN_IDS = (
-    "customers", "aircraft", "sites", "wizard", "dashboard", "audit",
+    "customers", "aircraft", "basestations", "sites", "wizard",
+    "dashboard", "audit",
 )
 
 
-def test_nav_entries_are_the_six_expected_screens():
+def test_nav_entries_are_the_expected_screens_in_order():
     assert tuple(e.screen_id for e in NAV_ENTRIES) == EXPECTED_SCREEN_IDS
 
 
-def test_main_window_builds_with_six_screens(qtbot):
+def test_main_window_builds_with_every_screen(qtbot):
     app = build_app([])
     window = build_main_window(app)
     qtbot.addWidget(window)

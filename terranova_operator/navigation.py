@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Navigation model for the operator main window.
 
-A single source of truth for the five top-level screens, so the sidebar,
+A single source of truth for the top-level screens, so the sidebar,
 the QStackedWidget, and the smoke test agree on the order and identity
 of screens. Each entry pairs a stable string id (used in tests, audit
 events, and future deep links) with the human-readable label that
@@ -26,6 +26,11 @@ NAV_ENTRIES: tuple[NavEntry, ...] = (
     # inspections), so they group at the top of the nav above the
     # inspection-flow entries (Sites + New Inspection).
     NavEntry("aircraft", "Aircraft"),
+    # G8 β2b: Base stations sits beside Aircraft for the same reason D2 put
+    # Aircraft here — both are operator-org-owned setup resources you configure
+    # once and reuse across many inspections, so they group above the
+    # inspection-flow entries (Sites + New Inspection).
+    NavEntry("basestations", "Base stations"),
     NavEntry("sites", "Sites && Inspections"),
     NavEntry("wizard", "New Inspection"),
     NavEntry("dashboard", "Dashboard"),
