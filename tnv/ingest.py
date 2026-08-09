@@ -83,13 +83,44 @@ def _read_exif(path: Path) -> dict:
     return {str(k): str(v) for k, v in tags.items()}
 
 
+def canonical_camera_model(raw: Optional[str]) -> Optional[str]:
+    """Resolve any spelling of a camera to its canonical code, or ``None``.
+
+    "M3T", "DJI Mavic 3 Thermal (M3T)" and "MAVIC 3T" all resolve to ``M3T``.
+
+    🔴 WHY THIS IS SHARED. This normalisation used to exist on the EXIF side
+    ONLY. The calibration side compared its raw string to the normalised EXIF
+    value with ``!=``, so the two sides spoke different dialects of the same
+    fact. The operator intake writes the friendly label its combo box offers —
+    "DJI Mavic 3 Thermal (M3T)" — and EXIF reports "M3T", so **every frame of
+    every GUI-created site emitted a `camera_model_mismatch` quality flag.**
+    Found by driving the real detect path against real frames (2026-08-09).
+
+    A flag that is always on is a flag nobody reads, and it would have masked a
+    genuine calibration-vs-airframe mismatch — which is the entire reason the
+    check exists.
+
+    ⚠️ LONGEST CODE FIRST. Matching is substring-based, so a shorter code that
+    happens to sit inside a longer one would win on iteration order. No such
+    pair exists among today's codes, but the ordering makes that a property of
+    the function rather than a property of the current list.
+    """
+    if not raw:
+        return None
+    haystack = str(raw).upper().replace(" ", "").replace("-", "")
+    for known in sorted(KNOWN_THERMAL_CAMERAS, key=len, reverse=True):
+        if known in haystack:
+            return known
+    return None
+
+
 def _camera_model_from_exif(exif: dict) -> Optional[str]:
     raw = exif.get("Image Model") or exif.get("EXIF Model") or ""
     raw = raw.strip()
-    for known in KNOWN_THERMAL_CAMERAS:
-        if known in raw.upper().replace(" ", ""):
-            return known
-    return raw or None
+    # Falls back to the raw string so an unknown-but-present camera still
+    # reaches the caller's KNOWN_THERMAL_CAMERAS check with something to name
+    # in its error, rather than a bare None.
+    return canonical_camera_model(raw) or (raw or None)
 
 
 def audit_folder(folder: Path, exif_sample_size: int = 5) -> IngestReport:
