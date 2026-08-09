@@ -486,33 +486,74 @@ def _is_publishable_model_version(mv: str) -> bool:
     return True
 
 
-async def _match_locations_batch(
-    session: AsyncSession, site_id: UUID, findings: Sequence
+async def _resolve_asset_ids(
+    session: AsyncSession,
+    site_id: UUID,
+    vertical: VerticalType,
+    findings: Sequence,
 ) -> list[UUID | None]:
-    """Spatial asset match for every finding, in ONE batched query per 1000.
+    """The asset each finding links to, positionally aligned with `findings`.
 
-    Returns a list positionally aligned with `findings`; entries for findings
-    that carry no location are None and are never read. Matching those extra
-    positions would cost a query each in the old per-finding form, but inside
-    the batched query it is free — and keeping the list aligned by index means
-    the caller's loop needs no bookkeeping to map back.
+    🔑 ADR-0033 D5 IN ONE PLACE: **spatial for solar, text-id for substation.**
+    The rationale in the ADR is that module external-ids are rarely populated at
+    utility scale while geometry always is — and, in the other direction, that
+    substation bays are identified by `bay_id` text.
+
+    🔴 THE BUG THIS FIXES. The strategy used to be chosen by WHETHER A LOCATION
+    WAS PRESENT, not by the vertical: `if location -> spatial(MODULE)
+    elif external_id -> text-id`. The spatial arm hardcoded `AssetType.MODULE`
+    even on a substation site, which has no MODULE assets, so a substation
+    finding carrying a location matched nothing — and because the arms were
+    `if/elif` it never fell through to its `bay_id`. Every substation finding
+    that reported coordinates landed UNMAPPED even when it carried a perfectly
+    good bay id, which is exactly the field D5 says to use.
+
+    Two batched queries at most, whatever the batch size: one per 1000 points
+    for the spatial arm, one IN-query for the distinct external ids.
     """
+    out: list[UUID | None] = [None] * len(findings)
+    if not findings:
+        return out
+
+    # Substation: text-id only, and the id names a BAY.
+    if vertical == VerticalType.SUBSTATION:
+        by_external = await _resolve_external_ids(
+            session, site_id, AssetType.BAY,
+            {f.asset_external_id for f in findings if f.asset_external_id},
+        )
+        for i, f in enumerate(findings):
+            if f.asset_external_id:
+                out[i] = by_external.get(f.asset_external_id)
+        return out
+
+    # Solar (and any future vertical): spatial on MODULE, with the text-id
+    # fallback the original applied when a finding carried no location at all.
     located = [
         (i, f.location.lat, f.location.lng)
         for i, f in enumerate(findings)
         if f.location is not None
     ]
-    out: list[UUID | None] = [None] * len(findings)
-    if not located:
-        return out
-    matched = await match_defects_to_assets_batch(
-        session,
-        site_id,
-        [(lat, lng) for (_i, lat, lng) in located],
-        asset_type=AssetType.MODULE,
-    )
-    for (i, _lat, _lng), asset_id in zip(located, matched):
-        out[i] = asset_id
+    if located:
+        matched = await match_defects_to_assets_batch(
+            session, site_id,
+            [(lat, lng) for (_i, lat, lng) in located],
+            asset_type=AssetType.MODULE,
+        )
+        for (i, _lat, _lng), asset_id in zip(located, matched):
+            out[i] = asset_id
+
+    unlocated = {
+        f.asset_external_id
+        for f in findings
+        if f.location is None and f.asset_external_id
+    }
+    if unlocated:
+        by_external = await _resolve_external_ids(
+            session, site_id, AssetType.MODULE, unlocated
+        )
+        for i, f in enumerate(findings):
+            if f.location is None and f.asset_external_id:
+                out[i] = by_external.get(f.asset_external_id)
     return out
 
 
@@ -520,26 +561,21 @@ async def _resolve_external_ids(
     session: AsyncSession,
     site_id: UUID,
     asset_type: AssetType,
-    findings: Sequence,
+    external_ids: set[str],
 ) -> dict[str, UUID]:
-    """Resolve every distinct `asset_external_id` in ONE query.
+    """Resolve a set of `external_id`s to asset ids in ONE query.
 
     Missing ids are simply absent from the mapping, so the caller's `.get()`
     yields None — the same "unmapped, not an error" outcome the per-finding
     `scalar_one_or_none()` produced.
     """
-    wanted = {
-        f.asset_external_id
-        for f in findings
-        if f.location is None and f.asset_external_id
-    }
-    if not wanted:
+    if not external_ids:
         return {}
     rows = await session.execute(
         select(Asset.external_id, Asset.id).where(
             Asset.site_id == site_id,
             Asset.asset_type == asset_type,
-            Asset.external_id.in_(wanted),
+            Asset.external_id.in_(external_ids),
         )
     )
     return {external_id: asset_id for external_id, asset_id in rows.all()}
@@ -662,35 +698,25 @@ async def batch_ingest_detection_findings(
     )
     existing_source_ids = {r.source_detection_id for r in existing_rows.all()}
 
-    # Text-id asset match target: BAY for substation (matches the operator-
-    # side bay_id contract), MODULE for every other vertical (solar today).
-    text_match_asset_type = (
-        AssetType.BAY if vertical == VerticalType.SUBSTATION else AssetType.MODULE
-    )
-
-    # 🔴 TWO N+1s USED TO LIVE IN THE LOOP BELOW. Every finding with a location
-    # ran `match_defect_to_asset` — two spatial queries each — and every finding
-    # with an `asset_external_id` ran its own SELECT. A utility-scale batch of
-    # ~40k findings therefore issued ~80k round trips inside one request.
-    #
-    # Both are resolved up front instead: one batched spatial query per 1000
-    # points (`match_defects_to_assets_batch`, which already existed and was
-    # used only by app/ingestion/pipeline.py), and one IN-query for the distinct
-    # external ids.
+    # 🔴 TWO N+1s USED TO LIVE IN THE LOOP BELOW, AND THE STRATEGY WAS WRONG
+    # FOR SUBSTATIONS. Every finding with a location ran `match_defect_to_asset`
+    # — two spatial queries each — and every finding with an
+    # `asset_external_id` ran its own SELECT; ~40k findings meant ~80k round
+    # trips in one request. Worse, the arm was chosen by whether a location was
+    # present rather than by the vertical, so substation findings were matched
+    # against MODULE assets that do not exist there. Both are now decided once,
+    # in `_resolve_asset_ids`, which implements ADR-0033 D5.
     #
     # 🔑 RESOLVED BEFORE THE LOOP RATHER THAN RESTRUCTURING IT. Splitting the
     # loop into decide-then-build would reorder `errors`: unknown-taxonomy rows
     # are appended during the decision and invalid-NERC-CIP rows during the
     # build, so a two-pass version emits all of the first kind before any of the
-    # second, and the edge reads that list. Pre-resolving keeps the loop, its
+    # second. The edge reads that list. Pre-resolving keeps the loop, its
     # ordering and its within-batch duplicate handling exactly as they were —
-    # every finding is matched, including ones later skipped as duplicates,
+    # every finding is resolved, including ones later skipped as duplicates,
     # which costs nothing inside a batched query.
-    spatial_asset_ids = await _match_locations_batch(
-        session, site_id, payload.findings
-    )
-    asset_id_by_external_id = await _resolve_external_ids(
-        session, site_id, text_match_asset_type, payload.findings
+    resolved_asset_ids = await _resolve_asset_ids(
+        session, site_id, vertical, payload.findings
     )
 
     inserted = 0
@@ -714,13 +740,10 @@ async def batch_ingest_detection_findings(
                 })
                 continue
 
-            # Asset match (ADR-0033 D5, vertical-generic): spatial first,
-            # else text-id, else unmapped (not an error row).
-            asset_id: UUID | None = None
-            if item.location is not None:
-                asset_id = spatial_asset_ids[idx]
-            elif item.asset_external_id:
-                asset_id = asset_id_by_external_id.get(item.asset_external_id)
+            # Asset match, decided once per batch by vertical (ADR-0033 D5):
+            # spatial for solar, text-id for substation, else unmapped — which
+            # is not an error row.
+            asset_id: UUID | None = resolved_asset_ids[idx]
 
             location_ewkt = geopoint_to_ewkt(item.location)
 
