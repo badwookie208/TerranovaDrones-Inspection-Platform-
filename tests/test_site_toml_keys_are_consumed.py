@@ -1,4 +1,4 @@
-"""Guard: every ``[acquisition]`` key the intake WRITES must be READ by something.
+"""Guard: every ``[acquisition]`` and ``[rtk_setup]`` key the intake WRITES must be READ.
 
 The failure this prevents, found on block-072 (2026-08-03): the operator's pyranometer
 reading was stored as ``irradiance_readings = [1012.0]`` while the pipeline read
@@ -103,6 +103,56 @@ def _written_acquisition_keys() -> set[str]:
         keys |= set(re.findall(
             r'\[\s*["\']acquisition["\']\s*\]\s*\[\s*["\'](\w+)["\']\s*\]\s*=', src))
     return keys
+
+
+def _written_rtk_setup_keys() -> set[str]:
+    """Keys the intake writers put into the ``[rtk_setup]`` block.
+
+    🔴 ADDED 2026-08-09 WITH THE BLOCK ITSELF. This guard covered
+    ``[acquisition]`` only, so a brand-new intake table was invisible to it and
+    it passed VACUOUSLY over every key in it — the same shape as the note above
+    about it having watched the wrong surface in the first place. A guard that
+    does not grow with the thing it guards stops guarding silently.
+    """
+    keys: set[str] = set()
+    for rel in WRITER_FILES:
+        # Same `_read` helper the [acquisition] extractor uses, so both see the
+        # same files by the same rules.
+        src = _read(rel)
+        # rtk["key"] = ...        — the site.toml writer's shape
+        keys |= set(re.findall(r"""rtk\[\s*["'](\w+)["']\s*\]\s*=""", src))
+        # "key": draft.rtk_...   — the draft writer's inline-table shape
+        for block in re.findall(
+            r"""["']rtk_setup["']\s*:\s*\{(.*?)\}\s*\}""", src, re.S
+        ):
+            keys |= set(re.findall(r"""["'](\w+)["']\s*:""", block))
+    return keys
+
+
+def test_rtk_setup_extraction_finds_its_keys():
+    """Non-empty assertion, for the same reason as the [acquisition] one: an
+    empty set would make every downstream check pass over nothing."""
+    keys = _written_rtk_setup_keys()
+    assert len(keys) >= 4, f"rtk_setup extraction looks broken; found {sorted(keys)}"
+    assert {"basestation_serial", "antenna_height_m",
+            "antenna_height_confirmed", "correction_source"} <= keys
+
+
+def test_every_rtk_setup_key_is_consumed():
+    """Every ``[rtk_setup]`` key the intake writes must be read by something.
+
+    All of them are read by ``tnv/rtk_setup.py``. If a future field is added to
+    the writer and not to that reader, it strands exactly as the pyranometer
+    reading did (#555) — present in the file, invisible to the pipeline.
+    """
+    corpus = _consumer_corpus()
+    unconsumed = sorted(
+        k for k in _written_rtk_setup_keys() if not _is_consumed(k, corpus)
+    )
+    assert not unconsumed, (
+        "these [rtk_setup] keys are written by the intake and read by nothing: "
+        f"{unconsumed}"
+    )
 
 
 def _is_consumed(key: str, corpus: str) -> bool:

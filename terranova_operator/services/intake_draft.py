@@ -127,6 +127,21 @@ class IntakeDraft:
     ground_truth_instrument: str = ""          # make/model, for traceability
     ground_truth_method: str = ""              # see tnv.ground_truth.METHODS
 
+    # --- RTK setup (G8 β3b) — how this flight was POSITIONED ------------------
+    # ⚠️ Distinct from [rtk_gate], which records the ABSENCE of RTK. These record
+    # its presence and provenance, and land in [rtk_setup]; see tnv.rtk_setup.
+    #
+    # 🔑 `rtk_antenna_height_confirmed` is the load-bearing field, NOT the height.
+    # The base-station catalog offers a `typical_antenna_height_m` PREFILL; this
+    # flag is what separates a number the operator affirmed for THIS setup from
+    # one that was merely displayed to them. Without it the prefill would become
+    # a measurement by default — #571's exact shape.
+    rtk_basestation_serial: str = ""
+    rtk_antenna_height_m: float | None = None   # None = not captured; 0 m is not a height
+    rtk_antenna_height_confirmed: bool = False
+    rtk_correction_source: str = ""             # see tnv.rtk_setup.CORRECTION_SOURCES
+    rtk_survey_method: str = ""
+
     acquisition_notes: str = ""
 
     # Camera calibration (PR α of the camera-calibration arc).
@@ -279,15 +294,63 @@ def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
                if draft.sun_elevation_deg is not None
                and draft.sun_elevation_from_frames else {}),
         },
+        # Omitted ENTIRELY when nothing was captured: an empty [rtk_setup]
+        # would assert "RTK was used, everything unrecorded", and
+        # tnv.rtk_setup.load_rtk_setup treats an empty block as absent for
+        # exactly that reason. A non-RTK flight declares itself via [rtk_gate].
+        **({"rtk_setup": {
+            **({"basestation_serial": draft.rtk_basestation_serial}
+               if draft.rtk_basestation_serial else {}),
+            # tomli_w cannot serialise None, and a 0.0 here would claim the
+            # antenna sat at its own ground point.
+            **({"antenna_height_m": float(draft.rtk_antenna_height_m)}
+               if draft.rtk_antenna_height_m is not None else {}),
+            # Written only when TRUE, and only when there is a height for it to
+            # qualify — a confirmation of nothing is noise in the record.
+            **({"antenna_height_confirmed": True}
+               if draft.rtk_antenna_height_m is not None
+               and draft.rtk_antenna_height_confirmed else {}),
+            **({"correction_source": draft.rtk_correction_source}
+               if draft.rtk_correction_source else {}),
+            **({"survey_method": draft.rtk_survey_method}
+               if draft.rtk_survey_method else {}),
+        }} if _has_rtk_setup(draft) else {}),
         "_meta": {
             "last_saved_utc": draft.last_saved_utc,
         },
     }
 
 
+def _has_rtk_setup(draft: "IntakeDraft") -> bool:
+    """True when the operator recorded anything about the RTK setup.
+
+    The confirmation flag alone does NOT count: a tick with no height behind it
+    describes nothing, and writing the table for it would turn an empty record
+    into an apparent RTK claim.
+    """
+    return bool(
+        draft.rtk_basestation_serial
+        or draft.rtk_antenna_height_m is not None
+        or draft.rtk_correction_source
+        or draft.rtk_survey_method
+    )
+
+
 def _str(d: dict, key: str, default: str = "") -> str:
     v = d.get(key, default)
     return v if isinstance(v, str) else default
+
+
+def _rtk(data: dict) -> dict:
+    """The ``[rtk_setup]`` table, or an empty dict.
+
+    Its own table rather than a prefix inside ``[acquisition]``: the block
+    describes POSITIONING provenance, and tnv.rtk_setup reads it from there.
+    Two surfaces each doing their own ``.get()`` under different keys is how the
+    pyranometer reading got stranded (#555).
+    """
+    block = data.get("rtk_setup")
+    return block if isinstance(block, dict) else {}
 
 
 def _float(d: dict, key: str, default: float = 0.0) -> float:
@@ -362,6 +425,23 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
         ground_truth_time_local=_str(acq, "ground_truth_time_local"),
         ground_truth_instrument=_str(acq, "ground_truth_instrument"),
         ground_truth_method=_str(acq, "ground_truth_method"),
+        # --- RTK setup: read back from its own table, not from [acquisition] ---
+        # Mirrors the ground-truth optionality above: a missing height must
+        # survive load-edit-save as MISSING, not become 0 m. And the
+        # confirmation only survives if it was a real boolean True — a truthy
+        # string must not re-enter the draft as an affirmation nobody made.
+        rtk_basestation_serial=_str(_rtk(data), "basestation_serial"),
+        rtk_antenna_height_m=(
+            float(_rtk(data)["antenna_height_m"])
+            if isinstance(_rtk(data).get("antenna_height_m"), (int, float))
+            and not isinstance(_rtk(data).get("antenna_height_m"), bool)
+            else None
+        ),
+        rtk_antenna_height_confirmed=(
+            _rtk(data).get("antenna_height_confirmed") is True
+        ),
+        rtk_correction_source=_str(_rtk(data), "correction_source"),
+        rtk_survey_method=_str(_rtk(data), "survey_method"),
         acquisition_notes=_str(acq, "notes"),
         emissivity=_float(acq, "emissivity", DEFAULT_EMISSIVITY_PV_GLASS),
         rh_percent=_float(acq, "rh_percent"),
@@ -468,6 +548,10 @@ def _site_shape_to_draft_shape(data: dict, short_id: str) -> dict:
         "aircraft": flight.get("aircraft", ""),
         "flight_date": flight.get("date", ""),
     }
+    # [rtk_setup] already shares its key names between the two files, so
+    # `dict(data)` above carries it through untranslated — the same as
+    # [acquisition]. Named here so a reader looking for it finds the reason
+    # rather than assuming it was forgotten.
     return out
 
 
@@ -728,6 +812,32 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     if draft.nuc_last_done_utc:
         out["acquisition"]["nuc_last_done_utc"] = draft.nuc_last_done_utc
     _keep("distance_to_target_m", draft.distance_to_target_m)
+
+    # RTK setup — its OWN table, because it describes positioning provenance
+    # rather than radiometric conditions, and `tnv.rtk_setup` reads it there.
+    #
+    # ⚠️ Written only when the operator recorded something. An empty
+    # [rtk_setup] would assert "RTK was used, everything unrecorded"; a non-RTK
+    # flight declares itself through [rtk_gate] instead.
+    #
+    # 🔑 `antenna_height_confirmed` rides ONLY with a height. The catalog offers
+    # a prefill so the operator does not retype a familiar number, and this flag
+    # is the whole difference between a number they affirmed for THIS setup and
+    # one that was merely shown to them. A confirmation with nothing behind it
+    # would launder the prefill into a measurement — #571's shape.
+    if _has_rtk_setup(draft):
+        rtk = out.setdefault("rtk_setup", {})
+        if draft.rtk_basestation_serial:
+            rtk["basestation_serial"] = draft.rtk_basestation_serial
+        if draft.rtk_antenna_height_m is not None:
+            rtk["antenna_height_m"] = float(draft.rtk_antenna_height_m)
+            rtk["antenna_height_confirmed"] = bool(
+                draft.rtk_antenna_height_confirmed
+            )
+        if draft.rtk_correction_source:
+            rtk["correction_source"] = draft.rtk_correction_source
+        if draft.rtk_survey_method:
+            rtk["survey_method"] = draft.rtk_survey_method
     return out
 
 
