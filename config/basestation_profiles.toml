@@ -1,0 +1,45 @@
+# RTK base-station profiles — operator-managed records of the physical base
+# stations the fleet owns, keyed by serial.
+#
+# Schema source of truth: tnv.basestation_profiles.BasestationProfile.
+# GUI (primary path): operator main window → Base stations nav-rail entry (G8 β2).
+# Memo: docs/scoping/equipment-catalog-arc-2026-08-09.md
+#
+# Why this file exists: nothing in the platform recorded WHICH base station
+# produced a flight's corrections. The no-RTK gate blocks publishability
+# (tnv/analyze.py, gap-review C5), so base-station identity is
+# compliance-relevant and was recorded nowhere at all.
+#
+# 🔑 WHAT DOES NOT BELONG IN THIS FILE
+#
+# Antenna height and correction source are NOT properties of the device.
+# The antenna height is measured at the tripod on every setup, and the
+# correction source (local base vs NTRIP) can differ between jobs on the same
+# hardware. Storing either here would mean a number typed once, months ago,
+# is later reported as the height of a flight it was never measured for —
+# exactly the defect class removed from the deliverable on 2026-08-08/09
+# (#590, #591: a config constant printed in a column headed "measured"; and
+# #571 before that: a fabricated sun elevation).
+#
+# Those values are recorded PER FLIGHT in site.toml's [rtk] block (G8 β3).
+#
+# The one exception below is `typical_antenna_height_m`, named `typical_`
+# precisely because it is a FORM PREFILL and never a measurement. β3 requires
+# the operator to confirm it before it is written against a flight. 0.0 means
+# "no prefill" — not "the antenna was at ground level".
+#
+# Backwards compatibility: an empty file (the state as shipped) means every
+# surface falls back to hand-entry, exactly as before this catalog existed.
+# Decommissioned records are KEPT, not deleted — a historical flight may
+# reference the serial, and the record is what makes that reference resolvable.
+
+# Example profile (commented out; remove the leading `#` on every line and edit
+# the values to add a real base station).
+#
+# [[basestation]]
+# serial = "3RTK7X0021884"                 # primary key; required; unique across active
+# model = "DJI D-RTK 2"                    # required; see tnv.basestation_profiles.MODELS
+# display_name = "Yellow tripod"           # optional; for GUI/CLI labels
+# typical_antenna_height_m = 1.80          # PREFILL ONLY — the real height is measured per setup
+# notes = "Case B. Bent leg clamp replaced 2026-04."
+# decommissioned_at_utc = ""               # ISO 8601 date when sold/retired; empty = active
