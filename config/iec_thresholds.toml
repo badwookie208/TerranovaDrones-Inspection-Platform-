@@ -36,6 +36,16 @@ wind_gust_max_m_per_s            = 8.0   # PLATFORM-INTERNAL; TODO confirm vs IE
 sun_elevation_min_deg            = 30.0  # IEC TS 62446-3:2017 §6.2 (confirmed via independent commentary)
 module_stabilization_min_minutes = 15
 emissivity_pv_glass              = 0.88  # AR-coated soda-lime glass; ASTM E1933 typical (confirmed)
+# The conformance BAND. Previously these two numbers existed only as the
+# literal string "0.85 - 0.90" inside tnv/report.py, next to a `passed: True`
+# that compared nothing to them. Sourced here so the number the report PRINTS
+# and the number it CHECKS cannot drift apart.
+# TODO(owner): the note above cites ASTM E1933 glass emissivity as 0.85-0.94,
+# which is WIDER than the 0.85-0.90 the report has always claimed. 0.90 is kept
+# to leave the customer-facing claim exactly as it was; widening it is a
+# compliance decision, not a code one.
+emissivity_pv_min                = 0.85
+emissivity_pv_max                = 0.90
 solar_noon_window_hours          = 3      # +/- this many hours of solar noon
 
 [gsd]
