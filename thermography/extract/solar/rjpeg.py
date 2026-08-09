@@ -303,6 +303,7 @@ def extract_frame(
     # Lazy import so this module is importable without exifread installed.
     from tnv.ingest import (
         KNOWN_THERMAL_CAMERAS,
+        canonical_camera_model,
         _camera_model_from_exif,
     )
 
@@ -345,7 +346,19 @@ def extract_frame(
                 f"{sorted(KNOWN_THERMAL_CAMERAS)}."
             )
         frame_extractor_params["exif_camera_model"] = exif_cam
-        if exif_cam != calibration.camera_model:
+        # 🔴 COMPARE CANONICAL CODES, NOT RAW STRINGS. `exif_cam` is already
+        # normalised to a KNOWN_THERMAL_CAMERAS code; `calibration.camera_model`
+        # is whatever the site recorded. The operator intake writes the friendly
+        # label its combo offers ("DJI Mavic 3 Thermal (M3T)"), so a raw `!=`
+        # flagged EVERY frame of EVERY GUI-created site — a permanently-on flag
+        # that would mask the real calibration-vs-airframe mismatch this check
+        # exists to catch. Found by driving the real path against real frames.
+        #
+        # An unrecognised calibration string resolves to None and still
+        # mismatches: "we do not know what camera this is" must not read as
+        # agreement.
+        calibration_cam = canonical_camera_model(calibration.camera_model)
+        if exif_cam != calibration_cam:
             # Don't raise — soft flag plus provenance breadcrumb so the
             # audit log can show which frames disagreed with the mission
             # calibration. cv-ml may still process the frame.
