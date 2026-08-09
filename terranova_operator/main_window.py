@@ -39,6 +39,7 @@ from terranova_operator.__version__ import __version__
 logger = logging.getLogger(__name__)
 from terranova_operator.navigation import NAV_ENTRIES
 from terranova_operator.screens.aircraft import AircraftScreen
+from terranova_operator.screens.basestations import BasestationsScreen
 from terranova_operator.screens.audit import AuditScreen
 from terranova_operator.screens.customers import CustomersScreen
 from terranova_operator.screens.dashboard import DashboardScreen
@@ -132,6 +133,7 @@ class MainWindow(QMainWindow):
 
         self.customers_screen = CustomersScreen()
         self.aircraft_screen = AircraftScreen()
+        self.basestations_screen = BasestationsScreen()
         self.sites_screen = SitesScreen()
         self.wizard_screen = InspectionIntakeScreen()
         self.dashboard_screen = DashboardScreen()
@@ -140,6 +142,7 @@ class MainWindow(QMainWindow):
         screens_by_id = {
             "customers": self.customers_screen,
             "aircraft": self.aircraft_screen,
+            "basestations": self.basestations_screen,
             "sites": self.sites_screen,
             "wizard": self.wizard_screen,
             "dashboard": self.dashboard_screen,
