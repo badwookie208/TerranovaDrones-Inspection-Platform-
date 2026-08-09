@@ -614,6 +614,26 @@ class Defect(Base, TimestampMixin):
     source_detection_id: Mapped[UUID | None] = mapped_column(
         PgUUID(as_uuid=True), nullable=True,
     )
+    # The asset identifier the EDGE claimed, kept verbatim alongside the
+    # `asset_id` it resolved to (`bay_id_text` for substation, module external
+    # id for solar).
+    #
+    # 🔴 WHY IT IS STORED AT ALL. It used to be consumed to resolve `asset_id`
+    # and then discarded. When #588 revealed that every substation finding
+    # reporting coordinates had been linked to nothing, a backfill was
+    # IMPOSSIBLE: the bay id each defect had named existed nowhere in the
+    # platform — not on the row, not in the retained request (there is none),
+    # not in the audit log (`extra` is `{}`). The only "repair" available would
+    # have been to invent links by spatially matching bay polygons, which is
+    # exactly the rule ADR-0033 D5 declined for that vertical.
+    #
+    # 🔑 It also makes an unmapped defect DIAGNOSABLE rather than merely blank:
+    #   asset_id NULL + this set  -> it named a bay/module we do not have
+    #   asset_id NULL + this NULL -> it never named one
+    # Two very different problems that looked identical before.
+    asset_external_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True,
+    )
     # Customer-visibility gate (org-hierarchy PR 5). Default True: a finding
     # is visible to the customer as soon as it exists; Terranova staff can
     # unpublish (set False) a specific defect (sensitive / draft / disputed).

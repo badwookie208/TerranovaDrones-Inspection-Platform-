@@ -67,6 +67,11 @@ class DefectRead(DefectBase):
     acknowledged_at: datetime | None
     acknowledged_by: UUID | None
     resolved_at: datetime | None
+    #: The asset id the EDGE claimed (substation `bay_id_text`, solar module
+    #: external id), kept beside the `asset_id` it resolved to. Lets an operator
+    #: tell "named a bay we do not have" from "named none" — before #588 those
+    #: were both just a blank asset link.
+    asset_external_id: str | None = None
     # Customer-visibility gate (PR 5). Non-staff only ever receive
     # visible-to-customer defects, so for them this is always True; staff
     # see the real value (may be False for an unpublished defect).
