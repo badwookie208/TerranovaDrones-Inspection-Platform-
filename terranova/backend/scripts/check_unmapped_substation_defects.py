@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+"""How many substation defects lost their asset link to the D5 bug? READ-ONLY.
+
+🔴 THE BUG (#588, fixed 2026-08-08). Until that fix, edge ingest chose its
+asset-match strategy by whether a finding carried a location rather than by the
+site's vertical, and the spatial arm hardcoded `AssetType.MODULE`. A substation
+has no MODULE assets, so a substation finding reporting coordinates matched
+nothing — and because the arms were `if/elif`, it never fell through to its
+`bay_id`. Those defects were stored with `asset_id = NULL`.
+
+⚠️ THE FIX IS NOT RETROACTIVE, AND A BACKFILL IS NOT POSSIBLE. `asset_external_id`
+is NOT a column on `defects` — it is consumed to resolve `asset_id` and then
+discarded. The ingest route does not retain the envelope and the audit log's
+`extra` is `{}`. The bay id for every affected row is gone from the platform's
+own data. Anything that "restored" the link would be inventing it, most likely
+by spatially matching bay polygons — a rule ADR-0033 D5 deliberately did NOT
+choose for this vertical, on assets whose geometry is optional and which nothing
+in the platform populates.
+
+So this script does the one honest thing available: it COUNTS. Whether the bug
+touched any real customer data is currently unknown — this box has no production
+database credentials — and that is the question worth answering before deciding
+anything else.
+
+It writes nothing. Run it against production with:
+
+    DATABASE_URL=<prod url> python scripts/check_unmapped_substation_defects.py
+"""
+
+import asyncio
+import os
+import sys
+
+
+_SQL = """
+    SELECT s.id            AS site_id,
+           s.name          AS site_name,
+           o.name          AS org_name,
+           count(*)        AS unmapped,
+           count(*) FILTER (WHERE d.location IS NOT NULL) AS unmapped_with_location,
+           min(d.created_at) AS first_seen,
+           max(d.created_at) AS last_seen
+      FROM defects d
+      JOIN inspections i ON i.id = d.inspection_id
+      JOIN sites s       ON s.id = i.site_id
+      JOIN organizations o ON o.id = s.organization_id
+     -- Lowercase: the pg enum labels are the VALUES ('substation'), not the
+     -- Python member names ('SUBSTATION'). Getting this wrong does not return
+     -- zero rows, it raises InvalidTextRepresentationError — which is the good
+     -- failure, and is how the control run caught it.
+     WHERE s.vertical = 'substation'
+       AND d.asset_id IS NULL
+       AND d.source_detection_id IS NOT NULL   -- edge-ingested only
+     GROUP BY s.id, s.name, o.name
+     ORDER BY unmapped DESC
+"""
+
+
+async def main() -> int:
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        print("DATABASE_URL is not set.", file=sys.stderr)
+        return 2
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            rows = (await conn.execute(text(_SQL))).fetchall()
+    finally:
+        await engine.dispose()
+
+    if not rows:
+        print("No edge-ingested substation defects are missing an asset link.")
+        print("The #588 bug did not reach production data.")
+        return 0
+
+    total = sum(r.unmapped for r in rows)
+    located = sum(r.unmapped_with_location for r in rows)
+    print(f"{total} edge-ingested substation defect(s) have no asset link, "
+          f"across {len(rows)} site(s).")
+    print(f"{located} of them carry coordinates - those are the ones #588 "
+          f"explains; the rest were unmapped for other reasons (no bay id, or "
+          f"a bay id matching nothing).\n")
+    for r in rows:
+        print(f"  {r.org_name} / {r.site_name}")
+        print(f"    {r.unmapped} unmapped ({r.unmapped_with_location} with "
+              f"coordinates), {r.first_seen} .. {r.last_seen}")
+
+    # ASCII only in printed output: a Windows console on cp1252 raises
+    # UnicodeEncodeError on emoji, and this crashed mid-report the first time it
+    # actually found something — i.e. only on the path that matters.
+    print(
+        "\nNOTE: these CANNOT be repaired from the database - the bay id was "
+        "never stored. Re-ingesting the affected inspections from the edge, "
+        "which still holds the original findings, is the only route that "
+        "restores the real link rather than guessing one."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))
