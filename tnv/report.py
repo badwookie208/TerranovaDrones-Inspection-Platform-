@@ -162,7 +162,6 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
     irr_min = iec.get("irradiance_min_w_per_m2", 600)
     wind_avg_max = iec.get("wind_avg_max_m_per_s", 4.0)
     wind_gust_max = iec.get("wind_gust_max_m_per_s", 8.0)
-    emissivity = iec.get("emissivity_pv_glass", 0.88)
     stab_min = iec.get("module_stabilization_min_minutes", 15)
 
     return [
@@ -205,14 +204,64 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
             "measured": "Confirmed by operator",
             "passed": True,
         },
-        {
-            "parameter": "Emissivity (PV glass)",
-            "required": "0.85 - 0.90",
-            "measured": f"{emissivity}",
-            "passed": True,
-        },
+        _emissivity_row(acq, iec),
         *_ground_truth_rows(acq),
     ]
+
+
+def _emissivity_row(acq: dict, iec: dict) -> dict:
+    """The emissivity row of the IEC conditions table.
+
+    🔴 THREE THINGS WERE WRONG WITH THIS ROW, and the customer-facing one was
+    the worst: it printed `iec["emissivity_pv_glass"]` — a REFERENCE CONSTANT
+    from config/iec_thresholds.toml — in the column headed *measured*. The
+    camera's actual setting lives at `[acquisition].emissivity`, which the
+    standard site.toml template does not even contain. So every report ever
+    generated showed `0.88 / PASSED` regardless of what the camera was set to.
+    Emissivity scales absolute temperature directly in the DJI inversion, so
+    that row misstated the radiometric basis of every absolute temperature in
+    the deliverable.
+
+    It also asserted `passed: True` unconditionally, against a `required` string
+    of "0.85 - 0.90" that no code compared anything to — so 0.95 (the DJI
+    factory default, per the refuted `dirp_get_measurement_params` finding)
+    would have rendered as `0.95 … Required 0.85 - 0.90 … PASSED`, a visible
+    self-contradiction on a compliance document.
+
+    🔑 The shape of the fix is the one the reflected-temperature row two entries
+    up already uses: SAY WHERE THE VALUE CAME FROM. An assumed radiometric input
+    must not read as a measured one.
+
+    ⚠️ Not recorded still PASSES, deliberately. IEC TS 62446-3 requires the
+    camera/software to SUPPORT an emissivity setting; it does not require the
+    value to be measured per flight, and a typical AR-coated-glass value is
+    accepted practice (see the ASTM E1933 note in config/iec_thresholds.toml).
+    Failing every historical report would assert a non-conformance that does not
+    exist. What was wrong was the CLAIM, not the conformance.
+    """
+    lo = iec.get("emissivity_pv_min", 0.85)
+    hi = iec.get("emissivity_pv_max", 0.90)
+    reference = iec.get("emissivity_pv_glass", 0.88)
+
+    raw = acq.get("emissivity")
+    try:
+        actual = None if raw is None or isinstance(raw, bool) else float(raw)
+    except (TypeError, ValueError):
+        actual = None
+
+    if actual is None:
+        return {
+            "parameter": "Emissivity (PV glass)",
+            "required": f"{lo:.2f} - {hi:.2f}",
+            "measured": f"{reference} (reference value; camera setting not recorded)",
+            "passed": True,
+        }
+    return {
+        "parameter": "Emissivity (PV glass)",
+        "required": f"{lo:.2f} - {hi:.2f}",
+        "measured": f"{actual}",
+        "passed": lo <= actual <= hi,
+    }
 
 
 def _ground_truth_rows(acq: dict) -> list:
