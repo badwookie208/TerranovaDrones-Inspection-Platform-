@@ -9,14 +9,18 @@ has no MODULE assets, so a substation finding reporting coordinates matched
 nothing — and because the arms were `if/elif`, it never fell through to its
 `bay_id`. Those defects were stored with `asset_id = NULL`.
 
-⚠️ THE FIX IS NOT RETROACTIVE, AND A BACKFILL IS NOT POSSIBLE. `asset_external_id`
-is NOT a column on `defects` — it is consumed to resolve `asset_id` and then
-discarded. The ingest route does not retain the envelope and the audit log's
-`extra` is `{}`. The bay id for every affected row is gone from the platform's
-own data. Anything that "restored" the link would be inventing it, most likely
-by spatially matching bay polygons — a rule ADR-0033 D5 deliberately did NOT
-choose for this vertical, on assets whose geometry is optional and which nothing
-in the platform populates.
+⚠️ THE FIX IS NOT RETROACTIVE, AND A BACKFILL IS NOT POSSIBLE. At the time
+those rows were written, `asset_external_id` was not stored anywhere: it was
+consumed to resolve `asset_id` and discarded, the ingest route retains no
+envelope, and the audit log's `extra` is `{}`. The bay id for every affected row
+is gone from the platform's own data. Anything that "restored" the link would be
+inventing it, most likely by spatially matching bay polygons — a rule ADR-0033
+D5 deliberately did NOT choose for this vertical, on assets whose geometry is
+optional and which nothing in the platform populates.
+
+Migration 0032 added `defects.asset_external_id` so this is never unrecoverable
+again — but it CANNOT be read backwards. A pre-0032 row is NULL there because
+the value was never captured, not because the edge sent nothing.
 
 So this script does the one honest thing available: it COUNTS. Whether the bug
 touched any real customer data is currently unknown — this box has no production
@@ -39,6 +43,11 @@ _SQL = """
            o.name          AS org_name,
            count(*)        AS unmapped,
            count(*) FILTER (WHERE d.location IS NOT NULL) AS unmapped_with_location,
+           -- Since 0032 the edge's claimed id is kept. Rows from BEFORE that
+           -- migration are NULL here because the value was never stored, not
+           -- because the edge sent nothing -- which is exactly the ambiguity
+           -- 0032 exists to end, and why it cannot be read backwards.
+           count(*) FILTER (WHERE d.asset_external_id IS NOT NULL) AS named_an_asset,
            min(d.created_at) AS first_seen,
            max(d.created_at) AS last_seen
       FROM defects d
@@ -80,15 +89,29 @@ async def main() -> int:
 
     total = sum(r.unmapped for r in rows)
     located = sum(r.unmapped_with_location for r in rows)
+    named = sum(r.named_an_asset for r in rows)
+    # A row that RECORDED the id it claimed is post-0032, so #588 cannot be its
+    # explanation — it named an asset the site does not have. Counting those as
+    # #588 would overstate the bug's blast radius, and the headline number is
+    # the one someone acts on.
+    attributable = located - named
     print(f"{total} edge-ingested substation defect(s) have no asset link, "
           f"across {len(rows)} site(s).")
-    print(f"{located} of them carry coordinates - those are the ones #588 "
-          f"explains; the rest were unmapped for other reasons (no bay id, or "
-          f"a bay id matching nothing).\n")
+    print(f"{attributable} match the #588 shape: coordinates present, and no "
+          f"record of the id the edge claimed (pre-0032).")
+    if named:
+        print(f"{named} named an asset this site does not have - a DATA "
+              f"problem, not #588.")
+    print(f"{total - located} were unmapped for unrelated reasons "
+          f"(no coordinates at all).\n")
     for r in rows:
         print(f"  {r.org_name} / {r.site_name}")
         print(f"    {r.unmapped} unmapped ({r.unmapped_with_location} with "
               f"coordinates), {r.first_seen} .. {r.last_seen}")
+        if r.named_an_asset:
+            print(f"    {r.named_an_asset} of them recorded the id the edge "
+                  f"claimed (post-0032) - those name an asset this site does "
+                  f"not have, which is a DATA problem, not the #588 bug")
 
     # ASCII only in printed output: a Windows console on cp1252 raises
     # UnicodeEncodeError on emoji, and this crashed mid-report the first time it

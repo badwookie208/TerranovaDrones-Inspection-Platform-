@@ -441,3 +441,84 @@ async def test_a_substation_finding_with_no_bay_id_is_unmapped(
 
     by_sid = await _asset_ids(db, substation_setup["inspection"].id)
     assert by_sid[f["source_detection_id"]] is None
+
+
+# --------------------------------------------------------------------------- #
+# The edge's claimed asset id is KEPT, so an unmapped defect is diagnosable    #
+# --------------------------------------------------------------------------- #
+
+
+async def _rows(db, inspection_id):
+    r = await db.execute(
+        select(Defect.source_detection_id, Defect.asset_id,
+               Defect.asset_external_id)
+        .where(Defect.inspection_id == inspection_id)
+    )
+    return {str(sid): (aid, ext) for sid, aid, ext in r.all()}
+
+
+async def test_the_claimed_bay_id_is_kept_even_when_it_resolves(
+    client, admin_headers, substation_setup, db
+):
+    f = _sub_finding(asset_external_id="BAY-07")
+    await _ingest(client, admin_headers, substation_setup["inspection"].id, [f])
+
+    asset_id, ext = (await _rows(db, substation_setup["inspection"].id))[
+        f["source_detection_id"]
+    ]
+    assert asset_id == substation_setup["bay"].id
+    assert ext == "BAY-07"
+
+
+async def test_an_unmatched_bay_id_is_kept_so_the_gap_is_visible(
+    client, admin_headers, substation_setup, db
+):
+    """🔴 THE WHOLE POINT. Before this, `asset_id = NULL` was all you got, and
+    "the edge named a bay we do not have" looked exactly like "the edge named
+    none". #588 hid inside that ambiguity, and it made a backfill impossible —
+    the bay id was consumed and discarded, so there was nothing left to repair
+    from."""
+    f = _sub_finding(asset_external_id="BAY-99")
+    await _ingest(client, admin_headers, substation_setup["inspection"].id, [f])
+
+    asset_id, ext = (await _rows(db, substation_setup["inspection"].id))[
+        f["source_detection_id"]
+    ]
+    assert asset_id is None
+    assert ext == "BAY-99", (
+        "the claimed bay id was discarded; an unmapped defect is undiagnosable "
+        "again and a future backfill is impossible"
+    )
+
+
+async def test_naming_nothing_stays_distinguishable_from_naming_a_miss(
+    client, admin_headers, substation_setup, db
+):
+    """⚠️ RECORD THE NULL. The column only earns its keep if "never named one"
+    stays NULL — backfilling an empty string would collapse the two cases right
+    back together, which is the confusion the column exists to end."""
+    f = _sub_finding(location={"lat": _BAY_LAT, "lng": _BAY_LNG})
+    await _ingest(client, admin_headers, substation_setup["inspection"].id, [f])
+
+    asset_id, ext = (await _rows(db, substation_setup["inspection"].id))[
+        f["source_detection_id"]
+    ]
+    assert asset_id is None
+    assert ext is None
+
+
+async def test_the_solar_module_external_id_is_kept_too(
+    client, admin_headers, solar_setup, db
+):
+    """Not substation-specific: the solar path stores what it was given as
+    well, so the same diagnosis works on either vertical."""
+    hit = _finding(asset_external_id="INV1-CB1-S1-M1")
+    miss = _finding(asset_external_id="NO-SUCH-MODULE")
+    await _ingest(client, admin_headers, solar_setup["inspection"].id,
+                  [hit, miss])
+
+    rows = await _rows(db, solar_setup["inspection"].id)
+    assert rows[hit["source_detection_id"]] == (
+        solar_setup["module"].id, "INV1-CB1-S1-M1"
+    )
+    assert rows[miss["source_detection_id"]] == (None, "NO-SUCH-MODULE")

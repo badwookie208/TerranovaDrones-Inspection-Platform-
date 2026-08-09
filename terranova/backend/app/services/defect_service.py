@@ -149,6 +149,7 @@ def _to_read(d: Defect) -> DefectRead:
             else None
         ),
         source_detection_id=d.source_detection_id,
+        asset_external_id=d.asset_external_id,
         visible_to_customer=d.visible_to_customer,
         created_at=d.created_at,
         updated_at=d.updated_at,
@@ -428,6 +429,11 @@ async def batch_ingest_substation_defects(
                 notes=item.notes,
                 nerc_cip_classification=nerc_cip_val,
                 source_detection_id=item.source_detection_id,
+                # Kept verbatim beside the id it resolved to (see the column
+                # comment in models.py). This path ERRORS when the bay is not
+                # found, so here it is always set and always resolvable — the
+                # value is provenance rather than a diagnosis.
+                asset_external_id=item.bay_id_text,
             )
             session.add(defect)
             # Track the just-added source_id so a duplicate within the
@@ -770,6 +776,12 @@ async def batch_ingest_detection_findings(
                 recommended_action=item.recommended_action,
                 nerc_cip_classification=nerc_cip_val,
                 source_detection_id=item.source_detection_id,
+                # 🔑 Stored EVEN WHEN it resolved to nothing — that is the case
+                # worth being able to see. `asset_id` NULL with this set means
+                # the edge named an asset we do not have; NULL with this NULL
+                # means it named none. #588 stayed invisible because those two
+                # were indistinguishable.
+                asset_external_id=item.asset_external_id,
             )
             session.add(defect)
             # Track the just-added source_id so a duplicate within the same
