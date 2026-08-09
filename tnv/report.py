@@ -241,27 +241,49 @@ def _emissivity_row(acq: dict, iec: dict) -> dict:
     """
     lo = iec.get("emissivity_pv_min", 0.85)
     hi = iec.get("emissivity_pv_max", 0.90)
-    reference = iec.get("emissivity_pv_glass", 0.88)
+    value, is_reference = resolve_emissivity(acq, iec)
 
-    raw = acq.get("emissivity")
-    try:
-        actual = None if raw is None or isinstance(raw, bool) else float(raw)
-    except (TypeError, ValueError):
-        actual = None
-
-    if actual is None:
+    if is_reference:
         return {
             "parameter": "Emissivity (PV glass)",
             "required": f"{lo:.2f} - {hi:.2f}",
-            "measured": f"{reference} (reference value; camera setting not recorded)",
+            "measured": f"{value} (reference value; camera setting not recorded)",
             "passed": True,
         }
     return {
         "parameter": "Emissivity (PV glass)",
         "required": f"{lo:.2f} - {hi:.2f}",
-        "measured": f"{actual}",
-        "passed": lo <= actual <= hi,
+        "measured": f"{value}",
+        "passed": lo <= value <= hi,
     }
+
+
+def resolve_emissivity(acq: dict, iec: dict) -> tuple[float, bool]:
+    """``(value, is_reference)`` — the emissivity to report, and whether it is
+    the reference constant rather than what the camera was actually set to.
+
+    🔑 ONE RESOLVER FOR BOTH TABLES. The report states emissivity twice: in the
+    IEC conditions table and in the equipment table. They used to be independent,
+    and the equipment one was a FLAT LITERAL — `"0.88 (PV glass)"`, hardcoded in
+    `render_html`, printed unconditionally regardless of the site. A shipped
+    deliverable carries it for a site that recorded no emissivity at all.
+
+    Once the conditions table started reading the real value (#590), the two
+    could actively CONTRADICT each other: a camera set to 0.95 rendered
+    `0.95 … FAIL` in one table and `0.88 (PV glass)` in the other, on the same
+    page. Two statements of one fact must come from one place.
+
+    Unparseable values are treated as not-recorded rather than coerced to 0.0,
+    so junk cannot masquerade as a measurement.
+    """
+    raw = acq.get("emissivity")
+    try:
+        actual = None if raw is None or isinstance(raw, bool) else float(raw)
+    except (TypeError, ValueError):
+        actual = None
+    if actual is None:
+        return float(iec.get("emissivity_pv_glass", 0.88)), True
+    return actual, False
 
 
 def _ground_truth_rows(acq: dict) -> list:
@@ -369,7 +391,15 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         "payload": payload,
         "thermal_sensor": thermal_sensor,
         "thermal_resolution": thermal_resolution,
-        "emissivity": "0.88 (PV glass)",
+        # 🔴 WAS A FLAT LITERAL, "0.88 (PV glass)", printed regardless of the
+        # site — including for sites that recorded no emissivity at all (a
+        # shipped deliverable carries exactly that). Emissivity scales absolute
+        # temperature in the DJI inversion, so it is a radiometric claim, not
+        # decoration. Resolved through the SAME helper as the IEC conditions
+        # table so the report cannot state one fact two ways.
+        "emissivity": _emissivity_display(
+            site_cfg.get("acquisition", {}), _load_iec_thresholds(repo_root)
+        ),
         "reflected_temp_c": site_cfg["acquisition"].get("reflected_temp_c", "N/A"),
         "altitude_m": flight.get("altitude_m_agl", "Not specified"),
         "thermal_gsd_cm": flight.get("thermal_gsd_cm", "Not specified"),
@@ -548,3 +578,18 @@ def cli() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(cli())
+
+
+def _emissivity_display(acq: dict, iec: dict) -> str:
+    """The equipment table's emissivity cell.
+
+    Same resolver as the conditions table, phrased for a specification table
+    rather than a conformance one: it states the value and, when that value is
+    the reference constant rather than the camera's setting, says so plainly in
+    the same cell. A reader comparing the two tables must not find a number in
+    one that the other contradicts.
+    """
+    value, is_reference = resolve_emissivity(acq, iec)
+    if is_reference:
+        return f"{value} (PV glass reference; camera setting not recorded)"
+    return f"{value} (PV glass)"

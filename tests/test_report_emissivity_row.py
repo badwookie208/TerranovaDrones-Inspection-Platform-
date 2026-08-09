@@ -135,3 +135,44 @@ def test_stabilization_row_is_still_an_unchecked_assertion(tmp_path):
         "the stabilization row became conditional — good; replace this "
         "characterisation test with the real assertion"
     )
+
+
+# --------------------------------------------------------------------------- #
+# The equipment table states the SAME fact as the conditions table             #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_equipment_cell_was_a_flat_literal_and_now_is_not():
+    """🔴 THE DEFECT. `equipment["emissivity"]` was the string
+    "0.88 (PV glass)", hardcoded in render_html and printed regardless of the
+    site — a shipped deliverable carries it for a site that recorded no
+    emissivity at all."""
+    from tnv.report import _emissivity_display
+
+    assert _emissivity_display({"emissivity": 0.95}, {}) == "0.95 (PV glass)"
+
+
+def test_an_unrecorded_equipment_emissivity_says_so_in_the_cell():
+    from tnv.report import _emissivity_display
+
+    cell = _emissivity_display({}, {"emissivity_pv_glass": 0.88})
+    assert "0.88" in cell
+    assert "not recorded" in cell, cell
+
+
+def test_the_two_tables_cannot_contradict_each_other():
+    """🔑 THE REASON THERE IS ONE RESOLVER. After the conditions table started
+    reading the real value, a camera set to 0.95 rendered `0.95 / FAIL` there
+    while the equipment table still said `0.88 (PV glass)` — two statements of
+    one fact, on the same page, disagreeing."""
+    from tnv.report import _emissivity_display
+
+    for acq in ({"emissivity": 0.95}, {"emissivity": 0.88}, {}, {"emissivity": "junk"}):
+        iec = {"emissivity_pv_glass": 0.88,
+               "emissivity_pv_min": 0.85, "emissivity_pv_max": 0.90}
+        row_value = _emissivity_row(acq, iec)["measured"].split()[0]
+        cell_value = _emissivity_display(acq, iec).split()[0]
+        assert row_value == cell_value, (
+            f"acq={acq}: conditions table says {row_value}, "
+            f"equipment table says {cell_value}"
+        )
