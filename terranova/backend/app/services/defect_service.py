@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Sequence
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
@@ -25,7 +26,7 @@ from app.db.models import (
     Asset, AssetType, Defect, DefectDeletion, DefectStatus, DefectType,
     Inspection, InspectionStatus, NercCipClassification, Site, VerticalType,
 )
-from app.ingestion.asset_matcher import match_defect_to_asset
+from app.ingestion.asset_matcher import match_defects_to_assets_batch
 from app.ingestion.storage import ObjectStore
 from app.middleware.errors import AppError
 from app.schemas.defect import (
@@ -485,6 +486,65 @@ def _is_publishable_model_version(mv: str) -> bool:
     return True
 
 
+async def _match_locations_batch(
+    session: AsyncSession, site_id: UUID, findings: Sequence
+) -> list[UUID | None]:
+    """Spatial asset match for every finding, in ONE batched query per 1000.
+
+    Returns a list positionally aligned with `findings`; entries for findings
+    that carry no location are None and are never read. Matching those extra
+    positions would cost a query each in the old per-finding form, but inside
+    the batched query it is free — and keeping the list aligned by index means
+    the caller's loop needs no bookkeeping to map back.
+    """
+    located = [
+        (i, f.location.lat, f.location.lng)
+        for i, f in enumerate(findings)
+        if f.location is not None
+    ]
+    out: list[UUID | None] = [None] * len(findings)
+    if not located:
+        return out
+    matched = await match_defects_to_assets_batch(
+        session,
+        site_id,
+        [(lat, lng) for (_i, lat, lng) in located],
+        asset_type=AssetType.MODULE,
+    )
+    for (i, _lat, _lng), asset_id in zip(located, matched):
+        out[i] = asset_id
+    return out
+
+
+async def _resolve_external_ids(
+    session: AsyncSession,
+    site_id: UUID,
+    asset_type: AssetType,
+    findings: Sequence,
+) -> dict[str, UUID]:
+    """Resolve every distinct `asset_external_id` in ONE query.
+
+    Missing ids are simply absent from the mapping, so the caller's `.get()`
+    yields None — the same "unmapped, not an error" outcome the per-finding
+    `scalar_one_or_none()` produced.
+    """
+    wanted = {
+        f.asset_external_id
+        for f in findings
+        if f.location is None and f.asset_external_id
+    }
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        select(Asset.external_id, Asset.id).where(
+            Asset.site_id == site_id,
+            Asset.asset_type == asset_type,
+            Asset.external_id.in_(wanted),
+        )
+    )
+    return {external_id: asset_id for external_id, asset_id in rows.all()}
+
+
 async def batch_ingest_detection_findings(
     session: AsyncSession,
     org_id: UUID,
@@ -608,11 +668,36 @@ async def batch_ingest_detection_findings(
         AssetType.BAY if vertical == VerticalType.SUBSTATION else AssetType.MODULE
     )
 
+    # 🔴 TWO N+1s USED TO LIVE IN THE LOOP BELOW. Every finding with a location
+    # ran `match_defect_to_asset` — two spatial queries each — and every finding
+    # with an `asset_external_id` ran its own SELECT. A utility-scale batch of
+    # ~40k findings therefore issued ~80k round trips inside one request.
+    #
+    # Both are resolved up front instead: one batched spatial query per 1000
+    # points (`match_defects_to_assets_batch`, which already existed and was
+    # used only by app/ingestion/pipeline.py), and one IN-query for the distinct
+    # external ids.
+    #
+    # 🔑 RESOLVED BEFORE THE LOOP RATHER THAN RESTRUCTURING IT. Splitting the
+    # loop into decide-then-build would reorder `errors`: unknown-taxonomy rows
+    # are appended during the decision and invalid-NERC-CIP rows during the
+    # build, so a two-pass version emits all of the first kind before any of the
+    # second, and the edge reads that list. Pre-resolving keeps the loop, its
+    # ordering and its within-batch duplicate handling exactly as they were —
+    # every finding is matched, including ones later skipped as duplicates,
+    # which costs nothing inside a batched query.
+    spatial_asset_ids = await _match_locations_batch(
+        session, site_id, payload.findings
+    )
+    asset_id_by_external_id = await _resolve_external_ids(
+        session, site_id, text_match_asset_type, payload.findings
+    )
+
     inserted = 0
     skipped_duplicate = 0
     errors: list[dict] = []
 
-    for item in payload.findings:
+    for idx, item in enumerate(payload.findings):
         try:
             if item.source_detection_id in existing_source_ids:
                 skipped_duplicate += 1
@@ -633,19 +718,9 @@ async def batch_ingest_detection_findings(
             # else text-id, else unmapped (not an error row).
             asset_id: UUID | None = None
             if item.location is not None:
-                asset_id = await match_defect_to_asset(
-                    session, site_id, item.location.lat, item.location.lng,
-                    asset_type=AssetType.MODULE,
-                )
+                asset_id = spatial_asset_ids[idx]
             elif item.asset_external_id:
-                asset_result = await session.execute(
-                    select(Asset.id).where(
-                        Asset.site_id == site_id,
-                        Asset.asset_type == text_match_asset_type,
-                        Asset.external_id == item.asset_external_id,
-                    )
-                )
-                asset_id = asset_result.scalar_one_or_none()
+                asset_id = asset_id_by_external_id.get(item.asset_external_id)
 
             location_ewkt = geopoint_to_ewkt(item.location)
 
