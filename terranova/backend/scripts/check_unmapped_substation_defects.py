@@ -27,6 +27,12 @@ touched any real customer data is currently unknown — this box has no producti
 database credentials — and that is the question worth answering before deciding
 anything else.
 
+It reports the count AGAINST THE POPULATION it scanned, because the first
+production run printed "no defects are missing an asset link" when the scanned
+set was almost certainly EMPTY (the edge wire publishes nothing while the
+detector is `-candidate`). A zero-of-zero and a zero-of-ten-thousand are
+different facts; the output now distinguishes them in words.
+
 It writes nothing. Run it against production with:
 
     DATABASE_URL=<prod url> python scripts/check_unmapped_substation_defects.py
@@ -36,6 +42,28 @@ import asyncio
 import os
 import sys
 
+
+_POPULATION_SQL = """
+    -- 🔑 THE DENOMINATOR. Same population as _SQL WITHOUT the
+    -- `d.asset_id IS NULL` filter, so "how many are broken" can be reported
+    -- against "how many exist at all".
+    --
+    -- 🔴 WHY THIS EXISTS. The first production run printed "No edge-ingested
+    -- substation defects are missing an asset link" and that reads as "#588
+    -- damaged nothing" — but the edge->cloud wire publishes NOTHING while the
+    -- detector is `-candidate` (every run ends `skip_reason="unpublishable"`),
+    -- so the scanned set was almost certainly EMPTY. A zero-of-zero and a
+    -- zero-of-ten-thousand are different facts, and they produced byte-
+    -- identical output. Only outside knowledge separated them, and an output
+    -- that needs outside knowledge will eventually be read without it.
+    SELECT count(*)              AS total,
+           count(DISTINCT s.id)  AS sites
+      FROM defects d
+      JOIN inspections i ON i.id = d.inspection_id
+      JOIN sites s       ON s.id = i.site_id
+     WHERE s.vertical = 'substation'
+       AND d.source_detection_id IS NOT NULL   -- edge-ingested only
+"""
 
 _SQL = """
     SELECT s.id            AS site_id,
@@ -64,6 +92,72 @@ _SQL = """
      GROUP BY s.id, s.name, o.name
      ORDER BY unmapped DESC
 """
+
+
+def render(rows, pop) -> list[str]:
+    """The counter's output as a list of lines. PURE — no IO, no DB.
+
+    🔑 SEPARATED SO IT CAN BE TESTED. This script's whole value is the sentence
+    it prints, and the first production run printed one that was true but
+    misleading ("no defects are missing an asset link" when the scanned set was
+    empty). A message that subtle needs a test, and a message wrapped around a
+    live database connection cannot have one.
+    """
+    out: list[str] = []
+    if pop.total == 0:
+        # ⚠️ THE VACUOUS CASE, SAID OUT LOUD. Nothing has been edge-ingested for
+        # any substation site, so "none are broken" is trivially true and
+        # demonstrates nothing about asset matching.
+        out.append("ZERO OF ZERO: no substation defects have been edge-ingested at "
+              "all, so nothing could have been affected.")
+        out.append("This does NOT show that asset matching works - there was "
+              "nothing to match.")
+        out.append("Re-run after the first real substation publish (the edge wire "
+              "stays silent while the detector is `-candidate`).")
+        return out
+
+    if not rows:
+        out.append(f"0 of {pop.total} edge-ingested substation defect(s) across "
+              f"{pop.sites} site(s) are missing an asset link.")
+        out.append("The #588 bug did not reach production data.")
+        return out
+
+    total = sum(r.unmapped for r in rows)
+    located = sum(r.unmapped_with_location for r in rows)
+    named = sum(r.named_an_asset for r in rows)
+    # A row that RECORDED the id it claimed is post-0032, so #588 cannot be its
+    # explanation — it named an asset the site does not have. Counting those as
+    # #588 would overstate the bug's blast radius, and the headline number is
+    # the one someone acts on.
+    attributable = located - named
+    out.append(f"{total} of {pop.total} edge-ingested substation defect(s) have no "
+          f"asset link, across {len(rows)} of {pop.sites} site(s).")
+    out.append(f"{attributable} match the #588 shape: coordinates present, and no "
+          f"record of the id the edge claimed (pre-0032).")
+    if named:
+        out.append(f"{named} named an asset this site does not have - a DATA "
+              f"problem, not #588.")
+    out.append(f"{total - located} were unmapped for unrelated reasons "
+          f"(no coordinates at all).\n")
+    for r in rows:
+        out.append(f"  {r.org_name} / {r.site_name}")
+        out.append(f"    {r.unmapped} unmapped ({r.unmapped_with_location} with "
+              f"coordinates), {r.first_seen} .. {r.last_seen}")
+        if r.named_an_asset:
+            out.append(f"    {r.named_an_asset} of them recorded the id the edge "
+                  f"claimed (post-0032) - those name an asset this site does "
+                  f"not have, which is a DATA problem, not the #588 bug")
+
+    # ASCII only in printed output: a Windows console on cp1252 raises
+    # UnicodeEncodeError on emoji, and this crashed mid-report the first time it
+    # actually found something — i.e. only on the path that matters.
+    out.append(
+        "\nNOTE: these CANNOT be repaired from the database - the bay id was "
+        "never stored. Re-ingesting the affected inspections from the edge, "
+        "which still holds the original findings, is the only route that "
+        "restores the real link rather than guessing one."
+    )
+    return out
 
 
 async def main() -> int:
@@ -107,49 +201,12 @@ async def main() -> int:
     try:
         async with engine.connect() as conn:
             rows = (await conn.execute(text(_SQL))).fetchall()
+            pop = (await conn.execute(text(_POPULATION_SQL))).one()
     finally:
         await engine.dispose()
 
-    if not rows:
-        print("No edge-ingested substation defects are missing an asset link.")
-        print("The #588 bug did not reach production data.")
-        return 0
-
-    total = sum(r.unmapped for r in rows)
-    located = sum(r.unmapped_with_location for r in rows)
-    named = sum(r.named_an_asset for r in rows)
-    # A row that RECORDED the id it claimed is post-0032, so #588 cannot be its
-    # explanation — it named an asset the site does not have. Counting those as
-    # #588 would overstate the bug's blast radius, and the headline number is
-    # the one someone acts on.
-    attributable = located - named
-    print(f"{total} edge-ingested substation defect(s) have no asset link, "
-          f"across {len(rows)} site(s).")
-    print(f"{attributable} match the #588 shape: coordinates present, and no "
-          f"record of the id the edge claimed (pre-0032).")
-    if named:
-        print(f"{named} named an asset this site does not have - a DATA "
-              f"problem, not #588.")
-    print(f"{total - located} were unmapped for unrelated reasons "
-          f"(no coordinates at all).\n")
-    for r in rows:
-        print(f"  {r.org_name} / {r.site_name}")
-        print(f"    {r.unmapped} unmapped ({r.unmapped_with_location} with "
-              f"coordinates), {r.first_seen} .. {r.last_seen}")
-        if r.named_an_asset:
-            print(f"    {r.named_an_asset} of them recorded the id the edge "
-                  f"claimed (post-0032) - those name an asset this site does "
-                  f"not have, which is a DATA problem, not the #588 bug")
-
-    # ASCII only in printed output: a Windows console on cp1252 raises
-    # UnicodeEncodeError on emoji, and this crashed mid-report the first time it
-    # actually found something — i.e. only on the path that matters.
-    print(
-        "\nNOTE: these CANNOT be repaired from the database - the bay id was "
-        "never stored. Re-ingesting the affected inspections from the edge, "
-        "which still holds the original findings, is the only route that "
-        "restores the real link rather than guessing one."
-    )
+    for line in render(rows, pop):
+        print(line)
     return 0
 
 
