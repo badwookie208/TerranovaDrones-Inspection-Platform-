@@ -3,6 +3,7 @@
 import { useMutation } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error';
 
 export interface OnboardCustomerPayload {
   org_name: string;
@@ -35,11 +36,8 @@ export function useOnboardCustomerMutation() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const res = await (api as any).POST('/api/v1/onboarding/customer', { body });
       if (res.error) {
-        const detail =
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (res.error as any)?.detail ?? 'Failed to onboard customer';
         throw new Error(
-          typeof detail === 'string' ? detail : 'Failed to onboard customer',
+          apiErrorMessage(res.error, 'Failed to onboard customer'),
         );
       }
       return res.data as OnboardCustomerResult;

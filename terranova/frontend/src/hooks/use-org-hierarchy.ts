@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error';
 
 export interface OrgNode {
   id: string;
@@ -46,11 +47,8 @@ export function useCreateSubOrgMutation(parentOrgId: string | undefined) {
       );
       if (res.error) {
         // Surface the server's reason (409 duplicate slug / depth, 403).
-        const detail =
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (res.error as any)?.detail ?? 'Failed to create sub-organization';
         throw new Error(
-          typeof detail === 'string' ? detail : 'Failed to create sub-organization',
+          apiErrorMessage(res.error, 'Failed to create sub-organization'),
         );
       }
       return res.data as OrgNode;
@@ -88,10 +86,7 @@ export function useOrgUsersQuery() {
 }
 
 function _moveError(res: { error?: unknown }, fallback: string): never {
-  const detail =
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (res.error as any)?.detail ?? fallback;
-  throw new Error(typeof detail === 'string' ? detail : fallback);
+  throw new Error(apiErrorMessage(res.error, fallback));
 }
 
 /** Move a site to another org node (POST /sites/{id}/move). */

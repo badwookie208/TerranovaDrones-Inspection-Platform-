@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error';
 
 export type QuoteStatus =
   | 'draft'
@@ -52,11 +53,8 @@ export function useAcceptQuoteMutation() {
         { body: { signature_name: input.signatureName } },
       );
       if (res.error) {
-        const detail =
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (res.error as any)?.detail ?? 'Failed to accept quote';
         throw new Error(
-          typeof detail === 'string' ? detail : 'Failed to accept quote',
+          apiErrorMessage(res.error, 'Failed to accept quote'),
         );
       }
       return res.data as MyQuote;
