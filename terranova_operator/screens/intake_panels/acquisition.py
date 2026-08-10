@@ -19,6 +19,7 @@ generator, so no new dependency.
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -65,7 +66,27 @@ CALIBRATION_STALE_AFTER_DAYS = 365 * 2
 #: Sentinel userData on the "(none)" picker row. Distinct from any
 #: real aircraft serial (which can't be blank by load_profiles'
 #: contract — profiles missing serial are skipped at load time).
+from tnv.rtk_setup import CORRECTION_SOURCES as RTK_CORRECTION_SOURCES
+
 _AIRCRAFT_PICKER_NONE_DATA = ""
+
+#: Row-0 data for the base-station picker. Same sentinel shape as the aircraft
+#: picker so an operator with no catalog entries sees a panel that still works.
+_BASESTATION_PICKER_NONE_DATA = ""
+
+#: Row-0 data for the correction-source combo. "" means NOT RECORDED, and
+#: `tnv.rtk_setup.RtkSetup.is_traceable` treats it as untraceable — the default
+#: must fail closed, because most flights will never touch this panel.
+_RTK_SOURCE_NONE_DATA = ""
+
+#: Shown under the height field, permanently. Not a validation warning — a
+#: standing statement, because the field is a PREFILL whether or not a value is
+#: present, and a hint that vanishes once a number is typed disappears exactly
+#: when a reader is most likely to mistake it for a measurement.
+_RTK_HEIGHT_HINT = (
+    "Measured at the tripod for THIS setup. The catalog value is only a "
+    "starting point — tick the box to confirm the number as it stands."
+)
 
 #: The five [acquisition] fields that PR γ's autofill writes. The
 #: other three calibration-card fields (rh_percent, pressure_hpa,
@@ -420,6 +441,93 @@ class AcquisitionPanel(IntakePanelBase):
         cal_card_layout.addWidget(self._cal_warning_label)
 
         layout.addWidget(cal_card)
+
+        # ------------------------------------------------------------------
+        # RTK positioning card (G8 β3c)
+        # ------------------------------------------------------------------
+        # Its own card rather than a row in Calibration: this is POSITIONING
+        # provenance, not radiometry, and it lands in [rtk_setup] rather than
+        # [acquisition].
+        #
+        # ⚠️ NOT the same thing as [rtk_gate], which records the ABSENCE of RTK
+        # (a bypass with a reason). This records its presence.
+        rtk_card = make_card(self)
+        rtk_card_layout: QVBoxLayout = rtk_card.layout()  # type: ignore[assignment]
+
+        rtk_header = QLabel("RTK positioning", rtk_card)
+        rtk_header.setObjectName("fieldLabel")
+        rtk_card_layout.addWidget(rtk_header)
+
+        rtk_form = QFormLayout()
+        rtk_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        rtk_form.setHorizontalSpacing(12)
+        rtk_form.setVerticalSpacing(10)
+
+        self._rtk_source = QComboBox(rtk_card)
+        self._rtk_source.setObjectName("intakeRtkSourceCombo")
+        self._rtk_source.addItem("(not recorded)", _RTK_SOURCE_NONE_DATA)
+        for _value, _label in RTK_CORRECTION_SOURCES:
+            self._rtk_source.addItem(_label, _value)
+        self._rtk_source.currentIndexChanged.connect(self._on_rtk_source_changed)
+        rtk_form.addRow("Corrections from", self._rtk_source)
+
+        self._basestation_picker = QComboBox(rtk_card)
+        self._basestation_picker.setObjectName("intakeBasestationPicker")
+        self._basestation_picker.addItem(
+            "(none — hand-edit below)", _BASESTATION_PICKER_NONE_DATA,
+        )
+        self._populate_basestation_picker()
+        self._basestation_picker.currentIndexChanged.connect(
+            self._on_basestation_picker_changed,
+        )
+        rtk_form.addRow("Base station", self._basestation_picker)
+
+        self._rtk_height_spin = QDoubleSpinBox(rtk_card)
+        self._rtk_height_spin.setObjectName("intakeRtkHeightSpin")
+        # Minimum 0.00 is also the "not recorded" sentinel, so an untouched box
+        # means exactly what it appears to. That is the #571 shape handled on
+        # purpose: there, an untouched spin box wrote a fabricated 0.0° sun
+        # elevation because 0.0 was both the default AND a plausible value.
+        self._rtk_height_spin.setRange(0.0, 10.0)
+        self._rtk_height_spin.setSingleStep(0.005)
+        # ⚠️ MILLIMETRES, not centimetres. Antenna height error goes straight
+        # into RTK vertical position, and surveyors record it to the mm (1.842).
+        # Two decimals silently rounded 1.842 -> 1.84, i.e. the widget quietly
+        # discarded precision the operator had measured. The catalog's
+        # `typical_antenna_height_m` stays at 2 dp on purpose — it is a typical
+        # value, not a measurement.
+        self._rtk_height_spin.setDecimals(3)
+        self._rtk_height_spin.setSuffix(" m")
+        self._rtk_height_spin.valueChanged.connect(self._on_rtk_height_changed)
+        rtk_form.addRow("Antenna height", self._rtk_height_spin)
+
+        self._rtk_height_confirmed = QCheckBox(
+            "I measured this at the tripod for this setup", rtk_card,
+        )
+        self._rtk_height_confirmed.setObjectName("intakeRtkHeightConfirmed")
+        self._rtk_height_confirmed.stateChanged.connect(self._field_changed)
+        rtk_form.addRow("", self._rtk_height_confirmed)
+
+        self._rtk_height_hint = QLabel(_RTK_HEIGHT_HINT, rtk_card)
+        self._rtk_height_hint.setObjectName("intakeRtkHeightHint")
+        self._rtk_height_hint.setWordWrap(True)
+        self._rtk_height_hint.setStyleSheet(
+            "QLabel { color: #5C6577; font-size: 9pt; }"
+        )
+        rtk_form.addRow("", self._rtk_height_hint)
+
+        self._rtk_survey = QLineEdit(rtk_card)
+        self._rtk_survey.setObjectName("intakeRtkSurveyEdit")
+        self._rtk_survey.setPlaceholderText(
+            "how the base position was established / NTRIP mountpoint"
+        )
+        self._rtk_survey.textChanged.connect(self._field_changed)
+        rtk_form.addRow("Base position", self._rtk_survey)
+
+        rtk_card_layout.addLayout(rtk_form)
+        layout.addWidget(rtk_card)
+
+        self._refresh_rtk_enablement()
         layout.addStretch(1)
 
     def _make_temp_spin(
@@ -554,6 +662,30 @@ class AcquisitionPanel(IntakePanelBase):
         self._ground_truth_target.setText(draft.ground_truth_target)
         self._ground_truth_time.setText(draft.ground_truth_time_local)
         self._ground_truth_instrument.setText(draft.ground_truth_instrument)
+        # --- RTK positioning ---------------------------------------------
+        # blockSignals throughout: restoring a saved draft must not look like
+        # operator edits, and must NOT trip the confirmation-clearing handlers —
+        # a reload that silently unticked a real confirmation would be its own
+        # data-loss bug.
+        for _w in (self._rtk_source, self._basestation_picker,
+                   self._rtk_height_spin, self._rtk_height_confirmed):
+            _w.blockSignals(True)
+        _src_idx = self._rtk_source.findData(draft.rtk_correction_source or "")
+        self._rtk_source.setCurrentIndex(_src_idx if _src_idx >= 0 else 0)
+        _bs_idx = self._basestation_picker.findData(
+            draft.rtk_basestation_serial or "")
+        self._basestation_picker.setCurrentIndex(_bs_idx if _bs_idx >= 0 else 0)
+        self._rtk_height_spin.setValue(
+            0.0 if draft.rtk_antenna_height_m is None
+            else float(draft.rtk_antenna_height_m))
+        self._rtk_height_confirmed.setChecked(
+            bool(draft.rtk_antenna_height_confirmed))
+        for _w in (self._rtk_source, self._basestation_picker,
+                   self._rtk_height_spin, self._rtk_height_confirmed):
+            _w.blockSignals(False)
+        self._rtk_survey.setText(draft.rtk_survey_method)
+        self._refresh_rtk_enablement()
+
         _gt_idx = self._ground_truth_method.findData(draft.ground_truth_method or "")
         self._ground_truth_method.setCurrentIndex(max(_gt_idx, 0))
         self._notes_edit.setText(draft.acquisition_notes)
@@ -705,6 +837,19 @@ class AcquisitionPanel(IntakePanelBase):
         draft.wind_gust_m_per_s = float(self._wind_gust.value())
         draft.reflected_temp_c = float(self._reflected_temp.value())
         _sun = float(self._sun_elevation.value())
+        # --- RTK positioning ---------------------------------------------
+        draft.rtk_correction_source = self._rtk_source.currentData() or ""
+        draft.rtk_basestation_serial = (
+            self._basestation_picker.currentData() or "")
+        _h = float(self._rtk_height_spin.value())
+        # 0.00 is the not-recorded sentinel, not a height. Writing it as a
+        # number would claim the antenna sat at its own ground point.
+        draft.rtk_antenna_height_m = None if _h <= 0 else _h
+        # A confirmation cannot outlive the number it affirmed.
+        draft.rtk_antenna_height_confirmed = (
+            draft.rtk_antenna_height_m is not None
+            and self._rtk_height_confirmed.isChecked())
+        draft.rtk_survey_method = self._rtk_survey.text().strip()
         draft.sun_elevation_deg = None if _sun <= SUN_ELEVATION_UNSET else _sun
         draft.sun_elevation_from_frames = (
             self._sun_from_frames and draft.sun_elevation_deg is not None)
@@ -744,6 +889,95 @@ class AcquisitionPanel(IntakePanelBase):
     # ------------------------------------------------------------------
     # Aircraft profile autofill (PR γ of the G7 arc)
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # RTK positioning (G8 β3c)
+    # ------------------------------------------------------------------
+
+    def _populate_basestation_picker(self) -> None:
+        """Append every ACTIVE base station to the picker.
+
+        Best-effort: a missing or corrupt catalog leaves just "(none)", which is
+        the pre-catalog behaviour. A read failure must not stop an inspection.
+        """
+        try:
+            from tnv.basestation_profiles import (
+                active_profiles as _active,
+                load_profiles as _load,
+            )
+            from terranova_operator.services.config import locate_repo_root
+        except ImportError:  # pragma: no cover — in-repo
+            return
+        try:
+            for profile in _active(_load(locate_repo_root())):
+                self._basestation_picker.addItem(
+                    profile.display_label(), profile.serial,
+                )
+        except Exception:  # pragma: no cover — best-effort
+            return
+
+    def _on_basestation_picker_changed(self, *_args) -> None:
+        """Prefill the height from the chosen station — and CLEAR the tick.
+
+        ⭐ THE CLEARING IS THE POINT. A different base station has a different
+        typical height, so an affirmation the operator made about the previous
+        one cannot carry over. Without this, picking station B after confirming
+        station A's height would ship B's prefill wearing A's confirmation —
+        which is precisely the "prefill laundered into a measurement" failure
+        this whole arc exists to prevent.
+        """
+        serial = self._basestation_picker.currentData() or ""
+        self._rtk_height_confirmed.setChecked(False)
+        if serial:
+            try:
+                from tnv.basestation_profiles import get_profile_by_serial
+                from terranova_operator.services.config import locate_repo_root
+
+                profile = get_profile_by_serial(serial, locate_repo_root())
+            except Exception:  # pragma: no cover — best-effort
+                profile = None
+            if profile is not None and profile.typical_antenna_height_m > 0:
+                # Suspended so the prefill does not look like an operator edit
+                # in the audit trail; the tick above is already cleared.
+                self._rtk_height_spin.blockSignals(True)
+                self._rtk_height_spin.setValue(
+                    float(profile.typical_antenna_height_m),
+                )
+                self._rtk_height_spin.blockSignals(False)
+        self._refresh_rtk_enablement()
+        self._field_changed()
+
+    def _on_rtk_height_changed(self, *_args) -> None:
+        """Any change to the number invalidates a prior confirmation.
+
+        The tick means "I measured THIS number". Editing the number after
+        ticking would leave an affirmation attached to a value nobody affirmed,
+        so the tick must be the last act.
+        """
+        self._rtk_height_confirmed.setChecked(False)
+        self._field_changed()
+
+    def _on_rtk_source_changed(self, *_args) -> None:
+        self._refresh_rtk_enablement()
+        self._field_changed()
+
+    def _refresh_rtk_enablement(self) -> None:
+        """A network-corrections flight has no local antenna.
+
+        Height and confirmation are disabled for NTRIP rather than merely
+        ignored: asking for a number that means nothing trains operators to type
+        one, and a typed number is indistinguishable from a measured one later.
+        """
+        try:
+            from tnv.rtk_setup import SOURCES_WITH_LOCAL_ANTENNA
+        except ImportError:  # pragma: no cover — in-repo
+            return
+        source = self._rtk_source.currentData() or ""
+        local = source in SOURCES_WITH_LOCAL_ANTENNA
+        self._basestation_picker.setEnabled(local)
+        self._rtk_height_spin.setEnabled(local)
+        self._rtk_height_confirmed.setEnabled(local)
+        self._rtk_height_hint.setVisible(local)
 
     def _populate_aircraft_picker(self) -> None:
         """Append every active aircraft profile to the picker + set
