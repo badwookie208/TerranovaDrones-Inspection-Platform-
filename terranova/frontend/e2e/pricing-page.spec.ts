@@ -71,24 +71,32 @@ test('the advertised solar table cannot say a bigger site costs less', async ({
    * A marginal table cannot express that, so this asserts the shape: rates
    * decline (the volume discount is real) but they are per-MW, not per-site.
    */
-  const response = await page.goto('/pricing', { waitUntil: 'commit' });
-  const html = (await response?.text()) ?? '';
+  await page.goto('/pricing');
 
-  // The old flat per-site fees must not reappear as band rates.
-  expect(html).not.toMatch(/Under 10 MW/);
-  expect(html).not.toMatch(/250 MW and up/);
+  // The old flat per-site fees must not reappear as band labels.
+  const table = page.locator('[data-testid="solar-tier-table"]');
+  await expect(table).toBeVisible();
+  const tableText = (await table.textContent()) ?? '';
+  expect(tableText).not.toMatch(/Under 10 MW/);
+  expect(tableText).not.toMatch(/250 MW and up/);
 
-  // Every advertised band rate is denominated per MW. The negative lookahead
-  // drops the "$6 / MW / year" subscription headline, which is a different
-  // quantity and appears BEFORE the table — without it this reads 6 as the
-  // first band rate and the ordering check below fails for the wrong reason.
-  const bandRates = [...html.matchAll(/\$(\d+) \/ MW(?! \/ year)/g)].map((m) =>
-    Number(m[1]),
-  );
+  // ⚠️ READ THE DOM, NOT THE RAW HTML. The first version of this test regexed
+  // `response.text()` and failed: Next's App Router embeds the RSC payload in
+  // the document, so every rate string appears TWICE and the parsed sequence
+  // was [160,100,70,45,30,160,...] — not declining, for a reason that had
+  // nothing to do with pricing. Scoping to the rendered table also tests what
+  // a customer actually sees.
+  const cells = await table.locator('tbody tr td:nth-child(2)').allTextContents();
+  const bandRates = cells.map((t) => Number(t.replace(/[^0-9]/g, '')));
+
   expect(bandRates.length).toBeGreaterThanOrEqual(5);
   // Monotonically non-increasing = a volume discount, not a price cliff.
   const declining = bandRates.slice(1).every((r, i) => r <= bandRates[i]);
-  expect(declining).toBe(true);
+  // The parsed values go in the message: a bare `false` here would say only
+  // that something is wrong, not what the page advertised.
+  expect(declining, `band rates read from the table: ${JSON.stringify(bandRates)}`).toBe(
+    true,
+  );
 });
 
 test('pricing page renders substation tier with $2,400/yr + $3,500/inspection', async ({

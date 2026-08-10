@@ -14,6 +14,7 @@ from app.schemas.quote import (
     SubstationQuoteInputs,
 )
 from app.services import quote_service
+from app.services.pricing import compute_tier_base
 
 
 def _solar_payload(**overrides) -> QuoteCreate:
@@ -32,12 +33,24 @@ def _solar_payload(**overrides) -> QuoteCreate:
     return QuoteCreate(**base)
 
 
+#: The tier base the pricing service computes for ``_solar_payload()``.
+#:
+#: 🔴 DERIVED, NOT HARDCODED. These tests are about quote SERVICE behaviour —
+#: the base is computed and stored, line items add to it, an explicit override
+#: wins, and the base stays immutable across updates. None of that is a claim
+#: about what solar costs. The literal $2,100 sitting here meant a pricing
+#: change broke SEVEN tests in two files that do not test pricing.
+#:
+#: ``tests/test_pricing.py`` owns the price levels and pins the literals there.
+_EXPECTED_BASE = compute_tier_base(_solar_payload().inputs)
+
+
 async def test_create_quote_computes_tier_base_and_total_without_line_items(db, seeded_org):
     _, admin, _ = seeded_org
     quote = await quote_service.create_quote(db, _solar_payload(), created_by=admin.id)
 
-    assert quote.tier_base_amount_usd == Decimal("2100.00")
-    assert quote.total_amount_usd == Decimal("2100.00")
+    assert quote.tier_base_amount_usd == _EXPECTED_BASE
+    assert quote.total_amount_usd == _EXPECTED_BASE
     assert quote.status == "draft"
     assert quote.created_by == admin.id
     assert quote.line_items == []
@@ -53,9 +66,9 @@ async def test_create_quote_adds_line_items_to_default_total(db, seeded_org):
     )
     quote = await quote_service.create_quote(db, payload, created_by=admin.id)
 
-    assert quote.tier_base_amount_usd == Decimal("2100.00")
-    # 2100 + 400 - 200 = 2300
-    assert quote.total_amount_usd == Decimal("2300.00")
+    assert quote.tier_base_amount_usd == _EXPECTED_BASE
+    # base + 400 - 200
+    assert quote.total_amount_usd == _EXPECTED_BASE + Decimal("200.00")
     assert len(quote.line_items) == 2
     assert quote.line_items[0].position == 0
     assert quote.line_items[1].position == 1
@@ -68,7 +81,7 @@ async def test_create_quote_with_total_override_ignores_line_item_sum(db, seeded
         total_amount_usd=Decimal("1234.56"),
     )
     quote = await quote_service.create_quote(db, payload, created_by=admin.id)
-    assert quote.tier_base_amount_usd == Decimal("2100.00")
+    assert quote.tier_base_amount_usd == _EXPECTED_BASE
     assert quote.total_amount_usd == Decimal("1234.56")
 
 
@@ -118,7 +131,7 @@ async def test_update_quote_status_only(db, seeded_org):
     )
     assert updated.status == "sent"
     # Other fields unchanged.
-    assert updated.tier_base_amount_usd == Decimal("2100.00")
+    assert updated.tier_base_amount_usd == _EXPECTED_BASE
     assert updated.notes is None
 
 
@@ -161,7 +174,7 @@ async def test_update_quote_total_override(db, seeded_org):
     )
     assert updated.total_amount_usd == Decimal("9999.99")
     # tier_base immutable.
-    assert updated.tier_base_amount_usd == Decimal("2100.00")
+    assert updated.tier_base_amount_usd == _EXPECTED_BASE
 
 
 async def test_update_quote_missing_returns_none(db, seeded_org):
