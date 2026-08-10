@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import logging
+
 import pytest
 
 from thermography.extract.solar import rjpeg as rjpeg_mod
@@ -1066,3 +1068,76 @@ def test_per_frame_distance_uses_real_xmp_relative_altitude(tmp_path, monkeypatc
     distance, source = _per_frame_distance_m(exif, intake_distance_m=None)
     assert distance == pytest.approx(30.566)
     assert source == "exif"
+
+
+# --------------------------------------------------------------------------- #
+# A skipped frame must leave a TRACE (2026-08-10 ml/thermography audit)        #
+# --------------------------------------------------------------------------- #
+
+
+def test_a_skipped_bad_exif_frame_is_logged(monkeypatch, tmp_path, caplog):
+    """🔴 The skip used to be SILENT.
+
+    `skip_bad_exif`'s docstring promised frames are "logged and skipped", and
+    the module promises elsewhere that flags are still yielded so the audit log
+    stays complete. Neither held: the `continue` fired with no logging, and a
+    skipped frame cannot be yielded, so it left no trace anywhere.
+
+    The log line is the whole of the frame's audit record, which is why its
+    ABSENCE is the bug and why this asserts on the record rather than on the
+    control flow (the test above already covers "the SDK is not called").
+    """
+    from tnv import ingest
+
+    monkeypatch.setattr(
+        ingest, "_read_exif",
+        lambda path: (_ for _ in ()).throw(ValueError("simulated bad EXIF")),
+    )
+    _mock_dji_invert(monkeypatch, captured={"calls": []})
+
+    image = tmp_path / "DJI_0005_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    with caplog.at_level(logging.WARNING, logger="thermography.extract.solar.rjpeg"):
+        list(extract_frame(
+            image_paths=[image], ambient=_ambient(), calibration=_calibration(),
+            tenant_id="t", site_id="s", mission_id="m",
+            params=RJPEGExtractionParams(skip_bad_exif=True),
+        ))
+
+    assert caplog.records, "the frame was skipped without any log record"
+    msg = " ".join(r.getMessage() for r in caplog.records)
+    assert "DJI_0005_T.JPG" in msg, "the log does not name the skipped frame"
+    assert "simulated bad EXIF" in msg, "the log does not say WHY it was skipped"
+
+
+def test_a_skipped_unknown_camera_frame_is_logged(monkeypatch, tmp_path, caplog):
+    """⚠️ THE HIGH-VOLUME CASE. An unrecognised camera is a property of the
+    PAYLOAD, so this fires for every frame at once — #596 was exactly that.
+    Silently, a whole mission extracts to nothing and looks like a clean run
+    over an empty directory."""
+    from tnv import ingest
+
+    monkeypatch.setattr(
+        ingest, "_read_exif",
+        lambda path: {"Image Model": "NOT-A-DJI-THERMAL"},
+    )
+    _mock_dji_invert(monkeypatch, captured={"calls": []})
+
+    image = tmp_path / "DJI_0007_T.JPG"
+    image.write_bytes(b"\x00" * 16)
+
+    with caplog.at_level(logging.WARNING, logger="thermography.extract.solar.rjpeg"):
+        out = list(extract_frame(
+            image_paths=[image], ambient=_ambient(), calibration=_calibration(),
+            tenant_id="t", site_id="s", mission_id="m",
+            params=RJPEGExtractionParams(skip_bad_exif=True),
+        ))
+
+    assert out == [], "an unknown camera must not produce an extraction"
+    assert caplog.records, "a whole mission could vanish with no log record"
+    msg = " ".join(r.getMessage() for r in caplog.records)
+    assert "DJI_0007_T.JPG" in msg
+    assert "NO extractions" in msg, (
+        "the warning should say what happens if this repeats for every frame"
+    )

@@ -218,9 +218,19 @@ class RJPEGExtractionParams:
         operator's site config) for atmospheric transmission correction.
         ``None`` -> use whatever is embedded in the R-JPEG.
     skip_bad_exif : bool
-        If True, frames that fail EXIF parsing are logged and skipped
-        rather than raising. Used by batch extraction to keep going past
-        the occasional corrupt file. Default False — fail loud.
+        If True, frames that fail EXIF parsing — or that carry a camera
+        model outside ``KNOWN_THERMAL_CAMERAS`` — are logged at WARNING and
+        skipped rather than raising. Used by batch extraction to keep going
+        past the occasional corrupt file. Default False — fail loud.
+
+        ⚠️ A skipped frame is not yielded, so it reaches no quality flag, no
+        audit record and no downstream consumer; the log line is the whole of
+        its trace. That is the exception to this module's "flags are still
+        yielded" rule below, and it is unavoidable — the extraction that would
+        carry the flag is the thing that failed. Callers that care about
+        coverage should compare the number of yielded extractions against the
+        number of input paths, because this generator cannot report the
+        difference itself.
     rtk_gate_bypass : bool
         The site declares it is flown WITHOUT an RTK module (``[rtk_gate]``
         in site.toml). The blocking ``rtk_lost`` flag is downgraded to the
@@ -329,8 +339,22 @@ def extract_frame(
         # gimbal/yaw pose; exifread doesn't see that segment at all.
         try:
             exif = read_exif(path)
-        except Exception:
+        except Exception as exc:
             if params.skip_bad_exif:
+                # 🔴 LOG BEFORE SKIPPING. This `continue` was silent, while the
+                # `skip_bad_exif` docstring promised frames are "logged and
+                # skipped" and the note above promises the audit log stays
+                # complete. A skipped frame CANNOT be yielded — the extraction
+                # it would carry is the thing that failed — so this log line is
+                # its only audit record. Without it the frame leaves no trace
+                # anywhere, and a directory of unreadable files finishes quietly
+                # having extracted nothing.
+                logger.warning(
+                    "Skipping %s: EXIF unreadable (%s: %s). skip_bad_exif=True "
+                    "so extraction continues, but this frame contributes "
+                    "NOTHING to the mission and appears in no downstream record.",
+                    str(path), type(exc).__name__, exc,
+                )
                 continue
             raise
 
@@ -339,6 +363,20 @@ def extract_frame(
         if exif_cam not in KNOWN_THERMAL_CAMERAS:
             # Unknown thermal camera or visible-only file; cannot extract.
             if params.skip_bad_exif:
+                # ⚠️ THE HIGH-VOLUME CASE. An unrecognised camera is a property
+                # of the PAYLOAD, not of one file, so this branch tends to fire
+                # on every frame in the mission at once — #596 was exactly that
+                # (the intake's aircraft label vs the extractor's EXIF code
+                # disagreed for every frame of every GUI-created site). Silent,
+                # that is an empty extraction indistinguishable from a clean
+                # run over an empty directory.
+                logger.warning(
+                    "Skipping %s: camera %r is not a known DJI thermal payload "
+                    "(known: %s). skip_bad_exif=True so extraction continues; "
+                    "if this repeats for every frame, the mission will yield NO "
+                    "extractions at all.",
+                    str(path), exif_cam, sorted(KNOWN_THERMAL_CAMERAS),
+                )
                 continue
             raise ValueError(
                 f"{path.name}: camera {exif_cam!r} is not a known DJI "
