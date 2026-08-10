@@ -313,3 +313,5 @@ multipliers with real data anchors.
   `roles: ['admin']` pattern PR δ reuses for the Quotes nav entry
 - `terranova/backend/tests/test_multi_tenant_isolation.py` —
   `KNOWN_ISOLATION_COVERED` precedent PR β extends
+
+<!-- CI probe: verifies the docs-only path of ci.yml. Deleted immediately. -->
