@@ -221,8 +221,9 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
     # in fact been measured. See tnv/irradiance.py. The `or 0` preserves the
     # nothing-recorded rendering exactly as it was: 0, and a failed row.
     irr = resolve_irradiance_w_per_m2(acq)[0] or 0
-    wind_avg = acq.get("wind_avg_m_per_s", 0)
-    wind_gust = acq.get("wind_gust_m_per_s", 0)
+    # NB: no `wind_* = acq.get(..., 0)` here any more — `.get(key, 0)` is what
+    # made an absent reading indistinguishable from a measured dead calm, and
+    # then passed it. `_wind_row` reads the key itself. See its docstring.
     refl = acq.get("reflected_temp_c", 0)
 
     irr_min = iec.get("irradiance_min_w_per_m2", 600)
@@ -237,18 +238,8 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
             "measured": f"{irr} W/m^2",
             "passed": irr >= irr_min,
         },
-        {
-            "parameter": "Wind speed (average)",
-            "required": f"<= {wind_avg_max} m/s",
-            "measured": f"{wind_avg} m/s",
-            "passed": wind_avg <= wind_avg_max,
-        },
-        {
-            "parameter": "Wind gust",
-            "required": f"<= {wind_gust_max} m/s",
-            "measured": f"{wind_gust} m/s",
-            "passed": wind_gust <= wind_gust_max,
-        },
+        _wind_row("Wind speed (average)", acq, "wind_avg_m_per_s", wind_avg_max),
+        _wind_row("Wind gust", acq, "wind_gust_m_per_s", wind_gust_max),
         {
             "parameter": "Reflected apparent temperature",
             "required": "Measured from sky (NOT 25 C default)",
@@ -268,6 +259,58 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
         _emissivity_row(acq, iec),
         *_ground_truth_rows(acq),
     ]
+
+
+def _wind_row(parameter: str, acq: dict, key: str, maximum) -> dict:
+    """A wind row of the IEC conditions table.
+
+    🔴 THIS ROW USED TO FAIL OPEN, and the reason generalises. It read::
+
+        wind_avg = acq.get("wind_avg_m_per_s", 0)
+        "measured": f"{wind_avg} m/s",
+        "passed": wind_avg <= wind_avg_max,
+
+    An absent reading became ``0``, was printed under a column headed *measured*,
+    and ``0 <= 4.0`` PASSED. A value nobody measured, reported as measured,
+    passing an IEC conformance check.
+
+    ⭐ **THE SIGN OF THE COMPARISON DECIDES THE FAILURE DIRECTION.** Irradiance
+    (``>= 600``) and reflected temp (``!= 0``) are both built to fail closed, and
+    both are MINIMUM thresholds — missing-as-zero fails them naturally. Wind is a
+    MAXIMUM threshold, so the same missing-as-zero is the best possible score.
+    **A "must be below X" check treats absent data as a perfect result.** Worth
+    checking any other maximum-threshold gate in the codebase for the same shape.
+
+    ⚠️ Stricter than emissivity ON PURPOSE. IEC TS 62446-3 only requires the
+    camera to SUPPORT an emissivity setting, so an unrecorded emissivity still
+    passes (#590). It REQUIRES wind to be measured, so an unrecorded wind is a
+    real non-conformance and must read as one.
+
+    🔑 **0 m/s is a legitimate measurement** — dead calm — so absent and zero
+    must stay distinguishable. That is why this reads ``acq.get(key)`` and tests
+    for ``None`` rather than using the old ``.get(key, 0)``, which conflated
+    them. Junk is treated as not-recorded rather than coerced, matching
+    ``resolve_emissivity``: a string cannot masquerade as a measurement.
+    """
+    raw = acq.get(key)
+    try:
+        value = None if raw is None or isinstance(raw, bool) else float(raw)
+    except (TypeError, ValueError):
+        value = None
+
+    if value is None:
+        return {
+            "parameter": parameter,
+            "required": f"<= {maximum} m/s",
+            "measured": "Not recorded",
+            "passed": False,
+        }
+    return {
+        "parameter": parameter,
+        "required": f"<= {maximum} m/s",
+        "measured": f"{value} m/s",
+        "passed": value <= maximum,
+    }
 
 
 def _stabilization_row(site_cfg: dict, stab_min) -> dict:
