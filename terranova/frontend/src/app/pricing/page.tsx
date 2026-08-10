@@ -12,13 +12,18 @@ export const metadata: Metadata = {
     'Transparent drone inspection pricing for solar PV (size-tiered) and substations (flat). Public, no sales cycle.',
 };
 
-// Mirrors app/services/pricing.py::_SOLAR_PER_INSPECTION_TIERS — keep in sync.
+// Mirrors app/services/pricing.py::_SOLAR_MW_BRACKETS — keep in sync.
+//
+// These are MARGINAL rates: each applies only to the MW inside its own band,
+// the way income-tax brackets do. The previous table listed a single flat
+// per-site fee per band, which meant crossing a band boundary could make a
+// bigger site cost LESS than a smaller one.
 const SOLAR_TIERS: ReadonlyArray<{ band: string; rate: string }> = [
-  { band: 'Under 10 MW',   rate: '$2,800' },
-  { band: '10 – 50 MW',    rate: '$2,200' },
-  { band: '50 – 100 MW',   rate: '$1,800' },
-  { band: '100 – 250 MW',  rate: '$1,500' },
-  { band: '250 MW and up', rate: '$1,200' },
+  { band: 'First 10 MW',    rate: '$160 / MW' },
+  { band: 'Next 10 – 50',   rate: '$100 / MW' },
+  { band: 'Next 50 – 100',  rate: '$70 / MW' },
+  { band: 'Next 100 – 250', rate: '$45 / MW' },
+  { band: 'Above 250 MW',   rate: '$30 / MW' },
 ];
 
 export default function PricingPage() {
@@ -78,7 +83,7 @@ export default function PricingPage() {
               <CardTitle className="mt-2 text-2xl">
                 <span data-testid="solar-per-mw-price">$6 / MW / year</span>
                 <span className="block text-base font-normal text-muted-foreground">
-                  + per-inspection rate by site size
+                  + $1,200 per inspection, plus the per-MW rate below
                 </span>
               </CardTitle>
             </CardHeader>
@@ -90,9 +95,11 @@ export default function PricingPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-xs uppercase tracking-wider text-muted-foreground">
-                      <th className="px-3 py-2 text-left font-medium">Site size</th>
+                      <th className="px-3 py-2 text-left font-medium">
+                        Capacity band
+                      </th>
                       <th className="px-3 py-2 text-right font-medium">
-                        Per inspection
+                        Rate on MW in that band
                       </th>
                     </tr>
                   </thead>
@@ -109,10 +116,13 @@ export default function PricingPage() {
                 </table>
               </div>
               <p>
-                Volume discount on big sites because flight-day + analysis
-                cost is mostly fixed. Dashboard, audit log, multi-tenant
-                isolation, daily backups, and support included. No setup fee.
-                No demo gate.
+                Rates are <strong>marginal</strong> — each applies only to the
+                MW inside its own band, so a larger site is never charged the
+                first-band rate on all of it. Big sites still get the volume
+                discount, because flight-day and analysis cost is mostly fixed.
+                Minimum $2,800 per inspection. Dashboard, audit log,
+                multi-tenant isolation, daily backups, and support included.
+                No setup fee. No demo gate.
               </p>
               <div className="rounded-md border bg-background p-4">
                 <p className="text-xs uppercase tracking-wider text-primary">
@@ -122,10 +132,10 @@ export default function PricingPage() {
                   50 MW portfolio · 2 flights / year
                 </p>
                 <p className="mt-1 text-2xl font-semibold text-foreground">
-                  $3,900 / year
+                  $13,900 / year
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  (50 × $6 + 2 × $1,800)
+                  (50 × $6) + 2 × ($1,200 + 10 × $160 + 40 × $100)
                 </p>
               </div>
               <Button asChild className="w-full">

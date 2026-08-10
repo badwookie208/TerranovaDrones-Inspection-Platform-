@@ -14,6 +14,7 @@ from app.schemas.quote import SolarQuoteInputs, SubstationQuoteInputs
 from app.services.pricing import (
     QUICK_ADD_TEMPLATES,
     compute_tier_base,
+    solar_marginal_mw_charge,
     solar_per_inspection_rate,
     travel_surcharge,
 )
@@ -40,25 +41,110 @@ def test_travel_surcharge_brackets(miles, expected):
     assert travel_surcharge(miles) == Decimal(expected)
 
 
-# ---- solar size-tier per-inspection rate ----
+# ---- solar per-inspection rate: two-part tariff with marginal brackets ----
 
 @pytest.mark.parametrize(
     "mw,expected",
     [
-        (1.0,    "2800.00"),
-        (9.99,   "2800.00"),  # just under <10 band cap
-        (10.0,   "2200.00"),  # boundary: 10 MW jumps to next band
-        (49.99,  "2200.00"),
-        (50.0,   "1800.00"),
-        (99.99,  "1800.00"),
-        (100.0,  "1500.00"),
-        (249.99, "1500.00"),
-        (250.0,  "1200.00"),  # floor band kicks in
-        (1000.0, "1200.00"),
+        (1.0,    "2800.00"),   # minimum binds
+        (9.99,   "2800.00"),   # minimum still binds ($2,798.40 built up)
+        (10.0,   "2800.00"),   # exactly where it stops binding — CONTINUOUS
+        (10.01,  "2801.00"),   # first dollar above the minimum
+        (25.0,   "4300.00"),   # 1200 + 10*160 + 15*100
+        (49.99,  "6799.00"),
+        (50.0,   "6800.00"),   # 1200 + 1600 + 40*100
+        (100.0, "10300.00"),   # + 50*70
+        (250.0, "17050.00"),   # + 150*45
+        (300.0, "18550.00"),   # + 50*30
+        (1000.0, "39550.00"),
     ],
 )
-def test_solar_per_inspection_rate_tiers(mw, expected):
+def test_solar_per_inspection_rate(mw, expected):
     assert solar_per_inspection_rate(mw) == Decimal(expected)
+
+
+# ---- ⭐ the structural guarantees, not just the numbers ----------------------
+
+def test_price_never_decreases_as_a_site_grows():
+    """🔴 THE DEFECT THIS MODEL EXISTS TO REMOVE.
+
+    The old banded model made price a STEP function of capacity and every step
+    went DOWN: a 10.1 MW site billed $599 LESS than a 9.9 MW one, and the same
+    held at 50, 100 and 250 MW. Growth reduced the bill, so a customer paid more
+    for a small site than a large one.
+
+    ⚠️ This drives the WHOLE curve rather than spot-checking the bands, because
+    a spot check only proves the points you happened to pick. Monotonicity is a
+    property of the shape; test it as one.
+    """
+    prev = None
+    mw = Decimal("0.5")
+    while mw <= 600:
+        price = compute_tier_base(_solar(mw=float(mw)))
+        if prev is not None:
+            assert price >= prev, f"price fell at {mw} MW: {prev} -> {price}"
+        prev = price
+        mw += Decimal("0.5")
+
+
+@pytest.mark.parametrize("boundary", [10.0, 50.0, 100.0, 250.0])
+def test_the_old_band_cliffs_are_gone(boundary):
+    """Each old band edge dropped the price. Crossing must now cost more."""
+    below = compute_tier_base(_solar(mw=boundary - 0.1))
+    above = compute_tier_base(_solar(mw=boundary + 0.1))
+    assert above > below, f"{boundary} MW still behaves like a cliff"
+
+
+def test_the_minimum_binds_only_below_10mw_and_joins_continuously():
+    """The floor must not introduce a NEW step where it stops binding.
+
+    $1,200 mobilization + 10 x $160 = $2,800 exactly, so the minimum hands over
+    to the marginal build-up at the same value rather than jumping.
+    """
+    assert solar_per_inspection_rate(9.99) == Decimal("2800.00")
+    assert solar_per_inspection_rate(10.0) == Decimal("2800.00")
+    assert solar_per_inspection_rate(10.01) > Decimal("2800.00")
+    assert solar_per_inspection_rate(10.01) - Decimal("2800.00") < Decimal("2.00")
+
+
+def test_brackets_are_marginal_not_banded():
+    """A banded model would charge the top rate on every MW.
+
+    At 100 MW a banded $70/MW would be $7,000 + mobilization; marginal is
+    $1,200 + 10x160 + 40x100 + 50x70 = $10,300. Asserting the decomposition
+    catches a refactor that silently reverts to "look up one rate".
+    """
+    assert solar_marginal_mw_charge(100.0) == (
+        Decimal("10") * Decimal("160")
+        + Decimal("40") * Decimal("100")
+        + Decimal("50") * Decimal("70")
+    )
+    # ...and is strictly cheaper per MW than charging the first-bracket rate
+    # on the whole site, which is what a volume discount MEANS.
+    assert solar_marginal_mw_charge(100.0) < Decimal("100") * Decimal("160")
+
+
+def test_no_small_site_gets_cheaper_than_the_model_it_replaced():
+    """⚠️ GUARDS THE ONE SEGMENT THAT WAS ALREADY PRICED RIGHT.
+
+    Sub-10 MW sites bill ~$566/MW today, inside the published $150-500/MW band.
+    The marginal build-up alone would have UNDERCUT that (a 2 MW site would have
+    dropped from $2,812 to ~$1,532), so the minimum exists to prevent a price
+    cut nobody asked for.
+
+    The old rate table is reproduced here ON PURPOSE: keeping the replaced
+    implementation in the test as the reference is what makes "nothing got
+    cheaper" a checkable claim rather than an assertion about remembered
+    numbers.
+    """
+    def old_rate(mw: float) -> Decimal:
+        for upper, rate in ((10.0, 2800), (50.0, 2200), (100.0, 1800), (250.0, 1500)):
+            if mw < upper:
+                return Decimal(rate)
+        return Decimal(1200)
+
+    for mw in (0.5, 1.0, 2.0, 5.0, 7.5, 9.0, 9.99):
+        assert solar_per_inspection_rate(mw) >= old_rate(mw), f"{mw} MW got cheaper"
 
 
 # ---- solar formula (D9) ----
@@ -72,39 +158,48 @@ def _solar(**overrides) -> SolarQuoteInputs:
 
 
 def test_solar_baseline_50mw_1insp_0mi():
-    # (50 * 6 * 1) + (1 * 1800) + 0 = 300 + 1800 = 2100
-    # NB: 50 MW lands at the 50-100 band cutover ($1800/insp), not the
-    # 10-50 band — formula uses `mw < upper` so 50.0 → 50-100 band.
-    assert compute_tier_base(_solar()) == Decimal("2100.00")
+    # (50 * 6 * 1) + (1 * 6800) + 0 = 300 + 6800 = 7100
+    # per-inspection at 50 MW = 1200 + 10*160 + 40*100 = 6800
+    assert compute_tier_base(_solar()) == Decimal("7100.00")
 
 
 def test_solar_travel_just_crosses_into_mid_bracket():
-    # 2100 + 500 (50 mi → mid bracket)
-    assert compute_tier_base(_solar(travel_distance_miles=50)) == Decimal("2600.00")
+    # 7100 + 500 (50 mi → mid bracket)
+    assert compute_tier_base(_solar(travel_distance_miles=50)) == Decimal("7600.00")
 
 
 def test_solar_travel_long_bracket():
-    # 2100 + 1000 (250 mi → long bracket, ≤500mi)
-    assert compute_tier_base(_solar(travel_distance_miles=250)) == Decimal("3100.00")
+    # 7100 + 1000 (250 mi → long bracket, ≤500mi)
+    assert compute_tier_base(_solar(travel_distance_miles=250)) == Decimal("8100.00")
 
 
 def test_solar_travel_long_haul_per_mile():
-    # 600 mi → 1000 + (100 * 0.50) = 1050 surcharge → 2100 + 1050 = 3150
-    assert compute_tier_base(_solar(travel_distance_miles=600)) == Decimal("3150.00")
+    # 600 mi → 1000 + (100 * 0.50) = 1050 surcharge → 7100 + 1050 = 8150
+    assert compute_tier_base(_solar(travel_distance_miles=600)) == Decimal("8150.00")
 
 
 def test_solar_multi_year_multi_inspection_mid_travel():
-    # 100 MW lands in the 100-250 band ($1500/insp per the `mw < upper` boundary).
-    # (100 * 6 * 3) + (2 * 1500) + 500 = 1800 + 3000 + 500 = 5300
+    # per-inspection at 100 MW = 1200 + 1600 + 4000 + 50*70 = 10300
+    # (100 * 6 * 3) + (2 * 10300) + 500 = 1800 + 20600 + 500 = 22900
     inputs = _solar(mw=100.0, years=3, inspections_per_year=2, travel_distance_miles=100)
-    assert compute_tier_base(inputs) == Decimal("5300.00")
+    assert compute_tier_base(inputs) == Decimal("22900.00")
 
 
-def test_solar_utility_scale_300mw_uses_floor_rate():
-    # 300 MW → floor band ($1200/insp). 4 inspections, no travel:
-    # (300 * 6 * 1) + (4 * 1200) + 0 = 1800 + 4800 = 6600
+def test_solar_utility_scale_300mw():
+    # per-inspection at 300 MW = 17050 + 50*30 = 18550
+    # (300 * 6 * 1) + (4 * 18550) + 0 = 1800 + 74200 = 76000
     inputs = _solar(mw=300.0, inspections_per_year=4, travel_distance_miles=0)
-    assert compute_tier_base(inputs) == Decimal("6600.00")
+    assert compute_tier_base(inputs) == Decimal("76000.00")
+
+
+def test_the_volume_discount_survives_at_utility_scale():
+    """⚠️ The point of scenario B was to stop the COLLAPSE, not to erase the
+    discount. A 300 MW site must still price well under a 5 MW one per MW.
+    """
+    small = compute_tier_base(_solar(mw=5.0)) / Decimal("5")
+    big = compute_tier_base(_solar(mw=300.0)) / Decimal("300")
+    assert big < small / 4, "the volume discount disappeared"
+    assert big > 0
 
 
 def test_solar_descriptive_fields_do_not_affect_price():
