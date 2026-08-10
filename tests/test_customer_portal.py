@@ -17,17 +17,43 @@ Covers:
 import base64
 import json
 import re
+import shutil
 from pathlib import Path
+
+import pytest
 
 from tnv.customer_portal import _embed_image_as_data_uri, render_portal
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SAMPLE_SITE = REPO_ROOT / "sites" / "permian-demo-block-a-2026-05-18"
+COMMITTED_SITE = REPO_ROOT / "sites" / "permian-demo-block-a-2026-05-18"
 
 
-def test_portal_html_produced() -> None:
-    out = render_portal(SAMPLE_SITE)
+@pytest.fixture(scope="module")
+def sample_site(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A COPY of the demo site, so these tests cannot write into the repo.
+
+    🔴 THEY USED TO. ``render_portal(site_dir)`` writes to
+    ``<site_dir>/deliverable/<id>-customer-portal.html``, and every test here
+    passed the REAL committed demo bundle with ``generated_at=None`` — which
+    defaults to ``datetime.now()``. So a plain ``pytest`` run rewrote a tracked,
+    customer-facing artifact with the current timestamp, every time.
+
+    ⚠️ That is the true cause of the standing "restore demo-bundle drift before
+    staging" habit. The rule existed to paper over a TEST WRITING INTO A TRACKED
+    DELIVERABLE — and because the churn was always there, it also masked the
+    thumbnail non-determinism (#622) for as long as both were happening at once.
+
+    ``preview/`` is skipped: 2.5 MB of page renders the portal does not read.
+    """
+    dst = tmp_path_factory.mktemp("portal") / COMMITTED_SITE.name
+    shutil.copytree(dst=dst, src=COMMITTED_SITE,
+                    ignore=shutil.ignore_patterns("preview"))
+    return dst
+
+
+def test_portal_html_produced(sample_site: Path) -> None:
+    out = render_portal(sample_site)
     assert out.exists()
     assert out.suffix == ".html"
     assert out.name.endswith("-customer-portal.html")
@@ -35,20 +61,20 @@ def test_portal_html_produced() -> None:
     assert out.stat().st_size > 50_000  # at least 50 KB (most weight is base64 images)
 
 
-def test_portal_contains_all_anomaly_ids() -> None:
-    out = render_portal(SAMPLE_SITE)
+def test_portal_contains_all_anomaly_ids(sample_site: Path) -> None:
+    out = render_portal(sample_site)
     html = out.read_text(encoding="utf-8")
     anomalies = json.loads(
-        (SAMPLE_SITE / "analysis" / "anomalies.json").read_text(encoding="utf-8")
+        (sample_site / "analysis" / "anomalies.json").read_text(encoding="utf-8")
     )
     assert anomalies, "sample site should have anomalies"
     for a in anomalies:
         assert a["id"] in html, f"anomaly {a['id']} missing from portal HTML"
 
 
-def test_portal_embeds_thumbnails_as_data_uri_not_file_url() -> None:
+def test_portal_embeds_thumbnails_as_data_uri_not_file_url(sample_site: Path) -> None:
     """Portal must be self-contained — base64 data: URIs, not file:// references."""
-    out = render_portal(SAMPLE_SITE)
+    out = render_portal(sample_site)
     html = out.read_text(encoding="utf-8")
     # The embedded JSON should have data: URIs.
     assert "data:image/png;base64," in html
@@ -57,9 +83,9 @@ def test_portal_embeds_thumbnails_as_data_uri_not_file_url() -> None:
     assert "file://" not in html
 
 
-def test_portal_no_external_cdn_references() -> None:
+def test_portal_no_external_cdn_references(sample_site: Path) -> None:
     """No <script src="https://..."> or <link href="https://..."> deps."""
-    out = render_portal(SAMPLE_SITE)
+    out = render_portal(sample_site)
     html = out.read_text(encoding="utf-8")
     # Look for src= or href= pointing at http/https resources.
     external_pattern = re.compile(r'(?:src|href)\s*=\s*["\'](https?://[^"\']+)["\']')
@@ -69,9 +95,9 @@ def test_portal_no_external_cdn_references() -> None:
     )
 
 
-def test_portal_embedded_anomalies_json_count() -> None:
+def test_portal_embedded_anomalies_json_count(sample_site: Path) -> None:
     """The embedded ANOMALIES = [...] JS literal must parse + contain all anomalies."""
-    out = render_portal(SAMPLE_SITE)
+    out = render_portal(sample_site)
     html = out.read_text(encoding="utf-8")
     # Extract the embedded JSON between `const ANOMALIES = ` and the next semicolon
     # at the end of a line.
@@ -79,7 +105,7 @@ def test_portal_embedded_anomalies_json_count() -> None:
     assert m is not None, "ANOMALIES = [...] constant not found in portal HTML"
     embedded = json.loads(m.group(1))
     on_disk = json.loads(
-        (SAMPLE_SITE / "analysis" / "anomalies.json").read_text(encoding="utf-8")
+        (sample_site / "analysis" / "anomalies.json").read_text(encoding="utf-8")
     )
     assert len(embedded) == len(on_disk)
     # Round-trip: each embedded entry should have the same id, class_slug, severity, priority.
@@ -91,20 +117,20 @@ def test_portal_embedded_anomalies_json_count() -> None:
         assert e["priority"] == d["priority"]
 
 
-def test_portal_priority_pill_styles_present() -> None:
+def test_portal_priority_pill_styles_present(sample_site: Path) -> None:
     """All 4 priority-pill colors must be defined in inline CSS."""
-    out = render_portal(SAMPLE_SITE)
+    out = render_portal(sample_site)
     html = out.read_text(encoding="utf-8")
     for p in ("P0", "P1", "P2", "P3"):
         assert f".priority-{p}" in html, f"missing CSS class .priority-{p}"
 
 
-def test_portal_cfo_headline_card_when_recoverable() -> None:
+def test_portal_cfo_headline_card_when_recoverable(sample_site: Path) -> None:
     """If summary.p1_recoverable_annual_usd > 0, the headline card renders."""
-    out = render_portal(SAMPLE_SITE)
+    out = render_portal(sample_site)
     html = out.read_text(encoding="utf-8")
     summary = json.loads(
-        (SAMPLE_SITE / "analysis" / "summary.json").read_text(encoding="utf-8")
+        (sample_site / "analysis" / "summary.json").read_text(encoding="utf-8")
     )
     if summary.get("p1_recoverable_annual_usd", 0) > 0:
         assert "Estimated Annual Loss Recoverable" in html
@@ -151,40 +177,40 @@ def test_embed_image_strips_file_url_prefix(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_render_portal_with_explicit_timestamp_is_byte_deterministic() -> None:
+def test_render_portal_with_explicit_timestamp_is_byte_deterministic(sample_site: Path) -> None:
     """Two calls with the same generated_at against the same site_dir
     must produce byte-identical HTML. Closes the demo-bundle drift
     where re-running the generator rewrote permian-demo-block-a-…
     -customer-portal.html with only a timestamp change."""
-    first = render_portal(SAMPLE_SITE, generated_at="2026-05-31 17:04")
+    first = render_portal(sample_site, generated_at="2026-05-31 17:04")
     bytes_first = first.read_bytes()
-    second = render_portal(SAMPLE_SITE, generated_at="2026-05-31 17:04")
+    second = render_portal(sample_site, generated_at="2026-05-31 17:04")
     bytes_second = second.read_bytes()
     assert bytes_first == bytes_second
 
 
-def test_render_portal_embeds_the_passed_timestamp() -> None:
-    out = render_portal(SAMPLE_SITE, generated_at="2026-12-31 23:59")
+def test_render_portal_embeds_the_passed_timestamp(sample_site: Path) -> None:
+    out = render_portal(sample_site, generated_at="2026-12-31 23:59")
     body = out.read_text(encoding="utf-8")
     assert "2026-12-31 23:59" in body
 
 
-def test_render_portal_default_timestamp_uses_now() -> None:
+def test_render_portal_default_timestamp_uses_now(sample_site: Path) -> None:
     """When generated_at is omitted the wall-clock fallback fires —
     preserves the CLI / wizard behaviour. We don't assert the exact
     timestamp (it's `now()`); the previous test covers the explicit
     path."""
-    out = render_portal(SAMPLE_SITE)
+    out = render_portal(sample_site)
     body = out.read_text(encoding="utf-8")
     # Should contain a YYYY-MM-DD HH:MM looking string in the header.
     assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", body)
 
 
-def test_render_portal_inline_json_uses_sort_keys() -> None:
+def test_render_portal_inline_json_uses_sort_keys(sample_site: Path) -> None:
     """The ANOMALIES const should serialise with stable key order so
     even mismatched insertion orders in the input list produce
     identical output."""
-    out = render_portal(SAMPLE_SITE, generated_at="2026-05-31 17:04")
+    out = render_portal(sample_site, generated_at="2026-05-31 17:04")
     html = out.read_text(encoding="utf-8")
     # Pull the inline JSON out of the script block. Cheap test: confirm
     # within each anomaly object 'id' comes before 'lat' (alphabetical),
@@ -199,3 +225,40 @@ def test_render_portal_inline_json_uses_sort_keys() -> None:
     # sort_keys=True forces alphabetical key order; a few sanity points
     # along that alphabet:
     assert keys == sorted(keys)
+
+
+# --------------------------------------------------------------------------- #
+# The tests must never write into the committed bundle again                   #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_fixture_is_a_copy_outside_the_repo(sample_site: Path) -> None:
+    """🔴 THE REGRESSION PIN.
+
+    `render_portal` writes to `<site_dir>/deliverable/`, so passing the real
+    site rewrote a tracked, customer-facing artifact on every `pytest` run. The
+    damage was invisible because it always happened — which is also how it
+    masked the thumbnail non-determinism (#622) while both were in play.
+
+    Asserting the fixture is OUTSIDE the repo states the rule structurally: a
+    test may read the committed bundle, never write to it.
+    """
+    assert REPO_ROOT not in sample_site.resolve().parents
+    assert sample_site.resolve() != COMMITTED_SITE.resolve()
+
+
+def test_the_committed_portal_is_untouched_by_rendering(sample_site: Path) -> None:
+    """Guards the guard: proves rendering lands in the copy, not the original.
+
+    Compares the committed file's bytes across a render. If a future change
+    points `render_portal` back at the repo, this fails with a diff rather than
+    a silently dirty working tree that someone restores out of habit.
+    """
+    committed = (COMMITTED_SITE / "deliverable"
+                 / "permian-demo-block-a-2026-05-18-customer-portal.html")
+    before = committed.read_bytes()
+    render_portal(sample_site, generated_at="2099-01-01 00:00")
+    assert committed.read_bytes() == before, (
+        "rendering modified the COMMITTED demo bundle - render_portal was "
+        "pointed at the repo instead of a copy"
+    )
