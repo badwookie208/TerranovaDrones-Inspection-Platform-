@@ -142,3 +142,21 @@ sites/*
 customers/*
 !customers/_template/
 !customers/acme-energy/
+
+# --------------------------------------------------------------------------- #
+# Third-party agent skills (`npx skills add ...`), installed 2026-08-10.
+#
+# `skills` writes vendored skill directories into `.agents/skills/` and a
+# `skills-lock.json` INSIDE the repo, and ships no ignore rules of its own. They
+# are local tooling for this machine, not part of the platform.
+#
+# 🔴 THE HAZARD IS `git add -A`. This session staged with it on nearly every
+# commit, so the next PR would have swept ~10 third-party skill directories into
+# a proprietary repo silently — and the installer's own closing line is "Review
+# skills before use; they run with full agent permissions". Vendoring code with
+# that property by accident is the part worth preventing.
+#
+# ⚠️ If these are ever wanted as shared team tooling, commit `skills-lock.json`
+# ALONE (it pins which skills, by version) rather than the vendored contents.
+.agents/
+skills-lock.json
