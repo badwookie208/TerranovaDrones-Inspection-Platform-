@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error';
 
 /**
  * Customer team management (team-management-2026-07-12.md): an org admin lists
@@ -29,9 +30,7 @@ export interface InviteResult {
 // The backend raises HTTPException with a `detail` string (409 duplicate /
 // last-admin, 403, 404); surface it so the UI can toast the real reason.
 function errorMessage(res: { error?: unknown }, fallback: string): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const detail = (res.error as any)?.detail;
-  return typeof detail === 'string' ? detail : fallback;
+  return apiErrorMessage(res.error, fallback);
 }
 
 export function useTeamQuery() {

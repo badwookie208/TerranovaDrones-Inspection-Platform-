@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error';
 
 export type InvoiceStatus = 'draft' | 'sent' | 'paid' | 'void';
 
@@ -69,13 +70,8 @@ export function useGenerateInvoiceFromQuoteMutation() {
         // ("Quote 12 is already invoiced as INV-00042 … Void that invoice to
         // reissue.") never reached the operator. `.detail` is kept as a
         // fallback for any endpoint that still returns the bare shape.
-        const err = res.error as {
-          error?: { message?: string };
-          detail?: unknown;
-        };
-        const message = err?.error?.message ?? err?.detail;
         throw new Error(
-          typeof message === 'string' ? message : 'Failed to generate invoice',
+          apiErrorMessage(res.error, 'Failed to generate invoice'),
         );
       }
       return res.data;
