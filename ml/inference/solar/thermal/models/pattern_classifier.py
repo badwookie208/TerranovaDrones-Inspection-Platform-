@@ -203,9 +203,33 @@ class PatternClassifier(nn.Module):
 
         ``confidence_floor`` is the softmax-probability threshold below which
         the refined hint falls back to ``"unknown"`` rather than risk
-        committing to a wrong fine-grained class. The orchestrator's default
-        of 0.4 reflects that ``tnv/classify.py``'s fall-through path is
-        well-behaved when the hint is absent.
+        committing to a wrong fine-grained class.
+
+        🔴 **THE JUSTIFICATION FOR THE 0.4 DEFAULT HAS EXPIRED — read this
+        before shipping trained weights.** It used to read: *"the orchestrator's
+        default of 0.4 reflects that ``tnv/classify.py``'s fall-through path is
+        well-behaved when the hint is absent."* That was true when written. The
+        2026-07-31 sign correction widened ``string_outage`` and
+        ``module_outage`` to ΔT 3-25, and every earlier entry in
+        ``_classify_one``'s ``fallback_order`` covers that band — so a dropped
+        hint in the outage range is now priced as a minor defect. At ΔT 9 it
+        becomes ``glass_crack``: ``production_derate`` 0.05 against an outage's
+        1.0, i.e. **1/20th of the loss**.
+
+        Dropping a hint is therefore no longer a neutral act. Below the floor
+        this emits ``"unknown"``, which ``_PATTERN_HINT_TO_TNV`` maps to
+        ``None`` -> an empty ``pattern_hints`` list -> the ΔT-only ladder.
+
+        ⚠️ Harmless TODAY, for a reason that is about to change: this
+        classifier is untrained, so its softmax cannot clear 0.4, and
+        ``_geometric_hint_override`` only ever returns ``"linear"`` or
+        ``None`` — it cannot emit an outage hint at all. Outages currently
+        reach ``module_outage`` via ``uniform_anomaly.py``, which returns
+        ``"full_module"`` unconditionally. **Shipping real weights routes
+        detections through here and arms the trap.** At that point, decide the
+        pricing consequence deliberately — do not simply tune this number.
+
+        Pinned by ``tests/test_hintless_outage_underbills.py``.
 
         Returns
         -------

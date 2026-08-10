@@ -321,6 +321,21 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
 
     # 2. No hints? Fall back to delta_t-based assignment, most-specific first.
     # Order matters: bypass_diode beats single_cell when delta_t in both ranges.
+    #
+    # ⚠️ `string_outage` and `module_outage` sit at the END and are UNREACHABLE
+    # from here: both span ΔT 3-25 and every earlier entry covers that band. They
+    # are hint-only classes, so a DROPPED hint in the outage range prices a
+    # fully-dead module as a minor defect — at ΔT 9 it becomes glass_crack,
+    # derate 0.05 against 1.0, i.e. 1/20th of the loss.
+    #
+    # Harmless today: outages arrive from the uniform-warm post-pass
+    # (`ml/inference/solar/thermal/uniform_anomaly.py`), which emits its
+    # `full_module` hint unconditionally. It arms when trained pattern-classifier
+    # weights ship — see that module's `confidence_floor` docs.
+    #
+    # 🔑 Do NOT reorder this list to "fix" the unreachability without deciding the
+    # pricing consequence: it changes what EVERY hint-less detection in the 3-25
+    # band costs. Pinned by tests/test_hintless_outage_underbills.py.
     fallback_order = [
         "bypass_diode",
         "single_cell_hotspot",
