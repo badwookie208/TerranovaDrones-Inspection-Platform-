@@ -3,8 +3,11 @@ Production loss model.
 
 For each classified anomaly, compute:
     kW_affected_dc     = module_w_dc / 1000 * production_derate * affected_module_count
-    annual_kwh_lost    = kW_affected_dc * specific_yield_kwh_per_kw * performance_ratio
+    annual_kwh_lost    = kW_affected_dc * specific_yield_kwh_per_kw
     annual_loss_usd    = annual_kwh_lost * tariff_usd_per_kwh
+
+⚠️ There is no performance-ratio term in that chain, on purpose — the specific
+yield already carries it. See ``LossModel.performance_ratio``.
 
 For string_outage and module_outage classes, the model needs an "affected module
 count" to scale up from per-module to per-string. If the anomaly has a string_id
@@ -26,10 +29,45 @@ from .classify import MONITOR_CLASS_SLUG, ClassifiedAnomaly, severity_to_priorit
 @dataclass
 class LossModel:
     module_w_dc: float                       # Nameplate per module
-    specific_yield_kwh_per_kw: float         # kWh/kW/yr (PVsyst or actuals)
+    #: kWh/kW/yr. Whichever source it comes from, this figure is DELIVERED energy
+    #: per installed kW — PVsyst's specific production is ``E_Grid / Pnom``, and
+    #: "actuals" is metered output. Both already have the performance ratio in them.
+    specific_yield_kwh_per_kw: float
     tariff_usd_per_kwh: float                # PPA or merchant rate
+    #: 🔴 RECORDED BUT NOT APPLIED TO LOSS, and that is the correction rather than
+    #: an oversight.
+    #:
+    #: Until 2026-08-09 the loss chain multiplied by this on top of the specific
+    #: yield, discounting for the same physical losses twice. The arithmetic looked
+    #: right at every one of its six call sites because the two factors are
+    #: individually plausible; only their MEANINGS collide.
+    #:
+    #: The site configs make the double-count visible. West Texas fixed-tilt POA is
+    #: ~2,100 kWh/m2/yr, so a PR-inclusive yield lands near 2100 * 0.83 ~= 1,743 and
+    #: a DC-ideal one near 2,100. Every config carries ~1,820 — the first family.
+    #: Multiplying again produced an effective 1,510 kWh/kW (PR ~= 0.72) and made
+    #: every dollar figure in every delivered report ~17% too low.
+    #:
+    #: It is kept as a field because it is real provenance about the yield figure
+    #: above, and because the intake collects it. Anything that reintroduces it into
+    #: the arithmetic is a regression — see ``test_production_loss_pr_not_applied``.
     performance_ratio: float = 0.83
     default_string_size: int = 28            # Modules per string at outage scale
+
+
+def annual_usd(kw_affected: float, model: LossModel) -> float:
+    """Annual revenue lost while ``kw_affected`` kW of DC capacity is impaired.
+
+    ⭐ ONE function because there were six copies of this expression, and the
+    double-discount described above was in all six. Six identical lines are not
+    redundancy, they are six places to be wrong — and a fix applied to five of
+    them would have left a report whose punch-list and headline disagreed.
+
+    Unrounded on purpose: ``summarize`` accumulates per-class totals before
+    rounding, and rounding here would reintroduce the backwards-range bug the
+    comment at ``total_annual_usd_max`` records.
+    """
+    return kw_affected * model.specific_yield_kwh_per_kw * model.tariff_usd_per_kwh
 
 
 def _module_count_for(a: ClassifiedAnomaly, model: LossModel) -> int:
@@ -106,16 +144,11 @@ def compute_per_anomaly_loss(
             a.kw_affected_max = round(
                 (model.module_w_dc / 1000.0) * a.production_derate * n_max, 3)
             a.annual_loss_usd_max = round(
-                a.kw_affected_max * model.specific_yield_kwh_per_kw
-                * model.performance_ratio * model.tariff_usd_per_kwh, 0)
+                annual_usd(a.kw_affected_max, model), 0)
         # Per-anomaly $ loss (salvaged from HelioSight 2026-05-26). The
         # template's punchlist column reads this directly; the by_class
         # aggregation in summarize() also uses it (no double-counting).
-        a.annual_loss_usd = round(
-            a.kw_affected * model.specific_yield_kwh_per_kw
-            * model.performance_ratio * model.tariff_usd_per_kwh,
-            0,
-        )
+        a.annual_loss_usd = round(annual_usd(a.kw_affected, model), 0)
         out.append(a)
     return out
 
@@ -171,10 +204,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         )
         d["count"] += 1
         d["kw_affected"] += a.kw_affected
-        d["annual_loss_usd"] += (
-            a.kw_affected * model.specific_yield_kwh_per_kw
-            * model.performance_ratio * model.tariff_usd_per_kwh
-        )
+        d["annual_loss_usd"] += annual_usd(a.kw_affected, model)
 
     # Sort by annual_loss_usd descending so highest-impact classes lead the table
     by_class = sorted(by_class_map.values(), key=lambda r: -r["annual_loss_usd"])
@@ -186,11 +216,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
     # the same number today — computing it over the same population the count uses
     # means it stays the same number if that derate is ever touched.
     total_kw = round(sum(a.kw_affected for a in reportable), 2)
-    total_annual_usd = round(
-        total_kw * model.specific_yield_kwh_per_kw
-        * model.performance_ratio * model.tariff_usd_per_kwh,
-        0,
-    )
+    total_annual_usd = round(annual_usd(total_kw, model), 0)
     high_sev_count = sum(
         1 for a in reportable if a.severity in ("High", "Medium-High"))
 
@@ -202,11 +228,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
     p1_recoverable_kw = sum(
         a.kw_affected for a in real if a.severity in ("High", "Medium-High")
     )
-    p1_recoverable_annual_usd = round(
-        p1_recoverable_kw * model.specific_yield_kwh_per_kw
-        * model.performance_ratio * model.tariff_usd_per_kwh,
-        0,
-    )
+    p1_recoverable_annual_usd = round(annual_usd(p1_recoverable_kw, model), 0)
 
     # Headline sentence. The monitor tier gets its own clause rather than being
     # folded into the anomaly count — it is real, the operator asked to see it, and
@@ -269,11 +291,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
     # meaningless.
     total_kw_max = round(sum(
         (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
-    total_annual_usd_max = round(
-        total_kw_max * model.specific_yield_kwh_per_kw
-        * model.performance_ratio * model.tariff_usd_per_kwh,
-        0,
-    )
+    total_annual_usd_max = round(annual_usd(total_kw_max, model), 0)
     # Belt and braces: a range can never run backwards, whatever the arithmetic.
     total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
     has_loss_range = any(

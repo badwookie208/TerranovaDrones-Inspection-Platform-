@@ -208,8 +208,20 @@ def test_a_thirty_module_outage_costs_thirty_times_one():
     one = compute_per_anomaly_loss([_classified(None)], MODEL)[0]
     thirty = compute_per_anomaly_loss([_classified(30)], MODEL)[0]
 
+    # kW is the exact statement of the claim — no rounding anywhere in it.
     assert thirty.kw_affected == pytest.approx(one.kw_affected * 30)
-    assert thirty.annual_loss_usd == pytest.approx(one.annual_loss_usd * 30, rel=1e-3)
+
+    # ⚠️ The DOLLAR comparison cannot be exact, and the tolerance has to say why.
+    # `annual_loss_usd` is rounded to the dollar per anomaly, so multiplying the
+    # single-module figure by 30 also multiplies its rounding error by 30 — a
+    # bound of 30 * $0.50 = $15, whatever the model.
+    #
+    # This previously read `rel=1e-3` and passed only by luck: the old chain's
+    # extra performance-ratio factor happened to land the single-module figure
+    # (45.8 * 0.83 = 38.01) next to an integer. Removing that factor moved it to
+    # 45.8, the rounding error grew to 0.2, and 30x it broke a tolerance that had
+    # never been derived from anything.
+    assert thirty.annual_loss_usd == pytest.approx(one.annual_loss_usd * 30, abs=15)
     assert thirty.annual_loss_usd > 0
 
 

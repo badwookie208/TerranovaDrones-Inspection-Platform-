@@ -83,9 +83,12 @@ def test_summary_carries_both_ends_and_flags_that_a_range_exists():
 
     assert s["has_loss_range"] is True
     assert s["annual_revenue_loss_usd_max"] > s["annual_revenue_loss_usd"]
-    # The low end still equals the sum of the low ends.
+    # The low end still equals the sum of the low ends. Re-derived from the
+    # literals rather than by calling annual_usd(), so the check stays
+    # independent of the code it is checking — note there is deliberately no
+    # performance-ratio factor here (the specific yield already carries it).
     assert s["annual_revenue_loss_usd"] == pytest.approx(
-        round(s["affected_kw"] * 1820 * 0.83 * 0.035, 0), abs=2)
+        round(s["affected_kw"] * 1820 * 0.035, 0), abs=2)
 
 
 def test_the_site_total_range_never_runs_backwards():

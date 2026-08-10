@@ -646,11 +646,14 @@ counted exactly and carry a single number.</p>
 <thead><tr><th>Input</th><th>Value</th></tr></thead>
 <tbody>
   <tr><td>Module rated power (nameplate)</td><td>{{ loss_model.module_w_dc }} W</td></tr>
-  <tr><td>Specific yield (site)</td><td>{{ loss_model.specific_yield_kwh_per_kw }} kWh/kW/yr</td></tr>
+  <tr><td>Specific yield (site), as delivered AC energy</td><td>{{ loss_model.specific_yield_kwh_per_kw }} kWh/kW/yr</td></tr>
+  <tr><td>Performance ratio <em>(already contained in the specific yield above &mdash; not applied a second time)</em></td><td>{{ loss_model.performance_ratio }}</td></tr>
   <tr><td>Tariff / PPA rate</td><td>${{ loss_model.tariff_usd_per_kwh }}/kWh</td></tr>
-  <tr><td>Performance ratio</td><td>{{ loss_model.performance_ratio }}</td></tr>
 </tbody>
 </table>
+<p class="footnote">Annual loss per anomaly = affected DC kW &times; specific yield &times; tariff. The
+performance ratio is listed because it identifies which figure the specific yield is &mdash; delivered
+energy per installed kW, not a DC-ideal resource figure &mdash; and is therefore already accounted for.</p>
 <p class="footnote">Production loss is an engineering estimate. Customers with module-level monitoring should
 cross-validate against measured data. Terranova Drones offers a paid validation service that reconciles
 this estimate against site SCADA &mdash; contact us for details.</p>

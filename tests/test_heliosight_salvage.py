@@ -19,7 +19,8 @@ B. Priority pill UI (P0/P1/P2/P3 vocabulary)
 C. Per-anomaly `annual_loss_usd` field
    - `ClassifiedAnomaly.annual_loss_usd` populated by
      `production_loss.compute_per_anomaly_loss()`
-   - Computed correctly from kw_affected × specific_yield × performance_ratio × tariff
+   - Computed correctly from kw_affected × specific_yield × tariff
+     (no performance-ratio term — the specific yield already carries it)
 """
 
 from tnv.classify import (
@@ -107,8 +108,12 @@ def test_compute_per_anomaly_loss_populates_annual_loss_usd() -> None:
     [out] = compute_per_anomaly_loss([a], model)
     # kw_affected = (400 / 1000) * 0.10 * 1 = 0.04 kW
     assert out.kw_affected == 0.04
-    # annual_loss_usd = 0.04 * 1600 * 0.85 * 0.045 = 2.448 → rounded to 2.0
-    assert out.annual_loss_usd == 2.0
+    # annual_loss_usd = 0.04 * 1600 * 0.045 = 2.88 → rounded to 3.0
+    #
+    # 🔴 No performance-ratio term: the specific yield already carries it, so the
+    # old chain's extra `* 0.85` discounted the same losses twice and read 2.0.
+    # See tests/test_production_loss_pr_not_applied.py.
+    assert out.annual_loss_usd == 3.0
 
 
 def test_compute_per_anomaly_loss_zero_derate_zero_loss() -> None:
@@ -127,8 +132,9 @@ def test_compute_per_anomaly_loss_string_outage_scales_by_string_size() -> None:
     [out] = compute_per_anomaly_loss([a], model)
     # kw_affected = (400 / 1000) * 1.0 * 28 = 11.2 kW
     assert out.kw_affected == 11.2
-    # annual_loss_usd = 11.2 * 1600 * 0.85 * 0.045 = 685.44 → rounded to 685.0
-    assert out.annual_loss_usd == 685.0
+    # annual_loss_usd = 11.2 * 1600 * 0.045 = 806.4 → rounded to 806.0
+    # (was 685.0 while the performance ratio was applied a second time)
+    assert out.annual_loss_usd == 806.0
 
 
 # --------------------------------------------------------------------------- #
@@ -149,8 +155,9 @@ def test_summary_p1_recoverable_excludes_p2_p3() -> None:
     summary = summarize(anomalies, model)
     # The headline figure should reflect ONLY High + Medium-High contributions.
     # High: kw=11.2 (string outage); Medium-High: kw=0.4 (module outage, 1 module)
-    # p1_kw = 11.2 + 0.4 = 11.6; usd = 11.6 * 1600 * 0.85 * 0.045 ≈ 709.92 → 710
-    assert summary["p1_recoverable_annual_usd"] == 710.0
+    # p1_kw = 11.2 + 0.4 = 11.6; usd = 11.6 * 1600 * 0.045 = 835.2 → 835
+    # (was 710.0 while the performance ratio was applied a second time)
+    assert summary["p1_recoverable_annual_usd"] == 835.0
     # The total should be HIGHER (includes P2+P3 contributions)
     assert summary["annual_revenue_loss_usd"] > summary["p1_recoverable_annual_usd"]
 
