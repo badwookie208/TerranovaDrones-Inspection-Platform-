@@ -358,7 +358,8 @@ def _emissivity_row(acq: dict, iec: dict) -> dict:
     ⚠️ Not recorded still PASSES, deliberately. IEC TS 62446-3 requires the
     camera/software to SUPPORT an emissivity setting; it does not require the
     value to be measured per flight, and a typical AR-coated-glass value is
-    accepted practice (see the ASTM E1933 note in config/iec_thresholds.toml).
+    accepted practice (IEC TS 62446-3 gives 0.85-0.90 for perpendicular
+    measurement; see config/iec_thresholds.toml).
     Failing every historical report would assert a non-conformance that does not
     exist. What was wrong was the CLAIM, not the conformance.
     """
