@@ -67,15 +67,43 @@ _SQL = """
 
 
 async def main() -> int:
-    url = os.environ.get("DATABASE_URL")
-    if not url:
+    if not os.environ.get("DATABASE_URL"):
         print("DATABASE_URL is not set.", file=sys.stderr)
         return 2
 
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
 
-    engine = create_async_engine(url)
+    from app.core.config import get_settings
+
+    # 🔴 BUILD THE ENGINE THE WAY THE APP DOES — do not re-derive it.
+    #
+    # This read `os.environ["DATABASE_URL"]` and handed it straight to
+    # `create_async_engine`. On Render that value arrives as a bare
+    # `postgresql://…`, which SQLAlchemy resolves to the psycopg2 dialect —
+    # not installed here — so the script died with `ModuleNotFoundError: No
+    # module named 'psycopg2'` the first time anyone ran it against prod.
+    #
+    # `Settings._normalize_to_asyncpg` already fixes exactly that, and its
+    # docstring names this very failure. The defect was never missing
+    # knowledge; it was a SECOND copy of the connection logic that could not
+    # benefit from it.
+    #
+    # `db_connect_args` matters for the same reason: Render's managed PG
+    # requires TLS and asyncpg ignores libpq's `?sslmode=`, so the SSL context
+    # must arrive through connect_args — it cannot be expressed in the URL.
+    #
+    # NullPool matches app/db/session.py, whose comment records the 2026-07-01
+    # incident: a POOLED engine raised "connection was closed in the middle of
+    # operation" against Render on a URL and credential that worked fine with
+    # NullPool. A read-only counter has no reason to re-litigate that.
+    settings = get_settings()
+    engine = create_async_engine(
+        settings.database_url,
+        connect_args=settings.db_connect_args,
+        poolclass=NullPool,
+    )
     try:
         async with engine.connect() as conn:
             rows = (await conn.execute(text(_SQL))).fetchall()
