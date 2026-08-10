@@ -14,11 +14,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-001_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-001_thermal.png",
     "kw_affected": 15.4,
-    "annual_loss_usd": 1210.0,
+    "annual_loss_usd": 1457.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P0",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-002",
@@ -35,11 +41,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-002_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-002_thermal.png",
     "kw_affected": 0.55,
-    "annual_loss_usd": 43.0,
+    "annual_loss_usd": 52.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P0",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-003",
@@ -56,11 +68,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-003_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-003_thermal.png",
     "kw_affected": 0.183,
-    "annual_loss_usd": 14.0,
+    "annual_loss_usd": 17.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P0",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-004",
@@ -77,11 +95,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-004_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-004_thermal.png",
     "kw_affected": 0.183,
-    "annual_loss_usd": 14.0,
+    "annual_loss_usd": 17.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P0",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-005",
@@ -98,11 +122,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-005_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-005_thermal.png",
     "kw_affected": 0.028,
-    "annual_loss_usd": 2.0,
+    "annual_loss_usd": 3.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P1",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-006",
@@ -119,11 +149,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-006_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-006_thermal.png",
     "kw_affected": 0.028,
-    "annual_loss_usd": 2.0,
+    "annual_loss_usd": 3.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P1",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-007",
@@ -140,11 +176,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-007_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-007_thermal.png",
     "kw_affected": 0.055,
-    "annual_loss_usd": 4.0,
+    "annual_loss_usd": 5.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-008",
@@ -161,11 +203,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-008_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-008_thermal.png",
     "kw_affected": 0.055,
-    "annual_loss_usd": 4.0,
+    "annual_loss_usd": 5.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-009",
@@ -182,11 +230,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-009_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-009_thermal.png",
     "kw_affected": 0.083,
-    "annual_loss_usd": 7.0,
+    "annual_loss_usd": 8.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-010",
@@ -203,11 +257,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-010_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-010_thermal.png",
     "kw_affected": 0.083,
-    "annual_loss_usd": 7.0,
+    "annual_loss_usd": 8.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-011",
@@ -224,11 +284,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-011_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-011_thermal.png",
     "kw_affected": 0.083,
-    "annual_loss_usd": 7.0,
+    "annual_loss_usd": 8.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-012",
@@ -245,11 +311,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-012_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-012_thermal.png",
     "kw_affected": 0.083,
-    "annual_loss_usd": 7.0,
+    "annual_loss_usd": 8.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-013",
@@ -266,11 +338,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-013_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-013_thermal.png",
     "kw_affected": 0.028,
-    "annual_loss_usd": 2.0,
+    "annual_loss_usd": 3.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P1",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-014",
@@ -288,10 +366,16 @@
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-014_thermal.png",
     "kw_affected": 0.011,
     "annual_loss_usd": 1.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P3",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-015",
@@ -308,11 +392,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-015_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-015_thermal.png",
     "kw_affected": 0.017,
-    "annual_loss_usd": 1.0,
+    "annual_loss_usd": 2.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P3",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-016",
@@ -329,11 +419,17 @@
     "rgb_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-016_rgb.png",
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-016_thermal.png",
     "kw_affected": 0.028,
-    "annual_loss_usd": 2.0,
+    "annual_loss_usd": 3.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P2",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   },
   {
     "id": "A-017",
@@ -351,9 +447,15 @@
     "thermal_thumbnail": "file:///C:/Users/badwo/TerranovaDrones-Inspection-Platform/sites/permian-demo-block-a-2026-05-18/analysis/thumbnails/A-017_thermal.png",
     "kw_affected": 0.0,
     "annual_loss_usd": 0.0,
+    "kw_affected_max": 0.0,
+    "annual_loss_usd_max": 0.0,
     "priority": "P3",
     "prior_run_match": null,
     "cluster_id": null,
-    "cluster_size": 1
+    "cluster_size": 1,
+    "affected_module_count": null,
+    "affected_module_count_max": null,
+    "model_version": null,
+    "withheld_from_deliverable": false
   }
 ]

@@ -1,9 +1,12 @@
 {
   "anomaly_count": 16,
+  "annual_revenue_loss_usd_max": 1599.0,
+  "has_loss_range": false,
+  "monitor_count": 0,
   "high_severity_count": 7,
   "affected_kw": 16.9,
-  "annual_revenue_loss_usd": 1328.0,
-  "p1_recoverable_annual_usd": 1288.0,
+  "annual_revenue_loss_usd": 1599.0,
+  "p1_recoverable_annual_usd": 1552.0,
   "by_class": [
     {
       "class_slug": "string_outage",
@@ -12,7 +15,7 @@
       "priority": "P0",
       "count": 1,
       "kw_affected": 15.4,
-      "annual_loss_usd": 1210.0
+      "annual_loss_usd": 1457.0
     },
     {
       "class_slug": "module_outage",
@@ -21,7 +24,7 @@
       "priority": "P0",
       "count": 1,
       "kw_affected": 0.55,
-      "annual_loss_usd": 43.0
+      "annual_loss_usd": 52.0
     },
     {
       "class_slug": "bypass_diode",
@@ -30,7 +33,7 @@
       "priority": "P0",
       "count": 2,
       "kw_affected": 0.37,
-      "annual_loss_usd": 29.0
+      "annual_loss_usd": 35.0
     },
     {
       "class_slug": "pid",
@@ -39,7 +42,7 @@
       "priority": "P2",
       "count": 4,
       "kw_affected": 0.33,
-      "annual_loss_usd": 26.0
+      "annual_loss_usd": 31.0
     },
     {
       "class_slug": "multi_cell_hotspot",
@@ -48,7 +51,7 @@
       "priority": "P2",
       "count": 2,
       "kw_affected": 0.11,
-      "annual_loss_usd": 9.0
+      "annual_loss_usd": 10.0
     },
     {
       "class_slug": "single_cell_hotspot",
@@ -57,7 +60,7 @@
       "priority": "P1",
       "count": 2,
       "kw_affected": 0.06,
-      "annual_loss_usd": 4.0
+      "annual_loss_usd": 5.0
     },
     {
       "class_slug": "junction_box",
@@ -66,7 +69,7 @@
       "priority": "P1",
       "count": 1,
       "kw_affected": 0.03,
-      "annual_loss_usd": 2.0
+      "annual_loss_usd": 3.0
     },
     {
       "class_slug": "glass_crack",
@@ -75,7 +78,7 @@
       "priority": "P2",
       "count": 1,
       "kw_affected": 0.03,
-      "annual_loss_usd": 2.0
+      "annual_loss_usd": 3.0
     },
     {
       "class_slug": "vegetation_shading",
@@ -84,7 +87,7 @@
       "priority": "P3",
       "count": 1,
       "kw_affected": 0.02,
-      "annual_loss_usd": 1.0
+      "annual_loss_usd": 2.0
     },
     {
       "class_slug": "soiling",
@@ -98,30 +101,30 @@
   ],
   "priority_actions": [
     {
+      "priority": "P0",
+      "description": "String / combiner outage: 1 affected, 15.4 kW, $1,457/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P0",
+      "description": "Module outage: 1 affected, 0.6 kW, $52/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P0",
+      "description": "Bypass-diode activated (substring): 2 affected, 0.4 kW, $35/yr",
+      "target_completion": "within 14 days"
+    },
+    {
       "priority": "P1",
-      "description": "String / combiner outage: 1 affected, 15.4 kW, $1,210/yr",
-      "target_completion": "within 14 days"
-    },
-    {
-      "priority": "P2",
-      "description": "Module outage: 1 affected, 0.6 kW, $43/yr",
-      "target_completion": "within 14 days"
-    },
-    {
-      "priority": "P3",
-      "description": "Bypass-diode activated (substring): 2 affected, 0.4 kW, $29/yr",
-      "target_completion": "within 14 days"
-    },
-    {
-      "priority": "P4",
-      "description": "Single-cell hotspot: 2 affected, 0.1 kW, $4/yr",
+      "description": "Single-cell hotspot: 2 affected, 0.1 kW, $5/yr",
       "target_completion": "within 30 days"
     },
     {
-      "priority": "P5",
-      "description": "Junction box hotspot: 1 affected, 0.0 kW, $2/yr",
+      "priority": "P1",
+      "description": "Junction box hotspot: 1 affected, 0.0 kW, $3/yr",
       "target_completion": "within 30 days"
     }
   ],
-  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,328 at the modeled tariff of $0.052/kWh."
+  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,599 at the modeled tariff of $0.052/kWh."
 }
