@@ -22,19 +22,40 @@ from app.schemas.quote import (
 
 _CENTS = Decimal("0.01")
 
-# D9 REVISED 2026-06-30 evening — Raptor-Maps-CEO competitive-pricing pass.
-# Original D9 was flat $4/MW/yr + $1500/inspection. The flat per-inspection
-# was leaving real money on big jobs (100MW+ customer pays the same as a 5MW
-# rooftop) and barely covering mobilization on small ones. Revised model
-# raises platform to $6/MW/yr (still well below Raptor Maps' ~$1.50-3.00/MW)
-# and tiers the per-inspection rate by site size since flight day + analysis
-# cost is mostly fixed but per-MW unit economics need volume discount on big
-# sites to win them. See scoping memo D9 for the full breakdown.
+# D9 REVISED 2026-06-30 evening. Original D9 was flat $4/MW/yr +
+# $1500/inspection. The flat per-inspection was leaving real money on big jobs
+# (100MW+ customer pays the same as a 5MW rooftop) and barely covering
+# mobilization on small ones. Revised model raises platform to $6/MW/yr and
+# tiers the per-inspection rate by site size, since flight day + analysis cost
+# is mostly fixed. See scoping memo D9 for the full breakdown.
+#
+# ⚠️ CORRECTED 2026-08-09 — THE COMPETITOR ANCHOR THIS CITED DOES NOT EXIST.
+# The removed text read "still well below Raptor Maps' ~$1.50-3.00/MW", and it
+# justified the $4 -> $6 rise. Raptor Maps publishes NO pricing (enterprise
+# custom quote, confirmed against their site + third-party reviews), so there
+# was no figure to be below. The only public datapoint found is a 2022 forum
+# post — a $300 minimum on a 2 MWdc array, i.e. ~$150/MW one-time — roughly
+# 100x the number that was quoted here. Treat any "$X/MW vs Raptor" claim as
+# unsourced until someone produces a real quote.
+#
+# What IS published (drone-industry surveys, 2025-26 — vendor content
+# marketing, so directional only, not audited): utility-scale full-service
+# aerial thermal runs ~$300-500/MW, with ~$150/MW quoted as the floor for
+# large repeat contracts and $600+/MW for single-site rush work.
+#
+# 🔴 OPEN, NOT A BUG — the per-inspection fee is flat PER SITE, so effective
+# $/MW collapses with size: ~$566/MW at 5 MW, ~$21/MW at 100 MW, ~$8/MW at
+# 500 MW (one inspection/yr). Above ~25 MW that is below every published floor.
+# The volume discount is deliberate, but its depth was set against the bad
+# anchor above and has NOT been re-decided by the owner. Do not "fix" these
+# numbers as a cleanup — repricing is an owner decision.
 _SOLAR_MW_RATE = Decimal("6.00")           # $/MW/year (was 4.00)
 
-# Size-tier per-inspection rate. Bands chosen to match industry-typical
-# breakpoints (Raptor Maps + Heliolytics implied pricing). Volume discount
-# trades unit margin for portfolio velocity on the big accounts.
+# Size-tier per-inspection rate. The bands are a judgement call about where
+# mobilization stops dominating, NOT a match to a competitor's published
+# breakpoints — the earlier claim that they tracked "Raptor Maps + Heliolytics
+# implied pricing" is withdrawn for the reason above. Volume discount trades
+# unit margin for portfolio velocity on the big accounts.
 _SOLAR_PER_INSPECTION_TIERS: list[tuple[float, Decimal]] = [
     (10.0,  Decimal("2800.00")),  # <10 MW   — mobilization dominates
     (50.0,  Decimal("2200.00")),  # 10-50 MW
