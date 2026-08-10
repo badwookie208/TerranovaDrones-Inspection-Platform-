@@ -234,7 +234,7 @@
   
   <div class="headline">
     <div class="label">Estimated Annual Loss Recoverable (P0 + P1)</div>
-    <div class="value">$1,288</div>
+    <div class="value">$1,552</div>
     <div class="note">
       If all P0 (safety) and P1 (urgent) anomalies are repaired at the
       modeled tariff of $0.052/kWh.
@@ -258,10 +258,13 @@
   <div class="kpi"><div class="kpi-num">16</div><div class="kpi-lbl">Anomalies found</div></div>
   <div class="kpi critical"><div class="kpi-num">7</div><div class="kpi-lbl">High severity</div></div>
   <div class="kpi"><div class="kpi-num">16.9 kW</div><div class="kpi-lbl">Affected capacity</div></div>
-  <div class="kpi"><div class="kpi-num">$1,328</div><div class="kpi-lbl">Est. annual revenue loss</div></div>
+  <div class="kpi"><div class="kpi-num">$1,599</div><div class="kpi-lbl">Est. annual revenue loss</div></div>
 </div>
 
-<p class="lead">16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,328 at the modeled tariff of $0.052/kWh.</p>
+<p class="lead">16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,599 at the modeled tariff of $0.052/kWh.</p>
+
+
+
 
 <h2>Findings by class</h2>
 <table class="data">
@@ -274,7 +277,7 @@
     <td><span class="priority-pill priority-P0">P0</span></td>
     <td class="sev-high">High</td>
     <td>15.40</td>
-    <td>$1,210</td>
+    <td>$1,457</td>
   </tr>
 
   <tr>
@@ -283,7 +286,7 @@
     <td><span class="priority-pill priority-P0">P0</span></td>
     <td class="sev-high">High</td>
     <td>0.55</td>
-    <td>$43</td>
+    <td>$52</td>
   </tr>
 
   <tr>
@@ -292,7 +295,7 @@
     <td><span class="priority-pill priority-P0">P0</span></td>
     <td class="sev-high">High</td>
     <td>0.37</td>
-    <td>$29</td>
+    <td>$35</td>
   </tr>
 
   <tr>
@@ -301,7 +304,7 @@
     <td><span class="priority-pill priority-P2">P2</span></td>
     <td class="sev-medium">Medium</td>
     <td>0.33</td>
-    <td>$26</td>
+    <td>$31</td>
   </tr>
 
   <tr>
@@ -310,7 +313,7 @@
     <td><span class="priority-pill priority-P2">P2</span></td>
     <td class="sev-medium">Medium</td>
     <td>0.11</td>
-    <td>$9</td>
+    <td>$10</td>
   </tr>
 
   <tr>
@@ -319,7 +322,7 @@
     <td><span class="priority-pill priority-P1">P1</span></td>
     <td class="sev-medium-high">Medium-High</td>
     <td>0.06</td>
-    <td>$4</td>
+    <td>$5</td>
   </tr>
 
   <tr>
@@ -328,7 +331,7 @@
     <td><span class="priority-pill priority-P1">P1</span></td>
     <td class="sev-medium-high">Medium-High</td>
     <td>0.03</td>
-    <td>$2</td>
+    <td>$3</td>
   </tr>
 
   <tr>
@@ -337,7 +340,7 @@
     <td><span class="priority-pill priority-P2">P2</span></td>
     <td class="sev-medium">Medium</td>
     <td>0.03</td>
-    <td>$2</td>
+    <td>$3</td>
   </tr>
 
   <tr>
@@ -346,7 +349,7 @@
     <td><span class="priority-pill priority-P3">P3</span></td>
     <td class="sev-low">Low</td>
     <td>0.02</td>
-    <td>$1</td>
+    <td>$2</td>
   </tr>
 
   <tr>
@@ -360,28 +363,32 @@
 
 </tbody>
 <tfoot>
-  <tr class="total"><td>Total</td>
+  
+  <tr class="total"><td>Total (reportable)</td>
     <td>16</td>
     <td>&mdash;</td>
     <td>&mdash;</td>
     <td>16.90</td>
-    <td>$1,328</td>
+    <td>$1,599</td>
   </tr>
+
 </tfoot>
 </table>
+
+
 
 <h2>Recommended actions</h2>
 <ol class="actions">
 
-  <li><strong>P1</strong> &mdash; String / combiner outage: 1 affected, 15.4 kW, $1,210/yr (within 14 days)</li>
+  <li><strong>P0</strong> &mdash; String / combiner outage: 1 affected, 15.4 kW, $1,457/yr (within 14 days)</li>
 
-  <li><strong>P2</strong> &mdash; Module outage: 1 affected, 0.6 kW, $43/yr (within 14 days)</li>
+  <li><strong>P0</strong> &mdash; Module outage: 1 affected, 0.6 kW, $52/yr (within 14 days)</li>
 
-  <li><strong>P3</strong> &mdash; Bypass-diode activated (substring): 2 affected, 0.4 kW, $29/yr (within 14 days)</li>
+  <li><strong>P0</strong> &mdash; Bypass-diode activated (substring): 2 affected, 0.4 kW, $35/yr (within 14 days)</li>
 
-  <li><strong>P4</strong> &mdash; Single-cell hotspot: 2 affected, 0.1 kW, $4/yr (within 30 days)</li>
+  <li><strong>P1</strong> &mdash; Single-cell hotspot: 2 affected, 0.1 kW, $5/yr (within 30 days)</li>
 
-  <li><strong>P5</strong> &mdash; Junction box hotspot: 1 affected, 0.0 kW, $2/yr (within 30 days)</li>
+  <li><strong>P1</strong> &mdash; Junction box hotspot: 1 affected, 0.0 kW, $3/yr (within 30 days)</li>
 
 </ol>
 </section>
@@ -415,7 +422,7 @@
   <tr>
     <td>Irradiance (plane of array)</td>
     <td>>= 600 W/m^2</td>
-    <td>920 W/m^2</td>
+    <td>920.0 W/m^2</td>
     <td class="pass">PASS</td>
   </tr>
 
@@ -450,7 +457,7 @@
   <tr>
     <td>Emissivity (PV glass)</td>
     <td>0.85 - 0.90</td>
-    <td>0.88</td>
+    <td>0.88 (reference value; camera setting not recorded)</td>
     <td class="pass">PASS</td>
   </tr>
 
@@ -464,7 +471,7 @@
   <tr><td>Aircraft</td><td>M3T</td></tr>
   <tr><td>Payload</td><td>DJI M3T integrated (Wide + Infrared 640x512)</td></tr>
   <tr><td>Thermal sensor</td><td>Uncooled microbolometer &middot; 640 x 512</td></tr>
-  <tr><td>Emissivity</td><td>0.88 (PV glass)</td></tr>
+  <tr><td>Emissivity</td><td>0.88 (PV glass reference; camera setting not recorded)</td></tr>
   <tr><td>Reflected apparent temperature</td><td>-25 &deg;C</td></tr>
   <tr><td>Flight altitude AGL</td><td>40 m</td></tr>
   <tr><td>Thermal GSD</td><td>4.7 cm/px</td></tr>
@@ -494,8 +501,9 @@
   <td>String / combiner outage</td>
   <td>INV-03 / STR-12</td>
   <td>-11.2 &deg;C</td>
+  
   <td>15.40</td>
-  <td>$1,210</td>
+  <td>$1,457</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
   <td>
     Inverter / combiner electrical check; trace open circuit
@@ -508,8 +516,9 @@
   <td>Module outage</td>
   <td>INV-03 / STR-12 / MOD-04</td>
   <td>-8.5 &deg;C</td>
+  
   <td>0.55</td>
-  <td>$43</td>
+  <td>$52</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
   <td>
     Check MC4 connectors and module junction box
@@ -522,8 +531,9 @@
   <td>Bypass-diode activated (substring)</td>
   <td>INV-05 / STR-07 / MOD-18</td>
   <td>+18.7 &deg;C</td>
+  
   <td>0.18</td>
-  <td>$14</td>
+  <td>$17</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
   <td>
     Replace module; check for shorted diode and substring damage
@@ -536,8 +546,9 @@
   <td>Bypass-diode activated (substring)</td>
   <td>INV-05 / STR-07 / MOD-19</td>
   <td>+22.1 &deg;C</td>
+  
   <td>0.18</td>
-  <td>$14</td>
+  <td>$17</td>
   <td><span class="priority-pill priority-P0">P0</span> <span class="sev-high">High</span></td>
   <td>
     Replace module; check for shorted diode and substring damage
@@ -550,8 +561,9 @@
   <td>Single-cell hotspot</td>
   <td>INV-04 / STR-14 / MOD-22</td>
   <td>+28.4 &deg;C</td>
+  
   <td>0.03</td>
-  <td>$2</td>
+  <td>$3</td>
   <td><span class="priority-pill priority-P1">P1</span> <span class="sev-medium-high">Medium-High</span></td>
   <td>
     Schedule module replacement; possible cell crack or soldering defect
@@ -564,8 +576,9 @@
   <td>Single-cell hotspot</td>
   <td>INV-04 / STR-14 / MOD-31</td>
   <td>+33.6 &deg;C</td>
+  
   <td>0.03</td>
-  <td>$2</td>
+  <td>$3</td>
   <td><span class="priority-pill priority-P1">P1</span> <span class="sev-medium-high">Medium-High</span></td>
   <td>
     Schedule module replacement; possible cell crack or soldering defect
@@ -578,8 +591,9 @@
   <td>Multi-cell hotspot</td>
   <td>INV-02 / STR-21 / MOD-09</td>
   <td>+14.2 &deg;C</td>
+  
   <td>0.06</td>
-  <td>$4</td>
+  <td>$5</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     Replace module within next O&M window
@@ -592,8 +606,9 @@
   <td>Multi-cell hotspot</td>
   <td>INV-02 / STR-21 / MOD-10</td>
   <td>+12.8 &deg;C</td>
+  
   <td>0.06</td>
-  <td>$4</td>
+  <td>$5</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     Replace module within next O&M window
@@ -606,8 +621,9 @@
   <td>Potential Induced Degradation (PID)</td>
   <td>INV-07 / STR-03 / MOD-01</td>
   <td>+4.5 &deg;C</td>
+  
   <td>0.08</td>
-  <td>$7</td>
+  <td>$8</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     PID-mitigation device (PV-Offset); review grounding
@@ -620,8 +636,9 @@
   <td>Potential Induced Degradation (PID)</td>
   <td>INV-07 / STR-03 / MOD-02</td>
   <td>+5.1 &deg;C</td>
+  
   <td>0.08</td>
-  <td>$7</td>
+  <td>$8</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     PID-mitigation device (PV-Offset); review grounding
@@ -634,8 +651,9 @@
   <td>Potential Induced Degradation (PID)</td>
   <td>INV-07 / STR-03 / MOD-03</td>
   <td>+3.8 &deg;C</td>
+  
   <td>0.08</td>
-  <td>$7</td>
+  <td>$8</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     PID-mitigation device (PV-Offset); review grounding
@@ -648,8 +666,9 @@
   <td>Potential Induced Degradation (PID)</td>
   <td>INV-07 / STR-03 / MOD-04</td>
   <td>+4.2 &deg;C</td>
+  
   <td>0.08</td>
-  <td>$7</td>
+  <td>$8</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     PID-mitigation device (PV-Offset); review grounding
@@ -662,8 +681,9 @@
   <td>Junction box hotspot</td>
   <td>INV-01 / STR-08 / MOD-15</td>
   <td>+16.5 &deg;C</td>
+  
   <td>0.03</td>
-  <td>$2</td>
+  <td>$3</td>
   <td><span class="priority-pill priority-P1">P1</span> <span class="sev-medium-high">Medium-High</span></td>
   <td>
     Inspect j-box; replace if connector damaged
@@ -676,6 +696,7 @@
   <td>Soiling / bird dropping</td>
   <td>INV-01 / STR-08 / MOD-25</td>
   <td>+9.7 &deg;C</td>
+  
   <td>0.01</td>
   <td>$1</td>
   <td><span class="priority-pill priority-P3">P3</span> <span class="sev-low">Low</span></td>
@@ -690,8 +711,9 @@
   <td>Vegetation shading</td>
   <td>INV-06 / STR-19 / MOD-12</td>
   <td>+8.3 &deg;C</td>
+  
   <td>0.02</td>
-  <td>$1</td>
+  <td>$2</td>
   <td><span class="priority-pill priority-P3">P3</span> <span class="sev-low">Low</span></td>
   <td>
     Vegetation management
@@ -704,8 +726,9 @@
   <td>Glass crack / delamination</td>
   <td>INV-03 / STR-15 / MOD-07</td>
   <td>+7.2 &deg;C</td>
+  
   <td>0.03</td>
-  <td>$2</td>
+  <td>$3</td>
   <td><span class="priority-pill priority-P2">P2</span> <span class="sev-medium">Medium</span></td>
   <td>
     Replace module; document for warranty claim
@@ -718,6 +741,7 @@
   <td>Reflection artifact (FALSE POSITIVE)</td>
   <td>(unaddressed)</td>
   <td>+24.0 &deg;C</td>
+  
   <td>0.00</td>
   <td>$0</td>
   <td><span class="priority-pill priority-P3">P3</span> <span class="sev-reject">Reject</span></td>
@@ -749,7 +773,7 @@
     <div class="meta">
       INV-03 / STR-12
       &middot; &Delta;T -11.2&deg;C
-      &middot; $1,210/yr
+      &middot; $1,457/yr
       &middot; (32.105400, -102.589100)
     </div>
     <div class="images">
@@ -788,7 +812,7 @@
     <div class="meta">
       INV-03 / STR-12 / MOD-04
       &middot; &Delta;T -8.5&deg;C
-      &middot; $43/yr
+      &middot; $52/yr
       &middot; (32.105100, -102.589400)
     </div>
     <div class="images">
@@ -827,7 +851,7 @@
     <div class="meta">
       INV-05 / STR-07 / MOD-18
       &middot; &Delta;T +18.7&deg;C
-      &middot; $14/yr
+      &middot; $17/yr
       &middot; (32.106200, -102.587200)
     </div>
     <div class="images">
@@ -866,7 +890,7 @@
     <div class="meta">
       INV-05 / STR-07 / MOD-19
       &middot; &Delta;T +22.1&deg;C
-      &middot; $14/yr
+      &middot; $17/yr
       &middot; (32.106200, -102.587100)
     </div>
     <div class="images">
@@ -905,7 +929,7 @@
     <div class="meta">
       INV-04 / STR-14 / MOD-22
       &middot; &Delta;T +28.4&deg;C
-      &middot; $2/yr
+      &middot; $3/yr
       &middot; (32.105800, -102.588000)
     </div>
     <div class="images">
@@ -944,7 +968,7 @@
     <div class="meta">
       INV-04 / STR-14 / MOD-31
       &middot; &Delta;T +33.6&deg;C
-      &middot; $2/yr
+      &middot; $3/yr
       &middot; (32.105500, -102.588300)
     </div>
     <div class="images">
@@ -983,7 +1007,7 @@
     <div class="meta">
       INV-02 / STR-21 / MOD-09
       &middot; &Delta;T +14.2&deg;C
-      &middot; $4/yr
+      &middot; $5/yr
       &middot; (32.104900, -102.590100)
     </div>
     <div class="images">
@@ -1022,7 +1046,7 @@
     <div class="meta">
       INV-02 / STR-21 / MOD-10
       &middot; &Delta;T +12.8&deg;C
-      &middot; $4/yr
+      &middot; $5/yr
       &middot; (32.104600, -102.590300)
     </div>
     <div class="images">
@@ -1061,7 +1085,7 @@
     <div class="meta">
       INV-07 / STR-03 / MOD-01
       &middot; &Delta;T +4.5&deg;C
-      &middot; $7/yr
+      &middot; $8/yr
       &middot; (32.106800, -102.585100)
     </div>
     <div class="images">
@@ -1100,7 +1124,7 @@
     <div class="meta">
       INV-07 / STR-03 / MOD-02
       &middot; &Delta;T +5.1&deg;C
-      &middot; $7/yr
+      &middot; $8/yr
       &middot; (32.106700, -102.585200)
     </div>
     <div class="images">
@@ -1139,7 +1163,7 @@
     <div class="meta">
       INV-07 / STR-03 / MOD-03
       &middot; &Delta;T +3.8&deg;C
-      &middot; $7/yr
+      &middot; $8/yr
       &middot; (32.106700, -102.585300)
     </div>
     <div class="images">
@@ -1178,7 +1202,7 @@
     <div class="meta">
       INV-07 / STR-03 / MOD-04
       &middot; &Delta;T +4.2&deg;C
-      &middot; $7/yr
+      &middot; $8/yr
       &middot; (32.106600, -102.585400)
     </div>
     <div class="images">
@@ -1217,7 +1241,7 @@
     <div class="meta">
       INV-01 / STR-08 / MOD-15
       &middot; &Delta;T +16.5&deg;C
-      &middot; $2/yr
+      &middot; $3/yr
       &middot; (32.104200, -102.591500)
     </div>
     <div class="images">
@@ -1295,7 +1319,7 @@
     <div class="meta">
       INV-06 / STR-19 / MOD-12
       &middot; &Delta;T +8.3&deg;C
-      &middot; $1/yr
+      &middot; $2/yr
       &middot; (32.106400, -102.586700)
     </div>
     <div class="images">
@@ -1334,7 +1358,7 @@
     <div class="meta">
       INV-03 / STR-15 / MOD-07
       &middot; &Delta;T +7.2&deg;C
-      &middot; $2/yr
+      &middot; $3/yr
       &middot; (32.105200, -102.589700)
     </div>
     <div class="images">
@@ -1434,11 +1458,14 @@
 <thead><tr><th>Input</th><th>Value</th></tr></thead>
 <tbody>
   <tr><td>Module rated power (nameplate)</td><td>550 W</td></tr>
-  <tr><td>Specific yield (site)</td><td>1820 kWh/kW/yr</td></tr>
+  <tr><td>Specific yield (site), as delivered AC energy</td><td>1820 kWh/kW/yr</td></tr>
+  <tr><td>Performance ratio <em>(already contained in the specific yield above &mdash; not applied a second time)</em></td><td>0.83</td></tr>
   <tr><td>Tariff / PPA rate</td><td>$0.052/kWh</td></tr>
-  <tr><td>Performance ratio</td><td>0.83</td></tr>
 </tbody>
 </table>
+<p class="footnote">Annual loss per anomaly = affected DC kW &times; specific yield &times; tariff. The
+performance ratio is listed because it identifies which figure the specific yield is &mdash; delivered
+energy per installed kW, not a DC-ideal resource figure &mdash; and is therefore already accounted for.</p>
 <p class="footnote">Production loss is an engineering estimate. Customers with module-level monitoring should
 cross-validate against measured data. Terranova Drones offers a paid validation service that reconciles
 this estimate against site SCADA &mdash; contact us for details.</p>
