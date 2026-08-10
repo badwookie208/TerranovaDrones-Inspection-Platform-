@@ -16,6 +16,7 @@ Run:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import random
@@ -108,7 +109,7 @@ def _generate_rgb_thumbnail(anomaly: ClassifiedAnomaly, output_path: Path) -> No
     img = Image.new("RGB", (300, 200), color=(150, 160, 170))  # gravel/dirt background
     _draw_panel_grid(img, panel_color=(30, 50, 90), grid_color=(70, 90, 130))
     # Subtle JPEG-like compression noise via gaussian blur on a noise overlay.
-    rng = random.Random(hash(anomaly.id) & 0xFFFF)
+    rng = random.Random(_stable_hash(anomaly.id) & 0xFFFF)
     noise = Image.new("RGB", (300, 200))
     noise_arr = np.array(noise)
     noise_arr += rng.randint(0, 15)
@@ -187,12 +188,32 @@ def _generate_thermal_thumbnail(anomaly: ClassifiedAnomaly, output_path: Path) -
     img.save(output_path, format="PNG", optimize=True)
 
 
+def _stable_hash(text: str) -> int:
+    """A hash that is identical in EVERY process. Not `hash()`.
+
+    🔴 Python randomises `hash()` for str per process via PYTHONHASHSEED, so
+    seeding anything from it makes the output non-deterministic across runs.
+    This script seeded BOTH the RGB noise and the hotspot position from it, so
+    every regeneration rewrote all 27 thumbnails with visually different
+    content — 27 tracked binaries churning for no reason, which is why #607 had
+    to restore them and re-render the PDF against the restored images.
+
+    ⚠️ `_spot_position`'s docstring CLAIMED determinism while doing this. The
+    hotspot moved to a different grid cell on every run, under a comment
+    asserting it did not.
+
+    sha256 is not for security here — any stable digest would do. It is for the
+    one property `hash()` lacks: the same answer tomorrow.
+    """
+    return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
+
+
 def _spot_position(anomaly: ClassifiedAnomaly) -> tuple[int, int]:
     """Deterministic 'where on the array is this anomaly' from the anomaly id.
 
     Returns (column, row) in a 6×4 grid.
     """
-    h = hash(anomaly.id)
+    h = _stable_hash(anomaly.id)
     col = abs(h >> 4) % 6
     row = abs(h >> 12) % 4
     return col, row
