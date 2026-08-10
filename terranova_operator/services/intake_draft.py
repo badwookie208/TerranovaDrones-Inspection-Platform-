@@ -674,6 +674,23 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     out.setdefault("acquisition", {})
     out.setdefault("terra_exports", {})
 
+    # 🔴 REGULATORY. The GUI captures the vertical and this function used to
+    # DROP it, so every site.toml the operator app has ever written lacks
+    # `[identity].vertical`. `resolve_sensitivity_class_for_site` then falls
+    # through to DEFAULT_SENSITIVITY_CLASS = "farmer_confidential", which IS in
+    # `_CLOUD_ALLOWED_CLASSES` — so a SUBSTATION job was classified non-BCSI and
+    # its context became eligible to route to the cloud API. Substation imagery
+    # is BCSI under NERC CIP; methane is CEII. Both must be refused.
+    #
+    # Fourth instance of the write/read asymmetry after #555/#563/#564: one side
+    # captures a value and the other reads a different key, or none at all.
+    #
+    # ⚠️ Written UNCONDITIONALLY, not `if draft.vertical`. The dataclass default
+    # is "solar", so a falsy guard could not distinguish "operator chose solar"
+    # from "nothing set" — and the absent case is exactly the hole being closed.
+    out.setdefault("identity", {})
+    out["identity"]["vertical"] = (draft.vertical or "solar").strip().lower()
+
     if draft.short_id:
         out["site"]["short_id"] = draft.short_id
     if draft.site_name:

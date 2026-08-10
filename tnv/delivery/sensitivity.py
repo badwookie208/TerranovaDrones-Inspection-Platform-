@@ -37,6 +37,33 @@ VERTICAL_SENSITIVITY_DEFAULT: dict[str, str] = {
 #: default kwarg.
 DEFAULT_SENSITIVITY_CLASS = "farmer_confidential"
 
+#: Top-level ``site.toml`` blocks that identify a vertical STRUCTURALLY, for
+#: files written before ``[identity].vertical`` was persisted.
+#:
+#: ⚠️ ONLY the sensitive verticals are listed, deliberately. The job here is to
+#: stop a BCSI/CEII site being mistaken for a cloud-eligible one; it is NOT to
+#: guess "solar", which is already the default and needs no help. Adding a
+#: ``solar`` marker would widen the blast radius of a wrong inference in the one
+#: direction that matters.
+_STRUCTURAL_VERTICAL_MARKERS: dict[str, str] = {
+    "substation": "substation",
+    "methane": "methane",
+}
+
+
+def infer_vertical_from_structure(site_cfg: dict) -> str | None:
+    """Infer the vertical from a vertical-specific ``site.toml`` block.
+
+    Returns ``None`` when nothing identifies the site, so the caller keeps its
+    own default rather than this function inventing one.
+    """
+    if not isinstance(site_cfg, dict):
+        return None
+    for block, vertical in _STRUCTURAL_VERTICAL_MARKERS.items():
+        if isinstance(site_cfg.get(block), dict):
+            return vertical
+    return None
+
 
 def resolve_sensitivity_class_for_site(site_cfg: dict) -> str:
     """Resolve sensitivity_class from parsed `site.toml` data.
@@ -47,10 +74,27 @@ def resolve_sensitivity_class_for_site(site_cfg: dict) -> str:
     2. Vertical-based default from
        :data:`VERTICAL_SENSITIVITY_DEFAULT` (read from
        ``[identity].vertical``).
-    3. :data:`DEFAULT_SENSITIVITY_CLASS`.
+    3. **Structural inference** from a vertical-specific block — see
+       :data:`_STRUCTURAL_VERTICAL_MARKERS`.
+    4. :data:`DEFAULT_SENSITIVITY_CLASS`.
 
     Pure function; no IO. Best-effort on garbage input — non-dict
     sections fall through to the default rather than raising.
+
+    🔴 WHY STEP 3 EXISTS. Until 2026-08-10 the operator app captured the
+    vertical at intake and dropped it on promote, so **every site.toml ever
+    written by the GUI lacks** ``[identity].vertical`` — checked: all 20 in
+    ``sites/``, including ``example-substation``. Those files fell to step 4,
+    ``farmer_confidential``, which is inside
+    ``tnv.ai.client._CLOUD_ALLOWED_CLASSES`` — so a SUBSTATION site was
+    classified non-BCSI and its context was eligible to route to the cloud API.
+    Substation imagery is BCSI under NERC CIP; methane is CEII.
+
+    Writing the key fixes new sites; it does nothing for the ones already on
+    disk. Step 3 does, and it is inference from a RECORDED FACT rather than a
+    guess: a substation site carries a ``[substation]`` block because the
+    substation pipeline needs it. Verified against all 20 site.toml files —
+    exactly the two non-solar examples match, zero false positives.
     """
     security = site_cfg.get("security") if isinstance(site_cfg, dict) else None
     if isinstance(security, dict):
@@ -64,4 +108,9 @@ def resolve_sensitivity_class_for_site(site_cfg: dict) -> str:
             mapped = VERTICAL_SENSITIVITY_DEFAULT.get(vertical.strip().lower())
             if mapped:
                 return mapped
+    structural = infer_vertical_from_structure(site_cfg)
+    if structural:
+        mapped = VERTICAL_SENSITIVITY_DEFAULT.get(structural)
+        if mapped:
+            return mapped
     return DEFAULT_SENSITIVITY_CLASS
