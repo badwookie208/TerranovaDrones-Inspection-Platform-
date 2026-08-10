@@ -13,13 +13,23 @@ tests). This file covers the Streamlit integration surface.
 """
 
 import sys
+from pathlib import Path
 
 import pytest
 
 from streamlit.testing.v1 import AppTest
 
 
-APP_PATH = "frontend/customer_demo_app.py"
+#: 🔴 ABSOLUTE, AND THAT IS THE POINT. This was the relative string
+#: ``"frontend/customer_demo_app.py"``, which only resolved when pytest happened
+#: to be invoked from the repo root. Streamlit 1.61.1 changed how
+#: ``AppTest.from_file`` resolves a relative path and all 8 tests in this file
+#: broke with ``AppTest script not found`` — a failure that names the symptom
+#: and not the cause, on a dependency bump that had nothing to do with them.
+#:
+#: Anchoring to ``__file__`` makes it independent of the working directory and
+#: of whatever resolution rule Streamlit uses next.
+APP_PATH = str(Path(__file__).resolve().parents[1] / "frontend" / "customer_demo_app.py")
 ALL_STEPS = [
     "Welcome",
     "1. Asset",
@@ -32,7 +42,16 @@ ALL_STEPS = [
 
 
 def _fresh_app() -> AppTest:
-    """Return a fresh AppTest instance with a generous timeout for Folium imports."""
+    """Return a fresh AppTest instance with a generous timeout for Folium imports.
+
+    ⚠️ The existence check is deliberate. Streamlit reports a missing script as
+    ``AppTest script not found at <path>``, which reads like a Streamlit problem;
+    asserting here says plainly that the repo layout moved or the path is wrong.
+    """
+    assert Path(APP_PATH).is_file(), (
+        f"demo app not found at {APP_PATH!r} — the app moved, or APP_PATH is no "
+        f"longer anchored to the repo root"
+    )
     return AppTest.from_file(APP_PATH, default_timeout=60)
 
 
