@@ -155,14 +155,43 @@ def test_conditions_table_has_six_rows() -> None:
     assert len(rows) == 6
 
 
-def test_conditions_table_zero_values_fail(tmp_path) -> None:
-    """Pre-flight default site.toml has zeros — every quantitative row should fail."""
+def test_conditions_table_missing_values_fail(tmp_path) -> None:
+    """An EMPTY ``[acquisition]`` means nothing was recorded — every
+    quantitative row must fail.
+
+    🔴 THIS TEST USED TO ASSERT THE BUG::
+
+        # Wind rows pass because 0 <= max — that's a "no wind" reading, not a defect.
+        assert by_param["Wind speed (average)"]["passed"] is True
+
+    The fixture is ``{"acquisition": {}}`` — ABSENT, not a recorded zero — so the
+    comment described a reading that does not exist. That is the conflation
+    itself: ``.get(key, 0)`` turned "nobody measured the wind" into "the wind
+    measured 0 m/s", and because wind is a MAXIMUM threshold the invented zero
+    was the best possible score. IEC TS 62446-3 REQUIRES wind to be measured, so
+    the row printed a non-conformance as conformant.
+
+    The genuine "no wind is not a defect" case is a RECORDED 0.0, which still
+    passes — see the test below and ``tests/test_wind_rows_fail_closed.py``.
+    """
     rows = _build_conditions_table({"acquisition": {}}, find_repo_root())
     by_param = {r["parameter"]: r for r in rows}
     assert by_param["Irradiance (plane of array)"]["passed"] is False
     assert by_param["Reflected apparent temperature"]["passed"] is False
-    # Wind rows pass because 0 <= max — that's a "no wind" reading, not a defect.
+    assert by_param["Wind speed (average)"]["passed"] is False
+    assert by_param["Wind gust"]["passed"] is False
+
+
+def test_a_recorded_dead_calm_still_passes() -> None:
+    """The distinction the test above turns on: a RECORDED 0.0 is a
+    measurement, and dead calm is the ideal condition for thermography."""
+    rows = _build_conditions_table(
+        {"acquisition": {"wind_avg_m_per_s": 0.0, "wind_gust_m_per_s": 0.0}},
+        find_repo_root(),
+    )
+    by_param = {r["parameter"]: r for r in rows}
     assert by_param["Wind speed (average)"]["passed"] is True
+    assert by_param["Wind gust"]["passed"] is True
 
 
 def test_conditions_table_passes_in_range_values() -> None:
