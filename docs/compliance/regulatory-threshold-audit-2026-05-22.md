@@ -47,7 +47,7 @@ incident-volume threshold.
 | `wind_avg_max_m_per_s` | 4.0 | **CONFIRMED** as tightened | IEC §6.2 nominal ceiling is ~7.8 m/s; 4 m/s is a tighter quantitative-thermography platform default consistent with IEA PVPS T13-10 |
 | `wind_gust_max_m_per_s` | 8.0 | **TODO** flagged | No IEC gust-specific value |
 | `sun_elevation_min_deg` | 30.0 | **CONFIRMED** | IEC TS 62446-3:2017 §6.2 (via independent commentary) |
-| `emissivity_pv_glass` | 0.88 | **CONFIRMED** | ASTM E1933 glass emissivity range; conventional AR-coated PV value |
+| `emissivity_pv_glass` | 0.88 | **CONFIRMED (source corrected 2026-08-09)** | IEC TS 62446-3: 0.85-0.90 representative for measurement perpendicular to the module; 0.88 is a mid-band AR-coated value. ⚠️ This row originally cited an "ASTM E1933 glass emissivity range" — **E1933 contains no materials table**; it is a Standard Practice for MEASURING AND COMPENSATING FOR emissivity, whose scope says its values "are defined only in terms of the procedure". The VALUE was right and the SOURCE was wrong, so this row read CONFIRMED while confirming nothing. |
 | anomaly_classes ΔT bins | various | **NOT TOUCHED** | Existing values appear consistent with IEA PVPS T13-10 typical reporting; full IEC TS 62446-3 Annex B confirmation requires paywalled standard access. TODO: human reviewer pull IEC TS 62446-3:2017 and confirm the per-class ΔT ranges in this file against Annex B / Table B.1. |
 
 Confirmed = 4; corrected = 0; TODO = 3 (preferred-irradiance, gust ceiling,

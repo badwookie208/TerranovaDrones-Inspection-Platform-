@@ -45,7 +45,8 @@ logger = logging.getLogger(__name__)
 DRAFT_FILENAME = ".intake-draft.toml"
 
 # Aligned with config/iec_thresholds.toml: emissivity_pv_glass = 0.88
-# (AR-coated soda-lime glass, ASTM E1933 typical). detect.py's 0.85 fallback
+# (AR-coated soda-lime glass; IEC TS 62446-3 gives 0.85-0.90 perpendicular).
+# detect.py's 0.85 fallback
 # is intentionally not aligned in this PR; PR β reconciles by reading the
 # IEC threshold directly.
 DEFAULT_EMISSIVITY_PV_GLASS = 0.88

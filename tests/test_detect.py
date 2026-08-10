@@ -575,7 +575,7 @@ def test_build_calibration_defaults_emissivity_to_iec_pv_glass(tmp_path) -> None
     """With no [acquisition].emissivity and no [detect].emissivity,
     _build_calibration reads emissivity_pv_glass from iec_thresholds.toml.
     The repo's config/iec_thresholds.toml ships 0.88 (AR-coated PV glass,
-    ASTM E1933) — this is the post-arc default that supersedes the old
+    IEC TS 62446-3) — this is the post-arc default that supersedes the old
     0.85 literal."""
     cal = _build_calibration({"acquisition": {}}, {}, tmp_path)
     assert cal.emissivity == 0.88

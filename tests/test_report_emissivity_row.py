@@ -179,3 +179,89 @@ def test_the_two_tables_cannot_contradict_each_other():
             f"acq={acq}: conditions table says {row_value}, "
             f"equipment table says {cell_value}"
         )
+
+
+# --------------------------------------------------------------------------- #
+# The BAND and its SOURCE (2026-08-09)                                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_band_is_the_iec_perpendicular_band():
+    """0.85-0.90 is what IEC TS 62446-3 gives for measurement PERPENDICULAR to
+    the module, which is the geometry IEC specifies for imaging.
+
+    Pinned as values, not just as behaviour: an audit once marked this
+    CONFIRMED against a source that does not contain it, so the numbers are
+    worth stating where a reader will see them.
+    """
+    import tomllib
+    from pathlib import Path
+
+    cfg = tomllib.loads(
+        (Path(__file__).resolve().parent.parent / "config" / "iec_thresholds.toml")
+        .read_text(encoding="utf-8")
+    )["acquisition"]
+
+    assert cfg["emissivity_pv_min"] == 0.85
+    assert cfg["emissivity_pv_max"] == 0.90
+    # The reference value must sit inside the band it is checked against.
+    assert cfg["emissivity_pv_min"] <= cfg["emissivity_pv_glass"] <= cfg["emissivity_pv_max"]
+
+
+def test_no_file_attributes_a_glass_emissivity_range_to_astm_e1933():
+    """🔴 REGRESSION PIN FOR A MISATTRIBUTED STANDARD.
+
+    Four files claimed the 0.85-0.94 glass range came from ASTM E1933, and the
+    2026-05-22 threshold audit marked the value CONFIRMED on that basis.
+    **E1933 contains no materials table**: it is a Standard Practice for
+    MEASURING AND COMPENSATING FOR emissivity with an IR radiometer, and its
+    scope says its emissivity values "are defined only in terms of the
+    procedure". The value was right; the citation was not, so the row read
+    CONFIRMED while confirming nothing.
+
+    ⚠️ This guards the CLAIM SHAPE, not the string "E1933" — the corrected note
+    in iec_thresholds.toml names the standard in order to explain why it is the
+    wrong source, and must keep being allowed to.
+    """
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    bad = re.compile(r"ASTM\s+E1933[^.\n]{0,40}(typical|range|glass emissivity)",
+                     re.IGNORECASE)
+
+    # 🔴 THIS FILE IS EXCLUDED, and that exclusion is load-bearing. It contains
+    # the offending phrases as CANARY FIXTURES below; without the skip the guard
+    # matches its own test data and fails permanently — the mirror image of the
+    # bug where a corpus contains the very lines its keys were extracted from.
+    self_path = Path(__file__).resolve()
+
+    offenders = []
+    for sub in ("tnv", "config", "terranova_operator", "tests", "thermography"):
+        for p in (repo / sub).rglob("*"):
+            if p.suffix not in {".py", ".toml", ".md"} or "__pycache__" in str(p):
+                continue
+            if p.resolve() == self_path:
+                continue
+            for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if bad.search(line):
+                    offenders.append(f"{p.relative_to(repo)}:{i}: {line.strip()}")
+
+    assert not offenders, (
+        "ASTM E1933 is cited as a source of glass emissivity values again:\n  "
+        + "\n  ".join(offenders)
+        + "\nE1933 is a measurement PROCEDURE. The band's source is IEC TS 62446-3."
+    )
+
+
+def test_the_guard_can_actually_fire():
+    """Canary: the detector must be able to return BOTH answers, or the test
+    above is a green light that checks nothing."""
+    import re
+    bad = re.compile(r"ASTM\s+E1933[^.\n]{0,40}(typical|range|glass emissivity)",
+                     re.IGNORECASE)
+    assert bad.search("emissivity 0.88 for AR-coated PV glass (ASTM E1933 typical)")
+    assert bad.search("ASTM E1933 glass emissivity range; conventional value")
+    # ...and must NOT fire on the corrected note, which names the standard in
+    # order to reject it.
+    assert not bad.search("the 0.85-0.94 figure was attributed to ASTM E1933, which")

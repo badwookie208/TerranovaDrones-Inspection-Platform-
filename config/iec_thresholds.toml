@@ -15,11 +15,26 @@
 #   - sun_elevation_min_deg = 30.0: CONFIRMED against IEC TS 62446-3:2017
 #     §6.2 quoted in independent commentary (sub-30° BRDF and reflected-
 #     sky-pattern issues degrade reflectance-corrected thermography).
-#   - emissivity_pv_glass = 0.88: CONFIRMED against typical anti-reflective-
-#     coated soda-lime glass emissivity tables (ASTM E1933 emissivity ranges
-#     for glass surfaces 0.85-0.94; mid-band PV glass with AR coating
-#     conventionally taken as ~0.88). Operator MAY override per-module
-#     when the module datasheet specifies a different ε.
+#   - emissivity_pv_glass = 0.88: CONFIRMED against IEC TS 62446-3, which gives
+#     0.85-0.90 as representative for measurement PERPENDICULAR to the module;
+#     0.88 is a mid-band AR-coated value. Operator MAY override per-module when
+#     the module datasheet specifies a different ε.
+#
+#     🔴 CITATION CORRECTED 2026-08-09. This note previously read "ASTM E1933
+#     emissivity ranges for glass surfaces 0.85-0.94", and the 2026-05-22
+#     threshold audit marked the value CONFIRMED on that basis. ASTM E1933
+#     CONTAINS NO SUCH RANGE: it is a Standard Practice for MEASURING AND
+#     COMPENSATING FOR emissivity with an IR radiometer — a procedure, not a
+#     materials table — and its own scope states that emissivity values in it
+#     "are defined only in terms of the procedure". The wider 0.85-0.94 band
+#     therefore had no source, and its apparent conflict with the 0.85-0.90 the
+#     report prints was never a compliance question. See the resolved TODO below.
+#
+#     ⚠️ ε for module glass is strongly VIEWING-ANGLE dependent — roughly 0.85
+#     at 90-50 deg, ~0.80 at 45-35 deg, ~0.7 near 25 deg. IEC TS 62446-3
+#     specifies imaging at 90 deg, which is why the perpendicular band is the
+#     applicable one. An off-nadir survey would need a different VALUE, not a
+#     wider band.
 #   - irradiance_preferred_w_per_m2 = 700: PLATFORM-INTERNAL preference for
 #     diode/PID detection sensitivity; NOT codified in IEC TS 62446-3.
 #     TODO: confirm against IEA PVPS T13-10 "preferred conditions" table
@@ -35,15 +50,21 @@ wind_avg_max_m_per_s             = 4.0   # IEC TS 62446-3:2017 §6.2 quantitativ
 wind_gust_max_m_per_s            = 8.0   # PLATFORM-INTERNAL; TODO confirm vs IEA PVPS T13-10
 sun_elevation_min_deg            = 30.0  # IEC TS 62446-3:2017 §6.2 (confirmed via independent commentary)
 module_stabilization_min_minutes = 15
-emissivity_pv_glass              = 0.88  # AR-coated soda-lime glass; ASTM E1933 typical (confirmed)
+emissivity_pv_glass              = 0.88  # AR-coated soda-lime glass; IEC TS 62446-3 perpendicular band 0.85-0.90 (confirmed)
 # The conformance BAND. Previously these two numbers existed only as the
 # literal string "0.85 - 0.90" inside tnv/report.py, next to a `passed: True`
 # that compared nothing to them. Sourced here so the number the report PRINTS
 # and the number it CHECKS cannot drift apart.
-# TODO(owner): the note above cites ASTM E1933 glass emissivity as 0.85-0.94,
-# which is WIDER than the 0.85-0.90 the report has always claimed. 0.90 is kept
-# to leave the customer-facing claim exactly as it was; widening it is a
-# compliance decision, not a code one.
+# ✅ RESOLVED 2026-08-09 — the TODO(owner) here asked whether to WIDEN this to
+# 0.85-0.94 to match the note above. The answer is no, and there was never a
+# decision to make: the 0.85-0.94 figure was attributed to ASTM E1933, which
+# contains no material emissivity table at all (see the corrected note above).
+#
+# 0.85-0.90 is what IEC TS 62446-3 — the standard this report is written
+# against — gives for measurement perpendicular to the module, which is the
+# geometry IEC specifies. So the band the report has always printed is correct
+# and is now sourced to the right standard. Widening it would have LOOSENED a
+# conformance check on the strength of a citation that does not exist.
 emissivity_pv_min                = 0.85
 emissivity_pv_max                = 0.90
 solar_noon_window_hours          = 3      # +/- this many hours of solar noon

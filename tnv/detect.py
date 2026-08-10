@@ -87,7 +87,7 @@ from .irradiance import resolve_irradiance_w_per_m2  # noqa: E402
 
 # Final emissivity fallback if neither [acquisition].emissivity nor
 # [detect].emissivity is present in site.toml AND iec_thresholds.toml can't
-# be found / is malformed. The IEC TS 62446-3 / ASTM E1933 AR-coated PV-glass
+# be found / is malformed. The IEC TS 62446-3 AR-coated PV-glass
 # value lives in config/iec_thresholds.toml; this literal is the last-resort
 # safety net only.
 _EMISSIVITY_HARD_FALLBACK = 0.88
