@@ -110,31 +110,34 @@ def test_junk_is_treated_as_not_recorded_not_as_zero(junk):
 
 
 # --------------------------------------------------------------------------- #
-# What is NOT fixed here, pinned so it cannot be mistaken for verified         #
+# Was NOT fixed here; RESOLVED 2026-08-09 — the handoff below worked        #
 # --------------------------------------------------------------------------- #
 
 
-def test_stabilization_row_is_still_an_unchecked_assertion(tmp_path):
-    """⚠️ CHARACTERISATION TEST — pins a KNOWN GAP, not a fix.
+def test_stabilization_row_no_longer_asserts_an_unverified_confirmation(tmp_path):
+    """✅ RESOLVED 2026-08-09 — replaces the characterisation test that pinned
+    this gap.
 
-    "Module thermal stabilization" reports "Confirmed by operator / PASSED" and
-    nothing anywhere captures such a confirmation. It is the same family as the
-    emissivity bug above and as the fabricated sun elevation (#571): a condition
-    reported as verified that was never verified.
+    The old test asserted ``stab["measured"] == "Confirmed by operator"`` and
+    documented a KNOWN GAP: the row claimed a confirmation nothing captured, so
+    every report PASSED it unconditionally. Its own docstring said *"if someone
+    implements it, this test fails and should be replaced by the real
+    assertion"* — which is exactly what happened. That handoff is the reason the
+    finding did not quietly rot, and is worth copying.
 
-    Left alone deliberately — capturing it changes what the operator is asked to
-    do at intake, which is an owner decision rather than a code fix. If someone
-    implements it, this test fails and should be replaced by the real assertion.
+    The row now reads ``[pre_flight_gate]`` and reports one of three states.
+    Full coverage is in ``tests/test_stabilization_attestation.py``; this keeps
+    the audit's own thread intact by asserting the headline fact here: **with
+    nothing recorded, the row neither claims a confirmation nor passes.**
     """
     from tnv.report import _build_conditions_table
 
     rows = _build_conditions_table({"acquisition": {}}, tmp_path)
     stab = _find(rows, "Module thermal stabilization")
-    assert stab["measured"] == "Confirmed by operator"
-    assert stab["passed"] is True, (
-        "the stabilization row became conditional — good; replace this "
-        "characterisation test with the real assertion"
-    )
+
+    assert stab["measured"] != "Confirmed by operator"
+    assert stab["measured"] == "Not recorded"
+    assert stab["passed"] is False
 
 
 # --------------------------------------------------------------------------- #
