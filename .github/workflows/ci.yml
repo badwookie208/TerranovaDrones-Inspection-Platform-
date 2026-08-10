@@ -1,24 +1,97 @@
 name: CI
 
+# 🔴 NO `paths-ignore` HERE, DELIBERATELY — it is what created the duplicate-
+# check bug this file used to have. `paths-ignore` meant a docs-only PR got no
+# required checks at all and branch protection blocked it forever, so a
+# companion workflow (`docs-only.yml`) declared THE SAME FIVE CHECK NAMES and
+# echoed them green in ~10 seconds.
+#
+# The trap was the MIXED case. GitHub's `paths:` filter fires when ANY matching
+# file changed, so it cannot express "only docs changed" — a PR touching code
+# AND a .md triggered both workflows, and both reported under identical names.
+# `gh pr checks` then showed two "pytest (terranova/backend ...)" rows, one of
+# which had run nothing: 170 log lines against ~10,700. That is not a
+# theoretical hazard; on 2026-08-09 it caused a PR with 7 failing backend tests
+# to be reported as green. Worse, re-running the companion workflow after a
+# real failure would have made the empty run the LATEST report for every
+# required check.
+#
+# So: this workflow always runs, and the `changes` job below decides whether
+# the expensive STEPS execute. Gating steps rather than jobs is the point — an
+# `if:` on the job reports the check as "skipped", whose interaction with
+# required status checks is exactly the subtlety that caused the original bug.
+# Every check name reports exactly once, always, and a docs-only PR gets fast
+# green no-ops instead of a second workflow pretending to be this one.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'compliance/**'
-      - '**/*.md'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'compliance/**'
-      - '**/*.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    # Not a required check — its only job is to answer "did anything outside
+    # docs/compliance/markdown change?" for the jobs that are.
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Full history: the PR diff is computed against the merge base, which
+          # a shallow clone does not contain.
+          fetch-depth: 0
+
+      - name: Decide whether any code changed
+        id: filter
+        shell: bash
+        run: |
+          set -uo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="origin/${{ github.base_ref }}"
+            files=$(git diff --name-only "$base"...HEAD || true)
+          else
+            before="${{ github.event.before }}"
+            if [ -n "$before" ] \
+               && [ "$before" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              files=$(git diff --name-only "$before" "${{ github.sha }}" || true)
+            else
+              # First push on a branch, or a force-push that orphaned `before`.
+              files=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+            fi
+          fi
+
+          echo "--- changed files ---"
+          echo "$files"
+          echo "---------------------"
+
+          # ⚠️ FAIL OPEN, NOT CLOSED. If the diff came back empty we do not know
+          # that nothing changed — we know the detection did not work (shallow
+          # clone, orphaned SHA, workflow_dispatch with no diff). Treating
+          # "unknown" as "docs-only" would silently skip the entire suite, which
+          # is the failure this whole rewrite exists to remove.
+          if [ -z "$files" ]; then
+            echo "no diff resolved — running everything"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if echo "$files" | grep -qvE '^(docs/.*|compliance/.*|.*\.md)$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report the decision
+        run: echo "code changed = ${{ steps.filter.outputs.code }}"
+
   test:
     # Three shards (PR #74): operator + process_worker + tnv.
     # The Windows pytest job has been intermittently aborting at
@@ -34,6 +107,7 @@ jobs:
     # operator suite. `shard` selects which subset of tests runs.
     name: pytest (${{ matrix.shard }} / ${{ matrix.python-version }} / ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
@@ -53,15 +127,17 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Show installed versions (audit-trail)
+        if: needs.changes.outputs.code == 'true'
         run: pip list
 
       - name: Run pytest (operator shard, minus test_process_worker)
-        if: matrix.shard == 'operator'
+        if: needs.changes.outputs.code == 'true' && matrix.shard == 'operator'
         env:
           # Operator HMI tests under tests/operator/ drive PySide6 widgets;
           # the Windows runner has no display, so force the offscreen Qt
@@ -77,7 +153,7 @@ jobs:
         run: pytest tests/operator --ignore=tests/operator/test_process_worker.py --verbose --tb=long
 
       - name: Run pytest (process_worker shard)
-        if: matrix.shard == 'process_worker'
+        if: needs.changes.outputs.code == 'true' && matrix.shard == 'process_worker'
         env:
           # The test_process_worker.py file alone — isolated so the
           # known per-test QThread shell leak (PRs #61/#62/#72) can't
@@ -90,7 +166,7 @@ jobs:
         run: pytest tests/operator/test_process_worker.py --verbose --tb=long
 
       - name: Run pytest (tnv shard)
-        if: matrix.shard == 'tnv'
+        if: needs.changes.outputs.code == 'true' && matrix.shard == 'tnv'
         env:
           # tnv tests don't touch Qt directly but a few do import
           # operator code transitively; keep the offscreen platform set
@@ -113,6 +189,7 @@ jobs:
     # when the import fails.
     name: pytest (terranova/backend / 3.13 / ubuntu-latest)
     runs-on: ubuntu-latest
+    needs: changes
     defaults:
       run:
         working-directory: terranova/backend
@@ -142,15 +219,18 @@ jobs:
           cache-dependency-path: terranova/backend/pyproject.toml
 
       - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -e .[dev]
           pip install pytest-timeout
 
       - name: Show installed versions (audit-trail)
+        if: needs.changes.outputs.code == 'true'
         run: pip list
 
       - name: Run backend pytest
+        if: needs.changes.outputs.code == 'true'
         env:
           # The conftest reads TEST_DATABASE_URL; ENV=test selects NullPool
           # in app/db/session.py (see #161 for why). AUTH_DEV_BYPASS=true
@@ -175,6 +255,7 @@ jobs:
     # which is NOT what the pytest job's database contains.
     name: migration drift (terranova/backend)
     runs-on: ubuntu-latest
+    needs: changes
     defaults:
       run:
         working-directory: terranova/backend
@@ -204,11 +285,13 @@ jobs:
           cache-dependency-path: terranova/backend/pyproject.toml
 
       - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -e .[dev]
 
       - name: Build the schema the way production does
+        if: needs.changes.outputs.code == 'true'
         env:
           DATABASE_URL: postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_drift
           ENV: test
@@ -217,6 +300,7 @@ jobs:
         run: alembic upgrade head
 
       - name: Compare the migrated schema against the models
+        if: needs.changes.outputs.code == 'true'
         env:
           DATABASE_URL: postgresql+asyncpg://terranova:terranova@localhost:5432/terranova_drift
           ENV: test
@@ -225,6 +309,7 @@ jobs:
   e2e:
     name: playwright (terranova frontend)
     runs-on: ubuntu-latest
+    needs: changes
     defaults:
       run:
         working-directory: terranova/frontend
@@ -240,12 +325,15 @@ jobs:
           cache-dependency-path: terranova/frontend/package-lock.json
 
       - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
         run: npm ci
 
       - name: Install Playwright Chromium
+        if: needs.changes.outputs.code == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright tests
+        if: needs.changes.outputs.code == 'true'
         run: npx playwright test
 
       - name: Upload Playwright report on failure
