@@ -43,35 +43,71 @@ _CENTS = Decimal("0.01")
 # aerial thermal runs ~$300-500/MW, with ~$150/MW quoted as the floor for
 # large repeat contracts and $600+/MW for single-site rush work.
 #
-# 🔴 OPEN, NOT A BUG — the per-inspection fee is flat PER SITE, so effective
-# $/MW collapses with size: ~$566/MW at 5 MW, ~$21/MW at 100 MW, ~$8/MW at
-# 500 MW (one inspection/yr). Above ~25 MW that is below every published floor.
-# The volume discount is deliberate, but its depth was set against the bad
-# anchor above and has NOT been re-decided by the owner. Do not "fix" these
-# numbers as a cleanup — repricing is an owner decision.
+# ✅ RESOLVED 2026-08-09 by the owner — scenario B of the utility-scale model.
+# The flat per-SITE fee described above is replaced by a two-part tariff below,
+# so effective $/MW no longer collapses: ~$406/MW at 5 MW, ~$178 at 25 MW,
+# ~$109 at 100 MW, ~$55 at 500 MW. Small/mid book moves ~1.4x, utility ~6x, and
+# the volume discount survives — 250 MW+ still prices under the published floor.
 _SOLAR_MW_RATE = Decimal("6.00")           # $/MW/year (was 4.00)
 
-# Size-tier per-inspection rate. The bands are a judgement call about where
-# mobilization stops dominating, NOT a match to a competitor's published
-# breakpoints — the earlier claim that they tracked "Raptor Maps + Heliolytics
-# implied pricing" is withdrawn for the reason above. Volume discount trades
-# unit margin for portfolio velocity on the big accounts.
-_SOLAR_PER_INSPECTION_TIERS: list[tuple[float, Decimal]] = [
-    (10.0,  Decimal("2800.00")),  # <10 MW   — mobilization dominates
-    (50.0,  Decimal("2200.00")),  # 10-50 MW
-    (100.0, Decimal("1800.00")),  # 50-100 MW
-    (250.0, Decimal("1500.00")),  # 100-250 MW
-    # 250+ MW → _SOLAR_PER_INSPECTION_FLOOR
+#: Fixed cost of showing up: flight day, mobilization, fixed analysis setup.
+#: Charged on every inspection regardless of site size.
+_SOLAR_MOBILIZATION = Decimal("1200.00")
+
+#: MARGINAL $/MW brackets — each rate applies only to the MW *inside* its band,
+#: the way income-tax brackets do. `(upper_bound_mw, rate)`; `None` = unbounded.
+#:
+#: 🔴 MARGINAL, NOT BANDED, AND THAT IS THE POINT. The previous model looked up
+#: ONE flat per-site fee by size band, making price a STEP function of capacity
+#: — and every step went DOWN. A 10.1 MW site billed $599 LESS than a 9.9 MW
+#: one, and the same held at 50, 100 and 250 MW: growth made the bill fall, so a
+#: customer paid more for a small site than a large one. Marginal brackets
+#: cannot do that. The total is a sum of non-negative terms in MW, so it is
+#: monotonic BY CONSTRUCTION rather than by choosing agreeable numbers — which
+#: is why the guard test drives the whole curve instead of spot-checking bands.
+_SOLAR_MW_BRACKETS: list[tuple[float | None, Decimal]] = [
+    (10.0,  Decimal("160.00")),   # first 10 MW
+    (50.0,  Decimal("100.00")),   # 10-50
+    (100.0, Decimal("70.00")),    # 50-100
+    (250.0, Decimal("45.00")),    # 100-250
+    (None,  Decimal("30.00")),    # 250+
 ]
-_SOLAR_PER_INSPECTION_FLOOR = Decimal("1200.00")  # 250+ MW utility-scale
+
+#: Minimum per-inspection charge. Below ~10 MW the marginal build-up comes to
+#: less than the old flat <10 MW fee, so without this the SMALLEST sites would
+#: get cheaper — a price cut to the one segment already priced correctly (5 MW
+#: bills ~$566/MW today, inside the published band). It binds only under 10 MW,
+#: and at exactly 10 MW it equals mobilization + the first bracket
+#: ($1,200 + 10 x $160 = $2,800), so the curve is CONTINUOUS where it stops
+#: binding instead of stepping — the defect this model exists to remove.
+_SOLAR_MIN_PER_INSPECTION = Decimal("2800.00")
+
+
+def solar_marginal_mw_charge(mw: float) -> Decimal:
+    """Sum the marginal per-MW brackets up to ``mw``."""
+    total = Decimal("0.00")
+    lower = Decimal("0.00")
+    mw_d = Decimal(str(mw))
+    for upper, rate in _SOLAR_MW_BRACKETS:
+        cap = mw_d if upper is None else min(mw_d, Decimal(str(upper)))
+        if cap > lower:
+            total += (cap - lower) * rate
+        lower = cap
+        if upper is not None and mw_d <= Decimal(str(upper)):
+            break
+    return total
 
 
 def solar_per_inspection_rate(mw: float) -> Decimal:
-    """Return the $/inspection rate for a site of the given capacity."""
-    for upper, rate in _SOLAR_PER_INSPECTION_TIERS:
-        if mw < upper:
-            return rate
-    return _SOLAR_PER_INSPECTION_FLOOR
+    """Return the $/inspection charge for a site of the given capacity.
+
+    Two-part tariff — fixed mobilization plus a declining marginal per-MW
+    rate — floored at the minimum engagement fee.
+    """
+    return max(
+        _SOLAR_MIN_PER_INSPECTION,
+        _SOLAR_MOBILIZATION + solar_marginal_mw_charge(mw),
+    )
 
 
 # D10 (substation) — unchanged. Founder kept flat per 2026-06-30 evening

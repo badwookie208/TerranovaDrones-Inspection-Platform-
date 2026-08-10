@@ -12,10 +12,16 @@ import { test, expect } from '@playwright/test';
  * - D1: $/MW/yr subscription + $/inspection (solar); flat $/yr platform
  *   fee + $/inspection (substation, because pure-utility substations
  *   aren't MW-denominated)
- * - D2: Solar $4/MW/yr + $1,500/inspection (REVISED 2026-06-30 evening
- *   to $6/MW/yr + 5-tier size-banded per-inspection rate per the
- *   Raptor-Maps-CEO competitive review). Substation $2,400/yr +
- *   $3,500/inspection (stays flat per founder).
+ * - D2: Solar $4/MW/yr + $1,500/inspection (revised 2026-06-30 to $6/MW/yr
+ *   + a 5-tier size-BANDED per-inspection rate; revised again 2026-08-09 to
+ *   $6/MW/yr + $1,200 mobilization + MARGINAL per-MW brackets, minimum
+ *   $2,800). Substation $2,400/yr + $3,500/inspection (stays flat).
+ *
+ *   🔴 Why the 2026-08-09 change: the banded rate made price a STEP function
+ *   of capacity and every step went DOWN — a 10.1 MW site billed $599 less
+ *   than a 9.9 MW one, and the same held at 50, 100 and 250 MW. This page
+ *   ADVERTISED that, so the table itself told customers a bigger site costs
+ *   less. Marginal brackets are monotonic by construction.
  * - D4: Public /pricing route, linked from landing CTAs + footer
  * - D5: Substation transparent like solar (consistent with the
  *   "transparency as differentiation" thesis)
@@ -23,28 +29,74 @@ import { test, expect } from '@playwright/test';
  *   ships in PR β)
  */
 
-test('pricing page renders solar tier with $6/MW/yr + 5-tier size-banded rate', async ({
+test('pricing page renders solar tier with $6/MW/yr + marginal per-MW brackets', async ({
   page,
 }) => {
   const response = await page.goto('/pricing', { waitUntil: 'commit' });
   expect(response?.status()).toBe(200);
   const html = await response?.text();
   expect(html).toMatch(/\$6 \/ MW \/ year/);
-  // Each of the 5 size bands appears with its $/inspection rate.
-  expect(html).toMatch(/Under 10 MW/);
-  expect(html).toMatch(/\$2,800/);
-  expect(html).toMatch(/10 [\s\S]{0,5} 50 MW/);  // en-dash or hyphen
-  expect(html).toMatch(/\$2,200/);
-  expect(html).toMatch(/50 [\s\S]{0,5} 100 MW/);
-  expect(html).toMatch(/\$1,800/);
-  expect(html).toMatch(/100 [\s\S]{0,5} 250 MW/);
-  expect(html).toMatch(/\$1,500/);
-  expect(html).toMatch(/250 MW and up/);
-  expect(html).toMatch(/\$1,200/);
+  expect(html).toMatch(/\$1,200 per inspection/);
+  // Each of the 5 marginal bands appears with its $/MW rate.
+  expect(html).toMatch(/First 10 MW/);
+  expect(html).toMatch(/\$160 \/ MW/);
+  expect(html).toMatch(/Next 10 [\s\S]{0,5} 50/);  // en-dash or hyphen
+  expect(html).toMatch(/\$100 \/ MW/);
+  expect(html).toMatch(/Next 50 [\s\S]{0,5} 100/);
+  expect(html).toMatch(/\$70 \/ MW/);
+  expect(html).toMatch(/Next 100 [\s\S]{0,5} 250/);
+  expect(html).toMatch(/\$45 \/ MW/);
+  expect(html).toMatch(/Above 250 MW/);
+  expect(html).toMatch(/\$30 \/ MW/);
+  // The minimum, and the word that makes the table readable correctly.
+  expect(html).toMatch(/Minimum \$2,800 per inspection/);
+  expect(html).toMatch(/marginal/i);
   // Concrete example so the customer can self-estimate without a
   // calculator widget (deferred to a follow-up if metrics show demand).
   expect(html).toMatch(/50 MW portfolio · 2 flights \/ year/);
-  expect(html).toMatch(/\$3,900 \/ year/);  // 50×6 + 2×1800 = $3,900
+  // (50×6) + 2×(1200 + 10×160 + 40×100) = 300 + 2×6,800 = $13,900
+  expect(html).toMatch(/\$13,900 \/ year/);
+});
+
+test('the advertised solar table cannot say a bigger site costs less', async ({
+  page,
+}) => {
+  /**
+   * 🔴 REGRESSION PIN FOR WHAT THIS PAGE USED TO CLAIM. The old table listed a
+   * flat per-SITE fee that FELL with each band ($2,800 → $2,200 → $1,800 →
+   * $1,500 → $1,200), so a customer reading it could correctly conclude that
+   * growing past 10 MW reduced their bill. The backend agreed with the page,
+   * which is exactly why nobody caught it.
+   *
+   * A marginal table cannot express that, so this asserts the shape: rates
+   * decline (the volume discount is real) but they are per-MW, not per-site.
+   */
+  await page.goto('/pricing');
+
+  // The old flat per-site fees must not reappear as band labels.
+  const table = page.locator('[data-testid="solar-tier-table"]');
+  await expect(table).toBeVisible();
+  const tableText = (await table.textContent()) ?? '';
+  expect(tableText).not.toMatch(/Under 10 MW/);
+  expect(tableText).not.toMatch(/250 MW and up/);
+
+  // ⚠️ READ THE DOM, NOT THE RAW HTML. The first version of this test regexed
+  // `response.text()` and failed: Next's App Router embeds the RSC payload in
+  // the document, so every rate string appears TWICE and the parsed sequence
+  // was [160,100,70,45,30,160,...] — not declining, for a reason that had
+  // nothing to do with pricing. Scoping to the rendered table also tests what
+  // a customer actually sees.
+  const cells = await table.locator('tbody tr td:nth-child(2)').allTextContents();
+  const bandRates = cells.map((t) => Number(t.replace(/[^0-9]/g, '')));
+
+  expect(bandRates.length).toBeGreaterThanOrEqual(5);
+  // Monotonically non-increasing = a volume discount, not a price cliff.
+  const declining = bandRates.slice(1).every((r, i) => r <= bandRates[i]);
+  // The parsed values go in the message: a bare `false` here would say only
+  // that something is wrong, not what the page advertised.
+  expect(declining, `band rates read from the table: ${JSON.stringify(bandRates)}`).toBe(
+    true,
+  );
 });
 
 test('pricing page renders substation tier with $2,400/yr + $3,500/inspection', async ({

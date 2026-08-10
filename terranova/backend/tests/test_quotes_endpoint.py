@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from app.schemas.quote import SolarQuoteInputs
+from app.services.pricing import compute_tier_base
 
 _SOLAR_BODY = {
     "customer_name": "Acme Solar",
@@ -21,6 +23,21 @@ _SOLAR_BODY = {
     },
 }
 
+#: The tier base the pricing service computes for ``_SOLAR_BODY``.
+#:
+#: 🔴 DERIVED, NOT HARDCODED — that is the fix, not a shortcut. These tests are
+#: about the ENDPOINT: does it 201, does it store the computed base, does an
+#: explicit override win, is the base immutable on update. They are not about
+#: what solar costs. Pinning the literal $2,100 here meant a pricing change
+#: broke SEVEN tests across two files with nothing to do with pricing — noise
+#: that teaches people to bulk-update expected values without reading them.
+#:
+#: ``tests/test_pricing.py`` owns the price levels and asserts the literals
+#: there, exactly once, in the module whose subject they actually are.
+_EXPECTED_BASE = compute_tier_base(
+    SolarQuoteInputs(mw=50.0, inspections_per_year=1, travel_distance_miles=0, years=1)
+)
+
 
 async def test_create_quote_as_staff_201(client, seeded_org, staff_headers):
     r = await client.post("/api/v1/quotes", json=_SOLAR_BODY, headers=staff_headers)
@@ -29,8 +46,8 @@ async def test_create_quote_as_staff_201(client, seeded_org, staff_headers):
     assert body["customer_name"] == "Acme Solar"
     assert body["vertical"] == "solar"
     assert body["status"] == "draft"
-    assert Decimal(body["tier_base_amount_usd"]) == Decimal("2100.00")
-    assert Decimal(body["total_amount_usd"]) == Decimal("2100.00")
+    assert Decimal(body["tier_base_amount_usd"]) == _EXPECTED_BASE
+    assert Decimal(body["total_amount_usd"]) == _EXPECTED_BASE
     assert body["line_items"] == []
 
 
@@ -73,7 +90,7 @@ async def test_create_quote_with_line_items_and_override(client, seeded_org, sta
     out = r.json()
     assert len(out["line_items"]) == 2
     assert Decimal(out["total_amount_usd"]) == Decimal("2000.00")
-    assert Decimal(out["tier_base_amount_usd"]) == Decimal("2100.00")
+    assert Decimal(out["tier_base_amount_usd"]) == _EXPECTED_BASE
 
 
 async def test_list_quotes_paginated_and_filtered(client, seeded_org, staff_headers):
