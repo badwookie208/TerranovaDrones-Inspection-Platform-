@@ -499,7 +499,15 @@ counted exactly and carry a single number.</p>
     <td>{{ c.parameter }}</td>
     <td>{{ c.required }}</td>
     <td>{{ c.measured }}</td>
-    <td class="{% if c.passed %}pass{% else %}fail{% endif %}">{{ "PASS" if c.passed else "DEVIATION" }}</td>
+    {# Tri-state, not boolean. `passed is none` means the parameter was neither
+       met nor missed — currently only a pre-flight gate that was explicitly
+       BYPASSED with a recorded reason. Rendering that as DEVIATION would be as
+       wrong as the "always PASS" literal it replaced; see
+       tnv/report.py::_stabilization_row. `is none` (not falsy) matters: False
+       must still print DEVIATION. #}
+    <td class="{% if c.passed is none %}neutral{% elif c.passed %}pass{% else %}fail{% endif %}">
+      {%- if c.passed is none %}&mdash;{% elif c.passed %}PASS{% else %}DEVIATION{% endif -%}
+    </td>
   </tr>
 {% endfor %}
 </tbody>

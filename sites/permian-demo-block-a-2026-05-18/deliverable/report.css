@@ -131,6 +131,9 @@ table.data tfoot td.total, table.data tfoot tr.total td {
 .sev-low                { color: var(--tnv-grey); }
 .pass                   { color: var(--tnv-ok);     font-weight: 600; }
 .fail                   { color: var(--tnv-danger); font-weight: 700; }
+/* Tri-state conformance: neither met nor missed (an explicitly bypassed
+   pre-flight gate). Muted on purpose - it must not read as a pass. */
+.neutral                { color: var(--tnv-grey);   font-weight: 600; }
 
 /* --- Acquisition conditions table tuning --- */
 table.data.acq td:nth-child(1) { width: 38%; }

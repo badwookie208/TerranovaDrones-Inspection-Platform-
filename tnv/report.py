@@ -264,15 +264,72 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
             ),
             "passed": refl != 25 and refl != 0,
         },
-        {
-            "parameter": "Module thermal stabilization",
-            "required": f">= {stab_min} min energized at MPP",
-            "measured": "Confirmed by operator",
-            "passed": True,
-        },
+        _stabilization_row(site_cfg, stab_min),
         _emissivity_row(acq, iec),
         *_ground_truth_rows(acq),
     ]
+
+
+def _stabilization_row(site_cfg: dict, stab_min) -> dict:
+    """The module-thermal-stabilization row of the IEC conditions table.
+
+    🔴 WHY THIS IS A FUNCTION NOW. It used to be a literal::
+
+        "measured": "Confirmed by operator",
+        "passed": True,
+
+    — asserted unconditionally, so **every report ever generated claimed this
+    IEC conformance item had been confirmed and PASSED**, whether or not any
+    operator confirmed anything. On the demo site it was demonstrably false:
+    that flight's ``[pre_flight_gate]`` records ``bypass = true`` with the
+    reason "site pre-dates the pre-flight gate", and the deliverable said
+    "Confirmed by operator" three rows below a row that gets provenance right.
+
+    Third instance of the same shape in a week (#571 fabricated sun elevation,
+    #590/#591 a config constant printed under a column headed *measured*), so
+    the fix follows the reflected-temperature row above: **say where the value
+    came from, and never let "not known" render as "confirmed".**
+
+    Three states, because the record genuinely has three:
+
+    * **confirmed** — an operator name, plus the UTC stamp when present. PASS.
+    * **bypassed** — the gate was explicitly waived WITH a recorded reason.
+      Neither pass nor fail: a bypass is a reasoned, attributable decision, not
+      a silent gap, and printing DEVIATION for it would be as misleading in the
+      other direction. Rendered as an em dash, with the reason stated.
+    * **neither** — nothing recorded at all. ``False``, i.e. FAIL CLOSED. This
+      is the case that used to read PASS.
+
+    ⚠️ ``bypass`` is tested with ``is True`` rather than for truthiness: a
+    hand-edited ``site.toml`` can carry ``bypass = "false"``, and the string
+    ``"false"`` is truthy. An unrecorded attestation must not be launderable
+    into a neutral row by a typo.
+    """
+    gate = site_cfg.get("pre_flight_gate") or {}
+    confirmed_by = str(gate.get("confirmed_by") or "").strip()
+    confirmed_at = str(gate.get("confirmed_at_utc") or "").strip()
+    bypass_reason = str(gate.get("bypass_reason") or "").strip()
+
+    if confirmed_by:
+        measured = f"Confirmed by {confirmed_by}"
+        if confirmed_at:
+            measured += f" ({confirmed_at})"
+        passed = True
+    elif gate.get("bypass") is True:
+        measured = "Pre-flight gate bypassed"
+        if bypass_reason:
+            measured += f" — {bypass_reason}"
+        passed = None
+    else:
+        measured = "Not recorded"
+        passed = False
+
+    return {
+        "parameter": "Module thermal stabilization",
+        "required": f">= {stab_min} min energized at MPP",
+        "measured": measured,
+        "passed": passed,
+    }
 
 
 def _emissivity_row(acq: dict, iec: dict) -> dict:
