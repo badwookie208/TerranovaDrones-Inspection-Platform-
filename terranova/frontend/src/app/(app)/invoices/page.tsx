@@ -71,7 +71,7 @@ function SortIcon({ active, dir }: { active: boolean; dir: 'asc' | 'desc' }) {
 }
 
 export default function CustomerInvoicesPage() {
-  const { data: invoices, isLoading } = useMyInvoicesQuery();
+  const { data: invoices, isLoading, error } = useMyInvoicesQuery();
   const { getToken } = useAppAuth();
   const [unpaidOnly, setUnpaidOnly] = useState(false);
   const [sort, setSort] = useState<SortState>({ key: null, dir: 'asc' });
@@ -211,9 +211,17 @@ export default function CustomerInvoicesPage() {
                   className="text-sm text-muted-foreground"
                   data-testid="invoices-empty"
                 >
-                  {unpaidOnly && all.length > 0
-                    ? "No outstanding invoices — you're all paid up."
-                    : 'No invoices yet.'}
+                  {/* 🔴 THIS TOLD CUSTOMERS THEY OWED NOTHING WHEN THE API
+                      WAS DOWN. `error` was never destructured, so a 500, a
+                      timeout or an expired token produced an empty list and
+                      the reassuring "you're all paid up" line below. On a
+                      money surface a false negative is worse than a broken
+                      page. */}
+                  {error
+                    ? "Invoices couldn't be loaded — this does not mean you have none."
+                    : unpaidOnly && all.length > 0
+                      ? "No outstanding invoices — you're all paid up."
+                      : 'No invoices yet.'}
                 </TableCell>
               </TableRow>
             )}

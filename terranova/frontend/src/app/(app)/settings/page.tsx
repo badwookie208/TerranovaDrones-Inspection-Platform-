@@ -46,7 +46,7 @@ function useMyOrgQuery() {
 
 export default function SettingsPage() {
   const { email, mode } = useAppAuth();
-  const { data: org } = useMyOrgQuery();
+  const { data: org, error: orgError } = useMyOrgQuery();
   const { data: me } = useCurrentUser();
   // Logo is org branding — a data write (admin/analyst/staff). Viewers see the
   // current logo read-only.
@@ -100,6 +100,18 @@ export default function SettingsPage() {
               )}
             </div>
             <div className="flex-1 space-y-3">
+              {/* An em-dash for the org name is indistinguishable from "your
+                  organisation has no name". `error` was never destructured, so
+                  a failed fetch rendered as blank fields with no explanation. */}
+              {orgError ? (
+                <p
+                  data-testid="org-load-error"
+                  className="rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                >
+                  Your organisation details couldn&apos;t be loaded. The fields
+                  below are blank because of that, not because they are unset.
+                </p>
+              ) : null}
               <dl className="grid grid-cols-2 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Name</dt>
                 <dd>{org?.name ?? '—'}</dd>
