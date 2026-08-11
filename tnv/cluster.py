@@ -45,9 +45,11 @@ audit emit.
 """
 from __future__ import annotations
 
+import json
 import math
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tnv.yoy.anomaly_matcher import _haversine_m
@@ -202,6 +204,62 @@ def derive_yoy_tolerance_m(
         "prior_tolerance_m": pri_t,
         "prior_rtk_status": pri_b.get("rtk_status"),
     }
+
+
+def read_rtk_info(site_dir: Path) -> dict | None:
+    """Read the ``rtk`` block from ``analysis/detect_summary.json``
+    (written by :func:`tnv.detect._summarize_rtk`) if present.
+
+    Returns ``None`` on a missing/malformed/keyless summary — the Terra /
+    hand-crafted ``raw_anomalies.json`` path has no in-house detector and
+    so no per-frame RTK signal was ever captured;
+    :func:`derive_spatial_tolerance_m` treats ``None`` the same as
+    ``status="unknown"`` rather than fabricating one.
+
+    Lives here rather than in :mod:`tnv.analyze` because BOTH tolerance
+    consumers need it — see :func:`yoy_tolerance_for_pair`.
+    """
+    summary_path = Path(site_dir) / "analysis" / "detect_summary.json"
+    if not summary_path.is_file():
+        return None
+    try:
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    rtk = data.get("rtk")
+    return rtk if isinstance(rtk, dict) else None
+
+
+def yoy_tolerance_for_pair(
+    current_site_dir: Path, prior_site_dir: Path,
+) -> tuple[float, dict]:
+    """The year-over-year tolerance for a PAIR of inspections, resolved
+    from their site directories. Single source of truth.
+
+    ⭐ WHY THIS EXISTS AS ONE FUNCTION. A deliverable computes the
+    year-over-year relationship in **two independent places**:
+
+    * :func:`tnv.yoy.tag_repeat_anomalies`, driven by :mod:`tnv.analyze`,
+      stamps ``prior_run_match`` onto each anomaly — this is what renders
+      as "(Repeat from YYYY-MM-DD)" on a per-anomaly Action line.
+    * :func:`tnv.yoy.compute_yoy`, driven by
+      :func:`tnv.yoy.build_yoy_report_for_render`, produces the panel's
+      repeat / new / resolved counts on the PDF and the customer portal.
+
+    Both answer "is this the same defect as last year?", so both must ask
+    it at the **same distance**. They did not: the analyze path derived
+    the tolerance while the panel path kept the historical hardcoded
+    5.0 m, so one page of one report could state a repeat count computed
+    at ~2.8 m beside per-anomaly repeat marks computed at 5.0 m — two
+    numbers that disagree with each other by construction. Deriving it in
+    two places is what let them drift; this function is the fix, and new
+    consumers must call it rather than re-deriving.
+    """
+    return derive_yoy_tolerance_m(
+        read_rtk_info(current_site_dir), read_rtk_info(prior_site_dir),
+    )
 
 
 def cluster_anomalies(

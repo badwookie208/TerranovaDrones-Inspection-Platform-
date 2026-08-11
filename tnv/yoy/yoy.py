@@ -26,6 +26,13 @@ from .schema import (
 
 logger = logging.getLogger(__name__)
 
+#: Pre-RTK-tier hardcoded matching tolerance, kept ONLY as the fallback for a
+#: derivation that raises (see :func:`compute_yoy`). It is ~4x the 1.13 m module
+#: pitch, so it is not a safe default to match at — it is the loud-failure value,
+#: retained because narrowing it on an error path would silently change matching
+#: behaviour on exactly the runs we understand least.
+_HISTORICAL_TOLERANCE_M = 5.0
+
 #: Sparkline cap. PR δ renders sparklines with up to this many points;
 #: beyond that the per-run dots get too dense to be useful at the
 #: thumbnail size the report uses. ~3 years of biannual inspections.
@@ -98,10 +105,26 @@ def compute_yoy(
     current_run: SiteRun,
     prior_runs: list[SiteRun],
     *,
-    spatial_tolerance_m: float = 5.0,
+    spatial_tolerance_m: float | None = None,
 ) -> YoYReport:
     """Build a :class:`YoYReport` for *current_run* vs the most recent
     of *prior_runs*.
+
+    ``spatial_tolerance_m=None`` (the default) **derives** the matching
+    tolerance from the two inspections' own RTK accuracy via
+    :func:`tnv.cluster.yoy_tolerance_for_pair`. Pass a float only to
+    override it deliberately.
+
+    ⚠️ This default used to be a hardcoded ``5.0``, which is ~4 module
+    widths at the 1.13 m pitch — wide enough to match this year's fault
+    to a NEIGHBOURING module's prior fault, and it reads on a customer
+    report as "also present at the previous inspection". The analyze-side
+    matcher (:func:`tnv.yoy.tag_repeat_anomalies`) was made RTK-aware
+    when the RTK tier was scoped; this path was missed, so the panel's
+    repeat counts and the per-anomaly repeat marks in the SAME document
+    were computed at different distances. Derivation is deliberately not
+    inlined here — see the rationale on
+    :func:`tnv.cluster.yoy_tolerance_for_pair`.
 
     The full ``prior_runs + [current_run]`` history feeds the
     sparkline; only the most recent prior is used for the delta /
@@ -152,6 +175,41 @@ def compute_yoy(
     prior_run = prior_runs[-1]
     prior_summary = load_run_summary(prior_run.site_dir)
     prior_anomalies = load_run_anomalies(prior_run.site_dir)
+
+    if spatial_tolerance_m is None:
+        # Imported inside the function: tnv.cluster imports tnv.yoy.anomaly_matcher
+        # at module level, so a module-level import here would close the cycle.
+        # tnv.analyze does the same for the same reason.
+        try:
+            from tnv.cluster import yoy_tolerance_for_pair
+
+            spatial_tolerance_m, basis = yoy_tolerance_for_pair(
+                current_run.site_dir, prior_run.site_dir,
+            )
+            # Provenance. analyze emits its equivalent to the audit log; this
+            # path has no emit, and a tolerance with no recorded basis is
+            # unexplainable after the fact when a repeat count is questioned.
+            logger.debug(
+                "yoy: matching %s vs %s at %.2f m (%s; current=%s, prior=%s)",
+                current_run.short_id, prior_run.short_id, spatial_tolerance_m,
+                basis.get("yoy_basis"), basis.get("current_rtk_status"),
+                basis.get("prior_rtk_status"),
+            )
+        except Exception:
+            # Best-effort posture (a YoY failure must not break report
+            # generation) but NOT silent: falling back here means matching at
+            # ~4 module widths, so the panel can call a neighbouring module's
+            # fault a repeat. yoy_tolerance_for_pair already absorbs absent or
+            # unreadable RTK data internally, so reaching this handler is a
+            # BUG, not a data condition.
+            logger.warning(
+                "yoy: tolerance derivation failed; falling back to the historical "
+                "%.1f m default. Repeat/new/resolved counts on the panel are being "
+                "computed at a wider tolerance than this pair of flights warrants.",
+                _HISTORICAL_TOLERANCE_M,
+                exc_info=True,
+            )
+            spatial_tolerance_m = _HISTORICAL_TOLERANCE_M
 
     matches = match_anomalies(
         current_anomalies,
