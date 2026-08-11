@@ -1,5 +1,6 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query';
 import { Cloud, CloudOff, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -14,6 +15,7 @@ export function OnlineStatusBanner() {
   );
   const [pending, setPending] = useState(0);
   const [replaying, setReplaying] = useState(false);
+  const qc = useQueryClient();
 
   useEffect(() => {
     // ⚠️ Everything below is scoped to the SIGNED-IN user. The queue can hold
@@ -52,6 +54,17 @@ export function OnlineStatusBanner() {
         const r = await replayQueue({ ownerId, getToken: resolveQueueToken });
         if (r.succeeded > 0) {
           toast.success(`Synced ${r.succeeded} pending change${r.succeeded === 1 ? '' : 's'}`);
+          // 🔴 NOTHING REFRESHED THE CACHE AFTER A REPLAY. The server now holds
+          // the new status but every query still served what it had, so the
+          // screen kept showing the pre-sync state until a hard reload — the
+          // same "I changed it and the page disagrees" symptom the defect
+          // detail page had. Newly reachable since the desktop app began
+          // draining the queue at all.
+          //
+          // Blanket invalidation on purpose: a replayed batch can span defects,
+          // sites and the dashboard rollup, and this runs at most once per
+          // reconnect.
+          qc.invalidateQueries();
         }
         if (r.failed > 0) {
           toast.error(
@@ -99,7 +112,7 @@ export function OnlineStatusBanner() {
       window.removeEventListener('offline', onOffline);
       clearInterval(interval);
     };
-  }, []);
+  }, [qc]);
 
   // Nothing to surface when fully online + queue empty.
   if (online && pending === 0 && !replaying) return null;

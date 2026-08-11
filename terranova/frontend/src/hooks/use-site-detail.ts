@@ -202,8 +202,20 @@ export function useDefectMutation(siteId: string | undefined) {
       }
       return (await response.json()) as DefectMutationResult;
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ['defects', 'by-site', siteId] });
+      // 🔴 THE DEFECT'S OWN KEY WAS NEVER INVALIDATED, so `/defects/[id]` --
+      // which reads `['defect', id]` and calls this hook with `siteId`
+      // undefined -- showed a success toast and then re-rendered the OLD
+      // status from an untouched cache. The controlled `<select>` visibly
+      // snapped back, and `refetchOnWindowFocus` is off, so it stayed wrong
+      // until a hard reload.
+      //
+      // ⚠️ Keyed off `variables.defectId`, not the hook's `siteId` argument:
+      // the row that changed is the one to refresh, whichever surface asked.
+      // The visibility mutation immediately below already did exactly this —
+      // the correct pattern was twenty lines away.
+      qc.invalidateQueries({ queryKey: ['defect', variables.defectId] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
