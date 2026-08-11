@@ -73,6 +73,7 @@ class ReportContext:
     yoy: dict | None
     sparkline_svg: str
     provenance: dict
+    location_accuracy: dict | None = None
 
 
 def _load_toml(path: Path) -> dict:
@@ -203,6 +204,65 @@ def _load_iec_thresholds(repo_root: Path) -> dict:
     if not cfg_path.exists():
         return {}
     return _load_toml(cfg_path).get("acquisition", {})
+
+
+def _build_location_accuracy(analysis_dir: Path, summary: dict) -> Optional[dict]:
+    """What the coordinates are worth, and how far the count moves inside that.
+
+    🔴 WHY THIS EXISTS (decision D-CS1, 2026-08-10). The report stated NEITHER,
+    while telling field techs to "walk to the GPS coordinate" — an implied
+    precision claim it never backed. On a non-RTK flight those coordinates are
+    metre-grade, and the anomaly count moves materially across that uncertainty
+    band: block 072 clusters to 1,184 at 2.0 m but 2,257 at 1.0 m and 653 at
+    3.0 m.
+
+    Quoting 1,184 alone is the same shape as every fabrication this report has
+    already been cleaned of — a number presented with more confidence than the
+    measurement supports. `tnv/customer_pdf/schema.py` has always had
+    `STANDARD_GPS_M` as a first-class customer-facing tier; the report simply
+    never said which tier applied.
+
+    Returns ``None`` when neither fact was recorded, so a site that predates the
+    measurement omits the section rather than asserting a default.
+    """
+    rtk = (_read_json(analysis_dir / "detect_summary.json").get("rtk")
+           if (analysis_dir / "detect_summary.json").exists() else None)
+    stability = summary.get("count_stability")
+    if not isinstance(rtk, dict) and not isinstance(stability, dict):
+        return None
+
+    out: dict = {}
+    if isinstance(rtk, dict):
+        status = str(rtk.get("status") or "")
+        acc = rtk.get("aggregate_horizontal_accuracy_m")
+        poses = rtk.get("pose_count")
+        fixes = rtk.get("rtk_fix_count")
+        if status == "no_rtk":
+            out["tier"] = "Standard GPS — metre-grade"
+            out["basis"] = (
+                f"No RTK fix on any of {poses:,} camera poses."
+                if isinstance(poses, int) else "No RTK fix recorded."
+            )
+        elif status:
+            out["tier"] = "RTK — centimetre-grade"
+            out["basis"] = (
+                f"{fixes:,} of {poses:,} poses carried an RTK fix"
+                + (f"; aggregate horizontal accuracy {acc} m." if acc else ".")
+                if isinstance(poses, int) and isinstance(fixes, int)
+                else "RTK fix recorded."
+            )
+
+    if isinstance(stability, dict):
+        # ⚠️ Report the SPREAD, never a single clustered count. The spread IS the
+        # uncertainty the accuracy tier implies, made concrete.
+        out["count_at_tolerance"] = stability.get("count_at_tolerance")
+        out["count_tight"] = stability.get("count_tight")
+        out["count_loose"] = stability.get("count_loose")
+        out["tolerance_m"] = stability.get("tolerance_m")
+        out["band_low_m"] = stability.get("band_low_m")
+        out["band_high_m"] = stability.get("band_high_m")
+
+    return out or None
 
 
 def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
@@ -634,6 +694,7 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         yoy=yoy_dict,
         sparkline_svg=sparkline_svg,
         provenance=provenance_dict,
+        location_accuracy=_build_location_accuracy(analysis_dir, summary),
     )
 
     if yoy_report is not None:
