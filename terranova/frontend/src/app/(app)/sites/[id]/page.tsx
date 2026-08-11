@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { Activity, Lasso, LineChart, Map as MapIcon, MousePointer2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -41,9 +41,9 @@ export default function SiteDetailPage() {
   const [tab, setTab] = useState<Tab>('map');
   const [productionOverlayOn, setProductionOverlayOn] = useState(false);
 
-  const { data: site, isLoading: siteLoading } = useSiteQuery(siteId);
+  const { data: site, isLoading: siteLoading, error: siteError } = useSiteQuery(siteId);
   const { data: me } = useCurrentUser();
-  const { data: defectsPage } = useSiteDefectsQuery(siteId);
+  const { data: defectsPage, error: defectsError } = useSiteDefectsQuery(siteId);
   const defects = defectsPage?.items ?? EMPTY_DEFECTS;
   const totalDefects = defectsPage?.total ?? 0;
   const defectsTruncated = defectsPage?.truncated ?? false;
@@ -187,12 +187,51 @@ export default function SiteDetailPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [navigateDefect]);
 
-  if (siteLoading || !site) {
+  if (siteLoading) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         Loading site…
       </div>
     );
+  }
+
+  // 🔴 THIS USED TO READ `if (siteLoading || !site)`, SO EVERY FAILURE SPUN
+  // FOREVER. On a 403 (another org's site), a 404 (deleted) or a 500,
+  // `isLoading` is false and `site` is undefined — which fell into the same
+  // branch and rendered "Loading site…" with no message and no way out. The
+  // sibling routes `/defects/[id]` and `/reports/[id]` both got this right;
+  // the heaviest customer surface was the one missing it.
+  if (siteError || !site) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <div
+          data-testid="site-load-error"
+          className="max-w-md rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+        >
+          <p className="font-medium">This site couldn&apos;t be loaded.</p>
+          <p className="mt-1 text-xs">
+            It may have been removed, or you may not have access to it. Try
+            reloading; if it keeps failing, contact your inspection coordinator.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // 🔴 A SUBSTATION MUST NOT RENDER ON THE SOLAR SURFACE.
+  //
+  // The sites LIST already scopes itself to solar (`useSitesQuery({ vertical:
+  // 'solar' })`), but this detail page never read `site.vertical` — so a
+  // substation id reached here through a dashboard deep link and rendered the
+  // full solar surface: map, defect rail with thermal/RGB imagery, orthomosaic
+  // tiles and bulk CSV export, with NO NERC CIP classification shown anywhere.
+  // Meanwhile `/substations/[id]`, which deliberately shows LESS, is the page
+  // that badges. The less capable surface was the labelled one.
+  //
+  // Same shape as the `[identity].vertical` defect that let a substation site
+  // resolve to a cloud-eligible class, one layer up.
+  if (site.vertical === 'substation') {
+    return <WrongVerticalNotice siteId={siteId} siteName={site.name} />;
   }
 
   const underperformingCount = (correlation?.assets ?? []).filter(
@@ -335,8 +374,28 @@ export default function SiteDetailPage() {
           </div>
         ) : null}
 
+        {/* 🔴 A FAILED FETCH IS NOT AN EMPTY SITE. `defects` falls back to []
+            on error, so a 401 after session expiry, a 403 or a 500 rendered
+            the reassuring "No defects yet" card below — telling an O&M crew
+            there is nothing to fix when the truth is that we do not know. */}
+        {tab === 'map' && defectsError ? (
+          <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center">
+            <div
+              data-testid="defects-load-error"
+              className="pointer-events-auto max-w-md rounded-md border border-destructive/30 bg-background/95 p-4 text-center text-sm text-destructive shadow-sm backdrop-blur"
+            >
+              <p className="font-medium">Defects couldn&apos;t be loaded.</p>
+              <p className="mt-1 text-xs">
+                This is not the same as having none — do not treat this site as
+                clear. Try reloading; if it keeps failing, contact your
+                inspection coordinator.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
         {/* Empty-state overlay on the map tab when no defects exist */}
-        {tab === 'map' && defects.length === 0 ? (
+        {tab === 'map' && !defectsError && defects.length === 0 ? (
           <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center">
             <div className="pointer-events-auto max-w-md rounded-md border border-border/60 bg-background/90 p-4 text-center text-sm shadow-sm backdrop-blur">
               <p className="font-medium">No defects yet for this site.</p>
@@ -513,4 +572,45 @@ function toggleSet<T>(
     else next.add(value);
     return next;
   });
+}
+
+/**
+ * A substation reached the solar surface — send it where it belongs.
+ *
+ * ⚠️ Redirects rather than simply refusing, because this is reachable from
+ * legitimate navigation (the dashboard's "needs attention" list links every
+ * site to `/sites/{id}` regardless of vertical). Stranding the user on a dead
+ * end would push them back to guessing URLs.
+ *
+ * ⚠️ It also STATES the reason instead of silently bouncing. A redirect nobody
+ * can see is how "why did that page look different?" becomes unanswerable, and
+ * the whole point here is that classification must be visible.
+ */
+function WrongVerticalNotice({ siteId, siteName }: { siteId: string; siteName: string }) {
+  const router = useRouter();
+
+  useEffect(() => {
+    router.replace(`/substations/${siteId}`);
+  }, [router, siteId]);
+
+  return (
+    <div className="flex h-full items-center justify-center p-6">
+      <div
+        data-testid="wrong-vertical-notice"
+        className="max-w-md rounded-md border border-border bg-muted/30 p-4 text-center text-sm"
+      >
+        <p className="font-medium">{siteName} is a substation.</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Substation findings carry NERC CIP handling requirements, so they are
+          shown on the substation view. Taking you there now.
+        </p>
+        <Link
+          href={`/substations/${siteId}`}
+          className="mt-3 inline-block text-xs font-medium text-primary underline"
+        >
+          Open substation view
+        </Link>
+      </div>
+    </div>
+  );
 }

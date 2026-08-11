@@ -55,7 +55,7 @@ function money(v: string): string {
 
 export default function CustomerQuotesPage() {
   const { data: user } = useCurrentUser();
-  const { data: quotes, isLoading } = useMyQuotesQuery();
+  const { data: quotes, isLoading, error } = useMyQuotesQuery();
   const accept = useAcceptQuoteMutation();
   const { getToken } = useAppAuth();
 
@@ -182,8 +182,20 @@ export default function CustomerQuotesPage() {
                   className="text-sm text-muted-foreground"
                   data-testid="quotes-empty"
                 >
-                  No quotes yet. Your inspection team will share one here when
-                  it&apos;s ready.
+                  {/* A failed fetch is not an absence of quotes — `error`
+                      was never read, so an outage looked like "nothing has
+                      been sent to you yet". */}
+                  {error ? (
+                    <>
+                      Quotes couldn&apos;t be loaded. This does not mean none
+                      were sent — try reloading.
+                    </>
+                  ) : (
+                    <>
+                      No quotes yet. Your inspection team will share one here
+                      when it&apos;s ready.
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             )}
