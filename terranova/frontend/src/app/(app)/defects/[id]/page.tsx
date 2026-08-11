@@ -5,6 +5,8 @@ import { useParams } from 'next/navigation';
 import { ArrowLeft, Download, ExternalLink, Eye, EyeOff, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { notifyWriteResult } from '@/lib/offline-write-feedback';
+
 import { ImageSwiper } from '@/components/field/image-swiper';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
@@ -83,7 +85,8 @@ function DefectDetailContent({
     mutation.mutate(
       { defectId: defect.id, patch: { status: newStatus } },
       {
-        onSuccess: () => toast.success(`Status → ${newStatus.replace('_', ' ')}`),
+        onSuccess: (result) =>
+          notifyWriteResult(result, `Status → ${newStatus.replace('_', ' ')}`),
         onError: (e) => toast.error((e as Error).message),
       },
     );

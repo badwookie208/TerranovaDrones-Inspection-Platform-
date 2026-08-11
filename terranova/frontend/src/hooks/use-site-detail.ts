@@ -157,6 +157,20 @@ async function _resolveAuthToken(): Promise<string | null> {
   return (await w.Clerk?.session?.getToken?.()) ?? null;
 }
 
+/**
+ * What a defect mutation resolved to.
+ *
+ * 🔴 `queuedOffline` REPLACES a field named `_queued_offline` that was written
+ * by the mutation and read NOWHERE — the only grep hit in the entire frontend
+ * was the line that set it. A PATCH that never reached the server therefore
+ * resolved as an ordinary success, and every caller toasted "saved" over a
+ * write sitting in IndexedDB.
+ *
+ * Putting it in the RETURN TYPE is the point: a caller that ignores it is now
+ * making a visible choice rather than an invisible mistake.
+ */
+export type DefectMutationResult = DefectRead & { queuedOffline?: true };
+
 export function useDefectMutation(siteId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
@@ -183,18 +197,19 @@ export function useDefectMutation(siteId: string | undefined) {
       });
       if (result.queued) {
         // Returning the patch shape lets the UI show optimistic state until
-        // the queue replays and refetches the real defect.
+        // the queue replays and refetches the real defect. The flag tells the
+        // caller this has NOT reached the server yet — see DefectMutationResult.
         return {
           id: defectId,
           ...patch,
-          _queued_offline: true,
-        } as unknown as DefectRead;
+          queuedOffline: true,
+        } as unknown as DefectMutationResult;
       }
       const { response } = result;
       if (!response.ok) {
         throw new Error(`Failed to update defect (${response.status})`);
       }
-      return (await response.json()) as DefectRead;
+      return (await response.json()) as DefectMutationResult;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['defects', 'by-site', siteId] });
