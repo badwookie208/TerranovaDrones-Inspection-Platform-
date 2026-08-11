@@ -578,7 +578,7 @@ counted exactly and carry a single number.</p>
 {% if anyone_has_thumbs %}
 <section class="page">
 <h1>Anomaly Detail</h1>
-<p>Thermal + RGB image pair for each anomaly. Field techs walk to the GPS coordinate and verify the finding by visual match against these thumbnails.</p>
+<p>Thermal + RGB image pair for each anomaly. Field techs navigate to the recorded coordinate <em>at the location accuracy stated below</em> and confirm the finding by visual match against these thumbnails &mdash; the image pair, not the coordinate, is what identifies the module.</p>
 
 {% for a in punchlist %}
   {% if a.thermal_thumbnail or a.rgb_thumbnail %}
@@ -665,6 +665,39 @@ energy per installed kW, not a DC-ideal resource figure &mdash; and is therefore
 <p class="footnote">Production loss is an engineering estimate. Customers with module-level monitoring should
 cross-validate against measured data. Terranova Drones offers a paid validation service that reconciles
 this estimate against site SCADA &mdash; contact us for details.</p>
+
+{% if location_accuracy %}
+<h2>Location accuracy &amp; count stability</h2>
+{# 🔴 D-CS1 (2026-08-10). The report used to state NEITHER, while telling field
+   techs to "walk to the GPS coordinate". On a non-RTK flight the coordinates are
+   metre-grade and the anomaly count moves materially across that band, so a
+   single clustered figure claims more precision than the measurement supports —
+   the same shape as every fabricated value this report has been cleaned of. #}
+<table class="data">
+<thead><tr><th>Measure</th><th>Value</th></tr></thead>
+<tbody>
+  {% if location_accuracy.tier %}
+  <tr><td>Coordinate accuracy</td><td>{{ location_accuracy.tier }}</td></tr>
+  <tr><td>Basis</td><td>{{ location_accuracy.basis }}</td></tr>
+  {% endif %}
+  {% if location_accuracy.count_at_tolerance is not none %}
+  <tr>
+    <td>Anomaly count at {{ location_accuracy.tolerance_m }} m clustering tolerance</td>
+    <td>{{ location_accuracy.count_at_tolerance }}</td>
+  </tr>
+  <tr>
+    <td>Range across the {{ location_accuracy.band_low_m }}&ndash;{{ location_accuracy.band_high_m }} m position-uncertainty band</td>
+    <td>{{ location_accuracy.count_loose }} &ndash; {{ location_accuracy.count_tight }}</td>
+  </tr>
+  {% endif %}
+</tbody>
+</table>
+<p class="footnote">Overlapping frames see the same module more than once, so nearby
+detections are merged before counting. How near counts as "the same module" depends on
+the coordinate accuracy above &mdash; which is why the count is given as a range rather
+than a single figure. Every finding remains individually identified by its thermal/RGB
+image pair and module address, neither of which depends on GPS precision.</p>
+{% endif %}
 
 <h2>Deliverable bundle</h2>
 <table class="data">
