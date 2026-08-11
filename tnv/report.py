@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import logging
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tnv.ground_truth import load_ground_truth
 from tnv.irradiance import resolve_irradiance_w_per_m2
+
+logger = logging.getLogger(__name__)
 
 
 # Standard Edge paths on Windows
@@ -95,6 +98,51 @@ def _terranova_branding(repo_root: Path) -> dict:
         if candidate.exists():
             return {"logo_path": str(candidate)}
     return {"logo_path": ""}
+
+
+#: Filenames the logos are copied to inside the deliverable. Fixed and distinct
+#: so the Terranova mark and a customer's own logo cannot overwrite each other.
+_BRAND_LOGO_FILENAME = "terranova-logo.png"
+_CUSTOMER_LOGO_FILENAME = "customer-logo.png"
+
+
+def _localize_logo_paths(branding: dict, customer: dict) -> list[tuple[Path, str]]:
+    """Rewrite absolute logo paths to filenames beside the HTML.
+
+    Mutates *branding* and *customer* in place and returns the
+    ``(source, filename)`` pairs the caller must copy into the deliverable.
+
+    🔴 THE DEFECT THIS FIXES. Both logos were rendered as raw absolute paths, so
+    a delivered report contained
+    ``src="C:\\Users\\<operator>\\...\\assets\\terranova_logo.png"``. The image
+    therefore failed to load for the CUSTOMER -- Terranova's own mark and the
+    customer's own logo, both broken -- and the operator's local username and
+    directory layout travelled with the deliverable. It stayed invisible because
+    the PDF is produced by Edge from the same HTML on the same machine, where
+    the path still resolves; only the HTML deliverable was affected.
+
+    ⚠️ A path is rewritten only when it is a real file on disk. Values that are
+    already portable -- ``""``, a bare filename, a ``data:`` URI, an ``http(s)``
+    URL -- are left exactly as they are, so a site that configures its logo some
+    other way is not broken by this.
+    """
+    copies: list[tuple[Path, str]] = []
+    for holder, filename in ((branding, _BRAND_LOGO_FILENAME),
+                             (customer, _CUSTOMER_LOGO_FILENAME)):
+        raw = holder.get("logo_path") or ""
+        if not isinstance(raw, str) or not raw:
+            continue
+        if raw.startswith(("data:", "http://", "https://")):
+            continue
+        source = Path(raw)
+        if not source.is_absolute() or not source.is_file():
+            continue
+        # Keep the real extension: a .svg copied to a .png name still renders,
+        # but the mismatch is the kind of thing that confuses the next reader.
+        target = f"{Path(filename).stem}{source.suffix.lower() or '.png'}"
+        holder["logo_path"] = target
+        copies.append((source, target))
+    return copies
 
 
 def _load_customer_profile(repo_root: Path, slug: str) -> Optional[dict]:
@@ -708,8 +756,25 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
     for a in decorated_punchlist:
         a["qr_data_uri"] = generate_qr_data_uri_for_anomaly(a)
 
+    # 🔴 LOGOS WERE EMBEDDED AS ABSOLUTE FILESYSTEM PATHS, so every delivered
+    # HTML report carried `src="C:\Users\<operator>\...\logo.png"`. Two
+    # consequences, both customer-facing: the logos were BROKEN on every machine
+    # except the one that rendered the report (the PDF is fine -- Edge inlines at
+    # render time -- so this was invisible unless someone opened the HTML), and
+    # the operator's local username and directory layout shipped to the customer.
+    #
+    # Rewritten to filenames beside the HTML, matching how the 34 anomaly
+    # thumbnails and report.css already work: this deliverable is a FOLDER, not a
+    # single file. (The customer portal, which IS single-file, independently
+    # solved the same problem with data URIs -- see
+    # tnv.customer_portal._embed_image_as_data_uri.) Sources are copied in below,
+    # where report.css is copied, because the destination directory is not known
+    # until the publishability split has been decided.
+    branding = _terranova_branding(repo_root)
+    logo_copies = _localize_logo_paths(branding, customer)
+
     context = ReportContext(
-        branding=_terranova_branding(repo_root),
+        branding=branding,
         customer=customer,
         site=dict(site_cfg["site"]),
         flight=flight,
@@ -767,6 +832,16 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
 
     # Copy CSS alongside so the <link> in the HTML resolves
     shutil.copy2(repo_root / "templates" / "report.css", deliverable / "report.css")
+
+    # ...and the logos, for the same reason. A missing source is skipped rather
+    # than raised: a brand asset that has moved must not take down a customer
+    # deliverable, and the <img> degrades to its alt text.
+    for source, filename in logo_copies:
+        try:
+            shutil.copy2(source, deliverable / filename)
+        except OSError:
+            logger.warning("could not copy logo %s into the deliverable", source,
+                           exc_info=True)
 
     return html_path
 
