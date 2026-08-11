@@ -3,17 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { performJsonMutationOrQueue } from '@/lib/offline-queue';
-
-async function _resolveAuthToken(): Promise<string | null> {
-  const devBypass = process.env.NEXT_PUBLIC_AUTH_DEV_BYPASS === 'true';
-  if (devBypass) {
-    const email = localStorage.getItem('terranova:dev_user_email');
-    return email ? `dev-${email}` : null;
-  }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  return (await w.Clerk?.session?.getToken?.()) ?? null;
-}
+import { resolveQueueIdentity } from '@/lib/queue-identity';
 
 export interface BulkDefectUpdateResult {
   succeeded: number;
@@ -42,7 +32,7 @@ export function useBulkDefectMutation(siteId: string | undefined) {
     }): Promise<BulkDefectUpdateResult> => {
       const baseUrl =
         process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
-      const token = await _resolveAuthToken();
+      const { ownerId, token } = await resolveQueueIdentity();
 
       let succeeded = 0;
       let queued = 0;
@@ -52,6 +42,7 @@ export function useBulkDefectMutation(siteId: string | undefined) {
           url: `${baseUrl}/api/v1/defects/${id}`,
           method: 'PATCH',
           authToken: token,
+        ownerId,
           body: args.patch,
           kind: 'patch-defect',
           label: `Bulk: defect ${id.slice(0, 8)} ${

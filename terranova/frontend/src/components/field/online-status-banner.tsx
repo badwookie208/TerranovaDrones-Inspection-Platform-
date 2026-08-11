@@ -4,7 +4,8 @@ import { Cloud, CloudOff, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import { pendingCount, replayQueue } from '@/lib/offline-queue';
+import { pendingCount, replayQueue, takeDiscardedLegacyCount } from '@/lib/offline-queue';
+import { resolveQueueOwnerId, resolveQueueToken } from '@/lib/queue-identity';
 import { cn } from '@/lib/utils';
 
 export function OnlineStatusBanner() {
@@ -15,16 +16,40 @@ export function OnlineStatusBanner() {
   const [replaying, setReplaying] = useState(false);
 
   useEffect(() => {
+    // ⚠️ Everything below is scoped to the SIGNED-IN user. The queue can hold
+    // another person's writes (shared field tablet), and those are neither
+    // counted nor replayed here — showing B a pending count for A's work would
+    // ask B to wait for something they cannot complete.
+    const ownerId = resolveQueueOwnerId();
+
     const refresh = () =>
-      pendingCount()
+      pendingCount(ownerId)
         .then(setPending)
         .catch(() => setPending(0));
     refresh();
 
+    // The v1 -> v2 migration discards records that stored a bearer token; they
+    // cannot be attributed to anyone, so replaying them would write under the
+    // wrong identity. Say so once rather than letting work vanish quietly.
+    const discarded = takeDiscardedLegacyCount();
+    if (discarded > 0) {
+      toast.error(
+        `${discarded} unsynced change${discarded === 1 ? '' : 's'} from an older ` +
+          'version could not be recovered',
+        {
+          description:
+            'They were saved before this device could identify who made them, ' +
+            'so they were not sent. Please re-check any defect you updated ' +
+            'while offline.',
+          duration: 20_000,
+        },
+      );
+    }
+
     const drain = async () => {
       setReplaying(true);
       try {
-        const r = await replayQueue();
+        const r = await replayQueue({ ownerId, getToken: resolveQueueToken });
         if (r.succeeded > 0) {
           toast.success(`Synced ${r.succeeded} pending change${r.succeeded === 1 ? '' : 's'}`);
         }
@@ -47,7 +72,7 @@ export function OnlineStatusBanner() {
     //
     // Guarded on a non-empty queue, so the ordinary case costs one IndexedDB
     // read and no network.
-    pendingCount()
+    pendingCount(ownerId)
       .then((n) => {
         if (n > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
           return drain();
