@@ -1,6 +1,7 @@
 # Replace the binary RTK gate with a count-stability gate
 
-**Status:** **SCOPED, not decided.** No code. **Date:** 2026-08-03.
+**Status:** **SCOPED. Measurement now SHIPPED; the THRESHOLD is the only gap.**
+**Date:** 2026-08-03, materially updated 2026-08-10 — see the block at the end.
 **Domain:** `tnv/detect.py::_build_unpublishable_reasons`, `tnv/cluster.py`.
 
 **Prompted by an owner observation:** a pilot performing a post-commissioning
@@ -196,3 +197,87 @@ analysis output, so nothing else is contaminated.)*
 - `frame-to-frame-matching-arc-2026-07-29.md` — matching alone was measured NOT to fix
   the count; this is a different lever on the same problem
 - `segmenter-held-out-site-2026-08-03.md` — the other structural blocker
+
+
+---
+
+# UPDATE 2026-08-10 — this is now the only route to a customer deliverable
+
+## What changed: the owner has no RTK hardware
+
+On 2026-08-03 this memo asked whether a binary RTK block was worth defending.
+On 2026-08-10 the owner stated plainly: **there is no RTK.** That converts the
+question from a design preference into the whole revenue path.
+
+⛔ **Consequence, verified in `tnv/detect.py::_build_unpublishable_reasons`:**
+every flight, on any block, with any detector, produces `deliverable_unpublishable/`
+for as long as the RTK reason stands. Promoting the extractor to `-prod` does
+NOT clear it — the RTK check is a separate condition on a separate variable.
+
+⚠️ And it contradicts the platform's own product design in two places:
+* `docs/scoping/rtk-tier-2026-08-03.md` opens with the owner's framing, **"RTK as
+  a paid upsell rather than a hard requirement"** — an upsell needs the standard
+  tier to have a product, and today it has none;
+* `tnv/customer_pdf/schema.py` makes `STANDARD_GPS_M` ("meter-grade — consumer
+  GPS / source-image EXIF GPS") a **first-class customer-facing accuracy tier**,
+  reported per finding. The deliverable was designed to carry exactly the
+  accuracy this aircraft produces.
+
+## ⭐ The measurement this gate needs NOW EXISTS
+
+When this memo was written, the swing had to be measured by hand. Since then
+`tnv/count_stability.py::assess_count_stability` ships and `tnv/analyze.py`
+records `count_stability` into `summary.json` on every run — the count at the
+working tolerance and at both ends of the run's position-uncertainty band.
+
+🔑 It is **REPORTED, NOT GATED, and that was deliberate**: the change that first
+measures a thing should not also gate on it. Returns `None` on an empty run
+rather than a fabricated "0% variation", which would read as *stable*.
+
+⇒ **The gate is one decision away from buildable.** Design: scoped here.
+Measurement: shipped. Missing: a threshold.
+
+## 🔴 The threshold needs a KNOWN-GOOD run, and that is the same blocker as `-prod`
+
+A threshold cannot be cut from the runs on disk. Block 085 is excluded for the
+reasons already recorded above (conditions suspect, pilot-reported irradiance).
+Block 072's segments sit in the over-flagging regime, so there is no healthy
+baseline to draw a line against — calibrating on what exists would repeat the
+mistake the RTK dedup tolerance made when it was derived from a
+52,000-detection run.
+
+⭐⭐ **THE SEQUENCING INSIGHT, AND IT IS THE POINT OF THIS UPDATE: one flight
+unblocks BOTH.** A clean flight on 086/087 — 75 ft, measured pyranometer,
+contact-probe reading, per the capture checklist in
+[[project-train-detectors-arc]] — simultaneously:
+  * satisfies the extractor's `-prod` criterion ("a flight beyond the two it was
+    derived from"), and
+  * supplies the first known-good `count_stability` sample to cut a threshold
+    from.
+
+So the no-RTK problem and the `-prod` problem are **not two waits**. They are one
+flight, followed by two decisions.
+
+## What must STAY blocked regardless
+
+* **Detector-quality gates.** The trap named above stands: a stable count is not
+  a good count, and swing-only gating rewards under-detection. This replaces the
+  RTK *reason* only; the `-prod` model-stage gate is untouched.
+* **A precise headline count.** Even a passing run should state the tolerance
+  used, the swing, and the location-accuracy tier — the deliverable already has
+  bracket machinery (`annual_loss_usd_max`, `has_loss_range`) for exactly this.
+* **Silence about accuracy.** `STANDARD_GPS_M` must appear on the finding, not
+  be omitted because it is less impressive than `RTK_CM`.
+
+## The decision owed (D-CS1)
+
+> Does a run with a MEASURED, in-threshold count swing and an explicitly stated
+> meter-grade accuracy tier constitute a deliverable report?
+
+That is a liability and positioning judgement, not a technical one — which is
+why it sits here and not in code. It is also inseparable from the pricing
+conversation, since the answer defines what the standard tier IS.
+
+⚠️ Note what is NOT being asked: nobody is proposing to deliver a precise count
+at 1-3 m accuracy. The gate is right about that harm. The question is whether a
+count delivered AS A RANGE, with its accuracy stated, is a product.
