@@ -54,7 +54,12 @@ from pathlib import Path
 
 from .audit_log import emit as _audit_emit
 from .classify import RawAnomaly, ClassifiedAnomaly, classify
-from .cluster import ClusteredAnomaly, cluster_anomalies, derive_spatial_tolerance_m
+from .cluster import (
+    ClusteredAnomaly,
+    cluster_anomalies,
+    derive_spatial_tolerance_m,
+    read_rtk_info,
+)
 from .detect import _is_publishable_model_version
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
@@ -310,18 +315,12 @@ def _read_rtk_info(site_dir: Path) -> dict | None:
     so no per-frame RTK signal was ever captured; the caller
     (:func:`tnv.cluster.derive_spatial_tolerance_m`) treats ``None`` the
     same as ``status="unknown"`` rather than fabricating one.
+
+    The implementation moved to :func:`tnv.cluster.read_rtk_info` when the
+    year-over-year panel needed it too; this stays as the module-local name
+    the analyze pipeline and its tests already call.
     """
-    summary_path = site_dir / "analysis" / "detect_summary.json"
-    if not summary_path.is_file():
-        return None
-    try:
-        data = json.loads(summary_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    rtk = data.get("rtk")
-    return rtk if isinstance(rtk, dict) else None
+    return read_rtk_info(site_dir)
 
 
 def _apply_clustering(
@@ -566,10 +565,10 @@ def _apply_repeat_tagging(
     yoy_basis: dict | None = None
     if prior_run is not None:
         try:
-            from .cluster import derive_yoy_tolerance_m
+            from .cluster import yoy_tolerance_for_pair
 
-            tol, yoy_basis = derive_yoy_tolerance_m(
-                _read_rtk_info(site_dir), _read_rtk_info(prior_run.site_dir))
+            tol, yoy_basis = yoy_tolerance_for_pair(
+                site_dir, prior_run.site_dir)
             yoy_kwargs["spatial_tolerance_m"] = tol
         except Exception:
             # The fallback itself is DESIGNED (see the docstring above), but it used
