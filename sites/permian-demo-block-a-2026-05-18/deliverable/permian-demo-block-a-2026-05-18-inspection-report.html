@@ -52,14 +52,30 @@
   /* Priority pills (P0-P3) — colored badges salvaged from HelioSight.
      Used in by_class table + punchlist alongside the canonical IEC TS
      62446-3 severity string. */
+  /* 🔴 EVERY PILL WAS `color: white`, AND TWO OF THE FOUR FAILED WCAG AA.
+     Measured at 8pt bold (needs 4.5:1):
+
+       P0 #dc2626  white 4.83 OK
+       P1 #ea580c  white 3.56 FAIL   black 5.90
+       P2 #ca8a04  white 2.94 FAIL   black 7.15
+       P3 #6b7280  white 4.83 OK
+
+     P2 is the one a reader squints at longest, since "monitor + schedule" is
+     the tier they actually have to make a judgement about. As with the web
+     badge, the two that PASSED are the extremes — so glancing at P0 and P3
+     shows nothing wrong.
+
+     Backgrounds unchanged: they are the report's established severity palette
+     and the web app's `severity-*` tokens are synced to them. Only the
+     foreground moves, per-pill. */
   .priority-pill {
     display: inline-block; padding: 1pt 6pt; border-radius: 8pt;
-    font-size: 8pt; font-weight: 700; color: white;
+    font-size: 8pt; font-weight: 700;
   }
-  .priority-P0 { background: #dc2626; }  /* red — safety / fire risk */
-  .priority-P1 { background: #ea580c; }  /* orange — urgent production loss */
-  .priority-P2 { background: #ca8a04; }  /* amber — monitor + schedule */
-  .priority-P3 { background: #6b7280; }  /* gray — defer to scheduled maintenance */
+  .priority-P0 { background: #dc2626; color: #ffffff; }  /* red — safety / fire risk */
+  .priority-P1 { background: #ea580c; color: #000000; }  /* orange — urgent production loss */
+  .priority-P2 { background: #ca8a04; color: #000000; }  /* amber — monitor + schedule */
+  .priority-P3 { background: #6b7280; color: #ffffff; }  /* gray — defer to scheduled maintenance */
 
   /* Per-anomaly detail blocks (thermal + RGB image pair, salvaged from
      HelioSight 2026-05-26). page-break-inside: avoid keeps a block on
