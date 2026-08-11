@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 
 import { useApiClient } from '@/lib/api';
+import { resolveQueueIdentity } from '@/lib/queue-identity';
 
 export interface DefectRead {
   id: string;
@@ -146,17 +147,6 @@ export function useAssetPathQuery(defectId: string | null) {
   });
 }
 
-async function _resolveAuthToken(): Promise<string | null> {
-  const devBypass = process.env.NEXT_PUBLIC_AUTH_DEV_BYPASS === 'true';
-  if (devBypass) {
-    const email = localStorage.getItem('terranova:dev_user_email');
-    return email ? `dev-${email}` : null;
-  }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any;
-  return (await w.Clerk?.session?.getToken?.()) ?? null;
-}
-
 /**
  * What a defect mutation resolved to.
  *
@@ -184,11 +174,12 @@ export function useDefectMutation(siteId: string | undefined) {
       const { performJsonMutationOrQueue } = await import('@/lib/offline-queue');
       const baseUrl =
         process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
-      const token = await _resolveAuthToken();
+      const { ownerId, token } = await resolveQueueIdentity();
       const result = await performJsonMutationOrQueue({
         url: `${baseUrl}/api/v1/defects/${defectId}`,
         method: 'PATCH',
         authToken: token,
+        ownerId,
         body: patch,
         kind: 'patch-defect',
         label: `Defect ${defectId.slice(0, 8)} ${
