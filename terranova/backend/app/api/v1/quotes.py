@@ -27,10 +27,12 @@ from app.schemas.quote import (
     QuoteAccept,
     QuoteCreate,
     QuoteList,
+    QuotePricingPreview,
+    QuotePricingPreviewRequest,
     QuoteRead,
     QuoteUpdate,
 )
-from app.services import org_access, quote_pdf, quote_service
+from app.services import org_access, pricing, quote_pdf, quote_service
 
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
@@ -44,6 +46,34 @@ async def create_quote_endpoint(
 ) -> QuoteRead:
     quote = await quote_service.create_quote(session, payload, created_by=user.id)
     return QuoteRead.model_validate(quote)
+
+
+# ⚠️ Declared BEFORE `/{quote_id}` on purpose. FastAPI matches in declaration
+# order, so a later literal path would be swallowed by the parameterised route.
+@router.post("/preview", response_model=QuotePricingPreview)
+async def preview_quote_pricing_endpoint(
+    payload: QuotePricingPreviewRequest,
+    user: CurrentUser = Depends(require_staff),
+) -> QuotePricingPreview:
+    """Price a set of inputs without persisting anything.
+
+    🔴 The quote form used to compute this in TypeScript from its own copy of
+    the formulas, and that copy went stale when #603 repriced solar: a 250 MW
+    quote displayed $1,200 against a backend that bills $17,050, and the form
+    still carried the non-monotonic curve #603 had removed. See
+    :class:`QuotePricingPreview` for the full account.
+
+    Calls the SAME `pricing.compute_tier_base` that
+    `quote_service.create_quote` calls, so the number the rep is shown and the
+    number the quote is written with cannot drift apart. Takes no session — it
+    touches no database and creates nothing.
+
+    Staff-gated like the rest of this router: the pricing model is commercially
+    sensitive and must not be probeable by customers.
+    """
+    return QuotePricingPreview(
+        tier_base_amount_usd=pricing.compute_tier_base(payload.inputs),
+    )
 
 
 @router.get("", response_model=QuoteList)

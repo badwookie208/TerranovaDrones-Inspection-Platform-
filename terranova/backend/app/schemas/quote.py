@@ -61,6 +61,36 @@ QuoteInputs = Annotated[
 ]
 
 
+class QuotePricingPreviewRequest(BaseModel):
+    """Inputs to price without persisting anything."""
+    inputs: QuoteInputs
+
+
+class QuotePricingPreview(BaseModel):
+    """What the quote form displays before the rep commits.
+
+    🔴 WHY THIS EXISTS. The quote form used to compute the tier base in
+    TypeScript, from its own copy of the pricing formulas. When #603 repriced
+    utility-scale solar to marginal per-MW brackets, the engine and the public
+    pricing page were both updated and this copy was not — so a rep building a
+    250 MW quote saw **$1,200** where the backend bills **$17,050**, and the
+    form still carried the NON-MONOTONIC curve #603 removed (9.9 MW quoted
+    $2,800 while 10.1 MW quoted $2,200).
+
+    The form's own comment claimed it was "pinned against the backend by a
+    Playwright assertion". No such assertion existed; the test asserted the
+    frontend's own output back to itself.
+
+    ⭐ So the fix is NOT to re-copy the formula in TypeScript — that just
+    rebuilds the same drift with today's numbers. There is one pricing
+    implementation, `pricing.compute_tier_base`, and this endpoint is how the
+    form reads it. It deliberately shares the code path with
+    `quote_service.create_quote`, so a preview and the quote that follows it
+    cannot disagree.
+    """
+    tier_base_amount_usd: Decimal
+
+
 class QuoteLineItemCreate(BaseModel):
     label: str = Field(min_length=1, max_length=256)
     amount_usd: Decimal = Field(max_digits=12, decimal_places=2)
