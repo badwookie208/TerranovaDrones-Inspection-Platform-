@@ -19,47 +19,36 @@ import {
   type SubstationQuoteInputs,
   type Vertical,
   useCreateQuoteMutation,
+  useQuotePricingPreviewQuery,
 } from '@/hooks/use-quotes';
 
-// Local mirror of the locked tier-base formulas (D9 revised + D10).
-// Pinned against the backend by a Playwright assertion: create a quote
-// with known inputs and confirm the returned tier_base equals what this
-// function says. If those diverge, the form lies about what the rep
-// will pay.
+// 🔴 THE TIER BASE IS NO LONGER COMPUTED HERE, AND MUST NOT BE AGAIN.
 //
-// Solar formula (D9 revised 2026-06-30 evening): size-tier per-inspection
-// rate + $6/MW/yr platform fee. Substation (D10) stays flat.
-
-function travelSurcharge(miles: number): number {
-  if (Number.isNaN(miles) || miles < 50) return 0;
-  if (miles <= 200) return 500;
-  if (miles <= 500) return 1000;
-  // long-haul tail: $1000 base + $0.50/mi over 500
-  return 1000 + (miles - 500) * 0.5;
-}
-
-function solarPerInspectionRate(mw: number): number {
-  if (mw < 10) return 2800;
-  if (mw < 50) return 2200;
-  if (mw < 100) return 1800;
-  if (mw < 250) return 1500;
-  return 1200;
-}
-
-function computeTierBase(inputs: QuoteInputs): number {
-  if (inputs.vertical === 'solar') {
-    const years = inputs.years ?? 1;
-    const subscription = (inputs.mw || 0) * 6 * years;
-    const rate = solarPerInspectionRate(inputs.mw || 0);
-    const perInspection = (inputs.inspections_per_year || 0) * rate;
-    return subscription + perInspection + travelSurcharge(inputs.travel_distance_miles || 0);
-  }
-  const flights =
-    (inputs.substations || 0) *
-    (inputs.inspections_per_year || 0) *
-    3500;
-  return 2400 + flights + travelSurcharge(inputs.travel_distance_miles || 0);
-}
+// This file used to hold a "local mirror of the locked tier-base formulas",
+// with a comment claiming it was "pinned against the backend by a Playwright
+// assertion". There was no such assertion — the test asserted this file's own
+// output back to itself, so the pin could never fail.
+//
+// It then went stale. #603 repriced utility-scale solar from banded flat rates
+// to marginal per-MW brackets and updated the pricing engine and the public
+// /pricing page; this copy was missed. The damage, measured against the
+// backend that actually bills:
+//
+//        50 MW   form $1,800   backend  $6,800   (3.8x)
+//       250 MW   form $1,200   backend $17,050  (14.2x)
+//       500 MW   form $1,200   backend $24,550  (20.5x)
+//
+// and it still carried the NON-MONOTONIC curve #603 removed — 9.9 MW quoted
+// $2,800 while 10.1 MW quoted $2,200, at four separate cliff points. The repo
+// simultaneously held a test FORBIDDING that curve on the public pricing page
+// and a test REQUIRING it here.
+//
+// ⭐ The fix is not a fresher copy of the formula. It is having one. Prices now
+// come from POST /api/v1/quotes/preview, which calls the same
+// `pricing.compute_tier_base` that writes the quote — so the number the rep is
+// shown and the number the customer is billed cannot drift apart again.
+// Substation and travel are fetched the same way; they happened to still agree,
+// but leaving them local would just be waiting for the next repricing.
 
 const _DEFAULT_SOLAR: SolarQuoteInputs = {
   vertical: 'solar',
@@ -114,15 +103,29 @@ export default function NewQuotePage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const activeInputs: QuoteInputs = vertical === 'solar' ? solar : substation;
-  const tierBase = useMemo(() => computeTierBase(activeInputs), [activeInputs]);
+
+  // The backend is the only place the pricing model lives — see the note at the
+  // top of this file for what happened when this form kept its own copy.
+  const pricing = useQuotePricingPreviewQuery(activeInputs);
+  const tierBase = pricing.data !== undefined ? parseFloat(pricing.data) : null;
+
+  // Distinguished on purpose: "still loading" and "we could not price this"
+  // must not look alike, and neither may look like a dollar figure.
+  const priceUnavailableLabel = pricing.isError ? 'Unavailable' : 'Calculating…';
+
   const lineItemsSum = useMemo(
     () =>
       lineItems.reduce((acc, it) => acc + (parseFloat(it.amount_usd) || 0), 0),
     [lineItems],
   );
-  const computedTotal = tierBase + lineItemsSum;
+
+  // `null` while the price is loading or unavailable, and it stays null rather
+  // than degrading to a guess. Every consumer below renders a placeholder in
+  // that case; none of them substitutes a number.
+  const computedTotal = tierBase === null ? null : tierBase + lineItemsSum;
   const overrideNum = parseFloat(totalOverride);
-  const effectiveTotal = totalOverride && !Number.isNaN(overrideNum) ? overrideNum : computedTotal;
+  const hasOverride = Boolean(totalOverride) && !Number.isNaN(overrideNum);
+  const effectiveTotal = hasOverride ? overrideNum : computedTotal;
 
   function addLineItem(label: string) {
     setLineItems((prev) => [...prev, { label, amount_usd: '0.00' }]);
@@ -356,7 +359,9 @@ export default function NewQuotePage() {
           <CardContent className="space-y-3 text-sm">
             <div className="flex justify-between">
               <span className="text-muted-foreground">Tier base</span>
-              <span data-testid="breakdown-tier-base">{formatUsd(tierBase)}</span>
+              <span data-testid="breakdown-tier-base">
+                {tierBase === null ? priceUnavailableLabel : formatUsd(tierBase)}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Line items</span>
@@ -364,8 +369,24 @@ export default function NewQuotePage() {
             </div>
             <div className="flex justify-between border-t pt-2 font-medium">
               <span>Computed total</span>
-              <span data-testid="breakdown-computed-total">{formatUsd(computedTotal)}</span>
+              <span data-testid="breakdown-computed-total">
+                {computedTotal === null ? priceUnavailableLabel : formatUsd(computedTotal)}
+              </span>
             </div>
+            {pricing.isError && (
+              // 🔴 Say it plainly rather than showing a stale or invented
+              // figure. A wrong price that looks right is the defect this
+              // whole change exists to remove.
+              <p
+                data-testid="pricing-unavailable"
+                className="rounded border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+              >
+                Pricing could not be calculated, so no tier base is shown. Do not
+                quote from this screen until it loads — reload, and if it keeps
+                failing the quote can still be created with an explicit override
+                total below.
+              </p>
+            )}
             <div className="grid gap-2 pt-3 sm:grid-cols-2 sm:items-end">
               <div>
                 <Label htmlFor="total-override">Override total (optional)</Label>
@@ -373,7 +394,7 @@ export default function NewQuotePage() {
                   id="total-override"
                   type="number"
                   step="0.01"
-                  placeholder={computedTotal.toFixed(2)}
+                  placeholder={computedTotal === null ? '' : computedTotal.toFixed(2)}
                   value={totalOverride}
                   onChange={(e) => setTotalOverride(e.target.value)}
                 />
@@ -393,7 +414,9 @@ export default function NewQuotePage() {
             </div>
             <div className="flex justify-between border-t pt-3 text-base font-semibold">
               <span>Effective total</span>
-              <span data-testid="breakdown-effective-total">{formatUsd(effectiveTotal)}</span>
+              <span data-testid="breakdown-effective-total">
+                {effectiveTotal === null ? priceUnavailableLabel : formatUsd(effectiveTotal)}
+              </span>
             </div>
           </CardContent>
         </Card>

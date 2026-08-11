@@ -93,6 +93,49 @@ export class QuoteForbiddenError extends Error {
   }
 }
 
+/**
+ * Price a set of quote inputs by asking the BACKEND, which is the only place
+ * the pricing model exists.
+ *
+ * 🔴 WHY THIS REPLACED A LOCAL FORMULA. The new-quote form used to compute the
+ * tier base in TypeScript from its own copy of the pricing formulas. #603
+ * repriced utility-scale solar to marginal per-MW brackets and updated the
+ * engine and the public /pricing page; this copy was missed. The result was a
+ * rep seeing $1,200 on a 250 MW quote the backend bills at $17,050 — 14x — and
+ * a form still carrying the NON-MONOTONIC curve #603 had removed (9.9 MW
+ * quoted $2,800 while 10.1 MW quoted $2,200).
+ *
+ * ⭐ Re-copying today's formula into TypeScript would rebuild the same trap
+ * with fresher numbers. There is one implementation; this reads it.
+ *
+ * ⚠️ There is deliberately NO local fallback. If the price cannot be fetched
+ * the form must say so and refuse to show a figure — a plausible-looking wrong
+ * price is exactly the failure being fixed here.
+ */
+export function useQuotePricingPreviewQuery(inputs: QuoteInputs | null) {
+  const api = useApiClient();
+  return useQuery({
+    // Keyed on the inputs themselves, so TanStack caches per distinct set and
+    // re-selecting an earlier configuration costs no request.
+    queryKey: ['quotes', 'preview', inputs],
+    enabled: inputs !== null,
+    queryFn: async (): Promise<string> => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const res = await (api as any).POST('/api/v1/quotes/preview', {
+        body: { inputs },
+      });
+      if (res.error) {
+        if (res.response?.status === 403) throw new QuoteForbiddenError();
+        throw new Error('Failed to price these inputs');
+      }
+      return (res.data as { tier_base_amount_usd: string }).tier_base_amount_usd;
+    },
+    // The tier base is a pure function of the inputs, so a cached answer for
+    // the same inputs cannot go stale within a session.
+    staleTime: Infinity,
+  });
+}
+
 export function useCreateQuoteMutation() {
   const api = useApiClient();
   const qc = useQueryClient();

@@ -55,25 +55,66 @@ test('switching to substation swaps the input form', async ({ page }) => {
   await expect(page.getByTestId('solar-inputs')).toHaveCount(0);
 });
 
-test('live tier-base computation mirrors backend (D9 revised tier model)', async ({ page }) => {
+// 🔴 WHAT THIS TEST USED TO DO, AND WHY IT WAS WORSE THAN NO TEST.
+//
+// It was titled "live tier-base computation mirrors backend" and asserted
+// $2,100 for a 50 MW quote. The backend bills $6,800 for that quote. The test
+// asserted the FRONTEND's own local formula back to itself, so it passed while
+// certifying prices up to 14x below what the customer is invoiced — and it
+// pinned the non-monotonic curve #603 had already removed, in a repo whose
+// pricing-page spec forbids exactly that curve.
+//
+// The form no longer computes prices. These tests now check the only thing the
+// browser is responsible for: that it DISPLAYS what the pricing endpoint
+// returned, and never invents a number when the endpoint does not answer.
+// Whether that number is right is asserted where the number is produced —
+// backend `tests/test_quotes_endpoint.py`, which drives preview and create
+// through identical inputs and requires them to agree.
+
+/** Stub the pricing endpoint and record the inputs it was asked to price. */
+function stubPricingPreview(page: Page, amount: string) {
+  const seen: unknown[] = [];
+  const ready = page.route('**/api/v1/quotes/preview', async (route: Route) => {
+    seen.push(JSON.parse(route.request().postData() ?? '{}'));
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ tier_base_amount_usd: amount }),
+    });
+  });
+  return { seen, ready };
+}
+
+test('the tier base shown is the one the pricing endpoint returned', async ({ page }) => {
+  const pricing = stubPricingPreview(page, '6800.00');
+  await pricing.ready;
+
   await page.goto('/admin/quotes/new');
-  // Defaults: mw=0 (so the <10 MW band → $2,800/insp), inspections=1, miles=0, years=1
-  // → tier_base = 0 + 2800 + 0 = $2,800
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$2,800.00');
-
-  // Set MW to 50 → 50-100 MW band ($1,800/insp); platform = 50*6*1 = $300
-  // → tier_base = 300 + 1800 + 0 = $2,100
   await page.locator('#system-size-mw-').fill('50');
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$2,100.00');
 
-  // Set travel to 250 mi → 200-500 long bracket ($1000) → $3,100
-  await page.locator('#travel-distance-miles-').fill('250');
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$3,100.00');
+  // The displayed figure comes from the API, not from arithmetic in the page.
+  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$6,800.00');
 
-  // Bump MW to 300 → 250+ floor band ($1,200/insp); platform = 300*6*1 = $1,800
-  // → tier_base = 1800 + 1200 + 1000 = $4,000
-  await page.locator('#system-size-mw-').fill('300');
-  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('$4,000.00');
+  // ...and the page asked about the capacity the rep actually typed. Without
+  // this, a form that ignored its own inputs would still pass.
+  await expect
+    .poll(() => pricing.seen.some(
+      (s) => (s as { inputs?: { mw?: number } })?.inputs?.mw === 50))
+    .toBe(true);
+});
+
+test('a failed pricing lookup shows no figure at all', async ({ page }) => {
+  await page.route('**/api/v1/quotes/preview', (route: Route) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
+  );
+
+  await page.goto('/admin/quotes/new');
+
+  // ⭐ The point of the whole change: when the price cannot be fetched the rep
+  // is told so, rather than shown a locally-computed guess that looks real.
+  await expect(page.getByTestId('pricing-unavailable')).toBeVisible();
+  await expect(page.getByTestId('breakdown-tier-base')).toHaveText('Unavailable');
+  await expect(page.getByTestId('breakdown-tier-base')).not.toContainText('$');
 });
 
 test('quick-add template inserts a line item with the label', async ({ page }) => {
@@ -86,11 +127,26 @@ test('quick-add template inserts a line item with the label', async ({ page }) =
 });
 
 test('total override field replaces computed total', async ({ page }) => {
+  const pricing = stubPricingPreview(page, '2800.00');
+  await pricing.ready;
+
   await page.goto('/admin/quotes/new');
-  // Default solar tier_base = $2,800 (mw=0 → <10MW band $2800, 1 insp, 0 mi)
   await expect(page.getByTestId('breakdown-effective-total')).toHaveText('$2,800.00');
   await page.locator('#total-override').fill('9999.99');
   await expect(page.getByTestId('breakdown-effective-total')).toHaveText('$9,999.99');
+});
+
+test('an override still works when pricing is unavailable', async ({ page }) => {
+  // The rep must not be blocked from quoting by a pricing outage — but the
+  // figure has to be one they entered deliberately, not one the page guessed.
+  await page.route('**/api/v1/quotes/preview', (route: Route) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),
+  );
+
+  await page.goto('/admin/quotes/new');
+  await expect(page.getByTestId('breakdown-effective-total')).toHaveText('Unavailable');
+  await page.locator('#total-override').fill('12500.00');
+  await expect(page.getByTestId('breakdown-effective-total')).toHaveText('$12,500.00');
 });
 
 test('submit POSTs to /api/v1/quotes and redirects to detail page', async ({ page }) => {

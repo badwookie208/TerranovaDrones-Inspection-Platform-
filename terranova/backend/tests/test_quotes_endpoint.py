@@ -192,3 +192,122 @@ async def test_get_pdf_404_on_missing(client, seeded_org, staff_headers, monkeyp
     )
     r = await client.get("/api/v1/quotes/999999/pdf", headers=staff_headers)
     assert r.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# POST /quotes/preview — the form reads its price from HERE, not from a copy   #
+# --------------------------------------------------------------------------- #
+#
+# 🔴 The quote form used to compute the tier base in TypeScript from its own
+# copy of the pricing formulas. #603 repriced solar to marginal per-MW brackets
+# and updated the engine and the public pricing page; the form's copy was
+# missed. A 250 MW quote displayed $1,200 against a backend billing $17,050,
+# and the form still carried the NON-MONOTONIC curve #603 removed. The form's
+# comment claimed a Playwright assertion pinned it to the backend; no such
+# assertion existed — the test asserted the frontend's output back to itself.
+
+
+async def test_preview_returns_the_same_base_the_quote_is_created_with(
+    client, seeded_org, staff_headers,
+):
+    """⭐ THE ANTI-DRIFT TEST, and the reason this endpoint exists.
+
+    Preview and create must agree because they are the same code path — not
+    because two implementations happen to hold the same constants today.
+    """
+    preview = await client.post(
+        "/api/v1/quotes/preview",
+        json={"inputs": _SOLAR_BODY["inputs"]},
+        headers=staff_headers,
+    )
+    assert preview.status_code == 200, preview.text
+
+    created = await client.post("/api/v1/quotes", json=_SOLAR_BODY, headers=staff_headers)
+    assert created.status_code == 201, created.text
+
+    assert (
+        Decimal(preview.json()["tier_base_amount_usd"])
+        == Decimal(created.json()["tier_base_amount_usd"])
+    ), "the price shown to the rep differs from the price the quote was written with"
+
+
+async def test_preview_never_quotes_a_bigger_site_cheaper(client, seeded_org, staff_headers):
+    """🔴 The defect the stale frontend copy still carried: a step function of
+    capacity, so crossing a band boundary DROPPED the price (9.9 MW -> $2,800
+    but 10.1 MW -> $2,200). Checked either side of all four old cliff points."""
+    previous = None
+    for mw in (5.0, 9.9, 10.1, 25.0, 49.9, 50.1, 99.9, 100.1, 249.9, 250.1, 500.0):
+        r = await client.post(
+            "/api/v1/quotes/preview",
+            json={"inputs": {
+                "vertical": "solar", "mw": mw,
+                "inspections_per_year": 1, "travel_distance_miles": 0,
+            }},
+            headers=staff_headers,
+        )
+        assert r.status_code == 200, r.text
+        base = Decimal(r.json()["tier_base_amount_usd"])
+        if previous is not None:
+            assert base >= previous[1], (
+                f"{mw} MW quotes {base} but the smaller {previous[0]} MW "
+                f"quotes {previous[1]} — a bigger site cannot cost less"
+            )
+        previous = (mw, base)
+
+
+async def test_preview_prices_substation_inputs(client, seeded_org, staff_headers):
+    r = await client.post(
+        "/api/v1/quotes/preview",
+        json={"inputs": {
+            "vertical": "substation", "substations": 3,
+            "inspections_per_year": 2, "travel_distance_miles": 120,
+        }},
+        headers=staff_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert Decimal(r.json()["tier_base_amount_usd"]) > 0
+
+
+async def test_preview_persists_nothing(client, seeded_org, staff_headers):
+    """It is a calculator, not a draft. A rep dragging a slider must not leave
+    a trail of phantom quotes for the list endpoint to show."""
+    before = await client.get("/api/v1/quotes", headers=staff_headers)
+    assert before.status_code == 200, before.text
+    count_before = before.json()["total"]
+
+    for mw in (10.0, 20.0, 30.0):
+        r = await client.post(
+            "/api/v1/quotes/preview",
+            json={"inputs": {
+                "vertical": "solar", "mw": mw,
+                "inspections_per_year": 1, "travel_distance_miles": 0,
+            }},
+            headers=staff_headers,
+        )
+        assert r.status_code == 200, r.text
+
+    after = await client.get("/api/v1/quotes", headers=staff_headers)
+    assert after.json()["total"] == count_before
+
+
+async def test_preview_as_viewer_403(client, seeded_org, viewer_headers):
+    """The pricing model is commercially sensitive; a customer must not be able
+    to probe it by sweeping capacities against this endpoint."""
+    r = await client.post(
+        "/api/v1/quotes/preview",
+        json={"inputs": _SOLAR_BODY["inputs"]},
+        headers=viewer_headers,
+    )
+    assert r.status_code == 403, r.text
+
+
+async def test_preview_rejects_invalid_inputs_422(client, seeded_org, staff_headers):
+    r = await client.post(
+        "/api/v1/quotes/preview",
+        json={"inputs": {
+            "vertical": "solar", "mw": -5.0,
+            "inspections_per_year": 1, "travel_distance_miles": 0,
+        }},
+        headers=staff_headers,
+    )
+    assert r.status_code == 422, r.text
