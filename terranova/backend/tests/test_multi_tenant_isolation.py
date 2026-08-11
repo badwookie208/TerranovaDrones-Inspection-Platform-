@@ -712,6 +712,13 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("GET", "/api/v1/quotes/{quote_id}"),
     ("PATCH", "/api/v1/quotes/{quote_id}"),
     ("GET", "/api/v1/quotes/{quote_id}/pdf"),
+    # Pricing preview. The STRONGEST N/A on this list: it is a pure function of
+    # the numbers in the request body — capacity, inspection count, mileage —
+    # and reads no table, so there is no tenant data for it to leak. It takes no
+    # session at all, which is the structural reason rather than a promise.
+    # Staff-gated like its siblings so the pricing model cannot be probed by
+    # sweeping capacities against it.
+    ("POST", "/api/v1/quotes/preview"),
     # Customer-facing quote view + e-sign (org-hierarchy PR 6) — these ARE
     # org-scoped (unlike the staff cross-org endpoints above): a quote is only
     # visible/acceptable once staff attach it to an org, and reads/accept
