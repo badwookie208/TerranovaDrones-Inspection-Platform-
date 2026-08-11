@@ -216,9 +216,53 @@ class UniformAnomaly:
         missing, which is the only case where nothing better is knowable.
         """
         mods = self.modules
-        if not mods or any(m.frame_id is None for m in mods):
-            return len(mods)
-        return max(Counter(m.frame_id for m in mods).values())
+        if not mods:
+            return 0
+        if not any(m.frame_id is None for m in mods):
+            return max(Counter(m.frame_id for m in mods).values())
+
+        # 🔴 FRAME IDENTITY MISSING — do NOT fall back to the OBSERVATION count.
+        #
+        # That is what this used to do (`return len(mods)`), and the measurement
+        # a few lines above says the observation count runs **2.3x higher** than
+        # the distinct one. It multiplies `module_outage` at production_derate
+        # 1.0, so the fallback over-billed the most expensive class the platform
+        # detects — in the opposite direction to this docstring's own rule that
+        # "under-stating a loss estimate is the safe direction".
+        #
+        # `n_modules_from_extent` is the INDEPENDENT physical estimate that
+        # already agrees with the distinct count to 1.4% in aggregate, and it
+        # errs by UNDER-counting (it is linear along one axis, so it misses a
+        # fault wider than one row). Prefer it, and keep the observation count
+        # only for the case where extent is unknown too.
+        #
+        # ⚠️ `any()` makes this all-or-nothing: ONE observation missing its
+        # frame_id degrades the whole group. That is deliberate — a partial
+        # frame map cannot be trusted to dedupe — but it is why the emitter
+        # brackets a degraded count instead of quoting it as a point estimate.
+        extent = self.n_modules_from_extent
+        return extent if extent > 0 else len(mods)
+
+    @property
+    def count_basis(self) -> str:
+        """How :attr:`n_distinct_modules` was derived — the count's PROVENANCE.
+
+        ``"distinct"``   — one frame resolved them; exact by construction.
+        ``"extent"``     — frame identity missing, so the independent physical
+                           estimate stood in. Under-counts a wide fault.
+        ``"observation"``— neither available. Runs ~2.3x high; the emitter
+                           brackets it rather than quoting it.
+        ``"empty"``      — no modules.
+
+        Exists so a consumer can tell a MEASUREMENT from a STAND-IN. The count
+        alone cannot: all four return a bare int.
+        """
+        mods = self.modules
+        if not mods:
+            return "empty"
+        if not any(m.frame_id is None for m in mods):
+            return "distinct"
+        return "extent" if self.n_modules_from_extent > 0 else "observation"
 
     @property
     def n_modules_from_extent(self) -> int:
@@ -645,8 +689,16 @@ def to_detections(
             # and a range would manufacture uncertainty; on an LBD the floor
             # understates 10-16x and quoting it alone under-bills the most expensive
             # class the platform detects.
+            # ⭐ ALSO BRACKET A DEGRADED COUNT, not just an oversized fault.
+            # When `count_basis` is not "distinct" the number is a stand-in
+            # rather than a measurement, and a point estimate would present it
+            # with the confidence of one. `_module_count_max_for` already
+            # refuses a max that is not strictly greater than the floor, so a
+            # bracket that would run backwards is dropped rather than printed.
             affected_module_count_max=(
-                a.n_modules_from_area if a.exceeds_frame_capture else None
+                a.n_modules_from_area
+                if (a.exceeds_frame_capture or a.count_basis != "distinct")
+                else None
             ),
         ))
     return out
