@@ -292,6 +292,12 @@ def main() -> int:
     portal_path = render_portal(SAMPLE_SITE, generated_at=generated_at)
     portal_size_kb = portal_path.stat().st_size // 1024
     print(f"Portal: {portal_path} ({portal_size_kb} KB)")
+    # The page previews are rendered FROM the PDF just written, so they are now
+    # stale. Said here rather than left to memory: previews that silently lag
+    # the report are exactly the drift tests/test_demo_bundle_is_fresh.py
+    # exists to catch, and this is the moment someone can act on it.
+    print("\nNEXT: python scripts/regenerate_report_previews.py"
+          "  (previews are rendered from the PDF above)")
     return 0
 
 
