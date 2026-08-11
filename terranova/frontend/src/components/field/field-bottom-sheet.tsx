@@ -4,6 +4,8 @@ import { Camera, Navigation, Save, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { notifyWriteResult } from '@/lib/offline-write-feedback';
+
 import { ImageSwiper } from '@/components/field/image-swiper';
 import { VoiceInputButton } from '@/components/field/voice-input';
 import { Button } from '@/components/ui/button';
@@ -61,8 +63,8 @@ export function FieldBottomSheet({ defect, siteId, onClose }: Props) {
     mutation.mutate(
       { defectId: defect.id, patch: { status: 'acknowledged' } },
       {
-        onSuccess: () => {
-          toast.success('Marked as inspected');
+        onSuccess: (result) => {
+          notifyWriteResult(result, 'Marked as inspected');
           setConfirming(false);
         },
         onError: (e) => toast.error((e as Error).message),
@@ -74,7 +76,7 @@ export function FieldBottomSheet({ defect, siteId, onClose }: Props) {
     mutation.mutate(
       { defectId: defect.id, patch: { notes } },
       {
-        onSuccess: () => toast.success('Notes saved'),
+        onSuccess: (result) => notifyWriteResult(result, 'Notes saved'),
         onError: (e) => toast.error((e as Error).message),
       },
     );
@@ -84,8 +86,10 @@ export function FieldBottomSheet({ defect, siteId, onClose }: Props) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      await photoMutation.mutateAsync(file);
-      toast.success('Photo uploaded to defect');
+      // A queued photo is an ArrayBuffer in IndexedDB, not an upload. Saying
+      // "Photo uploaded" over that is the same lie the status toasts told.
+      const result = await photoMutation.mutateAsync(file);
+      notifyWriteResult(result as { queuedOffline?: true }, 'Photo uploaded to defect');
     } catch (err) {
       toast.error((err as Error).message);
     } finally {

@@ -10,6 +10,7 @@ import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import { track } from '@/lib/analytics';
 import { cn, formatCurrency } from '@/lib/utils';
 import { useAssetPathQuery, useDefectMutation, type DefectRead } from '@/hooks/use-site-detail';
+import { notifyWriteResult } from '@/lib/offline-write-feedback';
 
 interface Props {
   defect: DefectRead;
@@ -61,17 +62,19 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defect.id, defect.status, pathData]);
 
+  // A queued write is NOT a saved write — see notifyWriteResult.
   const handleStatusChange = (newStatus: string) => {
     mutation.mutate(
       { defectId: defect.id, patch: { status: newStatus } },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           track('defect_status_changed', {
             defect_id: defect.id,
             from: defect.status,
             to: newStatus,
+            queued_offline: Boolean(result.queuedOffline),
           });
-          toast.success(`Status → ${newStatus.replace('_', ' ')}`);
+          notifyWriteResult(result, `Status → ${newStatus.replace('_', ' ')}`);
         },
         onError: (e) => toast.error(`Failed: ${(e as Error).message}`),
       },
@@ -82,7 +85,7 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
     mutation.mutate(
       { defectId: defect.id, patch: { notes } },
       {
-        onSuccess: () => toast.success('Notes saved'),
+        onSuccess: (result) => notifyWriteResult(result, 'Notes saved'),
         onError: (e) => toast.error(`Failed: ${(e as Error).message}`),
       },
     );

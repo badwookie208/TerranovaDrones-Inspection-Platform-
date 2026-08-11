@@ -21,8 +21,7 @@ export function OnlineStatusBanner() {
         .catch(() => setPending(0));
     refresh();
 
-    const onOnline = async () => {
-      setOnline(true);
+    const drain = async () => {
       setReplaying(true);
       try {
         const r = await replayQueue();
@@ -38,6 +37,30 @@ export function OnlineStatusBanner() {
         setReplaying(false);
         refresh();
       }
+    };
+
+    // 🔴 REPLAY ON MOUNT, not only on the `online` EVENT. That event fires on a
+    // TRANSITION, so a queue carried over from an earlier session — tab closed
+    // while offline, reopened later on a good connection — never saw one, and
+    // those writes sat in IndexedDB indefinitely while this very banner claimed
+    // they "will sync next request". Nothing implemented that claim.
+    //
+    // Guarded on a non-empty queue, so the ordinary case costs one IndexedDB
+    // read and no network.
+    pendingCount()
+      .then((n) => {
+        if (n > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+          return drain();
+        }
+        return undefined;
+      })
+      .catch(() => {
+        /* queue unreadable — the 10s refresh below retries */
+      });
+
+    const onOnline = async () => {
+      setOnline(true);
+      await drain();
     };
     const onOffline = () => {
       setOnline(false);
@@ -75,7 +98,12 @@ export function OnlineStatusBanner() {
       ) : online ? (
         <>
           <Cloud className="h-3.5 w-3.5" />
-          {pending} pending change{pending === 1 ? '' : 's'} — will sync next request
+          {/* Was "will sync next request" — nothing triggered a sync on a
+              request, so the sentence described a mechanism that did not
+              exist. Replay now happens on reconnect and on load, which is
+              what this says. */}
+          {pending} pending change{pending === 1 ? '' : 's'} not yet saved to the server
+          — keep this tab open
         </>
       ) : (
         <>

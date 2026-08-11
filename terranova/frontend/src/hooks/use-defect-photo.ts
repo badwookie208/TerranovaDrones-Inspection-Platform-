@@ -32,7 +32,11 @@ export function useDefectPhotoUploadMutation(defectId: string, siteId?: string) 
       });
 
       if (result.queued) {
-        return { queued: true } as const;
+        // `queuedOffline` matches the name the defect mutation uses, so callers
+        // test one property for one concept. Two names for "this never reached
+        // the server" is how one of them ends up unread — which is precisely
+        // what happened to the defect mutation's `_queued_offline`.
+        return { queuedOffline: true } as const;
       }
       const { response } = result;
       if (!response.ok) {
