@@ -533,7 +533,25 @@ counted exactly and carry a single number.</p>
 <!-- ============ PUNCH LIST ============ -->
 <section class="page">
 <h1>Anomaly Punch-List</h1>
-<p>{{ punchlist|length }} anomalies, sorted by severity then production impact. Full georeferenced data in
+{# This header counts the ROWS OF THIS TABLE, which is not the same set as the
+   "Anomalies found" KPI on page 1 (that one excludes rejected + monitor-tier
+   records, and is counted before overlapping detections are merged). Both used
+   to say "anomalies", so this page said 17 while page 1 said 16 for the same
+   word. It now names what it lists and does not compete for the term. The
+   counts come from `tnv.report._punchlist_composition` -- do NOT reintroduce
+   `punchlist|length` here; counting in the template is what hid this. #}
+<p>{{ punchlist_composition.listed }} punch-list item{% if punchlist_composition.listed != 1 %}s{% endif %},
+sorted by severity then production impact.
+{%- if punchlist_composition.rejected %} Includes {{ punchlist_composition.rejected }}
+record{% if punchlist_composition.rejected != 1 %}s{% endif %} reviewed and rejected as
+{% if punchlist_composition.rejected != 1 %}false positives{% else %}a false positive{% endif %},
+listed so the review is traceable and excluded from the totals above.
+{%- endif %}
+{%- if punchlist_composition.monitor %} Includes {{ punchlist_composition.monitor }}
+sub-threshold warm cell{% if punchlist_composition.monitor != 1 %}s{% endif %} (monitor
+tier), listed for tracking and excluded from the totals above.
+{%- endif %}
+Full georeferenced data in
 <code>{{ site.short_id }}_anomalies.kml</code> and <code>{{ site.short_id }}_anomalies.geojson</code>.</p>
 
 <table class="data punchlist">
@@ -692,11 +710,16 @@ this estimate against site SCADA &mdash; contact us for details.</p>
   {% endif %}
 </tbody>
 </table>
-<p class="footnote">Overlapping frames see the same module more than once, so nearby
-detections are merged before counting. How near counts as "the same module" depends on
-the coordinate accuracy above &mdash; which is why the count is given as a range rather
-than a single figure. Every finding remains individually identified by its thermal/RGB
-image pair and module address, neither of which depends on GPS precision.</p>
+{# The "merged before counting" claim is TRUE of the two counts in this table and
+   FALSE of the "Anomalies found" KPI on page 1, which is summed before the merge
+   pass runs. As first written this sentence read as a statement about the whole
+   report, so it vouched for a number produced by a different code path. Scoped
+   to this table until the two counts are reconciled. #}
+<p class="footnote">Overlapping frames see the same module more than once, so the two
+counts in this table merge nearby detections. How near counts as "the same module"
+depends on the coordinate accuracy above &mdash; which is why the count is given as a
+range rather than a single figure. Every finding remains individually identified by its
+thermal/RGB image pair and module address, neither of which depends on GPS precision.</p>
 {% endif %}
 
 <h2>Deliverable bundle</h2>

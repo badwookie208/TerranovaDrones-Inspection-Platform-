@@ -68,6 +68,7 @@ class ReportContext:
     conditions: list
     summary: dict
     punchlist: list
+    punchlist_composition: dict
     loss_model: dict
     report: dict
     yoy: dict | None
@@ -204,6 +205,40 @@ def _load_iec_thresholds(repo_root: Path) -> dict:
     if not cfg_path.exists():
         return {}
     return _load_toml(cfg_path).get("acquisition", {})
+
+
+def _punchlist_composition(punchlist: list[dict]) -> dict:
+    """What the punch-list table actually contains, counted in PYTHON.
+
+    🔴 WHY. The findings-section header read ``{{ punchlist|length }} anomalies``
+    — a render-time count of the table's ROWS — while page 1's KPI reads
+    ``summary.anomaly_count``. They are different sets, and both were labelled
+    "anomalies", so the shipped demo report says **16** in the KPI and **17** in
+    the header. The row causing it is a ``Reject`` — class "Reflection artifact
+    (FALSE POSITIVE)" — which `summarize` excludes from every total but which is
+    still listed (correctly: it tells the tech we looked and dismissed it).
+
+    ⚠️ THE HEADER DELIBERATELY DOES NOT RECONCILE TO THE KPI. It is tempting to
+    print "16 reportable + 1 rejected = 17 listed", but that arithmetic holds
+    ONLY where nothing clusters. ``summary.anomaly_count`` is computed at
+    ``analyze.run`` line ~198, BEFORE the cluster pass at ~219, so it counts
+    pre-dedup observations while these rows are cluster primaries — on a real
+    flight (block085) that is 4,127 vs 1,292. A reconciling sentence would be
+    arithmetic that is false on exactly the sites that matter most. So the
+    header describes its OWN table and stops competing for the word "anomalies";
+    which of the two counts is *right* is a separate, open question.
+
+    Counted here rather than in the template on purpose: template-side counting
+    is what made this invisible to every Python test in the first place.
+    """
+    from .classify import MONITOR_CLASS_SLUG
+
+    return {
+        "listed": len(punchlist),
+        "rejected": sum(1 for a in punchlist if a.get("severity") == "Reject"),
+        "monitor": sum(
+            1 for a in punchlist if a.get("class_slug") == MONITOR_CLASS_SLUG),
+    }
 
 
 def _build_location_accuracy(analysis_dir: Path, summary: dict) -> Optional[dict]:
@@ -682,6 +717,7 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
         conditions=_build_conditions_table(site_cfg, repo_root),
         summary=summary,
         punchlist=decorated_punchlist,
+        punchlist_composition=_punchlist_composition(decorated_punchlist),
         loss_model=loss_model,
         report={
             "id": short_id.upper(),
