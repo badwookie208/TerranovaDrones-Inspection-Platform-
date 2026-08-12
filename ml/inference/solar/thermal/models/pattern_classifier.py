@@ -365,6 +365,14 @@ def _with_refined_hint(
         frame_timestamp_utc=det.frame_timestamp_utc,
         pixel_polygon=det.pixel_polygon,
         frame_hw=det.frame_hw,
+        # Nor WHERE INSIDE the module it was seen. Refinement relabels the
+        # pattern; it does not move the blob. Dropping this would leave refined
+        # detections unmarked in the review queue — and an unmarked crop is
+        # exactly the state that has an adjudicator guessing which hot feature
+        # the model meant.
+        defect_bbox_crop_px=det.defect_bbox_crop_px,
+        # Nor which file it came from. Refinement relabels; it does not re-shoot.
+        source_frame_name=det.source_frame_name,
         # Nor how much hardware it covers. Dropping this would reprice a
         # multi-module outage as ONE module in tnv/production_loss.py — a silent
         # order-of-magnitude error in a customer-facing dollar figure.

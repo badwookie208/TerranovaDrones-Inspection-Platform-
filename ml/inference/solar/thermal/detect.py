@@ -40,7 +40,10 @@ if TYPE_CHECKING:  # numpy only for annotations here — keep import cost off th
 from thermography.extract.solar.contract import SolarThermalExtraction
 
 from ml.inference.solar.thermal._version import MODEL_VERSION_REGISTRY
-from ml.inference.solar.thermal.frame_identity import frame_key_from_provenance
+from ml.inference.solar.thermal.frame_identity import (
+    frame_key_from_provenance,
+    source_frame_name_from_provenance,
+)
 from ml.inference.solar.thermal.record import SolarDetection
 
 #: The per-frame radiometric source. Only this source type takes the
@@ -265,6 +268,11 @@ class _ModuleVerdict:
     pattern_hint: str
     peak_temp_c: Optional[float]
     baseline_temp_c: Optional[float]
+    #: Extent of the winning blob in CROP pixels — see
+    #: ``SolarDetection.defect_bbox_crop_px``. Four ints, no CRS, and the name
+    #: says what they are: this is the one piece of the head's geometry that is
+    #: safe to keep, because it never claims to be a place.
+    defect_bbox_crop_px: Optional[tuple[int, int, int, int]] = None
 
 
 def _frame_key(provenance: dict) -> Optional[str]:
@@ -303,8 +311,16 @@ def _classify_module(
     mostly desert. "Hot" finally means hot *relative to this module*, which is
     what a hotspot is.
 
-    Geometry from this call is discarded — it is in crop pixels mislabelled as
-    degrees (see ``_CROP_PIXEL_GEOTRANSFORM``).
+    Geometry from this call is discarded as GEOGRAPHY — it is in crop pixels
+    mislabelled as degrees (see ``_CROP_PIXEL_GEOTRANSFORM``). Its EXTENT is
+    kept, as four ints named ``defect_bbox_crop_px``: read as crop pixels, which
+    is what they have always been, it is exactly "where in this module did the
+    head fire" — and the review UI had no way to show that, so an adjudicator
+    was left guessing which hot feature the model meant. A wrong guess produces
+    a confidently wrong label, and labels are the point of the review queue.
+
+    🔑 The bbox is taken from the crop-pixel polygon and never re-projected. The
+    thumbnail is the same 256x256 crop, so drawing needs no transform.
     """
     from ml.inference.solar.thermal.module_crops import crop_gsd_m_per_px
 
@@ -328,12 +344,28 @@ def _classify_module(
     # actually replaces, and with no RTK (1–3 m GPS error against a 1.13 m
     # module) sub-module geometry would be precision we do not have.
     best = max(dets, key=lambda d: d.confidence)
+    # The winning blob's extent, in the crop's own pixels. Best-effort: a marker
+    # is a review aid, so a geometry that will not yield bounds must never cost
+    # the detection itself.
+    bbox = None
+    try:
+        x0, y0, x1, y1 = best.geometry.bounds
+        h, w = crop_arr.shape[:2]
+        # Clamp: the polygon comes from a mask over this crop, so it cannot
+        # legitimately leave it, and a marker drawn off-image is worse than none.
+        x0, x1 = max(0, int(x0)), min(int(w), int(x1) + 1)
+        y0, y1 = max(0, int(y0)), min(int(h), int(y1) + 1)
+        if x1 > x0 and y1 > y0:
+            bbox = (x0, y0, x1, y1)
+    except Exception:  # noqa: BLE001 — never sink a detection over a draw hint
+        bbox = None
     return _ModuleVerdict(
         delta_t_c=float(best.delta_t_c),
         confidence=float(best.confidence),
         pattern_hint=best.pattern_hint,
         peak_temp_c=best.peak_temp_c,
         baseline_temp_c=best.baseline_temp_c,
+        defect_bbox_crop_px=bbox,
     )
 
 
@@ -712,6 +744,16 @@ def _detect_per_module(
             module_id=(
                 f"{frame_key}:{crop.module_key}" if frame_key else None
             ),
+            # Where in the crop the head fired, for the review UI's marker. CROP
+            # pixels, matching the thumbnails — NOT frame pixels like
+            # `pixel_polygon` below, and not geography like `geometry` above.
+            defect_bbox_crop_px=verdict.defect_bbox_crop_px,
+            # Which file to open to see the whole frame. Read from the same
+            # provenance mapping frame_key comes from, so the pointer and the
+            # identity cannot disagree — see source_frame_name_from_provenance
+            # for why this is additive to frame_id and never a substitute.
+            source_frame_name=source_frame_name_from_provenance(
+                extraction_provenance),
             # Frame-space geometry for cross-frame matching. `box` is already in
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.

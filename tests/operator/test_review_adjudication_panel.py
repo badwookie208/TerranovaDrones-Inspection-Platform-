@@ -26,6 +26,58 @@ from terranova_operator.screens.pipeline_panels.review_adjudication import (
 )
 
 
+def _marked(bbox, size=256):
+    """Run a blank pixmap through the marker and return (image, magenta count)."""
+    from PySide6.QtGui import QColor, QPixmap
+
+    pix = QPixmap(size, size)
+    pix.fill(QColor(0, 0, 0))
+    out = ReviewAdjudicationPanel._with_defect_marker(pix, bbox)
+    img = out.toImage()
+    marker = QColor(*ReviewAdjudicationPanel._MARKER_RGB).rgb()
+    n = sum(
+        1
+        for y in range(img.height())
+        for x in range(img.width())
+        if img.pixel(x, y) == marker
+    )
+    return img, n
+
+
+def test_marker_is_drawn_where_the_head_fired(qapp):
+    """The whole point: the adjudicator sees WHICH feature the model meant."""
+    img, n = _marked([40, 50, 90, 110])
+
+    assert n > 0, "no marker drawn"
+    from PySide6.QtGui import QColor
+
+    marker = QColor(*ReviewAdjudicationPanel._MARKER_RGB).rgb()
+    # An OUTLINE, not a fill — the crop underneath has to stay readable, which
+    # is the entire reason for drawing a box rather than shading the region.
+    assert img.pixel(65, 80) != marker, "marker filled the region instead of outlining it"
+    assert img.pixel(65, 50) == marker, "top edge not on the bbox boundary"
+
+
+def test_no_marker_when_the_bbox_is_absent(qapp):
+    """Records predating this field must render exactly as before."""
+    _, n = _marked(None)
+    assert n == 0
+
+
+@pytest.mark.parametrize("bbox", [
+    [200, 200, 400, 400],      # runs off the right/bottom
+    [-10, 5, 50, 60],          # starts off the left
+    [90, 50, 40, 110],         # inverted x
+    [40, 50, 90],              # wrong arity
+])
+def test_a_marker_that_cannot_be_placed_is_not_drawn(qapp, bbox):
+    """🔴 Wrong-place is worse than absent: an absent marker reads as "not
+    recorded", while a misplaced one points the adjudicator at a feature the
+    model never flagged — and the resulting label is confidently wrong."""
+    _, n = _marked(bbox)
+    assert n == 0
+
+
 def _make_site(repo_root: Path, anomalies: list[dict], short_id: str = "s1",
                max_items=None) -> Path:
     site = repo_root / "sites" / short_id
@@ -60,6 +112,8 @@ def test_set_verdict_and_save_persists_to_separate_file(qtbot, tmp_path):
     panel.set_site("s1", "solar")
 
     panel.set_verdict("hot", "confirmed", "single_cell_hotspot")
+    # No rejection_reason key: it is written only when there IS one, so its
+    # presence means "recorded" and its absence means "not recorded".
     assert panel.pending()["hot"] == {
         "verdict": "confirmed", "verdict_class": "single_cell_hotspot"
     }
@@ -161,6 +215,33 @@ def test_non_confirmed_verdict_drops_class(qtbot, tmp_path):
     panel.set_verdict("hot", "confirmed", "pid")
     panel.set_verdict("hot", "rejected", "pid")  # class must be dropped
     assert panel.pending()["hot"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_reason_survives_and_then_drops(qtbot, tmp_path):
+    """The mirror of the class rule. Changing your mind from rejected to
+    confirmed must not leave 'because: ground' attached to a confirmed defect."""
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "rejected", rejection_reason="ground")
+    assert panel.pending()["hot"]["rejection_reason"] == "ground"
+
+    panel.set_verdict("hot", "confirmed", "pid", rejection_reason="ground")
+    assert "rejection_reason" not in panel.pending()["hot"]
+
+
+def test_an_unknown_reason_is_refused(qtbot, tmp_path):
+    """The vocabulary is what makes these comparable to the gates; a typo must
+    not silently become a new category."""
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "rejected", rejection_reason="grund")
+    assert "rejection_reason" not in panel.pending()["hot"]
 
 
 def test_clearing_verdict_removes_it(qtbot, tmp_path):

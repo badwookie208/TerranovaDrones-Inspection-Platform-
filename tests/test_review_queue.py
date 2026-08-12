@@ -13,10 +13,15 @@ round-trip.
 import json
 from pathlib import Path
 
+import pytest
+
 from tnv.review_queue import (
     ADJUDICATIONS_FILENAME,
     REVIEW_QUEUE_FILENAME,
     TRIGGER_ALL_DELTA_T_RANKED,
+    REJECTION_REASONS,
+    _bbox_crop_px,
+    _frame_name,
     capture_review_queue,
     load_adjudications,
     load_review_queue,
@@ -470,3 +475,168 @@ def test_cap_keeps_hotspots_over_hotter_soiling(tmp_path):
     out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=1)
     items = json.loads(out.read_text(encoding="utf-8"))["items"]
     assert [i["detection_id"] for i in items] == ["hot"]  # hotspot wins the single slot
+
+
+# --------------------------------------------------------------------------
+# The defect marker's coordinates (2026-08-12)
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("stored,expected", [
+    ([40, 50, 90, 110], [40, 50, 90, 110]),
+    ((40, 50, 90, 110), [40, 50, 90, 110]),      # tuple from a fresh record
+    ([40.0, 50.9, 90.2, 110.0], [40, 50, 90, 110]),  # floats via JSON
+])
+def test_a_well_formed_bbox_survives_the_round_trip(stored, expected):
+    assert _bbox_crop_px(stored) == expected
+
+
+@pytest.mark.parametrize("stored", [
+    None, [], [40, 50, 90], [40, 50, 90, 110, 7],   # absent / wrong arity
+    [90, 50, 40, 110],                              # inverted x
+    [40, 110, 90, 50],                              # inverted y
+    [40, 50, 40, 110],                              # zero width
+    ["40", 50, 90, 110],                            # string from hand-edited JSON
+    [True, 50, 90, 110],                            # bool is not a coordinate
+    [float("nan"), 50, 90, 110],
+    "40,50,90,110",
+    {"x0": 40},
+])
+def test_a_malformed_bbox_becomes_none_not_a_partial_box(stored):
+    """🔴 None renders as "not recorded"; a partial or nonsense box would be
+    DRAWN, pointing the adjudicator at a feature the model never flagged."""
+    assert _bbox_crop_px(stored) is None
+
+
+def test_the_bbox_reaches_the_queue_item(tmp_path):
+    """End-to-end: solar_detections.json enrichment -> ReviewItem."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 14.0, class_slug="single_cell_hotspot")])
+    (site / "analysis" / "solar_detections.json").write_text(
+        json.dumps([{"detection_id": "d1", "defect_bbox_crop_px": [41, 57, 96, 118]}]),
+        encoding="utf-8",
+    )
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert items[0]["defect_bbox_crop_px"] == [41, 57, 96, 118]
+
+
+def test_a_run_without_the_field_still_captures(tmp_path):
+    """Every detection on disk predates this field; none may be lost over it."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 14.0, class_slug="single_cell_hotspot")])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert len(items) == 1
+    assert items[0]["defect_bbox_crop_px"] is None
+
+
+# --------------------------------------------------------------------------
+# The source-frame pointer (2026-08-12)
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("stored,expected", [
+    ("DJI_20260811141930_0001_T.JPG", "DJI_20260811141930_0001_T.JPG"),
+    ("  DJI_0001_T.JPG  ", "DJI_0001_T.JPG"),
+    ("", None),
+    (None, None),
+    (12345, None),
+    ("D:/DCIM/x/DJI_0001_T.JPG", None),      # absolute path
+    ("subdir/DJI_0001_T.JPG", None),         # relative path
+    (r"..\..\windows\system32\x.jpg", None), # traversal
+])
+def test_only_a_bare_filename_survives(stored, expected):
+    """The stored value is a basename by construction. Anything carrying a
+    separator must not reach a file-opening affordance in the GUI."""
+    assert _frame_name(stored) == expected
+
+
+def test_the_source_frame_name_reaches_the_queue_item(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 14.0, class_slug="single_cell_hotspot")])
+    (site / "analysis" / "solar_detections.json").write_text(
+        json.dumps([{"detection_id": "d1",
+                     "source_frame_name": "DJI_20260811141930_0001_T.JPG"}]),
+        encoding="utf-8",
+    )
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert items[0]["source_frame_name"] == "DJI_20260811141930_0001_T.JPG"
+
+
+# --------------------------------------------------------------------------
+# WHY a detection was rejected (2026-08-12) — a per-gate miss count
+# --------------------------------------------------------------------------
+
+def test_rejection_reasons_are_counted_by_reason():
+    """Every queued item was `kept` by the gates, so these counts say which gate
+    missed what."""
+    s = summarize_verdicts({
+        "a": {"verdict": "rejected", "rejection_reason": "ground"},
+        "b": {"verdict": "rejected", "rejection_reason": "ground"},
+        "c": {"verdict": "rejected", "rejection_reason": "shadow"},
+        "d": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"},
+    }, total=10)
+
+    assert s.rejected == 3
+    assert s.rejected_by_reason == {"ground": 2, "shadow": 1}
+    assert s.rejected_without_reason == 0
+
+
+def test_reasonless_rejections_are_reported_not_hidden():
+    """🔴 'no ground rejections' and 'nobody said why' are different facts.
+    Folding the second into silence would make the first look measured."""
+    s = summarize_verdicts({
+        "a": {"verdict": "rejected"},
+        "b": {"verdict": "rejected", "rejection_reason": None},
+        "c": {"verdict": "rejected", "rejection_reason": "ground"},
+    }, total=3)
+
+    assert s.rejected == 3
+    assert s.rejected_by_reason == {"ground": 1}
+    assert s.rejected_without_reason == 2
+
+
+def test_an_unknown_reason_is_not_invented_as_a_category():
+    """The vocabulary is what makes these comparable to the gates. A typo must
+    count as 'no reason', never as a new bucket."""
+    s = summarize_verdicts({
+        "a": {"verdict": "rejected", "rejection_reason": "grund"},
+        "b": {"verdict": "rejected", "rejection_reason": "GROUND"},
+    }, total=2)
+
+    assert s.rejected_by_reason == {}
+    assert s.rejected_without_reason == 2
+
+
+def test_a_reason_on_a_non_rejection_is_not_counted():
+    """Reasons only mean something on a rejection; one riding along on a
+    confirmation must not inflate a gate's miss count."""
+    s = summarize_verdicts({
+        "a": {"verdict": "confirmed", "verdict_class": "pid",
+              "rejection_reason": "ground"},
+        "b": {"verdict": "unsure", "rejection_reason": "shadow"},
+    }, total=2)
+
+    assert s.rejected_by_reason == {}
+    assert s.rejected_without_reason == 0
+
+
+def test_the_vocabulary_matches_the_detectors_own_gate_reasons():
+    """⭐ The alignment IS the feature: an operator 'ground' must be readable as
+    'is_ground_crop missed this'. If the gate's words change, this fails."""
+    import importlib
+    import inspect
+
+    # importlib, not `from ... import detect`: the package re-exports a FUNCTION
+    # called `detect`, which shadows the submodule of the same name.
+    ml_detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    src = inspect.getsource(ml_detect._gated_module_verdict)
+    for reason in ("ground", "reflection", "shadow"):
+        assert f'"{reason}"' in src, (
+            f"REJECTION_REASONS carries {reason!r} to mirror the gate, but the "
+            "gate no longer returns it — the two vocabularies have drifted"
+        )
+    assert set(REJECTION_REASONS) >= {"ground", "reflection", "shadow"}

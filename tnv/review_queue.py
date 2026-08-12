@@ -57,6 +57,31 @@ ADJUDICATIONS_FILENAME = "adjudications.json"
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.
 VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
 
+#: WHY a detection was rejected, in the DETECTOR'S OWN reason vocabulary.
+#:
+#: ⭐ The alignment is the point. Every item in a review queue was returned
+#: ``"kept"`` by ``_gated_module_verdict`` — it passed the reflection, ground and
+#: shadow gates. So an operator rejection of ``ground`` is precisely the statement
+#: *"``is_ground_crop`` missed this one"*, and the counts become a per-gate MISS
+#: RATE in the same words the gate uses, with no translation layer to drift.
+#:
+#: ``edge`` has no gate behind it: the 2026-08-12 markers showed the top
+#: detections are bands spanning a whole crop edge, a shape nothing currently
+#: models. Recording it separately is what would tell us whether it deserves one.
+#:
+#: 🔴 Deliberately NOT folded into ``verdict_class``. That field carries the IEC
+#: ``[anomaly_classes]`` vocabulary (owner decision 2026-07-21) and feeds
+#: ``tnv.label_mapping.map_iec_to_gold_set``; ground is not a defect, and adding
+#: it there would mean asserting the desert floor is an anomaly class and then
+#: special-casing it as untrainable forever.
+REJECTION_REASONS: tuple[str, ...] = (
+    "ground",       # bare desert / inter-row dirt in the crop  -> is_ground_crop
+    "reflection",   # specular sun glint                        -> is_specular_reflection
+    "shadow",       # inter-row or torque-tube shadow           -> the shadow gate
+    "edge",         # a band spanning the crop edge             -> no gate models this
+    "other",        # real artifact, none of the above
+)
+
 #: The B1 trigger: capture everything the run flagged, hotspot-defects first then
 #: |ΔT| descending. A smarter novelty trigger is deferred (crude-trigger-first).
 TRIGGER_ALL_DELTA_T_RANKED = "hotspots_first_delta_t_ranked"
@@ -104,6 +129,19 @@ class ReviewItem:
     pattern_hint: Optional[str] = None
     model_version: Optional[str] = None
     head_key: Optional[str] = None
+    #: ``[x_min, y_min, x_max, y_max]`` in the thumbnail's own 256x256 CROP
+    #: pixels — where the head actually fired inside the module. The panel draws
+    #: it over the thermal crop so the adjudicator judges the feature the MODEL
+    #: meant, not whichever hot spot catches their eye first. ``None`` for
+    #: records written before this shipped, and for whole-flight sources (the
+    #: uniform-warm pass has no crop). Never a coordinate — see
+    #: ``SolarDetection.defect_bbox_crop_px``.
+    defect_bbox_crop_px: Optional[list[int]] = None
+    #: Filename of the source frame, so the panel can offer "open the whole
+    #: frame" — the context a 256x256 crop cannot show (row edge, array
+    #: geometry, the shadow the module sits in). A pointer, never an identity:
+    #: see ``SolarDetection.source_frame_name``.
+    source_frame_name: Optional[str] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
     verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
@@ -160,6 +198,15 @@ class AdjudicationSummary:
     precision: Optional[float]
     trainable: int
     unmappable: int
+    #: Rejections by reason, e.g. ``{"ground": 7, "shadow": 2}``. Since every
+    #: queued item was ``"kept"`` by the gates, this is a per-gate MISS count.
+    #: Reasons are omitted when zero, so the dict names only what was seen.
+    rejected_by_reason: dict[str, int] = field(default_factory=dict)
+    #: Rejections carrying no reason. Reported explicitly because "no ground
+    #: rejections recorded" and "nobody said why" are different facts and would
+    #: otherwise render identically — the same absent-vs-zero distinction
+    #: count_stability makes by returning None.
+    rejected_without_reason: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -174,6 +221,8 @@ def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSum
 
     confirmed = rejected = unsure = 0
     trainable = unmappable = 0
+    by_reason: dict[str, int] = {}
+    no_reason = 0
     for rec in verdicts.values():
         if not isinstance(rec, dict):
             continue
@@ -186,6 +235,15 @@ def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSum
                 unmappable += 1
         elif verdict == "rejected":
             rejected += 1
+            # Only a KNOWN reason is counted. An unrecognised string is treated
+            # as no reason rather than added as a new bucket: the vocabulary is
+            # what makes these comparable to the gates, and a typo silently
+            # becoming a category would break that quietly.
+            reason = rec.get("rejection_reason")
+            if reason in REJECTION_REASONS:
+                by_reason[reason] = by_reason.get(reason, 0) + 1
+            else:
+                no_reason += 1
         elif verdict == "unsure":
             unsure += 1
     adjudicated = confirmed + rejected + unsure
@@ -201,6 +259,8 @@ def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSum
         precision=precision,
         trainable=trainable,
         unmappable=unmappable,
+        rejected_by_reason=by_reason,
+        rejected_without_reason=no_reason,
     )
 
 
@@ -296,7 +356,47 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         pattern_hint=sd.get("pattern_hint"),
         model_version=sd.get("model_version"),
         head_key=sd.get("head_key"),
+        defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
+        source_frame_name=_frame_name(sd.get("source_frame_name")),
     )
+
+
+def _frame_name(value: object) -> Optional[str]:
+    """A bare filename, or ``None``.
+
+    Rejects anything carrying a path separator or a drive letter: the stored
+    value is a basename by construction, and a record that somehow holds a path
+    must not be handed to a file-opening affordance in the GUI.
+    """
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name or "/" in name or "\\" in name or ":" in name:
+        return None
+    return name
+
+
+def _bbox_crop_px(value: object) -> Optional[list[int]]:
+    """Coerce a stored bbox to ``[x0, y0, x1, y1]`` ints, or ``None``.
+
+    Returns ``None`` for anything malformed rather than a partial box: the panel
+    draws whatever it is handed, and a marker in the wrong place is worse than no
+    marker — it would point an adjudicator at a feature the model never flagged,
+    and the resulting label would be confidently wrong.
+    """
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    out: list[int] = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        if not math.isfinite(float(v)):
+            return None
+        out.append(int(v))
+    x0, y0, x1, y1 = out
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return out
 
 
 def capture_review_queue(
