@@ -998,7 +998,8 @@ def _summarize_scene_temperatures(rows: list[dict]) -> dict:
 
 
 def _summarize_coverage(frames: list[dict], cfg: dict | None = None,
-                        poses: list | None = None) -> dict:
+                        poses: list | None = None,
+                        frames_flown: int | None = None) -> dict:
     """Per-run completeness: of the modules the MASK found, how many were examined?
 
     Reports the one completeness factor a single run can establish, and NAMES the one
@@ -1030,11 +1031,41 @@ def _summarize_coverage(frames: list[dict], cfg: dict | None = None,
     the 1.13 m module pitch, so repeat views of one module are indistinguishable from
     two different modules (measured dedup ratio: 1.00). Counts are module-FRAME
     observations.
+
+    ``frames_flown`` is the run's total extraction count, and every number here is a
+    measurement over ``frames_measured`` of it -- NOT over the flight.
+
+    🔴 **Why that has to be stated (block 087 seg 3, 2026-08-12).** A frame carrying a
+    BLOCKING quality flag returns no detections and contributes no coverage row, so it
+    leaves this block entirely. On seg 3 that was **201 of 432 frames (46.5%)** --
+    ``scene_temps_implausible``, which is fraction-gated at 0.50 and so did NOT trip
+    the run-level gate, missing it by 3.5 points. The block then read
+    ``frames_measured: 231``, which is indistinguishable from a complete measurement
+    of a 231-frame flight. The arithmetic was exact on all three sorties
+    (1372-68=1304, 1834-133=1701, 432-201=231), and every input was already in
+    ``detect_summary.json`` -- in three different places a reader had to join by hand.
+
+    ⇒ A counter states what it counted OUT OF, or a dropped population reads as a
+    clean measurement. Same discipline as ``scene_temperature.frames_scene_flagged``
+    just above, and as the #619 prod counter.
     """
     n = len(frames)
     if not n:
-        return {"frames_measured": 0,
-                "note": "no per-frame coverage recorded (ortho path, or no segmenter)"}
+        out = {"frames_measured": 0,
+               "note": "no per-frame coverage recorded (ortho path, or no segmenter)"}
+        # 🔴 Zero measured out of a real flight is NOT the ortho path -- it is a run
+        # whose every frame was blocked. The note above would misattribute it, so the
+        # denominator has to appear on this branch too. This is the branch where a
+        # missing denominator does the most damage.
+        if frames_flown:
+            out["frames_flown"] = frames_flown
+            out["frames_not_measured"] = frames_flown
+            out["note"] = (
+                f"no per-frame coverage recorded for any of {frames_flown} frames "
+                "flown -- every frame was blocked, or this is the ortho path / no "
+                "segmenter"
+            )
+        return out
     examined = sum(int(f.get("modules_examined", 0)) for f in frames)
     mask_px = sum(float(f.get("mask_px", 0.0)) for f in frames)
     crop_px = sum(float(f.get("cropped_px", 0.0)) for f in frames)
@@ -1042,6 +1073,14 @@ def _summarize_coverage(frames: list[dict], cfg: dict | None = None,
     out = {
         "frames_measured": n,
         "frames_with_modules": sum(1 for f in frames if f.get("modules_examined", 0) > 0),
+        # The denominator, so `frames_measured` cannot read as the whole flight. See
+        # the docstring: seg 3 measured 231 and flew 432.
+        "frames_flown": frames_flown,
+        "frames_not_measured": (
+            max(0, frames_flown - n) if isinstance(frames_flown, int) else None),
+        "frames_not_measured_fraction": (
+            round(max(0, frames_flown - n) / frames_flown, 4)
+            if isinstance(frames_flown, int) and frames_flown > 0 else None),
         "modules_examined": examined,
         "modules_examined_per_frame_mean": round(examined / n, 2),
         "cropped_area_fraction": round(crop_px / mask_px, 4) if mask_px > 0 else None,
@@ -2120,7 +2159,8 @@ def _run_detect_body(
         # nothing to divide it by, so every count it produced was of unknown
         # completeness — which hid an ~81% miss (20.5 modules/frame examined against
         # a true ~110) until two segmenter checkpoints were run side by side.
-        "coverage": _summarize_coverage(coverage_frames, cfg, poses_seen),
+        "coverage": _summarize_coverage(coverage_frames, cfg, poses_seen,
+                                        frames_flown=total_extractions),
         # ABSOLUTE temperature, retained at last. Run-level here (small, always
         # read); per-frame rows in analysis/scene_temperatures.json. Everything
         # else in this summary is a ΔT or a count, which is exactly why the
