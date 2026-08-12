@@ -47,6 +47,44 @@ public, so a fabricated path returns the same 403 in both worlds and reads like 
 pass. (Tried 2026-08-12; the control probe on the known-public `orgs/*` prefix
 came back 403 too, which is what exposed the method as non-discriminating.)
 
+## ✅ SETTLED 2026-08-12 — IT IS WORLD (b). THE BUCKET IS NOT PUBLIC.
+
+The owner supplied a **real** report key from the running app. Fetched from a
+machine with no AWS credentials, no Clerk session and no cookies:
+
+| target | result |
+|---|---|
+| the report PDF, exactly as given (HEAD) | **403** |
+| same key, ranged GET | **403** (`WebException`, AWS `Server: AmazonS3`) |
+| `…/orthomosaic_thermal.tif` (tail stripped) | **403** |
+| `…/orthomosaic_rgb.tif` (tail stripped) | **403** |
+
+⇒ **The catastrophic-exposure branch is CLOSED.** Customer deliverables are not
+anonymously readable, the deterministic-key escalation does not work, and the
+live bucket matches the `orgs/*`-scoped policy `reference-terranova-platform`
+records as applied 2026-07-11 — not the whole-bucket grant the deploy runbook
+instructed until it was corrected today.
+
+🔴 **But that makes the OTHER branch the live one, and it is a real defect:**
+**S3 cannot authenticate a browser session.** There is no Clerk-aware layer in
+front of it, so a raw `s3.us-east-2.amazonaws.com` URL that is 403 anonymously
+is 403 for a signed-in customer too. Everything routed through `toPublicUrl` —
+report PDFs, defect photos, orthomosaic downloads, the documents hub — cannot
+load in production. The org logo works because `orgs/*` is genuinely public,
+which is exactly why the logo was the thing verified in July.
+
+⏭️ **One observation still owed, and it is one look:** does a report PDF actually
+render in the app? If it does, some path other than `toPublicUrl` is serving it
+and that path must be found before this arc is scoped further. If it does not,
+the arc below is the fix and its priority is customer-facing breakage rather
+than exposure.
+
+⚠️ The severity of this arc therefore INVERTS: it is no longer "close a leak"
+but "make customer files reachable at all, without opening one". The design is
+unchanged — short-lived presigned GETs minted behind the existing org-scoping
+check — but PR-3 (scope the bucket) is already true, so it becomes a
+verification step rather than a change.
+
 ## Why this is one change and not two
 
 Scoping the bucket without presigning breaks the product; presigning without
