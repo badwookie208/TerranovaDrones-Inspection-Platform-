@@ -129,12 +129,26 @@ from . import quality
 #:      ambient; the front carries the solar load. Neither reading is wrong,
 #:      they are different surfaces — and a criterion that can be fully
 #:      satisfied without settling its question is under-specified;
-#:   2. agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K, evaluated over
-#:      several frames spanning at least one NUC step, since a single frame can
-#:      land anywhere in the sawtooth — block 087's best frame agreed to +0.23 K
-#:      and that was luck, not accuracy. ⚠️ 25 s of hover was NOT enough on
-#:      2026-08-12: total drift 2.90 K, largest single step +0.65 K, no NUC
-#:      event. Budget ~60 s over the module;
+#:   2. 🔴 agreement with the SAWTOOTH MEAN, not with individual frames.
+#:      REWRITTEN 2026-08-12, because the previous wording was unsatisfiable: it
+#:      asked for agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K "over
+#:      frames spanning at least one NUC step", and the step itself is 8.75-12.73
+#:      K. No reading can sit within the band across a jump bigger than the band.
+#:      Concretely: hover long enough to capture at least TWO NUC events (~62 s
+#:      period measured, so budget 3 min), take the mean of the per-frame values
+#:      over whole sawtooth cycles, and compare THAT to the probe. A single frame
+#:      lands anywhere in a 12.7 K swing — block 087's best frame agreed to
+#:      +0.23 K and that was luck, not accuracy;
+#:   2b. ⚠️ THE PROBE'S COUPLING HAS TO BE ESTABLISHED, NOT ASSUMED. Two
+#:      2026-08-12 attempts both read 10-14 K BELOW the imaged surface — one on
+#:      the backsheet, one on the front glass. That the bias survived changing
+#:      the surface points at the probe, not the placement: a bead on sunlit
+#:      glass shades its own contact patch and sits in moving ambient air, and
+#:      today's settled at roughly a third of the way from air (37.9 °C) to glass
+#:      (~59.5 °C). It reached equilibrium with a MIXTURE. Insulate the probe's
+#:      back, shield it from wind, bond it, and mark the module so it can be
+#:      located in the imagery — a reading whose coupling is unproven cannot
+#:      falsify anything;
 #:   3. every surface that shows an absolute °C carrying the ±band.
 #:
 #: delta-T — and therefore detection and IEC severity — is near-independent of
