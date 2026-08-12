@@ -1,0 +1,129 @@
+# Presigned object URLs — stop serving customer deliverables from a public bucket
+
+**Status:** **SCOPED, not started.** Blocked on one owner observation (below) and
+then on owner sign-off for the arc.
+**Date:** 2026-08-12
+**Domain:** `terranova/backend/app/ingestion/storage.py`, the API serialisers that
+emit `*_url` fields, `terranova/frontend/src/lib/storage-url.ts` + 9 call sites,
+and the prod S3 bucket policy.
+**Origin:** the 2026-08-11 eight-agent web-app audit's single still-open finding.
+
+## The problem, verified 2026-08-12
+
+Two facts, each checked directly rather than inherited from the audit:
+
+1. **Nothing signs anything.** `grep -rn "presign\|generate_presigned\|signed_url\|
+   X-Amz-Signature" terranova/backend` → **zero matches**.
+   `toPublicUrl` (`storage-url.ts:13`) is `${base}/${path}` and nothing else.
+2. **Customer data flows through it.** Nine call sites pass customer objects to
+   `toPublicUrl`: `reports/[id]`, `report-preview-modal`, `inspection-reports-card`
+   (report PDFs) · `defects/[id]`, `field-bottom-sheet` (defect photos) ·
+   `inspections/[id]` (both orthomosaics) · `documents/page` (the hub) ·
+   `settings/page` (the org logo — the *only* benign one).
+
+Object keys are deterministic, from code:
+
+| prefix | source | public? |
+|---|---|---|
+| `orgs/{org_id}/logo{suffix}` | `api/v1/organizations.py:118` | **yes, by design** |
+| `sites/{id}/inspections/{id}/reports/{report_id}.pdf` | `services/report_service.py:33` | no |
+| `sites/{id}/inspections/{id}/defects/...` | `services/defect_service.py:949` | no |
+| `sites/{id}/inspections/{id}/orthomosaic_{thermal,rgb}.tif` | `ingestion/pipeline.py:132,137` | no |
+
+⇒ **Exactly one of these is true, and they are mutually exclusive:**
+
+* **(a)** the bucket grants anonymous `GetObject` broadly ⇒ every deliverable is
+  anonymously fetchable, unrevocably, by anyone holding a URL. One forwarded
+  report link yields the site + inspection UUIDs; strip the tail for the
+  full-resolution thermal orthomosaic. For a substation site that is CEII/BCSI.
+* **(b)** the bucket is scoped to `orgs/*` (as `reference-terranova-platform`
+  records was applied 2026-07-11) ⇒ report preview, defect photos, ortho
+  downloads and the documents hub are **broken in production right now**.
+
+🔑 **Settle it before building**: open a report PDF in the app while signed in.
+Renders ⇒ world (a). ⛔ Do NOT probe a made-up key to decide this — without
+`s3:ListBucket`, S3 returns 403 for a missing object whether or not the prefix is
+public, so a fabricated path returns the same 403 in both worlds and reads like a
+pass. (Tried 2026-08-12; the control probe on the known-public `orgs/*` prefix
+came back 403 too, which is what exposed the method as non-discriminating.)
+
+## ✅ SETTLED 2026-08-12 — IT IS WORLD (b). THE BUCKET IS NOT PUBLIC.
+
+The owner supplied a **real** report key from the running app. Fetched from a
+machine with no AWS credentials, no Clerk session and no cookies:
+
+| target | result |
+|---|---|
+| the report PDF, exactly as given (HEAD) | **403** |
+| same key, ranged GET | **403** (`WebException`, AWS `Server: AmazonS3`) |
+| `…/orthomosaic_thermal.tif` (tail stripped) | **403** |
+| `…/orthomosaic_rgb.tif` (tail stripped) | **403** |
+
+⇒ **The catastrophic-exposure branch is CLOSED.** Customer deliverables are not
+anonymously readable, the deterministic-key escalation does not work, and the
+live bucket matches the `orgs/*`-scoped policy `reference-terranova-platform`
+records as applied 2026-07-11 — not the whole-bucket grant the deploy runbook
+instructed until it was corrected today.
+
+🔴 **But that makes the OTHER branch the live one, and it is a real defect:**
+**S3 cannot authenticate a browser session.** There is no Clerk-aware layer in
+front of it, so a raw `s3.us-east-2.amazonaws.com` URL that is 403 anonymously
+is 403 for a signed-in customer too. Everything routed through `toPublicUrl` —
+report PDFs, defect photos, orthomosaic downloads, the documents hub — cannot
+load in production. The org logo works because `orgs/*` is genuinely public,
+which is exactly why the logo was the thing verified in July.
+
+⏭️ **One observation still owed, and it is one look:** does a report PDF actually
+render in the app? If it does, some path other than `toPublicUrl` is serving it
+and that path must be found before this arc is scoped further. If it does not,
+the arc below is the fix and its priority is customer-facing breakage rather
+than exposure.
+
+⚠️ The severity of this arc therefore INVERTS: it is no longer "close a leak"
+but "make customer files reachable at all, without opening one". The design is
+unchanged — short-lived presigned GETs minted behind the existing org-scoping
+check — but PR-3 (scope the bucket) is already true, so it becomes a
+verification step rather than a change.
+
+## Why this is one change and not two
+
+Scoping the bucket without presigning breaks the product; presigning without
+scoping the bucket closes nothing, because the old public URLs keep working.
+They ship together, in this order, or the deployment has an outage or a hole.
+
+## Proposed shape
+
+1. **PR-1 — backend mints presigned GETs.** `S3Store` grows a
+   `presigned_url(key, expires_in)`; the serialisers that today emit a raw
+   `s3://` URI emit a signed HTTPS URL instead. Expiry short (minutes), because
+   the whole point is revocability. `LocalStore` keeps returning `file://` so dev
+   is unchanged.
+   ⚠️ **The authorisation decision moves to mint time.** Today the object URL is
+   handed out by an endpoint that already checked org scoping; that check must be
+   the thing gating the signature, or a signed URL becomes a capability leak of
+   its own.
+2. **PR-2 — frontend stops constructing URLs.** `toPublicUrl` keeps handling
+   `http(s)` passthrough (which is what a presigned URL is) and the `orgs/*`
+   logo case; the 8 customer-data call sites consume the server-supplied URL
+   directly. ⚠️ A presigned URL **expires**, so anything cached in TanStack
+   Query or rendered into a long-lived `<img>`/`<iframe>` needs a refetch path —
+   the failure mode is a broken image an hour into a session.
+3. **PR-3 — scope the bucket** to `orgs/*` per the corrected runbook, and verify
+   with a real key that a `sites/` object returns 403 anonymously.
+
+## What this does NOT fix
+
+* **Already-leaked URLs.** If the answer is (a), every URL ever forwarded stays
+  valid until the bucket is scoped — and there is no log of who fetched what,
+  because S3 access logging is not enabled either. Scoping is the revocation.
+* **The audit-log gap.** CIP-011 asks who READ BCSI material; the audit log
+  records writes only (`ACTIONS = ['','create','update','delete']`). A presigned
+  mint is a natural place to record a read, but that is a separate finding —
+  see [[project-web-app-audit]].
+
+## Related
+
+- `docs/operator/runbooks/render-deploy.md` §1d — corrected 2026-08-12; it had
+  instructed the whole-bucket public read that produces world (a).
+- `reference-terranova-platform` — records the `orgs/*`-scoped policy applied and
+  logo-verified 2026-07-11, which is the evidence for world (b).
