@@ -70,6 +70,7 @@ from .rjpeg import (
 
 # Quality flag enum + blocking-set; cv-ml may want both for review-UI badges.
 from .quality import (
+    ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
     BLOCKING_FLAGS,
     QUALITY_FLAGS,
     collect_environment_flags,
@@ -93,8 +94,10 @@ __all__ = [
     # Extractors
     "extract_rjpeg",
     "extract_ortho",
-    # Absolute-temperature evidence (retained per frame, see tnv.detect)
+    # Absolute-temperature evidence (retained per frame, see tnv.detect) and
+    # what one of those numbers is actually worth.
     "scene_temperature_stats",
+    "ABSOLUTE_TEMPERATURE_UNCERTAINTY_K",
     # Param objects + errors
     "RJPEGExtractionParams",
     "OrthoExtractionParams",

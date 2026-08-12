@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from thermography.extract.solar.quality import (
+    ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
     SCENE_P01_MAX_ABOVE_AMBIENT_K,
     check_scene_plausibility,
     scene_temperature_stats,
@@ -278,3 +279,63 @@ def test_the_written_file_warns_about_the_timezone_mismatch(tmp_path):
     assert "LOCAL clock time" in block
     assert "UTC offset is NOT" in block
     assert "ground_truth_" in block, "does not point at the reading to compare with"
+
+
+# ---------------------------------------------------------------------------
+# What one of those absolute numbers is actually worth (2026-08-11, block 087)
+# ---------------------------------------------------------------------------
+
+#: The measurement the tolerance is derived from: full-frame median across a
+#: two-minute hover, drone stationary and gimbal fixed, on a scene that could
+#: not itself change. See docs/scoping/absolute-temperature-stability-2026-08-11.md
+BLOCK_087_HOVER_MIN_C = 44.95
+BLOCK_087_HOVER_MAX_C = 50.37
+
+
+def test_the_tolerance_covers_the_drift_that_was_actually_measured():
+    """⭐ PINNED BY INVARIANCE, NOT BY THE NUMBER 3.0.
+
+    Asserting `== 3.0` would let someone halve the constant and edit the test
+    in the same commit, and the suite would agree. What must hold is the
+    RELATIONSHIP: the stated uncertainty has to cover the swing the camera was
+    actually observed to have on a static scene, or it is claiming a precision
+    the instrument does not have.
+
+    If a future camera measures worse, this test fails and the constant must
+    rise — which is the correct direction for it to fail in.
+    """
+    observed_half_amplitude = (BLOCK_087_HOVER_MAX_C - BLOCK_087_HOVER_MIN_C) / 2
+
+    assert ABSOLUTE_TEMPERATURE_UNCERTAINTY_K >= observed_half_amplitude, (
+        f"the extractor claims +/-{ABSOLUTE_TEMPERATURE_UNCERTAINTY_K} K but was "
+        f"measured swinging +/-{observed_half_amplitude:.2f} K on a scene that "
+        "could not change"
+    )
+
+
+def test_the_run_block_says_what_its_own_numbers_are_worth():
+    """A retained absolute temperature prints to 0.1 K and looks that good.
+
+    The uncertainty travels IN the block rather than being left to each reader,
+    because a reader who has to go and find it is a reader who will quote the
+    bare figure.
+    """
+    summary = _summarize_scene_temperatures(_rows(30.0, 34.0, 38.0))
+
+    assert summary["uncertainty_k"] == ABSOLUTE_TEMPERATURE_UNCERTAINTY_K
+
+
+def test_the_per_frame_file_carries_the_uncertainty_too(monkeypatch, tmp_path):
+    """The per-frame file is the one a comparison against a contact reading
+    actually opens, so it is the one that must not hand over bare numbers."""
+    _run_detect(monkeypatch, tmp_path, [30.0, 34.0, 38.0])
+
+    doc = json.loads(
+        (tmp_path / "analysis" / "scene_temperatures.json").read_text(encoding="utf-8"))
+
+    assert doc["uncertainty_k"] == ABSOLUTE_TEMPERATURE_UNCERTAINTY_K
+    # Case-insensitive on purpose: the claim under test is that the note SAYS
+    # the drift was measured on an unchanging scene, not how it capitalises it.
+    assert "static" in doc["note"].lower(), (
+        "the note must say the drift was measured on a scene that could not "
+        "change, or the number reads as an ordinary error bar")
