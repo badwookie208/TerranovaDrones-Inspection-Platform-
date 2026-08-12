@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from '@/lib/utils';
+import { NercCipBadge } from '@/components/ui/nerc-cip-badge';
 import type { BayAsset, SubstationDefect } from '@/hooks/use-substations';
 
 /**
@@ -118,22 +119,3 @@ function SeverityBadge({ severity }: { severity: number }) {
   );
 }
 
-function NercCipBadge({ value }: { value: string }) {
-  const colors: Record<string, string> = {
-    public: 'bg-green-100 text-green-900',
-    BCSI: 'bg-amber-100 text-amber-900',
-    CEII: 'bg-amber-100 text-amber-900',
-    unknown: 'bg-muted text-muted-foreground',
-  };
-  const color = colors[value] ?? colors.unknown;
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium',
-        color,
-      )}
-    >
-      {value}
-    </span>
-  );
-}

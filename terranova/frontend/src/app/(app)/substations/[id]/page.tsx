@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { PageShell } from '@/components/page-shell';
+import { NercCipBadge } from '@/components/ui/nerc-cip-badge';
 import {
   Table,
   TableBody,
@@ -137,26 +138,6 @@ function SeverityBadge({ severity }: { severity: number }) {
       className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${color}`}
     >
       {label}
-    </span>
-  );
-}
-
-function NercCipBadge({ value }: { value: string | null }) {
-  if (value === null) {
-    return <span className="text-xs text-muted-foreground">—</span>;
-  }
-  const colors: Record<string, string> = {
-    public: 'bg-green-100 text-green-900 dark:bg-green-900/30 dark:text-green-200',
-    BCSI: 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200',
-    CEII: 'bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200',
-    unknown: 'bg-muted text-muted-foreground',
-  };
-  const color = colors[value] ?? colors.unknown;
-  return (
-    <span
-      className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${color}`}
-    >
-      {value}
     </span>
   );
 }
