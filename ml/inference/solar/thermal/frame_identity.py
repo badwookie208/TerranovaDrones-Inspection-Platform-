@@ -16,7 +16,7 @@ frame linkage was the ``sha12:`` prefix buried inside ``module_id``, which is
 from pathlib import Path
 from typing import Optional
 
-__all__ = ["frame_key_from_provenance"]
+__all__ = ["frame_key_from_provenance", "source_frame_name_from_provenance"]
 
 
 def frame_key_from_provenance(provenance: dict) -> Optional[str]:
@@ -50,4 +50,42 @@ def frame_key_from_provenance(provenance: dict) -> Optional[str]:
         stem = Path(str(paths[0])).stem
         if stem:
             return stem
+    return None
+
+
+def source_frame_name_from_provenance(provenance: dict) -> Optional[str]:
+    """FILENAME of the frame a detection came from (e.g. ``DJI_..._0001_T.JPG``).
+
+    🔑 **Additive to :func:`frame_key_from_provenance`, never a replacement.**
+    That function is deliberately content-addressed because DJI restarts its
+    image counter per card, so a filename cannot promise uniqueness across a
+    flight. Nothing here changes that: ``frame_id`` stays the identity and this
+    is a HUMAN POINTER — what the operator opens to see the whole frame the crop
+    was cut from, which a 256x256 crop cannot show (row edges, array geometry,
+    the shadow the module sits in).
+
+    ⇒ Never join on this, never dedupe on it, never treat two records sharing it
+    as the same frame. Use ``frame_id``.
+
+    Read from the same ``raw_sha256`` mapping the key comes from — its KEYS are
+    the source paths (``dict[path -> sha256]``, extraction contract) — so this
+    adds no new plumbing and cannot disagree with the identity beside it.
+    Basename only: the absolute path embeds the card's drive letter, which is
+    meaningless once the card is ejected and re-lettered.
+
+    ``None`` when the shape is anything else — an absent pointer, never a guess.
+    """
+    sha = provenance.get("raw_sha256")
+    if isinstance(sha, dict) and sha:
+        # Same sort as the key, so the two describe the SAME file when a frame
+        # ever carries more than one raw path.
+        first = sorted(sha)[0]
+        name = Path(str(first)).name
+        if name:
+            return name
+    paths = provenance.get("raw_paths")
+    if isinstance(paths, (list, tuple)) and paths:
+        name = Path(str(paths[0])).name
+        if name:
+            return name
     return None

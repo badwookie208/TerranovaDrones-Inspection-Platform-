@@ -20,6 +20,7 @@ from tnv.review_queue import (
     REVIEW_QUEUE_FILENAME,
     TRIGGER_ALL_DELTA_T_RANKED,
     _bbox_crop_px,
+    _frame_name,
     capture_review_queue,
     load_adjudications,
     load_review_queue,
@@ -528,3 +529,37 @@ def test_a_run_without_the_field_still_captures(tmp_path):
     items = json.loads(out.read_text(encoding="utf-8"))["items"]
     assert len(items) == 1
     assert items[0]["defect_bbox_crop_px"] is None
+
+
+# --------------------------------------------------------------------------
+# The source-frame pointer (2026-08-12)
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("stored,expected", [
+    ("DJI_20260811141930_0001_T.JPG", "DJI_20260811141930_0001_T.JPG"),
+    ("  DJI_0001_T.JPG  ", "DJI_0001_T.JPG"),
+    ("", None),
+    (None, None),
+    (12345, None),
+    ("D:/DCIM/x/DJI_0001_T.JPG", None),      # absolute path
+    ("subdir/DJI_0001_T.JPG", None),         # relative path
+    (r"..\..\windows\system32\x.jpg", None), # traversal
+])
+def test_only_a_bare_filename_survives(stored, expected):
+    """The stored value is a basename by construction. Anything carrying a
+    separator must not reach a file-opening affordance in the GUI."""
+    assert _frame_name(stored) == expected
+
+
+def test_the_source_frame_name_reaches_the_queue_item(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 14.0, class_slug="single_cell_hotspot")])
+    (site / "analysis" / "solar_detections.json").write_text(
+        json.dumps([{"detection_id": "d1",
+                     "source_frame_name": "DJI_20260811141930_0001_T.JPG"}]),
+        encoding="utf-8",
+    )
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert items[0]["source_frame_name"] == "DJI_20260811141930_0001_T.JPG"

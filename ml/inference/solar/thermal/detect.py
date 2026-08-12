@@ -40,7 +40,10 @@ if TYPE_CHECKING:  # numpy only for annotations here — keep import cost off th
 from thermography.extract.solar.contract import SolarThermalExtraction
 
 from ml.inference.solar.thermal._version import MODEL_VERSION_REGISTRY
-from ml.inference.solar.thermal.frame_identity import frame_key_from_provenance
+from ml.inference.solar.thermal.frame_identity import (
+    frame_key_from_provenance,
+    source_frame_name_from_provenance,
+)
 from ml.inference.solar.thermal.record import SolarDetection
 
 #: The per-frame radiometric source. Only this source type takes the
@@ -745,6 +748,12 @@ def _detect_per_module(
             # pixels, matching the thumbnails — NOT frame pixels like
             # `pixel_polygon` below, and not geography like `geometry` above.
             defect_bbox_crop_px=verdict.defect_bbox_crop_px,
+            # Which file to open to see the whole frame. Read from the same
+            # provenance mapping frame_key comes from, so the pointer and the
+            # identity cannot disagree — see source_frame_name_from_provenance
+            # for why this is additive to frame_id and never a substitute.
+            source_frame_name=source_frame_name_from_provenance(
+                extraction_provenance),
             # Frame-space geometry for cross-frame matching. `box` is already in
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.

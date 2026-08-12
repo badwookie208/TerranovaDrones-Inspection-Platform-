@@ -267,6 +267,8 @@ _REFINE_PRESERVES = {
     # Where inside the crop the head fired. Refinement relabels the pattern; it
     # does not move the blob, so this is PRESERVED rather than transformed.
     "defect_bbox_crop_px",
+    # Which file the frame came from. Refinement relabels; it does not re-shoot.
+    "source_frame_name",
 }
 
 
@@ -292,6 +294,7 @@ def _fully_populated() -> SolarDetection:
         # Distinctive and non-default, per this function's docstring: left at
         # None, a dropped copy would compare equal and the guard would pass.
         defect_bbox_crop_px=(41, 57, 96, 118),
+        source_frame_name="DJI_20260811141930_0001_T.JPG",
         affected_module_count=31,
         crs="EPSG:4326",
         detection_id=uuid4(),

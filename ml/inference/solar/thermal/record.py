@@ -285,6 +285,18 @@ class SolarDetection:
     #: from a whole-flight source like the uniform-warm pass, which has no crop).
     defect_bbox_crop_px: Optional[tuple[int, int, int, int]] = None
 
+    #: Filename of the source frame (e.g. ``DJI_..._0001_T.JPG``), so a reviewer
+    #: can open the WHOLE frame the crop was cut from. A 256x256 module crop
+    #: cannot show the row edge, the array geometry, or the shadow the module
+    #: sits in — the context that decides several of the artifact classes.
+    #:
+    #: 🔑 **A human pointer, not an identity.** ``frame_id`` is content-addressed
+    #: precisely because DJI restarts its image counter per card, so filenames
+    #: collide across cards. Never join, dedupe or group on this field; use
+    #: ``frame_id``. Basename only — an absolute path embeds a drive letter that
+    #: stops meaning anything the moment the card is ejected.
+    source_frame_name: Optional[str] = None
+
     #: How many PHYSICAL modules this record covers. ``None`` means "the record
     #: describes one module" — true of every per-frame head, since each detection
     #: comes from exactly one module crop. Only a whole-flight source that groups
@@ -658,6 +670,7 @@ class SolarDetection:
                 if self.defect_bbox_crop_px is not None
                 else None
             ),
+            "source_frame_name": self.source_frame_name,
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

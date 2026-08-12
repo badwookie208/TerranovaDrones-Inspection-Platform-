@@ -371,6 +371,8 @@ def _with_refined_hint(
         # exactly the state that has an adjudicator guessing which hot feature
         # the model meant.
         defect_bbox_crop_px=det.defect_bbox_crop_px,
+        # Nor which file it came from. Refinement relabels; it does not re-shoot.
+        source_frame_name=det.source_frame_name,
         # Nor how much hardware it covers. Dropping this would reprice a
         # multi-module outage as ONE module in tnv/production_loss.py — a silent
         # order-of-magnitude error in a customer-facing dollar figure.

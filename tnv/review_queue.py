@@ -112,6 +112,11 @@ class ReviewItem:
     #: uniform-warm pass has no crop). Never a coordinate — see
     #: ``SolarDetection.defect_bbox_crop_px``.
     defect_bbox_crop_px: Optional[list[int]] = None
+    #: Filename of the source frame, so the panel can offer "open the whole
+    #: frame" — the context a 256x256 crop cannot show (row edge, array
+    #: geometry, the shadow the module sits in). A pointer, never an identity:
+    #: see ``SolarDetection.source_frame_name``.
+    source_frame_name: Optional[str] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
     verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
@@ -305,7 +310,23 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         model_version=sd.get("model_version"),
         head_key=sd.get("head_key"),
         defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
+        source_frame_name=_frame_name(sd.get("source_frame_name")),
     )
+
+
+def _frame_name(value: object) -> Optional[str]:
+    """A bare filename, or ``None``.
+
+    Rejects anything carrying a path separator or a drive letter: the stored
+    value is a basename by construction, and a record that somehow holds a path
+    must not be handed to a file-opening affordance in the GUI.
+    """
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name or "/" in name or "\\" in name or ":" in name:
+        return None
+    return name
 
 
 def _bbox_crop_px(value: object) -> Optional[list[int]]:
