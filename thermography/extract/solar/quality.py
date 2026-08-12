@@ -279,22 +279,46 @@ SCENE_P50_MAX_BELOW_AMBIENT_K: float = 10.0
 #: microbolometer re-referencing its shutter (NUC/FFC), which is why
 #: `check_nuc_age` exists in this module.
 #:
-#: ⇒ ±3 K covers the observed half-amplitude with a little margin. Consequences,
-#: because they are easy to get backwards:
-#:   * an absolute °C from this extractor is worth ±3 K, NOT the 0.1 K its float
-#:     precision implies;
+#: 🔴 WIDENED 2026-08-12 FROM ±3 K, ON A BETTER CONTROL THAT MEASURED WORSE.
+#:
+#: The note below used to end "widen this if a second aircraft measures worse".
+#: It did not take a second aircraft — the SAME airframe, imaged properly, is
+#: more than twice as bad. The 2026-08-11 hover above was 81 frames at 65.5°
+#: off-nadir at 5 m AGL. On 2026-08-12, 166 frames over 119 s at **1.6°
+#: off-nadir, 20 m AGL, max speed 0.10 m/s** — a far cleaner static scene:
+#:
+#:     frame median 54.70 - 67.45 °C   →   PEAK-TO-PEAK 12.74 K
+#:     two NUC events, both single-frame drops: -12.73 K and -8.75 K
+#:     period ~62 s, ramping +0.200 K/s between them
+#:
+#: The rigid-translation signature holds: the p05-p95 spread stays 19.77-21.89 K
+#: (varying 2.12 K) while the median swings 12.74 K. Same artifact, larger.
+#:
+#: ⭐⭐ AND IT IS NOT THE WEATHER, WHICH A CONTACT PROBE PROVED. A Fluke 1587FC
+#: sat on one of the imaged modules throughout. Across the -12.73 K single-frame
+#: step at 16:58:55 the probe moved **0.56 K**; over the whole window the camera
+#: swung 12.74 K and the probe 2.56 K. A breeze cools the MODULE, and the probe
+#: is ON the module — a real excursion appears in both. It appeared in one.
+#:
+#: ⇒ ±6.5 K covers the measured half-amplitude (6.37 K) with the same small
+#: margin ±3 K gave the 5.4 K sawtooth. Consequences, easy to get backwards:
+#:   * an absolute °C from this extractor is worth ±6.5 K, NOT the 0.1 K its
+#:     float precision implies;
 #:   * NO reflected-temperature value fixes this — it is not a radiometric-input
 #:     error, and tuning Trefl against it would be fitting an instrument artifact;
 #:   * ΔT IS UNAFFECTED. A rigid offset cancels exactly in a within-frame
 #:     difference, which is precisely why detection, severity and the IEC calls
 #:     have been sound throughout on this same extractor.
 #:
-#: ⚠️ Two honest limits. The NUC attribution is the best explanation of a rigid
-#: sawtooth, not a confirmed one — confirming it means finding a shutter-event
-#: timestamp in the R-JPEG metadata. And 5.4 K is ONE hover on ONE airframe;
-#: widen this if a second aircraft measures worse, do not narrow it on a quieter
-#: one without the same static-scene control.
-ABSOLUTE_TEMPERATURE_UNCERTAINTY_K: float = 3.0
+#: ⚠️ THE AMPLITUDE IS NOT A CONSTANT — 5.4 K then 12.74 K on one airframe. This
+#: is a floor under the uncertainty, not a characterisation of it. Treat a future
+#: SMALLER measurement as a quieter sample, never as grounds to narrow this;
+#: narrowing needs many static-scene controls, not one good one.
+#:
+#: ⚠️ The NUC attribution remains the best explanation of a rigid sawtooth, not a
+#: confirmed one — confirming it means finding a shutter-event timestamp in the
+#: R-JPEG metadata.
+ABSOLUTE_TEMPERATURE_UNCERTAINTY_K: float = 6.5
 
 
 def check_scene_plausibility(

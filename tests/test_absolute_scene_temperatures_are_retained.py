@@ -291,6 +291,26 @@ def test_the_written_file_warns_about_the_timezone_mismatch(tmp_path):
 BLOCK_087_HOVER_MIN_C = 44.95
 BLOCK_087_HOVER_MAX_C = 50.37
 
+#: 🔴 The SAME airframe on a much better control, 2026-08-12: 166 frames over
+#: 119 s at 1.6° off-nadir, 20 m AGL, max speed 0.10 m/s — against the above,
+#: which was 81 frames at 65.5° off-nadir at 5 m. Two single-frame NUC drops of
+#: -12.73 K and -8.75 K.
+#:
+#: Kept ALONGSIDE the 2026-08-11 pair rather than replacing it, because the point
+#: of the test below is that the constant covers the WORST static-scene swing
+#: ever observed. Overwriting the older fixture would quietly narrow what the
+#: guard protects against.
+HOVER_2026_08_12_MIN_C = 54.70
+HOVER_2026_08_12_MAX_C = 67.45
+
+#: Every static-scene control measured to date, as (label, min, max).
+STATIC_SCENE_CONTROLS = (
+    ("2026-08-11 block 087, 81 frames @ 65.5° off-nadir",
+     BLOCK_087_HOVER_MIN_C, BLOCK_087_HOVER_MAX_C),
+    ("2026-08-12 block 087, 166 frames @ 1.6° off-nadir",
+     HOVER_2026_08_12_MIN_C, HOVER_2026_08_12_MAX_C),
+)
+
 
 def test_the_tolerance_covers_the_drift_that_was_actually_measured():
     """⭐ PINNED BY INVARIANCE, NOT BY THE NUMBER 3.0.
@@ -302,15 +322,41 @@ def test_the_tolerance_covers_the_drift_that_was_actually_measured():
     the instrument does not have.
 
     If a future camera measures worse, this test fails and the constant must
-    rise — which is the correct direction for it to fail in.
-    """
-    observed_half_amplitude = (BLOCK_087_HOVER_MAX_C - BLOCK_087_HOVER_MIN_C) / 2
+    rise — which is the correct direction for it to fail in. That is exactly what
+    happened on 2026-08-12: a cleaner control on the same airframe measured
+    12.74 K peak-to-peak against the first one's 5.4 K, and the constant went
+    3.0 -> 6.5.
 
-    assert ABSOLUTE_TEMPERATURE_UNCERTAINTY_K >= observed_half_amplitude, (
-        f"the extractor claims +/-{ABSOLUTE_TEMPERATURE_UNCERTAINTY_K} K but was "
-        f"measured swinging +/-{observed_half_amplitude:.2f} K on a scene that "
-        "could not change"
-    )
+    ⚠️ Checked against EVERY control, not the latest one. The amplitude is not a
+    fixed property (5.4 K then 12.74 K), so a future quieter hover must not be
+    able to license narrowing the constant just by being the most recent
+    measurement.
+    """
+    for label, lo, hi in STATIC_SCENE_CONTROLS:
+        half = (hi - lo) / 2
+        assert ABSOLUTE_TEMPERATURE_UNCERTAINTY_K >= half, (
+            f"the extractor claims +/-{ABSOLUTE_TEMPERATURE_UNCERTAINTY_K} K but "
+            f"was measured swinging +/-{half:.2f} K on a scene that could not "
+            f"change ({label})"
+        )
+
+
+def test_the_enumeration_of_controls_is_not_empty():
+    """Anti-vacuity for the loop above — an empty tuple would pass it silently.
+
+    This repo has had three guards die exactly that way.
+    """
+    assert len(STATIC_SCENE_CONTROLS) >= 2
+    assert all(hi > lo for _, lo, hi in STATIC_SCENE_CONTROLS)
+
+
+def test_the_worst_control_is_what_binds():
+    """The constant must be justified by the WORST swing, not an average of them
+    — an average would let one quiet hover dilute a bad one."""
+    worst = max((hi - lo) / 2 for _, lo, hi in STATIC_SCENE_CONTROLS)
+
+    assert worst >= 6.0, "the 2026-08-12 control should be the binding one"
+    assert ABSOLUTE_TEMPERATURE_UNCERTAINTY_K >= worst
 
 
 def test_the_run_block_says_what_its_own_numbers_are_worth():
