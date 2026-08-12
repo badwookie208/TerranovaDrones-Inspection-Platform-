@@ -84,13 +84,50 @@ from . import quality
 #: refused but which also left a reader unable to tell "not staged" from "not
 #: validated".
 #:
-#: -candidate, not -prod, and the reason is specific: the reflected-apparent-
-#: temperature input shifts every absolute °C, and until check_scene_plausibility
-#: (added alongside this) has run against real flights beyond the two it was
-#: derived from, absolute temperatures are not something to stand behind. delta-T
-#: — and therefore detection and IEC severity — is near-independent of Trefl
-#: (2.56 -> 2.84 °C across Trefl 0-45 on block 85), which is why detection work
-#: has been sound throughout on this same extractor.
+#: -candidate, not -prod. The criterion was RESTATED on 2026-08-11 after block
+#: 087 measured the thing it had been assuming; both halves are recorded here
+#: because the original wording quietly expected something unachievable.
+#:
+#: ORIGINALLY: "the reflected-apparent-temperature input shifts every absolute
+#: °C, and until check_scene_plausibility has run against real flights beyond
+#: the two it was derived from, absolute temperatures are not something to stand
+#: behind."
+#:
+#: ✅ HALF ONE IS NOW MET. check_scene_plausibility has run against a third real
+#: flight — block 087, three sorties, 3,638 frames — and behaved: 4.96% / 7.25%
+#: / 46.53% of frames flagged against a 50% run-level gate, none blocking. (The
+#: 46.53% is sortie 3 judged against an ambient measured 3.1 h earlier and never
+#: re-taken; aged forward at the site's own recorded +0.94 K/h drift it falls to
+#: 8.80%. The gate is sound; the ambient reference goes stale.)
+#:
+#: 🔴 HALF TWO CANNOT BE MET AS WRITTEN, AND THE DIAGNOSIS ABOVE IS WRONG. The
+#: first independent check finally happened — a Fluke 1587FC CONTACT probe on a
+#: named module, 48.61 °C, with the drone imaging that module at the same time —
+#: and it did not find a reflected-temperature error. It found that the SENSOR's
+#: absolute scale moves on its own: the same module read 48.84 °C, then 52.99 °C
+#: eight seconds later, on a hovering aircraft. See
+#: quality.ABSOLUTE_TEMPERATURE_UNCERTAINTY_K for the static-scene measurement
+#: (a 5.4 K rigid sawtooth) and why Trefl cannot be the explanation.
+#:
+#: ⇒ THE STANDARD FOR PROMOTION IS AGREEMENT WITHIN A BAND, NOT AGREEMENT.
+#: Concretely, what -prod requires from here:
+#:   1. a contact-probe reading (tnv.ground_truth.METHOD_CONTACT — an IR gun
+#:      shares this extractor's assumptions and proves nothing) on a named
+#:      module, taken DURING a NADIR pass, not an oblique hover: block 087's
+#:      pairing was shot at 65.5° off-nadir, where emissivity is not the 0.88
+#:      IEC perpendicular value and two of three frames implied an emissivity
+#:      above 1.0 — the tell that the model was absorbing an instrument artifact;
+#:   2. agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K, evaluated over
+#:      several frames spanning at least one NUC step, since a single frame can
+#:      land anywhere in the sawtooth — block 087's best frame agreed to +0.23 K
+#:      and that was luck, not accuracy;
+#:   3. every surface that shows an absolute °C carrying the ±band.
+#:
+#: delta-T — and therefore detection and IEC severity — is near-independent of
+#: BOTH error sources: of Trefl (2.56 -> 2.84 °C across Trefl 0-45 on block 85)
+#: and of the sawtooth, which is a rigid offset and cancels in a within-frame
+#: difference. That is why detection work has been sound throughout on this same
+#: extractor, and why this pin has never blocked the product.
 __version__ = "0.1.0-candidate"
 
 

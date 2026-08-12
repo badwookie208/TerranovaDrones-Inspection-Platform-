@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from thermography.extract.solar import (
+    ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
     SolarAmbient,
     SolarCalibration,
     BLOCKING_FLAGS,
@@ -978,6 +979,15 @@ def _summarize_scene_temperatures(rows: list[dict]) -> dict:
         "max_frame_median_c": p50s[-1],
         "min_c": min(r["min"] for r in rows),
         "max_c": max(r["max"] for r in rows),
+        # What every number in this block is worth. Carried HERE rather than
+        # left to each reader, because a float prints to 0.1 K and looks that
+        # good; the camera's own scale moves 5.4 K on a static scene. See
+        # quality.ABSOLUTE_TEMPERATURE_UNCERTAINTY_K for the measurement.
+        "uncertainty_k": ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
+        # What every number in this block is worth. Carried HERE rather than
+        # left to each reader, because a float prints to 0.1 K and looks that
+        # good; the camera's own scale moves 5.4 K on a static scene. See
+        # quality.ABSOLUTE_TEMPERATURE_UNCERTAINTY_K for the measurement.
         # How many frames the plausibility gate considered implausible. Already
         # in quality_flag_frame_counts, repeated here so the temperature block
         # is readable on its own — this is the number that qualifies every
@@ -2122,13 +2132,24 @@ def _run_detect_body(
         (analysis_dir / "scene_temperatures.json").write_text(
             json.dumps({
                 "units": "celsius",
+                "uncertainty_k": ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
                 "note": (
                     "Per-frame absolute temperature distribution AS EXTRACTED. "
                     "These are the values the rjpeg extractor's -candidate pin is "
-                    "about: they depend on the reflected-apparent-temperature "
-                    "input and have never been checked against an independent "
-                    "reference. Compare against [acquisition].ground_truth_* when "
-                    "a contact reading was taken. "
+                    "about. They were FIRST checked against an independent "
+                    "reference on 2026-08-11 (block 087, contact probe on a named "
+                    "module): the check did not find a reflected-temperature "
+                    "error, it found that the sensor's own scale drifts and steps "
+                    "by ~5 K on a STATIC scene, so any single frame's absolute "
+                    "value is worth +/- uncertainty_k and no better. Two frames "
+                    "of the same module 8 s apart read 48.84 and 52.99 C. "
+                    "Differences WITHIN one frame are unaffected — a rigid offset "
+                    "cancels — which is why delta_t_c is trustworthy where these "
+                    "absolute values are not. "
+                    "Compare against [acquisition].ground_truth_* when "
+                    "a contact reading was taken, over several frames spanning a "
+                    "step rather than one frame, which can land anywhere in the "
+                    "sawtooth. "
                     "captured_utc is UTC; a reference reading's time is recorded "
                     "in LOCAL clock time and the flight's UTC offset is NOT "
                     "stored, so aligning the two is a manual step — guessing the "

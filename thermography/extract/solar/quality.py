@@ -254,6 +254,49 @@ SCENE_P01_MAX_ABOVE_AMBIENT_K: float = 10.0
 SCENE_P50_MAX_BELOW_AMBIENT_K: float = 10.0
 
 
+#: ⭐ HOW MUCH AN ABSOLUTE TEMPERATURE FROM THIS EXTRACTOR IS WORTH, IN KELVIN.
+#:
+#: Not a tolerance anyone chose — a MEASURED property of the camera, and the
+#: reason absolute temperatures cannot be quoted precisely no matter how good
+#: the reflected-temperature input is.
+#:
+#: Measured 2026-08-11, block 087, on the cleanest possible experiment: the
+#: drone HOVERING (FlightX/Y/ZSpeed all 0.0) with the gimbal fixed at -24.5°,
+#: looking at a scene that could not itself change, for 2 minutes:
+#:
+#:     18:50:13   46.57 °C   ⎫
+#:     18:50:15   46.17      ⎬ drift DOWN at ~0.2 K/s
+#:     18:50:19   45.36      ⎪
+#:     18:50:21   44.95      ⎭
+#:     18:50:23   50.35      ← +5.40 K STEP
+#:
+#: Full-frame range across the hover: 44.95 - 50.37 °C, a **5.4 K sawtooth**.
+#:
+#: 🔑 THE DISCRIMINATING DETAIL: the whole distribution translates RIGIDLY at
+#: each step — at 18:50:23 p05 moved +5.43, p50 +5.40, p95 +5.07. A change in
+#: what the camera is POINTED AT alters the histogram's SHAPE; only a change in
+#: the camera's own reference translates it whole. That is an uncooled
+#: microbolometer re-referencing its shutter (NUC/FFC), which is why
+#: `check_nuc_age` exists in this module.
+#:
+#: ⇒ ±3 K covers the observed half-amplitude with a little margin. Consequences,
+#: because they are easy to get backwards:
+#:   * an absolute °C from this extractor is worth ±3 K, NOT the 0.1 K its float
+#:     precision implies;
+#:   * NO reflected-temperature value fixes this — it is not a radiometric-input
+#:     error, and tuning Trefl against it would be fitting an instrument artifact;
+#:   * ΔT IS UNAFFECTED. A rigid offset cancels exactly in a within-frame
+#:     difference, which is precisely why detection, severity and the IEC calls
+#:     have been sound throughout on this same extractor.
+#:
+#: ⚠️ Two honest limits. The NUC attribution is the best explanation of a rigid
+#: sawtooth, not a confirmed one — confirming it means finding a shutter-event
+#: timestamp in the R-JPEG metadata. And 5.4 K is ONE hover on ONE airframe;
+#: widen this if a second aircraft measures worse, do not narrow it on a quieter
+#: one without the same static-scene control.
+ABSOLUTE_TEMPERATURE_UNCERTAINTY_K: float = 3.0
+
+
 def check_scene_plausibility(
     temp_array: Any,
     ambient_air_temp_c: Optional[float],
