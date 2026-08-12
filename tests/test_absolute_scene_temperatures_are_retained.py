@@ -385,3 +385,61 @@ def test_the_per_frame_file_carries_the_uncertainty_too(monkeypatch, tmp_path):
     assert "static" in doc["note"].lower(), (
         "the note must say the drift was measured on a scene that could not "
         "change, or the number reads as an ordinary error bar")
+
+
+# ---------------------------------------------------------------------------
+# Why the 2026-08-12 swing is the INSTRUMENT and not the weather
+# ---------------------------------------------------------------------------
+
+#: Measured at each single-frame step of the 2026-08-12 hovers, as
+#: (label, panel_delta_K, ground_delta_K). Panel laminate and bare desert soil
+#: have very different thermal mass, so shading cools them at different rates and
+#: the gap between them opens. A shift in the camera's own reference moves every
+#: pixel by the same amount and leaves the gap alone.
+#:
+#: The operator reported cloud during this flight, which is exactly why this is
+#: recorded as data rather than as an assumption.
+NUC_STEP_OBSERVATIONS = (
+    ("hover 004 frame 68", -12.85, -12.77),
+    ("hover 004 frame 155", -8.32, -8.13),
+    ("hover 003 frame 61", -11.50, -10.99),
+)
+
+#: How far the panel-ground gap may move at a step and still be called
+#: instrumental. Generous next to the 8-13 K steps themselves; a cloud would move
+#: it by several K.
+GAP_INVARIANCE_TOLERANCE_K = 1.0
+
+
+def test_the_steps_move_panels_and_ground_together():
+    """🔴 THE CLOUD DISCRIMINATOR. If this ever fails, the swing is thermal and
+    the uncertainty constant is measuring the weather, not the camera."""
+    for label, panel, ground in NUC_STEP_OBSERVATIONS:
+        gap_shift = abs(panel - ground)
+        assert gap_shift <= GAP_INVARIANCE_TOLERANCE_K, (
+            f"{label}: panel moved {panel:+.2f} K and ground {ground:+.2f} K, a "
+            f"gap shift of {gap_shift:.2f} K — two materials with different "
+            "thermal mass moving differently is a THERMAL event, not a reference "
+            "shift, and the uncertainty constant must not be derived from it"
+        )
+
+
+def test_the_step_observations_are_not_empty_and_are_real_steps():
+    """Anti-vacuity: an empty tuple would pass the loop above silently, and a
+    tuple of tiny deltas would pass it while describing nothing."""
+    assert len(NUC_STEP_OBSERVATIONS) >= 3
+    for label, panel, ground in NUC_STEP_OBSERVATIONS:
+        assert abs(panel) >= 3.0, f"{label} is not a step"
+        assert abs(ground) >= 3.0, f"{label} ground barely moved"
+
+
+def test_the_constant_is_justified_by_the_step_not_the_raw_swing():
+    """The cloud IS in the data as a slow drift, so raw peak-to-peak could be
+    inflated by real reheating. The defensible basis is the single-frame step,
+    which the gap test attributes to the instrument."""
+    worst_step = max(abs(p) for _, p, _ in NUC_STEP_OBSERVATIONS)
+
+    assert ABSOLUTE_TEMPERATURE_UNCERTAINTY_K >= worst_step / 2, (
+        f"a single-frame instrumental step of {worst_step:.2f} K means a reading "
+        f"can be off by half that from one moments earlier"
+    )

@@ -294,14 +294,31 @@ SCENE_P50_MAX_BELOW_AMBIENT_K: float = 10.0
 #: The rigid-translation signature holds: the p05-p95 spread stays 19.77-21.89 K
 #: (varying 2.12 K) while the median swings 12.74 K. Same artifact, larger.
 #:
+#: ⭐⭐ AND A CLOUD IS RULED OUT BY THE PANEL-vs-GROUND GAP. The operator reported
+#: cloud during this flight and waited for irradiance to recover before the
+#: measuring hover, so a static scene had to be DEMONSTRATED, not assumed. Panel
+#: laminate and bare desert soil have very different thermal mass, so shading
+#: cools them at different rates and the gap between them opens. At each step it
+#: does not move:
+#:
+#:     frame  68:  panel -12.85 K, ground -12.77 K   → gap moved 0.08 K
+#:     frame 155:  panel  -8.32 K, ground  -8.13 K   → gap moved 0.18 K
+#:
+#: Same amount, in ONE frame (~0.7 s) — orders of magnitude faster than a module
+#: can cool. ⚠️ The cloud IS present in the data, as the slow component: the
+#: panel-ground gap drifts 3.7-4.1 K across each hover. That is why the number
+#: below is justified by the STEP MAGNITUDE (unambiguously instrumental) rather
+#: than by raw peak-to-peak, which real reheating could inflate.
+#:
 #: ⭐⭐ AND IT IS NOT THE WEATHER, WHICH A CONTACT PROBE PROVED. A Fluke 1587FC
 #: sat on one of the imaged modules throughout. Across the -12.73 K single-frame
 #: step at 16:58:55 the probe moved **0.56 K**; over the whole window the camera
 #: swung 12.74 K and the probe 2.56 K. A breeze cools the MODULE, and the probe
 #: is ON the module — a real excursion appears in both. It appeared in one.
 #:
-#: ⇒ ±6.5 K covers the measured half-amplitude (6.37 K) with the same small
-#: margin ±3 K gave the 5.4 K sawtooth. Consequences, easy to get backwards:
+#: ⇒ ±6.5 K covers half the largest INSTRUMENTAL step (12.73 / 2 = 6.37 K) with
+#: the same small margin ±3 K gave the 5.4 K sawtooth. Consequences, easy to get
+#: backwards:
 #:   * an absolute °C from this extractor is worth ±6.5 K, NOT the 0.1 K its
 #:     float precision implies;
 #:   * NO reflected-temperature value fixes this — it is not a radiometric-input
