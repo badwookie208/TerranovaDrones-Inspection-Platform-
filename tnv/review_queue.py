@@ -104,6 +104,14 @@ class ReviewItem:
     pattern_hint: Optional[str] = None
     model_version: Optional[str] = None
     head_key: Optional[str] = None
+    #: ``[x_min, y_min, x_max, y_max]`` in the thumbnail's own 256x256 CROP
+    #: pixels — where the head actually fired inside the module. The panel draws
+    #: it over the thermal crop so the adjudicator judges the feature the MODEL
+    #: meant, not whichever hot spot catches their eye first. ``None`` for
+    #: records written before this shipped, and for whole-flight sources (the
+    #: uniform-warm pass has no crop). Never a coordinate — see
+    #: ``SolarDetection.defect_bbox_crop_px``.
+    defect_bbox_crop_px: Optional[list[int]] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
     verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
@@ -296,7 +304,31 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         pattern_hint=sd.get("pattern_hint"),
         model_version=sd.get("model_version"),
         head_key=sd.get("head_key"),
+        defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
     )
+
+
+def _bbox_crop_px(value: object) -> Optional[list[int]]:
+    """Coerce a stored bbox to ``[x0, y0, x1, y1]`` ints, or ``None``.
+
+    Returns ``None`` for anything malformed rather than a partial box: the panel
+    draws whatever it is handed, and a marker in the wrong place is worse than no
+    marker — it would point an adjudicator at a feature the model never flagged,
+    and the resulting label would be confidently wrong.
+    """
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    out: list[int] = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        if not math.isfinite(float(v)):
+            return None
+        out.append(int(v))
+    x0, y0, x1, y1 = out
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return out
 
 
 def capture_review_queue(

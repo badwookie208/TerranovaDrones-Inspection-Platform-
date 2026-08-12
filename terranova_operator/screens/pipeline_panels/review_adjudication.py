@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -454,8 +454,15 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         self._set_detail_enabled(True)
         item = self._items[row]
-        self._set_thumb(self._thermal_label, item.thermal_thumbnail, "thermal")
-        self._set_thumb(self._rgb_label, item.rgb_thumbnail, "RGB")
+        # Marked on BOTH: warp_visible_to_crop targets the same 256x256 and is
+        # pixel-aligned to the thermal crop, so the same box lands on the same
+        # module area in visible light. That pairing is the whole glint/dirt
+        # check — a hot region sitting on tan dirt or a blown-white patch is an
+        # artifact, and until now the adjudicator had to eyeball which region
+        # the model even meant.
+        bbox = getattr(item, "defect_bbox_crop_px", None)
+        self._set_thumb(self._thermal_label, item.thermal_thumbnail, "thermal", bbox)
+        self._set_thumb(self._rgb_label, item.rgb_thumbnail, "RGB", bbox)
         self._facts_label.setText(self._facts_text(item))
 
         rec = self._pending.get(item.detection_id)
@@ -483,12 +490,14 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             bits.append(f"conf {item.confidence:.2f}")
         return "   ·   ".join(bits)
 
-    def _set_thumb(self, label: QLabel, rel_path: Optional[str], kind: str) -> None:
+    def _set_thumb(self, label: QLabel, rel_path: Optional[str], kind: str,
+                   bbox: Optional[list] = None) -> None:
         pix = self._load_pixmap(rel_path)
         if pix is None:
             label.setPixmap(QPixmap())
             label.setText(f"({kind} image unavailable)")
             return
+        pix = self._with_defect_marker(pix, bbox)
         label.setText("")
         label.setPixmap(
             pix.scaled(
@@ -497,6 +506,48 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
+
+    #: Marker colour. Magenta appears in neither the INFERNO thermal palette
+    #: (black->purple->orange->yellow) nor in desert RGB (tan dirt, blue-grey
+    #: glass), so it cannot be mistaken for image content on either crop.
+    _MARKER_RGB = (255, 0, 255)
+
+    @staticmethod
+    def _with_defect_marker(pix: QPixmap, bbox: Optional[list]) -> QPixmap:
+        """Outline where the head fired. Returns *pix* unchanged when unknown.
+
+        ``bbox`` is in the crop's own pixels and the thumbnails ARE that crop
+        (thermal saved at crop size; the RGB warp targets the same 256x256 and
+        is pixel-aligned to it), so no transform is needed — drawn before
+        scaling so the box scales with the image.
+
+        🔴 Draws nothing rather than guessing. An absent marker says "not
+        recorded"; a marker in the wrong place would point the adjudicator at a
+        feature the model never flagged, and the label that follows would be
+        confidently wrong in a way nothing downstream could detect.
+        """
+        if not bbox or len(bbox) != 4 or pix.isNull():
+            return pix
+        try:
+            x0, y0, x1, y1 = (int(v) for v in bbox)
+        except (TypeError, ValueError):
+            return pix
+        # Must lie within the image we are about to draw on: the bbox and the
+        # thumbnail can only disagree if the crop geometry changed since the run,
+        # and a box drawn off-image is worse than none.
+        if not (0 <= x0 < x1 <= pix.width() and 0 <= y0 < y1 <= pix.height()):
+            return pix
+
+        out = QPixmap(pix)
+        painter = QPainter(out)
+        try:
+            pen = QPen(QColor(*ReviewAdjudicationPanel._MARKER_RGB))
+            pen.setWidth(3)
+            painter.setPen(pen)
+            painter.drawRect(x0, y0, x1 - x0, y1 - y0)
+        finally:
+            painter.end()
+        return out
 
     def _load_pixmap(self, rel_path: Optional[str]) -> Optional[QPixmap]:
         if not rel_path:

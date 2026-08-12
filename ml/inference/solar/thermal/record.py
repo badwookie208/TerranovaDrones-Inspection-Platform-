@@ -266,6 +266,25 @@ class SolarDetection:
     pixel_polygon: Optional[list[tuple[float, float]]] = None
     frame_hw: Optional[tuple[int, int]] = None
 
+    #: Where INSIDE the module crop the head actually fired, as
+    #: ``(x_min, y_min, x_max, y_max)`` in **256x256 CROP pixels** — the same
+    #: coordinate space as ``thermal_thumbnail`` and ``rgb_thumbnail``, so the
+    #: review UI can draw it with no projection at all.
+    #:
+    #: 🔴 **NOT geography, and deliberately not called geometry.** The hotspot
+    #: head is run over a crop with an identity geotransform, so the polygon it
+    #: returns is crop pixels wearing an "EPSG:4326" label — a module 250 px tall
+    #: comes back as "latitude 250", which is not a place. That mislabelling is
+    #: why ``ml/.../detect.py::_classify_module`` discarded this for so long
+    #: (see ``_CROP_PIXEL_GEOTRANSFORM``). Retaining it under a name that ends in
+    #: ``_crop_px``, as four plain ints, is what makes it safe to keep: there is
+    #: no CRS on it, nothing downstream can mistake it for a coordinate, and it
+    #: can never reach ``geometry``.
+    #:
+    #: ``None`` means the head reported no per-blob extent (or the record came
+    #: from a whole-flight source like the uniform-warm pass, which has no crop).
+    defect_bbox_crop_px: Optional[tuple[int, int, int, int]] = None
+
     #: How many PHYSICAL modules this record covers. ``None`` means "the record
     #: describes one module" — true of every per-frame head, since each detection
     #: comes from exactly one module crop. Only a whole-flight source that groups
@@ -634,6 +653,11 @@ class SolarDetection:
             # Lists, not tuples: json.dump renders tuples as arrays anyway, but
             # a round-tripped record must compare equal to the original, and
             # json.load yields lists.
+            "defect_bbox_crop_px": (
+                [int(v) for v in self.defect_bbox_crop_px]
+                if self.defect_bbox_crop_px is not None
+                else None
+            ),
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

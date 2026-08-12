@@ -26,6 +26,58 @@ from terranova_operator.screens.pipeline_panels.review_adjudication import (
 )
 
 
+def _marked(bbox, size=256):
+    """Run a blank pixmap through the marker and return (image, magenta count)."""
+    from PySide6.QtGui import QColor, QPixmap
+
+    pix = QPixmap(size, size)
+    pix.fill(QColor(0, 0, 0))
+    out = ReviewAdjudicationPanel._with_defect_marker(pix, bbox)
+    img = out.toImage()
+    marker = QColor(*ReviewAdjudicationPanel._MARKER_RGB).rgb()
+    n = sum(
+        1
+        for y in range(img.height())
+        for x in range(img.width())
+        if img.pixel(x, y) == marker
+    )
+    return img, n
+
+
+def test_marker_is_drawn_where_the_head_fired(qapp):
+    """The whole point: the adjudicator sees WHICH feature the model meant."""
+    img, n = _marked([40, 50, 90, 110])
+
+    assert n > 0, "no marker drawn"
+    from PySide6.QtGui import QColor
+
+    marker = QColor(*ReviewAdjudicationPanel._MARKER_RGB).rgb()
+    # An OUTLINE, not a fill — the crop underneath has to stay readable, which
+    # is the entire reason for drawing a box rather than shading the region.
+    assert img.pixel(65, 80) != marker, "marker filled the region instead of outlining it"
+    assert img.pixel(65, 50) == marker, "top edge not on the bbox boundary"
+
+
+def test_no_marker_when_the_bbox_is_absent(qapp):
+    """Records predating this field must render exactly as before."""
+    _, n = _marked(None)
+    assert n == 0
+
+
+@pytest.mark.parametrize("bbox", [
+    [200, 200, 400, 400],      # runs off the right/bottom
+    [-10, 5, 50, 60],          # starts off the left
+    [90, 50, 40, 110],         # inverted x
+    [40, 50, 90],              # wrong arity
+])
+def test_a_marker_that_cannot_be_placed_is_not_drawn(qapp, bbox):
+    """🔴 Wrong-place is worse than absent: an absent marker reads as "not
+    recorded", while a misplaced one points the adjudicator at a feature the
+    model never flagged — and the resulting label is confidently wrong."""
+    _, n = _marked(bbox)
+    assert n == 0
+
+
 def _make_site(repo_root: Path, anomalies: list[dict], short_id: str = "s1",
                max_items=None) -> Path:
     site = repo_root / "sites" / short_id

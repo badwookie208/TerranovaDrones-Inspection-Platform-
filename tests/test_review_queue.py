@@ -13,10 +13,13 @@ round-trip.
 import json
 from pathlib import Path
 
+import pytest
+
 from tnv.review_queue import (
     ADJUDICATIONS_FILENAME,
     REVIEW_QUEUE_FILENAME,
     TRIGGER_ALL_DELTA_T_RANKED,
+    _bbox_crop_px,
     capture_review_queue,
     load_adjudications,
     load_review_queue,
@@ -470,3 +473,58 @@ def test_cap_keeps_hotspots_over_hotter_soiling(tmp_path):
     out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00", max_items=1)
     items = json.loads(out.read_text(encoding="utf-8"))["items"]
     assert [i["detection_id"] for i in items] == ["hot"]  # hotspot wins the single slot
+
+
+# --------------------------------------------------------------------------
+# The defect marker's coordinates (2026-08-12)
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("stored,expected", [
+    ([40, 50, 90, 110], [40, 50, 90, 110]),
+    ((40, 50, 90, 110), [40, 50, 90, 110]),      # tuple from a fresh record
+    ([40.0, 50.9, 90.2, 110.0], [40, 50, 90, 110]),  # floats via JSON
+])
+def test_a_well_formed_bbox_survives_the_round_trip(stored, expected):
+    assert _bbox_crop_px(stored) == expected
+
+
+@pytest.mark.parametrize("stored", [
+    None, [], [40, 50, 90], [40, 50, 90, 110, 7],   # absent / wrong arity
+    [90, 50, 40, 110],                              # inverted x
+    [40, 110, 90, 50],                              # inverted y
+    [40, 50, 40, 110],                              # zero width
+    ["40", 50, 90, 110],                            # string from hand-edited JSON
+    [True, 50, 90, 110],                            # bool is not a coordinate
+    [float("nan"), 50, 90, 110],
+    "40,50,90,110",
+    {"x0": 40},
+])
+def test_a_malformed_bbox_becomes_none_not_a_partial_box(stored):
+    """🔴 None renders as "not recorded"; a partial or nonsense box would be
+    DRAWN, pointing the adjudicator at a feature the model never flagged."""
+    assert _bbox_crop_px(stored) is None
+
+
+def test_the_bbox_reaches_the_queue_item(tmp_path):
+    """End-to-end: solar_detections.json enrichment -> ReviewItem."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 14.0, class_slug="single_cell_hotspot")])
+    (site / "analysis" / "solar_detections.json").write_text(
+        json.dumps([{"detection_id": "d1", "defect_bbox_crop_px": [41, 57, 96, 118]}]),
+        encoding="utf-8",
+    )
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert items[0]["defect_bbox_crop_px"] == [41, 57, 96, 118]
+
+
+def test_a_run_without_the_field_still_captures(tmp_path):
+    """Every detection on disk predates this field; none may be lost over it."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("d1", 14.0, class_slug="single_cell_hotspot")])
+    out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    items = json.loads(out.read_text(encoding="utf-8"))["items"]
+    assert len(items) == 1
+    assert items[0]["defect_bbox_crop_px"] is None
