@@ -12,6 +12,7 @@ import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { NercCipBadge } from '@/components/ui/nerc-cip-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { useCurrentUser } from '@/hooks/use-current-user';
 import { useDefectByIdQuery } from '@/hooks/use-inspections';
@@ -96,6 +97,14 @@ function DefectDetailContent({
     const rows: string[][] = [
       ['Field', 'Value'],
       ['Defect ID', defect.id],
+      // A work-order CSV is the one artefact here that leaves the platform
+      // entirely — downloaded, emailed, opened in Excel. If the defect carries
+      // a restriction marking, the file has to carry it too; the badge on
+      // screen does not travel with the export. Omitted for solar, where the
+      // field is genuinely not applicable rather than merely unset.
+      ...(defect.nerc_cip_classification
+        ? [['NERC CIP classification', defect.nerc_cip_classification]]
+        : []),
       ['Severity', String(defect.severity)],
       ['Status', defect.status],
       ['Affected modules', String(defect.affected_module_count)],
@@ -149,6 +158,12 @@ function DefectDetailContent({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <SeverityBadge level={defect.severity} />
+            {/* Beside severity, not tucked into the Details card: this page
+                shows imagery and GPS for the asset, so a restriction marking
+                that a reader has to scroll to find is not doing its job. */}
+            {defect.nerc_cip_classification ? (
+              <NercCipBadge value={defect.nerc_cip_classification} />
+            ) : null}
             <span className="font-mono text-xs text-muted-foreground">
               {defect.id.slice(0, 8)}
             </span>

@@ -26,6 +26,17 @@ export interface DefectRead {
   confidence: number | null;
   recommended_action: string | null;
   notes: string | null;
+  /**
+   * Substation-only NERC CIP marking (`BCSI` / `CEII` / `public` / `unknown`);
+   * null for solar defects, which have no such classification.
+   *
+   * 🔑 The backend has ALWAYS sent this — `DefectRead` extends `DefectBase`,
+   * which declares it (`backend/app/schemas/defect.py:45`). It was missing
+   * from this interface only, so `/defects/[id]` rendered a substation
+   * defect's imagery and GPS with no restriction marking at all, while the
+   * substation-specific surfaces showed one. Same class of bug as #634.
+   */
+  nerc_cip_classification: string | null;
   correlation_notes: unknown[];
   acknowledged_at: string | null;
   acknowledged_by: string | null;
