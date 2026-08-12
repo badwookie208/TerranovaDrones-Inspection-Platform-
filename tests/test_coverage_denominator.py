@@ -184,3 +184,62 @@ def test_expected_fill_is_absent_not_faked_when_undecidable():
     assert "expected_panel_area_fraction" not in out
     assert "coverage_warning" not in out
     assert out["panel_area_fraction_median"] == 1.0
+
+
+# --------------------------------------------------------------------------
+# The FLIGHT denominator (2026-08-12) -- frames that never reached this block
+# --------------------------------------------------------------------------
+
+def _sink_n(n, fill=0.3):
+    sink: list = []
+    mask = np.zeros((512, 640), dtype=bool)
+    mask.reshape(-1)[: int(fill * 512 * 640)] = True
+    for _ in range(n):
+        _sink_frame_coverage(sink, mask, [_Box(10, 10)], GSD)
+    return sink
+
+
+def test_frames_that_never_reached_coverage_are_counted():
+    """🔴 Block 087 seg 3: 231 measured of 432 flown, because a BLOCKING quality flag
+    makes detect return [] for that frame and it contributes no coverage row.
+
+    `frames_measured: 231` alone is indistinguishable from a complete measurement of a
+    231-frame flight."""
+    out = _summarize_coverage(_sink_n(231), frames_flown=432)
+
+    assert out["frames_measured"] == 231
+    assert out["frames_flown"] == 432
+    assert out["frames_not_measured"] == 201
+    assert out["frames_not_measured_fraction"] == 0.4653
+
+
+def test_a_complete_run_says_so_rather_than_staying_silent():
+    """The healthy case must be positively stated, or 'no gap reported' and 'gap not
+    measured' look identical."""
+    out = _summarize_coverage(_sink_n(100), frames_flown=100)
+
+    assert out["frames_not_measured"] == 0
+    assert out["frames_not_measured_fraction"] == 0.0
+
+
+def test_zero_measured_out_of_a_real_flight_is_not_blamed_on_the_ortho_path():
+    """🔴 The branch where a missing denominator does the most damage: every frame
+    blocked reads as 'ortho path, or no segmenter' -- a benign explanation for a run
+    that analysed nothing."""
+    out = _summarize_coverage([], frames_flown=432)
+
+    assert out["frames_measured"] == 0
+    assert out["frames_flown"] == 432
+    assert out["frames_not_measured"] == 432
+    assert "432 frames flown" in out["note"]
+
+
+def test_the_denominator_is_absent_not_invented_when_unknown():
+    """Callers that cannot supply it (the existing tests, the ortho path) must not get
+    a fabricated one -- None, never a copy of frames_measured, which would assert a
+    completeness nobody measured."""
+    out = _summarize_coverage(_sink_n(5))
+
+    assert out["frames_flown"] is None
+    assert out["frames_not_measured"] is None
+    assert out["frames_not_measured_fraction"] is None
