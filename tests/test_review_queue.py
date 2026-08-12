@@ -19,6 +19,7 @@ from tnv.review_queue import (
     ADJUDICATIONS_FILENAME,
     REVIEW_QUEUE_FILENAME,
     TRIGGER_ALL_DELTA_T_RANKED,
+    REJECTION_REASONS,
     _bbox_crop_px,
     _frame_name,
     capture_review_queue,
@@ -563,3 +564,79 @@ def test_the_source_frame_name_reaches_the_queue_item(tmp_path):
     out = capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
     items = json.loads(out.read_text(encoding="utf-8"))["items"]
     assert items[0]["source_frame_name"] == "DJI_20260811141930_0001_T.JPG"
+
+
+# --------------------------------------------------------------------------
+# WHY a detection was rejected (2026-08-12) — a per-gate miss count
+# --------------------------------------------------------------------------
+
+def test_rejection_reasons_are_counted_by_reason():
+    """Every queued item was `kept` by the gates, so these counts say which gate
+    missed what."""
+    s = summarize_verdicts({
+        "a": {"verdict": "rejected", "rejection_reason": "ground"},
+        "b": {"verdict": "rejected", "rejection_reason": "ground"},
+        "c": {"verdict": "rejected", "rejection_reason": "shadow"},
+        "d": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"},
+    }, total=10)
+
+    assert s.rejected == 3
+    assert s.rejected_by_reason == {"ground": 2, "shadow": 1}
+    assert s.rejected_without_reason == 0
+
+
+def test_reasonless_rejections_are_reported_not_hidden():
+    """🔴 'no ground rejections' and 'nobody said why' are different facts.
+    Folding the second into silence would make the first look measured."""
+    s = summarize_verdicts({
+        "a": {"verdict": "rejected"},
+        "b": {"verdict": "rejected", "rejection_reason": None},
+        "c": {"verdict": "rejected", "rejection_reason": "ground"},
+    }, total=3)
+
+    assert s.rejected == 3
+    assert s.rejected_by_reason == {"ground": 1}
+    assert s.rejected_without_reason == 2
+
+
+def test_an_unknown_reason_is_not_invented_as_a_category():
+    """The vocabulary is what makes these comparable to the gates. A typo must
+    count as 'no reason', never as a new bucket."""
+    s = summarize_verdicts({
+        "a": {"verdict": "rejected", "rejection_reason": "grund"},
+        "b": {"verdict": "rejected", "rejection_reason": "GROUND"},
+    }, total=2)
+
+    assert s.rejected_by_reason == {}
+    assert s.rejected_without_reason == 2
+
+
+def test_a_reason_on_a_non_rejection_is_not_counted():
+    """Reasons only mean something on a rejection; one riding along on a
+    confirmation must not inflate a gate's miss count."""
+    s = summarize_verdicts({
+        "a": {"verdict": "confirmed", "verdict_class": "pid",
+              "rejection_reason": "ground"},
+        "b": {"verdict": "unsure", "rejection_reason": "shadow"},
+    }, total=2)
+
+    assert s.rejected_by_reason == {}
+    assert s.rejected_without_reason == 0
+
+
+def test_the_vocabulary_matches_the_detectors_own_gate_reasons():
+    """⭐ The alignment IS the feature: an operator 'ground' must be readable as
+    'is_ground_crop missed this'. If the gate's words change, this fails."""
+    import importlib
+    import inspect
+
+    # importlib, not `from ... import detect`: the package re-exports a FUNCTION
+    # called `detect`, which shadows the submodule of the same name.
+    ml_detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    src = inspect.getsource(ml_detect._gated_module_verdict)
+    for reason in ("ground", "reflection", "shadow"):
+        assert f'"{reason}"' in src, (
+            f"REJECTION_REASONS carries {reason!r} to mirror the gate, but the "
+            "gate no longer returns it — the two vocabularies have drifted"
+        )
+    assert set(REJECTION_REASONS) >= {"ground", "reflection", "shadow"}

@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from tnv.classify import anomaly_class_catalog
 from tnv.review_queue import (
+    REJECTION_REASONS,
     VERDICTS,
     load_adjudications,
     load_review_queue,
@@ -67,6 +68,17 @@ from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 logger = logging.getLogger(__name__)
 
 _VERDICT_UNSET = "(unset)"
+_REASON_UNSET = "(not recorded)"
+
+#: Operator-facing wording for each reason. The stored value stays the gate's own
+#: slug so the two vocabularies cannot drift; only the label is humanised.
+_REASON_LABELS: dict[str, str] = {
+    "ground": "Ground / bare dirt in the crop",
+    "reflection": "Reflection / sun glint",
+    "shadow": "Shadow (row or torque tube)",
+    "edge": "Edge band / crop straddles a boundary",
+    "other": "Other artifact",
+}
 #: List-row marker per verdict, so the operator sees progress at a glance.
 _VERDICT_MARKER = {
     "confirmed": "[✓]",
@@ -157,6 +169,22 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._class_combo.currentIndexChanged.connect(self._on_class_changed)
         verdict_row.addWidget(self._class_combo, stretch=1)
         detail_layout.addLayout(verdict_row)
+
+        # WHY it was rejected, in the gates' own words. Every queued item was
+        # `kept` by _gated_module_verdict, so "ground" here means is_ground_crop
+        # missed it — the counts are a per-gate miss rate. Optional by owner
+        # decision: a rejection with no reason stays valid, and the summary
+        # reports how many carry none so silence cannot read as zero.
+        reason_row = QHBoxLayout()
+        reason_row.addWidget(QLabel("Rejected because:", detail))
+        self._reason_combo = QComboBox(detail)
+        self._reason_combo.setObjectName("reviewReasonCombo")
+        self._reason_combo.addItem(_REASON_UNSET, userData=None)
+        for r in REJECTION_REASONS:
+            self._reason_combo.addItem(_REASON_LABELS.get(r, r), userData=r)
+        self._reason_combo.currentIndexChanged.connect(self._on_reason_changed)
+        reason_row.addWidget(self._reason_combo, stretch=1)
+        detail_layout.addLayout(reason_row)
 
         split.addWidget(detail, stretch=1)
         card_layout.addLayout(split)
@@ -284,11 +312,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             # or a hand-edited file) is ignored, not allowed to crash the detail combos.
             # A carried verdict is NEWER than the file (the write is what failed),
             # so disk must not overwrite it.
+            reason = rec.get("rejection_reason") if isinstance(rec, dict) else None
             if verdict in VERDICTS and it.detection_id not in carried:
-                self._pending[it.detection_id] = {
+                loaded = {
                     "verdict": verdict,
                     "verdict_class": verdict_class if verdict == "confirmed" else None,
                 }
+                # Same discipline as the write: only a KNOWN reason, only on the
+                # verdict it belongs to, and only when there is one.
+                if verdict == "rejected" and reason in REJECTION_REASONS:
+                    loaded["rejection_reason"] = reason
+                self._pending[it.detection_id] = loaded
             self._items_list.addItem(QListWidgetItem(self._row_text(it)))
 
         self._stats_label.setText(self._stats_text())
@@ -314,19 +348,31 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         return self._status_label.text()
 
     def set_verdict(
-        self, detection_id: str, verdict: Optional[str], verdict_class: Optional[str] = None
+        self, detection_id: str, verdict: Optional[str], verdict_class: Optional[str] = None,
+        rejection_reason: Optional[str] = None,
     ) -> None:
         """Programmatic verdict set (used by tests + could back keyboard shortcuts).
 
         ``verdict=None`` clears the item's pending verdict. A non-confirmed verdict
-        drops any class (a class only means something on a confirmed defect)."""
+        drops any class (a class only means something on a confirmed defect), and
+        symmetrically a non-rejected verdict drops any rejection reason — changing
+        your mind from rejected to confirmed must not leave "because: ground"
+        attached to a confirmed defect."""
         if not verdict or verdict == _VERDICT_UNSET:
             self._pending.pop(detection_id, None)
         else:
-            self._pending[detection_id] = {
+            rec = {
                 "verdict": verdict,
                 "verdict_class": verdict_class if verdict == "confirmed" else None,
             }
+            # Written ONLY when there is one. Its presence therefore means "a
+            # reason was recorded" and its absence means "not recorded" — the
+            # same absent-vs-zero distinction count_stability makes by returning
+            # None. Adding a permanently-null key to every record would also
+            # rewrite the shape of a file of human judgements to carry nothing.
+            if verdict == "rejected" and rejection_reason in REJECTION_REASONS:
+                rec["rejection_reason"] = rejection_reason
+            self._pending[detection_id] = rec
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
         # flag needs setting. CLEARING a verdict counts: the removal is itself
@@ -432,6 +478,16 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # How much of what's confirmed could actually become a training label today.
         if s.confirmed > 0:
             parts.append(f"{s.trainable} trainable / {s.unmappable} no training target")
+        # Why the rejections happened — a per-gate miss count, since every queued
+        # item passed every gate. Reason-less rejections are stated rather than
+        # omitted: "no ground rejections" and "nobody said why" are different
+        # facts, and hiding the second makes the first look measured.
+        if s.rejected_by_reason:
+            parts.append("because: " + ", ".join(
+                f"{r} {n}" for r, n in sorted(
+                    s.rejected_by_reason.items(), key=lambda kv: (-kv[1], kv[0]))))
+        if s.rejected_without_reason:
+            parts.append(f"{s.rejected_without_reason} rejected w/o reason")
         return "  ·  ".join(parts)
 
     def summary(self):
@@ -469,11 +525,31 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # Reflect the pending verdict into the combos without re-triggering handlers.
         self._verdict_combo.blockSignals(True)
         self._class_combo.blockSignals(True)
+        self._reason_combo.blockSignals(True)
         self._verdict_combo.setCurrentText(rec["verdict"] if rec else _VERDICT_UNSET)
         self._select_class(rec.get("verdict_class") if rec else None)
         self._class_combo.setEnabled(bool(rec) and rec.get("verdict") == "confirmed")
+        # Mirrors the class combo: only live on the verdict it belongs to, so the
+        # form cannot show a reason attached to a confirmed defect.
+        self._select_reason(rec.get("rejection_reason") if rec else None)
+        self._reason_combo.setEnabled(bool(rec) and rec.get("verdict") == "rejected")
         self._verdict_combo.blockSignals(False)
         self._class_combo.blockSignals(False)
+        self._reason_combo.blockSignals(False)
+
+    def _select_reason(self, reason: Optional[str]) -> None:
+        idx = self._reason_combo.findData(reason)
+        self._reason_combo.setCurrentIndex(idx if idx >= 0 else 0)
+
+    def _on_reason_changed(self, _index: int) -> None:
+        did = self.current_detection_id()
+        if did is None:
+            return
+        rec = self._pending.get(did)
+        if not rec or rec.get("verdict") != "rejected":
+            return
+        self.set_verdict(did, "rejected",
+                         rejection_reason=self._reason_combo.currentData())
 
     def _facts_text(self, item) -> str:
         bits = [
@@ -579,7 +655,10 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return
         # Preserve an already-picked class when switching to/among verdicts.
         cls = self._class_combo.currentData() if text == "confirmed" else None
-        self.set_verdict(did, text, cls)
+        # Same for the reason, and only while it still applies: switching AWAY
+        # from rejected must not carry "because: ground" onto a confirmation.
+        reason = self._reason_combo.currentData() if text == "rejected" else None
+        self.set_verdict(did, text, cls, rejection_reason=reason)
 
     def _on_class_changed(self, _index: int) -> None:
         did = self.current_detection_id()
@@ -594,3 +673,5 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._verdict_combo.setEnabled(enabled)
         # class combo is further gated on verdict == confirmed in _load_detail
         self._class_combo.setEnabled(False)
+        # ...and the reason combo on verdict == rejected, same place.
+        self._reason_combo.setEnabled(False)

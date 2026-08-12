@@ -112,6 +112,8 @@ def test_set_verdict_and_save_persists_to_separate_file(qtbot, tmp_path):
     panel.set_site("s1", "solar")
 
     panel.set_verdict("hot", "confirmed", "single_cell_hotspot")
+    # No rejection_reason key: it is written only when there IS one, so its
+    # presence means "recorded" and its absence means "not recorded".
     assert panel.pending()["hot"] == {
         "verdict": "confirmed", "verdict_class": "single_cell_hotspot"
     }
@@ -213,6 +215,33 @@ def test_non_confirmed_verdict_drops_class(qtbot, tmp_path):
     panel.set_verdict("hot", "confirmed", "pid")
     panel.set_verdict("hot", "rejected", "pid")  # class must be dropped
     assert panel.pending()["hot"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_reason_survives_and_then_drops(qtbot, tmp_path):
+    """The mirror of the class rule. Changing your mind from rejected to
+    confirmed must not leave 'because: ground' attached to a confirmed defect."""
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "rejected", rejection_reason="ground")
+    assert panel.pending()["hot"]["rejection_reason"] == "ground"
+
+    panel.set_verdict("hot", "confirmed", "pid", rejection_reason="ground")
+    assert "rejection_reason" not in panel.pending()["hot"]
+
+
+def test_an_unknown_reason_is_refused(qtbot, tmp_path):
+    """The vocabulary is what makes these comparable to the gates; a typo must
+    not silently become a new category."""
+    _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "rejected", rejection_reason="grund")
+    assert "rejection_reason" not in panel.pending()["hot"]
 
 
 def test_clearing_verdict_removes_it(qtbot, tmp_path):

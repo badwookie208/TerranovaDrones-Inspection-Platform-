@@ -57,6 +57,31 @@ ADJUDICATIONS_FILENAME = "adjudications.json"
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.
 VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
 
+#: WHY a detection was rejected, in the DETECTOR'S OWN reason vocabulary.
+#:
+#: ⭐ The alignment is the point. Every item in a review queue was returned
+#: ``"kept"`` by ``_gated_module_verdict`` — it passed the reflection, ground and
+#: shadow gates. So an operator rejection of ``ground`` is precisely the statement
+#: *"``is_ground_crop`` missed this one"*, and the counts become a per-gate MISS
+#: RATE in the same words the gate uses, with no translation layer to drift.
+#:
+#: ``edge`` has no gate behind it: the 2026-08-12 markers showed the top
+#: detections are bands spanning a whole crop edge, a shape nothing currently
+#: models. Recording it separately is what would tell us whether it deserves one.
+#:
+#: 🔴 Deliberately NOT folded into ``verdict_class``. That field carries the IEC
+#: ``[anomaly_classes]`` vocabulary (owner decision 2026-07-21) and feeds
+#: ``tnv.label_mapping.map_iec_to_gold_set``; ground is not a defect, and adding
+#: it there would mean asserting the desert floor is an anomaly class and then
+#: special-casing it as untrainable forever.
+REJECTION_REASONS: tuple[str, ...] = (
+    "ground",       # bare desert / inter-row dirt in the crop  -> is_ground_crop
+    "reflection",   # specular sun glint                        -> is_specular_reflection
+    "shadow",       # inter-row or torque-tube shadow           -> the shadow gate
+    "edge",         # a band spanning the crop edge             -> no gate models this
+    "other",        # real artifact, none of the above
+)
+
 #: The B1 trigger: capture everything the run flagged, hotspot-defects first then
 #: |ΔT| descending. A smarter novelty trigger is deferred (crude-trigger-first).
 TRIGGER_ALL_DELTA_T_RANKED = "hotspots_first_delta_t_ranked"
@@ -173,6 +198,15 @@ class AdjudicationSummary:
     precision: Optional[float]
     trainable: int
     unmappable: int
+    #: Rejections by reason, e.g. ``{"ground": 7, "shadow": 2}``. Since every
+    #: queued item was ``"kept"`` by the gates, this is a per-gate MISS count.
+    #: Reasons are omitted when zero, so the dict names only what was seen.
+    rejected_by_reason: dict[str, int] = field(default_factory=dict)
+    #: Rejections carrying no reason. Reported explicitly because "no ground
+    #: rejections recorded" and "nobody said why" are different facts and would
+    #: otherwise render identically — the same absent-vs-zero distinction
+    #: count_stability makes by returning None.
+    rejected_without_reason: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -187,6 +221,8 @@ def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSum
 
     confirmed = rejected = unsure = 0
     trainable = unmappable = 0
+    by_reason: dict[str, int] = {}
+    no_reason = 0
     for rec in verdicts.values():
         if not isinstance(rec, dict):
             continue
@@ -199,6 +235,15 @@ def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSum
                 unmappable += 1
         elif verdict == "rejected":
             rejected += 1
+            # Only a KNOWN reason is counted. An unrecognised string is treated
+            # as no reason rather than added as a new bucket: the vocabulary is
+            # what makes these comparable to the gates, and a typo silently
+            # becoming a category would break that quietly.
+            reason = rec.get("rejection_reason")
+            if reason in REJECTION_REASONS:
+                by_reason[reason] = by_reason.get(reason, 0) + 1
+            else:
+                no_reason += 1
         elif verdict == "unsure":
             unsure += 1
     adjudicated = confirmed + rejected + unsure
@@ -214,6 +259,8 @@ def summarize_verdicts(verdicts: dict[str, dict], total: int) -> AdjudicationSum
         precision=precision,
         trainable=trainable,
         unmappable=unmappable,
+        rejected_by_reason=by_reason,
+        rejected_without_reason=no_reason,
     )
 
 
