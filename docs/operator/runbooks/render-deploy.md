@@ -86,9 +86,28 @@ These can be done in parallel; budget ~30 min.
 
 ### 1d. AWS S3 buckets (TWO: backups + app storage)
 
-You need **two** buckets — one private for `pg_dump` weekly backups,
-one with bucket-policy public-read for app storage (report PDFs and
-defect photos served via signed/public URLs to the frontend).
+You need **two** buckets — one private for `pg_dump` weekly backups, one for
+app storage where **only the org-logo prefix is public**.
+
+> ### ⛔ THIS SECTION USED TO INSTRUCT A WHOLE-BUCKET PUBLIC READ. DO NOT DO THAT.
+>
+> Until 2026-08-12 it said "block all public access **OFF**" plus a policy
+> granting `s3:GetObject` to `Principal:"*"` on `arn:aws:s3:::BUCKET/*`. That
+> makes **every customer deliverable anonymously readable by anyone who has the
+> URL** — and the object keys are deterministic, not random:
+>
+> ```
+> sites/{site_id}/inspections/{inspection_id}/reports/{report_id}.pdf
+> sites/{site_id}/inspections/{inspection_id}/orthomosaic_thermal.tif
+> sites/{site_id}/inspections/{inspection_id}/defects/.../photos/{n}{ext}
+> ```
+>
+> So one forwarded report link yields the site and inspection UUIDs, and the
+> full-resolution thermal and RGB orthomosaics of that flight are then fetchable
+> by stripping the tail. For a substation site that is **CEII / BCSI**.
+> Deactivating a user, deleting an org or ending a contract revokes **nothing** —
+> there is no expiry and no way to un-publish an object someone already has the
+> URL for.
 
 **Backup bucket (private):**
 - Create an S3 bucket (e.g. `terranova-prod-backups-<random>`) in
@@ -97,16 +116,50 @@ defect photos served via signed/public URLs to the frontend).
 - Lifecycle policy (optional): transition to Glacier after 90 days
   to save cost
 
-**Storage bucket (object-read public):**
+**Storage bucket (ONLY `orgs/*` public):**
 - Create a SECOND S3 bucket (e.g. `terranova-prod-storage-<random>`)
-- Settings: block all public access **OFF** (uncheck the master + the
-  4 sub-options); acknowledge the warning
-- Bucket policy → add:
+- Block Public Access — **do not uncheck all four.** Leave the two ACL
+  options ON and turn OFF only the two policy options, so a *scoped* bucket
+  policy can take effect while no ACL can ever make an object public:
+  | setting | value |
+  |---|---|
+  | BlockPublicAcls | **ON** |
+  | IgnorePublicAcls | **ON** |
+  | BlockPublicPolicy | OFF |
+  | RestrictPublicBuckets | OFF |
+- Bucket policy → add, noting the `/orgs/*` suffix on the Resource:
   ```json
-  {"Version":"2012-10-17","Statement":[{"Sid":"PublicReadObjects",
+  {"Version":"2012-10-17","Statement":[{"Sid":"PublicReadOrgLogosOnly",
    "Effect":"Allow","Principal":"*","Action":"s3:GetObject",
-   "Resource":"arn:aws:s3:::YOUR-STORAGE-BUCKET/*"}]}
+   "Resource":"arn:aws:s3:::YOUR-STORAGE-BUCKET/orgs/*"}]}
   ```
+  Org logos (`orgs/{org_id}/logo.*`) are the only objects meant to be world
+  readable. Everything customer-confidential lives under `sites/` and must not
+  be. **Never widen the Resource to `/*`.**
+
+**⚠️ PREREQUISITE — read before scoping an EXISTING deployment.** The frontend
+currently builds **unsigned** object URLs (`frontend/src/lib/storage-url.ts`
+concatenates `${NEXT_PUBLIC_S3_PUBLIC_URL}/{bucket}/{key}` and signs nothing),
+and there is **no presigning anywhere in the backend** — `grep -rn
+"presign\|generate_presigned\|signed_url" terranova/backend` returns zero hits.
+Nine frontend call sites read customer objects this way: report PDFs, defect
+photos, orthomosaic downloads and the documents hub.
+
+⇒ On a NEW deployment, apply the scoped policy above from the start.
+⇒ On an EXISTING deployment, applying it will **break report/photo/ortho
+display** until presigned URLs ship. Security fix and presigning are one
+change, not two — see `docs/scoping/presigned-object-urls-2026-08-12.md`.
+
+**Verify the scoping actually took effect** (no credentials needed — run it
+signed out, from anywhere):
+```bash
+# Must NOT be 200. 403 = correctly private.
+curl -s -o /dev/null -w '%{http_code}\n' \
+  "https://s3.<region>.amazonaws.com/<bucket>/sites/<a-real-site-id>/inspections/<id>/reports/<id>.pdf"
+```
+🔑 Use a **real** key. A nonexistent key returns 403 whether or not the prefix
+is public — without `s3:ListBucket`, S3 masks a missing-object 404 as 403 — so
+probing a made-up path proves nothing and reads like a pass.
 
 **IAM user** for both buckets — policy:
 ```json
