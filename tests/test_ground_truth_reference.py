@@ -26,6 +26,8 @@ import pytest
 from tnv.ground_truth import (
     METHOD_CONTACT,
     METHOD_IR_THERMOMETER,
+    SURFACE_BACKSHEET,
+    SURFACE_FRONT_GLASS,
     GroundTruthReading,
     load_ground_truth,
 )
@@ -179,3 +181,73 @@ def test_describe_is_stable_for_a_bare_reading():
 
     assert text.startswith("31 C")
     assert "independence is unproven" in text
+
+
+# --------------------------------------------------------------------------
+# WHICH SURFACE (2026-08-12) - method alone is not enough
+# --------------------------------------------------------------------------
+
+def test_a_contact_reading_on_the_front_glass_can_check_the_camera():
+    r = GroundTruthReading(temp_c=62.8, method=METHOD_CONTACT,
+                           surface=SURFACE_FRONT_GLASS)
+    assert r.is_independent is True
+    assert r.is_camera_comparable is True
+
+
+def test_a_contact_reading_on_the_backsheet_cannot():
+    """The 2026-08-12 case, and the whole reason this field exists.
+
+    An impeccable contact reading - 679 samples, 0.89 K spread, 2.3 deg
+    off-nadir, clocks reconciled - sat 13.3 K below the front faces imaged in
+    the same seconds, because the back is a different surface. It is a valid
+    module temperature and NOT a check on the camera.
+    """
+    r = GroundTruthReading(temp_c=49.44, method=METHOD_CONTACT,
+                           surface=SURFACE_BACKSHEET)
+    assert r.is_independent is True, "it IS an independent measurement"
+    assert r.is_camera_comparable is False, "but not of the surface the camera sees"
+
+
+def test_an_unrecorded_surface_fails_closed():
+    """Same discipline as an unrecorded METHOD: a reading nobody characterised
+    must not be promoted to camera ground truth by omission. Every reading taken
+    before this field existed lands here."""
+    r = GroundTruthReading(temp_c=49.44, method=METHOD_CONTACT, surface="")
+    assert r.is_independent is True
+    assert r.is_camera_comparable is False
+
+
+def test_an_ir_gun_on_the_front_glass_still_cannot_check_the_camera():
+    """Both halves are required. Right surface, wrong instrument: an IR gun
+    applies the extractor's own emissivity assumption, so agreement is the same
+    measurement taken twice."""
+    r = GroundTruthReading(temp_c=62.0, method=METHOD_IR_THERMOMETER,
+                           surface=SURFACE_FRONT_GLASS)
+    assert r.is_camera_comparable is False
+
+
+def test_the_backsheet_caveat_travels_on_the_number():
+    """A caveat stored somewhere else is a caveat that gets separated from the
+    number it qualifies."""
+    text = GroundTruthReading(temp_c=49.44, method=METHOD_CONTACT,
+                              surface=SURFACE_BACKSHEET).describe()
+    assert "49.44" in text
+    assert "BACK" in text
+    assert "13.3 K" in text
+
+
+def test_a_front_glass_reading_carries_no_scare_text():
+    text = GroundTruthReading(temp_c=62.8, method=METHOD_CONTACT,
+                              surface=SURFACE_FRONT_GLASS).describe()
+    assert "NOT" not in text and "cannot" not in text
+
+
+def test_surface_round_trips_from_the_acquisition_block():
+    r = load_ground_truth({
+        "ground_truth_temp_c": 49.44,
+        "ground_truth_method": METHOD_CONTACT,
+        "ground_truth_surface": SURFACE_BACKSHEET,
+    })
+    assert r is not None
+    assert r.surface == SURFACE_BACKSHEET
+    assert r.is_camera_comparable is False

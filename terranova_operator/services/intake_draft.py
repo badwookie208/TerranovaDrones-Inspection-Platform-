@@ -127,6 +127,12 @@ class IntakeDraft:
     ground_truth_time_local: str = ""          # "HH:MM", as the irradiance log
     ground_truth_instrument: str = ""          # make/model, for traceability
     ground_truth_method: str = ""              # see tnv.ground_truth.METHODS
+    # ...and equally load-bearing: WHICH SURFACE. A backsheet reading is the
+    # standard T_mod and reads ~13 K cooler than the front glass this camera
+    # images (measured 2026-08-12 — 49.44 vs 62.76 °C, one probe, one module).
+    # Without it the record cannot distinguish a camera-checkable reading from
+    # one that merely looks like it.
+    ground_truth_surface: str = ""             # see tnv.ground_truth.SURFACES
 
     # --- RTK setup (G8 β3b) — how this flight was POSITIONED ------------------
     # ⚠️ Distinct from [rtk_gate], which records the ABSENCE of RTK. These record
@@ -426,6 +432,7 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
         ground_truth_time_local=_str(acq, "ground_truth_time_local"),
         ground_truth_instrument=_str(acq, "ground_truth_instrument"),
         ground_truth_method=_str(acq, "ground_truth_method"),
+        ground_truth_surface=_str(acq, "ground_truth_surface"),
         # --- RTK setup: read back from its own table, not from [acquisition] ---
         # Mirrors the ground-truth optionality above: a missing height must
         # survive load-edit-save as MISSING, not become 0 m. And the
@@ -819,6 +826,9 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         # present, empty key makes the omission visible in the file rather than
         # leaving a reader to wonder whether it was dropped in transit.
         out["acquisition"]["ground_truth_method"] = draft.ground_truth_method
+        # Same rule, same reason: unrecorded fails closed via
+        # is_camera_comparable, and writing the empty key makes that visible.
+        out["acquisition"]["ground_truth_surface"] = draft.ground_truth_surface
 
     out["acquisition"]["emissivity"] = float(draft.emissivity)
     _keep("rh_percent", draft.rh_percent)
