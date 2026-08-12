@@ -57,6 +57,9 @@ from tnv.ground_truth import (
     METHOD_CONTACT,
     METHOD_IR_THERMOMETER,
     METHODS as GROUND_TRUTH_METHODS,
+    SURFACES as GROUND_TRUTH_SURFACES,
+    SURFACE_BACKSHEET,
+    SURFACE_FRONT_GLASS,
 )
 
 
@@ -293,6 +296,18 @@ class AcquisitionPanel(IntakePanelBase):
         self._ground_truth_method.currentIndexChanged.connect(
             self._on_ground_truth_edited)
 
+        # WHICH SURFACE. A contact probe on the backsheet is the standard way to
+        # measure T_mod and reads far cooler than the front glass the camera
+        # images — 13.3 K apart on 2026-08-12, from one probe on one module.
+        # Without this the two are indistinguishable in the record.
+        self._ground_truth_surface = QComboBox(card)
+        self._ground_truth_surface.setObjectName("intakeGroundTruthSurfaceCombo")
+        self._ground_truth_surface.addItem("(surface not recorded)", userData="")
+        for value, label in GROUND_TRUTH_SURFACES:
+            self._ground_truth_surface.addItem(label, userData=value)
+        self._ground_truth_surface.currentIndexChanged.connect(
+            self._on_ground_truth_edited)
+
         self._ground_truth_target = QLineEdit(card)
         self._ground_truth_target.setObjectName("intakeGroundTruthTargetEdit")
         self._ground_truth_target.setPlaceholderText("Module — e.g. row 12, module 8")
@@ -331,6 +346,7 @@ class AcquisitionPanel(IntakePanelBase):
         _gt_row = QHBoxLayout()
         _gt_row.addWidget(self._ground_truth_temp)
         _gt_row.addWidget(self._ground_truth_method)
+        _gt_row.addWidget(self._ground_truth_surface)
         _gt_row.addStretch(1)
         sub_form.addRow("Reference reading", _gt_row)
         _gt_row2 = QHBoxLayout()
@@ -688,6 +704,8 @@ class AcquisitionPanel(IntakePanelBase):
 
         _gt_idx = self._ground_truth_method.findData(draft.ground_truth_method or "")
         self._ground_truth_method.setCurrentIndex(max(_gt_idx, 0))
+        _gs_idx = self._ground_truth_surface.findData(draft.ground_truth_surface or "")
+        self._ground_truth_surface.setCurrentIndex(max(_gs_idx, 0))
         self._notes_edit.setText(draft.acquisition_notes)
         self._emissivity_spin.setValue(float(draft.emissivity))
         self._rh_spin.setValue(float(draft.rh_percent))
@@ -749,13 +767,36 @@ class AcquisitionPanel(IntakePanelBase):
         read weeks later.
         """
         method = self._ground_truth_method.currentData() or ""
+        surface = self._ground_truth_surface.currentData() or ""
         taken = self._ground_truth_temp.value() > GROUND_TRUTH_TEMP_UNSET
         if not taken:
             self._ground_truth_note.setText("")
+        elif method == METHOD_CONTACT and surface == SURFACE_FRONT_GLASS:
+            self._ground_truth_note.setText(
+                "Independent of the camera, and on the face the camera images — "
+                "this is the reference that can actually check an absolute "
+                "temperature."
+            )
+        elif method == METHOD_CONTACT and surface == SURFACE_BACKSHEET:
+            # The moment this matters is NOW, standing at the module: moving the
+            # probe to the front is seconds of work, and discovering it weeks
+            # later costs a site visit. 2026-08-12 is exactly that story.
+            self._ground_truth_note.setText(
+                "⚠ Backsheet readings are the standard T_mod, but the camera "
+                "images the FRONT GLASS — measured 2026-08-12, the two differed "
+                "by 13.3 K on one module. This is a valid module temperature and "
+                "NOT a check on the camera. Move the probe to the front face if "
+                "you can."
+            )
+        elif method == METHOD_CONTACT and not surface:
+            self._ground_truth_note.setText(
+                "⚠ Independent method — but record WHICH SURFACE. Front glass "
+                "checks the camera; the backsheet reads ~13 K cooler and cannot."
+            )
         elif method == METHOD_CONTACT:
             self._ground_truth_note.setText(
-                "Independent of the camera — this is the reference that can "
-                "actually check an absolute temperature."
+                "⚠ Independent method, but this surface is not the face the "
+                "camera images, so it cannot check absolute temperature."
             )
         elif method == METHOD_IR_THERMOMETER:
             self._ground_truth_note.setText(
@@ -859,6 +900,7 @@ class AcquisitionPanel(IntakePanelBase):
         draft.ground_truth_time_local = self._ground_truth_time.text().strip()
         draft.ground_truth_instrument = self._ground_truth_instrument.text().strip()
         draft.ground_truth_method = self._ground_truth_method.currentData() or ""
+        draft.ground_truth_surface = self._ground_truth_surface.currentData() or ""
         draft.acquisition_notes = self._notes_edit.text().strip()
         draft.emissivity = float(self._emissivity_spin.value())
         draft.rh_percent = float(self._rh_spin.value())

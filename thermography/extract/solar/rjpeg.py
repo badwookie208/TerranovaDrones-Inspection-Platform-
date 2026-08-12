@@ -117,10 +117,24 @@ from . import quality
 #:      pairing was shot at 65.5° off-nadir, where emissivity is not the 0.88
 #:      IEC perpendicular value and two of three frames implied an emissivity
 #:      above 1.0 — the tell that the model was absorbing an instrument artifact;
+#:   1b. 🔴 ON THE FRONT GLASS — the face this camera images
+#:      (tnv.ground_truth.CAMERA_FACING_SURFACES). ADDED 2026-08-12, because a
+#:      pairing satisfied every other clause on this list and still could not
+#:      answer the question: the probe was on the BACKSHEET, which is the
+#:      STANDARD place to measure T_mod and therefore an entirely reasonable
+#:      thing to have done. Fluke 1587FC, 679 readings, 0.89 K spread, 2.3°
+#:      off-nadir, static hover, clocks reconciled — impeccable, and 13.3 K
+#:      below the front faces imaged in the same seconds (49.44 vs 62.76 °C).
+#:      The back sits in the module's own shade with convective coupling to
+#:      ambient; the front carries the solar load. Neither reading is wrong,
+#:      they are different surfaces — and a criterion that can be fully
+#:      satisfied without settling its question is under-specified;
 #:   2. agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K, evaluated over
 #:      several frames spanning at least one NUC step, since a single frame can
 #:      land anywhere in the sawtooth — block 087's best frame agreed to +0.23 K
-#:      and that was luck, not accuracy;
+#:      and that was luck, not accuracy. ⚠️ 25 s of hover was NOT enough on
+#:      2026-08-12: total drift 2.90 K, largest single step +0.65 K, no NUC
+#:      event. Budget ~60 s over the module;
 #:   3. every surface that shows an absolute °C carrying the ±band.
 #:
 #: delta-T — and therefore detection and IEC severity — is near-independent of
