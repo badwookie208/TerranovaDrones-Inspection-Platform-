@@ -366,6 +366,12 @@ def _apply_clustering(
     # gated — see tnv/count_stability.py for why the threshold is deliberately not
     # applied in the change that first measures the thing. Best-effort: a reporting
     # statistic must never be able to fail an analyze run.
+    #
+    # `classified` here is delivered + withheld, every class. assess_count_stability
+    # narrows it to the REPORTABLE population itself (D-CS2, 2026-08-12) rather than
+    # being handed a pre-filtered list, so the label it stamps and the filter it
+    # applied can never disagree. Clustering above still runs over everything — every
+    # anomaly needs a cluster_id, including the monitor tier.
     try:
         from tnv.count_stability import assess_count_stability
 

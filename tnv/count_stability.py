@@ -23,6 +23,15 @@ on this must be **additive** — paired with the coverage denominator in ``detec
 — or it would reward under-detection, which is precisely the failure the platform spent
 July learning to distrust. Nothing here may be read as evidence of detector quality.
 
+Which anomalies
+---------------
+Measured over :func:`reportable_anomalies` — non-``Reject``, non-monitor — matching
+``tnv.production_loss``'s definition of "anomalies found". Until 2026-08-12 it covered
+every classified anomaly, which meant it described a number the deliverable never
+prints: the monitor tier alone is 74-78% of a run. Records carry a ``population`` field
+so the two eras stay distinguishable. See :func:`reportable_anomalies` for the full
+derivation and for why the *delivered* set is deliberately not used instead.
+
 Why a band and not a sweep
 --------------------------
 An earlier pass measured ``max/min`` across an arbitrary 0.5–3.0 m sweep. The endpoints
@@ -51,6 +60,48 @@ if TYPE_CHECKING:  # pragma: no cover
 #: ``NO_RTK_SPATIAL_TOLERANCE_M`` and for the gate's own "~1-3 m GPS-grade" wording.
 NO_RTK_ERROR_BAND_M: tuple[float, float] = (1.0, 3.0)
 
+#: Name of the population :func:`assess_count_stability` measures, stamped onto every
+#: record it produces. Its ABSENCE from a stored ``count_stability`` block identifies a
+#: run measured before 2026-08-12, when the statistic covered every classified anomaly.
+#: See :func:`reportable_anomalies` for why the population narrowed.
+REPORTABLE_POPULATION = "reportable_non_monitor"
+
+
+def reportable_anomalies(
+    classified: Sequence["ClassifiedAnomaly"],
+) -> list["ClassifiedAnomaly"]:
+    """The anomalies the deliverable actually counts as "anomalies found".
+
+    Mirrors ``tnv.production_loss.summarize``'s split exactly — ``severity != "Reject"``
+    (rejected reflection artifacts are not defects) and ``class_slug !=
+    MONITOR_CLASS_SLUG`` (sub-threshold warm cells the standard does not call
+    reportable, carried at zero derate so the operator can see them).
+
+    🔴 **Why the statistic is measured over this and not over everything (D-CS2,
+    decided 2026-08-12).** The gate this feeds exists to stop *a customer-facing count*
+    being quoted as precise. On block 087 the monitor tier was **74% of detections**
+    (matching ``detect_summary``'s ``sub_floor_single_cell`` exactly on all three
+    sorties), and on block 072 ``production_loss`` records 289 of 370 — **78%**. A
+    threshold cut over the full population would therefore be cut against a number the
+    deliverable never prints: measured 2026-08-12, block 087 swings 110-112% over
+    everything but 58-64% over this population.
+
+    ⚠️ Deliberately NOT narrowed further to the *delivered* set (findings from a
+    ``-prod`` component). That set is degenerate while ``hotspot_unet`` is
+    ``-candidate`` — block 087 seg 1 delivers **3 findings at a 0.000 band fraction**,
+    perfectly stable and meaningless. Gating on it would reward a run for finding
+    almost nothing, which is precisely the trap the scope memo names. Keeping withheld
+    findings in makes the figure describe what the run *will* deliver once the head is
+    promoted.
+
+    The filter lives here, beside :data:`REPORTABLE_POPULATION`, so the label and the
+    rule it names cannot drift apart.
+    """
+    from tnv.classify import MONITOR_CLASS_SLUG
+
+    return [a for a in classified
+            if a.severity != "Reject" and a.class_slug != MONITOR_CLASS_SLUG]
+
 
 @dataclass(frozen=True)
 class CountStability:
@@ -71,6 +122,13 @@ class CountStability:
     ``band_fraction`` is already persisted in shipped ``summary.json`` files, and
     silently changing what a stored number means makes old and new runs incomparable
     with nothing to mark the change. Use :attr:`reportable` for anything a human reads.
+
+    ``population`` names which anomalies were measured (see
+    :data:`REPORTABLE_POPULATION`). It is stamped explicitly rather than left implicit
+    because the population CHANGED on 2026-08-12: records written before then covered
+    every classified anomaly, and the two are not comparable. An absent ``population``
+    key in a stored ``summary.json`` is exactly that older record — which is the same
+    discipline ``band_fraction`` is held to above, applied to the other axis.
     """
     tolerance_m: float
     band_low_m: float
@@ -80,6 +138,7 @@ class CountStability:
     count_loose: int
     band_fraction: float
     basis: str
+    population: str = REPORTABLE_POPULATION
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -143,13 +202,21 @@ def assess_count_stability(
 ) -> CountStability | None:
     """Measure the count at the tolerance and at both ends of the uncertainty band.
 
-    Returns ``None`` when there is nothing to measure (no anomalies) — an absent
-    figure rather than a fabricated "0% variation", which would read as *stable* and
-    is the opposite of what an empty run should convey.
+    Measured over :func:`reportable_anomalies` — the population the deliverable counts
+    as "anomalies found" — NOT over every classified anomaly. See that function for the
+    derivation (D-CS2, 2026-08-12); the short version is that the monitor tier is
+    74-78% of a run and never reaches the customer-facing count this gate protects.
+
+    Returns ``None`` when there is nothing to measure — an absent figure rather than a
+    fabricated "0% variation", which would read as *stable* and is the opposite of what
+    an empty run should convey. 🔑 That now includes a run whose anomalies are **all**
+    monitor-tier: it has no reportable count, so it has no reportable stability, and
+    saying "0% variation" about it would be the same fabrication in a new place.
 
     ``cluster_fn`` is an injection seam for tests; production passes
     :func:`tnv.cluster.cluster_anomalies`.
     """
+    classified = reportable_anomalies(classified)
     if not classified:
         return None
     if cluster_fn is None:  # pragma: no cover - trivial default

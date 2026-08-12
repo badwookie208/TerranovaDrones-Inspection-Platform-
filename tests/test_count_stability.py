@@ -12,21 +12,38 @@ from __future__ import annotations
 
 import pytest
 
-from tnv.classify import RawAnomaly, classify
+from tnv.classify import MONITOR_CLASS_SLUG, RawAnomaly, classify
 from tnv.cluster import MODULE_WIDTH_M, cluster_anomalies
 from tnv.count_stability import (
     NO_RTK_ERROR_BAND_M,
+    REPORTABLE_POPULATION,
     CountStability,
     assess_count_stability,
     derive_tolerance_band_m,
+    reportable_anomalies,
 )
 
 
-def _anoms(coords, delta_t=12.0):
+def _anoms(coords, delta_t=12.0, hint="single_cell"):
     raws = [RawAnomaly(id=f"a{i}", lat=la, lon=lo, delta_t_c=delta_t,
-                       pattern_hints=["single_cell"])
+                       pattern_hints=[hint])
             for i, (la, lo) in enumerate(coords)]
     return classify(raws)
+
+
+#: Pattern hints whose classified output the deliverable does NOT count, verified
+#: against classify() rather than assumed: "sub_threshold_warm_cell" -> the
+#: warm_cell_monitor tier at Low severity, "angle_dependent" -> reflection_artifact
+#: at severity "Reject".
+MONITOR_HINT = "sub_threshold_warm_cell"
+REJECT_HINT = "angle_dependent"
+
+
+def _packed(n, offset=0.0, hint="single_cell", delta_t=12.0):
+    """*n* anomalies ~2 m apart — spacing inside the band, so merging is
+    tolerance-dependent and the count genuinely moves."""
+    return _anoms([(32.0 + offset + 0.000018 * i, -102.0) for i in range(n)],
+                  delta_t=delta_t, hint=hint)
 
 
 def _assess(classified, tolerance_m=2.0, basis=None):
@@ -109,6 +126,69 @@ def test_single_anomaly_is_stable_and_reported():
     cs = _assess(_anoms([(32.0, -102.0)]))
     assert cs.count_at_tolerance == 1
     assert cs.band_fraction == 0.0
+
+
+# --------------------------------------------------------------------------
+# WHICH population is measured (D-CS2, 2026-08-12)
+# --------------------------------------------------------------------------
+
+def test_the_monitor_tier_does_not_move_the_measurement():
+    """🔴 The monitor tier was 74% of block 087 and 78% of block 072, and the
+    deliverable never counts it. Including it measured a number no report prints."""
+    reportable = _packed(8)
+    monitor = _packed(40, offset=0.0005, hint=MONITOR_HINT, delta_t=4.5)
+    assert all(a.class_slug == MONITOR_CLASS_SLUG for a in monitor), "fixture drifted"
+
+    alone = _assess(reportable)
+    with_monitor = _assess(reportable + monitor)
+
+    assert with_monitor == alone, (
+        "40 monitor-tier anomalies changed a statistic about the customer-facing count"
+    )
+
+
+def test_rejected_reflection_artifacts_do_not_move_the_measurement():
+    reportable = _packed(8)
+    rejects = _packed(40, offset=0.0005, hint=REJECT_HINT)
+    assert all(a.severity == "Reject" for a in rejects), "fixture drifted"
+
+    assert _assess(reportable + rejects) == _assess(reportable)
+
+
+def test_an_all_monitor_run_has_no_stability_rather_than_a_stable_zero():
+    """The empty-run discipline, at its new boundary. A run with 500 sub-threshold
+    warm cells and nothing reportable has no reportable count, so it cannot have a
+    reportable stability — and '0% variation' would read as maximally trustworthy."""
+    monitor = _packed(500, hint=MONITOR_HINT, delta_t=4.5)
+
+    assert _assess(monitor) is None
+
+
+def test_records_name_the_population_they_were_measured_over():
+    """An absent `population` key is how a pre-2026-08-12 stored record is
+    identified; a present one must say which rule produced it."""
+    cs = _assess(_packed(8))
+
+    assert cs.population == REPORTABLE_POPULATION
+    assert cs.to_dict()["population"] == REPORTABLE_POPULATION
+
+
+def test_the_filter_matches_production_losss_definition_of_anomalies_found():
+    """🔑 The two must not drift. `production_loss.summarize` computes the
+    customer-facing `anomaly_count`; `reportable_anomalies` must select exactly the
+    population that count is taken over, or the statistic describes a different number
+    than the one it is meant to protect."""
+    from tnv.production_loss import LossModel, summarize
+
+    mixed = (_packed(6)
+             + _packed(9, offset=0.0005, hint=MONITOR_HINT, delta_t=4.5)
+             + _packed(4, offset=0.0010, hint=REJECT_HINT))
+    lm = LossModel(module_w_dc=550.0, specific_yield_kwh_per_kw=1820.0,
+                   tariff_usd_per_kwh=0.045, performance_ratio=0.83)
+
+    assert len(reportable_anomalies(mixed)) == summarize(mixed, lm)["anomaly_count"]
+    # And the fixture must actually exercise the filter, or this asserts nothing.
+    assert len(reportable_anomalies(mixed)) < len(mixed)
 
 
 # --------------------------------------------------------------------------

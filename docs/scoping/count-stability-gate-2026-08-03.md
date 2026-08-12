@@ -1,7 +1,11 @@
 # Replace the binary RTK gate with a count-stability gate
 
-**Status:** **SCOPED. Measurement now SHIPPED; the THRESHOLD is the only gap.**
-**Date:** 2026-08-03, materially updated 2026-08-10 — see the block at the end.
+**Status:** **SCOPED. Measurement SHIPPED. The threshold is BLOCKED — and as of
+2026-08-12 it is blocked on a design decision (D-CS2, which population the
+statistic measures), not on another flight. Block 087 was flown and did NOT
+unblock it.**
+**Date:** 2026-08-03, materially updated 2026-08-10 and **2026-08-12** — read the
+LAST block first; the 2026-08-10 "one flight unblocks BOTH" claim is half-refuted.
 **Domain:** `tnv/detect.py::_build_unpublishable_reasons`, `tnv/cluster.py`.
 
 **Prompted by an owner observation:** a pilot performing a post-commissioning
@@ -281,3 +285,123 @@ conversation, since the answer defines what the standard tier IS.
 ⚠️ Note what is NOT being asked: nobody is proposing to deliver a precise count
 at 1-3 m accuracy. The gate is right about that harm. The question is whether a
 count delivered AS A RANGE, with its accuracy stated, is a product.
+
+
+---
+
+# UPDATE 2026-08-12 — the flight happened, and it did NOT unblock the threshold
+
+## The measurement
+
+Block 087 flew 2026-08-11 under passing IEC conditions (wind 3.58 m/s, irradiance
+981.6 W/m², ambient 35.28 °C). `tnv.analyze.run` was run on all three sorties on
+2026-08-12, so `count_stability` now exists on disk for a known-conditions flight
+for the first time. Measured through the real `classify()` → `cluster_anomalies()`
+path, band = the documented 1–3 m consumer-GPS uncertainty:
+
+| sortie | detections | 1 m | 2 m | 3 m | band_fraction |
+|---|---|---|---|---|---|
+| block-087 seg1 | 5,837 | 2,944 | 1,682 | 829 | **1.121** |
+| block-087 seg2 | 8,118 | 4,235 | 2,501 | 1,227 | **1.101** |
+| block-087 seg3 | 946 | 579 | 379 | 270 | **0.728** |
+
+⛔ **Block 072's segments measured 110–130%. Block 087 measures 110–112%.** The
+new flight sits in the *same* regime as the runs this memo excluded for being in
+it. **There is still no healthy baseline to cut a threshold against**, and the
+2026-08-10 sequencing claim above — "one flight unblocks BOTH" — held for the
+extractor half (the contact reading happened; see
+`absolute-temperature-stability-2026-08-11.md`) but **is refuted for this half.**
+
+## 🔴 WHY: the statistic is measuring a population the deliverable does not count
+
+`tnv/analyze.py:219` calls `_apply_clustering(site_dir, cfg, classified)` where
+`classified = delivered + withheld` (line 197) — every anomaly in the run, of
+every class. But the customer-facing "anomalies found" count is defined in
+`tnv/production_loss.py:187-188` as `severity != "Reject"` **and**
+`class_slug != MONITOR_CLASS_SLUG`, and the publishability split at
+`analyze.py:175-184` further restricts what reaches a customer to findings from
+a `-prod` component.
+
+Those are three different populations, and on block 087 they are enormously
+different:
+
+| sortie | ALL (what the stat ships today) | REPORTABLE (non-monitor) | DELIVERED (`-prod` only) |
+|---|---|---|---|
+| seg1 | 5,837 → **1.121** | 1,551 → **0.644** | 3 → 0.000 |
+| seg2 | 8,118 → **1.101** | 2,064 → **0.581** | 3 → 0.000 |
+| seg3 | 946 → **0.728** | 236 → **0.417** | 0 → None |
+
+🔑 **74% of block 087's detections are the MONITOR tier.** The `warm_cell_monitor`
+count matches `by_pattern_hint.sub_floor_single_cell` in `detect_summary.json`
+exactly on all three sorties (4,286 / 6,054 / 710) — confirmed by the numbers
+agreeing, not assumed from the mapping at `classify.py:84`. `production_loss.py`'s
+own comment records the same shape on block 072: **289 of 370 records, 78%.**
+
+⇒ The threshold would be cut against a number **the deliverable never prints.**
+Excluding the monitor tier nearly halves the band (58–64% vs 110–112%), which
+does not by itself produce a passable run — but it makes the statistic describe
+the quantity the gate's own wording is about ("the anomaly count ... must not be
+delivered to a customer as a precise figure").
+
+## ⚠️ And the DELIVERED column is the trap, in its purest form
+
+Today `hotspot_unet` is `-candidate`, so 5,834 of seg1's 5,837 detections are
+withheld and the deliverable count is **3 findings, band_fraction 0.000** —
+perfectly stable, and completely meaningless. A gate reading that column would
+pass the run on the strength of having found almost nothing. This is exactly the
+failure the memo's original trap section names, now observed rather than
+predicted.
+
+🟠 Related, same shape, weaker evidence: **seg3 has both the worst coverage and
+the best-looking stability.** Its `coverage.measured_over_expected` is 0.376
+against seg1's 0.646 and seg2's 0.749, and it carries an explicit
+`coverage_warning` (panel fill 0.38× expected) plus 46.5% scene-flagged frames.
+It also posts the lowest band fraction on both populations. ⚠️ n=3 and the
+ordering is **not** clean — on the REPORTABLE population seg2 (0.581) beats seg1
+(0.644) despite higher coverage — so this is suggestive, not a demonstrated
+correlation. Do not build on it; do not exclude seg3 on it either without
+re-measuring.
+
+## What this changes
+
+* ⛔ **Do not derive a threshold from block 087.** On the population the statistic
+  currently uses, it is in the same regime the memo already ruled unusable.
+* 🔴 **A prior decision is owed before any threshold work (D-CS2, new):** *which
+  population should `assess_count_stability` measure?* Options are (a) leave it
+  over everything — defensible as a forward-looking property of the run once
+  `hotspot_unet` reaches `-prod`; (b) exclude the monitor tier, matching
+  `production_loss`'s definition of "anomalies found"; (c) measure the delivered
+  set, which is degenerate today. This is a design call about what the gate is
+  protecting, not a tuning knob, so it is recorded here rather than chosen in code.
+* ✅ **The measurement machinery itself is sound.** `assess_count_stability` ran
+  through the production path on three real sorties without incident and returned
+  `None` correctly on the empty delivered set rather than a fabricated 0%.
+* ⏭️ **The no-RTK deliverable remains blocked**, and is now blocked on a decision
+  plus a detector, not on another flight. Flying again changes nothing here while
+  74% of detections are sub-floor and the hotspot head is `-candidate`.
+
+## ⚠️ A residual mismatch this does NOT close, and why that is acceptable
+
+`summary.json` for block 087 seg 1 now reads `anomaly_count: 3` beside
+`count_stability.count_at_tolerance: 756`. Those are still different populations:
+`analyze.py:198` computes the headline via `summarize(delivered, lm)` — the
+`-prod`-only set — while `count_stability` covers reportable findings **including
+withheld ones**, by the deliberate choice above. A report rendered today would
+therefore print "3 findings" in its headline and "522-1018 findings across a
+1-3 m dedup tolerance" in its location-accuracy section (`tnv/report.py:338-346`).
+
+Three reasons this is left alone rather than "fixed":
+
+1. It is **strictly better than before** — the same mismatch previously read 3
+   against 829-2944.
+2. It is **latent**: every block 087 run is `unpublishable`, so no customer report
+   renders. The gap is visible only on internal review output, where the coverage
+   statement already explains what was withheld.
+3. ⭐ **It is exactly co-extensive with the `-candidate` state.** The moment
+   `hotspot_unet` reaches `-prod`, `delivered` and `reportable` become the same set
+   and both numbers agree in population without any further change. Aligning them
+   now would mean gating on the degenerate 3-finding set.
+
+⏭️ If a report is ever rendered for human consumption while a major head is still
+`-candidate`, the location-accuracy section should say which population its range
+covers. Not scoped here — flagging it so it is not discovered as a surprise.
