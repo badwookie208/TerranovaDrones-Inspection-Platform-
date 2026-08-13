@@ -1,0 +1,131 @@
+# The ground problem cannot be fixed by a crop-level gate
+
+**Status:** MEASURED, 2026-08-13. This CLOSES the hand-tuned-gate line of attack
+and **supersedes `registration-robust-rgb-gates-2026-08-13.md` (PR-3a/3b)**.
+**Evidence:** all 500 block-087 adjudications (100 real, 380 artifacts, 2 unsure),
+scored against the crops and records actually on disk.
+
+## The headline, and a correction to my own number
+
+`block087-adjudication-results-2026-08-13.md` records that precision would be
+**55.2%** with a working ground gate. That is an upper bound on a **perfect**
+gate. Measured against the labels, **no crop-level feature or combination gets
+near it.**
+
+A logistic model over every available feature — absolute baseline,
+frame-relative baseline, hot-region border contact, footprint dirt, ΔT, peak —
+scores **cross-validated AUC 0.815** (5-fold, out-of-fold), and buys:
+
+| real-defect cost | artifacts caught | precision |
+|---|---|---|
+| — | — | 20.5% (today) |
+| 2% | 18.4% | **23.6%** |
+| 5% | 32.4% | 26.6% |
+| 10% | 42.4% | 28.7% |
+
+⇒ **the realistic ceiling is ~24% precision**, not 55%. Cite that, not the
+counterfactual.
+
+## Every route tested, and what it scored
+
+AUC is ground-vs-real; 0.5 is no signal.
+
+| candidate | AUC | verdict |
+|---|---|---|
+| RGB dirt, crop **centre** | 0.431 | ⛔ none — and *below* 0.5 |
+| RGB dirt, **border ring** | 0.444 | ⛔ none. This was PR-3a option 2 |
+| RGB dirt, whole crop | 0.441 | ⛔ none |
+| RGB dirt at the **exact** footprint | 0.624 | weak |
+| …dilated +20 / +40 / +60 px | 0.610 / 0.597 / 0.566 | ⛔ **dilating makes it WORSE** — PR-3a option 1 |
+| thermal shape: elong / span / area / compact / fill | 0.478–0.541 | ⛔ none |
+| thermal **border contact** | 0.673–0.734 | best single crop feature |
+| **absolute baseline** | 0.770–0.788 | best overall, but see cost |
+| baseline − frame module median | 0.655–0.745 | weaker than absolute |
+| all combined (logistic, CV) | **0.815** | the ceiling above |
+
+**Erosion rules are refuted separately.** "Reject if the hot region is not inside
+an eroded central box" catches 37.2% of ground at 12% real loss; "reject if the
+defect bbox touches the crop edge" catches 96.5% of ground but **loses 73% of
+real defects** — because real hotspots sit at module edges as often as ground
+does. There is no geometric margin that separates them.
+
+## 🔑 Why the RGB gates were never going to work
+
+**Mode 2's threshold is 26× the observed signal.** Median footprint dirt on a
+`ground` crop is **0.019**; `_GROUND_FOOTPRINT_FRAC` is **0.5**. Only 30 of 317
+ground crops reach it. Mode 2 barely fires — and that is **independent of
+registration**. The registration defect is real (see
+`crop-registration-2026-08-12.md`) but it is **not** what stops this gate working.
+
+⚠️ So the causal story in `block087-adjudication-results-2026-08-13.md` — "the
+gates that would remove them are the ones the registration defect breaks" — is
+**wrong**. The gates would not remove them at any registration, because the dirt
+evidence does not distinguish the two populations.
+
+## The baseline ban: right conclusion, wrong recorded reason
+
+`is_ground_crop`'s docstring bans a temperature-based ground test, citing:
+*"operator-CONFIRMED faults sit further below their frame's module median
+(−11.2 K) than ordinary detections do (−2.9 K)"* (from
+`crop-to-module-arc-2026-07-15.md`, measured 2026-08-02).
+
+🔴 **That does not reproduce here.** On block 087, n=398, stable across
+min-detections-per-frame filters of 2/3/5/10:
+
+| group | baseline − frame module median |
+|---|---|
+| REAL | **+0.10 K** |
+| ground | **−1.32 K** |
+
+Opposite direction, and two orders of magnitude smaller. The 2026-08-02 figure
+came from different data, before the module-crop phase-alignment work, with an
+unrecorded sample size.
+
+✅ **The ban still holds — for a better reason.** At the bar this project has
+actually enforced (the crop-to-module arc licensed the shadow band *only*
+because wrongly-rejected panels stayed at 0.5% — "a wrongly rejected module is an
+UN-INSPECTED module"), a baseline floor buys **nothing**:
+
+| real-defect cost | ground caught |
+|---|---|
+| 2% | **0.0%** |
+| 5% | 18.7% |
+| 10% | 61.0% |
+
+⇒ Keep the ban; fix the justification. The cost argument holds; the −11.2 K
+figure should not be cited again without re-deriving it.
+
+## What is NOT in the crop
+
+The operator separates these easily and the features cannot, which says the
+discriminating information is **outside the 256×256 crop** — array context, row
+geometry, where the module sits relative to the inter-row gap. That is also why
+#651 (open the source frame from the review panel) helped adjudication.
+
+Note what this rules out: it is **not** simply "the segmenter masked ground as a
+module". Ground-labelled crops are only ~15% dirt by area, so the box is largely
+*on* a module; the hot region is an inter-row strip the box also caught.
+
+## ⇒ The rescope
+
+**Stop hand-tuning gates.** The measured ceiling is +3 points of precision at an
+acceptable cost, from a linear model that already uses every feature available.
+
+**Use the 500 adjudications as TRAINING DATA** — which is what Workstream B
+built the review queue for (`automation-and-active-learning-arc-2026-07-20.md`).
+A learned false-positive rejector over the crop *pixels* can use texture and
+context that hand-features discard, and 380 labelled negatives against 100
+positives is a real signal. ⚠️ It needs held-out validation by FRAME (not by
+detection — neighbouring detections in one frame are not independent), and it
+must be staged `-candidate` like every other head.
+
+⛔ Do **not** start the RGB shadow gate. It is a third footprint-indexed gate
+resting on the same premise this memo just refuted.
+
+## Related
+
+- `block087-adjudication-results-2026-08-13.md` — the labels. ⚠️ Its 55.2%
+  counterfactual and its causal attribution are corrected here.
+- `registration-robust-rgb-gates-2026-08-13.md` — SUPERSEDED by this.
+- `crop-registration-2026-08-12.md` — the registration defect is real and
+  separately true; it is just not the cause of the ground problem.

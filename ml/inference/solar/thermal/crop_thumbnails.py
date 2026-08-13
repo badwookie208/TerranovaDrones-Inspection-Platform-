@@ -263,11 +263,22 @@ def is_ground_crop(
     error, ⇒ keep the detection (never reject a real module for lack of RGB).
 
     Deliberately NOT a baseline-temperature test — that was measured to drop real
-    hot modules (midday July glass runs 55-66 °C) and miss cool ground. Re-confirmed
-    2026-08-02 from the opposite direction: operator-CONFIRMED faults sit further
-    below their frame's module median (-11.2 K) than ordinary detections do (-2.9 K),
-    so "this crop reads cold" is a signature of a real defect as much as of shadow,
-    and cannot be used to reject.
+    hot modules (midday July glass runs 55-66 °C) and miss cool ground.
+
+    ⚠️ The 2026-08-02 re-confirmation of that ban — *"operator-CONFIRMED faults sit
+    further below their frame's module median (-11.2 K) than ordinary detections do
+    (-2.9 K)"* — **DOES NOT REPRODUCE** and should not be cited again without being
+    re-derived. Measured 2026-08-13 over 398 adjudicated block-087 detections, stable
+    across min-detections-per-frame filters of 2/3/5/10: confirmed faults sit at
+    **+0.10 K** relative to their frame's module median and ground sits at
+    **-1.32 K** — opposite direction, two orders of magnitude smaller.
+
+    ✅ **The ban still holds, for a different and better reason: at an acceptable
+    false-rejection cost a baseline floor buys nothing.** At 2% real-defect loss it
+    catches 0.0% of ground; it only reaches 61% of ground at 10% real-defect loss,
+    and this arc's own bar (crop-to-module, 2026-08-02) licensed the shadow band
+    only because wrongly-rejected panels stayed at 0.5% — a wrongly rejected module
+    is an UN-INSPECTED module. See docs/scoping/ground-gate-ceiling-2026-08-13.md.
 
     Dirt is matched in TWO brightness bands, same hue window: sunlit, and the dimmer
     inter-row SHADOW band (see ``_GROUND_SHADOW_*``). Without the second one the gate

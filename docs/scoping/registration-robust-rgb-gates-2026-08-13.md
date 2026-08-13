@@ -1,6 +1,12 @@
 # Make the RGB gates stop depending on a registration they cannot have
 
-**Status:** SCOPED, not started. This REPLACES the original PR-2/PR-3 of
+**Status:** ⛔ **SUPERSEDED SAME DAY by `ground-gate-ceiling-2026-08-13.md`.** Both
+proposed options were measured against the 500 labels and REFUTED: the border-ring
+test has AUC 0.444 (no signal) and dilating the footprint makes it monotonically
+WORSE (0.624 → 0.566). Mode 2's real problem is that its threshold is 26x the
+observed signal, which is independent of registration. Kept for the record.
+
+**Status (original):** SCOPED, not started. This REPLACES the original PR-2/PR-3 of
 `crop-registration-2026-08-12.md` ("fix the mapping", then "re-enable the
 gates"). The mapping cannot be fixed with a constant — see below — so the gates
 have to stop needing one.
