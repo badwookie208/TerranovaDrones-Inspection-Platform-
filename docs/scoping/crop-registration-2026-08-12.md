@@ -71,6 +71,56 @@ thermal-only, pinned by a mutation-tested guard.
 crop's own centre and never indexes it by thermal coordinates, so it is unaffected
 by registration. Only the footprint-indexed paths are broken.
 
+## 🔴 PR-1 RESULT (2026-08-13): the defect is NOT scale
+
+Measured with `ml/eval/solar/thermal/crop_registration.py` (run it with
+`scripts/measure_crop_registration.py`), over 60 sampled frames of block 087
+through the production extractor and the shipped segmenter:
+
+| | value | n |
+|---|---|---|
+| **CONTROL**, across-row | **1.013** | 16 |
+| **k**, across-row | **0.998** | 27 |
+| CONTROL, along-row | 1.060 | 3 |
+| k, along-row | 1.114 | 42 |
+
+The control is the same autocorrelation estimator run on the THERMAL mask, where
+the geometric answer is already known from row centroids. It reads 1.013, which
+is what licenses the across-row figure.
+
+⇒ **Across-row scale is correct.** The FOV-constant hypothesis below is refuted
+for that axis. The along-row figure has **no valid control** and must not be
+acted on: `ModuleSegmenter` emits ROW-level components and
+`module_crops_from_mask` subdivides them by an *estimated* pitch, so along-row
+thermal autocorrelation has measured prominence **0.000** — there is no observed
+periodic signal to control against.
+
+⚠️ **Pitch is offset-blind by construction**, so this does NOT clear the mapping.
+Correct scale plus a large, variable translation reads `k = 1` here and is still
+badly wrong. That now looks like the live hypothesis: the earlier
+cross-correlation attempt's "no reliable peak, median +2 px, **sd 109**" reads
+much better as a *large per-frame varying offset* than as an absent signal — and
+a range-dependent offset is exactly what parallax produces.
+
+⇒ **PR-2 should target the OFFSET, not the FOV constants.**
+
+### Three methods that failed first, so they are not retried
+
+1. **IoU between the mapped thermal mask and an RGB module mask.** The thermal
+   mask is a strict SUBSET of what RGB shows (tens of modules vs the whole
+   array), so IoU is capped near 0.2 by construction and says nothing about
+   registration.
+2. **Module-edge position inside the mapped crop.** Goes blind wherever the
+   thing beyond the crop edge is another module rather than ground — and blind
+   returns "the module fills the crop", which is what a CORRECT mapping looks
+   like. On one 20 m flight **55 of 55 crops were blind on both axes** while the
+   naive form of the test reported `k = 1.004`: a confident "no error" from zero
+   evidence. Adding a per-axis power check is what exposed this.
+3. **The 5 m pairing flight is not an altitude control.** Its gimbal is
+   **−24.5°**, not nadir, so it is not comparable to the 20 m and 22.9 m
+   near-nadir flights. The memo's original "5 m / 20 m / 22.9 m are all in the
+   corpus" is true but misleading.
+
 ## Probable cause
 
 `_map_thermal_pt_to_visible` converts thermal pixel → visible pixel through
