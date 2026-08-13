@@ -235,6 +235,13 @@ Report scale factor and any residual offset, per altitude. Altitude matters: 5 m
 the corpus, which is enough to separate a fixed scale error from a
 range-dependent parallax one.
 
+⛔ **PR-2/PR-3 BELOW ARE SUPERSEDED (2026-08-13).** The mapping cannot be fixed
+with a constant: the offset **drifts within a single flight**, 0 → −20 px at
+fixed altitude and gimbal yaw, and a per-frame estimate is unavailable on
+production scenes (flight 007: 0 usable frames of 550 over mid-array). The gates
+must instead stop depending on registration —
+see `registration-robust-rgb-gates-2026-08-13.md`.
+
 **PR-2 — fix the mapping** according to what PR-1 finds, and re-verify with the
 same test. ⚠️ The verification must be the 72-module comparison above, not the
 docstring.
