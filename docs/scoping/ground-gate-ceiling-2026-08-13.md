@@ -9,8 +9,8 @@ scored against the crops and records actually on disk.
 
 `block087-adjudication-results-2026-08-13.md` records that precision would be
 **55.2%** with a working ground gate. That is an upper bound on a **perfect**
-gate. Measured against the labels, **no crop-level feature or combination gets
-near it.**
+gate. Measured against the labels, **no single feature and no hand-tuned
+threshold gets near it** — but a learned model over many crop features does.
 
 A logistic model over the **six record-level features** — absolute baseline,
 frame-relative baseline, hot-region border contact, footprint dirt, ΔT, peak —
@@ -53,7 +53,8 @@ AUC is ground-vs-real; 0.5 is no signal.
 | thermal **border contact** | 0.673–0.734 | best single crop feature |
 | **absolute baseline** | 0.770–0.788 | best overall, but see cost |
 | baseline − frame module median | 0.655–0.745 | weaker than absolute |
-| all combined (logistic, CV) | **0.815** | the ceiling above |
+| six record features (logistic, CV) | 0.815 | the hand-feature ceiling |
+| **42 crop+record features (GBM, frame-grouped CV)** | **0.938** | ⭐ the rescope rests on this |
 
 **Erosion rules are refuted separately.** "Reject if the hot region is not inside
 an eroded central box" catches 37.2% of ground at 12% real loss; "reject if the
@@ -107,16 +108,21 @@ UN-INSPECTED module"), a baseline floor buys **nothing**:
 ⇒ Keep the ban; fix the justification. The cost argument holds; the −11.2 K
 figure should not be cited again without re-deriving it.
 
-## What is NOT in the crop
+## Where the signal actually is
 
-The operator separates these easily and the features cannot, which says the
-discriminating information is **outside the 256×256 crop** — array context, row
-geometry, where the module sits relative to the inter-row gap. That is also why
-#651 (open the source frame from the review panel) helped adjudication.
+🔴 **An earlier draft of this memo concluded the discriminating information lies
+OUTSIDE the crop, because no hand feature found it. That was wrong** — the
+42-feature model reads 0.938 from the crop alone. The information is in the crop;
+it is just distributed across texture, hot-region geometry and colour moments
+rather than concentrated in any one measurable a threshold can be set on.
 
-Note what this rules out: it is **not** simply "the segmenter masked ground as a
+What this still rules out: it is **not** simply "the segmenter masked ground as a
 module". Ground-labelled crops are only ~15% dirt by area, so the box is largely
 *on* a module; the hot region is an inter-row strip the box also caught.
+
+⏭️ Untested and worth knowing: whether adding true array context (the source
+frame, row geometry) beats 0.938. #651 made that context available to the
+operator; nothing measures whether a model needs it.
 
 ## ⇒ The rescope
 
