@@ -109,7 +109,30 @@ hotspot-class. The coverage statement already names what is omitted (#549). PR-3
 is about whether the *headline* makes the thinness unmissable, so no reader
 mistakes 3 for "this array has 3 problems".
 
-## Decisions owed
+## 🔴 DECIDED 2026-08-12 (owner): BOTH ANSWERS ARE NO. DO NOT BUILD PR-1 OR PR-2.
+
+* **D-UNGATE1 → NO.** The extractor gate STAYS until a front-glass contact
+  pairing lands. The analysis below stands — the gate does block on a quantity
+  the deliverable never prints — but the owner's call is that the measurement
+  comes before the loosening, not after.
+* **D-UNGATE2 → NO.** A 3-finding report is not shipped. Wait until sub-module /
+  diode detection lands.
+
+⇒ **Consequence, and it is the point:** the platform stays flight-gated **by
+choice**, not by ignorance. Two things move to the critical path in place of the
+ungating work:
+  1. the **front-glass pairing** (probe coupling is the blocker, not the surface
+     — see `rjpeg.py` clause 2b), and
+  2. **sub-module / diode detection**, the 59% class
+     ([[submodule-diode-detection-2026-08-12]]).
+⭐ Electrical addressing ([[electrical-addressing-2026-08-12]]) is the largest
+deliverable-quality gap and is independent of both.
+
+⚠️ **This memo is kept, not deleted.** The finding that both gates key on the
+wrong thing remains true and will matter the moment either decision is revisited.
+What changed is the owner's risk appetite, not the analysis.
+
+## Decisions owed (ANSWERED — see the block above)
 
 **D-UNGATE1 — is a ΔT-only deliverable a product?** The extractor's absolute
 scale is unverified and now known to move ±6.5 K; its ΔT is sound and that is
