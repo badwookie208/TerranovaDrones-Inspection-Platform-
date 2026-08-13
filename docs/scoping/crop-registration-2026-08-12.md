@@ -127,14 +127,17 @@ PR-1 cleared scale. The remaining error is a translation, and it is now measured
 — on flights flown for the purpose on 2026-08-13 (`DJI_202608131419_006`,
 `DJI_202608131549_008`).
 
+Flight 006, hovering, filtered to horizontally AND vertically stationary frames
+(`|vz| < 0.05`, because it is a climb-and-pause ladder):
+
 | altitude, hovering | n | offset |
 |---|---|---|
-| 15–18 m | 2 | 28.3 px |
-| **18–22 m** | **43** | **28.0 px** |
-| **28–32 m** | **25** | **25.3 px** |
+| **18–22 m** | **78** | **24.0 px** |
+| **28–32 m** | **42** | **25.3 px** |
 
-**Flat from 16 to 30 m.** That is the discriminator: parallax scales as 1/range,
-so nearly doubling the altitude would nearly halve it. It does not move.
+**Flat from 20 to 30 m.** That is the discriminator: parallax scales as 1/range,
+so a 50% increase in altitude should drop it by a third. It does not move.
+(A 15–18 m bin exists but never had more than n=2 and is not cited.)
 
 ⇒ **The offset is a fixed boresight misalignment (~0.5°) between the thermal and
 visible cameras, not a range-dependent parallax error.** PR-3 can correct it with
@@ -144,6 +147,37 @@ At 20 m, 26–28 px is 18–20 cm on the ground, or **~17% of a module width** �
 a 1.13 m module spans only ~161 visible px at that height. That is the mechanism
 behind the original observation of RGB crops holding 19.3% dirt while the thermal
 crops held 0.2% ground.
+
+### 🔴 BUT THE BORESIGHT IS NOT REPRODUCIBLE BETWEEN FLIGHTS
+
+Measured on every eligible frame of four separate 18–22 m hovers:
+
+| flight | n | dx | dy |
+|---|---|---|---|
+| 004, 2026-08-12 | 116 | **−20.0** (sd 2.6) | +16.0 (sd 2.2) |
+| 005, 2026-08-13 | 141 | **−20.0** (sd 1.4) | +12.0 (sd 1.4) |
+| 006, 2026-08-13 | 90 | **+0.0** (sd 6.3) | +24.0 (sd 7.2) |
+| 007, 2026-08-13 | 0 of 550 | — | — |
+
+Two flights agree tightly on `dx = −20`; a third, taken **8 minutes after 005**,
+says `dx = 0`. Within-flight scatter is 1.4–7.2 px, so the ~20 px disagreement
+is a between-flight systematic, not noise. Ruled out: vertical speed (006 gives
+`dx = 0` at every `|vz|` band), gimbal yaw (005 and 004 differ by 15° and agree;
+005 and 006 differ by 9° and do not), and the day.
+
+⛔ **THIS BLOCKS THE FIX.** The disagreement (~20 px) is the same size as the
+quantity being corrected (24–26 px), so a constant boresight correction would be
+right for two flights and wrong by its own magnitude on the third — worse than
+no correction at all. Do not implement one until this is explained.
+
+🔑 007 refusing all 550 frames is the guard working as intended, not a failure:
+it is a pairing hover over the marked module with no vehicle, road or array edge
+in view, so the scene is purely periodic and the answer is genuinely
+undetermined.
+
+Untested candidates for the systematic: NUC/FFC state at capture (some
+microbolometers shift the image on flat-field correction), gimbal pitch trim
+(−90.0 vs −89.9), and which modules occupy the frame.
 
 ### The speed term is real but NOT pinned
 
