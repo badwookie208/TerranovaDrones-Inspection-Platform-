@@ -34,8 +34,8 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -145,10 +145,24 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         thumbs_row.addWidget(self._rgb_label)
         detail_layout.addLayout(thumbs_row)
 
+        facts_row = QHBoxLayout()
         self._facts_label = QLabel("", detail)
         self._facts_label.setObjectName("reviewFactsLabel")
         self._facts_label.setWordWrap(True)
-        detail_layout.addWidget(self._facts_label)
+        facts_row.addWidget(self._facts_label, stretch=1)
+
+        # Open the WHOLE frame. Disabled (with a reason in the tooltip) whenever
+        # the file cannot be found — normally because the SD card is not mounted,
+        # which is not an error: the crops are on disk and review works without
+        # it. A button that silently does nothing would be worse than a disabled
+        # one that says why.
+        self._open_frame_btn = QPushButton("Open source frame", detail)
+        self._open_frame_btn.setObjectName("reviewOpenFrameButton")
+        self._open_frame_btn.setProperty("secondary", True)
+        self._open_frame_btn.clicked.connect(self._on_open_frame)
+        self._open_frame_btn.setEnabled(False)
+        facts_row.addWidget(self._open_frame_btn)
+        detail_layout.addLayout(facts_row)
 
         verdict_row = QHBoxLayout()
         verdict_row.addWidget(QLabel("Verdict:", detail))
@@ -529,6 +543,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._set_thumb(self._thermal_label, item.thermal_thumbnail, "thermal", bbox)
         self._set_thumb(self._rgb_label, item.rgb_thumbnail, "RGB", None)
         self._facts_label.setText(self._facts_text(item))
+        self._refresh_open_frame_button(item)
 
         rec = self._pending.get(item.detection_id)
         # Reflect the pending verdict into the combos without re-triggering handlers.
@@ -573,7 +588,112 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             bits.append(item.address)
         if item.confidence is not None:
             bits.append(f"conf {item.confidence:.2f}")
+        # The source frame, so the adjudicator can go look at the WHOLE picture.
+        # A 256x256 module crop cannot show the row edge, the array geometry or
+        # the shadow the module sits in — the context that decides several of the
+        # artifact classes, and the reason the RGB pane alone is not enough.
+        name = getattr(item, "source_frame_name", None)
+        if name:
+            bits.append(f"frame {name}")
         return "   ·   ".join(bits)
+
+    def _refresh_open_frame_button(self, item) -> None:
+        """Enable the button only when the frame is genuinely openable, and say
+        WHY when it is not — the operator should never press something that does
+        nothing."""
+        name = getattr(item, "source_frame_name", None)
+        if not name:
+            self._open_frame_btn.setEnabled(False)
+            self._open_frame_btn.setToolTip(
+                "This detection predates source-frame capture, so the file it "
+                "came from was never recorded. Re-run detect to record it."
+            )
+            return
+        path = self.source_frame_path(item)
+        self._open_frame_btn.setEnabled(path is not None)
+        self._open_frame_btn.setToolTip(
+            f"Open {path.name}" if path else
+            f"{name} is not reachable — the frames directory in site.toml is not "
+            "available (SD card not mounted?). The crops above still work."
+        )
+
+    def _on_open_frame(self) -> None:
+        item = self._items[self._current] if (
+            self._current is not None and 0 <= self._current < len(self._items)
+        ) else None
+        if item is None:
+            return
+        path = self.source_frame_path(item)
+        if path is None:
+            # Should be unreachable — the button is disabled — but a stale
+            # enabled state (card ejected mid-session) must not raise out of a
+            # Qt slot, where the exception is swallowed and nothing happens.
+            self._status_label.setText("Source frame is no longer reachable.")
+            return
+        try:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        except Exception as exc:  # noqa: BLE001 — never let a viewer sink the panel
+            logger.warning("could not open source frame %s: %s", path, exc)
+            self._status_label.setText(f"Could not open {path.name}.")
+
+    def source_frame_path(self, item, prefer_visible: bool = True) -> Optional[Path]:
+        """Absolute path of the source frame, or ``None`` if it cannot be found.
+
+        Resolves ``[detect].rjpeg_frame.frames_dir`` from the site's own
+        ``site.toml`` — the same key detect ran from — and joins the recorded
+        basename. ``source_frame_name`` is validated at load to be a bare
+        filename (``tnv.review_queue._frame_name``), so the join cannot escape
+        the directory.
+
+        The directory is resolved through ``tnv.detect._resolve_path``, the same
+        helper detect itself used, because site.toml legitimately holds BOTH
+        forms: absolute (``D:/DCIM/...``, a mounted card) and relative to the
+        site dir (``raw/thermal``, an ingested copy). Resolving a relative value
+        against the process CWD instead would look in a directory that has
+        nothing to do with the flight.
+
+        Prefers the ``_V`` visible frame: the ``_T`` is a radiometric R-JPEG
+        whose embedded preview is a palette rendering, while the visible frame is
+        what actually shows the surroundings a reviewer is trying to see. The
+        case variants match ``crop_thumbnails.resolve_visible_frame``, which does
+        the same pairing for the RGB thumbnail.
+
+        ``None`` covers the ordinary case where the SD card is not mounted. That
+        is not an error — the crops are on disk and the review works without it.
+        """
+        name = getattr(item, "source_frame_name", None)
+        site_dir = self._resolved_site_dir()
+        if not name or site_dir is None:
+            return None
+        try:
+            import tomllib
+
+            with open(site_dir / "site.toml", "rb") as f:
+                cfg = tomllib.load(f)
+        except (OSError, ValueError):
+            return None
+        frames_dir = (((cfg.get("detect") or {}).get("rjpeg_frame") or {})
+                      .get("frames_dir"))
+        if not frames_dir:
+            return None
+        from tnv.detect import _resolve_path
+
+        base = _resolve_path(str(frames_dir), site_dir)
+        candidates = []
+        if prefer_visible:
+            for a, b in (("_T.JPG", "_V.JPG"), ("_t.jpg", "_v.jpg"),
+                         ("_T.jpg", "_V.jpg")):
+                if name.endswith(a):
+                    candidates.append(base / (name[: -len(a)] + b))
+                    break
+        candidates.append(base / name)
+        for c in candidates:
+            try:
+                if c.is_file():
+                    return c
+            except OSError:      # unmounted drive letter raises, not returns False
+                continue
+        return None
 
     def _set_thumb(self, label: QLabel, rel_path: Optional[str], kind: str,
                    bbox: Optional[list] = None) -> None:
