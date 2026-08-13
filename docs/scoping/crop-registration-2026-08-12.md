@@ -1,7 +1,17 @@
 # The thermal and RGB module crops do not frame the same patch
 
-**Status:** **SCOPED, not started.** Marker already mitigated (thermal-only); the
-two RGB gates are still operating on the defect.
+**Status:** **SCOPED, not started — and as of 2026-08-13 this is THE critical
+path, not cleanup.** Marker already mitigated (thermal-only); the two RGB gates
+are still operating on the defect.
+
+🔴 **2026-08-13: 500 adjudicated detections put a number on it.** On block 087's
+top-500 queue, **80% of all false positives are `ground`** (317 of 398) and
+precision is **20.1%**. Counterfactual: **55.2%** if the ground gate worked,
+**99.0%** if ground and reflection both worked. The two gates that would remove
+397 of those 398 are exactly the two this defect breaks. Full analysis and its
+scope limits: `block087-adjudication-results-2026-08-13.md`. This memo's
+prediction — "very likely why crops with obvious ground contamination pass the
+gate" — is now measured at scale rather than inferred from 72 modules.
 **Date:** 2026-08-12
 **Domain:** `ml/inference/solar/thermal/crop_thumbnails.py::warp_visible_to_crop`
 and `_map_thermal_pt_to_visible`; consumers `is_ground_crop`,
