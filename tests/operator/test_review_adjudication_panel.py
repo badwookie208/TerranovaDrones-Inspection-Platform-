@@ -427,3 +427,162 @@ def test_the_marker_is_NOT_drawn_on_the_rgb_pane(qtbot, tmp_path):
         "the RGB crop is not registered to the thermal crop, so a thermal-pixel "
         "bbox drawn on it points somewhere the head never fired"
     )
+
+
+# ---------------------------------------------------------------------------
+# Source frame: "open the larger picture"
+# ---------------------------------------------------------------------------
+
+
+def _site_with_source_frame(tmp_path, frame_name="DJI_0001_T.JPG",
+                            frames_dir=None, write_files=("_T",)):
+    """A site whose one detection records *frame_name*, with site.toml pointing
+    at *frames_dir* and the named files actually created there."""
+    site = _make_site(tmp_path, [{"id": "d1", "delta_t_c": 14.0}])
+    if frames_dir is None:
+        frames_dir = tmp_path / "DCIM"
+    frames_dir = Path(frames_dir)
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    stem = frame_name[: -len("_T.JPG")] if frame_name.endswith("_T.JPG") else frame_name
+    for suffix in write_files:
+        (frames_dir / f"{stem}{suffix}.JPG").write_bytes(b"jpegbytes")
+    (site / "site.toml").write_text(
+        "\n".join([
+            "[site]",
+            'short_id = "s1"',
+            'name = "S"',
+            "[detect.rjpeg_frame]",
+            f'frames_dir = "{frames_dir.as_posix()}"',
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    (site / "analysis" / "solar_detections.json").write_text(json.dumps([{
+        "detection_id": "d1", "source_frame_name": frame_name,
+    }]), encoding="utf-8")
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    return site
+
+
+def _panel_on(tmp_path, qtbot):
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    return panel
+
+
+def test_the_facts_line_names_the_source_frame(qtbot, tmp_path):
+    """A 256x256 module crop cannot show the row edge, the array geometry or the
+    shadow the module sits in — the context that decides several artifact
+    classes. Naming the frame is what lets the adjudicator go find it."""
+    _site_with_source_frame(tmp_path, "DJI_20260731_0042_T.JPG")
+    panel = _panel_on(tmp_path, qtbot)
+
+    assert "DJI_20260731_0042_T.JPG" in panel._facts_label.text()
+
+
+def test_the_facts_line_says_nothing_when_no_frame_was_recorded(qtbot, tmp_path):
+    _make_site(tmp_path, [{"id": "d1", "delta_t_c": 14.0}])
+    panel = _panel_on(tmp_path, qtbot)
+
+    assert "frame " not in panel._facts_label.text()
+    assert not panel._open_frame_btn.isEnabled()
+
+
+def test_the_open_button_prefers_the_visible_sibling(qtbot, tmp_path):
+    """The _T is a radiometric R-JPEG whose embedded preview is a palette
+    rendering; the _V is the photograph that actually shows the surroundings the
+    reviewer opened it for."""
+    _site_with_source_frame(tmp_path, "DJI_0001_T.JPG", write_files=("_T", "_V"))
+    panel = _panel_on(tmp_path, qtbot)
+
+    path = panel.source_frame_path(panel.items()[0])
+    assert path is not None and path.name == "DJI_0001_V.JPG"
+    assert panel._open_frame_btn.isEnabled()
+
+
+def test_the_open_button_falls_back_to_the_thermal_frame(qtbot, tmp_path):
+    """Thermal-only cards exist. Better the palette rendering than nothing."""
+    _site_with_source_frame(tmp_path, "DJI_0001_T.JPG", write_files=("_T",))
+    panel = _panel_on(tmp_path, qtbot)
+
+    path = panel.source_frame_path(panel.items()[0])
+    assert path is not None and path.name == "DJI_0001_T.JPG"
+
+
+def test_a_relative_frames_dir_resolves_against_the_site(qtbot, tmp_path):
+    """site.toml legitimately holds BOTH forms — absolute for a mounted card
+    (D:/DCIM/...) and relative for an ingested copy (raw/thermal). Resolving a
+    relative value against the process CWD would look somewhere with nothing to
+    do with the flight."""
+    site = tmp_path / "sites" / "s1"
+    _site_with_source_frame(tmp_path, "DJI_0001_T.JPG",
+                            frames_dir=site / "raw" / "thermal")
+    # Rewrite the key as the relative form the ingested layout actually uses.
+    toml = (site / "site.toml").read_text(encoding="utf-8")
+    (site / "site.toml").write_text(
+        toml.replace(f'"{(site / "raw" / "thermal").as_posix()}"', '"raw/thermal"'),
+        encoding="utf-8",
+    )
+    assert 'frames_dir = "raw/thermal"' in (site / "site.toml").read_text(encoding="utf-8")
+    panel = _panel_on(tmp_path, qtbot)
+
+    path = panel.source_frame_path(panel.items()[0])
+    assert path is not None and path.parent == site / "raw" / "thermal"
+
+
+def test_an_unreachable_frames_dir_disables_the_button_and_says_why(qtbot, tmp_path):
+    """The SD card not being mounted is the ORDINARY case, not an error — the
+    crops are on disk and review works without it. But a button that silently
+    does nothing is worse than a disabled one that explains itself."""
+    _site_with_source_frame(tmp_path, "DJI_0001_T.JPG",
+                            frames_dir=tmp_path / "DCIM")
+    site = tmp_path / "sites" / "s1"
+    toml = (site / "site.toml").read_text(encoding="utf-8")
+    (site / "site.toml").write_text(
+        toml.replace((tmp_path / "DCIM").as_posix(), (tmp_path / "gone").as_posix()),
+        encoding="utf-8",
+    )
+    panel = _panel_on(tmp_path, qtbot)
+
+    assert panel.source_frame_path(panel.items()[0]) is None
+    assert not panel._open_frame_btn.isEnabled()
+    assert "not reachable" in panel._open_frame_btn.toolTip()
+
+
+def test_no_frames_dir_configured_does_not_guess_a_directory(qtbot, tmp_path):
+    """Non-rjpeg sites (ortho-driven) have no [detect.rjpeg_frame] at all.
+
+    Absent config must not degrade into a plausible-looking default — the decoy
+    below is a same-named file in the site directory, which a ``frames_dir or
+    "."`` fallback would happily open and present as THE source frame. Showing
+    an adjudicator the wrong photograph is worse than showing none.
+    """
+    _site_with_source_frame(tmp_path, "DJI_0001_T.JPG")
+    site = tmp_path / "sites" / "s1"
+    (site / "site.toml").write_text(
+        '[site]\nshort_id = "s1"\nname = "S"\n', encoding="utf-8")
+    (site / "DJI_0001_T.JPG").write_bytes(b"decoy")
+    (site / "DJI_0001_V.JPG").write_bytes(b"decoy")
+    panel = _panel_on(tmp_path, qtbot)
+
+    assert panel.source_frame_path(panel.items()[0]) is None
+    assert not panel._open_frame_btn.isEnabled()
+
+
+def test_opening_the_frame_hands_the_resolved_file_to_the_desktop(qtbot, tmp_path,
+                                                                  monkeypatch):
+    """Pins WHICH file gets opened — the whole point of the button."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    opened = []
+    monkeypatch.setattr(mod.QDesktopServices, "openUrl",
+                        lambda url: opened.append(url.toLocalFile()) or True)
+    _site_with_source_frame(tmp_path, "DJI_0001_T.JPG", write_files=("_T", "_V"))
+    panel = _panel_on(tmp_path, qtbot)
+
+    panel._open_frame_btn.click()
+
+    assert len(opened) == 1
+    assert Path(opened[0]).name == "DJI_0001_V.JPG"
+    assert Path(opened[0]).is_file()
