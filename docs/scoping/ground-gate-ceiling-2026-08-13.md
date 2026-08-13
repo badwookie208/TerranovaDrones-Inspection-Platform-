@@ -1,4 +1,4 @@
-# The ground problem cannot be fixed by a crop-level gate
+# The ground problem cannot be fixed by a hand-tuned gate — but a LEARNED one gets most of the way
 
 **Status:** MEASURED, 2026-08-13. This CLOSES the hand-tuned-gate line of attack
 and **supersedes `registration-robust-rgb-gates-2026-08-13.md` (PR-3a/3b)**.
@@ -12,19 +12,31 @@ scored against the crops and records actually on disk.
 gate. Measured against the labels, **no crop-level feature or combination gets
 near it.**
 
-A logistic model over every available feature — absolute baseline,
+A logistic model over the **six record-level features** — absolute baseline,
 frame-relative baseline, hot-region border contact, footprint dirt, ΔT, peak —
-scores **cross-validated AUC 0.815** (5-fold, out-of-fold), and buys:
+scores cross-validated AUC 0.815 and reaches only **23.6%** precision at a 2%
+real-defect cost.
+
+🔴 **CORRECTED, same day: that is a ceiling on THOSE SIX FEATURES, not on the
+crop.** A gradient-boosted tree over **42** features — hot-region geometry at two
+rank thresholds, band structure, radial concentration, HSV moments, texture, plus
+the record fields — scores **frame-grouped CV AUC 0.938**:
 
 | real-defect cost | artifacts caught | precision |
 |---|---|---|
-| — | — | 20.5% (today) |
-| 2% | 18.4% | **23.6%** |
-| 5% | 32.4% | 26.6% |
-| 10% | 42.4% | 28.7% |
+| — | — | 20.1% (today) |
+| **2%** | 45.0% | **30.9%** |
+| **5%** | 69.1% | **43.6%** |
+| **10%** | 85.4% | **60.8%** |
 
-⇒ **the realistic ceiling is ~24% precision**, not 55%. Cite that, not the
-counterfactual.
+Stability: **sd 0.004 across 8 CV seeds** (0.932–0.944). Dropping the frame-level
+detection-count feature costs 0.004, so it is not the driver. 🔑 **Label-permuted
+control: 0.489** — the CV machinery leaks nothing.
+
+⇒ The 55.2% counterfactual is **reachable**, at a 10% real-defect cost. What is
+NOT reachable is reaching it with a hand-tuned threshold on any single feature.
+⏭️ **The cost is an OWNER decision**: this arc's historical bar was 0.5%
+wrongly-rejected panels, and every row above exceeds it.
 
 ## Every route tested, and what it scored
 
@@ -108,8 +120,9 @@ module". Ground-labelled crops are only ~15% dirt by area, so the box is largely
 
 ## ⇒ The rescope
 
-**Stop hand-tuning gates.** The measured ceiling is +3 points of precision at an
-acceptable cost, from a linear model that already uses every feature available.
+**Stop hand-tuning gates** — no single feature or threshold works, and the six
+record-level features top out at +3 points. **A learned rejector over rich crop
+features reaches +10 to +40 points** and is the path to take.
 
 **Use the 500 adjudications as TRAINING DATA** — which is what Workstream B
 built the review queue for (`automation-and-active-learning-arc-2026-07-20.md`).
