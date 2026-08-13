@@ -129,6 +129,22 @@ from . import quality
 #:      ambient; the front carries the solar load. Neither reading is wrong,
 #:      they are different surfaces — and a criterion that can be fully
 #:      satisfied without settling its question is under-specified;
+#:   1c. 🔴🔴 ON A TRACKER SITE, NADIR IS NOT PERPENDICULAR. ADDED 2026-08-13.
+#:      Clause 1 says "nadir" and gives emissivity as the reason — but emissivity
+#:      varies with the angle between the camera and the MODULE NORMAL, and
+#:      clause 1 silently assumed those are the same thing. They are on
+#:      fixed-tilt. Permian block 087 is on a NEXTracker single-axis tracker, so
+#:      the modules rotate to face the sun and a gimbal at -90 deg views them
+#:      off-normal by the tracker tilt. Every pairing attempted so far — block
+#:      087's, and both 2026-08-13 flights — was recorded as satisfying clause 1
+#:      and was in fact off-normal by an unrecorded angle.
+#:      ⇒ a pairing on a tracker site must either be flown with the gimbal set
+#:      to the module normal (pitch AND azimuth matching the tracker), or near
+#:      solar noon when the tilt passes through zero; and the site's mounting
+#:      type belongs in site.toml so this cannot be assumed again.
+#:      ⚠️ The tilt angle at the time of these flights has NOT been measured —
+#:      it needs the tracker row spacing and module dimensions. Do not assume it
+#:      is small;
 #:   2. 🔴 agreement with the SAWTOOTH MEAN, not with individual frames.
 #:      REWRITTEN 2026-08-12, because the previous wording was unsatisfiable: it
 #:      asked for agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K "over
@@ -148,7 +164,40 @@ from . import quality
 #:      (~59.5 °C). It reached equilibrium with a MIXTURE. Insulate the probe's
 #:      back, shield it from wind, bond it, and mark the module so it can be
 #:      located in the imagery — a reading whose coupling is unproven cannot
-#:      falsify anything;
+#:      falsify anything.
+#:      🔬 2026-08-13 ran the experiment this clause asks for and it STILL
+#:      fails, but the failure is now characterised rather than guessed:
+#:        * Bonding with aluminium tape and marking the module with an aluminium
+#:          X worked exactly as intended. The X reads ~38.9 °C — reflected sky,
+#:          not a temperature, which is the tell for its ~0.04 emissivity — and
+#:          it locates the probe in the imagery to a few pixels. Keep doing this.
+#:        * Coupling improved from ~35% to 78% of the way from air to glass.
+#:        * It is still NOT equilibrium. The probe's approach fits an exponential
+#:          with tau = 162 s (rms 0.097 K) and had covered only 51% of its own
+#:          approach when logging stopped at 127 s. A second attempt with 10 min
+#:          of settling and a 7 min hover ALSO failed: over the 311 s overlap the
+#:          camera drifted -0.163 K/min while the probe drifted +0.657 K/min,
+#:          correlation -0.284. They do not track, so the probe was still
+#:          chasing, not following.
+#:      🔑 THE COUPLING TEST IS CORRELATION, NOT FLATNESS. A flat trace can be a
+#:      probe that has stopped responding; a probe that TRACKS the camera through
+#:      a real change in surface temperature is coupled. Budget >= 3 tau (~8 min)
+#:      of settling before the hover, and check the correlation, not the slope;
+#:   2c. ⚠️ The gap is now consistent but the test has NO POWER. With ambient
+#:      37.94 °C and RH 27.9 % measured, both 2026-08-13 pairings put the camera
+#:      about +3 K above the probe on their final thirds (+3.30 and +2.87 K),
+#:      comfortably inside ABSOLUTE_TEMPERATURE_UNCERTAINTY_K. But for the test
+#:      to have FAILED, the probe would have had to read below 49.61 or above
+#:      62.61 °C, and its entire observed range was 51.94-53.56 °C: it passed at
+#:      every instant, including before it had coupled at all. A band wide enough
+#:      that the reference cannot fail it is not a check.
+#:      ⇒ the per-frame ±6.5 K is the WRONG band for a whole-cycle MEAN, which is
+#:      what clause 2 asks to compare. Averaging over complete sawtooth cycles
+#:      suppresses the very term that sets ±6.5 K, so the mean deserves its own,
+#:      much tighter band — derive it by hovering long enough for several
+#:      complete cycles and measuring the spread of their means. At the 33 s NUC
+#:      period measured 2026-08-13 (not the 62 s in clause 2), 4 minutes gives
+#:      ~7 cycles;
 #:   3. every surface that shows an absolute °C carrying the ±band.
 #:
 #: delta-T — and therefore detection and IEC severity — is near-independent of

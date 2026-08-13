@@ -221,3 +221,228 @@ def test_summarize_carries_the_along_row_warning():
     s = summarize([])
     assert s["along_row_is_uncontrolled"] is True
     assert "offset" in s["measures"]
+
+
+# ==========================================================================
+# PR-2: the offset
+# ==========================================================================
+
+from ml.eval.solar.thermal.crop_registration import (   # noqa: E402
+    MAX_OFFSET_PITCH_FRACTION,
+    MIN_MATCH_RATIO,
+    OffsetMeasurement,
+    match_with_guard,
+    measure_frame_offset,
+    summarize_offsets,
+    thermal_in_visible_grid,
+)
+
+
+def _periodic_only(size=(760, 1000), pitch=90):
+    """Rows and nothing else — the mid-array case, genuinely ambiguous."""
+    h, w = size
+    img = np.full((h, w), 200.0, np.float32)
+    for y in range(0, h, pitch):
+        img[y:y + pitch // 2, :] = 60.0
+    return img
+
+
+def _scene(size=(760, 1000), pitch=90):
+    """The same array plus what an edge-of-array frame actually holds: bare
+    ground over a third of the frame with real texture, and a vehicle parked on
+    it. Proportions follow the 2026-08-12 hover frames, where the truck spans
+    roughly a sixth of the frame width — small enough that the guard still has
+    work to do, large enough that the answer is genuinely determined."""
+    h, w = size
+    img = _periodic_only(size, pitch)
+    rng = np.random.default_rng(7)
+    # Bare ground is strongly mottled in thermal — the inter-row gaps are not
+    # identical to one another, which is most of what breaks the row-to-row
+    # ambiguity on real frames.
+    # Amplitude 45 is not a tuning knob: it is the level at which this synthetic
+    # reproduces the peak/runner-up ratios MEASURED on the real 2026-08-12 hover
+    # frames (1.6-1.85). At 18 the ratio lands on 1.448, right against the 1.45
+    # guard, which would make the test flaky rather than meaningful.
+    ground = img > 150.0
+    img[ground] += rng.normal(0, 45, int(ground.sum()))
+    edge = int(w * 0.62)
+    img[:, edge:] = 210.0 + rng.normal(0, 45, (h, w - edge))
+    img[260:430, int(w * 0.70):int(w * 0.86)] = 25.0     # the vehicle
+    img[430:470, int(w * 0.72):int(w * 0.80)] = 45.0     # its shadow
+    return img.astype(np.float32)
+
+
+def _place(template, canvas_hw, at):
+    canvas = np.full(canvas_hw, 128.0, np.float32)
+    x, y = at
+    canvas[y:y + template.shape[0], x:x + template.shape[1]] = template
+    return canvas
+
+
+# --- the control: a known offset must come back exactly -------------------
+
+def _visible_with_offset(temp, truth, down=4, vis_hw=(3000, 4000)):
+    """A visible frame built by pushing *temp* through the PRODUCTION mapping and
+    then displacing it by *truth* pixels. Round-trips the real resample path, so
+    it exercises the patch-origin arithmetic rather than skipping to the match."""
+    import cv2
+    patch, tx, ty = thermal_in_visible_grid(temp, temp.shape[:2], vis_hw, down)
+    assert patch is not None
+    small = np.full((vis_hw[0] // down, vis_hw[1] // down), 128.0, np.float32)
+    x = tx + truth[0] // down
+    y = ty + truth[1] // down
+    small[y:y + patch.shape[0], x:x + patch.shape[1]] = patch
+    return cv2.resize(small, (vis_hw[1], vis_hw[0]), interpolation=cv2.INTER_NEAREST)
+
+
+@pytest.mark.parametrize("truth", [(0, 0), (12, -8), (-24, 16), (60, 44)])
+def test_a_known_offset_is_recovered_end_to_end(truth):
+    """🔑 The control for the whole PR-2 number, and it must run through
+    `measure_frame_offset` — a constant error in the patch-origin arithmetic
+    would produce a beautifully consistent offset that is entirely fictional,
+    and calling the matcher directly would never touch that code."""
+    temp = _scene(size=(512, 640))
+    vis = _visible_with_offset(temp, truth)
+    got = measure_frame_offset(temp, vis, row_pitch_visible_px=900.0)
+    assert got is not None, "the planted patch must be found"
+    assert (got.dx, got.dy) == pytest.approx(truth, abs=5)
+
+
+# --- the guard that PR-2 exists for --------------------------------------
+
+def test_a_purely_periodic_scene_is_refused():
+    """🔴🔴 The finding this guard encodes: an array is periodic, so a
+    translation against it is determined only MODULO the row pitch. Without
+    this, matching returned |d| ~822 px with dx alternating +820/-820 and a
+    median of +28 px that was two opposite clusters cancelling."""
+    scene = _periodic_only()
+    tmpl = scene[120:600, 150:800]
+    canvas = _place(tmpl, (760, 1000), (150, 200))
+    assert match_with_guard(canvas, tmpl, 60) is None
+
+
+def test_a_non_periodic_feature_makes_the_same_scene_measurable():
+    """The companion to the test above: identical geometry, one vehicle added,
+    and the answer becomes unique. Pins that the guard refuses AMBIGUITY rather
+    than refusing everything."""
+    scene = _scene()
+    tmpl = scene[120:600, 150:800]
+    canvas = _place(tmpl, (760, 1000), (150, 200))
+    assert match_with_guard(canvas, tmpl, 60) is not None
+
+
+def test_the_ratio_threshold_is_load_bearing():
+    assert MIN_MATCH_RATIO > 1.0
+
+
+# --- refusal paths -------------------------------------------------------
+
+def test_a_flat_template_is_refused():
+    assert match_with_guard(_scene(), np.full((50, 50), 7.0, np.float32), 30) is None
+
+
+def test_a_template_larger_than_the_search_image_is_refused():
+    """⚠️ cv2 does NOT raise here — measured: it returns a result array anyway,
+    so without this guard an oversized template yields a confident coordinate in
+    a search space that cannot contain it. The fixture uses a template that
+    correlates strongly, so the ratio guard would not have caught it."""
+    scene = _scene()
+    bigger = np.pad(scene, ((40, 40), (60, 60)), mode="edge")
+    assert bigger.shape[0] > scene.shape[0] and bigger.shape[1] > scene.shape[1]
+    assert match_with_guard(scene, bigger, 60) is None
+
+
+def test_an_empty_template_is_refused():
+    """Reaches cv2 as a hard error rather than a 'cannot measure' without the
+    size check, so this pins the size half of the degenerate-template guard."""
+    assert match_with_guard(_scene(), np.zeros((0, 0), np.float32), 30) is None
+
+
+def test_a_match_into_pure_noise_is_refused():
+    rng = np.random.default_rng(3)
+    scene = _scene()
+    assert match_with_guard(rng.normal(scale=40, size=(760, 1000)).astype(np.float32),
+                            scene[120:600, 150:800], 60) is None
+
+
+def test_a_unique_but_WEAK_match_is_refused():
+    """🔴 The case MIN_MATCH_PEAK exists for, distinct from ambiguity: exactly one
+    location wins — so the ratio guard is satisfied — but the correlation itself
+    is feeble. A unique answer is not the same as a right one."""
+    rng = np.random.default_rng(11)
+    tmpl = _scene()[120:600, 150:800]
+    canvas = rng.normal(loc=128, scale=60, size=(760, 1000)).astype(np.float32)
+    # bury the template at 4% amplitude: unique, but far below the peak floor
+    canvas[200:200 + tmpl.shape[0], 150:150 + tmpl.shape[1]] += 0.04 * (tmpl - tmpl.mean())
+    got = match_with_guard(canvas, tmpl, 60)
+    assert got is None
+
+
+# --- resampling ----------------------------------------------------------
+
+def test_the_thermal_patch_lands_where_the_mapping_says():
+    """The mapped thermal FOV is narrower than the visible one, so the patch must
+    sit INSIDE the visible frame with room around it — that room is the search
+    range, and without it no offset could be found at all."""
+    temp = np.random.default_rng(0).normal(50, 5, (512, 640)).astype(np.float32)
+    patch, x0, y0 = thermal_in_visible_grid(temp, (512, 640), (3000, 4000), down=4)
+    assert patch is not None
+    assert x0 > 0 and y0 > 0
+    assert x0 + patch.shape[1] < 4000 // 4
+    assert y0 + patch.shape[0] < 3000 // 4
+
+
+def test_a_thermal_patch_too_small_to_match_is_refused():
+    patch, _, _ = thermal_in_visible_grid(np.zeros((512, 640), np.float32),
+                                          (512, 640), (60, 80), down=4)
+    assert patch is None
+
+
+def test_measure_frame_offset_refuses_a_frame_it_cannot_resolve():
+    temp = np.zeros((512, 640), np.float32)          # flat -> nothing to match
+    vis = np.zeros((3000, 4000), np.float32)
+    assert measure_frame_offset(temp, vis, row_pitch_visible_px=600.0) is None
+
+
+# --- reporting -----------------------------------------------------------
+
+def test_summarize_offsets_reports_none_not_zero_when_nothing_measured():
+    """🔴 A zero offset is a specific claim — that the mapping is perfect. It
+    must never be how the code says 'no data'."""
+    s = summarize_offsets([None, None])
+    assert s["dx"] is None and s["dy"] is None and s["magnitude"] is None
+    assert s["n"] == 0 and s["n_refused"] == 2
+
+
+def test_summarize_offsets_counts_what_it_refused():
+    ok = OffsetMeasurement(dx=-20.0, dy=16.0, peak=0.65, ratio=1.7)
+    s = summarize_offsets([ok, None, ok])
+    assert s["n"] == 2 and s["n_refused"] == 1
+    assert s["dx"] == pytest.approx(-20.0) and s["dy"] == pytest.approx(16.0)
+    assert s["magnitude"] == pytest.approx(math.hypot(20.0, 16.0))
+
+
+def test_an_offset_beyond_half_a_row_pitch_is_refused():
+    """🔴🔴 The ceiling, added after a real leak. On 2026-08-13 a 4-frame bin
+    returned dx = -852 px — almost exactly one row pitch — while PASSING the
+    ratio guard. The ratio test asks whether ONE peak dominates; it cannot tell
+    which lattice cell that peak sits in. Half a row pitch is where a genuine
+    offset stops being distinguishable from a one-row hop, so past it the answer
+    is reported as unmeasurable, not as a large offset."""
+    temp = _scene(size=(512, 640))
+    # Pitch is held FIXED at 600 px, because it also sets the runner-up
+    # suppression radius — varying it would leave the ratio guard, not the
+    # ceiling, deciding the outcome (measured: it does). Only the offset moves.
+    small = _visible_with_offset(temp, (200, 150))         # |d| = 250, under 300
+    large = _visible_with_offset(temp, (320, 240))         # |d| = 400, over 300
+    assert measure_frame_offset(temp, small, row_pitch_visible_px=600.0) is not None
+    assert measure_frame_offset(temp, large, row_pitch_visible_px=600.0) is None, (
+        "an offset past half a row pitch is indistinguishable from a one-row "
+        "hop and must be reported as unmeasurable, not as a large offset"
+    )
+
+
+def test_the_offset_ceiling_is_a_fraction_of_the_pitch_not_a_constant():
+    """It has to scale with the array: the same 850 px offset is fatal on a 900
+    px pitch and unremarkable on a 4000 px one."""
+    assert 0.0 < MAX_OFFSET_PITCH_FRACTION <= 0.5

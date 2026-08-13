@@ -265,16 +265,196 @@ def summarize(frames: Sequence[FrameMeasurement]) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# PR-2: the OFFSET, which pitch cannot see
+# ---------------------------------------------------------------------------
+#
+# Pitch settled scale and is offset-blind by construction, so the translation is
+# measured separately — by matching the thermal frame against the visible one.
+#
+# 🔴 The hard part is that a solar array is PERIODIC, so a translation against it
+# is determined only MODULO the row pitch. Without a guard the matcher returns a
+# confident answer that hops between rows: over 39 frames it gave |d| clustered
+# at 822 px with dx alternating +820 / −820, and a median of +28 px that was two
+# opposite-signed clusters cancelling. ``MIN_MATCH_RATIO`` is what refuses that.
+#
+# 🔑 The template must be the THERMAL IMAGE, not the module mask. With the mask,
+# the non-periodic features that break the ambiguity — a vehicle, a road, a
+# service track — are in the FRAME but not in the thing being matched, so 86 of
+# 87 boundary frames came back ambiguous. With the thermal image they resolve.
+#
+# Cross-modal, but the polarity agrees on desert PV: cool modules are dark in
+# RGB, hot ground is bright, so temperature correlates positively with visible
+# brightness and ordinary normalised cross-correlation applies. ⚠️ That is a
+# SITE-SPECIFIC premise — see docs/scoping/multi-site-generalisation.
+
+#: Reject a match weaker than this outright.
+MIN_MATCH_PEAK: float = 0.30
+
+#: The anti-aliasing guard. Best peak must beat the best peak OUTSIDE a
+#: suppressed neighbourhood by this factor. Measured: at 1.15 three of four
+#: survivors were still sitting on the lattice value; 1.45 removes them.
+MIN_MATCH_RATIO: float = 1.45
+
+#: Suppression radius as a fraction of the row pitch, for the runner-up search.
+SUPPRESS_PITCH_FRACTION: float = 0.7
+
+#: 🔴 The method's CEILING, not a tuning knob. An offset of half a row pitch is
+#: geometrically indistinguishable from a one-row lattice hop, so beyond this
+#: the answer cannot be trusted no matter how confident the correlation looks.
+#: Added 2026-08-13 after a 4-frame bin returned dx = -852 px — almost exactly
+#: one row pitch — while passing MIN_MATCH_RATIO. The ratio guard tests whether
+#: ONE peak dominates; it cannot tell which lattice cell that peak sits in.
+#: Anything larger is reported as unmeasurable rather than as a large offset.
+MAX_OFFSET_PITCH_FRACTION: float = 0.5
+
+
+@dataclass(frozen=True)
+class OffsetMeasurement:
+    """Visible-pixel translation from where the mapping puts the thermal frame."""
+
+    dx: float
+    dy: float
+    peak: float
+    ratio: float
+
+    @property
+    def magnitude(self) -> float:
+        return math.hypot(self.dx, self.dy)
+
+
+def thermal_in_visible_grid(temperature: np.ndarray, thermal_hw: tuple[int, int],
+                            visible_hw: tuple[int, int], down: int = 4):
+    """Resample the thermal frame onto the visible pixel grid via the PRODUCTION
+    mapping. Returns ``(image, x0, y0)`` — the patch and its origin in
+    downsampled visible pixels — or ``(None, 0, 0)`` when it lands too small.
+
+    Contrast is normalised p2–p98 so the correlation is against structure rather
+    than absolute temperature. ⚠️ That makes this unusable as a temperature
+    measurement; it is a registration template only.
+    """
+    import cv2
+
+    from ml.inference.solar.thermal.crop_thumbnails import _map_thermal_pt_to_visible
+
+    th, tw = thermal_hw
+    vh, vw = visible_hw
+    corners = [_map_thermal_pt_to_visible(x, y, thermal_hw, visible_hw)
+               for x, y in ((0, 0), (tw - 1, 0), (tw - 1, th - 1), (0, th - 1))]
+    xs = [p[0] for p in corners]
+    ys = [p[1] for p in corners]
+    x0, x1 = int(max(0, min(xs))), int(min(vw, max(xs)))
+    y0, y1 = int(max(0, min(ys))), int(min(vh, max(ys)))
+    ow, oh = (x1 - x0) // down, (y1 - y0) // down
+    if ow < 40 or oh < 40:
+        return None, 0, 0
+    src = np.array([[0, 0], [tw - 1, 0], [tw - 1, th - 1], [0, th - 1]], np.float32)
+    dst = np.array([[(p[0] - x0) / down, (p[1] - y0) / down] for p in corners], np.float32)
+    t = np.asarray(temperature, np.float32)
+    lo, hi = np.percentile(t, 2), np.percentile(t, 98)
+    t = np.clip((t - lo) / max(1e-6, hi - lo), 0, 1) * 255.0
+    warped = cv2.warpPerspective(t, cv2.getPerspectiveTransform(src, dst), (ow, oh),
+                                 flags=cv2.INTER_LINEAR)
+    return warped, x0 // down, y0 // down
+
+
+def match_with_guard(search: np.ndarray, template: np.ndarray, suppress_px: float
+                     ) -> Optional[tuple[int, int, float, float]]:
+    """``(x, y, peak, ratio)`` of the best match, or ``None``.
+
+    ``None`` covers a degenerate template, a template that does not fit inside
+    the search image, a peak under ``MIN_MATCH_PEAK``, and — the one that
+    matters — a runner-up outside the suppressed neighbourhood that is nearly as
+    good, which means the periodic scene did not determine the answer.
+    """
+    import cv2
+
+    if template.size == 0 or float(np.std(template)) < 1e-6:
+        return None
+    if template.shape[0] >= search.shape[0] or template.shape[1] >= search.shape[1]:
+        return None
+    res = cv2.matchTemplate(search.astype(np.float32), template.astype(np.float32),
+                            cv2.TM_CCOEFF_NORMED)
+    _, peak, _, loc = cv2.minMaxLoc(res)
+    if peak < MIN_MATCH_PEAK:
+        return None
+    r = max(3, int(suppress_px))
+    masked = res.copy()
+    masked[max(0, loc[1] - r): loc[1] + r + 1, max(0, loc[0] - r): loc[0] + r + 1] = -1.0
+    second = float(masked.max())
+    ratio = float("inf") if second <= 0 else peak / second
+    if ratio < MIN_MATCH_RATIO:
+        return None
+    return loc[0], loc[1], float(peak), float(ratio)
+
+
+def measure_frame_offset(temperature: np.ndarray, visible_gray: np.ndarray,
+                         row_pitch_visible_px: float, down: int = 4,
+                         pad: int = 40) -> Optional[OffsetMeasurement]:
+    """Translation between where the mapping puts the thermal frame and where the
+    visible frame actually shows it. ``None`` when the scene leaves it ambiguous.
+    """
+    import cv2
+
+    th, tw = temperature.shape[:2]
+    vh, vw = visible_gray.shape[:2]
+    tmpl, tx, ty = thermal_in_visible_grid(temperature, (th, tw), (vh, vw), down)
+    if tmpl is None or tmpl.shape[0] <= 2 * pad or tmpl.shape[1] <= 2 * pad:
+        return None
+    tmpl = tmpl[pad:-pad, pad:-pad]           # leave search room around it
+    search = cv2.resize(visible_gray.astype(np.float32), (vw // down, vh // down),
+                        interpolation=cv2.INTER_AREA)
+    got = match_with_guard(search, tmpl, SUPPRESS_PITCH_FRACTION * row_pitch_visible_px / down)
+    if got is None:
+        return None
+    x, y, peak, ratio = got
+    dx, dy = (x - (tx + pad)) * down, (y - (ty + pad)) * down
+    # Past half a row pitch this is indistinguishable from a lattice hop. Refuse
+    # rather than report a large offset that is really a one-row error.
+    if math.hypot(dx, dy) > MAX_OFFSET_PITCH_FRACTION * row_pitch_visible_px:
+        return None
+    return OffsetMeasurement(dx=dx, dy=dy, peak=peak, ratio=ratio)
+
+
+def summarize_offsets(offsets: Sequence[Optional[OffsetMeasurement]]) -> dict:
+    """Medians, spread and counts. ``None`` — never 0.0 — when nothing measured:
+    a zero offset is a specific claim (the mapping is perfect), not a way of
+    saying there was no data."""
+    ok = [o for o in offsets if o is not None]
+    if not ok:
+        return {"n": 0, "n_refused": len(offsets), "dx": None, "dy": None,
+                "magnitude": None, "dx_sd": None, "dy_sd": None}
+    dx = np.array([o.dx for o in ok], float)
+    dy = np.array([o.dy for o in ok], float)
+    return {
+        "n": len(ok),
+        "n_refused": len(offsets) - len(ok),
+        "dx": float(np.median(dx)),
+        "dy": float(np.median(dy)),
+        "dx_sd": float(dx.std()),
+        "dy_sd": float(dy.std()),
+        "magnitude": float(np.median(np.hypot(dx, dy))),
+    }
+
+
 __all__ = [
     "ALONG_ROW_IS_UNCONTROLLED",
+    "MIN_MATCH_PEAK",
+    "MIN_MATCH_RATIO",
     "MIN_PROMINENCE",
+    "SUPPRESS_PITCH_FRACTION",
     "AxisMeasurement",
     "FrameMeasurement",
+    "OffsetMeasurement",
     "directional_profile",
     "map_vector",
+    "match_with_guard",
     "measure_frame",
+    "measure_frame_offset",
     "period_along",
     "period_from_profile",
     "row_vectors",
     "summarize",
+    "summarize_offsets",
+    "thermal_in_visible_grid",
 ]

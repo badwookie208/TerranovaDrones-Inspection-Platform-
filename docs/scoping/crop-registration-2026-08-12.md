@@ -121,6 +121,60 @@ a range-dependent offset is exactly what parallax produces.
    near-nadir flights. The memo's original "5 m / 20 m / 22.9 m are all in the
    corpus" is true but misleading.
 
+## 🟢 PR-2 RESULT (2026-08-13): a fixed BORESIGHT, not parallax
+
+PR-1 cleared scale. The remaining error is a translation, and it is now measured
+— on flights flown for the purpose on 2026-08-13 (`DJI_202608131419_006`,
+`DJI_202608131549_008`).
+
+| altitude, hovering | n | offset |
+|---|---|---|
+| 15–18 m | 2 | 28.3 px |
+| **18–22 m** | **43** | **28.0 px** |
+| **28–32 m** | **25** | **25.3 px** |
+
+**Flat from 16 to 30 m.** That is the discriminator: parallax scales as 1/range,
+so nearly doubling the altitude would nearly halve it. It does not move.
+
+⇒ **The offset is a fixed boresight misalignment (~0.5°) between the thermal and
+visible cameras, not a range-dependent parallax error.** PR-3 can correct it with
+a constant, with no per-frame range term.
+
+At 20 m, 26–28 px is 18–20 cm on the ground, or **~17% of a module width** — and
+a 1.13 m module spans only ~161 visible px at that height. That is the mechanism
+behind the original observation of RGB crops holding 19.3% dirt while the thermal
+crops held 0.2% ground.
+
+### The speed term is real but NOT pinned
+
+`dy` grows with ground speed — 28 px hovering, rising to ~136 px near 5.5 m/s.
+Two independent fits disagree on the slope (**+9.7** px per m/s from flight 006,
+**~+20** from flight 008), on thin bins. Consistent with capture-timing skew
+between the thermal and visible exposures, but ⛔ **do not implement a speed
+correction from these numbers.**
+
+⚠️ **The reverse-heading pass did not discriminate, and the protocol was at
+fault.** The aircraft yaws to face its direction of travel, so the camera rotates
+with it and the motion direction in IMAGE coordinates never reverses. A real test
+needs the same ground track flown both ways with **yaw locked** — i.e. flying
+sideways one way.
+
+### Two guards the method needs, both learned from failures
+
+1. **`MIN_MATCH_RATIO`** — an array is periodic, so a translation against it is
+   determined only MODULO the row pitch. Unguarded, matching returned `|d|`
+   clustered at 822 px with `dx` alternating **+820 / −820**, and a median of
+   +28 px that was two opposite-signed clusters cancelling.
+2. **`MAX_OFFSET_PITCH_FRACTION`** — the ratio guard tests whether ONE peak
+   dominates; it cannot tell WHICH lattice cell that peak sits in. A 4-frame bin
+   returned `dx = −852 px` (≈ one row pitch) while passing the ratio test. Past
+   half a pitch the answer is reported as unmeasurable.
+
+🔑 The template must be the **thermal image**, not the module mask. With the mask,
+the non-periodic features that break the ambiguity — a vehicle, a road, an array
+edge — are in the FRAME but not in the thing being matched: 86 of 87 boundary
+frames came back ambiguous. Switching to the thermal image resolved them.
+
 ## Probable cause
 
 `_map_thermal_pt_to_visible` converts thermal pixel → visible pixel through
