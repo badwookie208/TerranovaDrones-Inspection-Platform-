@@ -55,6 +55,14 @@ Counterfactual on this same slice:
 | if the ground gate worked | **55.2%** |
 | if ground **and** reflection worked | **99.0%** |
 
+⚠️ **CORRECTED 2026-08-13 (same day) — read `ground-gate-ceiling-2026-08-13.md`
+before using the counterfactual below.** The 55.2% is an upper bound on a
+**perfect** gate. Measured against these labels, no crop-level feature or
+combination reaches it: the ceiling is **~24% precision** at an acceptable
+false-rejection cost. And the causal attribution below is **wrong** — the gates
+would not remove these detections at any registration, because the RGB dirt
+evidence does not distinguish ground from real (AUC 0.43-0.62).
+
 ⇒ **The thermal head is not the problem.** It is finding real thermal anomalies;
 almost everything it gets wrong is an artifact that a working RGB gate is
 supposed to remove. The 99% is an upper bound assuming perfect gates and is not
