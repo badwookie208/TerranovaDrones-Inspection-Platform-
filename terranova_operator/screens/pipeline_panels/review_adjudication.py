@@ -510,15 +510,24 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         self._set_detail_enabled(True)
         item = self._items[row]
-        # Marked on BOTH: warp_visible_to_crop targets the same 256x256 and is
-        # pixel-aligned to the thermal crop, so the same box lands on the same
-        # module area in visible light. That pairing is the whole glint/dirt
-        # check — a hot region sitting on tan dirt or a blown-white patch is an
-        # artifact, and until now the adjudicator had to eyeball which region
-        # the model even meant.
+        # 🔴 THERMAL ONLY. The marker was drawn on BOTH crops until 2026-08-12, on
+        # the strength of warp_visible_to_crop's claim that its output is
+        # "pixel-aligned to the thermal crop". MEASURED, that claim does not hold:
+        # over 72 modules through the production crop path with real °C, the
+        # thermal crops are 0.2% ground (median) while the RGB crops are 19.3%
+        # dirt, and the correlation between the two is -0.08. Of the modules whose
+        # THERMAL is >20% ground, the RGB called 38% of them under 5% dirt. The
+        # crops do not frame the same patch.
+        #
+        # ``defect_bbox_crop_px`` is in THERMAL crop pixels, so on the RGB pane it
+        # pointed somewhere the head never fired — in a labelling tool, which
+        # produces confidently wrong labels. That is the exact failure this
+        # marker was written to prevent ("wrong-place is worse than absent"), so
+        # it is removed from the RGB pane until registration is fixed and
+        # verified. See docs/scoping/crop-registration-2026-08-12.md.
         bbox = getattr(item, "defect_bbox_crop_px", None)
         self._set_thumb(self._thermal_label, item.thermal_thumbnail, "thermal", bbox)
-        self._set_thumb(self._rgb_label, item.rgb_thumbnail, "RGB", bbox)
+        self._set_thumb(self._rgb_label, item.rgb_thumbnail, "RGB", None)
         self._facts_label.setText(self._facts_text(item))
 
         rec = self._pending.get(item.detection_id)

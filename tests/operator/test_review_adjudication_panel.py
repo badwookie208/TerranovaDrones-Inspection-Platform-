@@ -350,3 +350,80 @@ def test_panel_shows_top_n_of_m_when_capped(qtbot, tmp_path):
 
     assert len(panel.items()) == 2
     assert "top 2 of 5" in panel._stats_label.text()  # cap is visible, not "5 total"
+
+
+# --------------------------------------------------------------------------
+# The marker belongs on the THERMAL pane only (2026-08-12)
+# --------------------------------------------------------------------------
+
+def _marker_pixels(label):
+    """How many marker-coloured pixels are in this label's pixmap."""
+    from PySide6.QtGui import QColor
+
+    pix = label.pixmap()
+    if pix is None or pix.isNull():
+        return 0
+    img = pix.toImage()
+    marker = QColor(*ReviewAdjudicationPanel._MARKER_RGB).rgb()
+    return sum(1 for y in range(img.height()) for x in range(img.width())
+               if img.pixel(x, y) == marker)
+
+
+def _site_with_real_thumbnails(tmp_path, bbox):
+    """A site whose thumbnail paths point at PNGs that actually exist — the
+    default fixtures use placeholder paths, and an absent image draws nothing,
+    which would make this test pass for the wrong reason."""
+    import numpy as np
+    import cv2
+
+    site = _make_site(tmp_path, [{"id": "d1", "delta_t_c": 14.0}])
+    thumbs = site / "analysis" / "thumbnails"
+    thumbs.mkdir(parents=True, exist_ok=True)
+    for kind in ("thermal", "rgb"):
+        cv2.imwrite(str(thumbs / f"d1_{kind}.png"),
+                    np.full((256, 256, 3), 40, dtype=np.uint8))
+    (site / "analysis" / "solar_detections.json").write_text(json.dumps([{
+        "detection_id": "d1", "defect_bbox_crop_px": bbox,
+    }]), encoding="utf-8")
+    (site / "analysis" / "anomalies.json").write_text(json.dumps([{
+        "id": "d1", "lat": 31.9, "lon": -102.1, "delta_t_c": 14.0,
+        "class_slug": "single_cell_hotspot", "class_name": "Single-cell hotspot",
+        "severity": "medium", "confidence": 0.4, "priority": "P2",
+        "thermal_thumbnail": "thumbnails/d1_thermal.png",
+        "rgb_thumbnail": "thumbnails/d1_rgb.png",
+    }]), encoding="utf-8")
+    capture_review_queue(site, captured_at_utc="2026-07-21T00:00:00+00:00")
+    return site
+
+
+def test_the_marker_is_drawn_on_the_thermal_pane(qtbot, tmp_path):
+    _site_with_real_thumbnails(tmp_path, [40, 50, 200, 120])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    assert _marker_pixels(panel._thermal_label) > 0, (
+        "the thermal pane must show where the head fired — bbox coordinates are "
+        "in THERMAL crop pixels, so they are correct there"
+    )
+
+
+def test_the_marker_is_NOT_drawn_on_the_rgb_pane(qtbot, tmp_path):
+    """🔴 defect_bbox_crop_px is in THERMAL crop pixels, and the two crops were
+    MEASURED not to frame the same patch (2026-08-12: thermal crops 0.2% ground,
+    RGB crops 19.3% dirt, correlation -0.08 over 72 modules through the
+    production path).
+
+    Drawing it on the RGB pane pointed an adjudicator at a region the head never
+    fired on — in a labelling tool, which manufactures wrong labels. Restore this
+    only with a registration fix AND evidence.
+    """
+    _site_with_real_thumbnails(tmp_path, [40, 50, 200, 120])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    assert _marker_pixels(panel._rgb_label) == 0, (
+        "the RGB crop is not registered to the thermal crop, so a thermal-pixel "
+        "bbox drawn on it points somewhere the head never fired"
+    )
