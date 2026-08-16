@@ -197,6 +197,57 @@ def _get_head(head_key: str) -> Any:
 _SEGMENTER: dict[str, Any] = {}
 
 
+_ARTIFACT_REJECTOR: Any = None
+_ARTIFACT_REJECTOR_TRIED = False
+
+
+def _get_artifact_rejector() -> Any:
+    """The artifact rejector, or ``None`` when it has no trained weights.
+
+    Unlike ``_get_segmenter``, absence is NOT fatal and is not even a warning
+    past the first attempt: this model only orders the review queue, and a run
+    that cannot rank is still a correct run. Cached including the None so a
+    missing checkpoint costs one filesystem stat per run, not one per module.
+    """
+    global _ARTIFACT_REJECTOR, _ARTIFACT_REJECTOR_TRIED
+    if not _ARTIFACT_REJECTOR_TRIED:
+        _ARTIFACT_REJECTOR_TRIED = True
+        try:
+            from ml.inference.solar.thermal.models.artifact_rejector import (
+                ArtifactRejector,
+            )
+
+            _ARTIFACT_REJECTOR = ArtifactRejector.from_pretrained()
+        except Exception as exc:  # pragma: no cover — best-effort
+            logger.info("artifact rejector unavailable (%s); queue keeps |ΔT| order", exc)
+            _ARTIFACT_REJECTOR = None
+    return _ARTIFACT_REJECTOR
+
+
+def _score_artifact(thermal_crop, vis_crop, verdict, frame_panel_median_c) -> Any:
+    """P(artifact) for one module, or ``None``. Never raises into the emit path."""
+    rej = _get_artifact_rejector()
+    if rej is None:
+        return None
+    try:
+        from ml.inference.solar.thermal.models.artifact_rejector import (
+            extract_features,
+        )
+
+        rel = None
+        if verdict.baseline_temp_c is not None and frame_panel_median_c is not None:
+            rel = float(verdict.baseline_temp_c) - float(frame_panel_median_c)
+        return rej.score(extract_features(
+            thermal_crop, vis_crop, verdict.defect_bbox_crop_px,
+            baseline_minus_frame_median_c=rel,
+            delta_t_c=verdict.delta_t_c,
+            confidence=verdict.confidence,
+        ))
+    except Exception as exc:  # pragma: no cover — scoring must never sink a run
+        logger.warning("artifact scoring failed: %s", exc)
+        return None
+
+
 def _get_segmenter() -> Any:
     """The panel-row segmenter, or ``None`` if it has no trained weights.
 
@@ -754,6 +805,13 @@ def _detect_per_module(
             # for why this is additive to frame_id and never a substitute.
             source_frame_name=source_frame_name_from_provenance(
                 extraction_provenance),
+            # P(artifact) from the -candidate rejector. SCORE ONLY: nothing is
+            # dropped on it here, and `_build_unpublishable_reasons` does not
+            # consult it. It exists so the review queue can be ordered by
+            # likelihood-of-being-real instead of by |ΔT|, which the 500 block-087
+            # adjudications measured to be ANTI-predictive (AUC 0.337).
+            artifact_score=_score_artifact(
+                thermal_crop, vis_crop, verdict, frame_panel_median_c),
             # Frame-space geometry for cross-frame matching. `box` is already in
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.

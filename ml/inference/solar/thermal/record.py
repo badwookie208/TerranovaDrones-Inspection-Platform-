@@ -296,6 +296,11 @@ class SolarDetection:
     #: ``frame_id``. Basename only — an absolute path embeds a drive letter that
     #: stops meaning anything the moment the card is ejected.
     source_frame_name: Optional[str] = None
+    #: P(this detection is an ARTIFACT) from `artifact_rejector`, 0-1, or None
+    #: when the model is absent. ⚠️ SCORE ONLY — nothing is dropped on it while
+    #: the model is `-candidate`; it orders the review queue. None must not be
+    #: read as 0.0, which would claim "certainly a real defect".
+    artifact_score: Optional[float] = None
 
     #: How many PHYSICAL modules this record covers. ``None`` means "the record
     #: describes one module" — true of every per-frame head, since each detection
@@ -671,6 +676,7 @@ class SolarDetection:
                 else None
             ),
             "source_frame_name": self.source_frame_name,
+            "artifact_score": self.artifact_score,
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

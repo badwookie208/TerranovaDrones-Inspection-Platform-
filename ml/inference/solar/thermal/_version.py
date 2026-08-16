@@ -157,6 +157,10 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # and is floor-limited (docs/scoping/hotspot-class-finding-2026-08-05.md). It
     # must not ride along on this promotion.
     "uniform":  ModelVersion("uniform_anomaly", "0.1.0", "prod"),
+    # NOT A HEAD and emits no records. Scores an EXISTING detection with
+    # P(artifact) so the review queue can be ordered by it; at -candidate it
+    # drops nothing. See ml/cards/solar/thermal/artifact_rejector.md.
+    "reject":   ModelVersion("artifact_rejector", "0.1.0", "candidate"),
 }
 
 
@@ -186,9 +190,11 @@ HEAD_KEYS: frozenset[str] = frozenset({"hotspot", "pattern", "soiling"})
 #:                 inside other detections' model_version.
 #:   ``uniform`` — DOES emit records, but as a post-pass over the whole flight
 #:                 rather than per frame.
+#:   ``reject``  — emits no records either; it SCORES records another head
+#:                 already produced.
 #: Explicit so ``HEAD_KEYS | NON_HEAD_KEYS == set(MODEL_VERSION_REGISTRY)`` is a
 #: checkable invariant: a new key must be CLASSIFIED, not forgotten.
-NON_HEAD_KEYS: frozenset[str] = frozenset({"segment", "uniform"})
+NON_HEAD_KEYS: frozenset[str] = frozenset({"segment", "uniform", "reject"})
 
 #: Registry keys that emit SolarDetection records, whatever their architecture.
 #: Use this — not HEAD_KEYS — when the question is "where can a detection come

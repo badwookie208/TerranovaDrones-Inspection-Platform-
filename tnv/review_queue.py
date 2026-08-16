@@ -84,6 +84,17 @@ REJECTION_REASONS: tuple[str, ...] = (
 
 #: The B1 trigger: capture everything the run flagged, hotspot-defects first then
 #: |ΔT| descending. A smarter novelty trigger is deferred (crude-trigger-first).
+def queue_sort_key(item: "ReviewItem") -> tuple:
+    """Ordering for the review queue. PUBLIC so tests exercise the shipped key
+    rather than a copy of it that can drift."""
+    return (
+        item.class_slug in DEPRIORITIZED_CLASSES,
+        item.artifact_score is None,
+        item.artifact_score if item.artifact_score is not None else 0.0,
+        -abs(item.delta_t_c),
+    )
+
+
 TRIGGER_ALL_DELTA_T_RANKED = "hotspots_first_delta_t_ranked"
 
 #: Classes ranked BELOW the hotspot defects in the queue — broad, imageless, and a
@@ -142,6 +153,10 @@ class ReviewItem:
     #: geometry, the shadow the module sits in). A pointer, never an identity:
     #: see ``SolarDetection.source_frame_name``.
     source_frame_name: Optional[str] = None
+    #: P(artifact) from the `-candidate` artifact_rejector, or None when the
+    #: model was absent at detect time. Drives the queue ORDER only — nothing is
+    #: dropped on it. None is "not scored", NOT "certainly real".
+    artifact_score: Optional[float] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
     verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
@@ -358,6 +373,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         head_key=sd.get("head_key"),
         defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
         source_frame_name=_frame_name(sd.get("source_frame_name")),
+        artifact_score=_to_float(sd.get("artifact_score")),
     )
 
 
@@ -436,10 +452,21 @@ def capture_review_queue(
         # anomalies.json was a non-empty list but held no usable dict records.
         return None
     # Rank: hotspot defects before deprioritized classes (soiling — broad, imageless,
-    # over-firing), then hottest |ΔT| first within each. So the top of the queue (and
-    # the cap) is the visually-adjudicatable hotspots, not soiling crowding them out.
+    # over-firing). WITHIN each class group, most-likely-REAL first by the artifact
+    # rejector's score, falling back to hottest |ΔT|.
+    #
+    # 🔴 |ΔT| is not merely a weaker key, it is an ACTIVELY BAD one: measured over
+    # the 500 block-087 adjudications it is ANTI-predictive of a real defect
+    # (AUC 0.337), because bare August desert outruns the modules, so the hottest
+    # detections are disproportionately ground. Ordering by it puts the worst
+    # candidates first. By rejector score the top 50 of that queue are 50/50 real,
+    # and half the real defects arrive in 50 items instead of 348.
+    #
+    # Unscored items sort AFTER scored ones rather than mixing: a partly-ordered
+    # queue is harder to reason about than a clearly segmented one, and `None`
+    # must never be coerced to 0.0, which would claim "certainly a real defect".
     # (delta_t_c is finite by construction — see _to_float — so the key can't be NaN.)
-    items.sort(key=lambda it: (it.class_slug in DEPRIORITIZED_CLASSES, -abs(it.delta_t_c)))
+    items.sort(key=queue_sort_key)
 
     # Cap to the top-N by |ΔT| so the queue stays hand-adjudicatable, but record the
     # full flagged count first so the cap is visible, not a silent truncation.
