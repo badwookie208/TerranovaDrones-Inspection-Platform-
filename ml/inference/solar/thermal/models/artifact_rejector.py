@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+"""Artifact rejector — scores how ARTIFACT-LIKE a solar thermal detection is.
+
+Trained on the 500 operator adjudications of Permian block 087
+(``docs/scoping/ground-gate-ceiling-2026-08-13.md``), which established that the
+hand-tuned RGB gates cannot separate ground from real defects at any threshold —
+their best single feature reaches AUC 0.624 — while a model over many crop
+features reaches **0.963**.
+
+⚠️ **THIS SCORES; IT DOES NOT REJECT.** At ``-candidate`` the score is recorded on
+the detection and used to ORDER the review queue, nothing else. Ranking cannot
+drop a defect, so it delivers the operator benefit with none of the risk, and it
+generates the held-out labels that promotion would need. Turning it into a
+rejection gate is an owner decision on a measured defect-loss cost, not a
+follow-on refactor.
+
+🔴 **Input contract: the thermal crop must be REAL °C.** The saved
+``*_thermal.png`` thumbnails carry ``save_thermal_crop``'s per-crop p2–p98
+stretch — measured across 400 crops, p99 and p100 have sd **0.0** (constant) and
+p50/p90/p95 are positions within each crop's own range, not temperatures. A model
+trained on those and served real °C would degrade **silently**. Every thermal
+feature below is therefore expressed in **°C or in kelvin above the crop's own
+median**, and ``detect`` passes the same array it already hands the RGB gates.
+This is the third time that stretch has invalidated something in this arc; it is
+called out here so the fourth is caught by the type of the argument.
+"""
+
+import logging
+from pathlib import Path
+from typing import Optional, Sequence
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+_CKPT_DIR = Path(__file__).resolve().parents[4] / "training" / "solar" / "thermal" / "checkpoints"
+_DEFAULT_CKPT = "artifact_rejector-0.1.0-candidate.joblib"
+
+#: Kelvin above the crop's own median at which the "hot region" is cut. Three
+#: thresholds, because ground bands and cell hotspots separate at different
+#: contrasts and the model is left to weigh them.
+_HOT_DELTAS_K = (3.0, 6.0, 10.0)
+
+#: ⚠️ ORDER IS PART OF THE SAVED MODEL. Appending is safe; reordering or removing
+#: silently feeds the wrong column to every tree. Locked by a test.
+FEATURE_NAMES: tuple[str, ...] = (
+    "t_base", "t_p5", "t_p25", "t_p75", "t_p90", "t_p95", "t_p99",
+    "t_max", "t_min", "t_iqr", "t_std",
+    "h3_frac", "h3_area", "h3_elong", "h3_border", "h3_ncomp", "h3_rad", "h3_fill",
+    "h6_frac", "h6_area", "h6_elong", "h6_border", "h6_ncomp", "h6_rad", "h6_fill",
+    "h10_frac", "h10_area", "h10_elong", "h10_border", "h10_ncomp", "h10_rad", "h10_fill",
+    "t_row_max", "t_col_max", "t_band", "t_centre", "t_lap", "t_grad",
+    "r_dirt_all", "r_dirt_centre", "r_dirt_ring", "r_dirt_foot",
+    "r_H_med", "r_H_sd", "r_S_med", "r_S_sd", "r_V_med", "r_V_sd",
+    "r_dark", "r_bright", "r_tex",
+    "rec_base_rel", "rec_delta_t", "rec_conf",
+)
+
+
+def _thermal_features(t: np.ndarray) -> dict:
+    """Physical features from a real-°C crop. No per-crop normalisation."""
+    import cv2
+
+    f: dict[str, float] = {}
+    h, w = t.shape[:2]
+    t = np.asarray(t, dtype=np.float32)
+    base = float(np.nanmedian(t))
+    f["t_base"] = base
+    for p in (5, 25, 75, 90, 95, 99):
+        f[f"t_p{p}"] = float(np.nanpercentile(t, p)) - base
+    f["t_max"] = float(np.nanmax(t)) - base
+    f["t_min"] = base - float(np.nanmin(t))
+    f["t_iqr"] = f["t_p75"] - f["t_p25"]
+    f["t_std"] = float(np.nanstd(t))
+
+    for dk in _HOT_DELTAS_K:
+        tag = f"h{int(dk)}"
+        m = (t >= base + dk).astype(np.uint8)
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        f[f"{tag}_frac"] = float(m.mean())
+        n, lab, st, cen = cv2.connectedComponentsWithStats(m)
+        if n < 2:
+            f.update({f"{tag}_area": 0.0, f"{tag}_elong": 1.0, f"{tag}_border": 0.0,
+                      f"{tag}_ncomp": 0.0, f"{tag}_rad": 0.0, f"{tag}_fill": 0.0})
+            continue
+        i = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        x, y, bw, bh, area = st[i]
+        comp = (lab == i).astype(np.uint8)
+        f[f"{tag}_area"] = area / float(h * w)
+        f[f"{tag}_elong"] = max(bw, bh) / max(1.0, min(bw, bh))
+        f[f"{tag}_border"] = float(comp[0, :].sum() + comp[-1, :].sum()
+                                   + comp[:, 0].sum() + comp[:, -1].sum()) / (2.0 * (h + w))
+        f[f"{tag}_ncomp"] = float(n - 1)
+        f[f"{tag}_rad"] = float(np.hypot(cen[i][0] - w / 2.0, cen[i][1] - h / 2.0)) \
+            / (0.5 * float(np.hypot(w, h)))
+        f[f"{tag}_fill"] = area / float(max(1, bw * bh))
+
+    # Band vs blob: an inter-row ground strip runs the width of the crop; a cell
+    # hotspot does not. This is the shape distinction the RGB dirt test could not
+    # make (AUC 0.624 at best) — see the ceiling memo.
+    hot = t >= base + 6.0
+    f["t_row_max"] = float(hot.mean(axis=1).max())
+    f["t_col_max"] = float(hot.mean(axis=0).max())
+    f["t_band"] = max(f["t_row_max"], f["t_col_max"])
+    f["t_centre"] = float(hot[h // 4:3 * h // 4, w // 4:3 * w // 4].sum()) / max(1.0, float(hot.sum()))
+    f["t_lap"] = float(np.mean(np.abs(cv2.Laplacian(t, cv2.CV_32F))))
+    gx = cv2.Sobel(t, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(t, cv2.CV_32F, 0, 1, ksize=3)
+    f["t_grad"] = float(np.mean(np.hypot(gx, gy)))
+    return f
+
+
+def _visible_features(bgr: Optional[np.ndarray], bbox: Optional[Sequence[int]]) -> dict:
+    """RGB features. All zero/NaN-free when the visible crop is absent — a
+    thermal-only card must still score, not crash."""
+    import cv2
+
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        _GROUND_HUE_MAX, _GROUND_HUE_MIN, _GROUND_SAT_MIN,
+        _GROUND_SHADOW_SAT_MIN, _GROUND_SHADOW_VAL_MIN, _GROUND_VAL_MIN,
+    )
+
+    names = ("r_dirt_all", "r_dirt_centre", "r_dirt_ring", "r_dirt_foot",
+             "r_H_med", "r_H_sd", "r_S_med", "r_S_sd", "r_V_med", "r_V_sd",
+             "r_dark", "r_bright", "r_tex")
+    if bgr is None:
+        return {k: float("nan") for k in names}
+
+    f: dict[str, float] = {}
+    h, w = bgr.shape[:2]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
+    H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    hue = (H >= _GROUND_HUE_MIN) & (H <= _GROUND_HUE_MAX)
+    dirt = ((hue & (S >= _GROUND_SAT_MIN) & (V >= _GROUND_VAL_MIN))
+            | (hue & (S >= _GROUND_SHADOW_SAT_MIN)
+               & (V >= _GROUND_SHADOW_VAL_MIN) & (V < _GROUND_VAL_MIN)))
+    f["r_dirt_all"] = float(dirt.mean())
+    y0, y1 = int(h * 0.18), int(h * 0.82)
+    x0, x1 = int(w * 0.18), int(w * 0.82)
+    f["r_dirt_centre"] = float(dirt[y0:y1, x0:x1].mean())
+    ring = dirt.astype(np.float32).copy()
+    ring[y0:y1, x0:x1] = np.nan
+    f["r_dirt_ring"] = float(np.nanmean(ring))
+    if bbox is not None and len(bbox) == 4:
+        bx0, by0, bx1, by1 = (int(v) for v in bbox)
+        reg = dirt[max(0, by0):by1, max(0, bx0):bx1]
+        f["r_dirt_foot"] = float(reg.mean()) if reg.size else 0.0
+    else:
+        f["r_dirt_foot"] = 0.0
+    for i, ch in enumerate("HSV"):
+        f[f"r_{ch}_med"] = float(np.median(hsv[..., i]))
+        f[f"r_{ch}_sd"] = float(hsv[..., i].std())
+    f["r_dark"] = float((V < 90).mean())
+    f["r_bright"] = float((V > 200).mean())
+    f["r_tex"] = float(np.mean(np.abs(cv2.Laplacian(
+        cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32), cv2.CV_32F))))
+    return f
+
+
+def extract_features(
+    thermal_crop_c: np.ndarray,
+    visible_crop_bgr: Optional[np.ndarray],
+    defect_bbox_crop_px: Optional[Sequence[int]] = None,
+    *,
+    baseline_minus_frame_median_c: Optional[float] = None,
+    delta_t_c: Optional[float] = None,
+    confidence: Optional[float] = None,
+) -> np.ndarray:
+    """One row in ``FEATURE_NAMES`` order.
+
+    ``thermal_crop_c`` MUST be real °C — see the module docstring. Missing record
+    fields become NaN rather than 0.0: the model was trained with NaN for absent
+    and 0.0 is a real, different value (a detection exactly at its frame median).
+    """
+    f = _thermal_features(thermal_crop_c)
+    f.update(_visible_features(visible_crop_bgr, defect_bbox_crop_px))
+    f["rec_base_rel"] = float(baseline_minus_frame_median_c) \
+        if baseline_minus_frame_median_c is not None else float("nan")
+    f["rec_delta_t"] = float(delta_t_c) if delta_t_c is not None else float("nan")
+    f["rec_conf"] = float(confidence) if confidence is not None else float("nan")
+    return np.array([f[k] for k in FEATURE_NAMES], dtype=np.float64)
+
+
+class ArtifactRejector:
+    """Wraps the trained classifier. ``score`` returns P(artifact) in [0, 1]."""
+
+    def __init__(self, model, feature_names: Sequence[str]):
+        self._model = model
+        self._feature_names = tuple(feature_names)
+
+    @classmethod
+    def from_pretrained(cls, weights_path: Optional[str] = None) -> Optional["ArtifactRejector"]:
+        """Load the trained model, or ``None`` when it is absent.
+
+        ⚠️ Deliberately returns ``None`` instead of raising, unlike
+        ``ModuleSegmenter.from_pretrained``. The segmenter decides which pixels
+        every head sees, so a missing one must stop the run; this only decides
+        the ORDER of a review queue, and a run that cannot rank is still a
+        correct run. The caller falls back to |ΔT| ordering.
+        """
+        import joblib
+
+        path = Path(weights_path) if weights_path else _CKPT_DIR / _DEFAULT_CKPT
+        if not path.is_file():
+            logger.info("artifact_rejector weights not at %s; queue keeps |ΔT| order", path)
+            return None
+        try:
+            blob = joblib.load(path)
+            names = tuple(blob["feature_names"])
+        except Exception as exc:  # pragma: no cover — corrupt artifact
+            logger.warning("artifact_rejector failed to load from %s: %s", path, exc)
+            return None
+        if names != FEATURE_NAMES:
+            # 🔴 A silent column mismatch would feed every tree the wrong feature
+            # and still return confident scores.
+            logger.error(
+                "artifact_rejector feature mismatch: checkpoint has %d features, code "
+                "expects %d. Refusing to score.", len(names), len(FEATURE_NAMES))
+            return None
+        return cls(blob["model"], names)
+
+    def score(self, features: np.ndarray) -> Optional[float]:
+        """P(artifact). ``None`` on a wrong-width row or any inference error —
+        never a default, because 0.0 means 'certainly a real defect'."""
+        try:
+            x = np.asarray(features, dtype=np.float64).reshape(1, -1)
+            if x.shape[1] != len(self._feature_names):
+                return None
+            return float(self._model.predict_proba(x)[0, 1])
+        except Exception as exc:  # pragma: no cover — best-effort
+            logger.warning("artifact_rejector scoring failed: %s", exc)
+            return None
+
+
+__all__ = ["ArtifactRejector", "FEATURE_NAMES", "extract_features"]

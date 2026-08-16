@@ -269,6 +269,9 @@ _REFINE_PRESERVES = {
     "defect_bbox_crop_px",
     # Which file the frame came from. Refinement relabels; it does not re-shoot.
     "source_frame_name",
+    # P(artifact) from the rejector. Refinement relabels the pattern; it does not
+    # re-read the crop the score was computed from, so it is PRESERVED.
+    "artifact_score",
 }
 
 
