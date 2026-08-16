@@ -53,15 +53,15 @@ geometry and segmenter behaviour, so a detection-level split leaks.
 
 | | |
 |---|---|
-| CV AUC | **0.963** (sd 0.003 over 8 seeds) |
-| label-permuted control | **0.507** |
+| CV AUC | **0.961** (sd 0.004 over 8 seeds) |
+| label-permuted control | **0.506** |
 
 | real-defect cost | artifacts caught | queue precision |
 |---|---|---|
 | — | — | 20.1% |
-| 2% | 34.2% | 27.2% |
-| 5% | 78.9% | 53.1% |
-| 10% | 96.7% | 87.4% |
+| 2% | 35.4% | 27.6% |
+| 5% | 80.4% | 54.9% |
+| 10% | 97.0% | 88.2% |
 
 Re-ranking effect: the top 50 of the block-087 queue become **50/50 real**
 (2/25 and 7/50 under |ΔT| ordering); half the real defects arrive after **50**
@@ -71,6 +71,21 @@ items instead of 348, 80% after **85** instead of 435.
 against these labels, i.e. anti-predictive, because bare August desert outruns
 the modules so the hottest detections are disproportionately ground. `confidence`
 is also anti-predictive (0.391).
+
+### The frame median is production's, not a convenient stand-in
+
+`rec_base_rel` is `baseline_temp_c` minus **`median(temp[mask > 0])`** — the frame
+panel median `detect` feeds the rejector. The first version of the training script
+used the median of per-module BASELINES instead. Measured over 30 frames the two
+differ by mean **−0.29 K, sd 0.94 K**, against a feature whose whole signal is the
+1.4 K gap between real (+0.10) and ground (−1.32): a small bias, but scatter
+two-thirds of the signal, and completely invisible — train and serve would have
+meant different things by the same feature. The script now REQUIRES the panel
+medians as an argument and yields NaN for a frame it lacks, rather than falling
+back to the quantity the argument exists to prevent.
+
+(Correcting it moved CV AUC 0.963 → 0.961, inside the seed spread, and improved
+every operating point slightly.)
 
 ## Limitations
 
