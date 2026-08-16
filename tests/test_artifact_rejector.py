@@ -178,3 +178,36 @@ def test_an_unscored_item_is_not_treated_as_score_zero():
     order = [it.detection_id for it in _sorted(
         [_item("unscored", 18.0, None), _item("very_likely_real", 18.0, 0.001)])]
     assert order[0] == "very_likely_real"
+
+
+def test_the_MONITOR_tier_is_deprioritized_below_reportable_defects():
+    """🔴 Sub-threshold warm cells are not IEC-reportable — the same population
+    split `count_stability.reportable_anomalies` makes on the owner's D-CS2
+    decision. Adjudicating them cannot produce a finding.
+
+    This filter's ABSENCE was invisible while the queue was |ΔT|-ordered, because
+    monitor detections are sub-floor by definition and never reached the top-N.
+    Ranking by artifact score exposed it: re-selecting over all 5,837 block-087
+    detections put 359 monitor items into 500 slots, 75% of the queue below the
+    IEC 10 K floor. An ordering can hide a missing population filter for as long
+    as the two happen to correlate.
+    """
+    from tnv.classify import MONITOR_CLASS_SLUG
+    from tnv.review_queue import ReviewItem, queue_sort_key
+
+    monitor = ReviewItem(detection_id="monitor", delta_t_c=8.0,
+                         artifact_score=0.0001, class_slug=MONITOR_CLASS_SLUG)
+    reportable = ReviewItem(detection_id="reportable", delta_t_c=12.0,
+                            artifact_score=0.48, class_slug="single_cell_hotspot")
+    order = [it.detection_id for it in sorted([monitor, reportable], key=queue_sort_key)]
+    assert order == ["reportable", "monitor"], (
+        "a monitor item must sort below a reportable one even when the model is "
+        "far more confident the monitor item is real"
+    )
+
+
+def test_soiling_is_still_deprioritized():
+    """The pre-existing member of the same set — adding the monitor class must
+    not have replaced it."""
+    from tnv.review_queue import DEPRIORITIZED_CLASSES
+    assert "soiling" in DEPRIORITIZED_CLASSES

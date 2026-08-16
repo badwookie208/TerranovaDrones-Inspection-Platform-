@@ -95,12 +95,29 @@ def queue_sort_key(item: "ReviewItem") -> tuple:
     )
 
 
+from tnv.classify import MONITOR_CLASS_SLUG as _MONITOR_CLASS_SLUG
+
 TRIGGER_ALL_DELTA_T_RANKED = "hotspots_first_delta_t_ranked"
 
-#: Classes ranked BELOW the hotspot defects in the queue — broad, imageless, and a
-#: known over-firing source (soiling). Still captured (total_flagged counts them),
-#: just not crowding the top where the visually-adjudicatable hotspots live.
-DEPRIORITIZED_CLASSES: frozenset[str] = frozenset({"soiling"})
+#: Classes ranked BELOW the hotspot defects in the queue. Still captured
+#: (total_flagged counts them), just not crowding the top where the
+#: visually-adjudicatable, IEC-REPORTABLE hotspots live.
+#:
+#: - ``soiling`` — broad, imageless, a known over-firing source.
+#: - the MONITOR class — sub-threshold warm cells the standard does not call
+#:   reportable. Same population split ``count_stability.reportable_anomalies``
+#:   makes, on the owner's D-CS2 decision (2026-08-12): the deliverable does not
+#:   count them, so operator adjudication time spent on them cannot become a
+#:   finding.
+#:
+#: 🔴 The monitor entry was ADDED 2026-08-16, and its absence had been INVISIBLE
+#: because the queue was |ΔT|-ordered: monitor detections are sub-floor by
+#: definition, so they never reached the top-N and the missing filter never
+#: showed. Ranking by anything else exposes it — re-selecting by artifact score
+#: filled 359 of 500 slots with monitor items (75% of the queue below the IEC
+#: 10 K floor) before this was put back. An ordering can conceal a missing
+#: population filter for as long as the two happen to correlate.
+DEPRIORITIZED_CLASSES: frozenset[str] = frozenset({"soiling", _MONITOR_CLASS_SLUG})
 
 #: Cap on how many detections the review queue keeps for adjudication. The
 #: sub-prod detector over-flags massively (a full real flight produced 52k

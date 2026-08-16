@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Train the artifact rejector from operator adjudications.
 
-    python ml/training/solar/thermal/train_artifact_rejector.py <site_dir> <celsius_crop_dir>
+    python ml/training/solar/thermal/train_artifact_rejector.py         <site_dir> <celsius_crop_dir> <frame_panel_median_json>
 
 🔑 Features come from ``ArtifactRejector.extract_features`` — the SAME function
 inference calls. There is no second implementation to drift, which is the failure
@@ -17,6 +17,16 @@ than a temperature.
 
 ⚠️ Those arrays derive from confidential customer imagery (ADR-0032) and must
 stay outside the repo.
+
+🔴 ``<frame_panel_median_json>`` maps ``source_frame_name -> median(temp[mask>0])``
+— the frame panel median ``detect`` itself feeds the rejector. It is REQUIRED,
+and a frame missing from it yields NaN rather than a substitute, because the
+obvious substitute is the one this argument exists to prevent: the first version
+of this script used the median of per-module BASELINES instead, which differs by
+mean -0.29 K with sd 0.94 K against a feature whose entire signal is the 1.4 K
+gap between real and ground. Small bias, scatter two-thirds of the signal, and
+invisible — train and serve would simply have meant different things by the same
+feature.
 
 Validation is GROUPED BY SOURCE FRAME. Detections in one frame share lighting,
 row geometry and segmenter behaviour, so a detection-level split leaks. A
@@ -57,7 +67,7 @@ def _label(rec: dict):
     return None
 
 
-def build_dataset(site_dir: Path, crop_dir: Path):
+def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict):
     import cv2
 
     from ml.inference.solar.thermal.models.artifact_rejector import extract_features
@@ -66,11 +76,10 @@ def build_dataset(site_dir: Path, crop_dir: Path):
             json.loads((site_dir / "analysis/solar_detections.json").read_text(encoding="utf-8"))}
     adj = json.loads((site_dir / "review_queue/adjudications.json").read_text(encoding="utf-8"))["adjudications"]
 
-    per_frame = collections.defaultdict(list)
-    for d in dets.values():
-        if d.get("source_frame_name") and d.get("baseline_temp_c") is not None:
-            per_frame[d["source_frame_name"]].append(d["baseline_temp_c"])
-    frame_median = {k: float(np.median(v)) for k, v in per_frame.items()}
+    # 🔴 NOT derived from the detections here. See the module docstring: the
+    # median of per-module baselines is a DIFFERENT quantity from the frame panel
+    # median production uses, and substituting it reintroduces the skew silently.
+    frame_median = frame_panel_median
 
     X, Y, G, ids, skipped = [], [], [], [], collections.Counter()
     for did, rec in adj.items():
@@ -89,6 +98,8 @@ def build_dataset(site_dir: Path, crop_dir: Path):
         fn = d.get("source_frame_name")
         b = d.get("baseline_temp_c")
         rel = (b - frame_median[fn]) if (b is not None and fn in frame_median) else None
+        if rel is None:
+            skipped["no_frame_panel_median"] += 1
         X.append(extract_features(
             np.load(cf), vis, d.get("defect_bbox_crop_px"),
             baseline_minus_frame_median_c=rel,
@@ -101,10 +112,15 @@ def build_dataset(site_dir: Path, crop_dir: Path):
 
 def main(argv):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if len(argv) < 3:
+    if len(argv) < 4:
         print(__doc__)
         return 2
-    site_dir, crop_dir = Path(argv[1]), Path(argv[2])
+    site_dir, crop_dir, medians_path = Path(argv[1]), Path(argv[2]), Path(argv[3])
+    frame_panel_median = {
+        k: float(v) for k, v in
+        json.loads(medians_path.read_text(encoding="utf-8")).items() if v is not None
+    }
+    print(f"frame panel medians: {len(frame_panel_median)} frames")
 
     from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.metrics import roc_auc_score
@@ -112,7 +128,7 @@ def main(argv):
 
     from ml.inference.solar.thermal.models.artifact_rejector import FEATURE_NAMES
 
-    X, Y, G, ids, skipped = build_dataset(site_dir, crop_dir)
+    X, Y, G, ids, skipped = build_dataset(site_dir, crop_dir, frame_panel_median)
     if len(Y) < 50 or len(set(Y)) < 2:
         print(f"not enough usable labels: n={len(Y)}  skipped={dict(skipped)}")
         return 1
