@@ -114,6 +114,13 @@ def test_a_corrupt_checkpoint_returns_None(tmp_path):
     assert ArtifactRejector.from_pretrained(str(p)) is None
 
 
+class _FixedScore:
+    """Module level so joblib can pickle it — a locally-defined class cannot be."""
+
+    def predict_proba(self, x):
+        return np.array([[0.4, 0.6]])
+
+
 class _Boom:
     def predict_proba(self, x):
         raise RuntimeError("inference exploded")
@@ -211,3 +218,27 @@ def test_soiling_is_still_deprioritized():
     not have replaced it."""
     from tnv.review_queue import DEPRIORITIZED_CLASSES
     assert "soiling" in DEPRIORITIZED_CLASSES
+
+
+def test_a_checkpoint_stamped_with_a_DIFFERENT_version_is_refused(tmp_path):
+    """🔴 Caught for real on 2026-08-17: the filename and the `_version.py`
+    registry both said 0.2.0 while the blob inside said 0.1.0, because the
+    training script wrote it before the version bump. Every detection would then
+    carry a model_version that never produced it, and nothing would say so.
+    """
+    joblib = pytest.importorskip("joblib")
+    p = tmp_path / "artifact_rejector-0.2.0-candidate.joblib"
+    joblib.dump({"model": object(), "feature_names": list(FEATURE_NAMES),
+                 "model_version": "artifact_rejector-0.1.0-candidate"}, p)
+    assert ArtifactRejector.from_pretrained(str(p)) is None
+
+
+def test_a_checkpoint_stamped_with_the_MATCHING_version_loads(tmp_path):
+    """The complement — the guard must refuse DRIFT, not refuse everything."""
+    joblib = pytest.importorskip("joblib")
+    p = tmp_path / "artifact_rejector-0.2.0-candidate.joblib"
+    joblib.dump({"model": _FixedScore(), "feature_names": list(FEATURE_NAMES),
+                 "model_version": "artifact_rejector-0.2.0-candidate"}, p)
+    r = ArtifactRejector.from_pretrained(str(p))
+    assert r is not None
+    assert r.score(np.zeros(len(FEATURE_NAMES))) == pytest.approx(0.6)

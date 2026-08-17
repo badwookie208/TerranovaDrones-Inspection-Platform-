@@ -48,7 +48,7 @@ sys.path.insert(0, str(REPO_ROOT))
 logger = logging.getLogger(__name__)
 
 #: Written into the checkpoint and into the model card.
-MODEL_VERSION = "artifact_rejector-0.1.0-candidate"
+MODEL_VERSION = "artifact_rejector-0.2.0-candidate"
 
 
 def _label(rec: dict):

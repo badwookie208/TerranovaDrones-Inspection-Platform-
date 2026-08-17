@@ -35,7 +35,9 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 _CKPT_DIR = Path(__file__).resolve().parents[4] / "training" / "solar" / "thermal" / "checkpoints"
-_DEFAULT_CKPT = "artifact_rejector-0.1.0-candidate.joblib"
+#: ⚠️ This and the "reject" row in `_version.py` MUST move together. If the file
+#: says 0.2.0 and the registry says 0.1.0, the stamped version is a lie.
+_DEFAULT_CKPT = "artifact_rejector-0.2.0-candidate.joblib"
 
 #: Kelvin above the crop's own median at which the "hot region" is cut. Three
 #: thresholds, because ground bands and cell hotspots separate at different
@@ -210,6 +212,17 @@ class ArtifactRejector:
             names = tuple(blob["feature_names"])
         except Exception as exc:  # pragma: no cover — corrupt artifact
             logger.warning("artifact_rejector failed to load from %s: %s", path, exc)
+            return None
+        # 🔴 The checkpoint carries its own model_version. If it disagrees with the
+        # FILE it was loaded from, something wrote the blob before a version bump
+        # (measured 2026-08-17: filename and registry said 0.2.0, the blob said
+        # 0.1.0) and every detection would be stamped with a version that never
+        # produced it.
+        stamped = str(blob.get("model_version", ""))
+        if stamped and stamped not in path.name:
+            logger.error(
+                "artifact_rejector version drift: %s contains a model stamped %r. "
+                "Refusing to score.", path.name, stamped)
             return None
         if names != FEATURE_NAMES:
             # 🔴 A silent column mismatch would feed every tree the wrong feature
