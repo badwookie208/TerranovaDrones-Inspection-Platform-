@@ -109,7 +109,7 @@ anthropic==0.120.2
 # boto3; TNV_SMTP_* for SMTP) — never logged, never written to disk. Apache
 # 2.0. Calls gated on the env vars at runtime so a fresh install without
 # AWS creds gracefully fails rather than crashing the operator workflow.
-boto3==1.43.66
+boto3==1.43.71
 
 # TLS verification against the OS trust store (tnv/_tls.py), enabled once at
 # CLI + GUI start-up. Python verifies against a bundled CA list, NOT the OS
