@@ -1,6 +1,10 @@
 # Model card: `artifact_rejector`
 
-Model version (current stage): `artifact_rejector-0.1.0-candidate`
+Model version (current stage): `artifact_rejector-0.2.0-candidate`
+
+*(0.1.0 = trained on the first 500 labels, shipped #657. 0.2.0 = retrained on
+all 898, 2026-08-17. The version moved because the training corpus nearly
+doubled and its composition changed — see Training data.)*
 
 ## Intended use
 
@@ -27,10 +31,17 @@ Also out of scope:
 
 ## Training data
 
-500 operator adjudications of Permian block 087 sortie 1 (2026-08-11 flight,
-adjudicated 2026-08-13). After dropping 2 `unsure`: **100 real defects, 398
-artifacts** (317 `ground`, 80 `reflection`, 1 `edge`) across **376 source
-frames**.
+**900 operator adjudications** of Permian block 087 sortie 1 (2026-08-11 flight),
+in two batches. After dropping 2 `unsure`: **396 real defects, 502 artifacts**
+(373 `ground`, 87 `reflection`, 24 `edge`) across **585 source frames**.
+
+🔴 **THE CORPUS IS SELF-SELECTED, AND THAT BOUNDS EVERY NUMBER BELOW.** The first
+500 (adjudicated 2026-08-13) were the top 500 by |ΔT|; the second 400
+(2026-08-17) were selected **by this model's own score** after v0.1.0 shipped.
+That is the active-learning loop working as designed, but it means the corpus
+over-represents exactly what the model was already confident about, and is not a
+random sample of the 5,837 flagged detections. **Cross-validated figures on it
+overstate performance on the full population.**
 
 ⚠️ `reflection_artifact` is a *confirmed* verdict but its config entry reads
 `label = "Reflection artifact (FALSE POSITIVE)"`, `severity = "Reject"`. It is
@@ -53,15 +64,44 @@ geometry and segmenter behaviour, so a detection-level split leaks.
 
 | | |
 |---|---|
-| CV AUC | **0.961** (sd 0.004 over 8 seeds) |
-| label-permuted control | **0.506** |
+| CV AUC (898 labels) | **0.982** (sd 0.001 over 8 seeds) |
+| label-permuted control | **0.500** |
 
-| real-defect cost | artifacts caught | queue precision |
+| real-defect cost | artifacts caught | precision |
 |---|---|---|
-| — | — | 20.1% |
-| 2% | 35.4% | 27.6% |
-| 5% | 80.4% | 54.9% |
-| 10% | 97.0% | 88.2% |
+| — | — | 44.1% (corpus base rate) |
+| 2% | 84.3% | 83.1% |
+| 5% | 93.0% | 91.5% |
+| 10% | 97.2% | 96.2% |
+
+⚠️ **The precision column is against the CORPUS base rate of 44.1%, not a
+production queue's.** It is not comparable to the v0.1.0-on-500 figures (base
+rate 20.1%), because the corpus itself changed. Do not read the improvement from
+54.9% to 91.5% as a gain in the world.
+
+### 🔑 The ONE unbiased number, and it is lower
+
+Before the second batch entered training, v0.1.0 (fit on the first 500 only) was
+scored against those 400 items **it had never seen**:
+
+| | |
+|---|---|
+| **held-out AUC** | **0.897** |
+| held-out queue precision | **74.2% real**, against 20.1% under |ΔT| ordering |
+| 5% real lost | 45.6% of artifacts caught |
+| 10% real lost | 65.0% caught |
+
+⇒ **the re-ranking benefit is PROVEN on unseen data — 20.1% → 74.2%.** ⇒ the
+REJECTION trade is roughly half what cross-validation promised (45.6% vs 80.4%
+at 5% cost), which is the direct argument for staying ranking-only.
+
+⚠️ Even 0.897 is not a clean population estimate: those 400 were the items the
+model itself ranked into the top 500, so the range is restricted by the model's
+own output, which deflates AUC. It is a lower bound, not a like-for-like number.
+
+⏭️ **The measurement still missing is a RANDOM sample** of the 5,837, adjudicated
+without regard to score. Nothing else gives an unbiased precision and AUC over
+the real population.
 
 Re-ranking effect: the top 50 of the block-087 queue become **50/50 real**
 (2/25 and 7/50 under |ΔT| ordering); half the real defects arrive after **50**
@@ -89,10 +129,12 @@ every operating point slightly.)
 
 ## Limitations
 
-- ⚠️ **Features were designed and selected against this same 500-label set**, so
-  0.963 carries optimism only a second site can price. **No held-out adjudicated
-  site exists** — block 087 seg2/seg3 and `permian-r1-full` have queues but no
-  labels. This is the single biggest reason it stays `-candidate`.
+- ⚠️ **Features were designed and selected against the first 500 labels.** That
+  optimism has now been PRICED once: CV said 0.961, held-out said **0.897**, a
+  drop of 0.064. Assume a similar gap sits on the current 0.982.
+- ⚠️ **The corpus is self-selected** (see Training data) and **no held-out
+  adjudicated site exists** — block 087 seg2/seg3 and `permian-r1-full` have
+  queues but no labels. These are the two biggest reasons it stays `-candidate`.
 - **One site, one flight, one time of day.** The artifact mix here is 80%
   ground; a site on gravel, grass or rooftop has a different one, and the RGB
   dirt features are tuned to tan/brown desert.

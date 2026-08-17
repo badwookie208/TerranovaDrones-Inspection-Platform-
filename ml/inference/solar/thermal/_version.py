@@ -160,7 +160,7 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # NOT A HEAD and emits no records. Scores an EXISTING detection with
     # P(artifact) so the review queue can be ordered by it; at -candidate it
     # drops nothing. See ml/cards/solar/thermal/artifact_rejector.md.
-    "reject":   ModelVersion("artifact_rejector", "0.1.0", "candidate"),
+    "reject":   ModelVersion("artifact_rejector", "0.2.0", "candidate"),
 }
 
 
