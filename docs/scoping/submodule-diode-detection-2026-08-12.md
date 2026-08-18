@@ -161,7 +161,34 @@ detections. PR-1 showed they do not: these modules were never detected, so they
 have no `detection_id`, no crops and no anomaly record, and the queue is built
 from detections. Nothing to route.
 
-### 🔬 PR-2a — settle BLINDNESS vs UNDER-RANKING first. Cheap, and it decides the design.
+### ✅ PR-2a ANSWERED 2026-08-19: STRUCTURAL. Build the emitter.
+
+Of the **115** sub-string-geometry modules, matched to detections by
+`(source_frame_name, module_key)`:
+
+| | |
+|---|---|
+| hotspot_unet detected them | **12 (10.4%)** |
+| **never detected at all** | **103 (89.6%)** |
+
+⇒ **The head does not produce a number for ~90% of them.** That is the
+`uniform_anomaly` situation, and the rule-based emitter in PR-2b is the right
+design. It is NOT a recall or ranking problem, so a downstream classifier or a
+threshold change cannot reach these.
+
+🔑 **And the 12 it did find contribute nothing.** Three have been adjudicated and
+**all three were REJECTED**. So the class currently yields ~zero confirmed
+findings — consistent with PR-1's 5-of-395.
+
+⚠️ **What this does and does not say.** It establishes that the head does not
+fire on this GEOMETRY. It does NOT establish that the geometry is a fault — if
+these are shadow edges or soiling, then not detecting them is CORRECT behaviour
+and an emitter would manufacture 2,000 false positives per flight. **PR-2b must
+not ship before a sample of candidates is adjudicated** (PR-2c's constants work
+needs the same labels). The 89.6% is a fact about the detector; the fault rate is
+still unmeasured.
+
+### 🔬 PR-2a — the question it answered (kept for the reasoning)
 
 `uniform_anomaly` is the precedent for a rule-based pass that emits detections
 and reached `-prod`, and it exists because `HotspotUNet` is **structurally** blind
