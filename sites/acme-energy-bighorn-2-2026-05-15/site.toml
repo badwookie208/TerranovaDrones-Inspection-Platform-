@@ -76,3 +76,24 @@ frames_dir              = "raw/thermal"
 [pre_flight_gate]
 bypass        = true
 bypass_reason = "site pre-dates the pre-flight gate (PR #105); historical inspection"
+
+[array]
+# Mounting geometry. The -prod criterion's clause 1c keys on this: emissivity
+# varies with the angle between camera and MODULE NORMAL, and "nadir" only equals
+# that on FIXED-TILT. On a single-axis tracker the modules rotate through the day,
+# so a nadir pass is off-normal by the tracker angle — measured at a real Permian
+# site on 2026-08-17 as ~21 deg during mapping and 26-45 deg on hovers.
+#
+# mount: "fixed_tilt" | "single_axis_tracker" | "dual_axis_tracker" | "rooftop"
+mount = "fixed_tilt"
+tilt_deg = 25.0            # fixed_tilt only; trackers vary through the day
+
+# Module dimensions. ⚠️ tnv.cluster.MODULE_WIDTH_M is currently a PLATFORM GLOBAL
+# of 1.13 m derived from the IRSAD hand-labelled polygons — a different site
+# entirely — and every site silently inherits it for cluster tolerance, count
+# stability and YoY matching. These keys are the right source once wired up.
+# Record where the numbers came from, so an inferred value cannot pass as a
+# datasheet one: "datasheet" | "inferred_not_datasheet" | "measured_on_site"
+module_width_m = 1.13
+module_length_m = 2.278
+module_dimensions_source = "datasheet"
