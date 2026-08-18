@@ -1,7 +1,69 @@
 # Sub-module / bypass-diode detection — the 59% class
 
-**Status:** **SCOPED, not started.** Now on the critical path by owner decision
-(D-UNGATE2 → NO: no report ships until this lands).
+**Status:** **PR-1 DONE 2026-08-19 — and it moves the blocker.** On the critical
+path by owner decision (D-UNGATE2 → NO: no report ships until this lands).
+
+## 🔴 PR-1 RESULT: the class is IN THE IMAGERY. The DETECTOR is what cannot see it.
+
+Measured 2026-08-19, two passes.
+
+**(a) Over the 395 CONFIRMED defects** (the memo assumed zero existed; there are
+now 1,075 adjudications). Hot-area fraction of the module — the crop IS one
+module — at ≥ baseline+5 K:
+
+| hot fraction | n | |
+|---|---|---|
+| <5% (single-cell-ish) | 215 | |
+| 5–15% (a few cells) | 116 | |
+| 15–28% | 58 | |
+| **28–42% (~1/3, bypass diode)** | **5** | |
+| 42–58% | 1 | |
+| **58–75% (~2/3)** | **0** | |
+
+⇒ only **1.3%** of confirmed defects have sub-string geometry, median hot
+fraction **4.6%**. ⚠️ **A hypothesis worth recording as REFUTED:** 82% of
+confirmed defects are labelled `multi_cell_hotspot`, and it looked like the class
+might be hiding under that label. It is not — `multi_cell_hotspot` has a median
+hot fraction of 5.6%, genuinely a few cells.
+
+**(b) Over 9,092 MODULES, whether or not the head fired** — because
+`hotspot_unet` is trained on IRSAD + synthetic HOTSPOT tiles, so its blindness
+would look exactly like absence:
+
+| | |
+|---|---|
+| modules with ~1/3 hot | **115 = 1.26%** |
+| **Zeitview at this same site** | **1,155 / 115,276 = 1.00%** |
+| their ΔT | median 20.2 K; **82% ≥ the IEC 10 K floor** |
+
+⇒ **Two independent methods land within 0.26 points of each other.** The class is
+present at roughly the rate the market reports, and the detector surfaces almost
+none of it.
+
+### What that changes
+
+⛔ **The memo's PR-2 ("route candidates through the review queue") CANNOT WORK AS
+WRITTEN.** The queue is built from `hotspot_unet` detections, and these modules
+were never detected — they have no `detection_id`, no saved crops, no anomaly
+record. Labelling cannot fix a detector's blindness, because the candidates never
+reach the operator.
+
+⇒ The blocker is **not labels**. It is that nothing produces a candidate. PR-2
+must first MANUFACTURE queue items from the module scan.
+
+### ⚠️ What PR-1 does NOT establish
+
+`1.26%` is a **candidate** rate, not a fault rate. A contiguous ~1/3-module warm
+region is also consistent with a shadow edge, partial soiling, or a crop
+straddling a module boundary (registration is measured as imperfect — see
+`crop-registration-2026-08-12.md`). The agreement with Zeitview's 1.00% is
+suggestive, **not confirmation**. Only adjudication settles it.
+
+🔑 **Zero at 2/3 is unexplained.** A bypass-diode fault can be 1/3 or 2/3
+depending on how many diodes fail, and Zeitview's family includes half-module
+faults. Either 2/3 faults are genuinely rare here, or the heuristic misses them —
+a 2/3 region may merge with the module edge and be dropped. Do not treat the
+1/3-only result as the whole class.
 **Date:** 2026-08-12
 **Domain:** `ml/inference/solar/thermal/models/pattern_classifier.py`,
 `tnv/classify.py::PATTERN_TO_CLASS`, `config/iec_thresholds.toml`.
