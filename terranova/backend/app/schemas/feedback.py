@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from app.core.object_urls import SignedJsonDict
 
 
 class FeedbackCreate(BaseModel):
@@ -23,5 +24,5 @@ class FeedbackRead(BaseModel):
     user_id: UUID | None
     organization_id: UUID | None
     message: str
-    context: dict
+    context: SignedJsonDict
     created_at: datetime

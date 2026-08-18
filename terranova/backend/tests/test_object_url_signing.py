@@ -17,6 +17,7 @@ import app.core.object_urls as ou
 from app.core.object_urls import (
     PUBLIC_KEY_PREFIXES,
     SIGNED_URL_EXPIRY_SECONDS,
+    sign_embedded_object_uris,
     sign_object_uri,
 )
 from app.main import create_app
@@ -278,4 +279,170 @@ def test_public_allowlist_has_no_dead_entries():
     }
     assert not (PUBLIC_URL_FIELDS - live), (
         f"allowlist entries no longer exist: {sorted(PUBLIC_URL_FIELDS - live)}"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# URLs hidden inside untyped JSON
+#
+# The *_url rule is a rule about FIELD NAMES. A field-tech photo reaches the
+# browser through DefectRead.correlation_notes - a bare `list` of JSONB notes
+# shaped {"kind": "field_photo", "url": "s3://..."} - which a name-based guard
+# walks straight past. The first cut of this module signed defect images and
+# left the field photos beside them unsigned.
+# --------------------------------------------------------------------------- #
+
+def test_field_photo_url_inside_correlation_notes_is_signed(fake_store):
+    """The exact shape defect_service.upload_defect_photo writes."""
+    from app.schemas.defect import DefectRead
+
+    dumped = DefectRead.model_construct(
+        correlation_notes=[
+            {"kind": "operator", "text": "checked on site"},
+            {
+                "kind": "field_photo",
+                "url": "s3://b/sites/s1/inspections/i1/defects/d1/photos/1.jpg",
+                "uploaded_at": "2026-08-18T00:00:00Z",
+            },
+        ]
+    ).model_dump()
+
+    photo = dumped["correlation_notes"][1]
+    assert photo["url"].startswith("https://s3.example/sites/s1/"), photo["url"]
+    # Non-URL content must survive untouched.
+    assert dumped["correlation_notes"][0] == {"kind": "operator", "text": "checked on site"}
+    assert photo["uploaded_at"] == "2026-08-18T00:00:00Z"
+
+
+def test_embedded_signing_matches_on_scheme_not_on_a_key_named_url(fake_store):
+    """A note storing its object under any other key is still covered."""
+    out = sign_embedded_object_uris(
+        {"attachment": "s3://b/sites/x/a.png", "note": "no url here"}
+    )
+    assert out["attachment"].startswith("https://s3.example/")
+    assert out["note"] == "no url here"
+
+
+def test_embedded_signing_walks_nested_structures(fake_store):
+    out = sign_embedded_object_uris(
+        {"a": [{"b": [{"c": "s3://bucket/sites/deep/x.png"}]}]}
+    )
+    assert out["a"][0]["b"][0]["c"].startswith("https://s3.example/sites/deep/")
+
+
+def test_embedded_signing_leaves_non_string_scalars_alone(fake_store):
+    payload = {"n": 3, "f": 1.5, "b": True, "nil": None, "s": "plain"}
+    assert sign_embedded_object_uris(payload) == payload
+    assert fake_store.calls == []
+
+
+def test_embedded_signing_is_a_noop_without_object_uris(fake_store):
+    """It is applied to EVERY untyped container, so it must not disturb the ones
+    that carry no objects at all - processing_log, audit extra, org settings."""
+    payload = {"stage": "detect", "counts": [1, 2, 3], "ok": True}
+    assert sign_embedded_object_uris(payload) == payload
+    assert fake_store.calls == []
+
+
+def _untyped_container_fields():
+    """Response-model fields typed as a bare `list`/`dict` - anything at all can
+    be inside them, including an object URI."""
+    out = []
+    for model in _all_response_models():
+        for name, field in model.model_fields.items():
+            if field.annotation in (list, dict):
+                out.append((model, name, field))
+    return out
+
+
+def test_the_untyped_container_guard_can_see_something():
+    """Non-empty assertion: if the enumeration breaks, the guard below would pass
+    on an API that signs nothing."""
+    found = _untyped_container_fields()
+    assert len(found) >= 6, f"only found {len(found)} untyped containers"
+
+
+def test_every_untyped_container_signs_embedded_uris():
+    """Every bare list/dict a response model exposes must run the recursive
+    signer. Signing one that holds no URI is free; missing one that does is the
+    bug this file was written for, and it is invisible until the bucket locks."""
+    unsigned = []
+    for model, name, field in _untyped_container_fields():
+        signed = any(
+            isinstance(m, PlainSerializer) and m.func is sign_embedded_object_uris
+            for m in field.metadata
+        )
+        if not signed:
+            unsigned.append(f"{model.__name__}.{name}")
+
+    assert not unsigned, (
+        "These untyped JSON containers are returned without signing embedded "
+        "object URIs. Annotate them SignedJsonList / SignedJsonDict:\n  "
+        + "\n  ".join(sorted(set(unsigned)))
+    )
+
+
+# --------------------------------------------------------------------------- #
+# the symmetric guard: request bodies must NEVER sign
+#
+# Signing an INBOUND value is not a missed protection, it is data corruption: a
+# service that does `payload.model_dump()` to write a row would persist a signed,
+# EXPIRING URL as if it were the object's identity. This guard exists because the
+# author of this file made exactly that mistake while writing it - a regex meant
+# for FeedbackRead.context matched FeedbackCreate.context instead, signing the
+# request model and leaving the response one bare.
+# --------------------------------------------------------------------------- #
+
+_SIGNERS = (sign_object_uri, sign_embedded_object_uris)
+
+
+def _request_body_models() -> list:
+    app = create_app()
+
+    def walk_routes(routes):
+        for r in routes:
+            if isinstance(r, APIRoute):
+                yield r
+            sub = getattr(r, "routes", None)
+            if sub:
+                yield from walk_routes(sub)
+            orig = getattr(r, "original_router", None)
+            if orig is not None:
+                yield from walk_routes(orig.routes)
+
+    seen: set = set()
+    models: list = []
+    queue: list = []
+    for route in walk_routes(app.routes):
+        body = getattr(route, "body_field", None)
+        if body is None:
+            continue
+        queue.extend(_referenced_models(body.field_info.annotation, seen))
+    while queue:
+        m = queue.pop()
+        models.append(m)
+        for f in m.model_fields.values():
+            queue.extend(_referenced_models(f.annotation, seen))
+    return models
+
+
+def test_the_request_guard_can_see_something():
+    models = _request_body_models()
+    assert len(models) >= 10, f"only found {len(models)} request body models"
+
+
+def test_no_request_body_field_carries_a_signing_serializer():
+    signed = []
+    for model in _request_body_models():
+        for name, field in model.model_fields.items():
+            if any(
+                isinstance(m, PlainSerializer) and m.func in _SIGNERS
+                for m in field.metadata
+            ):
+                signed.append(f"{model.__name__}.{name}")
+
+    assert not signed, (
+        "These REQUEST body fields would be signed on model_dump(), which writes "
+        "an expiring URL into the database. Sign the matching *Read schema "
+        "instead:\n  " + "\n  ".join(sorted(set(signed)))
     )

@@ -172,3 +172,56 @@ app long enough to see it.
 app today? If it does, some path other than `toPublicUrl` is serving it and that
 path needs finding. PR-1 is correct either way, but the answer decides whether
 anything is still broken for customers.
+
+
+## ✅ THE OWED OBSERVATION IS ANSWERED — 2026-08-18, by the owner, in the app
+
+Signed in, against prod:
+
+| surface | path | result |
+|---|---|---|
+| inspection report PDF | `object_url` -> S3 direct | **`AccessDenied`** (real key, `terranova-prod-storage-x7k9p2/sites/754ac23a.../inspections/9...`) |
+| EPC punch list | `api_pdf` -> `/api/v1/inspections/{id}/punch-list.pdf` | **renders** |
+
+⇒ **No other path serves reports.** There is no `FileResponse`/`StreamingResponse`
+anywhere in `app/api/v1/`, and `document_service` marks inspection reports as the
+ONLY `object_url` kind — punch lists, invoices and quotes are all `api_pdf`. That
+is why the documents hub has been half-working rather than obviously broken, and
+why nothing errored server-side: the API returns 200 with a well-formed URL and
+the failure happens in the browser, against a different host.
+
+⇒ **Report downloads, defect photos and ortho downloads have been broken in
+production since the bucket was scoped on 2026-07-11** — roughly five weeks.
+
+## 🔴 The field-photo gap PR-1 nearly shipped
+
+Checking the defect surface found a hole in PR-1 itself, and it is the more
+useful finding: **a URL does not have to live in a `*_url` field to reach the
+browser.**
+
+`upload_defect_photo` (`defect_service.py:947`) does not write
+`thermal_image_url`. It appends to `correlation_notes` — a bare `list` of JSONB
+notes — an entry shaped `{"kind": "field_photo", "url": "s3://..."}`, which
+`defects/[id]/page.tsx` and `field-bottom-sheet.tsx` pull out and render.
+
+`correlation_notes` does not end in `_url`, so the name-based guard walked
+straight past it. PR-1's first cut signed the defect's thermal and RGB images and
+left the field photos beside them unsigned.
+
+**The fix generalises rather than patching the one field.**
+`sign_embedded_object_uris` recursively signs any `s3://` string inside a JSON
+payload, matched on the URI SCHEME rather than on a key called `url`, and it is
+applied to ALL 8 untyped containers a response model exposes — not the subset
+someone has reasoned is safe. The walk is a no-op on a payload with no object in
+it, so blanket application costs nothing and removes the invitation to reason
+wrongly.
+
+🔑 **And a SYMMETRIC guard now exists, because writing this fix caused the exact
+bug it guards.** A regex meant for `FeedbackRead.context` matched
+`FeedbackCreate.context`; the blanket edit then also signed `AssetCreate.metadata`,
+`SiteCreate.settings`, `SubOrgCreate.settings` and `OrganizationCreate.settings`.
+Signing a REQUEST body is not a missed protection, it is data corruption — a
+service doing `payload.model_dump()` would persist an expiring URL as the
+object's identity. `test_no_request_body_field_carries_a_signing_serializer`
+enumerates every route's body model and fails on any signed field. It caught all
+five; none reached CI.

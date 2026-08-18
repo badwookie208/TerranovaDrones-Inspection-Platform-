@@ -120,6 +120,35 @@ def sign_object_uri(uri: Optional[str]) -> Optional[str]:
     return signed
 
 
+def sign_embedded_object_uris(value):
+    """Recursively sign every ``s3://`` string inside an UNTYPED JSON payload.
+
+    🔴 WHY THIS EXISTS. The ``*_url`` rule enforced by ``SignedObjectUrl`` is a
+    rule about FIELD NAMES, and a URL does not have to live in a field to reach
+    the browser. ``DefectRead.correlation_notes`` is a bare ``list`` of JSONB
+    notes, and a field-tech photo is stored inside it as
+    ``{"kind": "field_photo", "url": "s3://..."}``. Two frontend call sites
+    (``defects/[id]/page.tsx``, ``field-bottom-sheet.tsx``) pull those URLs out
+    and render them. A name-based guard walks straight past that, so the first
+    version of this module shipped signing for defect images while leaving the
+    field photos beside them unsigned.
+
+    Applied to EVERY untyped container a response model exposes, rather than to
+    the ones somebody has reasoned are safe: the walk is a no-op on a payload
+    with no ``s3://`` string in it, so signing all of them costs nothing and
+    removes the standing invitation to reason wrongly. It matches on the URI
+    SCHEME, not on a key called ``url``, so a note that stores its object under
+    any other key is covered too.
+    """
+    if isinstance(value, str):
+        return sign_object_uri(value)
+    if isinstance(value, list):
+        return [sign_embedded_object_uris(v) for v in value]
+    if isinstance(value, dict):
+        return {k: sign_embedded_object_uris(v) for k, v in value.items()}
+    return value
+
+
 #: Field type for a URL that may point at a confidential object. Serialization —
 #: NOT validation — so it can never rewrite an INBOUND value: `DefectBase` and
 #: `InspectionBase` are shared by the Create/Update request bodies, and a
@@ -128,3 +157,9 @@ SignedObjectUrl = Annotated[str, PlainSerializer(sign_object_uri, return_type=st
 OptionalSignedObjectUrl = Annotated[
     Optional[str], PlainSerializer(sign_object_uri, return_type=Optional[str])
 ]
+
+
+#: Field types for the untyped JSON containers a response model exposes. Every
+#: one of them can carry an object URI; see `sign_embedded_object_uris`.
+SignedJsonList = Annotated[list, PlainSerializer(sign_embedded_object_uris, return_type=list)]
+SignedJsonDict = Annotated[dict, PlainSerializer(sign_embedded_object_uris, return_type=dict)]

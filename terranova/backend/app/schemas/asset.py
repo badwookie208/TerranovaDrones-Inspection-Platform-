@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from app.core.object_urls import SignedJsonDict
 
 
 class AssetBase(BaseModel):
@@ -28,6 +29,10 @@ class AssetUpdate(BaseModel):
 
 class AssetRead(AssetBase):
     model_config = ConfigDict(from_attributes=True)
+    # Redeclared from the Base purely to attach signing to the READ path.
+    # The Base is also inherited by the Create/Update REQUEST bodies, where
+    # signing would persist an expiring URL into the database.
+    metadata: SignedJsonDict = Field(default_factory=dict)
     id: UUID
     site_id: UUID
     created_at: datetime

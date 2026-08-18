@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.object_urls import OptionalSignedObjectUrl
+from app.core.object_urls import SignedJsonDict
 
 
 class InspectionBase(BaseModel):
@@ -98,7 +99,7 @@ class InspectionRead(InspectionBase):
     orthomosaic_thermal_url: OptionalSignedObjectUrl
     orthomosaic_rgb_url: OptionalSignedObjectUrl
     raw_imagery_url: OptionalSignedObjectUrl
-    processing_log: dict
+    processing_log: SignedJsonDict
     created_at: datetime
     updated_at: datetime
     # Optional counts populated by `list_for_org` for list views (defect /

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import GeoPoint
 from app.core.object_urls import OptionalSignedObjectUrl
+from app.core.object_urls import SignedJsonList
 
 
 class AssetCrumb(BaseModel):
@@ -69,7 +70,7 @@ class DefectRead(DefectBase):
     rgb_image_url: OptionalSignedObjectUrl = None
     id: UUID
     inspection_id: UUID
-    correlation_notes: list
+    correlation_notes: SignedJsonList
     acknowledged_at: datetime | None
     acknowledged_by: UUID | None
     resolved_at: datetime | None

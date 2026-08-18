@@ -20,6 +20,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
+from app.core.object_urls import SignedJsonDict
 
 
 Vertical = Literal["solar", "substation"]
@@ -161,7 +162,7 @@ class QuoteRead(BaseModel):
     customer_company: str | None
     customer_location: str
     vertical: str
-    inputs: dict
+    inputs: SignedJsonDict
     tier_base_amount_usd: Decimal
     total_amount_usd: Decimal
     status: str
