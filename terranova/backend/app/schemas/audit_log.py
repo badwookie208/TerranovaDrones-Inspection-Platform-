@@ -10,6 +10,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
+from app.core.object_urls import SignedJsonDict
 
 
 class AuditLogRead(BaseModel):
@@ -26,7 +27,7 @@ class AuditLogRead(BaseModel):
     action: str
     status_code: int
     request_id: str | None
-    extra: dict
+    extra: SignedJsonDict
 
     model_config = {"from_attributes": True}
 

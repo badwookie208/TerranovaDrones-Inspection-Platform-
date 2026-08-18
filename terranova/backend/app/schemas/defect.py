@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import GeoPoint
+from app.core.object_urls import OptionalSignedObjectUrl
+from app.core.object_urls import SignedJsonList
 
 
 class AssetCrumb(BaseModel):
@@ -61,9 +63,14 @@ class DefectUpdate(BaseModel):
 
 class DefectRead(DefectBase):
     model_config = ConfigDict(from_attributes=True)
+    # Redeclared from DefectBase purely to attach signing to the READ path.
+    # DefectBase is also inherited by DefectCreate, and signing there would
+    # persist an expiring URL into the database.
+    thermal_image_url: OptionalSignedObjectUrl = None
+    rgb_image_url: OptionalSignedObjectUrl = None
     id: UUID
     inspection_id: UUID
-    correlation_notes: list
+    correlation_notes: SignedJsonList
     acknowledged_at: datetime | None
     acknowledged_by: UUID | None
     resolved_at: datetime | None

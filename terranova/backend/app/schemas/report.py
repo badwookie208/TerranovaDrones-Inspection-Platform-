@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
+from app.core.object_urls import SignedObjectUrl
 
 
 class ReportRead(BaseModel):
@@ -11,7 +12,7 @@ class ReportRead(BaseModel):
     id: UUID
     inspection_id: UUID
     version: int
-    pdf_url: str
+    pdf_url: SignedObjectUrl
     generated_by: UUID | None
     template_version: str | None
     created_at: datetime

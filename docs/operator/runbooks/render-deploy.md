@@ -137,18 +137,21 @@ app storage where **only the org-logo prefix is public**.
   readable. Everything customer-confidential lives under `sites/` and must not
   be. **Never widen the Resource to `/*`.**
 
-**⚠️ PREREQUISITE — read before scoping an EXISTING deployment.** The frontend
-currently builds **unsigned** object URLs (`frontend/src/lib/storage-url.ts`
-concatenates `${NEXT_PUBLIC_S3_PUBLIC_URL}/{bucket}/{key}` and signs nothing),
-and there is **no presigning anywhere in the backend** — `grep -rn
-"presign\|generate_presigned\|signed_url" terranova/backend` returns zero hits.
-Nine frontend call sites read customer objects this way: report PDFs, defect
-photos, orthomosaic downloads and the documents hub.
+**✅ PREREQUISITE SATISFIED — presigning shipped.** This block used to warn that
+nothing in the backend signed anything, so scoping the bucket would break
+report/photo/ortho display. That is no longer true. The API now returns
+short-lived presigned HTTPS URLs for every confidential object
+(`app/core/object_urls.py`; expiry `SIGNED_URL_EXPIRY_SECONDS`, 15 min), and
+`orgs/*` logos are deliberately left unsigned because this policy makes them
+public. A guard test walks every route's response model and fails on any
+`*_url` field that is neither signed nor explicitly allow-listed, so a new
+confidential URL cannot quietly ship unsigned.
 
 ⇒ On a NEW deployment, apply the scoped policy above from the start.
-⇒ On an EXISTING deployment, applying it will **break report/photo/ortho
-display** until presigned URLs ship. Security fix and presigning are one
-change, not two — see `docs/scoping/presigned-object-urls-2026-08-12.md`.
+⇒ On an EXISTING deployment, the scoped policy is now safe to apply — and per
+`docs/scoping/presigned-object-urls-2026-08-12.md` the live bucket was already
+scoped on 2026-07-11, which is why customer files were failing to load rather
+than leaking. Verify with the real-key probe below.
 
 **Verify the scoping actually took effect** (no credentials needed — run it
 signed out, from anywhere):

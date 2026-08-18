@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
+from app.core.object_urls import OptionalSignedObjectUrl
 
 
 class InverterDataIngestResult(BaseModel):
@@ -23,7 +24,7 @@ class CorrelationDefectRef(BaseModel):
     defect_code: str
     affected_modules: int
     estimated_annual_loss_usd: float | None
-    thermal_image_url: str | None
+    thermal_image_url: OptionalSignedObjectUrl
 
 
 class ProductionPoint(BaseModel):

@@ -12,6 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
+from app.core.object_urls import SignedObjectUrl
 
 DocumentKind = Literal["report", "invoice", "quote", "punch_list"]
 
@@ -32,7 +33,7 @@ class DocumentRow(BaseModel):
     inspection_id: UUID | None = None
     status: str | None = None
     version: int | None = None
-    download_url: str
+    download_url: SignedObjectUrl
     download_kind: DownloadKind
 
 

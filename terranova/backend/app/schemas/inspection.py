@@ -4,6 +4,8 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+from app.core.object_urls import OptionalSignedObjectUrl
+from app.core.object_urls import SignedJsonDict
 
 
 class InspectionBase(BaseModel):
@@ -91,10 +93,13 @@ class InspectionRead(InspectionBase):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     site_id: UUID
-    orthomosaic_thermal_url: str | None
-    orthomosaic_rgb_url: str | None
-    raw_imagery_url: str | None
-    processing_log: dict
+    # Signed on the READ schema only. InspectionBase carries the same three
+    # fields and is inherited by InspectionCreate/InspectionUpdate, where a
+    # signed, expiring URL would be written straight into the database.
+    orthomosaic_thermal_url: OptionalSignedObjectUrl
+    orthomosaic_rgb_url: OptionalSignedObjectUrl
+    raw_imagery_url: OptionalSignedObjectUrl
+    processing_log: SignedJsonDict
     created_at: datetime
     updated_at: datetime
     # Optional counts populated by `list_for_org` for list views (defect /
