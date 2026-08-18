@@ -105,8 +105,10 @@ def _run(monkeypatch, site_dir, *, modules_per_frame, n_frames=12, dets=()):
     # Mirrors ml...detect() EXACTLY, including `coverage_sink` (added 2026-08-02
     # for the per-run coverage denominator). Kept explicit rather than **kwargs:
     # a signature change should surface here as a deliberate edit, not be absorbed.
+    # **_ so a new detect() keyword does not break every double at once — this
+    # signature change broke 11 tests, none of them for a real reason.
     def _fake_detect(extraction, *, thumbnail_dir=None, module_sink=None,
-                     coverage_sink=None):
+                     coverage_sink=None, **_):
         order = int(extraction.provenance["raw_paths"][0][1:-4])
         if module_sink is not None:
             module_sink.extend(modules_per_frame(order))

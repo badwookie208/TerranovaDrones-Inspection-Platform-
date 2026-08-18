@@ -56,6 +56,24 @@ logger = logging.getLogger(__name__)
 #: matching the 2W Permian site plan's module_wp=400. The RATIO is what matters
 #: — it converts a measured row depth into a pitch without needing the GSD.
 MODULE_LONG_M = 2.28
+
+
+def _dims(module_dims: "Optional[tuple[float, float]]") -> tuple[float, float]:
+    """``(short_m, long_m)`` for this site, or the platform constants.
+
+    🔴 The RATIO drives the pitch that subdivides a row into modules, and
+    ``ModuleCrop.module_key`` — hence ``module_id``, hence the review queue's
+    adjudication re-key — is an INDEX produced by that subdivision. Measured
+    2026-08-18: a 0.088% ratio change (2.278 vs 2.28) re-indexed modules on 1 of
+    60 block-087 frames. Changing these for an existing site silently re-points
+    its labels; it is not a cosmetic config knob.
+    """
+    if not module_dims:
+        return MODULE_SHORT_M, MODULE_LONG_M
+    short_m, long_m = module_dims
+    if not (short_m and long_m) or short_m <= 0 or long_m <= 0:
+        return MODULE_SHORT_M, MODULE_LONG_M
+    return float(short_m), float(long_m)
 MODULE_SHORT_M = 1.13
 
 #: Ignore mask blobs smaller than this (px). Below it we are slicing speckle.
@@ -327,7 +345,9 @@ def estimate_row_period_px(
     return float(k + lo), float(window[k])
 
 
-def derive_pitch_px(rects: list[tuple]) -> Optional[float]:
+def derive_pitch_px(rects: list[tuple],
+                    module_dims: Optional[tuple[float, float]] = None,
+                    ) -> Optional[float]:
     """Module pitch along a row, in px, from the frame's own geometry.
 
     Uses the **median** row depth across the frame: an individual row clipped at
@@ -347,11 +367,14 @@ def derive_pitch_px(rects: list[tuple]) -> Optional[float]:
     if depths.size == 0:
         return None
     row_depth = float(np.median(depths))
-    return row_depth * (MODULE_SHORT_M / MODULE_LONG_M)
+    short_m, long_m = _dims(module_dims)
+    return row_depth * (short_m / long_m)
 
 
 def module_crops_from_mask(mask: np.ndarray,
-                           *, gsd_m_per_px: Optional[float] = None) -> list[ModuleCrop]:
+                           *, gsd_m_per_px: Optional[float] = None,
+                           module_dims: Optional[tuple[float, float]] = None,
+                           ) -> list[ModuleCrop]:
     """Panel-row mask -> per-module oriented boxes.
 
     ``gsd_m_per_px`` is the frame's ground sample distance. It is **not** used to
@@ -366,7 +389,7 @@ def module_crops_from_mask(mask: np.ndarray,
     exactly that).
     """
     rects = plausible_rows(_row_rects(mask), gsd_m_per_px)
-    pitch = derive_pitch_px(rects)
+    pitch = derive_pitch_px(rects, module_dims)
     if pitch is None or pitch < 2.0:
         if rects:
             logger.warning(
@@ -423,7 +446,9 @@ def crop_box_px(crop: ModuleCrop) -> list[tuple[float, float]]:
     return [(float(x), float(y)) for x, y in box]
 
 
-def crop_gsd_m_per_px(out_hw: tuple[int, int] = (256, 256)) -> float:
+def crop_gsd_m_per_px(out_hw: tuple[int, int] = (256, 256),
+                      module_dims: Optional[tuple[float, float]] = None,
+                      ) -> float:
     """Effective GSD of a module crop, for area computations only.
 
     ``crop_to_array`` warps a MODULE_LONG_M × MODULE_SHORT_M module onto a
@@ -435,7 +460,8 @@ def crop_gsd_m_per_px(out_hw: tuple[int, int] = (256, 256)) -> float:
 
     Do not reuse this for a distance, a length, or a projection.
     """
-    return float(np.sqrt(MODULE_LONG_M * MODULE_SHORT_M / (out_hw[0] * out_hw[1])))
+    short_m, long_m = _dims(module_dims)
+    return float(np.sqrt(long_m * short_m / (out_hw[0] * out_hw[1])))
 
 
 def crop_to_array(temp_array: np.ndarray, crop: ModuleCrop,

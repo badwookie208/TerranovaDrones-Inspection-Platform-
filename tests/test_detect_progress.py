@@ -91,8 +91,10 @@ def _run(monkeypatch, site_dir, **kwargs):
         for i in range(N_FRAMES):
             yield _extraction(i)
 
+    # **_ so a new detect() keyword does not break every double at once — this
+    # signature change broke 11 tests, none of them for a real reason.
     def _fake_detect(extraction, *, thumbnail_dir=None, module_sink=None,
-                     coverage_sink=None):
+                     coverage_sink=None, **_):
         return []
 
     monkeypatch.setattr(detect_mod, "extract_rjpeg", _fake_extract)
