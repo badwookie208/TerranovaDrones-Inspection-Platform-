@@ -58,6 +58,7 @@ from .cluster import (
     ClusteredAnomaly,
     cluster_anomalies,
     derive_spatial_tolerance_m,
+    read_module_width_m,
     read_rtk_info,
 )
 from .detect import _is_publishable_model_version
@@ -355,7 +356,10 @@ def _apply_clustering(
     non-RTK count label onto ``summary.json``.
     """
     rtk_info = _read_rtk_info(site_dir)
-    spatial_tolerance_m, tolerance_basis = derive_spatial_tolerance_m(rtk_info)
+    # Per-site module width (site.toml [array].module_width_m), None -> the
+    # platform default, so a site without the key clusters exactly as before.
+    spatial_tolerance_m, tolerance_basis = derive_spatial_tolerance_m(
+        rtk_info, read_module_width_m(site_dir))
 
     try:
         clusters = cluster_anomalies(classified, spatial_tolerance_m=spatial_tolerance_m)

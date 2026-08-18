@@ -187,7 +187,14 @@ def derive_tolerance_band_m(
     status = str(basis.get("rtk_status", "unknown"))
 
     if status == "rtk" and isinstance(accuracy, (int, float)) and accuracy > 0:
-        lo = max(MODULE_WIDTH_M, float(tolerance_m) - float(accuracy))
+        # The floor is the SITE's module width when the basis carries one
+        # (derive_spatial_tolerance_m puts it there), else the platform default.
+        # Read from the basis rather than re-reading site.toml so the band and
+        # the tolerance it brackets can never be floored at different widths.
+        floor = basis.get("module_width_m")
+        if not isinstance(floor, (int, float)) or isinstance(floor, bool) or floor <= 0:
+            floor = MODULE_WIDTH_M
+        lo = max(float(floor), float(tolerance_m) - float(accuracy))
         hi = float(tolerance_m) + float(accuracy)
         return lo, hi, "rtk_accuracy_band"
     return NO_RTK_ERROR_BAND_M[0], NO_RTK_ERROR_BAND_M[1], "consumer_gps_band"
