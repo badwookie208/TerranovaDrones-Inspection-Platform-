@@ -84,6 +84,18 @@ DEFAULT_SPATIAL_TOLERANCE_M: float = 2.0
 #: is intentionally pure-Python / no-IO / never-raises (see module
 #: docstring above), and importing ``ml.inference.solar.thermal`` pulls in
 #: numpy/shapely for a single float. Keep in sync if MODULE_SHORT_M moves.
+#:
+#: ⚠️ THIS IS A PLATFORM GLOBAL DERIVED FROM A DIFFERENT SITE. 1.13 m comes from
+#: the IRSAD hand-labelled polygons, not from any customer array, and every site
+#: silently inherits it — cluster tolerance, count stability and YoY matching all
+#: key on it. A site whose modules are a different size gets this one anyway, and
+#: nothing says so. See docs/scoping/multi-site-generalisation.md on
+#: site-specific constants that are invisible and fail OPEN.
+#: ⏭️ ``[array].module_width_m`` now exists in site.toml (added 2026-08-17 for the
+#: tracker-tilt work) and is the right source once a datasheet replaces the
+#: inferred value there. Deliberately NOT wired up yet: this constant is
+#: load-bearing for count stability and YoY, so it wants its own change with its
+#: own evidence, not a drive-by.
 MODULE_WIDTH_M: float = 1.13
 
 #: Tolerance (metres) for a run whose GPS geolocation is NOT RTK-derived —
