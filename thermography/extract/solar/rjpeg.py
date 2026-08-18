@@ -142,9 +142,38 @@ from . import quality
 #:      to the module normal (pitch AND azimuth matching the tracker), or near
 #:      solar noon when the tilt passes through zero; and the site's mounting
 #:      type belongs in site.toml so this cannot be assumed again.
-#:      ⚠️ The tilt angle at the time of these flights has NOT been measured —
-#:      it needs the tracker row spacing and module dimensions. Do not assume it
-#:      is small;
+#:      ✅ MEASURED 2026-08-17, and it is NOT small. The projected row width
+#:      (module width x cos(tilt)) was read off the segmenter mask in METRES
+#:      across seven flights. It is fixed hardware, so its variation IS
+#:      cos(tilt) varying:
+#:          087a/b/c mapping 2.125 / 2.123 / 2.149 m  (74 rows, three sorties)
+#:          007 pairing      2.046 m (sd 0.212, tightest)
+#:          004 hover        1.697 m
+#:          006 ladder       1.615 m (sd 0.808, noisy)
+#:      A 1.33x spread in a dimension that cannot physically change ⇒ THE
+#:      TRACKERS ARE ROTATING and each flight was off-normal by a DIFFERENT
+#:      angle. The three mapping sorties agree, so tilt held roughly constant
+#:      through the block-087 flight.
+#:      Taking the module width as 2.278 m — inferred from the 1.13 m along-row
+#:      module pitch this codebase uses throughout, i.e. a standard
+#:      1.134 x 2.278 m module mounted portrait across the rotation axis — the
+#:      off-nadir angles are ~21 deg (087 mapping), ~26 deg (007), ~42 deg (004),
+#:      ~45 deg (006).
+#:      ⚠️ THE ABSOLUTE SCALE IS ONE ASSUMPTION DEEP: the relative variation is
+#:      measured, the module width is INFERRED, not read off a datasheet. The
+#:      NEXTracker model or a module datasheet would settle it, and site.toml
+#:      should carry both.
+#:      ⇒ PRACTICAL READING: at ~21 deg the IEC perpendicular emissivity band
+#:      (0.85-0.90) still roughly holds, so the block-087 MAPPING flight is
+#:      defensible on this axis. The PAIRINGS are the problem — 26-45 deg is
+#:      where emissivity starts falling away from the assumed 0.88, and that is
+#:      exactly where every contact-probe comparison was taken.
+#:      ⛔ Two measurement approaches failed first and should not be retried:
+#:      whole-frame mask COVERAGE is confounded by how much open ground is in
+#:      view (the hovers sit near the array edge), and a nearest-neighbour ROW
+#:      PITCH estimator returned ~190 px at every altitude — 5.75 m at 22.9 m and
+#:      5.10 m at 20.5 m for the same fixed hardware, i.e. it was measuring frame
+#:      geometry, not the array. Only the projected WIDTH IN METRES is sound;
 #:   2. 🔴 agreement with the SAWTOOTH MEAN, not with individual frames.
 #:      REWRITTEN 2026-08-12, because the previous wording was unsatisfiable: it
 #:      asked for agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K "over
