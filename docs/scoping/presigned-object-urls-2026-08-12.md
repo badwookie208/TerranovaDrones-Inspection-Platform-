@@ -1,7 +1,13 @@
 # Presigned object URLs — stop serving customer deliverables from a public bucket
 
-**Status:** **SCOPED, not started.** Blocked on one owner observation (below) and
-then on owner sign-off for the arc.
+**Status:** **PR-1 BUILT 2026-08-18.** The backend now mints presigned GETs; see
+"What PR-1 shipped" below. PR-2 (frontend) turned out to need NO code — and PR-3
+(scope the bucket) was already true before this arc opened. One owner
+observation is still owed (below).
+
+⚠️ **READ THE SEVERITY INVERSION BELOW BEFORE QUOTING THIS ARC.** This is not
+"close a leak" — the leak branch was CLOSED on 2026-08-12. It is "make customer
+files reachable at all".
 **Date:** 2026-08-12
 **Domain:** `terranova/backend/app/ingestion/storage.py`, the API serialisers that
 emit `*_url` fields, `terranova/frontend/src/lib/storage-url.ts` + 9 call sites,
@@ -127,3 +133,42 @@ They ship together, in this order, or the deployment has an outage or a hole.
   instructed the whole-bucket public read that produces world (a).
 - `reference-terranova-platform` — records the `orgs/*`-scoped policy applied and
   logo-verified 2026-07-11, which is the evidence for world (b).
+
+
+## ✅ What PR-1 shipped (2026-08-18)
+
+`app/core/object_urls.py` — `sign_object_uri()` plus two Pydantic annotated
+types, and `S3Store.presigned_url()` / `LocalStore.presigned_url()`.
+
+**Signing is a SERIALIZER, not a validator, and that is load-bearing.**
+`DefectBase` and `InspectionBase` carry `*_url` fields and are inherited by the
+Create/Update *request* bodies. A validator there would have written a signed,
+expiring URL into the database on every write. The read schemas redeclare the
+fields instead; a test asserts `DefectCreate` / `InspectionUpdate` dump the raw
+value.
+
+**The authorisation requirement this memo raised is satisfied structurally.**
+The memo warned that moving authorisation to mint time could make a signed URL a
+capability leak of its own. Signing happens during response serialisation, which
+is only reached *after* the endpoint's existing org-scoping check has run and
+decided this caller may see this row. The org check therefore gates the
+signature — there is no endpoint that signs an arbitrary caller-supplied key,
+and none should be added.
+
+**Coverage was ENUMERATED, not grepped.** Walking every route's response model
+found **9** `*_url` fields — 8 now signed, 1 (`OrganizationRead.logo_url`) public
+by policy. The earlier grep over `schemas/*.py` over-counted: several `*_url`
+fields live only on ingest/request models and must never be signed.
+
+**PR-2 needs no frontend change.** `toPublicUrl` already returns any `http(s)`
+value unchanged, so a presigned URL passes straight through. The expiry caveat
+this memo raised still stands and is NOT addressed: a URL minted into a
+long-lived `<img>`/`<iframe>` or cached by TanStack Query goes stale after
+`SIGNED_URL_EXPIRY_SECONDS`. The failure mode is a broken image an hour into a
+session, and the fix is a refetch path — worth doing once someone has sat in the
+app long enough to see it.
+
+⏭️ **STILL OWED, unchanged by this PR:** does a report PDF actually render in the
+app today? If it does, some path other than `toPublicUrl` is serving it and that
+path needs finding. PR-1 is correct either way, but the answer decides whether
+anything is still broken for customers.

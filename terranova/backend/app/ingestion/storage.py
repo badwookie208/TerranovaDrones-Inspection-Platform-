@@ -15,6 +15,8 @@ class ObjectStore(Protocol):
 
     def delete(self, dest_key: str) -> None: ...
 
+    def presigned_url(self, dest_key: str, *, expires_in: int) -> str | None: ...
+
 
 class S3Store:
     """boto3-backed S3 / MinIO uploader."""
@@ -65,6 +67,20 @@ class S3Store:
         # delete_object is idempotent — no error if the key is already gone.
         self._client.delete_object(Bucket=self._bucket, Key=dest_key)
 
+    def presigned_url(self, dest_key: str, *, expires_in: int) -> str | None:
+        """A time-limited HTTPS URL for ``dest_key``.
+
+        Purely local: botocore computes a SigV4 signature without contacting S3,
+        so this is cheap enough to call per-field on a response. It also does not
+        check that the key EXISTS — a signed URL for a missing object signs fine
+        and 404s when fetched, which is the same thing the unsigned URL did.
+        """
+        return self._client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self._bucket, "Key": dest_key},
+            ExpiresIn=expires_in,
+        )
+
 
 class LocalStore:
     """Filesystem-backed store; returns `file://` URIs. Used in tests and
@@ -84,6 +100,12 @@ class LocalStore:
 
     def delete(self, dest_key: str) -> None:
         (self.root / dest_key).unlink(missing_ok=True)
+
+    def presigned_url(self, dest_key: str, *, expires_in: int) -> str | None:
+        """Always None — a ``file://`` URI cannot be signed or fetched by a
+        browser. Callers treat None as "leave the URI alone", which keeps dev and
+        test behaviour exactly as it was."""
+        return None
 
 
 def make_store_from_settings() -> ObjectStore:
