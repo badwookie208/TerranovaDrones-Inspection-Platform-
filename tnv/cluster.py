@@ -46,6 +46,7 @@ audit emit.
 from __future__ import annotations
 
 import json
+import logging
 import math
 
 from dataclasses import dataclass, field
@@ -53,6 +54,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tnv.yoy.anomaly_matcher import _haversine_m
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from tnv.classify import ClassifiedAnomaly
@@ -97,6 +100,12 @@ DEFAULT_SPATIAL_TOLERANCE_M: float = 2.0
 #: load-bearing for count stability and YoY, so it wants its own change with its
 #: own evidence, not a drive-by.
 MODULE_WIDTH_M: float = 1.13
+
+#: Sanity bounds for a per-site override. A PV module is not 5 cm and not 8 m
+#: across; anything outside this is a typo or a unit error, and passing it
+#: through would silently wreck clustering rather than fail.
+_MIN_PLAUSIBLE_MODULE_WIDTH_M: float = 0.30
+_MAX_PLAUSIBLE_MODULE_WIDTH_M: float = 3.00
 
 #: Tolerance (metres) for a run whose GPS geolocation is NOT RTK-derived —
 #: a ``[rtk_gate] bypass=true`` flight (``rtk_absent_acknowledged``), a
@@ -175,8 +184,15 @@ class ClusteredAnomaly:
     centroid_lon: float
 
 
+def _width(module_width_m: float | None) -> float:
+    """The site's module width, or the platform default. One place, so a caller
+    that forgets to pass it degrades to today's behaviour rather than to 0."""
+    return MODULE_WIDTH_M if module_width_m is None else float(module_width_m)
+
+
 def derive_yoy_tolerance_m(
     current_rtk: dict | None, prior_rtk: dict | None,
+    module_width_m: float | None = None,
 ) -> tuple[float, dict]:
     """Dedup tolerance for matching anomalies ACROSS two inspections.
 
@@ -205,9 +221,9 @@ def derive_yoy_tolerance_m(
     non-RTK pair (~2.8 m). That default predates any RTK-awareness here; no location
     has yet had two inspections on different dates, so nothing existing changes.
     """
-    cur_t, cur_b = derive_spatial_tolerance_m(current_rtk)
-    pri_t, pri_b = derive_spatial_tolerance_m(prior_rtk)
-    combined = max(MODULE_WIDTH_M, math.sqrt(cur_t ** 2 + pri_t ** 2))
+    cur_t, cur_b = derive_spatial_tolerance_m(current_rtk, module_width_m)
+    pri_t, pri_b = derive_spatial_tolerance_m(prior_rtk, module_width_m)
+    combined = max(_width(module_width_m), math.sqrt(cur_t ** 2 + pri_t ** 2))
     return combined, {
         "yoy_tolerance_m": combined,
         "yoy_basis": "quadrature_of_both_inspections",
@@ -244,6 +260,43 @@ def read_rtk_info(site_dir: Path) -> dict | None:
     return rtk if isinstance(rtk, dict) else None
 
 
+def read_module_width_m(site_dir: Path) -> float | None:
+    """``[array].module_width_m`` from the site's ``site.toml``, or ``None``.
+
+    Mirrors :func:`read_rtk_info`: fail-soft, never raises, ``None`` on a
+    missing/malformed/absent key so callers fall back to :data:`MODULE_WIDTH_M`
+    and behave exactly as before.
+
+    🔴 Rejects a non-positive or absurd value rather than passing it through. A
+    module width of 0 would collapse the tolerance floor to nothing and merge
+    every detection in a frame into one cluster; a width of 100 would merge a
+    whole row. Both are more damaging than the default, so a nonsense entry is
+    treated as no entry.
+    """
+    path = Path(site_dir) / "site.toml"
+    if not path.is_file():
+        return None
+    try:
+        import tomllib
+
+        with open(path, "rb") as fh:
+            cfg = tomllib.load(fh)
+    except (OSError, ValueError):
+        return None
+    value = ((cfg.get("array") or {}) if isinstance(cfg, dict) else {}).get("module_width_m")
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    value = float(value)
+    if not (_MIN_PLAUSIBLE_MODULE_WIDTH_M <= value <= _MAX_PLAUSIBLE_MODULE_WIDTH_M):
+        logger.warning(
+            "site.toml [array].module_width_m = %s is outside the plausible "
+            "range %.2f-%.2f m; using the platform default %.2f m",
+            value, _MIN_PLAUSIBLE_MODULE_WIDTH_M, _MAX_PLAUSIBLE_MODULE_WIDTH_M,
+            MODULE_WIDTH_M)
+        return None
+    return value
+
+
 def yoy_tolerance_for_pair(
     current_site_dir: Path, prior_site_dir: Path,
 ) -> tuple[float, dict]:
@@ -269,8 +322,16 @@ def yoy_tolerance_for_pair(
     two places is what let them drift; this function is the fix, and new
     consumers must call it rather than re-deriving.
     """
+    # Both inspections are of the SAME location, so the module width should
+    # agree. If they do not, take the LARGER: the width is a tolerance FLOOR, and
+    # under-flooring merges two real modules into one finding, which is the
+    # damaging direction. A disagreement is a data problem worth seeing, not
+    # worth silently averaging.
+    widths = [w for w in (read_module_width_m(current_site_dir),
+                          read_module_width_m(prior_site_dir)) if w is not None]
     return derive_yoy_tolerance_m(
         read_rtk_info(current_site_dir), read_rtk_info(prior_site_dir),
+        max(widths) if widths else None,
     )
 
 
@@ -326,7 +387,9 @@ def cluster_anomalies(
     return clusters
 
 
-def derive_spatial_tolerance_m(rtk_info: dict | None) -> tuple[float, dict]:
+def derive_spatial_tolerance_m(
+    rtk_info: dict | None, module_width_m: float | None = None,
+) -> tuple[float, dict]:
     """Derive the per-run :func:`cluster_anomalies` tolerance from the
     run's RTK status (gap-review C5, owner decision 2026-07-25: gate
     customer deliverables on RTK).
@@ -345,7 +408,7 @@ def derive_spatial_tolerance_m(rtk_info: dict | None) -> tuple[float, dict]:
       - **RTK** (``status == "rtk"``) with a numeric
         ``aggregate_horizontal_accuracy_m``::
 
-            tolerance_m = max(MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER * accuracy_m)
+            tolerance_m = max(_width(module_width_m), RTK_TOLERANCE_ACCURACY_MULTIPLIER * accuracy_m)
 
         The :data:`MODULE_WIDTH_M` floor keeps two detections on the SAME
         module merging even when the receiver reports sub-centimetre
@@ -373,6 +436,7 @@ def derive_spatial_tolerance_m(rtk_info: dict | None) -> tuple[float, dict]:
     """
     _unknown_basis = {
         "tolerance_basis": "unknown",
+        "module_width_m": _width(module_width_m),
         "rtk_status": "unknown",
         "pose_count": 0,
         "aggregate_horizontal_accuracy_m": None,
@@ -390,10 +454,11 @@ def derive_spatial_tolerance_m(rtk_info: dict | None) -> tuple[float, dict]:
 
     if status == "rtk" and aggregate_h_acc is not None:
         tolerance = max(
-            MODULE_WIDTH_M, RTK_TOLERANCE_ACCURACY_MULTIPLIER * aggregate_h_acc
+            _width(module_width_m), RTK_TOLERANCE_ACCURACY_MULTIPLIER * aggregate_h_acc
         )
         return tolerance, {
             "tolerance_basis": "rtk",
+            "module_width_m": _width(module_width_m),
             "rtk_status": status,
             "pose_count": pose_count,
             "aggregate_horizontal_accuracy_m": aggregate_h_acc,
@@ -404,6 +469,7 @@ def derive_spatial_tolerance_m(rtk_info: dict | None) -> tuple[float, dict]:
         # to multiply, so fall back rather than fabricate one.
         return NO_RTK_SPATIAL_TOLERANCE_M, {
             "tolerance_basis": "rtk_no_accuracy_sample",
+            "module_width_m": _width(module_width_m),
             "rtk_status": status,
             "pose_count": pose_count,
             "aggregate_horizontal_accuracy_m": None,
