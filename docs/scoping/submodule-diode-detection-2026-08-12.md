@@ -1,7 +1,69 @@
 # Sub-module / bypass-diode detection — the 59% class
 
-**Status:** **SCOPED, not started.** Now on the critical path by owner decision
-(D-UNGATE2 → NO: no report ships until this lands).
+**Status:** **PR-1 DONE 2026-08-19 — and it moves the blocker.** On the critical
+path by owner decision (D-UNGATE2 → NO: no report ships until this lands).
+
+## 🔴 PR-1 RESULT: the class is IN THE IMAGERY. The DETECTOR is what cannot see it.
+
+Measured 2026-08-19, two passes.
+
+**(a) Over the 395 CONFIRMED defects** (the memo assumed zero existed; there are
+now 1,075 adjudications). Hot-area fraction of the module — the crop IS one
+module — at ≥ baseline+5 K:
+
+| hot fraction | n | |
+|---|---|---|
+| <5% (single-cell-ish) | 215 | |
+| 5–15% (a few cells) | 116 | |
+| 15–28% | 58 | |
+| **28–42% (~1/3, bypass diode)** | **5** | |
+| 42–58% | 1 | |
+| **58–75% (~2/3)** | **0** | |
+
+⇒ only **1.3%** of confirmed defects have sub-string geometry, median hot
+fraction **4.6%**. ⚠️ **A hypothesis worth recording as REFUTED:** 82% of
+confirmed defects are labelled `multi_cell_hotspot`, and it looked like the class
+might be hiding under that label. It is not — `multi_cell_hotspot` has a median
+hot fraction of 5.6%, genuinely a few cells.
+
+**(b) Over 9,092 MODULES, whether or not the head fired** — because
+`hotspot_unet` is trained on IRSAD + synthetic HOTSPOT tiles, so its blindness
+would look exactly like absence:
+
+| | |
+|---|---|
+| modules with ~1/3 hot | **115 = 1.26%** |
+| **Zeitview at this same site** | **1,155 / 115,276 = 1.00%** |
+| their ΔT | median 20.2 K; **82% ≥ the IEC 10 K floor** |
+
+⇒ **Two independent methods land within 0.26 points of each other.** The class is
+present at roughly the rate the market reports, and the detector surfaces almost
+none of it.
+
+### What that changes
+
+⛔ **The memo's PR-2 ("route candidates through the review queue") CANNOT WORK AS
+WRITTEN.** The queue is built from `hotspot_unet` detections, and these modules
+were never detected — they have no `detection_id`, no saved crops, no anomaly
+record. Labelling cannot fix a detector's blindness, because the candidates never
+reach the operator.
+
+⇒ The blocker is **not labels**. It is that nothing produces a candidate. PR-2
+must first MANUFACTURE queue items from the module scan.
+
+### ⚠️ What PR-1 does NOT establish
+
+`1.26%` is a **candidate** rate, not a fault rate. A contiguous ~1/3-module warm
+region is also consistent with a shadow edge, partial soiling, or a crop
+straddling a module boundary (registration is measured as imperfect — see
+`crop-registration-2026-08-12.md`). The agreement with Zeitview's 1.00% is
+suggestive, **not confirmation**. Only adjudication settles it.
+
+🔑 **Zero at 2/3 is unexplained.** A bypass-diode fault can be 1/3 or 2/3
+depending on how many diodes fail, and Zeitview's family includes half-module
+faults. Either 2/3 faults are genuinely rare here, or the heuristic misses them —
+a 2/3 region may merge with the module edge and be dropped. Do not treat the
+1/3-only result as the whole class.
 **Date:** 2026-08-12
 **Domain:** `ml/inference/solar/thermal/models/pattern_classifier.py`,
 `tnv/classify.py::PATTERN_TO_CLASS`, `config/iec_thresholds.toml`.
@@ -93,10 +155,67 @@ a sub-string-like geometry (1/3 or 2/3 of a module, contiguous)? A shape pass
 over `defect_bbox_crop_px` (now persisted, #643) plus module geometry. Output: a
 candidate count and a labelling queue. **No model.**
 
-**PR-2 — label them.** Route the candidates through the review queue so the
-operator's verdicts are the training labels. Requires the queue to accept a
-non-|ΔT| ranking — the same gap D-LOOP2 names in
-[[review-queue-learning-loop-2026-08-12]].
+**PR-2 — REWRITTEN 2026-08-19. Manufacture the candidates.** The original wording
+("route the candidates through the review queue") assumed candidates exist as
+detections. PR-1 showed they do not: these modules were never detected, so they
+have no `detection_id`, no crops and no anomaly record, and the queue is built
+from detections. Nothing to route.
+
+### 🔬 PR-2a — settle BLINDNESS vs UNDER-RANKING first. Cheap, and it decides the design.
+
+`uniform_anomaly` is the precedent for a rule-based pass that emits detections
+and reached `-prod`, and it exists because `HotspotUNet` is **structurally** blind
+to outages — its docstring: *"it is not that the number is too small, it is that
+no number is produced."*
+
+⚠️ **That has NOT been shown here, and the two cases differ.** An outage is
+uniformly warm so there is no internal structure to segment; a sub-string fault
+DOES have internal structure, and the head demonstrably fires on a few (5 of 395
+confirmed). So this may be **recall**, not blindness.
+
+**Measure:** of the 115 sub-string-geometry modules PR-1 found, how many carried
+ANY `hotspot_unet` detection?
+
+* **mostly none** ⇒ structural, and a rule-based emitter is the right answer
+  (the `uniform_anomaly` shape).
+* **mostly detected but withheld/mis-ranked** ⇒ the fix is downstream — a
+  classifier or a threshold — and building a new emitter would duplicate a head
+  that already sees them. That is the `pattern_classifier` mistake this memo
+  already warns about, one layer up.
+
+🔑 `pattern_classifier` cannot solve either case on its own: it REFINES existing
+detections, so it can relabel what was found and never surface what was not.
+
+### PR-2b — emit candidates (only if PR-2a says structural)
+
+* **Where:** `_detect_per_module` already iterates every module crop and has the
+  °C array in hand. A rule-based check alongside the head, not a second pass.
+* **Stage `-scaffold`.** Candidates MUST be unpublishable by construction;
+  `_is_publishable_model_version` gives that for free. This is the one case where
+  the scaffold taint is the desired behaviour rather than a trap.
+* **Volume is a real constraint.** 1.26% of 159,660 modules ≈ **2,000 candidates
+  per flight** against a review-queue cap of 500. Un-adjudicatable as-is, so
+  PR-2b owes a ranking and a cap, and must say what it dropped — a silent
+  truncation here would read as "that is all there were".
+* **Dedup by `module_id`** against detections the head already made, or the same
+  physical fault arrives twice under two model versions.
+* ⛔ **Do NOT score these with `artifact_rejector`.** It is trained exclusively on
+  `hotspot` head detections; sub-string candidates are out of distribution and
+  its scores would be confident nonsense. Its card says one site, one flight,
+  one head.
+
+### PR-2c — the constants must be DERIVED
+
+PR-1's heuristic used `baseline + 5 K` and a 28–42% area band. Both were chosen
+to make a measurement, not to ship. Re-derive them against adjudicated labels,
+and record what moves if they shift — the same discipline
+`ground-gate-ceiling-2026-08-13.md` applied to `_GROUND_FOOTPRINT_FRAC`, whose
+0.5 turned out to be 26x the observed signal.
+
+🔴 **Resolve the 2/3 gap before the band becomes the class definition.** PR-1
+found 115 modules at ~1/3 and **zero** at ~2/3. Either 2/3 faults are rare here,
+or the heuristic drops regions that merge with the module edge. Shipping a
+1/3-only definition would encode that gap as the truth.
 
 **PR-3 — train and evaluate.** Follow `module_segmenter`'s path
 (`adapt_permian_modules_to_npz.py` → `train_module_segmenter_permian.py`), which
