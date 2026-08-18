@@ -17,11 +17,14 @@ import pytest
 
 from tnv.review_queue import (
     ADJUDICATIONS_FILENAME,
+    WITHHELD_CAPTURE_REASON,
     REVIEW_QUEUE_FILENAME,
     TRIGGER_ALL_DELTA_T_RANKED,
     REJECTION_REASONS,
+    ReviewItem,
     _bbox_crop_px,
     _frame_name,
+    _is_withheld_from_deliverable,
     capture_review_queue,
     load_adjudications,
     load_review_queue,
@@ -640,3 +643,137 @@ def test_the_vocabulary_matches_the_detectors_own_gate_reasons():
             "gate no longer returns it — the two vocabularies have drifted"
         )
     assert set(REJECTION_REASONS) >= {"ground", "reflection", "shadow"}
+
+
+# --------------------------------------------------------------------------- #
+# withheld-finding capture on a PUBLISHABLE run
+#
+# A run can be publishable while individual findings are withheld (mixed model
+# stages, since 2026-08-06). Those withheld findings still need adjudication, and
+# capture_review_queue used to return None for the whole run.
+# --------------------------------------------------------------------------- #
+
+def _write_solar_detections(site_dir: Path, recs: list[dict]) -> None:
+    (_analysis_dir(site_dir) / "solar_detections.json").write_text(
+        json.dumps(recs, indent=2), encoding="utf-8"
+    )
+
+
+def _mixed_stage_site(tmp_path: Path, *, unpublishable: bool) -> Path:
+    """A run with one -prod finding (delivered) and one -candidate (withheld)."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=unpublishable, reasons=["r"] if unpublishable else [])
+    _write_anomalies(site, [_anom("shipped", 9.0), _anom("held", 4.0)])
+    _write_solar_detections(
+        site,
+        [
+            {"detection_id": "shipped", "model_version": "uniform_anomaly-0.3.0-prod"},
+            {"detection_id": "held", "model_version": "hotspot_unet-0.4.0-candidate"},
+        ],
+    )
+    return site
+
+
+def test_publishable_run_with_withheld_findings_captures_them(tmp_path):
+    """The regression this fix exists for: publishable run, withheld finding."""
+    site = _mixed_stage_site(tmp_path, unpublishable=False)
+
+    out = capture_review_queue(site)
+
+    assert out is not None, "withheld findings must still reach the review queue"
+    queue = load_review_queue(site)
+    assert [i.detection_id for i in queue.items] == ["held"]
+
+
+def test_publishable_run_captures_only_the_withheld_not_the_delivered(tmp_path):
+    """The -prod finding went to the customer; it is not what needs labels."""
+    site = _mixed_stage_site(tmp_path, unpublishable=False)
+
+    capture_review_queue(site)
+
+    ids = {i.detection_id for i in load_review_queue(site).items}
+    assert "shipped" not in ids
+
+
+def test_publishable_run_with_everything_delivered_still_captures_nothing(tmp_path):
+    """No withheld findings => genuinely nothing to learn from => no queue."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=False)
+    _write_anomalies(site, [_anom("a1", 6.0), _anom("a2", 8.0)])
+    _write_solar_detections(
+        site,
+        [
+            {"detection_id": "a1", "model_version": "uniform_anomaly-0.3.0-prod"},
+            {"detection_id": "a2", "model_version": "uniform_anomaly-0.3.0-prod"},
+        ],
+    )
+
+    assert capture_review_queue(site) is None
+    assert not (site / "review_queue").exists()
+
+
+def test_withheld_capture_records_why_the_items_are_there(tmp_path):
+    """The run passed the gate, so unpublishable_reasons is empty — the queue must
+    still explain itself to the operator rather than showing a blank reason list."""
+    site = _mixed_stage_site(tmp_path, unpublishable=False)
+
+    capture_review_queue(site)
+
+    assert load_review_queue(site).unpublishable_reasons == [WITHHELD_CAPTURE_REASON]
+
+
+def test_unpublishable_run_still_captures_delivered_items_too(tmp_path):
+    """Strictly additive: the pre-existing unpublishable path is UNCHANGED, and
+    still captures every item rather than filtering to the withheld ones."""
+    site = _mixed_stage_site(tmp_path, unpublishable=True)
+
+    capture_review_queue(site)
+
+    ids = {i.detection_id for i in load_review_queue(site).items}
+    assert ids == {"shipped", "held"}
+    assert load_review_queue(site).unpublishable_reasons == ["r"]
+
+
+# --------------------------------------------------------------------------- #
+# _is_withheld_from_deliverable
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize(
+    "model_version, expected_withheld",
+    [
+        ("hotspot_unet-0.4.0-candidate", True),
+        ("uniform_anomaly-0.3.0-prod", False),
+        ("a-0.1.0-prod+segment:b-0.2.0-prod", False),
+        ("a-0.1.0-prod+segment:b-0.2.0-candidate", True),
+        ("a-0.1.0-candidate+segment:b-0.2.0-prod", True),
+        ("something-shadow", True),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_is_withheld_from_deliverable(model_version, expected_withheld):
+    item = ReviewItem(detection_id="x", delta_t_c=1.0, model_version=model_version)
+    assert _is_withheld_from_deliverable(item) is expected_withheld
+
+
+def test_is_withheld_agrees_with_the_detect_gate_it_delegates_to():
+    """Anti-drift. The backend already carries a PORTED copy of this rule; this
+    module must not become a third. If someone reimplements the "+"-splitting here
+    instead of delegating, this goes red."""
+    from tnv.detect import _is_publishable_model_version
+
+    for mv in (
+        "a-prod",
+        "a-candidate",
+        "a-prod+b:c-prod",
+        "a-prod+b:c-candidate",
+        "a-candidate+b:c-prod",
+        "a-0.1.0-prod+segment:b-0.2.0-prod+reject:c-0.1.0-prod",
+        "a-0.1.0-prod+segment:b-0.2.0-prod+reject:c-0.1.0-candidate",
+        "weird-prod-ish",
+        "-prod",
+    ):
+        item = ReviewItem(detection_id="x", delta_t_c=1.0, model_version=mv)
+        assert _is_withheld_from_deliverable(item) is (
+            not _is_publishable_model_version(mv)
+        ), mv
