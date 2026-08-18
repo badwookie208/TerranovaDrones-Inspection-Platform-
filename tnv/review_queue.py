@@ -326,6 +326,37 @@ def _read_publishability(analysis_dir: Path) -> tuple[bool, list[str]]:
     return bool(data.get("unpublishable", False)), list(reasons or [])
 
 
+#: Stands in for ``unpublishable_reasons`` when the RUN is publishable but some of
+#: its findings are withheld. The queue's reason list is shown to the operator, so
+#: it must say why these items are here when the run itself passed the gate.
+WITHHELD_CAPTURE_REASON = (
+    "This run is publishable, but these findings were WITHHELD from the "
+    "deliverable because they come from a non-production model stage. They are "
+    "captured here for adjudication — the customer never saw them."
+)
+
+
+def _is_withheld_from_deliverable(item: "ReviewItem") -> bool:
+    """True when ``item`` would be withheld from the deliverable by the stage gate.
+
+    Delegates to ``tnv.detect._is_publishable_model_version`` rather than
+    reimplementing the ``"+"``-splitting rule, so the two can never drift — the
+    backend already carries one ported copy and that is one too many. Imported
+    lazily: this module is otherwise stdlib-only (~0.03 s) and is imported by the
+    operator GUI at startup, while ``tnv.detect`` costs ~0.4 s.
+
+    A record with no ``model_version`` is hand-authored or Terra-era, which the
+    gate has never covered; ``tnv.analyze`` treats it as DELIVERED, so it is not
+    withheld here either.
+    """
+    from .detect import _is_publishable_model_version
+
+    mv = item.model_version
+    if not mv:
+        return False
+    return not _is_publishable_model_version(mv)
+
+
 def _read_short_id(site_dir: Path) -> str:
     import tomllib
 
@@ -442,8 +473,10 @@ def capture_review_queue(
 
     Returns the path written, or ``None`` when there is nothing to capture:
 
-    * the run is **publishable** (gate did not fire) — the ``-prod`` path ships to
-      the customer, so there is no active-learning capture;
+    * the run is **publishable** AND every finding in it was delivered — there is
+      nothing withheld, so there is nothing to learn from. A publishable run that
+      still WITHHELD some findings (mixed stages, since 2026-08-06) DOES capture,
+      holding exactly those withheld records;
     * there is no in-house ``detect_summary.json`` (the Terra path) — no model to
       learn from;
     * there are no anomalies to review.
@@ -456,8 +489,6 @@ def capture_review_queue(
     analysis_dir = site_dir / "analysis"
 
     unpublishable, reasons = _read_publishability(analysis_dir)
-    if not unpublishable:
-        return None
 
     anomalies = _read_json(analysis_dir / "anomalies.json")
     if not isinstance(anomalies, list) or not anomalies:
@@ -468,6 +499,35 @@ def capture_review_queue(
     if not items:
         # anomalies.json was a non-empty list but held no usable dict records.
         return None
+
+    if not unpublishable:
+        # 🔴 A PUBLISHABLE run can still carry WITHHELD findings, and they need
+        # adjudication just as much — arguably more, since being withheld is the
+        # only reason the customer never sees them.
+        #
+        # This function used to return None here, on the reasoning quoted in the
+        # docstring: "the -prod path ships to the customer, so there is no
+        # active-learning capture". That was true while publishability was
+        # ALL-OR-NOTHING. It stopped being true on 2026-08-06, when a run began
+        # to legitimately MIX stages (`tnv.detect`: uniform -prod alongside
+        # hotspot_unet -candidate) and `tnv.analyze` started splitting delivered
+        # from withheld PER RECORD. The premise expired; the early return did not.
+        #
+        # Left alone, the day the extractor earns -prod is the day the
+        # active-learning loop silently STOPS: every candidate-stage finding
+        # would be withheld from the deliverable AND never queued for review,
+        # and the None would read as "nothing to review" — indistinguishable
+        # from "no problems found". The labels that promote a model would stop
+        # arriving exactly when the platform looks healthiest.
+        #
+        # Strictly ADDITIVE: an unpublishable run still captures every item, as
+        # before. Only the previously-empty publishable case gains a queue, and
+        # it holds just the withheld records — the delivered ones went to the
+        # customer and are not what the detector needs labels for.
+        items = [i for i in items if _is_withheld_from_deliverable(i)]
+        if not items:
+            return None
+        reasons = [WITHHELD_CAPTURE_REASON]
     # Rank: hotspot defects before deprioritized classes (soiling — broad, imageless,
     # over-firing). WITHIN each class group, most-likely-REAL first by the artifact
     # rejector's score, falling back to hottest |ΔT|.
