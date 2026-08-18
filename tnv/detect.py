@@ -254,6 +254,29 @@ def _resolve_rtk_gate(cfg: dict) -> dict:
     return {"bypass": bypass, "bypass_reason": reason}
 
 
+def _module_dims_from_cfg(cfg: dict) -> "tuple[float, float] | None":
+    """``(module_width_m, module_length_m)`` from ``[array]``, or ``None``.
+
+    🔴 NOT a cosmetic knob. The RATIO of these two drives the pitch that
+    subdivides a panel row into modules, so it determines ``module_key`` ->
+    ``module_id`` -> the review queue's adjudication re-key. Measured
+    2026-08-18: a 0.088% ratio change re-indexed modules on 1 of 60 block-087
+    frames, silently re-pointing labels at different modules. Changing these for
+    a site that already has adjudications invalidates them.
+
+    ``None`` (absent or unusable) leaves the ML layer on its platform constants,
+    so a site without ``[array]`` behaves exactly as before.
+    """
+    arr = cfg.get("array") if isinstance(cfg, dict) else None
+    if not isinstance(arr, dict):
+        return None
+    w, l = arr.get("module_width_m"), arr.get("module_length_m")
+    ok = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    if not (ok(w) and ok(l)):
+        return None
+    return float(w), float(l)
+
+
 def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
     """
     Build a SolarAmbient from [acquisition] (or a manual override if
@@ -1755,6 +1778,7 @@ def _run_detect_body(
                 extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails",
                 module_sink=_frame_modules,
                 coverage_sink=coverage_frames,
+                module_dims=_module_dims_from_cfg(cfg),
             )
             if _frame_modules:
                 if not uniform_provenance:

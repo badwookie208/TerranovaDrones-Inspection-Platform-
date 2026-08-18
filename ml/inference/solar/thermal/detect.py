@@ -647,6 +647,7 @@ def _detect_per_module(
     panel_mask: Any = None,
     module_sink: "Optional[list]" = None,
     coverage_sink: "Optional[list]" = None,
+    module_dims: "Optional[tuple[float, float]]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -671,7 +672,7 @@ def _detect_per_module(
     # Reuse a precomputed panel mask when the caller has one (shared with the
     # soiling head so the segmenter runs once per frame); else segment here.
     mask = segmenter.segment(temp_array) if panel_mask is None else panel_mask
-    crops = module_crops_from_mask(mask, gsd_m_per_px=gsd)
+    crops = module_crops_from_mask(mask, gsd_m_per_px=gsd, module_dims=module_dims)
     _sink_frame_coverage(coverage_sink, mask, crops, gsd)
     # Reference for the shadow gate: the frame's own panel median. Measured against
     # the median-of-module-medians the calibration used, this proxy differs by at most
@@ -911,6 +912,7 @@ def detect(
     thumbnail_dir: "Optional[Path]" = None,
     module_sink: "Optional[list]" = None,
     coverage_sink: "Optional[list]" = None,
+    module_dims: "Optional[tuple[float, float]]" = None,
 ) -> list[SolarDetection]:
     """Run solar PV thermal inference on a single ``SolarThermalExtraction``.
 
@@ -1050,6 +1052,7 @@ def detect(
                 panel_mask=panel_mask,
                 module_sink=module_sink,
                 coverage_sink=coverage_sink,
+                module_dims=module_dims,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the
