@@ -145,6 +145,46 @@ every operating point slightly.)
 - **Scores, not calibrated probabilities.** Use the ordering; do not read 0.30 as
   "30% likely an artifact" without a calibration study.
 
+## ⛔ Tried and rejected: pretrained CNN embeddings (2026-08-17)
+
+Probed once torchvision became available on the operator box. Same protocol —
+frame-grouped 5-fold CV over the same 898 labels, PCA fit INSIDE each fold, a
+label-permutation control beside every figure.
+
+| variant | CV AUC | permuted |
+|---|---|---|
+| **hand features (shipped, 54)** | **0.982** | 0.506 |
+| thermal embedding, resnet18 (512) | 0.969 | 0.510 |
+| rgb embedding, resnet18 (512) | 0.843 | 0.498 |
+| both embeddings (1024) | 0.969 | 0.512 |
+| hand + thermal embedding | 0.990 | 0.485 |
+| hand + both embeddings | 0.990 | 0.515 |
+
+⛔ **NOT ADOPTED.** Embeddings alone are WORSE than the hand features. Combining
+buys **+0.008**, measured on the same self-selected corpus that already inflates
+every figure here, against a real cost: a resnet18 forward per detection (~5,800
+per flight), torchvision in the inference path, and a pretrained-weights download
+on every operator box. The gain is smaller than the optimism already known to be
+present.
+
+🔑 Two findings worth keeping:
+
+* **The hand features are near-saturating.** A generic ImageNet embedding of the
+  thermal crop reaches 0.969 alone, almost matching 54 features designed for this
+  problem. Little headroom is being left on the table by hand-crafting.
+* **RGB is weak, for the third independent time.** 0.843 against thermal's 0.969.
+  The dirt-window gates measured 0.44–0.62
+  (`docs/scoping/ground-gate-ceiling-2026-08-13.md`) and the feature ablation said
+  the same. The thermal channel carries the signal; the visible channel does not.
+
+⚠️ The thermal crop was fed to the network through a FIXED physical mapping
+(kelvin above the crop's own median ÷ 20 K), never a per-crop percentile stretch.
+Using a stretch there would have reintroduced the exact defect that invalidated
+two earlier measurements in this arc, disguised as ordinary preprocessing.
+
+⇒ **The binding constraint is the CORPUS, not the model class.** A random-sample
+batch is worth more than another architecture.
+
 ## Fail behaviour
 
 `from_pretrained` returns **`None`** when the checkpoint is missing — unlike
