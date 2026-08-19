@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 _CKPT_DIR = Path(__file__).resolve().parents[4] / "training" / "solar" / "thermal" / "checkpoints"
 #: ⚠️ This and the "reject" row in `_version.py` MUST move together. If the file
 #: says 0.2.0 and the registry says 0.1.0, the stamped version is a lie.
-_DEFAULT_CKPT = "artifact_rejector-0.2.0-candidate.joblib"
+_DEFAULT_CKPT = "artifact_rejector-0.3.0-candidate.joblib"
 
 #: Kelvin above the crop's own median at which the "hot region" is cut. Three
 #: thresholds, because ground bands and cell hotspots separate at different
@@ -187,9 +187,20 @@ def extract_features(
 class ArtifactRejector:
     """Wraps the trained classifier. ``score`` returns P(artifact) in [0, 1]."""
 
-    def __init__(self, model, feature_names: Sequence[str]):
+    def __init__(self, model, feature_names: Sequence[str],
+                 suppression_threshold: Optional[float] = None):
         self._model = model
         self._feature_names = tuple(feature_names)
+        #: Score at or above which `tnv.suppression` withholds a finding from the
+        #: deliverable, or None when the checkpoint carries no measured one.
+        #:
+        #: 🔴 It lives WITH the model because it is only valid FOR that model: it
+        #: is a cutoff on this estimator's score distribution, measured on data
+        #: this estimator never saw. Pairing a threshold with a different model -
+        #: even one trained on a superset of the same labels - silently changes
+        #: what it means, and the error is invisible because suppressed findings
+        #: are by definition not shown to anyone.
+        self.suppression_threshold = suppression_threshold
 
     @classmethod
     def from_pretrained(cls, weights_path: Optional[str] = None) -> Optional["ArtifactRejector"]:
@@ -231,7 +242,7 @@ class ArtifactRejector:
                 "artifact_rejector feature mismatch: checkpoint has %d features, code "
                 "expects %d. Refusing to score.", len(names), len(FEATURE_NAMES))
             return None
-        return cls(blob["model"], names)
+        return cls(blob["model"], names, blob.get("suppression_threshold"))
 
     def score(self, features: np.ndarray) -> Optional[float]:
         """P(artifact). ``None`` on a wrong-width row or any inference error —
