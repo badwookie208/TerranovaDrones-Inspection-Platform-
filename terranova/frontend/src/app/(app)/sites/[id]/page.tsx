@@ -239,7 +239,9 @@ export default function SiteDetailPage() {
   ).length;
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col lg:flex-row">
+      {/* Stacked below `lg`: side by side, the 320px rail left roughly 230px
+          of map on a phone-width window and the control column blanketed it. */}
       <DefectListRail
         defects={filteredDefects}
         totalCount={totalDefects}

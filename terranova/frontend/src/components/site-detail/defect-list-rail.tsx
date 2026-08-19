@@ -47,8 +47,11 @@ export function DefectListRail({
   onToggleCollapsed,
 }: Props) {
   if (collapsed) {
+    // Collapsed: a thin vertical strip beside the map on desktop, a short
+    // horizontal bar above it when stacked. `w-10 h-full` would otherwise be a
+    // 40px column running the whole page height on a phone.
     return (
-      <div className="flex h-full w-10 shrink-0 flex-col items-center border-r border-border bg-card">
+      <div className="flex h-10 w-full shrink-0 flex-row items-center border-b border-border bg-card lg:h-full lg:w-10 lg:flex-col lg:border-b-0 lg:border-r">
         <Button
           variant="ghost"
           size="icon"
@@ -73,8 +76,11 @@ export function DefectListRail({
   const showOfTotal =
     typeof totalCount === 'number' && totalCount !== defects.length;
 
+  // Stacked below `lg`: full width, capped at 45vh so the map keeps usable
+  // height. The border moves to the bottom edge, since the rail then sits ABOVE
+  // the map rather than beside it.
   return (
-    <div className="flex h-full w-80 shrink-0 flex-col border-r border-border bg-card">
+    <div className="flex h-[45vh] w-full shrink-0 flex-col border-b border-border bg-card lg:h-full lg:w-80 lg:border-b-0 lg:border-r">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-sm font-medium" data-testid="defect-rail-count">
           Defects ·{' '}

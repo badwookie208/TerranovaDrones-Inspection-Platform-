@@ -169,3 +169,95 @@ test.describe('phone viewport', () => {
     });
   }
 });
+
+
+/**
+ * Detail routes, which the loop above cannot reach because they need an id in
+ * the path.
+ *
+ * 🔴 THAT GAP IS WHY THIS EXISTS. `/sites/[id]` split its defect rail and map
+ * with a bare `flex h-full` and no breakpoint, so at phone width a 320px rail
+ * left roughly 230px of map and the control column blanketed what was left. The
+ * top-level suite was all green throughout — it simply never visited the page.
+ */
+const SITE_ID = '00000000-0000-0000-0000-0000000000a1';
+
+const SITE_DETAIL = {
+  id: SITE_ID,
+  name: 'Permian Basin Block 087 — West Texas Utility Array',
+  vertical: 'solar',
+  capacity_mw: 420.5,
+  module_count: 1250000,
+  location_text: '31.9686, -102.0779 — Midland County, Texas, USA',
+  centroid: { lat: 31.9686, lng: -102.0779 },
+  commissioned_date: NOW,
+  created_at: NOW,
+  updated_at: NOW,
+  settings: {},
+};
+
+test.describe('phone viewport — detail routes', () => {
+  test.use({ viewport: PHONE });
+
+  test.beforeEach(async ({ page }) => {
+    await signInAsDevUser(page);
+    // Specific first, so it wins over the catch-all registered inside stubApi.
+    await page.route(`**/api/v1/sites/${SITE_ID}`, (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(SITE_DETAIL),
+      }),
+    );
+    await stubApi(page);
+  });
+
+  test(`/sites/${SITE_ID} does not scroll sideways`, async ({ page }) => {
+    await page.goto(`/sites/${SITE_ID}`);
+
+    await expect(page.getByTestId('mobile-nav-trigger')).toBeVisible();
+    // The rail is the half most likely to force width; prove it rendered.
+    await expect(page.getByTestId('defect-rail-count')).toBeVisible();
+
+    const overflow = await horizontalOverflow(page);
+    expect(
+      overflow,
+      `/sites/[id] is ${overflow}px wider than a ${PHONE.width}px viewport`,
+    ).toBeLessThanOrEqual(0);
+  });
+
+  test('the defect rail and the map STACK rather than splitting the width', async ({
+    page,
+  }) => {
+    // Overflow alone would not catch the real defect: a 320px rail beside a
+    // 230px map fits inside 390px perfectly well and is still unusable. Assert
+    // the geometry instead — the rail must span the viewport, not a third of it.
+    await page.goto(`/sites/${SITE_ID}`);
+    await expect(page.getByTestId('defect-rail-count')).toBeVisible();
+
+    const rail = page.getByTestId('defect-rail-count').locator('xpath=ancestor::div[contains(@class,"bg-card")][1]');
+    const railBox = await rail.boundingBox();
+    expect(railBox, 'the rail should have a box').not.toBeNull();
+    expect(
+      railBox!.width,
+      `rail is ${railBox!.width}px wide inside a ${PHONE.width}px viewport - it is beside the map, not above it`,
+    ).toBeGreaterThan(PHONE.width * 0.9);
+
+    // 🔴 Rail width ALONE is not enough, and a mutant proved it: with the
+    // container left as a hard `flex h-full` row, a full-width rail simply
+    // squeezes the map to nothing and every assertion above still holds. The
+    // map has to be full width TOO, and it has to start BELOW the rail — which
+    // is what "stacked" actually means.
+    const map = page.locator('main .relative.flex-1').first();
+    const mapBox = await map.boundingBox();
+    expect(mapBox, 'the map pane should have a box').not.toBeNull();
+    expect(
+      mapBox!.width,
+      `map pane is ${mapBox!.width}px wide - it is sharing the row with the rail`,
+    ).toBeGreaterThan(PHONE.width * 0.9);
+    expect(
+      mapBox!.y,
+      'the map should start below the rail, not beside it',
+    ).toBeGreaterThanOrEqual(railBox!.y + railBox!.height - 1);
+  });
+});
