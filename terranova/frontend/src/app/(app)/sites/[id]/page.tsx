@@ -10,6 +10,11 @@ import { CorrelationTab } from '@/components/site-detail/correlation-tab';
 import { DefectListRail } from '@/components/site-detail/defect-list-rail';
 import { DefectSlideOver } from '@/components/site-detail/defect-slide-over';
 import { LayerToggles, type BaseLayer } from '@/components/site-detail/layer-toggles';
+import { MapControlsSheet } from '@/components/site-detail/map-controls-sheet';
+import {
+  ProductionOverlayToggle,
+  type OverlaySummaryRow,
+} from '@/components/site-detail/production-overlay-toggle';
 import { SeverityLegend } from '@/components/site-detail/severity-legend';
 import { SiteMap } from '@/components/site-detail/site-map';
 import { YoyPanel } from '@/components/site-detail/yoy-panel';
@@ -23,7 +28,7 @@ import {
 } from '@/hooks/use-site-detail';
 import { useSiteQuery } from '@/hooks/use-sites';
 import { track } from '@/lib/analytics';
-import { cn, formatCurrency, formatDate } from '@/lib/utils';
+import { cn, formatDate } from '@/lib/utils';
 
 const ALL_SEVERITIES = new Set([1, 2, 3, 4, 5]);
 const DEFAULT_STATUSES = new Set(['new', 'acknowledged', 'work_ordered', 'in_progress']);
@@ -234,9 +239,33 @@ export default function SiteDetailPage() {
     return <WrongVerticalNotice siteId={siteId} siteName={site.name} />;
   }
 
-  const underperformingCount = (correlation?.assets ?? []).filter(
+  // ONE derivation of "underperforming", feeding both the Correlation tab badge
+  // and the production-overlay summary. They were two expressions with the same
+  // `>= 3` literal in them; the badge count and the list it belongs to must not
+  // be able to disagree.
+  //
+  // 🔴 `correlation?.assets ?? []`, not `correlation.assets`. The badge was
+  // already written defensively and the summary, four lines below it, was not —
+  // so a 200 whose body is missing `assets` (an error envelope, a stale schema)
+  // crashed the whole site-detail page with "Cannot read properties of
+  // undefined". Reproduced in the browser before changing it; the two
+  // expressions now share the guard instead of one of them having it.
+  const underperformingAssets = (correlation?.assets ?? []).filter(
     (a) => a.underperformance_pct >= 3,
-  ).length;
+  );
+  const underperformingCount = underperformingAssets.length;
+
+  // Hoisted out of the JSX so the desktop column and the below-`lg` options
+  // sheet read the SAME rows. Two copies of this map is how one breakpoint
+  // quietly starts reporting different assets than the other.
+  const overlaySummary: OverlaySummaryRow[] | null =
+    productionOverlayOn && correlation
+      ? underperformingAssets.map((a) => ({
+          label: a.asset_external_id ?? a.asset_name ?? '?',
+          pct: a.underperformance_pct,
+          loss: a.estimated_annual_loss_usd,
+        }))
+      : null;
 
   return (
     <div className="flex h-full flex-col lg:flex-row">
@@ -290,22 +319,31 @@ export default function SiteDetailPage() {
 
         {/* Top-left: site info + tab switcher */}
         <div className="pointer-events-none absolute left-4 top-4 z-10">
-          <div className="pointer-events-auto rounded-md border border-border/60 bg-background/80 px-4 py-3 backdrop-blur shadow-sm">
+          {/* The panel is content-sized, so a real site name ("Permian Basin
+              Block 087 — West Texas Utility Array") made it ~500px wide and
+              `main`'s overflow-hidden simply CLIPPED the Inspect / Technicians
+              buttons off the right of a 390px screen — silently, with no
+              scrollbar to hint at it. Cap it to the viewport below `lg` and let
+              the name ellipsize instead; `lg:max-w-none` keeps desktop
+              content-sized as before. */}
+          <div className="pointer-events-auto rounded-md border border-border/60 bg-background/80 px-4 py-3 backdrop-blur shadow-sm max-lg:max-w-[calc(100vw-2rem)]">
             <div className="flex items-center gap-3">
-              <div>
-                <p className="text-sm font-semibold leading-tight">{site.name}</p>
-                <p className="text-[11px] text-muted-foreground">
+              <div className="max-lg:min-w-0">
+                <p className="text-sm font-semibold leading-tight max-lg:truncate">
+                  {site.name}
+                </p>
+                <p className="text-[11px] text-muted-foreground max-lg:truncate">
                   {site.capacity_mw ?? '—'} MW ·{' '}
                   {latestInspection
                     ? `Last inspected ${formatDate(latestInspection.inspection_date)}`
                     : 'No processed inspection'}
                 </p>
               </div>
-              <Button asChild size="sm" variant="default">
+              <Button asChild size="sm" variant="default" className="max-lg:h-11 max-lg:shrink-0">
                 <Link href={`/inspections?site_id=${siteId}`}>Inspect</Link>
               </Button>
               {me?.role === 'admin' ? (
-                <Button asChild size="sm" variant="outline">
+                <Button asChild size="sm" variant="outline" className="max-lg:h-11 max-lg:shrink-0">
                   <Link href={`/sites/${siteId}/technicians`}>Technicians</Link>
                 </Button>
               ) : null}
@@ -335,9 +373,13 @@ export default function SiteDetailPage() {
           </div>
         </div>
 
-        {/* Top-right: legend + layer toggles + production overlay (map tab only) */}
+        {/* Top-right: legend + layer toggles + production overlay (map tab only).
+            `lg` AND ABOVE ONLY — below it these four panels covered roughly two
+            thirds of the map pane's height, so MapControlsSheet stands in. The
+            only change to this block is `hidden … lg:flex`; at `lg` the computed
+            layout is byte-for-byte what it was. */}
         {tab === 'map' ? (
-          <div className="pointer-events-none absolute right-4 top-4 z-10 flex flex-col gap-2">
+          <div className="pointer-events-none absolute right-4 top-4 z-10 flex flex-col gap-2 max-lg:hidden">
             <div className="pointer-events-auto">
               <LayerToggles
                 active={baseLayer}
@@ -353,17 +395,7 @@ export default function SiteDetailPage() {
               <ProductionOverlayToggle
                 on={productionOverlayOn}
                 onToggle={() => setProductionOverlayOn((v) => !v)}
-                summary={
-                  productionOverlayOn && correlation
-                    ? correlation.assets
-                        .filter((a) => a.underperformance_pct >= 3)
-                        .map((a) => ({
-                          label: a.asset_external_id ?? a.asset_name ?? '?',
-                          pct: a.underperformance_pct,
-                          loss: a.estimated_annual_loss_usd,
-                        }))
-                    : null
-                }
+                summary={overlaySummary}
                 hasScada={correlation?.has_scada_data ?? false}
               />
             </div>
@@ -373,6 +405,35 @@ export default function SiteDetailPage() {
                 onChange={setSelectionMode}
               />
             </div>
+          </div>
+        ) : null}
+
+        {/* Below `lg`: the same four controls behind one 44px pill.
+            🔴 z-30, NOT the z-10 the desktop column uses. LassoOverlay is
+            `absolute inset-0 z-20` and SiteMap's root has `z-index: auto`, so
+            the overlay does not sit in a nested stacking context — it covers
+            anything at z-10 in this pane. The "Exit lasso" affordance below is
+            the whole point of this cluster and it would have been rendered,
+            visible, and completely unclickable underneath the capture surface.
+            (Playwright caught it: "svg … intercepts pointer events".)
+            ⚠️ The desktop column has the SAME defect today — while lasso is
+            armed its Pan button is under the overlay too, so the only way out
+            is to finish drawing a loop. Left at z-10 here so this change stays
+            visually and behaviourally inert at `lg`; worth its own fix. */}
+        {tab === 'map' ? (
+          <div className="pointer-events-none absolute right-4 top-4 z-30 hidden justify-end max-lg:flex">
+            <MapControlsSheet
+              baseLayer={baseLayer}
+              onBaseLayerChange={setBaseLayer}
+              thermalAvailable={!!thermalTileUrl}
+              rgbAvailable={!!rgbTileUrl}
+              productionOverlayOn={productionOverlayOn}
+              onProductionOverlayToggle={() => setProductionOverlayOn((v) => !v)}
+              overlaySummary={overlaySummary}
+              hasScada={correlation?.has_scada_data ?? false}
+              selectionMode={selectionMode}
+              onSelectionModeChange={setSelectionMode}
+            />
           </div>
         ) : null}
 
@@ -453,7 +514,11 @@ function TabButton({
     <button
       onClick={onClick}
       className={cn(
-        'flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors',
+        // 44px tall below `lg` — the most-used control on the page, and a 26px
+        // tap target before this. Written as `max-lg:` so nothing new applies at
+        // `lg`; the `lg:min-h-0` spelling measurably changed desktop
+        // (min-height: auto -> 0px).
+        'flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors max-lg:min-h-11 max-lg:px-3',
         active
           ? 'bg-background text-foreground shadow-sm'
           : 'text-muted-foreground hover:text-foreground',
@@ -502,64 +567,6 @@ function SelectionToolToggle({
         <Lasso className="h-3 w-3" />
         Lasso
       </button>
-    </div>
-  );
-}
-
-function ProductionOverlayToggle({
-  on,
-  onToggle,
-  summary,
-  hasScada,
-}: {
-  on: boolean;
-  onToggle: () => void;
-  summary: Array<{ label: string; pct: number; loss: number }> | null;
-  hasScada: boolean;
-}) {
-  return (
-    <div className="rounded-md border border-border/60 bg-background/80 p-2 backdrop-blur shadow-sm">
-      <button
-        onClick={onToggle}
-        className="flex w-full items-center justify-between gap-2 text-xs font-medium"
-        aria-pressed={on}
-      >
-        <span className="flex items-center gap-1">
-          <Activity className="h-3 w-3" />
-          Production overlay
-        </span>
-        <span
-          className={cn(
-            'rounded px-1.5 py-0.5 text-[10px]',
-            on
-              ? 'bg-primary text-primary-foreground'
-              : 'bg-muted text-muted-foreground',
-          )}
-        >
-          {on ? 'ON' : 'OFF'}
-        </span>
-      </button>
-      {on && summary && summary.length > 0 ? (
-        <ul className="mt-2 space-y-1 border-t border-border/40 pt-2 text-[11px]">
-          {summary.slice(0, 6).map((s) => (
-            <li key={s.label} className="flex items-center justify-between gap-2">
-              <span className="truncate">{s.label}</span>
-              <span className="font-mono text-severity-5">
-                −{s.pct.toFixed(1)}%
-              </span>
-              <span className="font-mono text-muted-foreground">
-                {formatCurrency(s.loss)}/yr
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : on ? (
-        <p className="mt-2 border-t border-border/40 pt-2 text-[10px] text-muted-foreground">
-          {hasScada
-            ? 'No underperforming assets in the 30-day window.'
-            : 'No SCADA data uploaded yet — switch to the Correlation tab to load.'}
-        </p>
-      ) : null}
     </div>
   );
 }
