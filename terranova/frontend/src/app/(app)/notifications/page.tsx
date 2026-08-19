@@ -45,6 +45,24 @@ const LINK_FOR_KIND: Record<NotificationKind, (item: NotificationItem) => string
   report_generated: (item) => `/reports#${item.target_id}`,
 };
 
+/**
+ * The destination for a notification, or the feed itself when the kind is one
+ * this build does not know.
+ *
+ * 🔴 This used to be a bare `LINK_FOR_KIND[item.kind](item)`, which throws
+ * `LINK_FOR_KIND[item.kind] is not a function` and white-screens the WHOLE feed
+ * for one unrecognised item. The backend owns this enum and deploys separately,
+ * so adding a notification kind server-side would take the page down until the
+ * frontend caught up.
+ *
+ * An unknown kind still RENDERS — the user reads the message, which is most of
+ * the value — it just has nowhere specific to go.
+ */
+function linkForKind(item: NotificationItem): string {
+  const build = LINK_FOR_KIND[item.kind];
+  return build ? build(item) : '/notifications';
+}
+
 export default function NotificationsPage() {
   const {
     data,
@@ -151,7 +169,7 @@ export default function NotificationsPage() {
               {items.map((item) => (
                 <li key={`${item.kind}:${item.target_id}`}>
                   <Link
-                    href={LINK_FOR_KIND[item.kind](item)}
+                    href={linkForKind(item)}
                     data-read={item.read}
                     className={cn(
                       'flex items-start gap-3 rounded-md border p-3 transition-colors',
