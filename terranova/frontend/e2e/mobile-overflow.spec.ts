@@ -63,7 +63,7 @@ const ROW = (i: number) => ({
   title: `Inspection report v${i} for Permian Basin Block ${i}`,
   location_text: '31.9686, -102.0779 — Midland County, Texas, USA',
   vertical: 'solar',
-  status: 'complete',
+  status: 'new',
   capacity_mw: 420.5,
   module_count: 1250000,
   commissioned_date: NOW,
@@ -122,9 +122,12 @@ async function stubApi(page: Page) {
     }),
   );
 
-  // Catch-all LAST — Playwright matches most-recently-registered first, so the
-  // specific shapes above win. Anything else gets an empty page, which every
-  // list view renders as its empty state.
+  // 🔴 Catch-all registered LAST, which means it WINS: Playwright matches the
+  // most-recently-registered route first. The specific shapes above are
+  // therefore shadowed by it. That is harmless for these assertions - the
+  // catch-all's paginated body is enough for the layout to mount - but it is
+  // not what it looks like, and a stub added above expecting to take effect
+  // will silently do nothing. Register anything that must win AFTER this.
   await page.route('**/api/v1/**', (route: Route) =>
     route.fulfill({
       status: 200,
@@ -259,5 +262,115 @@ test.describe('phone viewport — detail routes', () => {
       mapBox!.y,
       'the map should start below the rail, not beside it',
     ).toBeGreaterThanOrEqual(railBox!.y + railBox!.height - 1);
+  });
+});
+
+
+/**
+ * Selecting a defect — the state the suite never reached.
+ *
+ * 🔴 `DefectSlideOver` was `w-[420px] shrink-0` and, since the page container
+ * became `flex-col` below `lg`, it sat as a third pane in a 390px column and
+ * pushed the viewport sideways. Every overflow case above stayed GREEN the
+ * whole time, because none of them ever tapped a defect. Coverage that stops at
+ * the default state of a page is not coverage of the page.
+ */
+test.describe('phone viewport — with a defect selected', () => {
+  test.use({ viewport: PHONE });
+
+  test.beforeEach(async ({ page }) => {
+    await signInAsDevUser(page);
+    await page.route(`**/api/v1/sites/${SITE_ID}`, (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(SITE_DETAIL),
+      }),
+    );
+    await stubApi(page);
+    // Registered AFTER stubApi on purpose: Playwright matches the
+    // most-recently-registered route first, so a specific shape must come after
+    // the catch-all to win. `AssetPath.crumbs` is REQUIRED by the schema, and
+    // the catch-all's paginated shape has no `crumbs` at all - which crashed
+    // the slide-over on `pathData?.crumbs.length`. That is a fixture bug, not
+    // an app bug: guarding `crumbs` would defend against something the contract
+    // forbids.
+    await page.route('**/api/v1/defects/*/asset-path', (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          defect_id: '00000000-0000-0000-0000-000000000001',
+          crumbs: [],
+        }),
+      }),
+    );
+    await page.goto(`/sites/${SITE_ID}`);
+  });
+
+  test('opening a defect does not push the page sideways', async ({ page }) => {
+    const row = page.getByTestId('defect-row').first();
+    // Proof the fixture actually produced a selectable row - without this the
+    // test would pass on a page with no defects at all.
+    await expect(row).toBeVisible();
+    await row.click();
+
+    await expect(page.getByRole('heading', { level: 2 })).toBeVisible();
+
+    // ⚠️ WEAK ON ITS OWN, kept because it is nearly free. `(app)/layout.tsx`
+    // renders `<main className="flex-1 overflow-hidden">`, so a child wider than
+    // the viewport is CLIPPED rather than scrolled and `scrollWidth` never
+    // grows. That is why an over-wide slide-over sat here undetected. The
+    // geometry assertion in the next test is what actually catches it.
+    const overflow = await horizontalOverflow(page);
+    expect(
+      overflow,
+      `selecting a defect made the page ${overflow}px wider than ${PHONE.width}px`,
+    ).toBeLessThanOrEqual(0);
+  });
+
+  test('the slide-over covers the viewport rather than squeezing beside it', async ({
+    page,
+  }) => {
+    // Overflow alone is not enough: a 390px-capped pane beside the map would fit
+    // and still be unusable. Assert it spans the width, as an overlay does.
+    const row = page.getByTestId('defect-row').first();
+    await expect(row).toBeVisible();
+    await row.click();
+
+    const aside = page.locator('aside[aria-labelledby="defect-slide-title"]');
+    await expect(aside).toBeVisible();
+    const box = await aside.boundingBox();
+    expect(box, 'the slide-over should have a box').not.toBeNull();
+
+    // 🔴 BOTH BOUNDS, and the upper one is the one that bites. A lower bound
+    // alone ("wider than 90% of the viewport") is satisfied by the 420px pane
+    // this fix exists to remove - 420 > 351. All three mutants survived the
+    // first version of this assertion for exactly that reason.
+    expect(
+      box!.width,
+      `slide-over is ${box!.width}px inside a ${PHONE.width}px viewport - wider than the screen`,
+    ).toBeLessThanOrEqual(PHONE.width);
+    expect(
+      box!.width,
+      `slide-over is only ${box!.width}px - it is sharing the width, not covering it`,
+    ).toBeGreaterThan(PHONE.width * 0.9);
+
+    // 🔴 Width is not enough either. Dropping just `max-lg:fixed` leaves a
+    // full-width panel STACKED below the rail and the map - correct width, and
+    // pushed off the bottom of the screen, so tapping a defect appears to do
+    // nothing. That mutant survived both width bounds. The panel has to be ON
+    // SCREEN, which is what an overlay guarantees and a third flow pane does not.
+    await expect(aside).toBeInViewport({ ratio: 0.5 });
+
+    // It is meant to COVER the screen, not take a share of it. Dropping only
+    // `max-lg:fixed` leaves a full-width, on-screen, correctly-sized panel
+    // occupying the lower half with the map squeezed to nothing - it passes
+    // every assertion above. Height is what separates an overlay from a third
+    // pane in the flow.
+    expect(
+      box!.height,
+      `slide-over is ${box!.height}px tall in an ${PHONE.height}px viewport - it is a pane, not an overlay`,
+    ).toBeGreaterThan(PHONE.height * 0.9);
   });
 });

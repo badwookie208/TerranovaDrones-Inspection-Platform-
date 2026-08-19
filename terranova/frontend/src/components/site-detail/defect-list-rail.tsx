@@ -257,6 +257,7 @@ export function DefectListRail({
           defects.map((d) => (
             <li key={d.id}>
               <button
+                data-testid="defect-row"
                 onClick={() => onSelect(d.id)}
                 className={cn(
                   'flex w-full items-start gap-3 border-b border-border/50 px-3 py-3 text-left transition-colors hover:bg-muted/40',

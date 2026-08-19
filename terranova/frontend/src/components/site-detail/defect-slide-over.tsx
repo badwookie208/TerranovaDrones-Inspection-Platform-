@@ -122,9 +122,14 @@ export function DefectSlideOver({ defect, siteId, onClose, onNavigate }: Props) 
     toast.success('Work order exported');
   };
 
+  // Below `lg` this is a full-screen overlay, not a third pane. Since the page
+  // container became `flex-col` there, a 420px aside sat in a 390px column and
+  // pushed the viewport sideways - and even at exactly 390 it would have left
+  // no room for the map it annotates. Every rule is a `max-lg:` variant, so
+  // nothing new applies at `lg` and the desktop pane is untouched.
   return (
     <aside
-      className="flex h-full w-[420px] shrink-0 flex-col border-l border-border bg-card"
+      className="flex h-full w-[420px] shrink-0 flex-col border-l border-border bg-card max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:h-auto max-lg:w-full max-lg:border-l-0"
       aria-labelledby="defect-slide-title"
     >
       <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
