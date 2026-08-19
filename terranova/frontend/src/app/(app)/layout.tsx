@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 
 import { FeedbackWidget } from '@/components/feedback/feedback-widget';
 import { OnlineStatusBanner } from '@/components/field/online-status-banner';
+import { MobileNav } from '@/components/mobile-nav';
 import { Sidebar } from '@/components/sidebar';
 import { AUTH_DEV_BYPASS_ENABLED, useAppAuth } from '@/lib/auth';
 
@@ -43,6 +44,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-screen flex-col">
       <OnlineStatusBanner />
+      {/* Below `lg` the Sidebar is `hidden` and this is the only navigation. */}
+      <MobileNav />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main className="flex-1 overflow-hidden">{children}</main>

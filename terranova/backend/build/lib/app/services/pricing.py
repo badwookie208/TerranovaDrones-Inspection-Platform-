@@ -1,0 +1,191 @@
+"""Pricing service — tier-base formulas + quick-add line-item templates.
+
+Formulas locked in scoping memo `quote-system-arc-2026-06-30.md`
+decisions D9 (solar) and D10 (substation). Both anchor to the public
+`/pricing` page tiers so the internal quote tool never produces a
+formula portion higher than what /pricing advertises (line items +
+overrides may diverge per deal).
+
+All math in `Decimal` to match `Numeric(12, 2)` storage and avoid
+float-precision drift across migration / serialization / display.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from app.schemas.quote import (
+    QuoteInputs,
+    SolarQuoteInputs,
+    SubstationQuoteInputs,
+)
+
+
+_CENTS = Decimal("0.01")
+
+# D9 REVISED 2026-06-30 evening. Original D9 was flat $4/MW/yr +
+# $1500/inspection. The flat per-inspection was leaving real money on big jobs
+# (100MW+ customer pays the same as a 5MW rooftop) and barely covering
+# mobilization on small ones. Revised model raises platform to $6/MW/yr and
+# tiers the per-inspection rate by site size, since flight day + analysis cost
+# is mostly fixed. See scoping memo D9 for the full breakdown.
+#
+# ⚠️ CORRECTED 2026-08-09 — THE COMPETITOR ANCHOR THIS CITED DOES NOT EXIST.
+# The removed text read "still well below Raptor Maps' ~$1.50-3.00/MW", and it
+# justified the $4 -> $6 rise. Raptor Maps publishes NO pricing (enterprise
+# custom quote, confirmed against their site + third-party reviews), so there
+# was no figure to be below. The only public datapoint found is a 2022 forum
+# post — a $300 minimum on a 2 MWdc array, i.e. ~$150/MW one-time — roughly
+# 100x the number that was quoted here. Treat any "$X/MW vs Raptor" claim as
+# unsourced until someone produces a real quote.
+#
+# What IS published (drone-industry surveys, 2025-26 — vendor content
+# marketing, so directional only, not audited): utility-scale full-service
+# aerial thermal runs ~$300-500/MW, with ~$150/MW quoted as the floor for
+# large repeat contracts and $600+/MW for single-site rush work.
+#
+# ✅ RESOLVED 2026-08-09 by the owner — scenario B of the utility-scale model.
+# The flat per-SITE fee described above is replaced by a two-part tariff below,
+# so effective $/MW no longer collapses: ~$406/MW at 5 MW, ~$178 at 25 MW,
+# ~$109 at 100 MW, ~$55 at 500 MW. Small/mid book moves ~1.4x, utility ~6x, and
+# the volume discount survives — 250 MW+ still prices under the published floor.
+_SOLAR_MW_RATE = Decimal("6.00")           # $/MW/year (was 4.00)
+
+#: Fixed cost of showing up: flight day, mobilization, fixed analysis setup.
+#: Charged on every inspection regardless of site size.
+_SOLAR_MOBILIZATION = Decimal("1200.00")
+
+#: MARGINAL $/MW brackets — each rate applies only to the MW *inside* its band,
+#: the way income-tax brackets do. `(upper_bound_mw, rate)`; `None` = unbounded.
+#:
+#: 🔴 MARGINAL, NOT BANDED, AND THAT IS THE POINT. The previous model looked up
+#: ONE flat per-site fee by size band, making price a STEP function of capacity
+#: — and every step went DOWN. A 10.1 MW site billed $599 LESS than a 9.9 MW
+#: one, and the same held at 50, 100 and 250 MW: growth made the bill fall, so a
+#: customer paid more for a small site than a large one. Marginal brackets
+#: cannot do that. The total is a sum of non-negative terms in MW, so it is
+#: monotonic BY CONSTRUCTION rather than by choosing agreeable numbers — which
+#: is why the guard test drives the whole curve instead of spot-checking bands.
+_SOLAR_MW_BRACKETS: list[tuple[float | None, Decimal]] = [
+    (10.0,  Decimal("160.00")),   # first 10 MW
+    (50.0,  Decimal("100.00")),   # 10-50
+    (100.0, Decimal("70.00")),    # 50-100
+    (250.0, Decimal("45.00")),    # 100-250
+    (None,  Decimal("30.00")),    # 250+
+]
+
+#: Minimum per-inspection charge. Below ~10 MW the marginal build-up comes to
+#: less than the old flat <10 MW fee, so without this the SMALLEST sites would
+#: get cheaper — a price cut to the one segment already priced correctly (5 MW
+#: bills ~$566/MW today, inside the published band). It binds only under 10 MW,
+#: and at exactly 10 MW it equals mobilization + the first bracket
+#: ($1,200 + 10 x $160 = $2,800), so the curve is CONTINUOUS where it stops
+#: binding instead of stepping — the defect this model exists to remove.
+_SOLAR_MIN_PER_INSPECTION = Decimal("2800.00")
+
+
+def solar_marginal_mw_charge(mw: float) -> Decimal:
+    """Sum the marginal per-MW brackets up to ``mw``."""
+    total = Decimal("0.00")
+    lower = Decimal("0.00")
+    mw_d = Decimal(str(mw))
+    for upper, rate in _SOLAR_MW_BRACKETS:
+        cap = mw_d if upper is None else min(mw_d, Decimal(str(upper)))
+        if cap > lower:
+            total += (cap - lower) * rate
+        lower = cap
+        if upper is not None and mw_d <= Decimal(str(upper)):
+            break
+    return total
+
+
+def solar_per_inspection_rate(mw: float) -> Decimal:
+    """Return the $/inspection charge for a site of the given capacity.
+
+    Two-part tariff — fixed mobilization plus a declining marginal per-MW
+    rate — floored at the minimum engagement fee.
+    """
+    return max(
+        _SOLAR_MIN_PER_INSPECTION,
+        _SOLAR_MOBILIZATION + solar_marginal_mw_charge(mw),
+    )
+
+
+# D10 (substation) — unchanged. Founder kept flat per 2026-06-30 evening
+# pricing review (no firm voltage/NERC/bay numbers yet; surcharges stay
+# as quick-add line items until quote volume gives real pricing signal).
+_SUBSTATION_PLATFORM_FEE = Decimal("2400.00")  # annual flat
+_SUBSTATION_PER_INSPECTION = Decimal("3500.00")  # $/substation/inspection
+
+# Shared travel brackets. Long-haul tail added 2026-06-30 evening to cover
+# real DOT + lodging cost on >500mi engagements (founder's drivable region
+# expanded post-founder-context-amendment per Move #2 memo).
+_TRAVEL_NEAR_MAX = 50    # miles; <50 = free
+_TRAVEL_MID_MAX = 200    # miles; 50-200 inclusive = mid fee
+_TRAVEL_LONG_MAX = 500   # miles; 200-500 inclusive = long fee
+_TRAVEL_MID_FEE = Decimal("500.00")
+_TRAVEL_LONG_FEE = Decimal("1000.00")
+_TRAVEL_LONGHAUL_RATE = Decimal("0.50")  # $/mi over 500
+
+
+def travel_surcharge(miles: int) -> Decimal:
+    """Bracket lookup with long-haul tail.
+
+    Free <50mi · $500 (50-200mi) · $1000 (200-500mi) ·
+    $1000 + $0.50/mi over 500mi (long-haul DOT + lodging).
+    """
+    if miles < _TRAVEL_NEAR_MAX:
+        return Decimal("0.00")
+    if miles <= _TRAVEL_MID_MAX:
+        return _TRAVEL_MID_FEE
+    if miles <= _TRAVEL_LONG_MAX:
+        return _TRAVEL_LONG_FEE
+    overage = Decimal(miles - _TRAVEL_LONG_MAX) * _TRAVEL_LONGHAUL_RATE
+    return _TRAVEL_LONG_FEE + overage
+
+
+def _compute_solar(inputs: SolarQuoteInputs) -> Decimal:
+    subscription = Decimal(str(inputs.mw)) * _SOLAR_MW_RATE * Decimal(inputs.years)
+    per_insp_rate = solar_per_inspection_rate(inputs.mw)
+    per_inspection = Decimal(inputs.inspections_per_year) * per_insp_rate
+    return subscription + per_inspection + travel_surcharge(inputs.travel_distance_miles)
+
+
+def _compute_substation(inputs: SubstationQuoteInputs) -> Decimal:
+    flights = (
+        Decimal(inputs.substations)
+        * Decimal(inputs.inspections_per_year)
+        * _SUBSTATION_PER_INSPECTION
+    )
+    return _SUBSTATION_PLATFORM_FEE + flights + travel_surcharge(inputs.travel_distance_miles)
+
+
+def compute_tier_base(inputs: QuoteInputs) -> Decimal:
+    """Return tier-base price for a quote, rounded to cents."""
+    if isinstance(inputs, SolarQuoteInputs):
+        return _compute_solar(inputs).quantize(_CENTS)
+    if isinstance(inputs, SubstationQuoteInputs):
+        return _compute_substation(inputs).quantize(_CENTS)
+    raise ValueError(f"unknown vertical inputs: {type(inputs).__name__}")
+
+
+# Quick-add line-item templates surfaced by PR γ's form so the rep
+# doesn't retype common labels. Amounts are entered per-quote (no
+# fixed $ — those decisions are deferred per memo Q7).
+QUICK_ADD_TEMPLATES: dict[str, list[str]] = {
+    "solar": [
+        "Special payload (UV / multispectral / LIDAR)",
+        "Drone-mounted EL inspection",
+        "Vegetation encroachment overlay",
+        "Same-day initial findings",
+        "Multi-year discount",
+        "Expedited turnaround",
+    ],
+    "substation": [
+        "NERC CIP compliance overhead",
+        "UV corona inspection",
+        "HV / EHV voltage premium",
+        "Per-bay multiplier",
+        "Multi-year discount",
+        "Expedited turnaround",
+    ],
+}
