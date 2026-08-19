@@ -34,6 +34,16 @@ class _FakeStore:
         return f"https://s3.example/{key}?X-Amz-Expires={expires_in}&sig=deadbeef"
 
 
+@pytest.fixture(autouse=True)
+def _reset_warn_latch():
+    """`_warned_cannot_sign` is process-global so the warning fires once per
+    process. Reset it around every test, or whichever test ran first would
+    silently absorb the warning the others assert on."""
+    ou._warned_cannot_sign = False
+    yield
+    ou._warned_cannot_sign = False
+
+
 @pytest.fixture
 def fake_store(monkeypatch):
     store = _FakeStore()
@@ -446,3 +456,76 @@ def test_no_request_body_field_carries_a_signing_serializer():
         "an expiring URL into the database. Sign the matching *Read schema "
         "instead:\n  " + "\n  ".join(sorted(set(signed)))
     )
+
+
+# --------------------------------------------------------------------------- #
+# the no-signature path must be LOUD
+#
+# Shipped silent on 2026-08-18: presigning went to prod, customers still got raw
+# s3:// URLs, and nothing anywhere said so. An unsigned URL is indistinguishable
+# from a signed one until someone clicks it, so this only surfaces if the code
+# says it out loud.
+# --------------------------------------------------------------------------- #
+
+class _CannotSign:
+    def presigned_url(self, key, *, expires_in):
+        return None
+
+
+def test_unsignable_store_warns_loudly(monkeypatch, caplog):
+    monkeypatch.setattr(ou, "_store", lambda: _CannotSign())
+
+    with caplog.at_level("WARNING"):
+        out = sign_object_uri("s3://bucket/sites/x/report.pdf")
+
+    assert out == "s3://bucket/sites/x/report.pdf"
+    assert "OBJECT SIGNING UNAVAILABLE" in caplog.text
+    assert "_CannotSign" in caplog.text
+    assert "sites/x/report.pdf" in caplog.text
+
+
+def test_the_warning_fires_once_not_per_url(monkeypatch, caplog):
+    """A report page carries dozens of URLs. One line per field would flood the
+    log, and a flooded log is its own kind of silence."""
+    monkeypatch.setattr(ou, "_store", lambda: _CannotSign())
+
+    with caplog.at_level("WARNING"):
+        for i in range(25):
+            sign_object_uri(f"s3://bucket/sites/x/{i}.png")
+
+    assert caplog.text.count("OBJECT SIGNING UNAVAILABLE") == 1
+
+
+def test_public_prefix_does_not_trip_the_warning(monkeypatch, caplog):
+    """orgs/* is meant to be unsigned; warning about it would cry wolf."""
+    monkeypatch.setattr(ou, "_store", lambda: _CannotSign())
+
+    with caplog.at_level("WARNING"):
+        sign_object_uri("s3://bucket/orgs/1/logo.png")
+
+    assert "OBJECT SIGNING UNAVAILABLE" not in caplog.text
+
+
+def test_signing_status_reports_true_when_the_store_can_sign(fake_store):
+    can_sign, name = ou.signing_status()
+    assert can_sign is True
+    assert name == "_FakeStore"
+
+
+def test_signing_status_reports_false_when_it_cannot(monkeypatch):
+    monkeypatch.setattr(ou, "_store", lambda: _CannotSign())
+    can_sign, name = ou.signing_status()
+    assert can_sign is False
+    assert name == "_CannotSign"
+
+
+def test_signing_status_survives_a_broken_store(monkeypatch):
+    """The startup banner must never gate boot."""
+    class Exploding:
+        def presigned_url(self, key, *, expires_in):
+            raise RuntimeError("no credentials")
+
+    monkeypatch.setattr(ou, "_store", lambda: Exploding())
+    can_sign, name = ou.signing_status()
+    assert can_sign is False
+    assert name == "unknown"

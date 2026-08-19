@@ -41,6 +41,29 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     log.info("startup", env=settings.env)
 
+    # Say ONCE, at boot, whether confidential object URLs will actually be
+    # signed. Without this the only symptom of a misconfigured S3_ENDPOINT is a
+    # customer clicking a report and getting AccessDenied from S3 - the API
+    # returns 200 with a well-formed URL either way, so nothing server-side ever
+    # looks wrong. Cost a production diagnosis on 2026-08-18.
+    try:
+        from app.core.object_urls import signing_status
+
+        can_sign, store_name = signing_status()
+        if can_sign:
+            log.info("object_signing_enabled", store=store_name)
+        else:
+            log.warning(
+                "object_signing_UNAVAILABLE",
+                store=store_name,
+                detail=(
+                    "confidential object URLs will be returned UNSIGNED and "
+                    "customers cannot fetch them; check S3_ENDPOINT/S3_BUCKET"
+                ),
+            )
+    except Exception:  # noqa: BLE001 - a diagnostic must never gate boot
+        log.exception("object_signing_probe_failed")
+
     # Validate that defect codes referenced by correlation rules exist in the
     # seeded taxonomy. This is a best-effort sanity check on seed data, NOT a
     # startup gate: it must NEVER take down the whole API. The first DB

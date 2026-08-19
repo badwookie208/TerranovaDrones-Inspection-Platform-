@@ -78,6 +78,42 @@ def _split_s3_uri(uri: str) -> Optional[tuple[str, str]]:
     return bucket, key
 
 
+#: Set once the "cannot sign" warning has been emitted, so a response carrying
+#: many URLs logs one line rather than one per field.
+_warned_cannot_sign = False
+
+
+def _warn_cannot_sign_once(key: str) -> None:
+    global _warned_cannot_sign
+    if _warned_cannot_sign:
+        return
+    _warned_cannot_sign = True
+    logger.warning(
+        "OBJECT SIGNING UNAVAILABLE - %s cannot presign, so confidential object "
+        "URLs are being returned UNSIGNED (first was %r). In a deployment this "
+        "means S3_ENDPOINT/S3_BUCKET are unset and make_store_from_settings fell "
+        "back to LocalStore. Customers will get raw s3:// URIs that their browser "
+        "cannot fetch.",
+        type(_store()).__name__,
+        key,
+    )
+
+
+def signing_status() -> tuple[bool, str]:
+    """``(can_sign, store_class_name)`` - for the startup banner.
+
+    Probes with a throwaway key rather than type-checking the store, so it
+    reports what will ACTUALLY happen rather than what the class implies.
+    """
+    try:
+        store = _store()
+        probe = store.presigned_url("sites/__signing_probe__", expires_in=60)
+        return bool(probe), type(store).__name__
+    except Exception:  # noqa: BLE001
+        logger.exception("object signing probe failed")
+        return False, "unknown"
+
+
 def sign_object_uri(uri: Optional[str]) -> Optional[str]:
     """Presign a stored object URI for browser use. Total function — never raises.
 
@@ -115,7 +151,18 @@ def sign_object_uri(uri: Optional[str]) -> Optional[str]:
         return uri
 
     if not signed:
-        # LocalStore (dev/tests) cannot sign. Unchanged is correct there.
+        # 🔴 The store cannot sign. In dev that is LocalStore and unchanged is
+        # correct — but in a deployment it means S3_ENDPOINT/S3_BUCKET are unset,
+        # `make_store_from_settings` fell back to LocalStore, and EVERY
+        # confidential URL is going out raw.
+        #
+        # This used to return silently, which cost a production diagnosis on
+        # 2026-08-18: presigning shipped, customers still got raw s3:// URLs, and
+        # nothing anywhere said so. An unsigned URL looks exactly like a signed
+        # one until someone clicks it, so the only way this surfaces is if the
+        # code says it out loud. Logged once per process, not per URL — a report
+        # page can carry dozens and a flooded log is its own kind of silence.
+        _warn_cannot_sign_once(key)
         return uri
     return signed
 
