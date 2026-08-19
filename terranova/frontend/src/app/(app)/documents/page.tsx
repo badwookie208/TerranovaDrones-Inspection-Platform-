@@ -35,6 +35,24 @@ const KIND_META: Record<
   punch_list: { label: 'Punch list', icon: ClipboardList },
 };
 
+/**
+ * `KIND_META[kind]` for a kind the frontend knows, and a neutral entry for one
+ * it does not.
+ *
+ * 🔴 This used to be a bare `KIND_META[doc.kind].icon`, which throws
+ * `Cannot read properties of undefined` and white-screens the WHOLE documents
+ * page for one unrecognised row. The backend owns this enum and deploys
+ * independently of the frontend, so a new document kind shipping backend-first
+ * is enough to do it — not a hypothetical, given the two services have sat as
+ * much as a week apart.
+ *
+ * Falling back keeps every other document readable and degrades the unknown one
+ * to a generic icon and its raw kind as a label.
+ */
+function kindMeta(kind: DocumentKind): { label: string; icon: typeof FileText } {
+  return KIND_META[kind] ?? { label: String(kind), icon: FileText };
+}
+
 const FILTERS: Array<{ value: DocumentKind | 'all'; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'report', label: 'Reports' },
@@ -162,7 +180,7 @@ export default function DocumentsPage() {
       ) : (
         <ul className="space-y-2" role="list" data-testid="documents-list">
           {shown.map((doc) => {
-            const Icon = KIND_META[doc.kind].icon;
+            const Icon = kindMeta(doc.kind).icon;
             return (
               <li
                 key={rowKey(doc)}
@@ -172,7 +190,7 @@ export default function DocumentsPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{doc.title}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {KIND_META[doc.kind].label}
+                    {kindMeta(doc.kind).label}
                     {doc.version != null ? ` · v${doc.version}` : ''}
                     {doc.site_name ? ` · ${doc.site_name}` : ''} ·{' '}
                     {fmtDate(doc.date)}
