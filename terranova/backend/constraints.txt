@@ -1,0 +1,83 @@
+# Pinned dependency resolution for the backend image and CI.
+#
+# WHY THIS FILE EXISTS
+# --------------------
+# Every dependency in pyproject.toml is `>=` with no upper bound, and the
+# Dockerfile installs with no lock file, so every build resolved the LATEST of
+# everything at build time. On 2026-08-18 the backend sat in `Failed deploy` for
+# SEVEN DAYS while /health kept returning 200 from the old container, and the
+# root cause was never established — a build that cannot be reproduced cannot be
+# bisected. Pinning does not prevent a bad release; it makes the failure
+# REPRODUCIBLE and stops an unrelated deploy from picking up a new one silently.
+#
+# HOW TO USE IT
+# -------------
+# It is a pip CONSTRAINTS file, not a requirements file: it pins versions for
+# whatever gets installed but installs nothing itself. pyproject.toml keeps its
+# readable `>=` ranges as the statement of what the app needs; this file is what
+# a build actually resolves to.
+#
+#   pip install -c constraints.txt ".[pdf]"
+#
+# HOW TO REGENERATE (deliberately, not incidentally)
+# --------------------------------------------------
+# In a clean linux container matching the image base:
+#
+#   docker run --rm -v "$PWD:/src" -w /src python:3.13-slim-bookworm sh -c \
+#     'pip install -q ".[pdf]" && pip freeze --exclude-editable' > constraints.txt
+#
+# Then deploy to staging and watch it boot BEFORE merging. Bumping this file is
+# a deliberate act with a verification step, which is the entire point.
+#
+# ⚠️ SCOPE — READ BEFORE TRUSTING THIS
+# ------------------------------------
+# These are the DIRECT dependencies plus the three transitive packages most
+# likely to break a FastAPI app (starlette, anyio, botocore). Everything else
+# transitive still floats. That is a partial fix, and it is recorded as partial
+# rather than being described as a lock file:
+#   * it WOULD have pinned the suspected class of failure (a new SQLAlchemy
+#     point release arriving between deploys);
+#   * it would NOT stop, say, a broken `h11` release reaching the image.
+# A true lock needs a linux-generated full freeze — the command above produces
+# one, but it needs Docker, which the authoring machine does not have.
+#
+# 🔑 The versions below are a resolution that was VERIFIED to import and
+# construct the app (`from app.main import create_app; create_app()`) in a clean
+# venv on 2026-08-19. They are not verified inside the image, and weasyprint is
+# pinned to what a build would pull today rather than to a version anyone has
+# run in production — pinning freezes today's resolution, it does not bless it.
+
+fastapi==0.141.1
+starlette==1.6.0
+uvicorn==0.52.3
+anyio==4.14.2
+
+sqlalchemy==2.0.52
+asyncpg==0.31.0
+alembic==1.19.1
+geoalchemy2==0.20.0
+
+pydantic==2.13.4
+pydantic-settings==2.15.0
+
+slowapi==0.1.10
+structlog==26.1.0
+PyJWT==2.13.0
+httpx==0.28.1
+python-dotenv==1.2.3
+jinja2==3.1.6
+python-multipart==0.0.32
+
+boto3==1.43.74
+botocore==1.43.74
+
+pyshp==3.1.6
+sentry-sdk==2.68.0
+svix==1.99.1
+pillow==12.3.0
+pillow-heif==1.5.0
+
+# The [pdf] extra. CI never installs this — only the Docker build does — so a
+# break here is invisible until deploy. Pinned so at least it breaks the same
+# way every time.
+weasyprint==69.0

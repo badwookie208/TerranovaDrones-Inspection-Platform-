@@ -22,13 +22,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY pyproject.toml ./
+COPY constraints.txt ./
 COPY app/ ./app/
 COPY alembic.ini ./
 COPY alembic/ ./alembic/
 COPY scripts/ ./scripts/
 
+# -c constraints.txt pins the resolution. Without it every build resolved the
+# LATEST of every dependency, because pyproject's ranges are all bare `>=` - so
+# two builds of the SAME commit could install different packages, and a deploy
+# unrelated to dependencies could silently pick up a broken release. See the
+# header of constraints.txt for why, and how to regenerate it.
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir ".[pdf]"
+    pip install --no-cache-dir -c constraints.txt ".[pdf]"
 
 EXPOSE 8000
 
