@@ -1,0 +1,128 @@
+"""Withhold findings the artifact rejector judges to be artifacts.
+
+WHY THIS IS A WITHHOLD AND NOT A DELETE
+---------------------------------------
+`tnv.analyze` already splits delivered from withheld and NAMES the withheld
+classes in the report's coverage section, because a deliverable that silently
+omits findings is worse than one that never looked. Suppression uses the same
+road: a suppressed finding stays in `analysis/`, stays in the review queue where
+adjudication happens, and is counted in the coverage statement under its own
+reason. It never simply disappears.
+
+THE OWNER DECISION
+------------------
+:data:`SUPPRESSION_REAL_DEFECT_COST` is the accepted cost, chosen 2026-08-19:
+**5% of real defects**. Against the unbiased random sample that buys 84.1% of
+artifacts removed and lifts delivered precision from 29.6% to 71.4%. The 10%
+point was available and rejected — a solar inspection that misses one real fault
+in ten is not a sentence anyone wants to write in a report.
+
+🔴 THE COST IS A DECISION; THE THRESHOLD IS A MEASUREMENT
+---------------------------------------------------------
+The score at which 5% of real defects fall above it can only be computed from
+labels. It is therefore read from the trained model artifact, never hard-coded
+here — a constant typed into this file would be a number that nobody measured,
+sitting in a gate that decides what a customer sees. That is the exact shape the
+`tnv` fabrication audit exists to catch.
+
+**The current checkpoint does not carry one.** `artifact_rejector-0.2.0-candidate`
+stores model, feature_names, model_version, n_train, cv_auc_mean, cv_auc_sd and
+permuted_auc — and no threshold. So this gate ships INERT: it suppresses nothing
+and says so, at load and in the coverage statement. It becomes live the moment a
+retrain persists `suppression_threshold` alongside the model, computed at
+:data:`SUPPRESSION_REAL_DEFECT_COST` on a held-out random sample.
+
+Failing closed matters more than usual here. The failure mode of a wrong
+threshold is invisible: suppressed findings are not shown to anyone, so a gate
+that is too aggressive looks exactly like a clean site.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+#: The accepted fraction of real defects the gate may withhold. An owner
+#: decision (2026-08-19), not a tunable — changing it changes what a customer is
+#: told about their site, and needs the same held-out measurement that set it.
+SUPPRESSION_REAL_DEFECT_COST: float = 0.05
+
+#: Key the trained model artifact must carry for the gate to operate.
+THRESHOLD_KEY: str = "suppression_threshold"
+
+_warned_no_threshold = False
+
+
+def suppression_threshold() -> Optional[float]:
+    """The artifact score at or above which a finding is withheld, or None.
+
+    None means "no measured threshold exists", which this module treats as
+    "suppress nothing" rather than as a default value. Never raises: a broken
+    model file must not take down analysis of a flight.
+    """
+    global _warned_no_threshold
+    try:
+        from ml.inference.solar.thermal.detect import _get_artifact_rejector
+
+        rej = _get_artifact_rejector()
+    except Exception:  # noqa: BLE001 - a missing/broken model is not fatal here
+        logger.exception("could not load the artifact rejector; suppression is OFF")
+        return None
+
+    if rej is None:
+        return None
+
+    value = getattr(rej, THRESHOLD_KEY, None)
+    if value is None:
+        if not _warned_no_threshold:
+            _warned_no_threshold = True
+            logger.warning(
+                "ARTIFACT SUPPRESSION IS INERT - the rejector carries no %r, so "
+                "every finding is delivered as before. The cost decision is %.0f%% "
+                "of real defects; the threshold that implements it must be "
+                "measured on a held-out random sample at training time and saved "
+                "with the model.",
+                THRESHOLD_KEY,
+                SUPPRESSION_REAL_DEFECT_COST * 100,
+            )
+        return None
+
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        logger.warning("rejector %r is not a number (%r); suppression is OFF",
+                       THRESHOLD_KEY, value)
+        return None
+
+
+def is_suppressed(artifact_score: Optional[float], threshold: Optional[float]) -> bool:
+    """True when this finding should be withheld as a probable artifact.
+
+    Both None cases mean KEEP:
+
+    * no threshold — the gate is inert (see module docstring);
+    * no score — the rejector could not score this finding, and an unscored
+      finding must never be read as "certainly an artifact". `None` coerced to a
+      number is how a missing measurement becomes a verdict.
+    """
+    if threshold is None or artifact_score is None:
+        return False
+    return float(artifact_score) >= threshold
+
+
+def annotate(anomalies: list, scores: dict[str, Any]) -> tuple[list, list]:
+    """Split ``anomalies`` into ``(kept, suppressed)`` by artifact score.
+
+    ``scores`` maps anomaly id to the artifact score from the detection record;
+    anomalies absent from it are kept, per :func:`is_suppressed`.
+    """
+    threshold = suppression_threshold()
+    if threshold is None:
+        return list(anomalies), []
+
+    kept, suppressed = [], []
+    for a in anomalies:
+        score = scores.get(getattr(a, "id", None))
+        (suppressed if is_suppressed(score, threshold) else kept).append(a)
+    return kept, suppressed

@@ -61,6 +61,7 @@ from .cluster import (
     read_module_width_m,
     read_rtk_info,
 )
+from . import suppression
 from .detect import _is_publishable_model_version
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
@@ -99,7 +100,8 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
     return out
 
 
-def _coverage_statement(delivered: list, withheld: list) -> dict:
+def _coverage_statement(delivered: list, withheld: list, *,
+                        suppressed_count: int = 0) -> dict:
     """What this inspection actually reports on, and what it does not.
 
     🔴 A deliverable that silently omits a fault class is worse than one that never
@@ -120,6 +122,15 @@ def _coverage_statement(delivered: list, withheld: list) -> dict:
         "withheld_classes": sorted(withheld_classes),
         "withheld_count": len(withheld),
         "withheld_by_class": dict(withheld_classes),
+        # Suppression is counted SEPARATELY from the stage gate. Both withhold,
+        # but for reasons a reader would judge very differently: one says "not
+        # validated yet", the other says "we think this is ground".
+        "suppressed_as_artifact_count": suppressed_count,
+        "suppressed_reason": (
+            "Withheld because the artifact rejector scored them as probable "
+            "ground, glint or array-edge signal rather than module defects. "
+            "They remain in the review queue for adjudication."
+        ) if suppressed_count else None,
         # Named so the report can say WHY, in the customer's terms rather than ours.
         "withheld_reason": (
             "Detected by a component that has not completed validation, so these "
@@ -131,6 +142,36 @@ def _coverage_statement(delivered: list, withheld: list) -> dict:
 def _load_site_cfg(site_dir: Path) -> dict:
     with open(site_dir / "site.toml", "rb") as f:
         return tomllib.load(f)
+
+
+def _index_artifact_scores(analysis_dir: Path) -> dict:
+    """``anomaly id -> artifact_score`` from the rich detection records.
+
+    The score is produced per module at detect time and persisted on
+    `solar_detections.json`; `ClassifiedAnomaly` does not carry it, so it is
+    joined by id here — the same join `tnv.review_queue._index_solar_detections`
+    makes for the queue.
+
+    Missing file, malformed rows or absent scores all yield an empty/partial
+    map, and an id with no score is KEPT by `suppression.is_suppressed`. A
+    finding must never be suppressed because its score could not be read.
+    """
+    path = analysis_dir / "solar_detections.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+    if not isinstance(data, list):
+        return {}
+    out: dict = {}
+    for rec in data:
+        if not isinstance(rec, dict):
+            continue
+        did = rec.get("detection_id")
+        score = rec.get("artifact_score")
+        if did and isinstance(score, (int, float)):
+            out[str(did)] = float(score)
+    return out
 
 
 def run(site_dir: Path) -> dict:
@@ -160,6 +201,10 @@ def run(site_dir: Path) -> dict:
     # 1. Classify
     classified = classify(raws)
 
+    # Artifact scores live on the rich detection records, not on the classified
+    # anomaly, so they are joined by id — the same join `tnv.review_queue` makes.
+    artifact_scores = _index_artifact_scores(site_dir / "analysis")
+
     # 1b. DELIVERED vs WITHHELD, by the publishability of the component that
     # produced each finding.
     #
@@ -180,9 +225,28 @@ def run(site_dir: Path) -> dict:
         # gate has never covered. Treated as delivered, exactly as before.
         (delivered if mv is None or _is_publishable_model_version(mv)
          else withheld).append(a)
+    # 1c. ARTIFACT SUPPRESSION. Of what survives the stage gate, withhold the
+    # findings the rejector judges to be artifacts — ground, glint, array edges.
+    # Measured on an unbiased random sample, 29.6% of a delivered queue is real;
+    # at the accepted 5% real-defect cost that rises to 71.4%.
+    #
+    # Applied to `delivered` only: a finding already withheld for stage reasons
+    # cannot be withheld harder, and scoring it again would double-count it in
+    # the coverage statement.
+    #
+    # 🔴 Suppressed findings join `withheld`, they are NOT dropped. They stay in
+    # analysis/ and in the review queue, and the coverage statement counts them
+    # under their own reason. A gate that is too aggressive is invisible to
+    # everyone — a suppressed finding is by definition not shown — so the only
+    # protection is that it is always reported as suppressed.
+    delivered, suppressed = suppression.annotate(delivered, artifact_scores)
+    for a in suppressed:
+        a.withheld_from_deliverable = True
+    withheld.extend(suppressed)
+
     for a in withheld:
         a.withheld_from_deliverable = True
-    coverage = _coverage_statement(delivered, withheld)
+    coverage = _coverage_statement(delivered, withheld, suppressed_count=len(suppressed))
 
     # 2. Production loss
     lm = LossModel(
