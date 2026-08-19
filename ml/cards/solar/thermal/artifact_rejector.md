@@ -242,3 +242,51 @@ feature and still return confident scores.
 3. A calibration check if any consumer reads the score as a probability.
 4. Evidence it does not fire on cold-signature defects, which its training set
    contains none of.
+
+
+## v0.3.0-candidate (2026-08-19) — the SHIPPING model, and the first with a threshold
+
+Retrained for one reason: **to pair a model with a suppression threshold measured
+on data that model never saw.** `tnv.suppression` withholds findings scoring at
+or above it from the deliverable, so the number decides what a customer is shown.
+
+| | |
+|---|---|
+| trained on | **673** selected-corpus labels |
+| held out | the **392** adjudicated random-sample labels, entirely excluded |
+| held-out AUC | **0.963** |
+| held-out base rate | 29.6% |
+| **suppression_threshold** | **0.906601** |
+| at that threshold | **85.5%** of artifacts caught, precision **29.6% -> 73.3%** |
+
+The owner's accepted cost is **5% of real defects** (2026-08-19). The 10% point
+was available and rejected.
+
+🔴 **WHY 673 AND NOT ALL 1,065.** A threshold is a cutoff on ONE estimator's
+score distribution. Measured against a model trained on a superset of the same
+labels it silently means something else — and the error is invisible, because a
+suppressed finding is by definition never shown to anyone. So the shipping model
+is the one the threshold was measured against, at the cost of 392 training rows.
+The threshold is stored IN the checkpoint for the same reason, alongside its
+provenance (cost, holdout size, AUC, base rate, resulting precision).
+
+⚠️ **A column-order bug nearly shipped here.** The training helper returns its
+54 features SORTED ALPHABETICALLY; `FEATURE_NAMES` is the order
+`extract_features` emits at inference. Same names, same count, different order —
+so every count-based check passes, the loader's own name comparison passes, and
+every tree would have been fed the wrong feature while still returning confident
+scores. Reordering changed the threshold from 0.927862 to 0.906601, which is the
+size of the error that was about to be invisible.
+
+🔑 **Reproduction of the published numbers came FIRST.** Before deriving any
+threshold, the split was re-run and checked against this card: 392 held out, 673
+train, 29.6% base rate, 116 real / 276 artifacts, AUC 0.962 against the recorded
+0.958 (CI 0.932-0.984). Only then was the operating point taken. A threshold
+derived from a split that did not reproduce would have been a number contradicting
+the card that justified it.
+
+The °C crop cache this needs had decayed to 396 crops — skewed to `confirmed`
+only, so the random sample retained 106 of 400 and every one was a real defect.
+It was regenerated from the SD card through the production extractor: **1,074
+crops**, control agreement median **+0.000 K**, 93.3% within 0.5 K against the
+recorded `baseline_temp_c`.
