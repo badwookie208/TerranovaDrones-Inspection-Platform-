@@ -101,7 +101,8 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
 
 
 def _coverage_statement(delivered: list, withheld: list, *,
-                        suppressed_count: int = 0) -> dict:
+                        suppressed_count: int = 0,
+                        would_suppress_count=None) -> dict:
     """What this inspection actually reports on, and what it does not.
 
     🔴 A deliverable that silently omits a fault class is worse than one that never
@@ -126,6 +127,10 @@ def _coverage_statement(delivered: list, withheld: list, *,
         # but for reasons a reader would judge very differently: one says "not
         # validated yet", the other says "we think this is ground".
         "suppressed_as_artifact_count": suppressed_count,
+        # Stage-withheld findings the gate WOULD remove if they became
+        # deliverable. None means the gate is inert - distinct from 0, which
+        # would claim it had looked and found nothing.
+        "would_suppress_if_promoted_count": would_suppress_count,
         "suppressed_reason": (
             "Withheld because the artifact rejector scored them as probable "
             "ground, glint or array-edge signal rather than module defects. "
@@ -246,7 +251,18 @@ def run(site_dir: Path) -> dict:
 
     for a in withheld:
         a.withheld_from_deliverable = True
-    coverage = _coverage_statement(delivered, withheld, suppressed_count=len(suppressed))
+
+    # What promotion would cost: score the stage-withheld findings too, and
+    # report the count without acting on it. Measured every run, so the gate is
+    # never first exercised at scale on the day the detector goes -prod.
+    would_suppress = suppression.count_suppressible(
+        [a for a in withheld if a not in suppressed], artifact_scores
+    )
+    coverage = _coverage_statement(
+        delivered, withheld,
+        suppressed_count=len(suppressed),
+        would_suppress_count=would_suppress,
+    )
 
     # 2. Production loss
     lm = LossModel(

@@ -290,3 +290,30 @@ only, so the random sample retained 106 of 400 and every one was a real defect.
 It was regenerated from the SD card through the production extractor: **1,074
 crops**, control agreement median **+0.000 K**, 93.3% within 0.5 K against the
 recorded `baseline_temp_c`.
+
+
+## 🔴 POPULATION CAVEAT (2026-08-19) — do not quote the operating point for a whole run
+
+The held-out numbers (85.5% of artifacts caught, precision 29.6% -> 73.3%) were
+measured on a random sample of the **1,551 REPORTABLE** detections. A full run is
+a different population.
+
+The 2026-08-19 end-to-end run of block 087 sortie 1 produced **5,837**
+detections, of which **4,286 are `warm_cell_monitor`** — a sub-floor tier the
+review queue deprioritises and the adjudicated corpus barely contains. Against
+that set the threshold behaves differently:
+
+| class | total | would suppress | rate |
+|---|---|---|---|
+| `warm_cell_monitor` | 4,286 | 1,780 | 42% |
+| `single_cell_hotspot` | 1,408 | 964 | **68%** |
+| `multi_cell_hotspot` | 140 | 59 | 42% |
+| **all** | **5,834** | **2,803** | **48%** |
+
+48% against the ~60% a 29.6%-real population would predict. The gap is the
+population, not the model: monitor-tier findings were never in the labels that
+set the threshold, so its behaviour on them is extrapolation.
+
+⇒ Quote 73.3% precision for the REPORTABLE tier only. For a whole run, the
+honest statement is that the operating point has not been measured on
+monitor-tier detections.

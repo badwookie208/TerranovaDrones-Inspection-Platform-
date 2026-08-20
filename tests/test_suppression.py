@@ -206,3 +206,40 @@ def test_a_missing_or_malformed_record_file_scores_nothing(tmp_path, body):
     if body:
         (tmp_path / "solar_detections.json").write_text(body, encoding="utf-8")
     assert _index_artifact_scores(tmp_path) == {}
+
+
+# --------------------------------------------------------------------------- #
+# count_suppressible — what promotion would cost
+#
+# `annotate` runs on the DELIVERED set, which is a handful of uniform-stack
+# outages while the detector is -candidate. The 2026-08-19 end-to-end run
+# delivered 3 findings and stage-withheld 5,834: the gate suppressed nothing and
+# had processed 3 items in its life. This counts the rest without withholding
+# them, so promotion day is not the first time it runs at scale.
+# --------------------------------------------------------------------------- #
+
+def test_count_suppressible_counts_without_suppressing(monkeypatch):
+    monkeypatch.setattr(suppression, "suppression_threshold", lambda: 0.80)
+    anoms = [_anom("a"), _anom("b"), _anom("c")]
+
+    n = suppression.count_suppressible(anoms, {"a": 0.95, "b": 0.10, "c": 0.99})
+
+    assert n == 2
+    # Nothing was mutated — this is a measurement, not an action.
+    assert all(a.withheld_from_deliverable is False for a in anoms)
+
+
+def test_count_suppressible_is_none_when_the_gate_is_inert(monkeypatch):
+    """🔴 None, not 0. "Not measured" must never render as "nothing would be
+    suppressed" — that is a missing measurement dressed as a reassuring result."""
+    monkeypatch.setattr(suppression, "suppression_threshold", lambda: None)
+
+    assert suppression.count_suppressible([_anom("a")], {"a": 0.99}) is None
+
+
+def test_count_suppressible_ignores_unscored_findings(monkeypatch):
+    monkeypatch.setattr(suppression, "suppression_threshold", lambda: 0.50)
+
+    n = suppression.count_suppressible([_anom("x"), _anom("y")], {"x": 0.99})
+
+    assert n == 1
