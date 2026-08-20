@@ -224,6 +224,98 @@ def _get_artifact_rejector() -> Any:
     return _ARTIFACT_REJECTOR
 
 
+#: Sub-string candidates are stamped `-scaffold` so they are UNPUBLISHABLE by
+#: construction: `_is_publishable_model_version` requires every "+"-joined
+#: component to end `-prod`. This is the one case where the scaffold taint is the
+#: desired behaviour rather than a trap - the class has never been validated, and
+#: the three candidates the head did find were all rejected by the operator.
+SUBMODULE_MODEL_VERSION = "submodule_geometry-0.1.0-scaffold"
+
+#: Head key for candidates, so they are distinguishable from `hotspot` records
+#: at every downstream surface without parsing the model version.
+SUBMODULE_HEAD_KEY = "submodule"
+
+
+def _emit_submodule_candidate(
+    thermal_crop, vis_crop, box, band, *,
+    geotransform, crs, gsd, capture_pose, image_hw,
+    extraction_provenance, tenant_id, mission_id, site_id, source_type,
+    frame_key, crop, frame_panel_median_c, capture_timestamp_utc, thumbnail_dir,
+):
+    """One sub-string candidate, or None when its box will not project.
+
+    Deliberately NOT scored by the artifact rejector. That model is trained
+    exclusively on `hotspot` head detections at one site on one flight; a
+    sub-string candidate is out of distribution and its score would be confident
+    nonsense. `artifact_score` and its version stamp are therefore both left
+    None, which `tnv.suppression.is_suppressed` treats as KEEP - an unscored
+    finding must never read as "certainly an artifact".
+    """
+    import numpy as np
+
+    geom = pixel_polygon_to_wgs84(
+        box, geotransform, crs,
+        capture_pose=capture_pose, image_hw=image_hw, gsd_m_per_px=gsd,
+    )
+    if geom is None:
+        return None
+
+    peak = float(np.nanmax(np.asarray(thermal_crop, dtype=np.float64)))
+    baseline = float(frame_panel_median_c)
+
+    det = SolarDetection(
+        tenant_id=tenant_id,
+        mission_id=mission_id,
+        site_id=site_id,
+        source_type=source_type,
+        geometry=geom,
+        delta_t_c=peak - baseline,
+        peak_temp_c=peak,
+        baseline_temp_c=baseline,
+        # A rule has no confidence to report. None rather than a number nobody
+        # measured - a fabricated 1.0 here would be indistinguishable from a
+        # model that was certain.
+        confidence=None,
+        pattern_hint=band,
+        model_version=SUBMODULE_MODEL_VERSION,
+        head_key=SUBMODULE_HEAD_KEY,
+        extraction_provenance=extraction_provenance,
+        module_id=f"{frame_key}:{crop.module_key}" if frame_key else None,
+        source_frame_name=source_frame_name_from_provenance(extraction_provenance),
+        artifact_score=None,
+        artifact_rejector_version=None,
+        frame_id=frame_key,
+        frame_timestamp_utc=capture_timestamp_utc,
+        pixel_polygon=box,
+        frame_hw=image_hw,
+    )
+    if thumbnail_dir is not None:
+        base = str(det.detection_id)
+        det.thermal_thumbnail = save_thermal_crop(thermal_crop, thumbnail_dir, base)
+        det.rgb_thumbnail = save_bgr_crop(vis_crop, thumbnail_dir, base)
+    return det
+
+
+def _submodule_band(thermal_crop, frame_panel_median_c) -> Optional[str]:
+    """The sub-string band this module falls in, or None.
+
+    🔴 The baseline comes from the FRAME, never the crop. A region covering more
+    than half a module moves the crop's own median into the hot area, so a
+    crop-relative threshold finds NOTHING - which is why PR-1 measured zero
+    two-string faults and concluded they were rare. See
+    `ml.inference.solar.thermal.submodule`.
+    """
+    if frame_panel_median_c is None:
+        # No frame baseline means the only available reference is the crop
+        # itself, whose ceiling is 50% of a module. Emitting on it would
+        # reintroduce exactly the blindness this class exists to fix.
+        return None
+    from ml.inference.solar.thermal.submodule import hot_geometry
+
+    geom = hot_geometry(thermal_crop, baseline_c=frame_panel_median_c)
+    return geom.band if geom is not None else None
+
+
 def _artifact_rejector_version() -> Optional[str]:
     """Version string of the loaded rejector, or None when there is none."""
     rej = _get_artifact_rejector()
@@ -725,6 +817,7 @@ def _detect_per_module(
     n_ground = 0
     n_shadow = 0
     n_monitor = 0
+    n_submodule = 0
     for crop in crops:
         thermal_crop = crop_to_array(temp_array, crop)
         box = crop_box_px(crop)
@@ -756,6 +849,32 @@ def _detect_per_module(
             frame_panel_median_c=frame_panel_median_c,
         )
         if reason == "no_detection":
+            # 🔴 THE HEAD IS BLIND HERE, NOT QUIET. Measured on block 087
+            # (PR-2a): of 115 modules whose geometry is a contiguous ~1/3 or
+            # ~2/3 hot block, 103 produced NO detection at all. That is the
+            # `uniform_anomaly` situation - nothing downstream can reclassify a
+            # detection that was never made, so the candidate is manufactured
+            # here or not at all.
+            #
+            # Scoped to this branch deliberately. It is where the blindness was
+            # MEASURED, and it also makes dedup free: the head emitted nothing
+            # for this module, so a candidate cannot duplicate a head record.
+            band = _submodule_band(thermal_crop, frame_panel_median_c)
+            if band is not None:
+                cand = _emit_submodule_candidate(
+                    thermal_crop, vis_crop, box, band,
+                    geotransform=geotransform, crs=crs, gsd=gsd,
+                    capture_pose=capture_pose, image_hw=(h, w),
+                    extraction_provenance=extraction_provenance,
+                    tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
+                    source_type=source_type, frame_key=frame_key,
+                    crop=crop, frame_panel_median_c=frame_panel_median_c,
+                    capture_timestamp_utc=capture_timestamp_utc,
+                    thumbnail_dir=thumbnail_dir,
+                )
+                if cand is not None:
+                    n_submodule += 1
+                    out.append(cand)
             continue
         if reason == "below_floor":
             n_below_floor += 1
@@ -854,11 +973,11 @@ def _detect_per_module(
         )
     logger.info(
         "solar crop-to-module: %d module(s) examined, %d record(s) emitted "
-        "(%d IEC-reportable + %d sub-floor MONITOR) "
+        "(%d IEC-reportable + %d sub-floor MONITOR + %d SUB-STRING candidate) "
         "(%d below the monitor floor, %d reflection/glint, %d ground, "
         "%d inter-row shadow rejected)",
-        len(crops), len(out), len(out) - n_monitor, n_monitor,
-        n_below_floor, n_reflection, n_ground, n_shadow,
+        len(crops), len(out), len(out) - n_monitor - n_submodule, n_monitor,
+        n_submodule, n_below_floor, n_reflection, n_ground, n_shadow,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )
