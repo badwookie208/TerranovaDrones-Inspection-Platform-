@@ -777,3 +777,125 @@ def test_is_withheld_agrees_with_the_detect_gate_it_delegates_to():
         assert _is_withheld_from_deliverable(item) is (
             not _is_publishable_model_version(mv)
         ), mv
+
+
+# --------------------------------------------------------------------------- #
+# scaffold reservation
+#
+# `queue_sort_key` puts unscored items after every scored one, and sub-string
+# candidates are deliberately unscored. Block 087 sortie 1 has 5,834 scored
+# detections against a cap of 500, so the number of candidates that could reach
+# an operator was not "few" — it was ZERO. Emitting a new class without holding
+# it a share of the cap ships a feature that provably does nothing.
+# --------------------------------------------------------------------------- #
+
+SCAFFOLD_MV = "submodule_geometry-0.1.0-scaffold"
+PROD_MV = "uniform_anomaly-0.3.0-prod"
+
+
+def _scaffold_site(tmp_path, n_scored: int, n_scaffold: int):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    anoms, dets = [], []
+    for i in range(n_scored):
+        anoms.append(_anom(f"s{i}", 6.0))
+        dets.append({"detection_id": f"s{i}", "model_version": PROD_MV,
+                     "artifact_score": 0.5})
+    for i in range(n_scaffold):
+        # Deliberately HOTTER, to prove ordering alone does not save them.
+        anoms.append(_anom(f"c{i}", 40.0))
+        dets.append({"detection_id": f"c{i}", "model_version": SCAFFOLD_MV})
+    _write_anomalies(site, anoms)
+    (_analysis_dir(site) / "solar_detections.json").write_text(
+        json.dumps(dets), encoding="utf-8")
+    return site
+
+
+def test_scaffold_findings_survive_a_cap_that_would_otherwise_exclude_them(tmp_path):
+    """The regression this reservation exists for."""
+    site = _scaffold_site(tmp_path, n_scored=600, n_scaffold=50)
+
+    capture_review_queue(site, max_items=100)
+    q = load_review_queue(site)
+
+    shown = [i for i in q.items if i.detection_id.startswith("c")]
+    assert shown, "scaffold findings were crowded out entirely"
+    assert len(shown) == 20, "20% of a 100 cap"
+    assert len(q.items) == 100
+
+
+def test_without_the_reservation_they_would_all_be_lost(tmp_path):
+    """Pins the PREMISE rather than trusting a comment for it.
+
+    Sorted purely by the shipped key, not one scaffold item makes the cut — even
+    though every one of them is 40 K against the scored items' 6 K. If this ever
+    goes green with a non-zero count, the reservation has stopped being load
+    bearing and should be reconsidered rather than kept out of habit."""
+    from tnv.review_queue import queue_sort_key
+
+    scored = [ReviewItem(detection_id=f"s{i}", delta_t_c=6.0,
+                         artifact_score=0.5, model_version=PROD_MV)
+              for i in range(600)]
+    scaffold = [ReviewItem(detection_id=f"c{i}", delta_t_c=40.0,
+                           artifact_score=None, model_version=SCAFFOLD_MV)
+                for i in range(50)]
+
+    naive = sorted(scored + scaffold, key=queue_sort_key)[:100]
+
+    assert sum(1 for i in naive if i.detection_id.startswith("c")) == 0
+
+
+def test_the_counts_are_reported(tmp_path):
+    """A new class crowded out is invisible unless the numbers are stated."""
+    site = _scaffold_site(tmp_path, n_scored=600, n_scaffold=50)
+
+    capture_review_queue(site, max_items=100)
+    q = load_review_queue(site)
+
+    assert q.scaffold_total == 50
+    assert q.scaffold_shown == 20
+
+
+def test_the_reservation_is_a_ceiling_not_a_floor(tmp_path):
+    """Fewer scaffold items than the share means the remainder goes back to
+    everything else, rather than being held empty."""
+    site = _scaffold_site(tmp_path, n_scored=600, n_scaffold=3)
+
+    capture_review_queue(site, max_items=100)
+    q = load_review_queue(site)
+
+    assert len([i for i in q.items if i.detection_id.startswith("c")]) == 3
+    assert len(q.items) == 100, "the unused reservation is given back"
+
+
+def test_an_uncapped_queue_keeps_every_scaffold_finding(tmp_path):
+    site = _scaffold_site(tmp_path, n_scored=10, n_scaffold=5)
+
+    capture_review_queue(site, max_items=None)
+    q = load_review_queue(site)
+
+    assert q.scaffold_total == 5
+    assert q.scaffold_shown == 5
+
+
+@pytest.mark.parametrize(
+    "model_version, is_scaffold",
+    [
+        ("submodule_geometry-0.1.0-scaffold", True),
+        # 🔴 The '+'-joined form, which is how EVERY head detection in this
+        # codebase stamps itself. A `mv.endswith("-scaffold")` check reads False
+        # here and the finding silently loses its reservation — the moment the
+        # emitter gains a segmenter component, the class stops reaching anyone
+        # again. That mutant survived until this case existed.
+        ("submodule_geometry-0.1.0-scaffold+segment:module_segmenter-0.2.0-prod", True),
+        ("hotspot_unet-0.4.0-candidate+segment:module_segmenter-0.2.0-prod", False),
+        ("uniform_anomaly-0.3.0-prod", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_is_scaffold_matches_any_joined_component(model_version, is_scaffold):
+    from tnv.review_queue import _is_scaffold
+
+    item = ReviewItem(detection_id="x", delta_t_c=1.0, model_version=model_version)
+    assert _is_scaffold(item) is is_scaffold

@@ -126,6 +126,18 @@ DEPRIORITIZED_CLASSES: frozenset[str] = frozenset({"soiling", _MONITOR_CLASS_SLU
 #: visible, never a silent truncation. Pass ``max_items=None`` to keep everything.
 DEFAULT_MAX_REVIEW_ITEMS = 500
 
+#: Share of the cap held for `-scaffold` findings so an established class cannot
+#: crowd out a new one.
+#:
+#: 🔴 WITHOUT THIS, A NEW CLASS REACHES NOBODY. `queue_sort_key` places unscored
+#: items after every scored one, and sub-string candidates are deliberately
+#: unscored (the artifact rejector is trained only on `hotspot` detections, so
+#: its opinion of them would be confident nonsense). Block 087 sortie 1 has 5,834
+#: scored detections against a cap of 500 — so the number of candidates that
+#: could reach an operator was not "few", it was ZERO. Emitting them without this
+#: would have shipped a feature that provably does nothing.
+SCAFFOLD_RESERVATION_FRACTION = 0.2
+
 
 @dataclass
 class ReviewItem:
@@ -198,6 +210,11 @@ class ReviewQueue:
     total_flagged: int = 0
     #: The cap applied (None = uncapped / kept everything).
     max_items: Optional[int] = None
+    #: How many `-scaffold` findings the run produced, and how many survived the
+    #: cap. Reported separately because a new class crowded out by an established
+    #: one is invisible otherwise — the totals alone would look healthy.
+    scaffold_total: int = 0
+    scaffold_shown: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)  # recurses into items
@@ -463,6 +480,32 @@ def _bbox_crop_px(value: object) -> Optional[list[int]]:
     return out
 
 
+def _is_scaffold(item: "ReviewItem") -> bool:
+    """True for a finding from a `-scaffold` component — a class that has never
+    been validated, and by construction cannot reach a customer."""
+    mv = item.model_version or ""
+    return any(part.split(":")[-1].endswith("-scaffold") for part in mv.split("+"))
+
+
+def _cap_with_scaffold_reservation(items: list, max_items: int) -> tuple[list, int]:
+    """Apply the cap while holding a share of it for `-scaffold` findings.
+
+    Returns ``(capped_items, scaffold_shown)``. Both groups keep their sorted
+    order; the reservation only decides HOW MANY of each survive the cap, never
+    which ones within a group.
+
+    The reservation is a CEILING, not a floor: if there are fewer scaffold items
+    than the share, the remainder goes back to everything else rather than being
+    held empty.
+    """
+    scaffold = [i for i in items if _is_scaffold(i)]
+    rest = [i for i in items if not _is_scaffold(i)]
+    reserved = min(len(scaffold), int(max_items * SCAFFOLD_RESERVATION_FRACTION))
+    kept = scaffold[:reserved] + rest[: max_items - reserved]
+    kept.sort(key=queue_sort_key)
+    return kept, reserved
+
+
 def capture_review_queue(
     site_dir: str | Path,
     *,
@@ -548,8 +591,10 @@ def capture_review_queue(
     # Cap to the top-N by |ΔT| so the queue stays hand-adjudicatable, but record the
     # full flagged count first so the cap is visible, not a silent truncation.
     total_flagged = len(items)
+    scaffold_total = sum(1 for i in items if _is_scaffold(i))
+    scaffold_shown = scaffold_total
     if max_items is not None and total_flagged > max_items:
-        items = items[:max_items]
+        items, scaffold_shown = _cap_with_scaffold_reservation(items, max_items)
 
     if captured_at_utc is None:
         from datetime import datetime, timezone
@@ -566,6 +611,8 @@ def capture_review_queue(
         items=items,
         total_flagged=total_flagged,
         max_items=max_items,
+        scaffold_total=scaffold_total,
+        scaffold_shown=scaffold_shown,
     )
 
     out_dir = site_dir / REVIEW_QUEUE_DIRNAME
@@ -619,6 +666,8 @@ def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
         items=items,
         total_flagged=total_flagged,
         max_items=max_items,
+        scaffold_total=int(data.get("scaffold_total", 0) or 0),
+        scaffold_shown=int(data.get("scaffold_shown", 0) or 0),
     )
 
 
