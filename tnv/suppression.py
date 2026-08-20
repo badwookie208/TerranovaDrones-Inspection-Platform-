@@ -111,6 +111,34 @@ def is_suppressed(artifact_score: Optional[float], threshold: Optional[float]) -
     return float(artifact_score) >= threshold
 
 
+def count_suppressible(anomalies: list, scores: dict[str, Any]) -> Optional[int]:
+    """How many of ``anomalies`` the gate WOULD withhold, without withholding any.
+
+    🔴 WHY THIS EXISTS. `annotate` runs on the DELIVERED set only, and while the
+    detector is `-candidate` that set is a handful of uniform-stack outages —
+    the 2026-08-19 end-to-end run delivered 3 findings and stage-withheld 5,834,
+    so the gate suppressed nothing and had processed 3 items in its life. On the
+    day the detector earns `-prod` those 5,834 become deliverable and meet a gate
+    that has never run at scale. That is a bad day to discover the operating
+    point does not transfer.
+
+    So the stage-withheld findings are SCORED and counted here, and the count
+    goes in the coverage statement. Nothing is withheld twice and nothing is
+    hidden: it is a measurement of what promotion would cost, available every
+    run instead of once, in production, by surprise.
+
+    Returns None when the gate is inert, which is different from 0 — "not
+    measured" must not read as "nothing would be suppressed".
+    """
+    threshold = suppression_threshold()
+    if threshold is None:
+        return None
+    return sum(
+        1 for a in anomalies
+        if is_suppressed(scores.get(getattr(a, "id", None)), threshold)
+    )
+
+
 def annotate(anomalies: list, scores: dict[str, Any]) -> tuple[list, list]:
     """Split ``anomalies`` into ``(kept, suppressed)`` by artifact score.
 
