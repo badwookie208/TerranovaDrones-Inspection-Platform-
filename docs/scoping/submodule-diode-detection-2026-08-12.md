@@ -239,10 +239,38 @@ and record what moves if they shift — the same discipline
 `ground-gate-ceiling-2026-08-13.md` applied to `_GROUND_FOOTPRINT_FRAC`, whose
 0.5 turned out to be 26x the observed signal.
 
-🔴 **Resolve the 2/3 gap before the band becomes the class definition.** PR-1
-found 115 modules at ~1/3 and **zero** at ~2/3. Either 2/3 faults are rare here,
-or the heuristic drops regions that merge with the module edge. Shipping a
-1/3-only definition would encode that gap as the truth.
+### ✅ THE 2/3 GAP IS RESOLVED — 2026-08-20, and it was neither option
+
+PR-1 found 115 modules at ~1/3 and **zero** at ~2/3, and this memo offered two
+explanations: 2/3 faults are rare here, or the heuristic drops regions merging
+with the module edge. **It was neither.**
+
+PR-1 took its baseline from **the crop's own median**. Once more than half a
+module is hot that median sits INSIDE the hot region, so `>= median + 5 K`
+matches nothing and the fault vanishes. Detection dies exactly at 0.50:
+
+| hot fraction | 0.33 | 0.42 | 0.48 | 0.50 | 0.58 | 0.67 |
+|---|---|---|---|---|---|---|
+| crop-median | 1/3 | 1/3 | — | — | — | — |
+| frame-median | 1/3 | 1/3 | — | — | **2/3** | **2/3** |
+
+⇒ The 2/3 band was **unreachable by construction**. It was never measured, so
+its zero says nothing about the site.
+
+🔴 **PR-1's 1.26% is therefore a LOWER BOUND** that structurally excludes every
+two-string fault — and the comparison it rests on (Zeitview's 1.00% at the same
+site) is a comparison of a one-string-only count against a number that presumably
+includes both. The two methods agreeing to 0.26 points was partly luck.
+
+⇒ `ml/inference/solar/thermal/submodule.py` takes the baseline from OUTSIDE the
+module (`frame_panel_median_c`), which barely moves when one module is two-thirds
+hot. The crop-median path survives only for single-crop analysis, with its 50%
+ceiling pinned by a test.
+
+🔑 **The general shape, worth carrying:** a threshold measured relative to a
+statistic of the SAME data it is thresholding will fail once the signal grows
+large enough to move that statistic — and it fails by finding NOTHING, which
+reads as absence.
 
 **PR-3 — train and evaluate.** Follow `module_segmenter`'s path
 (`adapt_permian_modules_to_npz.py` → `train_module_segmenter_permian.py`), which
