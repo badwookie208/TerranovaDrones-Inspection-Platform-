@@ -231,6 +231,26 @@ def _get_artifact_rejector() -> Any:
 #: the three candidates the head did find were all rejected by the operator.
 SUBMODULE_MODEL_VERSION = "submodule_geometry-0.1.0-scaffold"
 
+#: 🔴 OFF BY DEFAULT, AND IT MUST STAY OFF UNTIL PR-2c DERIVES THE CONSTANTS.
+#:
+#: Measured 2026-08-20: with the emitter enabled, a 20-frame run produced ~2,048
+#: detections - at least ~100 per frame, against a full-flight baseline of
+#: 4.6/frame. Over 22x inflation, 377 MB of thumbnails, and the run had to be
+#: killed. The arc memo predicted ~2,000 candidates per FLIGHT; that rate implies
+#: well over 100,000.
+#:
+#: WHY. PR-1's band and `_HOT_DELTA_K` were measured on HEAD-DETECTED crops. The
+#: emitter runs on HEAD-BLIND modules - roughly 75% of every frame - and on that
+#: population `frame_median + 5 K` with a 28-42% band matches a large fraction of
+#: ordinary modules. The contiguity guard is not tight enough to carry it alone.
+#: Same trap as the 2/3 baseline: constants measured under one regime, applied
+#: under another.
+#:
+#: The geometry rule and its tests are unaffected and stay in place. This gates
+#: only the EMISSION, so `main` behaves as it did before the emitter landed.
+#: Flip it on once the constants have met labels - not before.
+SUBMODULE_EMISSION_ENABLED = False
+
 #: Head key for candidates, so they are distinguishable from `hotspot` records
 #: at every downstream surface without parsing the model version.
 SUBMODULE_HEAD_KEY = "submodule"
@@ -305,6 +325,12 @@ def _submodule_band(thermal_crop, frame_panel_median_c) -> Optional[str]:
     two-string faults and concluded they were rare. See
     `ml.inference.solar.thermal.submodule`.
     """
+    # 🔴 The gate lives HERE, not at the call site. A flag checked by the caller
+    # is only as good as every caller remembering to check it - and a test that
+    # asserts the flag's VALUE passes just as happily when the call site ignores
+    # it. That exact mutant survived on 2026-08-20.
+    if not SUBMODULE_EMISSION_ENABLED:
+        return None
     if frame_panel_median_c is None:
         # No frame baseline means the only available reference is the crop
         # itself, whose ceiling is 50% of a module. Emitting on it would
