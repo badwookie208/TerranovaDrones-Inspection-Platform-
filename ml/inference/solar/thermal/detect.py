@@ -224,6 +224,14 @@ def _get_artifact_rejector() -> Any:
     return _ARTIFACT_REJECTOR
 
 
+def _artifact_rejector_version() -> Optional[str]:
+    """Version string of the loaded rejector, or None when there is none."""
+    rej = _get_artifact_rejector()
+    if rej is None:
+        return None
+    return getattr(rej, "model_version", None)
+
+
 def _score_artifact(thermal_crop, vis_crop, verdict, frame_panel_median_c) -> Any:
     """P(artifact) for one module, or ``None``. Never raises into the emit path."""
     rej = _get_artifact_rejector()
@@ -813,6 +821,12 @@ def _detect_per_module(
             # adjudications measured to be ANTI-predictive (AUC 0.337).
             artifact_score=_score_artifact(
                 thermal_crop, vis_crop, verdict, frame_panel_median_c),
+            # Stamped so a score can never be compared against a threshold from
+            # a different rejector. Measured 2026-08-20: the same 4,286
+            # monitor-tier detections gave a 42% suppression rate when freshly
+            # scored and 20% from records backfilled by an older rejector, and
+            # nothing on the record distinguished the two.
+            artifact_rejector_version=_artifact_rejector_version(),
             # Frame-space geometry for cross-frame matching. `box` is already in
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.

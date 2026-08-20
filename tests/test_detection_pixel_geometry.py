@@ -272,6 +272,12 @@ _REFINE_PRESERVES = {
     # P(artifact) from the rejector. Refinement relabels the pattern; it does not
     # re-read the crop the score was computed from, so it is PRESERVED.
     "artifact_score",
+    # 🔴 MUST travel with the score it attributes. `tnv.suppression.usable_scores`
+    # drops any score whose rejector version does not match the loaded model, and
+    # an UNATTRIBUTED score is dropped too. So a refinement that carried
+    # `artifact_score` forward while losing this would silently make the finding
+    # unsuppressible - it would look scored and behave unscored.
+    "artifact_rejector_version",
 }
 
 
