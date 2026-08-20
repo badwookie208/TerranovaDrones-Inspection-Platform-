@@ -193,7 +193,10 @@ def test_scores_are_joined_from_the_detection_records(tmp_path):
         encoding="utf-8",
     )
 
-    assert _index_artifact_scores(tmp_path) == {"d1": 0.42, "d2": 0.91}
+    scores, versions = _index_artifact_scores(tmp_path)
+    assert scores == {"d1": 0.42, "d2": 0.91}
+    # The version travels WITH the score, so a stale record can be spotted.
+    assert set(versions) == {"d1", "d2"}
 
 
 @pytest.mark.parametrize("body", ["", "{}", "null", "not json at all"])
@@ -205,7 +208,7 @@ def test_a_missing_or_malformed_record_file_scores_nothing(tmp_path, body):
 
     if body:
         (tmp_path / "solar_detections.json").write_text(body, encoding="utf-8")
-    assert _index_artifact_scores(tmp_path) == {}
+    assert _index_artifact_scores(tmp_path) == ({}, {})
 
 
 # --------------------------------------------------------------------------- #
@@ -243,3 +246,54 @@ def test_count_suppressible_ignores_unscored_findings(monkeypatch):
     n = suppression.count_suppressible([_anom("x"), _anom("y")], {"x": 0.99})
 
     assert n == 1
+
+
+# --------------------------------------------------------------------------- #
+# usable_scores — a score is only valid for the model that produced it
+#
+# The threshold/model pairing was enforced when the model was TRAINED and not
+# when scores were READ. `artifact_score` was persisted with no record of which
+# rejector made it, so a backfilled record looked identical to a fresh one.
+# Measured 2026-08-20: the same 4,286 monitor-tier detections gave 42%
+# suppression freshly scored and 20% from backfilled records — a 22-point swing
+# with nothing on the record to reveal it.
+# --------------------------------------------------------------------------- #
+
+def test_scores_from_the_current_rejector_are_kept(monkeypatch):
+    monkeypatch.setattr(suppression, "scoring_version", lambda: "rej-0.3.0")
+
+    out = suppression.usable_scores(
+        {"a": 0.9, "b": 0.1}, {"a": "rej-0.3.0", "b": "rej-0.3.0"}
+    )
+
+    assert out == {"a": 0.9, "b": 0.1}
+
+
+def test_scores_from_a_different_rejector_are_dropped(monkeypatch, caplog):
+    monkeypatch.setattr(suppression, "scoring_version", lambda: "rej-0.3.0")
+
+    with caplog.at_level("WARNING"):
+        out = suppression.usable_scores(
+            {"fresh": 0.9, "stale": 0.9}, {"fresh": "rej-0.3.0", "stale": "rej-0.2.0"}
+        )
+
+    assert out == {"fresh": 0.9}
+    assert "different rejector" in caplog.text
+    assert "Re-run detect" in caplog.text
+
+
+def test_unattributed_scores_are_dropped(monkeypatch):
+    """🔴 A score with no version predates the stamp, so it cannot be SHOWN to
+    match. "Probably fine" is not a basis for withholding a finding from a
+    customer."""
+    monkeypatch.setattr(suppression, "scoring_version", lambda: "rej-0.3.0")
+
+    assert suppression.usable_scores({"a": 0.9}, {"a": None}) == {}
+    assert suppression.usable_scores({"a": 0.9}, {}) == {}
+
+
+def test_no_loaded_rejector_means_no_usable_scores(monkeypatch):
+    """Nothing to compare against, so nothing can be trusted to match."""
+    monkeypatch.setattr(suppression, "scoring_version", lambda: None)
+
+    assert suppression.usable_scores({"a": 0.9}, {"a": "rej-0.3.0"}) == {}

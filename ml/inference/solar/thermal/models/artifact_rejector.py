@@ -188,7 +188,8 @@ class ArtifactRejector:
     """Wraps the trained classifier. ``score`` returns P(artifact) in [0, 1]."""
 
     def __init__(self, model, feature_names: Sequence[str],
-                 suppression_threshold: Optional[float] = None):
+                 suppression_threshold: Optional[float] = None,
+                 model_version: Optional[str] = None):
         self._model = model
         self._feature_names = tuple(feature_names)
         #: Score at or above which `tnv.suppression` withholds a finding from the
@@ -201,6 +202,9 @@ class ArtifactRejector:
         #: what it means, and the error is invisible because suppressed findings
         #: are by definition not shown to anyone.
         self.suppression_threshold = suppression_threshold
+        #: Stamped onto every record this instance scores, so a stored score can
+        #: be matched back to the model that produced it.
+        self.model_version = model_version
 
     @classmethod
     def from_pretrained(cls, weights_path: Optional[str] = None) -> Optional["ArtifactRejector"]:
@@ -242,7 +246,8 @@ class ArtifactRejector:
                 "artifact_rejector feature mismatch: checkpoint has %d features, code "
                 "expects %d. Refusing to score.", len(names), len(FEATURE_NAMES))
             return None
-        return cls(blob["model"], names, blob.get("suppression_threshold"))
+        return cls(blob["model"], names, blob.get("suppression_threshold"),
+                   stamped or None)
 
     def score(self, features: np.ndarray) -> Optional[float]:
         """P(artifact). ``None`` on a wrong-width row or any inference error —

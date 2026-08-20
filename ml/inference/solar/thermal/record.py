@@ -301,6 +301,12 @@ class SolarDetection:
     #: the model is `-candidate`; it orders the review queue. None must not be
     #: read as 0.0, which would claim "certainly a real defect".
     artifact_score: Optional[float] = None
+    #: Which rejector produced `artifact_score`. Without it a score is an
+    #: unattributed float: `model_version` above names the DETECTOR stack, not
+    #: the rejector, so a record backfilled by one rejector is indistinguishable
+    #: from one scored by another. `tnv.suppression` compares scores to a
+    #: threshold that is only valid for the model that produced them.
+    artifact_rejector_version: Optional[str] = None
 
     #: How many PHYSICAL modules this record covers. ``None`` means "the record
     #: describes one module" — true of every per-frame head, since each detection
@@ -677,6 +683,7 @@ class SolarDetection:
             ),
             "source_frame_name": self.source_frame_name,
             "artifact_score": self.artifact_score,
+            "artifact_rejector_version": self.artifact_rejector_version,
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

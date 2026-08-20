@@ -96,6 +96,17 @@ def suppression_threshold() -> Optional[float]:
         return None
 
 
+def scoring_version() -> Optional[str]:
+    """Version of the rejector currently loaded, or None."""
+    try:
+        from ml.inference.solar.thermal.detect import _get_artifact_rejector
+
+        rej = _get_artifact_rejector()
+    except Exception:  # noqa: BLE001
+        return None
+    return None if rej is None else getattr(rej, "model_version", None)
+
+
 def is_suppressed(artifact_score: Optional[float], threshold: Optional[float]) -> bool:
     """True when this finding should be withheld as a probable artifact.
 
@@ -154,3 +165,39 @@ def annotate(anomalies: list, scores: dict[str, Any]) -> tuple[list, list]:
         score = scores.get(getattr(a, "id", None))
         (suppressed if is_suppressed(score, threshold) else kept).append(a)
     return kept, suppressed
+
+
+def usable_scores(scores: dict[str, Any], versions: dict[str, Any]) -> dict[str, Any]:
+    """Drop scores that a DIFFERENT rejector produced.
+
+    🔴 A threshold is only valid for the model whose scores it was measured on.
+    That pairing was enforced at training time and was NOT enforced at scoring
+    time: `artifact_score` was persisted with no record of which rejector made
+    it, so a record backfilled by an older model looked identical to a fresh one.
+
+    Measured 2026-08-20: the same 4,286 monitor-tier detections gave a 42%
+    suppression rate freshly scored and 20% from backfilled records. Same site,
+    same detections, same threshold — a 22-point swing with nothing on the
+    record to reveal it.
+
+    An unattributed score (no version recorded) is also dropped. It predates the
+    stamp, so it cannot be shown to match — and "probably fine" is not a basis
+    for withholding a finding from a customer.
+    """
+    current = scoring_version()
+    if current is None:
+        return {}
+    usable, dropped = {}, 0
+    for key, score in scores.items():
+        if versions.get(key) == current:
+            usable[key] = score
+        else:
+            dropped += 1
+    if dropped:
+        logger.warning(
+            "%d of %d artifact scores were produced by a different rejector than "
+            "%s (or carry no version) and are being IGNORED for suppression. "
+            "Re-run detect to rescore them.",
+            dropped, len(scores), current,
+        )
+    return usable

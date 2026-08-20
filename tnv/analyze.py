@@ -165,10 +165,11 @@ def _index_artifact_scores(analysis_dir: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, ValueError):
-        return {}
+        return {}, {}
     if not isinstance(data, list):
-        return {}
+        return {}, {}
     out: dict = {}
+    versions: dict = {}
     for rec in data:
         if not isinstance(rec, dict):
             continue
@@ -176,7 +177,8 @@ def _index_artifact_scores(analysis_dir: Path) -> dict:
         score = rec.get("artifact_score")
         if did and isinstance(score, (int, float)):
             out[str(did)] = float(score)
-    return out
+            versions[str(did)] = rec.get("artifact_rejector_version")
+    return out, versions
 
 
 def run(site_dir: Path) -> dict:
@@ -208,7 +210,10 @@ def run(site_dir: Path) -> dict:
 
     # Artifact scores live on the rich detection records, not on the classified
     # anomaly, so they are joined by id — the same join `tnv.review_queue` makes.
-    artifact_scores = _index_artifact_scores(site_dir / "analysis")
+    artifact_scores, artifact_versions = _index_artifact_scores(site_dir / "analysis")
+    # Drop any score a DIFFERENT rejector produced - a threshold is only valid
+    # for the model whose scores it was measured on.
+    artifact_scores = suppression.usable_scores(artifact_scores, artifact_versions)
 
     # 1b. DELIVERED vs WITHHELD, by the publishability of the component that
     # produced each finding.
