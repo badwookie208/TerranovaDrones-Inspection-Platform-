@@ -298,3 +298,41 @@ evidence.
   this arc is its first real consumer.
 - `ungate-the-deliverable-2026-08-12.md` — D-UNGATE2 makes this the gate on
   shipping any report.
+
+
+## 📣 EXTERNAL SIGNAL: three independent commercial sources lead with this class
+
+**2026-08-20.** Owner-supplied competitor material, checked rather than assumed.
+None of it proves the class is real at Permian — that still needs adjudication —
+but it does say the class is commercially central to everyone else.
+
+| source | what it says |
+|---|---|
+| **Scopito** (inspection SaaS) | `Diode` is a FIRST-CLASS annotation type in the product UI, beside `Hotspot` and `Cracked glass`. Their own demo report's written summary singles out diodes as the notable finding on that site. |
+| **The Drone Life** (service co., 7.5 MW NJ site) | reports "diode multis" and short circuits among named findings; their largest single dollar line is a *low-severity multi-cell* class at $8,001/yr |
+| **Zeitview** (PR-1, same Permian site) | 1.00% of modules — 1,155 / 115,276 |
+
+⇒ A competitor's showcase report leads with the class this detector is
+structurally blind to. That is not evidence the class is present here, but it
+is evidence that shipping without it is a visible gap to anyone comparing
+deliverables.
+
+### 🔑 The uncomfortable adjacency
+
+The Drone Life's biggest dollar line is **Cell Multi Low — 635 modules,
+$8,001/yr of a $21,423 total**. A LOW-severity, multi-cell class carrying the
+largest share of the customer's money.
+
+Our nearest analogue is `warm_cell_monitor`: **4,286 of 5,837 detections on
+block 087 sortie 1, and ZERO of them have ever been adjudicated.** It is
+deprioritised in `queue_sort_key` by design, so it sorts to the bottom of every
+review queue.
+
+⇒ **Hypothesis, not finding:** the tier we have never labelled and actively sort
+last may be the one carrying the largest share of a customer's dollar figure.
+Testable with the 200-item monitor-tier queue built 2026-08-20. Their taxonomy
+is not ours and one site is not a trend — but if it holds, our loss numbers are
+not merely imprecise, they are incomplete.
+
+Sources: [Scopito demo](https://www.youtube.com/watch?v=hHmS7F_6RQw) ·
+[Drone Life inspection](https://www.youtube.com/watch?v=S7_TAve5aNw)
