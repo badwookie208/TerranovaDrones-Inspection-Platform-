@@ -245,3 +245,50 @@ def test_flipping_the_flag_makes_the_helper_answer(monkeypatch):
     monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", True)
 
     assert detect._submodule_band(_module(slice(0, 20)), COOL) == "one_third"
+
+
+# --------------------------------------------------------------------------- #
+# the emitted hint must route to bypass_diode
+#
+# `record._translate_pattern_hint` already carries `sub_string -> substring`,
+# and `PATTERN_TO_CLASS` routes `substring -> bypass_diode` (dT 15-30, High).
+# That whole path was wired long ago and never had a producer. Emitting the BAND
+# NAME instead translates to None, so the finding arrives hint-less and falls
+# through to the dT fallback - where bypass_diode happens to sit first at 15-30,
+# classifying correctly BY ACCIDENT inside that band and arbitrarily outside it.
+# --------------------------------------------------------------------------- #
+
+def test_the_emitted_hint_routes_to_bypass_diode():
+    """End to end through the SHIPPED translation and mapping, not a copy."""
+    import importlib
+
+    record = importlib.import_module("ml.inference.solar.thermal.record")
+    from tnv.classify import PATTERN_TO_CLASS
+
+    translated = record._translate_pattern_hint("sub_string", "submodule")
+    assert translated == "substring"
+    assert PATTERN_TO_CLASS[translated] == "bypass_diode"
+
+
+def test_a_band_name_would_NOT_route_anywhere():
+    """🔴 The bug this replaced. Pinned so nobody 'simplifies' the hint back to
+    the band name — it fails silently, by arriving hint-less rather than by
+    erroring."""
+    import importlib
+
+    record = importlib.import_module("ml.inference.solar.thermal.record")
+
+    for band in ("one_third", "two_thirds"):
+        assert record._translate_pattern_hint(band, "submodule") is None
+
+
+def test_the_emitter_sends_that_exact_hint():
+    """Reads the source rather than the constant, because the value is written
+    inline at the construction site."""
+    import inspect, importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    src = inspect.getsource(detect._emit_submodule_candidate)
+
+    assert 'pattern_hint="sub_string"' in src
+    assert "pattern_hint=band" not in src
