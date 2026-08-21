@@ -365,6 +365,12 @@ def _with_refined_hint(
         frame_timestamp_utc=det.frame_timestamp_utc,
         pixel_polygon=det.pixel_polygon,
         frame_hw=det.frame_hw,
+        # Nor how much of the crop the warp INVENTED. Refinement relabels the
+        # pattern; it does not move the module box back inside the frame. Drop
+        # it and every refined detection reads as "not measured", which the
+        # review queue's gate treats as adjudicable — so the smeared crops this
+        # is meant to withhold would come back through the refined path.
+        crop_fabricated_fraction=det.crop_fabricated_fraction,
         # Nor WHERE INSIDE the module it was seen. Refinement relabels the
         # pattern; it does not move the blob. Dropping this would leave refined
         # detections unmarked in the review queue — and an unmarked crop is
