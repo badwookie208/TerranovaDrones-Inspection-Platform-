@@ -190,3 +190,58 @@ def test_an_injected_baseline_is_preferred_over_the_crop_median():
 
     assert hot_geometry(t) is None                       # crop median: blind
     assert hot_geometry(t, baseline_c=COOL) is not None  # frame median: sees it
+
+
+# --------------------------------------------------------------------------- #
+# emission is OFF by default
+#
+# Measured 2026-08-20: with emission enabled a 20-frame run produced ~2,048
+# detections - at least ~100 per frame against a 4.6/frame baseline - and had to
+# be killed after 377 MB of thumbnails. PR-1's constants were measured on
+# HEAD-DETECTED crops; the emitter runs on HEAD-BLIND modules, where they match a
+# large fraction of ordinary modules.
+# --------------------------------------------------------------------------- #
+
+def test_emission_is_disabled_by_default():
+    """🔴 The guard itself. If this ever reads True without PR-2c having derived
+    the constants against labels, a real run emits >100k candidates."""
+    import importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    assert detect.SUBMODULE_EMISSION_ENABLED is False
+
+
+def test_the_geometry_rule_still_works_while_emission_is_off():
+    """The rule and its measurement are NOT reverted - only emission is gated.
+    PR-2c needs the rule to derive constants against."""
+    g = hot_geometry(_module(slice(0, 20)), baseline_c=COOL)
+
+    assert g is not None and g.band == "one_third"
+
+
+def test_the_band_helper_refuses_while_emission_is_disabled():
+    """🔴 THE GATE ITSELF, not the flag's value.
+
+    A crop that unambiguously IS a one-third candidate still yields None,
+    because the helper checks the flag before measuring. Asserting only that
+    `SUBMODULE_EMISSION_ENABLED is False` passes just as happily when the call
+    site ignores the flag - that mutant survived until this test existed."""
+    import importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    definitely_a_candidate = _module(slice(0, 20))
+
+    # The pure rule sees it...
+    assert hot_geometry(definitely_a_candidate, baseline_c=COOL).band == "one_third"
+    # ...and the gated helper refuses anyway.
+    assert detect._submodule_band(definitely_a_candidate, COOL) is None
+
+
+def test_flipping_the_flag_makes_the_helper_answer(monkeypatch):
+    """The other half: the gate is what suppresses it, not a broken rule."""
+    import importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", True)
+
+    assert detect._submodule_band(_module(slice(0, 20)), COOL) == "one_third"
