@@ -187,6 +187,8 @@ def is_specular_reflection(
     thermal_crop_c: np.ndarray,
     visible_crop_bgr: Optional[np.ndarray],
     peak_temp_c: Optional[float],
+    *,
+    fabricated: Optional[np.ndarray],
 ) -> bool:
     """True when a module's hot region is a specular sun reflection, not a defect.
 
@@ -195,6 +197,14 @@ def is_specular_reflection(
     near-white, saturation-collapsed patch in the co-registered 256×256 RGB crop —
     the literal "cross-check with RGB" IEC TS 62446-3 prescribes for
     ``reflection_artifact``. Best-effort: any error ⇒ not-glint (keep the detection).
+
+    ``fabricated`` is the ``fabricated_mask`` for this crop — True where
+    ``crop_to_array``'s ``BORDER_REPLICATE`` smear INVENTED the pixel. Those
+    pixels are excluded from every statistic below, because a gate that votes on
+    made-up content can suppress a real defect. Keyword-only with NO DEFAULT on
+    purpose (the ``segmenting=None`` convention): a caller that forgets it would
+    silently get the pre-2026-08-21 behaviour, which is the bug. Pass ``None``
+    explicitly to say "this crop has no fabricated region".
     """
     if peak_temp_c is not None and peak_temp_c > _GLINT_PEAK_C_NONPHYSICAL:
         return True
@@ -205,6 +215,13 @@ def is_specular_reflection(
 
         t = np.asarray(thermal_crop_c, dtype=np.float32)
         foot = t >= (float(peak_temp_c) - 2.0)
+        if fabricated is not None and fabricated.shape == foot.shape:
+            # The thermal crop is smeared by the SAME warp, so an edge pixel near
+            # the peak replicates a near-peak temperature across the invented
+            # region — measured inflating this footprint up to 13.3x. Dropping
+            # those pixels leaves the footprint the sensor actually saw; if that
+            # is smaller than 4 px the gate declines below, keeping the detection.
+            foot = foot & ~fabricated
         if int(foot.sum()) < 4:
             return False
         hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV)
@@ -252,6 +269,8 @@ def is_ground_crop(
     thermal_crop_c: np.ndarray,
     visible_crop_bgr: Optional[np.ndarray],
     peak_temp_c: Optional[float],
+    *,
+    fabricated: Optional[np.ndarray],
 ) -> bool:
     """True when a module's hot region is bare desert ground, not a defect.
 
@@ -317,11 +336,24 @@ def is_ground_crop(
                & (V >= _GROUND_SHADOW_VAL_MIN) & (V < _GROUND_VAL_MIN))
         )
 
+        # Invented pixels must not be counted as dirt OR as clean glass. This
+        # gate is the one most exposed to the smear: its own docstring measured
+        # dirt at 30.7% in the border ring vs 7.4% in the centre, and the border
+        # ring is precisely what BORDER_REPLICATE copies outward.
+        valid = None
+        if fabricated is not None and fabricated.shape == dirt.shape:
+            valid = ~fabricated
+
         # Mode 1 — centre only; see docstring.
         vh, vw = dirt.shape
-        dirt_centre = dirt[int(vh * 0.18):int(vh * 0.82),
-                           int(vw * 0.18):int(vw * 0.82)]
-        if float(dirt_centre.mean()) >= _GROUND_WHOLE_CROP_FRAC:
+        sl = (slice(int(vh * 0.18), int(vh * 0.82)),
+              slice(int(vw * 0.18), int(vw * 0.82)))
+        dirt_centre = dirt[sl]
+        if valid is not None:
+            keep = valid[sl]
+            # All-invented centre: no evidence either way, so do not claim ground.
+            dirt_centre = dirt_centre[keep] if keep.any() else np.zeros(0, dtype=bool)
+        if dirt_centre.size and float(dirt_centre.mean()) >= _GROUND_WHOLE_CROP_FRAC:
             return True
 
         # Mode 2 — whole crop, matching the region peak_temp_c came from.
@@ -331,6 +363,8 @@ def is_ground_crop(
         if t.shape != dirt.shape:  # not the same 256×256 geometry -> can't align
             return False
         foot = t >= (float(peak_temp_c) - 2.0)
+        if valid is not None:
+            foot = foot & valid
         return int(foot.sum()) >= 4 and float(dirt[foot].mean()) >= _GROUND_FOOTPRINT_FRAC
     except Exception as exc:  # pragma: no cover — best-effort, fail-open
         logger.warning("ground-crop test failed: %s", exc)

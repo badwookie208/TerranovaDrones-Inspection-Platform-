@@ -79,25 +79,26 @@ def _hot(): return np.full((256, 256), 80.0, dtype="float32")
 
 
 def test_nonphysical_peak_is_glint_even_without_rgb():
-    assert is_specular_reflection(_hot(), None, 120.0) is True  # >85C rail
+    assert is_specular_reflection(_hot(), None, 120.0, fabricated=None) is True  # >85C rail
 
 
 def test_below_min_peak_is_not_glint():
-    assert is_specular_reflection(np.full((256, 256), 60.0, "float32"), None, 60.0) is False
+    assert is_specular_reflection(np.full((256, 256), 60.0, "float32"), None, 60.0,
+                                  fabricated=None) is False
 
 
 def test_no_visible_below_rail_is_not_glint():
-    assert is_specular_reflection(_hot(), None, 80.0) is False  # peak<85, no RGB
+    assert is_specular_reflection(_hot(), None, 80.0, fabricated=None) is False  # peak<85, no RGB
 
 
 def test_white_specular_rgb_under_hot_footprint_is_glint():
     vis = np.full((256, 256, 3), 255, dtype="uint8")  # white -> HSV V=255, S=0
-    assert is_specular_reflection(_hot(), vis, 80.0) is True
+    assert is_specular_reflection(_hot(), vis, 80.0, fabricated=None) is True
 
 
 def test_dark_module_rgb_under_hot_footprint_is_not_glint():
     vis = np.full((256, 256, 3), 40, dtype="uint8")  # dark module
-    assert is_specular_reflection(_hot(), vis, 80.0) is False
+    assert is_specular_reflection(_hot(), vis, 80.0, fabricated=None) is False
 
 
 def test_warp_visible_to_crop_shape_and_none():
@@ -115,16 +116,16 @@ def _glass(): return np.full((256, 256, 3), (55, 45, 40), dtype="uint8")     # d
 
 
 def test_whole_dirt_crop_is_ground():
-    assert is_ground_crop(_hot(), _dirt(), 80.0) is True
+    assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=None) is True
 
 
 def test_dark_glass_crop_not_ground_even_when_hot():
     # RGB colour is temperature-independent — a hot module stays dark glass.
-    assert is_ground_crop(_hot(), _glass(), 80.0) is False
+    assert is_ground_crop(_hot(), _glass(), 80.0, fabricated=None) is False
 
 
 def test_no_visible_fails_open():
-    assert is_ground_crop(_hot(), None, 80.0) is False
+    assert is_ground_crop(_hot(), None, 80.0, fabricated=None) is False
 
 
 def test_hot_footprint_on_dirt_patch_is_ground():
@@ -132,7 +133,7 @@ def test_hot_footprint_on_dirt_patch_is_ground():
     vis[100:150, 100:150] = (90, 140, 180)   # a dirt patch (central region)
     t = np.full((256, 256), 30.0, dtype="float32")
     t[100:150, 100:150] = 80.0     # the hot footprint sits on the dirt patch
-    assert is_ground_crop(t, vis, 80.0) is True
+    assert is_ground_crop(t, vis, 80.0, fabricated=None) is True
 
 
 def test_hot_footprint_on_EDGE_dirt_is_ground():
@@ -154,7 +155,7 @@ def test_hot_footprint_on_EDGE_dirt_is_ground():
     vis[:34, :] = (90, 140, 180)              # dirt band along the top edge
     t = np.full((256, 256), 30.0, dtype="float32")
     t[:34, :] = 80.0                          # ...and it is the hot region
-    assert is_ground_crop(t, vis, 80.0) is True
+    assert is_ground_crop(t, vis, 80.0, fabricated=None) is True
 
 
 def test_edge_dirt_sliver_does_not_condemn_a_module_hot_in_the_middle():
@@ -168,7 +169,7 @@ def test_edge_dirt_sliver_does_not_condemn_a_module_hot_in_the_middle():
     vis[:26, :] = (90, 140, 180)              # thin dirt sliver at the edge
     t = np.full((256, 256), 30.0, dtype="float32")
     t[110:140, 110:140] = 80.0                # real hotspot, on the glass
-    assert is_ground_crop(t, vis, 80.0) is False
+    assert is_ground_crop(t, vis, 80.0, fabricated=None) is False
 
 
 def test_mode1_still_judges_the_whole_crop_from_its_centre():
@@ -179,7 +180,7 @@ def test_mode1_still_judges_the_whole_crop_from_its_centre():
     vis[:60, :] = (90, 140, 180)              # ~47% of the crop is edge dirt
     vis[-60:, :] = (90, 140, 180)
     t = np.full((256, 256), 30.0, dtype="float32")   # nothing hot anywhere
-    assert is_ground_crop(t, vis, 30.0) is False
+    assert is_ground_crop(t, vis, 30.0, fabricated=None) is False
 
 
 # --- inter-row SHADOW band (2026-08-02) ------------------------------------
@@ -214,14 +215,14 @@ def _shadowed_glass():
 
 def test_shadowed_dirt_crop_is_ground():
     """The blind spot itself: dirt too dark for the sunlit band is still dirt."""
-    assert is_ground_crop(_hot(), _shadowed_dirt(), 80.0) is True
+    assert is_ground_crop(_hot(), _shadowed_dirt(), 80.0, fabricated=None) is True
 
 
 def test_shadowed_glass_is_NOT_ground():
     """The cost side. A rejected module is an UN-INSPECTED module — it emits no
     detection and cannot appear in any count of what went wrong, so the shadow band
     must not swallow dark glass at the same brightness."""
-    assert is_ground_crop(_hot(), _shadowed_glass(), 80.0) is False
+    assert is_ground_crop(_hot(), _shadowed_glass(), 80.0, fabricated=None) is False
 
 
 def test_shadow_band_stops_short_of_black():
@@ -231,9 +232,85 @@ def test_shadow_band_stops_short_of_black():
     hsv = np.zeros((256, 256, 3), dtype="uint8")
     hsv[..., 0], hsv[..., 1], hsv[..., 2] = 20, 60, 10   # right hue, essentially black
     almost_black = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-    assert is_ground_crop(_hot(), almost_black, 80.0) is False
+    assert is_ground_crop(_hot(), almost_black, 80.0, fabricated=None) is False
 
 
 def test_sunlit_dirt_still_ground_after_shadow_band():
     """Regression: the pre-existing sunlit path is untouched."""
-    assert is_ground_crop(_hot(), _dirt(), 80.0) is True
+    assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=None) is True
+
+
+# --------------------------------------------------------------------------- #
+# Invented pixels must not vote in the false-positive gates
+#
+# `crop_to_array` warps with BORDER_REPLICATE, so a module box hanging off the
+# frame comes back with the last real row/column smeared across the gap. Measured
+# on 70 real block087 frames (1605 modules): that smear inflated the hot footprint
+# up to 13.3x and flipped two gate verdicts, one of which SUPPRESSED a real defect
+# by calling it glint.
+# --------------------------------------------------------------------------- #
+
+def _edge_mask(cols: int = 128) -> np.ndarray:
+    """True over the right-hand `cols` columns — the shape a real overhang makes."""
+    m = np.zeros((256, 256), dtype=bool)
+    m[:, -cols:] = True
+    return m
+
+
+def _thermal_hot_only_where(mask: np.ndarray, hot: float = 80.0,
+                            cool: float = 70.0) -> np.ndarray:
+    t = np.full((256, 256), cool, dtype="float32")
+    t[mask] = hot
+    return t
+
+
+def test_a_glint_verdict_carried_entirely_by_invented_pixels_is_refused():
+    fab = _edge_mask()
+    # The ONLY near-peak pixels are the fabricated ones, and they read as a
+    # textbook specular highlight (near-white, saturation collapsed).
+    thermal = _thermal_hot_only_where(fab)
+    vis = _glass().copy()
+    vis[fab] = (255, 255, 255)
+
+    assert is_specular_reflection(thermal, vis, 80.0, fabricated=None) is True
+    assert is_specular_reflection(thermal, vis, 80.0, fabricated=fab) is False
+
+
+def test_a_real_glint_is_still_caught_when_part_of_the_crop_is_fabricated():
+    """The gate must not become blind just because a mask was supplied."""
+    fab = _edge_mask(32)
+    thermal = _hot()                      # genuinely hot everywhere
+    vis = _glass().copy()
+    vis[:, :128] = (255, 255, 255)        # a real highlight, well inside the frame
+
+    assert is_specular_reflection(thermal, vis, 80.0, fabricated=fab) is True
+
+
+def test_a_ground_verdict_carried_entirely_by_invented_pixels_is_refused():
+    fab = _edge_mask()
+    thermal = _thermal_hot_only_where(fab)
+    vis = _glass().copy()
+    vis[fab] = (90, 140, 180)             # tan dirt, but invented
+
+    assert is_ground_crop(thermal, vis, 80.0, fabricated=None) is True
+    assert is_ground_crop(thermal, vis, 80.0, fabricated=fab) is False
+
+
+def test_real_dirt_is_still_ground_when_part_of_the_crop_is_fabricated():
+    fab = _edge_mask(32)
+    assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=fab) is True
+
+
+def test_an_entirely_fabricated_crop_keeps_the_detection_rather_than_guessing():
+    """Nothing real to judge => neither gate may claim the detection is an
+    artifact. Matches both gates' documented fail-open posture."""
+    fab = np.ones((256, 256), dtype=bool)
+    assert is_specular_reflection(_hot(), _glass(), 80.0, fabricated=fab) is False
+    assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=fab) is False
+
+
+def test_a_mismatched_mask_is_ignored_rather_than_crashing():
+    """A wrong-shaped mask must not take the gates down mid-flight."""
+    bad = np.ones((64, 64), dtype=bool)
+    assert is_specular_reflection(_hot(), _glass(), 120.0, fabricated=bad) is True
+    assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=bad) is True

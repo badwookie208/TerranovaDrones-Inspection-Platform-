@@ -560,10 +560,11 @@ _REFL = "ml.inference.solar.thermal.crop_thumbnails.is_specular_reflection"
 _GROUND = "ml.inference.solar.thermal.crop_thumbnails.is_ground_crop"
 
 
-def _gate(head, vis_crop=None):
+def _gate(head, vis_crop=None, *, fabricated=None, thermal=None,
+          frame_panel_median_c=None):
     return sdetect._gated_module_verdict(
         head,
-        np.full((256, 256), 40.0, dtype=np.float32),
+        np.full((256, 256), 40.0, dtype=np.float32) if thermal is None else thermal,
         vis_crop,
         {},
         tenant_id="t",
@@ -571,6 +572,8 @@ def _gate(head, vis_crop=None):
         site_id="s",
         model_version="hotspot_unet-0.4.0-candidate",
         source_type="rjpeg_frame",
+        fabricated=fabricated,
+        frame_panel_median_c=frame_panel_median_c,
     )
 
 
@@ -732,3 +735,76 @@ def test_module_sink_is_optional(monkeypatch):
     _wire(monkeypatch, head)
     assert len(sdetect.detect(_extraction())) == len(
         sdetect.detect(_extraction(), module_sink=[]))
+
+
+# --------------------------------------------------------------------------- #
+# The shadow gate reads a crop-wide median, so invented pixels move it
+#
+# SHADOW_BELOW_FRAME_MEDIAN_K is -18.0: a crop whose median sits 18 K below the
+# frame's panel median is called shadow. BORDER_REPLICATE copies whatever lies at
+# the box edge, so a module overhanging into the cold inter-row gap has that cold
+# edge smeared across the invented region — dragging the median past the rail and
+# manufacturing a shadow verdict for a module the sensor saw as warm.
+# --------------------------------------------------------------------------- #
+
+def _fab_right_half():
+    m = np.zeros((256, 256), dtype=bool)
+    m[:, 128:] = True
+    return m
+
+
+def test_shadow_verdict_driven_by_invented_pixels_is_refused():
+    fab = _fab_right_half()
+    thermal = np.full((256, 256), 40.0, dtype=np.float32)
+    thermal[fab] = -40.0                      # the smeared cold gap
+    head = _FakeHead()
+
+    _, blind = _gate(head, thermal=thermal, frame_panel_median_c=40.0)
+    assert blind == "shadow"                  # median falls in the invented half
+
+    _, seeing = _gate(head, thermal=thermal, fabricated=fab,
+                      frame_panel_median_c=40.0)
+    assert seeing != "shadow"                 # median of what was actually seen
+
+
+def test_a_genuinely_shadowed_crop_is_still_shadow_with_a_mask_present():
+    """The gate must not go blind merely because a mask was supplied."""
+    fab = np.zeros((256, 256), dtype=bool)
+    fab[:, 250:] = True                       # a sliver, not the story
+    thermal = np.full((256, 256), -40.0, dtype=np.float32)
+
+    _, reason = _gate(_FakeHead(), thermal=thermal, fabricated=fab,
+                      frame_panel_median_c=40.0)
+    assert reason == "shadow"
+
+
+def test_production_passes_a_REAL_mask_to_the_gates(monkeypatch):
+    """The gates masking correctly is worth nothing if the caller never wires it.
+
+    🔴 This test exists because a mutation that set the production call site to
+    ``fabricated = None`` passed the ENTIRE suite: every gate-level test supplies
+    its own mask, so all of them stayed green while the shipped path had silently
+    reverted to voting on invented pixels. Asserting at the call chain, not the
+    symbol table.
+    """
+    import ml.inference.solar.thermal.crop_thumbnails as ct
+
+    seen: dict[str, object] = {}
+    real = ct.is_specular_reflection
+
+    def spy(thermal, vis, peak, *, fabricated):
+        seen.setdefault("mask", fabricated)
+        return real(thermal, vis, peak, fabricated=fabricated)
+
+    monkeypatch.setattr(ct, "is_specular_reflection", spy)
+
+    head = _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster")
+    _wire(monkeypatch, head)
+    sdetect.detect(_extraction())
+
+    mask = seen.get("mask")
+    assert isinstance(mask, np.ndarray), (
+        "production called the reflection gate without a fabricated mask "
+        f"(got {mask!r}) — the smear is voting again"
+    )
+    assert mask.dtype == bool and mask.shape[0] == mask.shape[1] == 256

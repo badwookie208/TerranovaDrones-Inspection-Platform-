@@ -568,6 +568,42 @@ def fabricated_fraction(box_px: list[tuple[float, float]],
     return float(min(1.0, max(0.0, 1.0 - kept / total)))
 
 
+
+def fabricated_mask(box_px: list[tuple[float, float]],
+                    frame_hw: tuple[int, int],
+                    *, out_hw: tuple[int, int] = (256, 256)) -> "np.ndarray":
+    """Boolean ``out_hw`` mask: True where ``crop_to_array`` INVENTED the pixel.
+
+    The per-pixel companion to ``fabricated_fraction``. Where the fraction says
+    *how much* of a crop the ``BORDER_REPLICATE`` smear made up, this says
+    *which parts* — so the false-positive gates can decline to vote on them.
+
+    Computed the honest way, by inverse-mapping every output pixel to its source
+    coordinate and testing frame bounds. That is exactly the sampling
+    ``warpPerspective`` performs, so the mask cannot disagree with the image it
+    describes (the area shortcut is valid for a FRACTION but says nothing about
+    WHERE).
+
+    All-False for a fully-interior box.
+    """
+    import cv2
+
+    h, w = int(frame_hw[0]), int(frame_hw[1])
+    if h <= 0 or w <= 0:
+        raise ValueError(f"frame_hw must be two positive ints, got {frame_hw!r}")
+    oh, ow = int(out_hw[0]), int(out_hw[1])
+    box = np.asarray(box_px, dtype=np.float32)
+    dst = np.array([[0, oh - 1], [0, 0], [ow - 1, 0], [ow - 1, oh - 1]],
+                   dtype=np.float32)
+    m_inv = np.linalg.inv(cv2.getPerspectiveTransform(box, dst))
+    ys, xs = np.mgrid[0:oh, 0:ow]
+    pts = np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)[None]
+    src = cv2.perspectiveTransform(pts, m_inv)[0]
+    out = ((src[:, 0] < 0) | (src[:, 0] > w - 1)
+           | (src[:, 1] < 0) | (src[:, 1] > h - 1))
+    return out.reshape(oh, ow)
+
+
 __all__ = [
     "ModuleCrop",
     "module_crops_from_mask",
@@ -579,6 +615,7 @@ __all__ = [
     "ROW_PERIOD_CONFIDENCE_MIN",
     "crop_to_array",
     "fabricated_fraction",
+    "fabricated_mask",
     "crop_box_px",
     "crop_gsd_m_per_px",
     "MODULE_LONG_M",

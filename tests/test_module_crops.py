@@ -315,3 +315,56 @@ def test_rejects_a_nonsense_frame_size():
 
     with pytest.raises(ValueError, match="positive ints"):
         fabricated_fraction([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)], (0, 640))
+
+
+# --------------------------------------------------------------------------- #
+# fabricated_mask — WHICH pixels the smear invented, not just how many
+# --------------------------------------------------------------------------- #
+
+def test_interior_box_has_no_fabricated_pixels():
+    from ml.inference.solar.thermal.module_crops import fabricated_mask
+
+    m = fabricated_mask([(100.0, 100.0), (100.0, 160.0),
+                         (150.0, 160.0), (150.0, 100.0)], (512, 640))
+    assert m.shape == (256, 256) and m.dtype == bool
+    assert not m.any()
+
+
+def test_mask_marks_the_side_that_actually_left_the_frame():
+    """Not just the right COUNT — the right PLACE. A mask with the correct area
+    on the wrong edge would excuse real pixels and admit invented ones."""
+    from ml.inference.solar.thermal.module_crops import fabricated_mask
+
+    # Corner order maps box[1]->(0,0) and box[2]->(255,0), so the segment that
+    # ran off the left of the frame lands on the LEFT of the crop.
+    m = fabricated_mask([(-25.0, 100.0), (-25.0, 160.0),
+                         (25.0, 160.0), (25.0, 100.0)], (512, 640))
+    left, right = m[:, :128], m[:, 128:]
+    assert left.mean() > 0.9, "the off-frame half should be marked"
+    assert right.mean() < 0.1, "the in-frame half must not be"
+
+
+def test_mask_and_fraction_agree_on_the_same_box():
+    from ml.inference.solar.thermal.module_crops import (
+        fabricated_fraction, fabricated_mask,
+    )
+    import cv2
+
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        box = cv2.boxPoints((
+            (float(rng.uniform(-20, 660)), float(rng.uniform(-20, 530))),
+            (float(rng.uniform(20, 90)), float(rng.uniform(20, 90))),
+            float(rng.uniform(0, 180)),
+        ))
+        ring = [(float(x), float(y)) for x, y in box]
+        assert fabricated_mask(ring, (512, 640)).mean() == pytest.approx(
+            fabricated_fraction(ring, (512, 640)), abs=0.01
+        )
+
+
+def test_mask_rejects_a_nonsense_frame_size():
+    from ml.inference.solar.thermal.module_crops import fabricated_mask
+
+    with pytest.raises(ValueError, match="positive ints"):
+        fabricated_mask([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)], (512, 0))

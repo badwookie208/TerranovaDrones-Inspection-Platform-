@@ -50,6 +50,9 @@ def _verdict(monkeypatch, crop_median_c, frame_median_c):
         _Head(), crop, None, {"extractor_version": "0.1.0"},
         tenant_id="t", mission_id="m", site_id="s",
         model_version="hotspot_unet-0.4.0-candidate", source_type="rjpeg_frame",
+        # Nothing invented in this synthetic crop — said explicitly, because the
+        # parameter has no default precisely so it cannot be forgotten.
+        fabricated=None,
         frame_panel_median_c=frame_median_c,
     )
 

@@ -575,6 +575,7 @@ def _gated_module_verdict(
     site_id: str,
     model_version: str,
     source_type: str,
+    fabricated: "Optional[np.ndarray]",
     frame_panel_median_c: "Optional[float]" = None,
 ) -> "tuple[Optional[_ModuleVerdict], str]":
     """Classify ONE module crop and apply the production false-positive gates.
@@ -657,12 +658,14 @@ def _gated_module_verdict(
         return None, "below_floor"
     # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
     # a near-white patch in the RGB crop (or peaks non-physically hot).
-    if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c):
+    if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c,
+                              fabricated=fabricated):
         return None, "reflection"
     # Ground gate: the -candidate segmenter sometimes masks hot desert as a "panel
     # row" (or draws a box loose enough to swallow inter-row dirt). Dirt reads
     # tan/brown in the RGB crop where glass stays dark — reject it.
-    if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c):
+    if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c,
+                      fabricated=fabricated):
         return None, "ground"
     # Shadow gate: the box straddled a row edge, so the crop is mostly the cold
     # shadow under the tracker plus a sliver of sunlit ground -- a big internal ΔT
@@ -675,8 +678,18 @@ def _gated_module_verdict(
     if frame_panel_median_c is not None:
         import numpy as _np
 
-        if (float(_np.median(thermal_crop)) - float(frame_panel_median_c)
-                <= SHADOW_BELOW_FRAME_MEDIAN_K):
+        # Median over REAL pixels only. The smear replicates whatever sits at the
+        # box edge; where that is the cold inter-row shadow it drags the crop
+        # median down and manufactures a "shadow" verdict for a module the sensor
+        # saw as warm. An all-invented crop has no median to speak of, so the
+        # gate declines rather than guessing.
+        shadow_px = thermal_crop
+        if fabricated is not None and fabricated.shape == thermal_crop.shape:
+            real = thermal_crop[~fabricated]
+            shadow_px = real if real.size else None
+        if (shadow_px is not None
+                and (float(_np.median(shadow_px)) - float(frame_panel_median_c)
+                     <= SHADOW_BELOW_FRAME_MEDIAN_K)):
             return None, "shadow"
     return verdict, "kept"
 
@@ -804,6 +817,7 @@ def _detect_per_module(
     from ml.inference.solar.thermal.module_crops import (
         crop_box_px,
         fabricated_fraction,
+        fabricated_mask,
         crop_to_array,
         module_crops_from_mask,
     )
@@ -879,6 +893,9 @@ def _detect_per_module(
         # `box` is in FRAME pixels and needs no geometry projection, so this is
         # available before the WGS84 projection below.
         vis_crop = warp_visible_to_crop(visible, box, (h, w))
+        # Which pixels of this crop the warp INVENTED. Computed once and shared by
+        # every gate below, none of which may vote on made-up content.
+        fabricated = fabricated_mask(box, (h, w))
         # The SINGLE shared keep/drop decision — identical to the one the gold-set
         # eval scorer runs, so the arbiter measures the shipped pipeline (C4).
         verdict, reason = _gated_module_verdict(
@@ -891,6 +908,7 @@ def _detect_per_module(
             site_id=site_id,
             model_version=model_version,
             source_type=source_type,
+            fabricated=fabricated,
             frame_panel_median_c=frame_panel_median_c,
         )
         if reason == "no_detection":
