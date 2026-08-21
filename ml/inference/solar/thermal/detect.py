@@ -296,7 +296,20 @@ def _emit_submodule_candidate(
         # measured - a fabricated 1.0 here would be indistinguishable from a
         # model that was certain.
         confidence=None,
-        pattern_hint=band,
+        # 🔴 THE HINT MUST BE `sub_string`, NOT THE BAND NAME.
+        # `record._translate_pattern_hint` maps cv-ml hints into classify's
+        # vocabulary and already carries `sub_string -> substring`, which
+        # `PATTERN_TO_CLASS` routes to `bypass_diode` (dT 15-30, High). That
+        # whole path was wired long ago and never had a producer.
+        #
+        # Emitting the band name instead ("one_third"/"two_thirds") is NOT in
+        # the table, so it translates to None and the finding arrives HINT-LESS
+        # - falling through to classify's dT fallback, where `bypass_diode`
+        # happens to sit first at 15-30 K. That would have classified correctly
+        # BY ACCIDENT inside that band and arbitrarily outside it.
+        #
+        # The band itself is not lost: it rides on `submodule_band` below.
+        pattern_hint="sub_string",
         model_version=SUBMODULE_MODEL_VERSION,
         head_key=SUBMODULE_HEAD_KEY,
         extraction_provenance=extraction_provenance,
