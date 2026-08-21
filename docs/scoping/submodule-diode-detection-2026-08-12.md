@@ -336,3 +336,23 @@ not merely imprecise, they are incomplete.
 
 Sources: [Scopito demo](https://www.youtube.com/watch?v=hHmS7F_6RQw) ·
 [Drone Life inspection](https://www.youtube.com/watch?v=S7_TAve5aNw)
+
+
+## 🔴 REFRAME 2026-08-20 — `substring` and `bypass_diode` ALREADY EXIST
+
+Measured across every real flight on disk: this platform produces **four**
+classes — `warm_cell_monitor` (35,511), `single_cell_hotspot` (12,719),
+`multi_cell_hotspot` (1,422), `module_outage` (~36). **`substring` and
+`bypass_diode` are defined in `tnv/classify.py` and have never been produced
+once.** Every non-zero count for them comes from two hand-authored fixture sites.
+
+⇒ This arc has been framed throughout as "the class is missing". It was never
+missing. It is a **PRODUCER gap**: the class is defined, carried through
+classify, and renderable by the report — and nothing assigns it.
+
+**Before PR-2c, ask the question nobody has asked:** why does `substring` have no
+producer? If nothing was ever written, the emitter is the right shape (with
+derived constants). If a producer exists somewhere and never fires, that is a
+different bug and the emitter is the wrong fix.
+
+Full measurement: `taxonomy-producer-gap-2026-08-20.md`.
