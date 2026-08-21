@@ -48,6 +48,11 @@ export function defectToRow(d: ApiDefect, siteId: string): DefectRow {
     lng: d.location?.lng ?? null,
     deltaTempC: d.delta_temp_c,
     thermalImageUrl: d.thermal_image_url,
+    // Local cache state is this device's, not the server's. Null on INSERT (a
+    // defect we have never cached); on CONFLICT `defectSet` drops these two so
+    // an existing cached path survives the upsert.
+    thermalImageLocalUri: null,
+    thermalImageCachedFor: null,
     rgbImageUrl: d.rgb_image_url,
     recommendedAction: d.recommended_action,
     notes: d.notes,

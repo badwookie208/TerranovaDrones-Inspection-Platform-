@@ -17,6 +17,7 @@ import {
   type LatLng,
 } from '@/lib/nav';
 import { severityColor, severityLabel } from '@/lib/severity';
+import { thermalFallbackText } from '@/lib/thermal-fallback';
 
 /** Tap-to-detail sheet for a defect (M4 β.3 + M5). Shows the cached thermal
  * image + severity / Δtemp / recommended action / status, the defect's position
@@ -57,6 +58,10 @@ export function DefectDetailSheet({
   userLocation,
 }: Props) {
   const [imageFailed, setImageFailed] = useState(false);
+  // Prefer the on-device copy. `thermalImageUrl` is a 900-second presigned link
+  // from the last sync; on site it has almost always expired, and rendering it
+  // produces a 403 that the old fallback copy blamed on being offline.
+  const thermalSource = defect ? defect.thermalImageLocalUri ?? defect.thermalImageUrl : null;
 
   return (
     <Modal
@@ -88,20 +93,16 @@ export function DefectDetailSheet({
                 </Pressable>
               </View>
 
-              {defect.thermalImageUrl && !imageFailed ? (
+              {thermalSource && !imageFailed ? (
                 <Image
-                  source={{ uri: defect.thermalImageUrl }}
+                  source={{ uri: thermalSource }}
                   style={styles.image}
                   resizeMode="cover"
                   onError={() => setImageFailed(true)}
                 />
               ) : (
                 <View style={[styles.image, styles.imageFallback]}>
-                  <Text style={styles.muted}>
-                    {defect.thermalImageUrl
-                      ? 'Thermal image unavailable offline.'
-                      : 'No thermal image.'}
-                  </Text>
+                  <Text style={styles.muted}>{thermalFallbackText(defect)}</Text>
                 </View>
               )}
 

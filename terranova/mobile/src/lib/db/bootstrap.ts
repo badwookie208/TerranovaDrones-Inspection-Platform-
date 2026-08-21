@@ -12,7 +12,7 @@
 
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const TABLES = ['outbox', 'defects', 'inspections', 'sites', 'sync_meta'];
 
@@ -49,6 +49,8 @@ const CREATE_STATEMENTS = [
      lng REAL,
      delta_temp_c REAL,
      thermal_image_url TEXT,
+     thermal_image_local_uri TEXT,
+     thermal_image_cached_for TEXT,
      rgb_image_url TEXT,
      recommended_action TEXT,
      notes TEXT,

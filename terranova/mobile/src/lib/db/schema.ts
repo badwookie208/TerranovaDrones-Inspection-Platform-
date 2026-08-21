@@ -46,6 +46,13 @@ export const defects = sqliteTable('defects', {
   lng: real('lng'),
   deltaTempC: real('delta_temp_c'),
   thermalImageUrl: text('thermal_image_url'),
+  // Local copy of the thermal image, pulled during sync. The URL above is a
+  // 900-second presigned link and is useless by the time the tech is on site;
+  // see lib/db/thermal-cache.ts.
+  thermalImageLocalUri: text('thermal_image_local_uri'),
+  // The defect `updated_at` the cached file corresponds to. NOT the URL — a
+  // presigned URL is a new string every sync, so it cannot be a cache key.
+  thermalImageCachedFor: text('thermal_image_cached_for'),
   rgbImageUrl: text('rgb_image_url'),
   recommendedAction: text('recommended_action'),
   notes: text('notes'),
