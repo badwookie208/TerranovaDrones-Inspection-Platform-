@@ -257,6 +257,7 @@ def test_malformed_frame_hw_rejected(bad):
 # A field in neither set is an unmade decision, which is what the guard catches.
 _REFINE_TRANSFORMS = {"pattern_hint", "model_version"}
 _REFINE_PRESERVES = {
+    "crop_fabricated_fraction",
     "tenant_id", "mission_id", "site_id", "source_type", "geometry",
     "delta_t_c", "confidence", "head_key", "extraction_provenance", "crs",
     "centroid_lat", "centroid_lon", "peak_temp_c", "baseline_temp_c",
@@ -304,6 +305,10 @@ def _fully_populated() -> SolarDetection:
         # None, a dropped copy would compare equal and the guard would pass.
         defect_bbox_crop_px=(41, 57, 96, 118),
         source_frame_name="DJI_20260811141930_0001_T.JPG",
+        # Non-default for the same reason: at None, a refined copy that dropped
+        # it would compare equal and the smeared-crop gate would silently stop
+        # applying to refined detections.
+        crop_fabricated_fraction=0.037,
         affected_module_count=31,
         crs="EPSG:4326",
         detection_id=uuid4(),

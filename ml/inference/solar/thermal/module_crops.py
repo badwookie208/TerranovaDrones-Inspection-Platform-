@@ -493,6 +493,81 @@ def crop_to_array(temp_array: np.ndarray, crop: ModuleCrop,
     )
 
 
+
+def _shoelace(poly: list[tuple[float, float]]) -> float:
+    if len(poly) < 3:
+        return 0.0
+    a = 0.0
+    for i in range(len(poly)):
+        x0, y0 = poly[i]
+        x1, y1 = poly[(i + 1) % len(poly)]
+        a += x0 * y1 - x1 * y0
+    return abs(a) / 2.0
+
+
+def _clip_to_rect(poly: list[tuple[float, float]], w: int, h: int
+                  ) -> list[tuple[float, float]]:
+    """Sutherland-Hodgman clip against the frame's valid sample domain."""
+    x_hi, y_hi = float(w - 1), float(h - 1)
+    edges = (
+        (lambda p: p[0] >= 0.0, 0, 0.0),
+        (lambda p: p[0] <= x_hi, 0, x_hi),
+        (lambda p: p[1] >= 0.0, 1, 0.0),
+        (lambda p: p[1] <= y_hi, 1, y_hi),
+    )
+    out = list(poly)
+    for inside, axis, bound in edges:
+        if not out:
+            return []
+        pts, out = out, []
+        for i in range(len(pts)):
+            cur, prev = pts[i], pts[i - 1]
+            c_in, p_in = inside(cur), inside(prev)
+            if c_in != p_in:
+                d = cur[axis] - prev[axis]
+                t = 0.0 if d == 0 else (bound - prev[axis]) / d
+                out.append((prev[0] + t * (cur[0] - prev[0]),
+                            prev[1] + t * (cur[1] - prev[1])))
+            if c_in:
+                out.append(cur)
+    return out
+
+
+def fabricated_fraction(box_px: list[tuple[float, float]],
+                        frame_hw: tuple[int, int]) -> float:
+    """Fraction of a module crop that ``crop_to_array`` INVENTS, in [0, 1].
+
+    🔴 The number this exists to expose. ``crop_to_array`` warps with
+    ``borderMode=cv2.BORDER_REPLICATE``, so a module box extending past the
+    frame does not fail, and does not come back black — the last visible row or
+    column is **smeared across the missing part**. The result is a clean-looking
+    256x256 module that is partly fabricated, with nothing in the image saying
+    so. Measured on block087 sortie 1: 1051/5837 boxes (18.0%) overhang, 47 of
+    them by more than half, worst case 83%.
+
+    That matters most for the judgment the sub-module arc rests on. A smeared
+    edge band reads as a uniformly hot or cold strip, which is exactly the
+    signature of a one-third / two-thirds sub-string fault.
+
+    Exact, not sampled: ``getPerspectiveTransform`` maps a *rectangle* onto the
+    square output, so the map is affine and area ratios are preserved. The
+    fabricated fraction in crop space therefore equals the fraction of the box's
+    area lying outside the frame, which is one polygon clip.
+
+    ``box_px`` is ``crop_box_px``'s output (or any ring in frame pixels);
+    ``frame_hw`` is ``(height, width)``. Returns 0.0 for a fully-interior box.
+    """
+    h, w = int(frame_hw[0]), int(frame_hw[1])
+    if h <= 0 or w <= 0:
+        raise ValueError(f"frame_hw must be two positive ints, got {frame_hw!r}")
+    ring = [(float(x), float(y)) for x, y in box_px]
+    total = _shoelace(ring)
+    if total <= 0.0:
+        return 0.0
+    kept = _shoelace(_clip_to_rect(ring, w, h))
+    return float(min(1.0, max(0.0, 1.0 - kept / total)))
+
+
 __all__ = [
     "ModuleCrop",
     "module_crops_from_mask",
@@ -503,6 +578,7 @@ __all__ = [
     "sample_row_profile",
     "ROW_PERIOD_CONFIDENCE_MIN",
     "crop_to_array",
+    "fabricated_fraction",
     "crop_box_px",
     "crop_gsd_m_per_px",
     "MODULE_LONG_M",

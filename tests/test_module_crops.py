@@ -239,3 +239,79 @@ def test_module_box_is_inset_along_depth_not_pitch():
     assert np.median([c.h for c in crops]) < depth      # actually inset
     # pitch (w) is NOT inset — module-to-module, not ground.
     assert np.mean([c.w for c in crops]) > expected_h * 0.0  # w unchanged (sanity: positive)
+
+
+# --------------------------------------------------------------------------- #
+# fabricated_fraction — how much of a module crop BORDER_REPLICATE invents
+# --------------------------------------------------------------------------- #
+
+def _brute_fabricated(box, w, h, out=256):
+    """Ground truth by inverse-mapping every output pixel to its SOURCE coord.
+
+    This is what ``crop_to_array`` actually does, so it is the only honest check
+    on ``fabricated_fraction``'s analytic shortcut (the box->square map is
+    affine, therefore area-ratio preserving). Independent implementation on
+    purpose — asserting the closed form against itself would prove nothing.
+    """
+    import cv2
+    import numpy as np
+
+    b = np.asarray(box, dtype=np.float32)
+    dst = np.array([[0, out - 1], [0, 0], [out - 1, 0], [out - 1, out - 1]],
+                   dtype=np.float32)
+    minv = np.linalg.inv(cv2.getPerspectiveTransform(b, dst))
+    ys, xs = np.mgrid[0:out, 0:out]
+    pts = np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)[None]
+    src = cv2.perspectiveTransform(pts, minv)[0]
+    return float(((src[:, 0] < 0) | (src[:, 0] > w - 1)
+                  | (src[:, 1] < 0) | (src[:, 1] > h - 1)).mean())
+
+
+def test_fully_interior_box_fabricates_nothing():
+    from ml.inference.solar.thermal.module_crops import fabricated_fraction
+
+    box = [(100.0, 100.0), (100.0, 160.0), (150.0, 160.0), (150.0, 100.0)]
+    assert fabricated_fraction(box, (512, 640)) == 0.0
+
+
+def test_box_half_off_the_left_edge_is_half_fabricated():
+    from ml.inference.solar.thermal.module_crops import fabricated_fraction
+
+    # Spans x in [-25, 25]; exactly half lies left of the frame.
+    box = [(-25.0, 100.0), (-25.0, 160.0), (25.0, 160.0), (25.0, 100.0)]
+    assert fabricated_fraction(box, (512, 640)) == pytest.approx(0.5, abs=0.02)
+
+
+def test_box_entirely_outside_the_frame_is_fully_fabricated():
+    from ml.inference.solar.thermal.module_crops import fabricated_fraction
+
+    box = [(-200.0, -200.0), (-200.0, -140.0), (-150.0, -140.0), (-150.0, -200.0)]
+    assert fabricated_fraction(box, (512, 640)) == 1.0
+
+
+def test_matches_brute_force_pixel_truth_over_random_rotated_boxes():
+    """The analytic result must track what warpPerspective really samples."""
+    import cv2
+    import numpy as np
+
+    from ml.inference.solar.thermal.module_crops import fabricated_fraction
+
+    rng = np.random.default_rng(11)
+    worst = 0.0
+    for _ in range(120):
+        box = cv2.boxPoints((
+            (float(rng.uniform(-20, 660)), float(rng.uniform(-20, 530))),
+            (float(rng.uniform(20, 90)), float(rng.uniform(20, 90))),
+            float(rng.uniform(0, 180)),
+        ))
+        got = fabricated_fraction([(float(x), float(y)) for x, y in box], (512, 640))
+        worst = max(worst, abs(got - _brute_fabricated(box, 640, 512)))
+    # Tolerance is 256x256 grid discretization, not slack in the formula.
+    assert worst < 0.01, f"analytic diverged from pixel truth by {worst:.4f}"
+
+
+def test_rejects_a_nonsense_frame_size():
+    from ml.inference.solar.thermal.module_crops import fabricated_fraction
+
+    with pytest.raises(ValueError, match="positive ints"):
+        fabricated_fraction([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)], (0, 640))

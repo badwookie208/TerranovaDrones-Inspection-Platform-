@@ -266,6 +266,21 @@ class SolarDetection:
     pixel_polygon: Optional[list[tuple[float, float]]] = None
     frame_hw: Optional[tuple[int, int]] = None
 
+    #: Fraction of this detection's 256x256 module crop that was INVENTED by
+    #: ``crop_to_array``'s ``BORDER_REPLICATE`` edge smear, in ``[0, 1]``.
+    #:
+    #: 🔴 Deliberately NOT a validation failure. Overhang is legitimate (see
+    #: ``__post_init__``) and the crop is still the detector's real input, so
+    #: rejecting these would drop true edge modules. The problem is that a
+    #: partly-fabricated crop is *indistinguishable* from a whole one by eye —
+    #: so the fraction is recorded and the REVIEW QUEUE gates on it, rather
+    #: than the record refusing the detection.
+    #:
+    #: ``None`` means not computed (no ``pixel_polygon``/``frame_hw``), which is
+    #: NOT the same as 0.0 and must not be coerced to it — see
+    #: ``ml.inference.solar.thermal.module_crops.fabricated_fraction``.
+    crop_fabricated_fraction: Optional[float] = None
+
     #: Where INSIDE the module crop the head actually fired, as
     #: ``(x_min, y_min, x_max, y_max)`` in **256x256 CROP pixels** — the same
     #: coordinate space as ``thermal_thumbnail`` and ``rgb_thumbnail``, so the
@@ -662,6 +677,11 @@ class SolarDetection:
             ),
             "confidence": float(self.confidence),
             "pattern_hint": self.pattern_hint,
+            "crop_fabricated_fraction": (
+                float(self.crop_fabricated_fraction)
+                if self.crop_fabricated_fraction is not None
+                else None
+            ),
             "module_id": self.module_id,
             "inverter_id": self.inverter_id,
             "string_id": self.string_id,

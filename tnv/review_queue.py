@@ -186,6 +186,12 @@ class ReviewItem:
     #: model was absent at detect time. Drives the queue ORDER only — nothing is
     #: dropped on it. None is "not scored", NOT "certainly real".
     artifact_score: Optional[float] = None
+    #: Fraction of this item's 256x256 thermal crop INVENTED by the warp's
+    #: ``BORDER_REPLICATE`` edge smear (see
+    #: ``ml.inference.solar.thermal.module_crops.fabricated_fraction``).
+    #: ``None`` = not measured (Terra / hand-crafted path, or a record written
+    #: before this shipped) — NOT 0.0.
+    crop_fabricated_fraction: Optional[float] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
     verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
@@ -215,6 +221,12 @@ class ReviewQueue:
     #: one is invisible otherwise — the totals alone would look healthy.
     scaffold_total: int = 0
     scaffold_shown: int = 0
+    #: Items withheld from adjudication because too much of their module crop was
+    #: fabricated by the warp's edge smear, and how many carried no measurement
+    #: at all. The second is reported because the gate FAILS OPEN on ``None``:
+    #: without it, "excluded 0" cannot be told apart from "measured nothing".
+    fabricated_excluded: int = 0
+    fabricated_unknown: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)  # recurses into items
@@ -439,6 +451,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
         source_frame_name=_frame_name(sd.get("source_frame_name")),
         artifact_score=_to_float(sd.get("artifact_score")),
+        crop_fabricated_fraction=_to_float(sd.get("crop_fabricated_fraction")),
     )
 
 
@@ -478,6 +491,40 @@ def _bbox_crop_px(value: object) -> Optional[list[int]]:
     if x1 <= x0 or y1 <= y0:
         return None
     return out
+
+
+#: A module crop more than this fraction fabricated is not adjudicable.
+#:
+#: ``crop_to_array`` warps with ``BORDER_REPLICATE``, so a module box hanging off
+#: the frame comes back as a clean-looking 256x256 crop whose missing part is the
+#: last visible row/column SMEARED across it. Nothing in the image says so. On
+#: block087 sortie 1, 1051/5837 boxes (18.0%) overhang and 50 are more than half
+#: invented, worst 90%.
+#:
+#: 5% is the owner's call (2026-08-21). Below it the fabrication is a sliver on
+#: one edge that cannot plausibly flip a judgment; above it the smear is a
+#: visible band — and a uniform hot or cold strip is precisely the signature of
+#: the one-third / two-thirds sub-string fault the arc is trying to label. It
+#: excludes 755/5837 (12.9%) of that run.
+MAX_ADJUDICABLE_FABRICATED_FRACTION = 0.05
+
+
+def _is_adjudicable(item: "ReviewItem") -> bool:
+    """False when too much of the item's crop was invented by the edge smear.
+
+    🔴 ``None`` FAILS OPEN — an unmeasured crop stays adjudicable. That is not a
+    judgment that it is clean; it is that the Terra / hand-crafted path never
+    writes ``solar_detections.json`` at all, so excluding unmeasured records
+    would empty those queues entirely, which is a worse failure than showing a
+    crop that might have a smeared edge.
+
+    Because it fails open, ``ReviewQueue.fabricated_unknown`` reports the
+    unmeasured count. Without it, a wiring break that left the field unpopulated
+    would exclude nothing and report ``fabricated_excluded=0`` — identical to a
+    genuinely clean run, which is the shape of failure this gate exists to stop.
+    """
+    frac = item.crop_fabricated_fraction
+    return frac is None or frac <= MAX_ADJUDICABLE_FABRICATED_FRACTION
 
 
 def _is_scaffold(item: "ReviewItem") -> bool:
@@ -586,6 +633,15 @@ def capture_review_queue(
     # queue is harder to reason about than a clearly segmented one, and `None`
     # must never be coerced to 0.0, which would claim "certainly a real defect".
     # (delta_t_c is finite by construction — see _to_float — so the key can't be NaN.)
+    # Drop crops too fabricated to judge, BEFORE the cap — so the cap spends its
+    # budget on adjudicable items instead of filling with ones about to be hidden.
+    fabricated_unknown = sum(1 for i in items if i.crop_fabricated_fraction is None)
+    adjudicable = [i for i in items if _is_adjudicable(i)]
+    fabricated_excluded = len(items) - len(adjudicable)
+    if not adjudicable:
+        return None
+    items = adjudicable
+
     items.sort(key=queue_sort_key)
 
     # Cap to the top-N by |ΔT| so the queue stays hand-adjudicatable, but record the
@@ -613,6 +669,8 @@ def capture_review_queue(
         max_items=max_items,
         scaffold_total=scaffold_total,
         scaffold_shown=scaffold_shown,
+        fabricated_excluded=fabricated_excluded,
+        fabricated_unknown=fabricated_unknown,
     )
 
     out_dir = site_dir / REVIEW_QUEUE_DIRNAME
@@ -668,6 +726,8 @@ def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
         max_items=max_items,
         scaffold_total=int(data.get("scaffold_total", 0) or 0),
         scaffold_shown=int(data.get("scaffold_shown", 0) or 0),
+        fabricated_excluded=int(data.get("fabricated_excluded", 0) or 0),
+        fabricated_unknown=int(data.get("fabricated_unknown", 0) or 0),
     )
 
 

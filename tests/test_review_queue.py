@@ -899,3 +899,109 @@ def test_is_scaffold_matches_any_joined_component(model_version, is_scaffold):
 
     item = ReviewItem(detection_id="x", delta_t_c=1.0, model_version=model_version)
     assert _is_scaffold(item) is is_scaffold
+
+
+# --------------------------------------------------------------------------- #
+# adjudicability — crops too fabricated by the warp's edge smear to judge
+# --------------------------------------------------------------------------- #
+
+def _sd(did: str, frac):
+    return {"detection_id": did, "crop_fabricated_fraction": frac}
+
+
+def _write_solar_detections(site_dir: Path, records: list[dict]) -> None:
+    (_analysis_dir(site_dir) / "solar_detections.json").write_text(
+        json.dumps(records), encoding="utf-8"
+    )
+
+
+def test_unmeasured_crop_stays_adjudicable():
+    """None FAILS OPEN — the Terra path writes no solar_detections.json at all,
+    so excluding unmeasured records would empty those queues entirely."""
+    from tnv.review_queue import _is_adjudicable
+
+    assert _is_adjudicable(ReviewItem(detection_id="d", delta_t_c=5.0)) is True
+
+
+@pytest.mark.parametrize("frac,expected", [
+    (0.0, True), (0.049, True), (0.05, True), (0.051, False), (0.9, False),
+])
+def test_adjudicable_only_at_or_below_the_cutoff(frac, expected):
+    from tnv.review_queue import _is_adjudicable
+
+    item = ReviewItem(detection_id="d", delta_t_c=5.0, crop_fabricated_fraction=frac)
+    assert _is_adjudicable(item) is expected
+
+
+def test_over_fabricated_items_are_excluded_from_the_queue(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("keep", 5.0), _anom("smeared", 9.0)])
+    _write_solar_detections(site, [_sd("keep", 0.01), _sd("smeared", 0.62)])
+
+    out = capture_review_queue(site, captured_at_utc="2026-08-21T00:00:00+00:00")
+    data = json.loads(out.read_text(encoding="utf-8"))
+    # "smeared" has the larger |ΔT| and would otherwise rank FIRST.
+    assert [i["detection_id"] for i in data["items"]] == ["keep"]
+    assert data["fabricated_excluded"] == 1
+    assert data["fabricated_unknown"] == 0
+
+
+def test_unknown_count_distinguishes_unmeasured_from_clean(tmp_path):
+    """'excluded 0' must not be readable as 'measured and clean' when in fact
+    nothing was measured — the failure this gate exists to make visible."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("a", 5.0), _anom("b", 6.0)])
+    _write_solar_detections(site, [_sd("a", None), _sd("b", 0.0)])
+
+    data = json.loads(
+        capture_review_queue(site, captured_at_utc="2026-08-21T00:00:00+00:00")
+        .read_text(encoding="utf-8")
+    )
+    assert data["fabricated_excluded"] == 0
+    assert data["fabricated_unknown"] == 1      # not 0, and not 2
+    assert len(data["items"]) == 2
+
+
+def test_queue_is_not_written_when_every_item_is_too_fabricated(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("a", 5.0), _anom("b", 6.0)])
+    _write_solar_detections(site, [_sd("a", 0.8), _sd("b", 0.9)])
+
+    assert capture_review_queue(site, captured_at_utc="2026-08-21T00:00:00+00:00") is None
+
+
+def test_exclusion_happens_before_the_cap(tmp_path):
+    """Otherwise the cap spends its budget on items about to be hidden."""
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    # Three smeared items with the HIGHEST |ΔT|, then two clean ones.
+    _write_anomalies(site, [_anom(f"s{i}", 90.0 + i) for i in range(3)]
+                     + [_anom("c1", 5.0), _anom("c2", 4.0)])
+    _write_solar_detections(site, [_sd(f"s{i}", 0.7) for i in range(3)]
+                            + [_sd("c1", 0.0), _sd("c2", 0.0)])
+
+    data = json.loads(
+        capture_review_queue(site, captured_at_utc="2026-08-21T00:00:00+00:00",
+                             max_items=2).read_text(encoding="utf-8")
+    )
+    assert [i["detection_id"] for i in data["items"]] == ["c1", "c2"]
+    assert data["fabricated_excluded"] == 3
+    assert data["total_flagged"] == 2      # the cap saw only adjudicable items
+
+
+def test_fabrication_counters_survive_the_round_trip(tmp_path):
+    site = _site(tmp_path)
+    _write_detect_summary(site, unpublishable=True, reasons=["r"])
+    _write_anomalies(site, [_anom("a", 5.0), _anom("b", 6.0), _anom("c", 7.0)])
+    _write_solar_detections(site, [_sd("a", 0.02), _sd("b", 0.99), _sd("c", None)])
+    capture_review_queue(site, captured_at_utc="2026-08-21T00:00:00+00:00")
+
+    q = load_review_queue(site)
+    assert q.fabricated_excluded == 1
+    assert q.fabricated_unknown == 1
+    by_id = {i.detection_id: i for i in q.items}
+    assert by_id["a"].crop_fabricated_fraction == 0.02
+    assert by_id["c"].crop_fabricated_fraction is None   # unmeasured, not 0.0

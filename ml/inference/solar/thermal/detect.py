@@ -273,6 +273,8 @@ def _emit_submodule_candidate(
     """
     import numpy as np
 
+    from ml.inference.solar.thermal.module_crops import fabricated_fraction
+
     geom = pixel_polygon_to_wgs84(
         box, geotransform, crs,
         capture_pose=capture_pose, image_hw=image_hw, gsd_m_per_px=gsd,
@@ -321,6 +323,9 @@ def _emit_submodule_candidate(
         frame_timestamp_utc=capture_timestamp_utc,
         pixel_polygon=box,
         frame_hw=image_hw,
+        crop_fabricated_fraction=(
+            fabricated_fraction(box, image_hw) if image_hw else None
+        ),
     )
     if thumbnail_dir is not None:
         base = str(det.detection_id)
@@ -798,6 +803,7 @@ def _detect_per_module(
     from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
     from ml.inference.solar.thermal.module_crops import (
         crop_box_px,
+        fabricated_fraction,
         crop_to_array,
         module_crops_from_mask,
     )
@@ -995,6 +1001,7 @@ def _detect_per_module(
             frame_timestamp_utc=capture_timestamp_utc,
             pixel_polygon=box,
             frame_hw=(h, w),
+            crop_fabricated_fraction=fabricated_fraction(box, (h, w)),
         )
         if thumbnail_dir is not None:
             base = str(det.detection_id)
