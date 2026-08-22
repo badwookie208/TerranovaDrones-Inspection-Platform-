@@ -21,6 +21,12 @@ import { db } from './index';
 import { defectToRow, inspectionToRow, siteToRow } from './mappers';
 import { buildPhotoPayload, buildResolvePayload } from './outbox-payload';
 import {
+  cacheFileName,
+  needsThermalDownload,
+  stripLocalCacheColumns,
+  thermalCacheDir,
+} from './thermal-cache';
+import {
   defects,
   inspections,
   outbox,
@@ -46,8 +52,13 @@ function inspectionSet(r: InspectionRow) {
   return rest;
 }
 function defectSet(r: DefectRow) {
+  // 🔴 `thermalImageLocalUri` / `thermalImageCachedFor` are LOCAL state, owned by
+  // this device — the server knows nothing about them and `defectToRow` leaves
+  // them undefined. Spreading the whole row into the conflict SET would write
+  // those undefined values back over a good cached path on EVERY sync, so the
+  // image would be re-downloaded every time and be missing in between.
   const { id: _id, ...rest } = r;
-  return rest;
+  return stripLocalCacheColumns(rest);
 }
 
 export interface SyncSummary {
@@ -111,7 +122,83 @@ export async function syncSite(siteId: string, token: string | null): Promise<st
       .run();
   });
 
+  // Outside the transaction: the Drizzle expo driver is the SYNC dialect, so a
+  // transaction body cannot await. Also correct on its own terms — a slow or
+  // failed image download must not roll back a good delta.
+  await cacheThermalImages(siteId);
+  await dropCachedImages(delta.deleted_ids);
+
   return syncedAt;
+}
+
+/** Pull the bytes for any of this SITE's defects whose thermal image is missing
+ * or stale.
+ *
+ * Runs immediately after a delta, while the presigned URLs are seconds old and
+ * the device is by definition online. Best-effort throughout: this is a
+ * usability cache, and a failed download must never fail a sync that otherwise
+ * succeeded.
+ *
+ * 🔴 Scoped to the SITE, deliberately, not to `delta.defects`. An incremental
+ * delta only carries defects that CHANGED, so a download that failed once (dead
+ * zone mid-sync, disk full) would never be retried — the defect is already
+ * up-to-date and will not appear in another delta until it is edited. Sweeping
+ * the site each time means a failure costs one sync, not forever. The sweep is
+ * cheap: rows already needing bytes are the only ones touched, and once a site
+ * is fully cached the loop body never runs. */
+async function cacheThermalImages(siteId: string): Promise<void> {
+  let FileSystem;
+  try {
+    FileSystem = await import('expo-file-system/legacy');
+  } catch {
+    return; // no native module in this build — the app still works, images just don't cache
+  }
+  const dir = thermalCacheDir(FileSystem.documentDirectory);
+  try {
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  } catch {
+    return;
+  }
+
+  const rows = db.select().from(defects).where(eq(defects.siteId, siteId)).all();
+  for (const row of rows) {
+    if (!needsThermalDownload(row)) continue;
+    const url = row.thermalImageUrl;
+    if (!url) continue;
+    const dest = `${dir}${cacheFileName(row.id, url)}`;
+    try {
+      const res = await FileSystem.downloadAsync(url, dest);
+      if (res.status !== 200) continue;
+      db.update(defects)
+        .set({ thermalImageLocalUri: dest, thermalImageCachedFor: row.updatedAt })
+        .where(eq(defects.id, row.id))
+        .run();
+    } catch {
+      // Offline mid-sync, expired signature, disk full. Left uncached, and the
+      // site sweep above is what makes the next sync pick it up again.
+    }
+  }
+}
+
+/** Remove cached files for defects the server dropped, so the mirror does not
+ * leak image files for defects that no longer exist. */
+async function dropCachedImages(defectIds: string[]): Promise<void> {
+  if (defectIds.length === 0) return;
+  const rows = db
+    .select({ uri: defects.thermalImageLocalUri })
+    .from(defects)
+    .where(inArray(defects.id, defectIds))
+    .all();
+  const uris = rows.map((r) => r.uri).filter((u): u is string => !!u);
+  if (uris.length === 0) return;
+  try {
+    const FileSystem = await import('expo-file-system/legacy');
+    for (const uri of uris) {
+      await FileSystem.deleteAsync(uri, { idempotent: true });
+    }
+  } catch {
+    // Best-effort: an orphaned file costs disk, not correctness.
+  }
 }
 
 interface AssignedSite {
@@ -431,6 +518,10 @@ export interface DefectDetail {
   lng: number | null;
   deltaTempC: number | null;
   thermalImageUrl: string | null;
+  /** On-device copy of the thermal image, or null if it was never cached. The
+   * sheet must prefer this: `thermalImageUrl` is a 900-second presigned link
+   * that has almost certainly expired by the time it is rendered on site. */
+  thermalImageLocalUri: string | null;
   rgbImageUrl: string | null;
   recommendedAction: string | null;
   notes: string | null;
@@ -450,6 +541,7 @@ export function getDefectDetail(defectId: string): DefectDetail | null {
     lng: d.lng,
     deltaTempC: d.deltaTempC,
     thermalImageUrl: d.thermalImageUrl,
+    thermalImageLocalUri: d.thermalImageLocalUri,
     rgbImageUrl: d.rgbImageUrl,
     recommendedAction: d.recommendedAction,
     notes: d.notes,
