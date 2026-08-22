@@ -356,3 +356,73 @@ derived constants). If a producer exists somewhere and never fires, that is a
 different bug and the emitter is the wrong fix.
 
 Full measurement: `taxonomy-producer-gap-2026-08-20.md`.
+
+---
+
+# Re-review of the 42 `bypass_diode` labels — 2026-08-22
+
+**Trigger:** #692 found that 3 of the 42 confirmed `bypass_diode` labels were
+adjudicated on module crops the warp had partly INVENTED (52%, 28%, 7%), and
+those three were flagged for re-review before PR-2c derives constants from the
+label set.
+
+## 1. The three labels STAND
+
+Measured by re-extracting each frame from the SD card, re-segmenting, and
+re-running `hot_geometry` — once as the pipeline saw it, once with the
+fabricated pixels excluded from both the hot mask and the area denominator.
+
+| group | n | sub-string band found |
+|---|---|---|
+| clean diode labels | 39 | **2** (`one_third`) |
+| fabricated diode labels | 3 | **0** |
+
+At the clean group's 2/39 rate the expected count in 3 draws is **0.15**, so
+finding zero is exactly what chance predicts. The three are statistically
+indistinguishable from the rest. `8e07d1a7` (52% invented) in fact reads *more*
+concentrated on real pixels than on the full crop — `largest_share` 0.54 → 0.76.
+
+⇒ **No evidence the smear changed any of the three calls. Nothing revoked.**
+
+⚠️ The first pass of this measurement was WRONG and its numbers should not be
+quoted: it used `hot_geometry`'s crop-median fallback, which that function's own
+docstring warns cannot see a fault covering more than half a module — precisely
+the 0.58-0.75 two-thirds band. Re-run with `frame_panel_median_c` (the baseline
+the emitter actually uses), it found 2 `one_third` cases the fallback missed.
+The conclusion held; the evidence under it did not.
+
+## 2. 🔴 Only 2 of 42 confirmed diode labels have sub-string geometry
+
+The control group above is the real result. **4.8%** of the operator's confirmed
+`bypass_diode` labels exhibit the 1/3-or-2/3 hot-band signature this arc is
+built around — consistent with PR-1's 5-of-395 (1.3%) across all confirmed
+defects.
+
+⇒ **PR-2c would be deriving sub-module constants from TWO positives.** Whatever
+the operator recognises as a bypass diode, it is not the geometry the emitter
+looks for — or the band thresholds do not describe how the fault presents in
+this imagery. Settle which before fitting anything.
+
+Reads with the earlier measurement that all 42 sit at ΔT **4.06-9.97 K** while
+`bypass_diode` is configured **15.0-30.0 K** — zero of 42 in range. Two
+independent criteria, and the labels match neither.
+
+## 3. ⛔ REFUTED — do not re-investigate: "the crops are badly framed"
+
+Having looked at two of the three crops and seen wide vertical warm/cold banding
+that read as row-edge and inter-row ground, I proposed that crop mis-registration
+(the 0→−20 px offset drift; 80% of false positives being `ground`) was corrupting
+the hot-fraction far more than any edge smear.
+
+**Measured and false.** Warping the segmenter's own panel mask through the same
+transform `crop_to_array` uses:
+
+| | n | median panel coverage | <0.8 |
+|---|---|---|---|
+| diode-labelled crops | 42 | **0.950** | 5% |
+| all modules, same frames | 492 | 0.975 | 11% |
+
+The crops are overwhelmingly panel, and the diode-labelled ones are *better*
+framed than the population by the <0.8 measure, not worse. The banding is panel
+structure, not ground. **Framing is not the explanation for §2** — recorded so
+the hypothesis is not raised again.
