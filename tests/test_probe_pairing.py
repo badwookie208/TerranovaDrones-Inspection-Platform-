@@ -8,12 +8,9 @@ a pairing being scored on inputs that cannot answer the question.
 
 from __future__ import annotations
 
-import pathlib
-import tomllib
-
 import pytest
 
-from tnv.ground_truth import GroundTruthReading, load_ground_truth
+from tnv.ground_truth import GroundTruthReading
 from tnv.probe_pairing import (
     FAIL,
     INCONCLUSIVE,
@@ -90,16 +87,28 @@ def test_a_settled_scene_produces_no_false_events():
 # --------------------------------------------------------------------------- #
 
 def test_refuses_the_real_2026_08_12_backsheet_pairing():
-    """Real recorded data. Fluke 1587FC, contact, 679 readings, 0.89 K spread —
-    impeccable, and on the BACK, which the camera does not image. It read 13.3 K
-    below the front faces in the same seconds, so scoring it would be worse than
-    declining."""
-    cfg = tomllib.loads(
-        (pathlib.Path("sites/permian-block087-2026-08-11/site.toml"))
-        .read_text(encoding="utf-8")
+    """The real recorded reading. Fluke 1587FC, contact, 679 readings, 0.89 K
+    spread — impeccable, and on the BACK, which the camera does not image. It
+    read 13.3 K below the front faces in the same seconds, so scoring it would
+    be worse than declining.
+
+    ⚠️ Values are INLINED, not read from
+    ``sites/permian-block087-2026-08-11/site.toml``. That path is real but
+    untracked — ``sites/`` is gitignored (#557) with only named fixtures
+    re-admitted — so reading it passes locally and fails in CI, which is how
+    this test first went red. Skipping when absent was the wrong fix: it would
+    have made the case silently not run on every machine but mine.
+    """
+    reading = GroundTruthReading(
+        temp_c=49.44,
+        target="backsheet of a named module, block 087 hover",
+        time_local="15:34",
+        instrument="Fluke 1587FC",
+        method="contact",
+        surface="backsheet",
     )
-    reading = load_ground_truth(cfg.get("acquisition", {}))
-    assert reading is not None and reading.surface == "backsheet"
+    assert reading.is_independent is True          # the probe was fine
+    assert reading.is_camera_comparable is False   # the SURFACE was not
 
     v = evaluate_pairing(reading, _sawtooth([50.0, 60.0, 50.0]),
                          probe_clock_offset_s=0.0)
