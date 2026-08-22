@@ -343,3 +343,36 @@ jobs:
           name: playwright-report
           path: terranova/frontend/playwright-report/
           retention-days: 7
+
+  mobile:
+    name: jest + tsc (terranova/mobile)
+    runs-on: ubuntu-latest
+    needs: changes
+    defaults:
+      run:
+        working-directory: terranova/mobile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: terranova/mobile/package-lock.json
+
+      - name: Install dependencies
+        if: needs.changes.outputs.code == 'true'
+        run: npm ci
+
+      # Type-check before tests: the mobile app's contract with the backend is
+      # expressed in src/lib/api-types.ts, and a drift there is a compile error
+      # long before it is a test failure.
+      - name: Type-check
+        if: needs.changes.outputs.code == 'true'
+        run: npx tsc --noEmit
+
+      - name: Run jest
+        if: needs.changes.outputs.code == 'true'
+        run: npx jest --ci
