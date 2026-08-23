@@ -182,10 +182,44 @@ ranked by it** and must be carried by the `uniform` pass separately.
   per-site labelling cost belongs in the price book and the report template
   should be built properly. If it is a bridge until the detector reaches
   `-prod`, a thinner version is right and should be explicitly time-boxed.
-* **D-SP2 — how does a screening deliverable pass the publishability gate?**
-  Options: (a) a distinct `screening` delivery path that asserts no count and is
-  gated on *adjudication coverage* rather than model stage; (b) extend
-  publishability so a human verdict can substitute for `-prod` on a per-finding
-  basis; (c) leave the gate alone and deliver screening reports outside the
-  automated path. ⚠️ (b) is the most invasive and the easiest to get wrong — it
-  would let a confirmed finding from any model version reach a customer.
+* ✅ **D-SP2 — DECIDED 2026-08-23: option (c).** The screening deliverable goes
+  out through the existing `deliverable_unpublishable/` path. **The
+  publishability gate is not touched.**
+
+  🔴 **Why (b) is worse than this memo originally said.** The gate is not one
+  check in one place — `_is_publishable_model_version` is implemented THREE
+  times (`tnv/detect.py`, `tnv/agriculture.py`, and
+  `terranova/backend/app/services/defect_service.py`, the last kept "byte-for-
+  byte in sync"). The backend runs **two independent hard gates** per ADR-0033
+  decision 3: the edge's own `unpublishable` verdict, then a server-side
+  re-check of every finding's `model_version`, existing specifically to
+  *"never trust the client's own flag alone — catches a spoofed/buggy
+  `unpublishable=False` riding a non-`-prod` model."* Letting a human verdict
+  substitute for `-prod` means teaching that gate to trust a client-supplied
+  human verdict, which is the exact thing it was built to refuse. Compare #580,
+  where a gate applied on only 2 of 5 read surfaces.
+
+  ⚠️ **(a) has the same problem in a different shape.** Any parallel ingestion
+  path still has to satisfy hard gate 2 or bypass it; a bypass needs its own
+  server-side gate to be safe, which is the same door with more work.
+
+  ✅ **And (c) is not a workaround — it is the DESIGNED path.**
+  `deliverable_unpublishable/` already exists, already carries block 087's
+  geojson / kml / xlsx exports, and already ships a README explaining why the
+  run is not publishable. `tnv/analyze.py` routes there deliberately. A
+  screening report is a specialisation of a route the platform already has.
+
+  **What (c) costs:** the screening report does not appear in the customer
+  portal — it is a delivered document, not portal data. For a named pilot
+  (D-SP1) that is acceptable and arguably correct: portal presence implies an
+  ongoing product.
+
+  **What to build:** a screening-shaped export in that directory (ranked
+  adjudicated list, no count, no dollar field — see the correction above — and
+  "what was not looked for" as a section), plus a README that states what the
+  deliverable claims and what it does not.
+
+  ⏭️ **Exit condition.** If screening becomes the product rather than a pilot
+  (D-SP1's trigger: a second adjudicated site), it needs a real path with its
+  own server-side gate keyed on adjudication coverage. Design that THEN, against
+  a second site's evidence — not now, against one.
