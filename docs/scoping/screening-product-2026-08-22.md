@@ -15,11 +15,29 @@ sortie 1 — the most recent real flight:
 |---|---|
 | detections found | **5,837** |
 | headline a report would print | **3 findings** |
-| production-loss dollar figure | **None** |
+| production-loss dollar figure | **$764/yr** (see correction below) |
 | count stability (band fraction) | **0.417 / 0.581 / 0.644** across three sorties |
 
 Two gates block delivery: a `-candidate` extractor (Tuesday's flight can clear
-it) and the no-RTK count-instability gate. The detector gate behind them is the
+it) and the no-RTK count-instability gate.
+
+## ⚠️ Correction, 2026-08-22 — this memo said the dollar figure was `None`
+
+It is not. `analysis/summary.json` carries **`annual_revenue_loss_usd: 764.0`**
+(max 3083.0) and renders the headline *"3 anomalies identified… Estimated annual
+revenue loss $764 at the modeled tariff of $0.035/kWh."* Every one of the 5,837
+records carries a non-null `annual_loss_usd`.
+
+The original claim came from reading `production_loss.annual_loss_usd` — a key
+path that does not exist at that level — and treating the resulting `None` as
+"no figure is produced". Absence at the place I looked, read as absence.
+
+🔴 **This inverts one of the memo's requirements.** "Never claim a dollar figure"
+is NOT a property the pipeline has; the pipeline **emits one by default**. It is
+therefore a MECHANISM someone must build, and a warn-and-continue is not adequate
+— the screening render path needs a hard gate that raises when any
+`annual_loss_usd` / `annual_revenue_loss_usd` / `affected_kw` field is non-null
+on an outbound record. Recorded in "What must be built" below. The detector gate behind them is the
 real blocker and is not close.
 
 🔴 **The gap is RECALL, and no amount of adjudication closes it.** 1,275 human
@@ -79,9 +97,10 @@ discarded. **Measuring top-N on the true holdout is the first build task.**
   unmeasured and known to be poor for sub-module faults.
 * **A precise count.** The count swings 42–64% with dedup tolerance. The
   deliverable prints a *list*, not a total.
-* **A dollar figure.** `production_loss` returns `None` here, and #601 already
-  shipped a revenue figure that was ~17% low for months. A loss estimate needs
-  completeness the product does not have.
+* **A dollar figure.** ⚠️ The pipeline **produces one today** — $764/yr on this
+  run (see the correction above) — and #601 already shipped a revenue figure that
+  was ~17% low for months. A loss estimate needs completeness the product does
+  not have, so this needs an active gate, not an assumption of absence.
 * **Calibrated probabilities.** The card is explicit: use the ordering; 0.30 is
   not "30% likely an artifact".
 
@@ -117,7 +136,10 @@ ranked by it** and must be carried by the `uniform` pass separately.
 1. **Top-N precision on the true holdout** — the product's headline claim, and
    currently unmeasured. Cheap: the holdout ids need recovering or re-drawing.
 2. **A screening report template** — list-shaped, count-free, dollar-free, with
-   the "not looked for" section promoted from a footnote to a section.
+   the "not looked for" section promoted from a footnote to a section. 🔴 The
+   dollar and count fields must be ABSENT FROM THE SCHEMA rather than suppressed,
+   so a later template edit cannot reintroduce them, and the render path must
+   raise on a non-null loss field rather than warn.
 3. **An adjudicate-before-ship workflow** — the queue already exists; what is
    missing is a "these N are approved for delivery" state distinct from
    `confirmed`.
