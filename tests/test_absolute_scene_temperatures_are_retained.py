@@ -263,10 +263,16 @@ def test_stats_failure_does_not_sink_the_run(monkeypatch, tmp_path):
 
 def test_the_written_file_warns_about_the_timezone_mismatch(tmp_path):
     """🔑 Frames are stamped UTC; a reference reading is recorded in LOCAL clock
-    time (the operator reads a wristwatch), and the flight's UTC offset is not
-    stored anywhere. Silently matching the two would compare the wrong frame and
-    produce a confident, wrong verdict on absolute temperature. The artifact
-    says so rather than leaving it to be rediscovered.
+    time (the operator reads a wristwatch). Silently matching the two would
+    compare the wrong frame and produce a confident, wrong verdict on absolute
+    temperature. The artifact says so rather than leaving it to be rediscovered.
+
+    ⚠️ REWRITTEN 2026-08-22. This used to assert the text "UTC offset is NOT
+    stored" — which was FALSE, and this test was holding it in place. Every
+    R-JPEG carries `drone-dji:UTCAtExposure` in its XMP packet (0 of 126 sampled
+    frames across three block-087 sorties were missing it), so the camera IS
+    anchorable to UTC; see tnv.frame_clock. What is genuinely unstored is the
+    PROBE's zone, and the warning now says that instead.
 
     Asserts against the SOURCE so the warning cannot be dropped without this
     failing — the file itself is only written by a real detect run.
@@ -277,7 +283,16 @@ def test_the_written_file_warns_about_the_timezone_mismatch(tmp_path):
     block = src[src.index('"units": "celsius"'):]
     block = block[:block.index("frames\": scene_temp_rows")]
     assert "LOCAL clock time" in block
-    assert "UTC offset is NOT" in block
+    assert "UTCAtExposure" in block, "must point at where the offset IS stored"
+    assert "PROBE" in block, "must name what is still unknown"
+    # 🔴 The NEGATIVE assertion is the one that matters. Asserting the new words
+    # are PRESENT does not stop the old claim coming back — a mutation that
+    # restored "the flight's UTC offset is NOT stored" left both assertions
+    # above satisfied, because those words also appear further down the block.
+    assert "flight's UTC offset is NOT" not in block, (
+        "the false claim is back: the offset IS stored, in "
+        "drone-dji:UTCAtExposure — see tnv.frame_clock"
+    )
     assert "ground_truth_" in block, "does not point at the reading to compare with"
 
 

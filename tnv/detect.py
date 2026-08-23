@@ -2214,10 +2214,15 @@ def _run_detect_body(
                     "a contact reading was taken, over several frames spanning a "
                     "step rather than one frame, which can land anywhere in the "
                     "sawtooth. "
-                    "captured_utc is UTC; a reference reading's time is recorded "
-                    "in LOCAL clock time and the flight's UTC offset is NOT "
-                    "stored, so aligning the two is a manual step — guessing the "
-                    "offset would silently compare the wrong frame."
+                    "captured_utc is UTC. A reference reading's time is recorded "
+                    "in LOCAL clock time, but the flight's UTC offset IS stored: "
+                    "every R-JPEG carries drone-dji:UTCAtExposure in its XMP "
+                    "packet (tnv.frame_clock). Measured 2026-08-22 across all "
+                    "three block-087 sorties: 0 of 126 sampled frames missing it. "
+                    "Do NOT assume the camera clock is site-local — that flight's "
+                    "was UTC-4h00m20s while Permian is UTC-5, so assuming site "
+                    "time would have been an hour out and compared the wrong "
+                    "frames. What is still NOT stored is the PROBE's zone."
                 ),
                 "frames": scene_temp_rows,
             }, indent=2),
