@@ -748,6 +748,79 @@ def load_adjudications(site_dir: str | Path) -> dict[str, dict]:
     return {str(k): v for k, v in adj.items() if isinstance(v, dict)}
 
 
+
+#: Fields whose change constitutes a NEW decision rather than a re-save. A
+#: verdict whose class or reason moved was decided again, and its timestamp
+#: should move with it.
+_DECISION_FIELDS = ("verdict", "verdict_class", "rejection_reason", "notes")
+
+
+def _same_decision(old: dict, new: dict) -> bool:
+    return all(old.get(f) == new.get(f) for f in _DECISION_FIELDS)
+
+
+def stamp_decision_times(
+    prior: dict[str, dict],
+    adjudications: dict[str, dict],
+    now_utc: str,
+) -> dict[str, dict]:
+    """Carry ``decided_at_utc`` forward, stamping only genuinely new decisions.
+
+    Pure, so the policy below is testable without touching a disk.
+
+    🔴 **A verdict that already existed WITHOUT a timestamp stays without one.**
+    The 1,275 verdicts adjudicated before this shipped were decided on days
+    nobody recorded; stamping them on the next save would put a confident, wrong
+    time on irreplaceable human judgement — and it would land in exactly the
+    field someone will later use to measure how long adjudication takes. An
+    absent time is a fact; an invented one silently corrupts the measurement it
+    exists to enable.
+
+    A verdict whose decision FIELDS changed is a new decision and is re-stamped.
+    A caller-supplied ``decided_at_utc`` is always respected.
+    """
+    out: dict[str, dict] = {}
+    for did, entry in adjudications.items():
+        item = dict(entry)
+        old = prior.get(did)
+        if item.get("decided_at_utc"):
+            pass                                    # caller knows better
+        elif old is not None and _same_decision(old, item):
+            # Unchanged. Carry the old stamp — including its ABSENCE.
+            if old.get("decided_at_utc"):
+                item["decided_at_utc"] = old["decided_at_utc"]
+        else:
+            item["decided_at_utc"] = now_utc        # new, or decided again
+        out[did] = item
+    return out
+
+
+def decision_intervals_s(adjudications: dict[str, dict]) -> list:
+    """Seconds between consecutive timestamped decisions, oldest first.
+
+    The raw material for "how long does adjudication actually take", which is
+    currently an assumption in every unit-economics discussion. Un-timestamped
+    verdicts are EXCLUDED rather than treated as zero-duration, so a run that
+    predates stamping yields an empty list rather than a fabricated 0 s median.
+
+    Gaps across sessions are left in — a caller wanting per-item working time
+    should discard outliers deliberately rather than have this hide them.
+    """
+    from datetime import datetime
+
+    stamps = []
+    for entry in adjudications.values():
+        raw = entry.get("decided_at_utc")
+        if not raw:
+            continue
+        try:
+            stamps.append(datetime.fromisoformat(str(raw)))
+        except ValueError:
+            continue
+    stamps.sort()
+    return [(b - a).total_seconds() for a, b in zip(stamps, stamps[1:])]
+
+
 def save_adjudications(
     site_dir: str | Path,
     adjudications: dict[str, dict],
@@ -781,6 +854,14 @@ def save_adjudications(
         from datetime import datetime, timezone
 
         updated_at_utc = datetime.now(timezone.utc).isoformat()
+
+    # Per-verdict decision times. Read the prior file FIRST so an unchanged
+    # verdict keeps its original stamp instead of being re-dated on every save —
+    # otherwise every timestamp would collapse to the last save and the field
+    # would measure nothing.
+    adjudications = stamp_decision_times(
+        load_adjudications(site_dir), adjudications, updated_at_utc,
+    )
 
     payload = {
         "schema_version": REVIEW_QUEUE_SCHEMA_VERSION,

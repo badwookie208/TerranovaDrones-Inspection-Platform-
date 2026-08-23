@@ -85,6 +85,20 @@ def _site(tmp_path: Path, short_id="permian-a") -> Path:
 # no-capture forks
 # --------------------------------------------------------------------------- #
 
+def _decisions(loaded):
+    """Decision content only, dropping the `decided_at_utc` stamp.
+
+    `save_adjudications` records a per-verdict decision time (2026-08-22). These
+    tests are about the HUMAN JUDGEMENT surviving, so they compare the judgement
+    rather than the whole record — which also stops them breaking on the next
+    additive field.
+    """
+    return {
+        did: {k: v for k, v in entry.items() if k != "decided_at_utc"}
+        for did, entry in (loaded or {}).items()
+    }
+
+
 def test_publishable_run_captures_nothing(tmp_path):
     site = _site(tmp_path)
     _write_detect_summary(site, unpublishable=False)
@@ -281,7 +295,10 @@ def test_adjudications_round_trip(tmp_path):
     assert out == site / "review_queue" / ADJUDICATIONS_FILENAME
 
     loaded = load_adjudications(site)
-    assert loaded == verdicts
+    assert _decisions(loaded) == verdicts
+    # And every verdict carries the decision time the save stamped.
+    assert all(e.get("decided_at_utc") == "2026-07-21T00:00:00+00:00"
+               for e in loaded.values())
     # site_short_id stamped from site.toml when not passed explicitly.
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["site_short_id"] == "permian-a"
@@ -304,7 +321,7 @@ def test_adjudications_survive_a_queue_recapture(tmp_path):
     # Re-run capture — queue.json is rewritten.
     capture_review_queue(site, captured_at_utc="2026-07-21T01:00:00+00:00")
 
-    assert load_adjudications(site) == {"d1": {"verdict": "confirmed", "verdict_class": "pid"}}
+    assert _decisions(load_adjudications(site)) == {"d1": {"verdict": "confirmed", "verdict_class": "pid"}}
 
 
 def test_anomaly_class_catalog_from_config():
