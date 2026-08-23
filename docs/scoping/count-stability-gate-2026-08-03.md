@@ -1,9 +1,18 @@
 # Replace the binary RTK gate with a count-stability gate
 
-**Status:** **SCOPED. Measurement SHIPPED. The threshold is BLOCKED — and as of
-2026-08-12 it is blocked on a design decision (D-CS2, which population the
-statistic measures), not on another flight. Block 087 was flown and did NOT
-unblock it.**
+**Status:** **SCOPED. Measurement SHIPPED. D-CS2 is DECIDED and shipped —
+option (b), exclude the monitor tier (#639, `REPORTABLE_POPULATION =
+"reportable_non_monitor"`). The threshold is still BLOCKED, now on a KNOWN-GOOD
+RUN — i.e. on the detector reaching `-prod` — not on a decision and not on
+another flight. Block 087 was flown and did NOT unblock it.**
+
+⚠️ **Corrected 2026-08-22.** This status line, and the D-CS2 bullet near the end,
+claimed the decision was still owed. It was not: **#639 shipped the code and this
+prose in the SAME COMMIT**, with `count_stability.py` reading "(D-CS2, decided
+2026-08-12)" while this file said a decision was outstanding. They contradicted
+each other for ten days. The CODE is authoritative — `reportable_anomalies` has
+excluded the monitor tier since #639. Anyone reading only this memo would
+re-ask a settled question; on 2026-08-22 I did exactly that.
 **Date:** 2026-08-03, materially updated 2026-08-10 and **2026-08-12** — read the
 LAST block first; the 2026-08-10 "one flight unblocks BOTH" claim is half-refuted.
 **Domain:** `tnv/detect.py::_build_unpublishable_reasons`, `tnv/cluster.py`.
@@ -366,13 +375,17 @@ re-measuring.
 
 * ⛔ **Do not derive a threshold from block 087.** On the population the statistic
   currently uses, it is in the same regime the memo already ruled unusable.
-* 🔴 **A prior decision is owed before any threshold work (D-CS2, new):** *which
-  population should `assess_count_stability` measure?* Options are (a) leave it
-  over everything — defensible as a forward-looking property of the run once
-  `hotspot_unet` reaches `-prod`; (b) exclude the monitor tier, matching
-  `production_loss`'s definition of "anomalies found"; (c) measure the delivered
-  set, which is degenerate today. This is a design call about what the gate is
-  protecting, not a tuning knob, so it is recorded here rather than chosen in code.
+* ✅ **D-CS2 — DECIDED AND SHIPPED in this same PR (#639), despite the wording
+  below having survived as "owed" until 2026-08-22.** *Which population should
+  `assess_count_stability` measure?* The answer is **(b) exclude the monitor
+  tier**, matching `production_loss`'s definition of "anomalies found". The
+  alternatives were (a) leave it over everything — a forward-looking property of
+  the run once `hotspot_unet` reaches `-prod`; and (c) measure the delivered set,
+  degenerate while the head is `-candidate` and a trap, since it would reward a
+  run for finding almost nothing. The rule and its derivation live in
+  `count_stability.reportable_anomalies`, beside `REPORTABLE_POPULATION`, so the
+  label and the filter cannot drift apart — see that docstring, not this memo,
+  for the authoritative statement.
 * ✅ **The measurement machinery itself is sound.** `assess_count_stability` ran
   through the production path on three real sorties without incident and returned
   `None` correctly on the empty delivered set rather than a fabricated 0%.
@@ -405,3 +418,18 @@ Three reasons this is left alone rather than "fixed":
 ⏭️ If a report is ever rendered for human consumption while a major head is still
 `-candidate`, the location-accuracy section should say which population its range
 covers. Not scoped here — flagging it so it is not discovered as a surprise.
+
+## Where the threshold actually stands (measured 2026-08-22)
+
+On the shipped population (`reportable_non_monitor`), block 087's three sorties
+read band fractions **0.417 / 0.581 / 0.644** — the count still swings 42-64%
+across the 1-3 m dedup tolerance. That is not a figure any deliverable can print
+as precise, so the gate is doing its job.
+
+⇒ The threshold remains underivable, and the blocker is unchanged in substance:
+it needs a KNOWN-GOOD RUN, which needs the detector at `-prod`. Flying again does
+not help while the head is `-candidate`.
+
+⚠️ A count-free deliverable sidesteps this entirely — the gate's stated harm is a
+count "delivered to a customer as a precise figure", and a triage list makes no
+such claim. See `screening-product-2026-08-22.md`.
