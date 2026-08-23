@@ -158,6 +158,37 @@ def _flown_altitude_m(frames_dir: Path, sample: int = 5) -> float | None:
         return None
 
 
+
+#: A camera clock further than this from the site's true local time is reported.
+#: Half an hour: comfortably past any plausible drift, and well inside the one
+#: hour a wrong timezone costs — which is the error actually observed.
+CAMERA_CLOCK_TOLERANCE_S: float = 1800.0
+
+
+def camera_clock_error_s(frames_dir, utc_offset_hours: float, *, sample: int = 5):
+    """How far the CAMERA's clock is from the site's true local time, or ``None``.
+
+    Every R-JPEG carries ``drone-dji:UTCAtExposure`` beside EXIF's local
+    ``DateTime``, so the camera's own files reveal its clock error without any
+    external reference (see :mod:`tnv.frame_clock`).
+
+    ``None`` when it cannot be measured — no frames, or no ``UTCAtExposure``.
+    🔴 That is NOT zero. A camera whose metadata cannot be read is not a camera
+    with a correct clock, and the caller must not render the two the same way.
+    """
+    from statistics import median
+
+    from tnv.frame_clock import frame_offset_s
+
+    frames = sorted(Path(frames_dir).glob("*_T.JPG"))[:sample]
+    offsets = [o for o in (frame_offset_s(f) for f in frames) if o is not None]
+    if not offsets:
+        return None
+    # frame_offset_s is (camera local - UTC). The site's true local clock sits
+    # utc_offset_hours from UTC, so the camera's ERROR is the difference.
+    return float(median(offsets)) - utc_offset_hours * 3600.0
+
+
 def check_acquisition(
     site_cfg: dict,
     *,
@@ -175,6 +206,12 @@ def check_acquisition(
     Returns findings ordered errors-first. An empty tuple means nothing looked wrong,
     which is **not** the same as "the values are correct" — this module cannot tell a
     plausible wrong number from a right one.
+
+    When ``frames_dir`` is given AND ``[acquisition].utc_offset_hours`` is set,
+    the CAMERA's clock is also checked against the site's true local time. The
+    2026-08-11 flight ran 59 min 40 s fast — a wrong timezone plus drift — which
+    nothing surfaced, and which would have compared the wrong frames to a probe
+    reading had anyone reconciled the clocks by hand.
     """
     acq = (site_cfg.get("acquisition") or {}) if isinstance(site_cfg, dict) else {}
     findings: list[AcquisitionFinding] = []
@@ -341,6 +378,27 @@ def check_acquisition(
                     observed=configured,
                     evidence="median drone-dji:RelativeAltitude across sampled frames",
                 ))
+
+    # --- 7. The CAMERA's own clock ----------------------------------------
+    # Checked against the site's declared UTC offset, using the camera's own
+    # metadata as the reference (UTCAtExposure beside EXIF's local DateTime).
+    # Silent until utc_offset_hours is declared: a site that has not said what
+    # zone it is in cannot have its camera judged against one.
+    tz = num("utc_offset_hours")
+    if tz is not None and frames_dir is not None:
+        err = camera_clock_error_s(Path(frames_dir), tz)
+        if err is not None and abs(err) > CAMERA_CLOCK_TOLERANCE_S:
+            mins = abs(err) / 60.0
+            direction = "ahead of" if err > 0 else "behind"
+            findings.append(AcquisitionFinding(
+                field="camera_clock", severity="warning",
+                message=f"the camera's clock is {mins:.0f} min {direction} this "
+                        f"site's local time (UTC{tz:+g}) — set the aircraft's "
+                        f"date/time and timezone, then re-sync",
+                observed=round(err, 1),
+                evidence="median (EXIF DateTime - drone-dji:UTCAtExposure) across "
+                         "sampled frames, minus the site's declared UTC offset",
+            ))
 
     findings.sort(key=lambda f: 0 if f.severity == "error" else 1)
     return tuple(findings)

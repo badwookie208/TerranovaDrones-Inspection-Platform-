@@ -304,3 +304,95 @@ def test_negative_drift_is_caught_too():
     """Cooling is just as much a conditions change as warming."""
     findings = check_acquisition(_cfg(ambient_c_takeoff=36.0, ambient_c_landing=28.0))
     assert "ambient_c_landing" in _fields(findings)
+
+
+# --------------------------------------------------------------------------- #
+# The CAMERA's own clock (2026-08-22)
+#
+# The 2026-08-11 flight ran 59 min 40 s fast — a wrong timezone plus drift — and
+# nothing surfaced it. It cost nothing only because `tnv.frame_clock` anchors on
+# UTCAtExposure rather than the local clock; anyone reconciling clocks by hand
+# would have compared frames an hour away from the probe reading.
+# --------------------------------------------------------------------------- #
+
+_CLOCK_XMP = (
+    b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description '
+    b'drone-dji:UTCAtExposure="2026-08-11T18:19:50.000000"/>'
+    b"</rdf:RDF></x:xmpmeta>"
+)
+
+
+def _frame(dir_path, local: str, name="DJI_0001_T.JPG", xmp=_CLOCK_XMP):
+    from PIL import Image
+
+    dir_path.mkdir(parents=True, exist_ok=True)
+    p = dir_path / name
+    img = Image.new("L", (4, 4))
+    exif = img.getexif()
+    if local is not None:
+        exif[306] = local
+    img.save(p, exif=exif)
+    if xmp:
+        with open(p, "ab") as fh:
+            fh.write(xmp)
+    return p
+
+
+def test_a_correct_clock_reports_no_error(tmp_path):
+    from tnv.acquisition_check import camera_clock_error_s
+
+    # True local for UTC-5 at 18:19:50Z is 13:19:50.
+    _frame(tmp_path / "f", "2026:08:11 13:19:50")
+    assert camera_clock_error_s(tmp_path / "f", -5.0) == pytest.approx(0.0, abs=1.0)
+
+
+def test_the_real_2026_08_11_error_is_measured(tmp_path):
+    """The camera read 14:19:30 when true CDT was 13:19:50 — 59m40s fast."""
+    from tnv.acquisition_check import camera_clock_error_s
+
+    _frame(tmp_path / "f", "2026:08:11 14:19:30")
+    assert camera_clock_error_s(tmp_path / "f", -5.0) == pytest.approx(3580.0, abs=1.0)
+
+
+def test_unmeasurable_is_None_not_zero(tmp_path):
+    """🔴 A camera whose metadata cannot be read is NOT a camera with a correct
+    clock, and the two must not render identically."""
+    from tnv.acquisition_check import camera_clock_error_s
+
+    _frame(tmp_path / "a", "2026:08:11 13:19:50", xmp=None)   # no UTCAtExposure
+    assert camera_clock_error_s(tmp_path / "a", -5.0) is None
+    (tmp_path / "b").mkdir()
+    assert camera_clock_error_s(tmp_path / "b", -5.0) is None  # no frames at all
+
+
+def test_check_acquisition_reports_a_wrong_clock(tmp_path):
+    from tnv.acquisition_check import check_acquisition
+
+    _frame(tmp_path / "f", "2026:08:11 14:19:30")
+    findings = check_acquisition(
+        {"acquisition": {"utc_offset_hours": -5.0}}, frames_dir=tmp_path / "f"
+    )
+    clock = [f for f in findings if f.field == "camera_clock"]
+    assert len(clock) == 1
+    assert "60 min ahead of" in clock[0].message
+    assert clock[0].severity == "warning"
+
+
+def test_a_correct_clock_produces_no_finding(tmp_path):
+    from tnv.acquisition_check import check_acquisition
+
+    _frame(tmp_path / "f", "2026:08:11 13:19:50")
+    findings = check_acquisition(
+        {"acquisition": {"utc_offset_hours": -5.0}}, frames_dir=tmp_path / "f"
+    )
+    assert [f for f in findings if f.field == "camera_clock"] == []
+
+
+def test_silent_when_the_site_has_not_declared_its_zone(tmp_path):
+    """A site that has not said what zone it is in cannot have its camera judged
+    against one — reporting would be inventing the reference."""
+    from tnv.acquisition_check import check_acquisition
+
+    _frame(tmp_path / "f", "2026:08:11 14:19:30")
+    findings = check_acquisition({"acquisition": {}}, frames_dir=tmp_path / "f")
+    assert [f for f in findings if f.field == "camera_clock"] == []
