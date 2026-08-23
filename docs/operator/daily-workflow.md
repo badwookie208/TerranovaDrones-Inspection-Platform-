@@ -501,3 +501,21 @@ tnv saas-audit query --since 2026-06-01T00:00:00Z --action delete
 The launcher itself is documented inline in `tnv/_top_launcher.py`
 (scoped in
 `docs/scoping/three-perspective-evaluation-2026-06-13.md`).
+
+## After a probe pairing — `tnv pair-check`
+
+Ran a contact-probe pairing during the flight? This answers whether the camera's
+ABSOLUTE output agrees with the probe (clause 2 of the extractor `-prod`
+criterion) the same evening, instead of hand-aligning frames later:
+
+```
+tnv pair-check <site_dir> --frames <hover_dir> --probe-csv probe.csv     --probe-utc-offset-s 0
+```
+
+Frames carry their own UTC (`drone-dji:UTCAtExposure`), so the aircraft clock
+does not have to be set correctly — on 2026-08-11 it was an hour out.
+
+🔴 `--probe-utc-offset-s` has no default: nothing on disk records your probe
+logger's timezone, and guessing compares the wrong frames. With no `--probe-csv`
+the coupling cannot be tested, so the verdict may be INCONCLUSIVE but never
+PASS. See [how-to-run.md](how-to-run.md) for the full form.

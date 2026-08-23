@@ -615,3 +615,23 @@ either:
 - A gap worth filing — open an issue describing what you tried to do.
   The GUI is built on the same `tnv/` modules the PS1 wizards call,
   so adding a missing affordance is usually a one-screen change.
+
+## Checking a contact-probe pairing (`pair-check`)
+
+After a flight that included a probe pairing, this answers whether the camera's
+ABSOLUTE output agrees with the probe — clause 2 of the extractor `-prod`
+criterion — without hand-aligning anything:
+
+```
+tnv pair-check <site_dir> --frames <hover_dir> --probe-csv probe.csv --probe-utc-offset-s 0
+```
+
+Frames are timestamped from `drone-dji:UTCAtExposure`, so the aircraft clock
+does not need to be set correctly — on the 2026-08-11 flight it was an hour out.
+
+🔴 `--probe-utc-offset-s` has no default. Nothing on disk records which timezone
+your probe logger was in, and guessing it compares the wrong frames. Without a
+`--probe-csv` the probe's coupling cannot be tested, so the verdict can be
+INCONCLUSIVE but never PASS.
+
+Back to [daily-workflow.md](daily-workflow.md).

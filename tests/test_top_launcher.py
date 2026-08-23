@@ -62,6 +62,7 @@ _EXPECTED_TOP_TABLE: tuple[str, ...] = (
     "saas-audit",      # 12 Status
     "shadow",          # 13 Status
     "run",             # 14 Run
+    "pair-check",      # 15 Status
 )
 
 #: Pipelines that must carry the ADR-0025 stewardship callout in the menu.
@@ -213,7 +214,7 @@ def test_resolve_top_pick_named_case_insensitive(
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "0", "15", "99", "garbage", "audit_dashboard", "   "],
+    ["", "0", "16", "99", "garbage", "audit_dashboard", "   "],
 )
 def test_resolve_top_pick_rejects_garbage(raw: str) -> None:
     assert launcher._resolve_top_pick(raw) is None

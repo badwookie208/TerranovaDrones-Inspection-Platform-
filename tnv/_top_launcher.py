@@ -145,6 +145,15 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv run <site_dir>",
         walkthrough="docs/operator/daily-workflow.md",
     ),
+    # Appended LAST so existing numbered picks stay stable. Desk-side check on
+    # a contact-probe pairing — the extractor -prod criterion's clause 2.
+    _Entry(
+        name="pair-check",
+        category="Status",
+        summary="Check a contact-probe pairing against the camera's absolute output",
+        next_cmd="python -m tnv pair-check <site_dir> --frames <hover_dir>",
+        walkthrough="docs/operator/how-to-run.md",
+    ),
 )
 
 
@@ -167,6 +176,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "saas-audit":      ("tnv.saas_audit_cli",      "cli"),
     "shadow":          ("tnv.shadow_runner",       "cli"),
     "run":             ("tnv.run_pipeline",        "cli"),
+    "pair-check":      ("tnv.pair_check",          "cli"),
 }
 
 
