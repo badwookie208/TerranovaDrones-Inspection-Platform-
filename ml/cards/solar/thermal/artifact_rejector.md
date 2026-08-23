@@ -139,6 +139,48 @@ back to the quantity the argument exists to prevent.
 (Correcting it moved CV AUC 0.963 → 0.961, inside the seed spread, and improved
 every operating point slightly.)
 
+## 🔴 Threshold re-derived 2026-08-23 — and why the old one was wrong
+
+The persisted `artifact_score` values in `sites/permian-block087-2026-08-11` were
+**stale**: produced by an earlier model, carrying no `artifact_rejector_version`,
+and reproducing **31%** suppression against this card's **48%**. The ranking that
+would have shipped was not the ranking this card describes.
+
+All 5,837 records were re-scored with this checkpoint (ids preserved — a
+`tnv detect` re-run would have minted new `uuid4` ids and orphaned all 1,275
+adjudications). The re-score reproduces this card **exactly**: 1780/4286 (42%),
+964/1408 (68%), 59/140 (42%), 2803/5837 (48%).
+
+**On the corrected scores the shipped threshold was not honouring its own cost.**
+0.906601 lost **8.3%** of real defects, against a stated 5%.
+
+The cost/benefit curve on the n=392 holdout (uniform random, excluded from
+training, fresh scores, 120 real / 272 artifacts):
+
+| cost | threshold | real lost | artifacts caught | precision after |
+|---|---|---|---|---|
+| 5% | 0.998025 | 6/120 | 37.1% | 40.0% |
+| 8% | 0.979818 | 9/120 | 73.5% | 60.7% |
+| *(old 0.906601)* | — | *10/120 = 8.3%* | *87.1%* | *75.9%* |
+| **10%** | **0.734324** | **12/120** | **95.2%** | **89.3%** |
+| 15% | 0.446595 | 18/120 | 96.7% | 91.9% |
+
+There is a **cliff between 8% and 10%**, and 5% sits on the wrong side of it.
+The owner re-decided the cost to **10%** on 2026-08-23; the checkpoint now
+carries `suppression_threshold = 0.7343239124519392`.
+
+⚠️ The base rate moved **29.6% → 30.6%** (116 → 120 real over the SAME 400 ids).
+Post-hoc RELABELLING from the #692 crop-fabrication re-review, not selection —
+the id set matches 400/400.
+
+⚠️ Top-N precision on that holdout, now measurable: **100%** at top-10/25/50,
+98.7% at 75, **94.0%** at 100, 73.3% at 150, 55.5% at 200. Read the small
+numbers as small — 50/50 is 100% of fifty samples, interval roughly 93-100%.
+
+⚠️ The cliff may be a property of THIS site's artifact mix (80% ground, tan/brown
+desert), not of the model. It has not been seen anywhere else.
+
+
 ## Limitations
 
 - ⚠️ **Features were designed and selected against the first 500 labels.** An

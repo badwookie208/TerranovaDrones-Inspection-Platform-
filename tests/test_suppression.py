@@ -78,7 +78,12 @@ def test_an_unscored_finding_is_kept(threshold):
 # --------------------------------------------------------------------------- #
 
 def test_threshold_is_none_when_the_model_carries_none(monkeypatch, caplog):
-    """The shipped checkpoint has no threshold, so this is today's real path."""
+    """A checkpoint carrying no threshold must leave the gate inert.
+
+    ⚠️ No longer "today's real path": since 2026-08-23 the shipped checkpoint
+    DOES carry one (0.7343239124519392, re-derived at the 10% cost). This still
+    guards the inert path, which is the correct behaviour for any model nobody
+    has measured a cutoff for."""
     monkeypatch.setattr(
         detect_mod, "_get_artifact_rejector",
         lambda: SimpleNamespace(),  # a rejector with no threshold attribute
@@ -87,7 +92,7 @@ def test_threshold_is_none_when_the_model_carries_none(monkeypatch, caplog):
         assert suppression_threshold() is None
     assert "ARTIFACT SUPPRESSION IS INERT" in caplog.text
     # The warning must name the cost decision so the reader knows what to measure.
-    assert "5%" in caplog.text
+    assert "10%" in caplog.text
 
 
 def test_the_inert_warning_fires_once_not_per_finding(monkeypatch, caplog):
@@ -135,8 +140,14 @@ def test_a_non_numeric_threshold_is_refused(monkeypatch, caplog):
 
 def test_the_cost_is_the_decision_that_was_made():
     """Pinned deliberately: changing it changes what a customer is told about
-    their site, and needs the held-out measurement that set it."""
-    assert SUPPRESSION_REAL_DEFECT_COST == 0.05
+    their site, and needs the held-out measurement that set it.
+
+    Moved 0.05 -> 0.10 on 2026-08-23. This pin caught the change, which is what
+    it is for — the 5% figure had been chosen against STALE scores where it
+    appeared to buy 84.1% of artifacts; on re-scored data it bought 37.1%, while
+    10% bought 95.2%. Owner re-decided. Do not adjust this to match the code
+    without the held-out measurement behind it."""
+    assert SUPPRESSION_REAL_DEFECT_COST == 0.10
 
 
 # --------------------------------------------------------------------------- #

@@ -11,11 +11,33 @@ reason. It never simply disappears.
 
 THE OWNER DECISION
 ------------------
-:data:`SUPPRESSION_REAL_DEFECT_COST` is the accepted cost, chosen 2026-08-19:
-**5% of real defects**. Against the unbiased random sample that buys 84.1% of
-artifacts removed and lifts delivered precision from 29.6% to 71.4%. The 10%
-point was available and rejected — a solar inspection that misses one real fault
-in ten is not a sentence anyone wants to write in a report.
+:data:`SUPPRESSION_REAL_DEFECT_COST` is the accepted cost. **Re-decided
+2026-08-23: 10% of real defects**, up from the 5% chosen 2026-08-19.
+
+🔴 **The 5% figure was chosen against a score distribution that was wrong.** The
+persisted `artifact_score` values were stale — produced by an earlier model,
+carrying no version stamp, and reproducing 31% suppression against the model
+card's 48%. Re-scoring every record with the shipped model (and correcting 4
+labels from the #692 crop re-review) changed what each cost point buys:
+
+===========  =====================  =====================
+cost         as it appeared at 5%   on the corrected data
+===========  =====================  =====================
+5%           84.1% artifacts,       **37.1% artifacts,**
+             71.4% precision        **40.0% precision**
+10%          rejected unseen        **95.2% artifacts,**
+                                    **89.3% precision**
+===========  =====================  =====================
+
+The original note rejected 10% because "a solar inspection that misses one real
+fault in ten is not a sentence anyone wants to write in a report" — weighed
+against a 5% option that appeared to cost almost nothing. It does not: on the
+corrected distribution there is a cliff between 8% and 10%, and 5% lands on the
+wrong side of it, leaving 285 of 392 findings for the operator to wade through.
+
+⚠️ And the shipped threshold was not honouring 5% anyway — on correct scores
+0.906601 lost **8.3%** of real defects, not 5%. The gate has been costing more
+than its own docstring claimed.
 
 🔴 THE COST IS A DECISION; THE THRESHOLD IS A MEASUREMENT
 ---------------------------------------------------------
@@ -25,12 +47,12 @@ here — a constant typed into this file would be a number that nobody measured,
 sitting in a gate that decides what a customer sees. That is the exact shape the
 `tnv` fabrication audit exists to catch.
 
-**The current checkpoint does not carry one.** `artifact_rejector-0.2.0-candidate`
-stores model, feature_names, model_version, n_train, cv_auc_mean, cv_auc_sd and
-permuted_auc — and no threshold. So this gate ships INERT: it suppresses nothing
-and says so, at load and in the coverage statement. It becomes live the moment a
-retrain persists `suppression_threshold` alongside the model, computed at
-:data:`SUPPRESSION_REAL_DEFECT_COST` on a held-out random sample.
+**The shipped checkpoint carries one.** `artifact_rejector-0.3.0-candidate`
+stores `suppression_threshold = 0.7343239124519392`, re-derived 2026-08-23 at
+the 10% cost on the n=392 uniform random holdout, with fresh scores. A
+checkpoint without one still ships the gate INERT — suppressing nothing and
+saying so, at load and in the coverage statement — which is the correct
+behaviour when nobody has measured a cutoff for that model.
 
 Failing closed matters more than usual here. The failure mode of a wrong
 threshold is invisible: suppressed findings are not shown to anyone, so a gate
@@ -44,9 +66,10 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 #: The accepted fraction of real defects the gate may withhold. An owner
-#: decision (2026-08-19), not a tunable — changing it changes what a customer is
-#: told about their site, and needs the same held-out measurement that set it.
-SUPPRESSION_REAL_DEFECT_COST: float = 0.05
+#: decision (2026-08-19, re-decided 2026-08-23), not a tunable — changing it
+#: changes what a customer is told about their site, and needs the same held-out
+#: measurement that set it. See THE OWNER DECISION above for why it moved.
+SUPPRESSION_REAL_DEFECT_COST: float = 0.10
 
 #: Key the trained model artifact must carry for the gate to operate.
 THRESHOLD_KEY: str = "suppression_threshold"
