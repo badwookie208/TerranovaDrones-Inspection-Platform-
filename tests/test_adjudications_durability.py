@@ -35,10 +35,24 @@ def _adjudications_path(site_dir: Path) -> Path:
     return site_dir / REVIEW_QUEUE_DIRNAME / ADJUDICATIONS_FILENAME
 
 
+def _verdicts(loaded: dict) -> dict:
+    """The decision content, ignoring bookkeeping the save layer adds.
+
+    Compared field-by-field rather than by whole-dict equality: `save_adjudications`
+    stamps `decided_at_utc`, and an exact-equality assertion would break on that and
+    on every future additive field, while testing nothing extra. What these tests
+    care about is that the HUMAN JUDGEMENT survived.
+    """
+    return {
+        did: {k: v for k, v in entry.items() if k != "decided_at_utc"}
+        for did, entry in loaded.items()
+    }
+
+
 def test_save_round_trips(tmp_path: Path):
     save_adjudications(tmp_path, _FIRST, site_short_id="s")
 
-    assert load_adjudications(tmp_path) == _FIRST
+    assert _verdicts(load_adjudications(tmp_path)) == _FIRST
 
 
 def test_save_is_atomic_no_temp_file_left(tmp_path: Path):
@@ -54,7 +68,7 @@ def test_a_failed_save_does_not_destroy_earlier_verdicts(
     """THE point of this file. An hour of adjudication already on disk must
     survive a save that fails partway."""
     save_adjudications(tmp_path, _FIRST, site_short_id="s")
-    assert load_adjudications(tmp_path) == _FIRST
+    assert _verdicts(load_adjudications(tmp_path)) == _FIRST
 
     # Fail during the write, after the temp file has been opened.
     real_dump = json.dump
@@ -69,7 +83,7 @@ def test_a_failed_save_does_not_destroy_earlier_verdicts(
         save_adjudications(tmp_path, {**_FIRST, **_SECOND}, site_short_id="s")
 
     # The original file is untouched — not truncated, not half-written.
-    assert load_adjudications(tmp_path) == _FIRST
+    assert _verdicts(load_adjudications(tmp_path)) == _FIRST
     assert json.loads(_adjudications_path(tmp_path).read_text(encoding="utf-8"))
 
 
@@ -101,3 +115,99 @@ def test_save_raises_rather_than_reporting_success(
 
     with pytest.raises(OSError):
         save_adjudications(tmp_path, _FIRST, site_short_id="s")
+
+
+# --------------------------------------------------------------------------- #
+# Per-verdict decision times (2026-08-22)
+#
+# Added because "how long does adjudication take" was an ASSUMPTION in every
+# unit-economics discussion: the file carried one file-level updated_at_utc and
+# no per-item times, so the central cost question was unmeasurable.
+# --------------------------------------------------------------------------- #
+
+from tnv.review_queue import (  # noqa: E402
+    decision_intervals_s,
+    stamp_decision_times,
+)
+
+
+def test_a_new_verdict_is_stamped():
+    out = stamp_decision_times({}, {"d1": {"verdict": "confirmed"}}, "2026-08-22T10:00:00+00:00")
+    assert out["d1"]["decided_at_utc"] == "2026-08-22T10:00:00+00:00"
+
+
+def test_an_unchanged_verdict_keeps_its_ORIGINAL_stamp():
+    """Otherwise every timestamp collapses to the last save and the field
+    measures nothing at all."""
+    prior = {"d1": {"verdict": "confirmed", "decided_at_utc": "2026-08-20T09:00:00+00:00"}}
+    out = stamp_decision_times(prior, {"d1": {"verdict": "confirmed"}}, "2026-08-22T10:00:00+00:00")
+    assert out["d1"]["decided_at_utc"] == "2026-08-20T09:00:00+00:00"
+
+
+def test_a_verdict_that_CHANGED_is_re_stamped():
+    prior = {"d1": {"verdict": "confirmed", "decided_at_utc": "2026-08-20T09:00:00+00:00"}}
+    out = stamp_decision_times(prior, {"d1": {"verdict": "rejected"}}, "2026-08-22T10:00:00+00:00")
+    assert out["d1"]["decided_at_utc"] == "2026-08-22T10:00:00+00:00"
+
+
+def test_a_class_change_counts_as_a_new_decision():
+    prior = {"d1": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot",
+                    "decided_at_utc": "2026-08-20T09:00:00+00:00"}}
+    out = stamp_decision_times(
+        prior, {"d1": {"verdict": "confirmed", "verdict_class": "bypass_diode"}},
+        "2026-08-22T10:00:00+00:00",
+    )
+    assert out["d1"]["decided_at_utc"] == "2026-08-22T10:00:00+00:00"
+
+
+def test_a_PRE_EXISTING_unstamped_verdict_is_NOT_invented_a_time():
+    """🔴 The 1,275 verdicts adjudicated before this shipped were decided on days
+    nobody recorded. Stamping them on the next save would put a confident wrong
+    time on irreplaceable human judgement — landing in the exact field someone
+    will later use to measure how long adjudication takes."""
+    prior = {"d1": {"verdict": "confirmed"}}          # no decided_at_utc
+    out = stamp_decision_times(prior, {"d1": {"verdict": "confirmed"}},
+                               "2026-08-22T10:00:00+00:00")
+    assert "decided_at_utc" not in out["d1"]
+
+
+def test_a_caller_supplied_time_is_respected():
+    out = stamp_decision_times(
+        {}, {"d1": {"verdict": "confirmed", "decided_at_utc": "2026-01-01T00:00:00+00:00"}},
+        "2026-08-22T10:00:00+00:00",
+    )
+    assert out["d1"]["decided_at_utc"] == "2026-01-01T00:00:00+00:00"
+
+
+def test_intervals_are_gaps_between_consecutive_decisions():
+    adj = {
+        "a": {"decided_at_utc": "2026-08-22T10:00:00+00:00"},
+        "b": {"decided_at_utc": "2026-08-22T10:00:30+00:00"},
+        "c": {"decided_at_utc": "2026-08-22T10:01:10+00:00"},
+    }
+    assert decision_intervals_s(adj) == [30.0, 40.0]
+
+
+def test_untimestamped_verdicts_are_EXCLUDED_not_treated_as_zero():
+    """A run predating stamping must yield an empty list, not a 0 s median that
+    would read as instantaneous adjudication."""
+    assert decision_intervals_s({"a": {"verdict": "confirmed"}}) == []
+    mixed = {"a": {"decided_at_utc": "2026-08-22T10:00:00+00:00"},
+             "b": {"verdict": "confirmed"},
+             "c": {"decided_at_utc": "2026-08-22T10:00:20+00:00"}}
+    assert decision_intervals_s(mixed) == [20.0]
+
+
+def test_save_then_reload_carries_the_stamp(tmp_path):
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    (tmp_path / "site.toml").write_text('[site]\nshort_id = "s"\n', encoding="utf-8")
+    save_adjudications(tmp_path, {"d1": {"verdict": "confirmed"}},
+                       updated_at_utc="2026-08-22T10:00:00+00:00")
+    first = load_adjudications(tmp_path)["d1"]["decided_at_utc"]
+    assert first == "2026-08-22T10:00:00+00:00"
+
+    # A later save of the SAME verdict must not re-date it.
+    save_adjudications(tmp_path, {"d1": {"verdict": "confirmed"}},
+                       updated_at_utc="2026-08-23T10:00:00+00:00")
+    assert load_adjudications(tmp_path)["d1"]["decided_at_utc"] == first

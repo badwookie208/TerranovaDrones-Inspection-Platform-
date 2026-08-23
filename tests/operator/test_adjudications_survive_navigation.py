@@ -65,6 +65,19 @@ def _panel(qtbot, repo_root: Path, short_id: str = "s1") -> ReviewAdjudicationPa
 # --------------------------------------------------------------------------- #
 
 
+def _decisions(loaded):
+    """Decision content only, dropping the `decided_at_utc` stamp.
+
+    `save_adjudications` records a per-verdict decision time (2026-08-22). These
+    tests are about the HUMAN JUDGEMENT surviving a navigation / shutdown / crash,
+    so they compare the judgement rather than the whole record.
+    """
+    return {
+        did: {k: v for k, v in entry.items() if k != "decided_at_utc"}
+        for did, entry in (loaded or {}).items()
+    }
+
+
 def test_navigating_away_and_back_keeps_every_verdict(qtbot, tmp_path):
     """🔴 THE DEFECT ITSELF. `refresh()` is what a sub-nav click runs."""
     _make_site(tmp_path, n=3)
@@ -125,7 +138,7 @@ def test_the_work_is_on_disk_not_merely_in_memory(qtbot, tmp_path):
 
     panel.refresh()
 
-    assert load_adjudications(site) == {
+    assert _decisions(load_adjudications(site)) == {
         "d0": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"}}
 
 
@@ -142,7 +155,7 @@ def test_clearing_a_verdict_also_sticks(qtbot, tmp_path):
     panel.refresh()
 
     assert "d0" not in panel.pending()
-    assert load_adjudications(site) == {}
+    assert _decisions(load_adjudications(site)) == {}
 
 
 # --------------------------------------------------------------------------- #
@@ -210,7 +223,7 @@ def test_switching_site_flushes_to_the_OLD_site(qtbot, tmp_path):
 
     panel.set_site("site-b", "solar")
 
-    assert load_adjudications(site_a) == {
+    assert _decisions(load_adjudications(site_a)) == {
         "d0": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"}}
     assert load_adjudications(site_b) == {}
     assert panel.pending() == {}, "site A's verdicts must not show under site B"
@@ -226,7 +239,7 @@ def test_closing_the_app_flushes(qtbot, tmp_path):
 
     panel.shutdown()
 
-    assert load_adjudications(site) == {"d1": {"verdict": "unsure",
+    assert _decisions(load_adjudications(site)) == {"d1": {"verdict": "unsure",
                                                "verdict_class": None}}
 
 
@@ -245,7 +258,7 @@ def test_the_shell_shuts_this_panel_down(qtbot, tmp_path):
 
     screen.shutdown_panels()
 
-    assert load_adjudications(site) == {"d0": {"verdict": "rejected",
+    assert _decisions(load_adjudications(site)) == {"d0": {"verdict": "rejected",
                                                "verdict_class": None}}
 
 

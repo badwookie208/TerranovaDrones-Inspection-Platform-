@@ -44,6 +44,19 @@ def _marked(bbox, size=256):
     return img, n
 
 
+def _decisions(loaded):
+    """Decision content only, dropping the `decided_at_utc` stamp.
+
+    `save_adjudications` records a per-verdict decision time (2026-08-22). These
+    tests are about the HUMAN JUDGEMENT surviving a navigation / shutdown / crash,
+    so they compare the judgement rather than the whole record.
+    """
+    return {
+        did: {k: v for k, v in entry.items() if k != "decided_at_utc"}
+        for did, entry in (loaded or {}).items()
+    }
+
+
 def test_marker_is_drawn_where_the_head_fired(qapp):
     """The whole point: the adjudicator sees WHICH feature the model meant."""
     img, n = _marked([40, 50, 90, 110])
@@ -121,7 +134,7 @@ def test_set_verdict_and_save_persists_to_separate_file(qtbot, tmp_path):
     out = panel.save()
     assert out == site / "review_queue" / "adjudications.json"
     assert out.is_file()
-    assert load_adjudications(site) == {
+    assert _decisions(load_adjudications(site)) == {
         "hot": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"}
     }
     # queue.json (machine output) is untouched by the save.
@@ -273,8 +286,8 @@ def test_save_preserves_orphan_verdicts_from_other_runs(qtbot, tmp_path):
     panel.save()
 
     saved = load_adjudications(site)
-    assert saved["orphan_from_last_run"] == {"verdict": "confirmed", "verdict_class": "pid"}
-    assert saved["hot"] == {"verdict": "rejected", "verdict_class": None}
+    assert _decisions(saved)["orphan_from_last_run"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert _decisions(saved)["hot"] == {"verdict": "rejected", "verdict_class": None}
 
 
 def test_clearing_a_loaded_verdict_removes_it_on_save(qtbot, tmp_path):
@@ -292,7 +305,7 @@ def test_clearing_a_loaded_verdict_removes_it_on_save(qtbot, tmp_path):
 
     panel.set_verdict("hot", None)  # clear
     panel.save()
-    assert load_adjudications(site) == {}
+    assert _decisions(load_adjudications(site)) == {}
 
 
 def test_malformed_saved_verdict_does_not_crash(qtbot, tmp_path):
