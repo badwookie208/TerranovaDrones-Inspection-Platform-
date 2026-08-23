@@ -85,11 +85,40 @@ from training):
 | suppression catches most artifacts | **85.5%** |
 | precision after suppression | **73.3%** (base rate 29.6%) |
 
-⚠️ **The top-N precision curve — the number this product actually sells — is NOT
-recorded on that holdout.** I attempted to reconstruct it and produced 255 rows
-at a 36.5% base rate against the card's 392 at 29.6%; the base-rate mismatch is
-proof the reconstruction selected rather than sampled, so those figures were
-discarded. **Measuring top-N on the true holdout is the first build task.**
+### ✅ The top-N curve, measured 2026-08-23
+
+Previously unmeasurable, for a sharper reason than "unrecorded": the persisted
+`artifact_score` values were STALE — produced by an earlier model, carrying no
+`artifact_rejector_version`, and reproducing **31%** suppression against the
+card's **48%**. Re-scoring all 5,837 records with the shipped
+`artifact_rejector-0.3.0-candidate` reproduced the card's population table
+**exactly** (42% / 68% / 42% per class, 48% overall), and the holdout curve is:
+
+| deliver top-N | precision | real captured | lift over base |
+|---|---|---|---|
+| 10 | **100%** | 10/120 | 3.27x |
+| 25 | **100%** | 25/120 | 3.27x |
+| 50 | **100%** | 50/120 | 3.27x |
+| 75 | 98.7% | 74/120 | 3.22x |
+| 100 | **94.0%** | 94/120 | 3.07x |
+| 150 | 73.3% | 110/120 | 2.40x |
+| 200 | 55.5% | 111/120 | 1.81x |
+
+MEASURED on n=392 — the card's exact holdout, drawn uniformly at random and
+excluded from training — with fresh scores. **This is not the circular number.**
+An earlier pass of mine read 100% at top-100 across the *adjudicated* set; that
+set was ordered by the very score being evaluated and overlaps training, so it
+was discarded.
+
+⚠️ **Read the small numbers as small.** 50/50 real is 100% of fifty samples, not
+a guarantee; the interval around it is roughly 93-100%. And 73.3% at top-150 is
+a coincidence of value, not the same quantity as the card's "73.3% precision
+after suppression".
+
+⚠️ **The base rate has drifted 29.6% -> 30.6%** (116 -> 120 real over the same
+400 ids). The id set matches 400/400, so this is post-hoc RELABELLING — the
+#692 crop-fabrication re-review — not a selected subset. The suppression
+threshold was cut against the older labels and has not been re-derived.
 
 ## ⛔ What it must NEVER claim
 
@@ -133,8 +162,10 @@ ranked by it** and must be carried by the `uniform` pass separately.
 
 ## What must be built
 
-1. **Top-N precision on the true holdout** — the product's headline claim, and
-   currently unmeasured. Cheap: the holdout ids need recovering or re-drawing.
+1. ✅ **DONE 2026-08-23 — top-N precision on the true holdout.** Required
+   re-scoring first: the persisted scores were stale and unstamped. See the
+   curve above. ⏭️ What remains is re-deriving the suppression threshold against
+   the drifted labels.
 2. **A screening report template** — list-shaped, count-free, dollar-free, with
    the "not looked for" section promoted from a footnote to a section. 🔴 The
    dollar and count fields must be ABSENT FROM THE SCHEMA rather than suppressed,
