@@ -160,7 +160,15 @@ MODEL_VERSION_REGISTRY: dict[str, ModelVersion] = {
     # NOT A HEAD and emits no records. Scores an EXISTING detection with
     # P(artifact) so the review queue can be ordered by it; at -candidate it
     # drops nothing. See ml/cards/solar/thermal/artifact_rejector.md.
-    "reject":   ModelVersion("artifact_rejector", "0.2.0", "candidate"),
+    #
+    # ⚠️ Corrected 2026-08-23: this said 0.2.0 while `artifact_rejector._DEFAULT_CKPT`
+    # had loaded 0.3.0 since the 2026-08-19 retrain. It produced no wrong stamp —
+    # `detect._artifact_rejector_version()` reads the version off the LOADED
+    # checkpoint, and nothing reads this row — but `artifact_rejector.py` states
+    # the two MUST move together, and a registry that is authoritative except for
+    # one row is worse than one that is simply wrong. Pinned by
+    # tests/test_reject_version_matches_the_checkpoint.py so it cannot drift again.
+    "reject":   ModelVersion("artifact_rejector", "0.3.0", "candidate"),
 }
 
 
