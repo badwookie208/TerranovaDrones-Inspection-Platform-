@@ -109,26 +109,64 @@ from . import quality
 #: quality.ABSOLUTE_TEMPERATURE_UNCERTAINTY_K for the static-scene measurement
 #: (a 5.4 K rigid sawtooth) and why Trefl cannot be the explanation.
 #:
-#: ⇒ THE STANDARD FOR PROMOTION IS AGREEMENT WITHIN A BAND, NOT AGREEMENT.
-#: Concretely, what -prod requires from here:
-#:   1. a contact-probe reading (tnv.ground_truth.METHOD_CONTACT — an IR gun
-#:      shares this extractor's assumptions and proves nothing) on a named
-#:      module, taken DURING a NADIR pass, not an oblique hover: block 087's
-#:      pairing was shot at 65.5° off-nadir, where emissivity is not the 0.88
-#:      IEC perpendicular value and two of three frames implied an emissivity
-#:      above 1.0 — the tell that the model was absorbing an instrument artifact;
-#:   1b. 🔴 ON THE FRONT GLASS — the face this camera images
-#:      (tnv.ground_truth.CAMERA_FACING_SURFACES). ADDED 2026-08-12, because a
-#:      pairing satisfied every other clause on this list and still could not
-#:      answer the question: the probe was on the BACKSHEET, which is the
-#:      STANDARD place to measure T_mod and therefore an entirely reasonable
-#:      thing to have done. Fluke 1587FC, 679 readings, 0.89 K spread, 2.3°
-#:      off-nadir, static hover, clocks reconciled — impeccable, and 13.3 K
-#:      below the front faces imaged in the same seconds (49.44 vs 62.76 °C).
-#:      The back sits in the module's own shade with convective coupling to
-#:      ambient; the front carries the solar load. Neither reading is wrong,
-#:      they are different surfaces — and a criterion that can be fully
-#:      satisfied without settling its question is under-specified;
+#: ⇒ REWRITTEN 2026-08-25. THE ABSOLUTE-TEMPERATURE CLAUSES ARE WITHDRAWN.
+#:
+#: 🔴 They gated `-prod` on a quantity the deliverable never uses, and the
+#: standard does not ask for it. IEC TS 62446-3:2017 §5.4.2 classifies drone
+#: survey as a SIMPLIFIED inspection, and §5.4.1(a) defines that mode as one in
+#: which "no absolute temperatures are determined, therefore thermal patterns are
+#: used to evaluate the abnormalities". §7.2(a) is explicit that "measurement of
+#: absolute and relative temperature values are not necessary". Even for a
+#: DETAILED inspection §8(s) accepts "temperatures ... or temperature difference
+#: at the thermal abnormality, preferably in comparison to the temperature of a
+#: regular spot".
+#:
+#: ⚠️ PROVENANCE: those clause quotes were read from a licensed copy of the TS
+#: hosted publicly, not from a purchased standard. They are almost certainly
+#: right and the clause numbering matches the official contents page — but a
+#: CUSTOMER-FACING compliance citation must not rest on that. Buy the standard
+#: before quoting it to anyone outside this repo.
+#:
+#: The confirming measurement: `tnv/report.py`, `tnv/classify.py` and
+#: `tnv/production_loss.py` contain no reference to `peak_temp_c` or
+#: `baseline_temp_c` at all. Severity, class, recommended action and the loss
+#: model are keyed entirely on `delta_t_c` against `config/iec_thresholds.toml`.
+#:
+#: WITHDRAWN, and why each was unsatisfiable or unnecessary:
+#:   • the contact-probe pairing (old clauses 1, 1b, 2, 2b, 2c). Three attempts
+#:     produced the same 10-14 K low bias; the mechanism is now understood — a
+#:     solar-reflective patch on a solar-driven surface, see
+#:     `docs/scoping/probe-coupling-problem-2026-08-25.md`. The checklist's own
+#:     bonding advice (aluminium tape, insulate, shield) DEEPENS the depression
+#:     it was meant to remove. A larger sensor makes it worse, not better.
+#:   • the ±band on every displayed absolute °C (old clause 3). Superseded by
+#:     not displaying absolute °C at all — §8(s) accepts the difference, and a
+#:     number carrying a band wider than most real findings adds nothing.
+#:
+#: WHAT `-prod` REQUIRES NOW:
+#:   1. the module-normal angle clause below, which is a ΔT requirement that was
+#:      wearing an absolute-path label: emissivity varies with the angle between
+#:      camera and MODULE NORMAL, and ε error scales ΔT directly (≈8% low at the
+#:      26-45° angles measured here, against a 3.0 K reporting floor). Backed by
+#:      §5.4.1 ("as perpendicular as possible", ≥30° from the module plane),
+#:      §5.4.3(e) and Annex A.2;
+#:   2. flights beyond the two this extractor was derived from — unchanged, and
+#:      still the binding constraint;
+#:   3. ⚠️ the GLINT GATE FIRST. `crop_thumbnails.py` is the one place absolute
+#:      temperature is still load-bearing: `peak_temp_c > 85 °C` suppresses a
+#:      detection outright. Withdrawing the probe gate does not remove that
+#:      dependence — it leaves it resting on an unvalidated scale, and it already
+#:      misbehaves on the measured ±6.5 K sawtooth alone. Replace the absolute
+#:      rail with a relative or geometric test before relying on this rewrite.
+#:
+#: 🔑 THE OBLIGATION THAT DOES EXIST, AND IS UNMET: IEC Table 1(j) requires the
+#: camera to be "traceably calibrated at least every two years", documented, with
+#: manufacturer readjustment if non-compliant. That is a purchase order, not a
+#: flight, and it is the standard's actual answer to "is my absolute scale right".
+#: Table 1(f) asks for absolute error < ±2 K; the measured 8.75-12.73 K sawtooth
+#: on a static hover says this airframe does not meet it, which is a DJI
+#: conversation, not a probe one.
+#:
 #:   1c. 🔴🔴 ON A TRACKER SITE, NADIR IS NOT PERPENDICULAR. ADDED 2026-08-13.
 #:      Clause 1 says "nadir" and gives emissivity as the reason — but emissivity
 #:      varies with the angle between the camera and the MODULE NORMAL, and
@@ -174,66 +212,13 @@ from . import quality
 #:      PITCH estimator returned ~190 px at every altitude — 5.75 m at 22.9 m and
 #:      5.10 m at 20.5 m for the same fixed hardware, i.e. it was measuring frame
 #:      geometry, not the array. Only the projected WIDTH IN METRES is sound;
-#:   2. 🔴 agreement with the SAWTOOTH MEAN, not with individual frames.
-#:      REWRITTEN 2026-08-12, because the previous wording was unsatisfiable: it
-#:      asked for agreement within ABSOLUTE_TEMPERATURE_UNCERTAINTY_K "over
-#:      frames spanning at least one NUC step", and the step itself is 8.75-12.73
-#:      K. No reading can sit within the band across a jump bigger than the band.
-#:      Concretely: hover long enough to capture at least TWO NUC events (~62 s
-#:      period measured, so budget 3 min), take the mean of the per-frame values
-#:      over whole sawtooth cycles, and compare THAT to the probe. A single frame
-#:      lands anywhere in a 12.7 K swing — block 087's best frame agreed to
-#:      +0.23 K and that was luck, not accuracy;
-#:   2b. ⚠️ THE PROBE'S COUPLING HAS TO BE ESTABLISHED, NOT ASSUMED. Two
-#:      2026-08-12 attempts both read 10-14 K BELOW the imaged surface — one on
-#:      the backsheet, one on the front glass. That the bias survived changing
-#:      the surface points at the probe, not the placement: a bead on sunlit
-#:      glass shades its own contact patch and sits in moving ambient air, and
-#:      today's settled at roughly a third of the way from air (37.9 °C) to glass
-#:      (~59.5 °C). It reached equilibrium with a MIXTURE. Insulate the probe's
-#:      back, shield it from wind, bond it, and mark the module so it can be
-#:      located in the imagery — a reading whose coupling is unproven cannot
-#:      falsify anything.
-#:      🔬 2026-08-13 ran the experiment this clause asks for and it STILL
-#:      fails, but the failure is now characterised rather than guessed:
-#:        * Bonding with aluminium tape and marking the module with an aluminium
-#:          X worked exactly as intended. The X reads ~38.9 °C — reflected sky,
-#:          not a temperature, which is the tell for its ~0.04 emissivity — and
-#:          it locates the probe in the imagery to a few pixels. Keep doing this.
-#:        * Coupling improved from ~35% to 78% of the way from air to glass.
-#:        * It is still NOT equilibrium. The probe's approach fits an exponential
-#:          with tau = 162 s (rms 0.097 K) and had covered only 51% of its own
-#:          approach when logging stopped at 127 s. A second attempt with 10 min
-#:          of settling and a 7 min hover ALSO failed: over the 311 s overlap the
-#:          camera drifted -0.163 K/min while the probe drifted +0.657 K/min,
-#:          correlation -0.284. They do not track, so the probe was still
-#:          chasing, not following.
-#:      🔑 THE COUPLING TEST IS CORRELATION, NOT FLATNESS. A flat trace can be a
-#:      probe that has stopped responding; a probe that TRACKS the camera through
-#:      a real change in surface temperature is coupled. Budget >= 3 tau (~8 min)
-#:      of settling before the hover, and check the correlation, not the slope;
-#:   2c. ⚠️ The gap is now consistent but the test has NO POWER. With ambient
-#:      37.94 °C and RH 27.9 % measured, both 2026-08-13 pairings put the camera
-#:      about +3 K above the probe on their final thirds (+3.30 and +2.87 K),
-#:      comfortably inside ABSOLUTE_TEMPERATURE_UNCERTAINTY_K. But for the test
-#:      to have FAILED, the probe would have had to read below 49.61 or above
-#:      62.61 °C, and its entire observed range was 51.94-53.56 °C: it passed at
-#:      every instant, including before it had coupled at all. A band wide enough
-#:      that the reference cannot fail it is not a check.
-#:      ⇒ the per-frame ±6.5 K is the WRONG band for a whole-cycle MEAN, which is
-#:      what clause 2 asks to compare. Averaging over complete sawtooth cycles
-#:      suppresses the very term that sets ±6.5 K, so the mean deserves its own,
-#:      much tighter band — derive it by hovering long enough for several
-#:      complete cycles and measuring the spread of their means. At the 33 s NUC
-#:      period measured 2026-08-13 (not the 62 s in clause 2), 4 minutes gives
-#:      ~7 cycles;
-#:   3. every surface that shows an absolute °C carrying the ±band.
 #:
 #: delta-T — and therefore detection and IEC severity — is near-independent of
 #: BOTH error sources: of Trefl (2.56 -> 2.84 °C across Trefl 0-45 on block 85)
 #: and of the sawtooth, which is a rigid offset and cancels in a within-frame
 #: difference. That is why detection work has been sound throughout on this same
-#: extractor, and why this pin has never blocked the product.
+#: extractor, and why this pin has never blocked the product — a sentence written
+#: before the rewrite above, and the reason the rewrite is safe.
 __version__ = "0.1.0-candidate"
 
 
