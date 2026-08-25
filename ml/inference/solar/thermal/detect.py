@@ -649,12 +649,22 @@ def _gated_module_verdict(
     # measured flag rate ~7x and quietly destroyed the metric this gate is judged
     # by. The hint is rewritten here so nothing downstream can tier it as an IEC
     # single-cell hotspot.
-    if (
+    # 🔴 The sub-floor decision is DEFERRED until after the artifact gates.
+    #
+    # It used to return "monitor" here, BEFORE the reflection, ground and shadow
+    # gates — so the monitor tier, which is ~74% of everything this platform
+    # detects, was never screened for glint, hot desert or row-edge shadow, and
+    # reached the customer punch-list as `warm_cell_monitor` unscreened
+    # (tnv/report.py counts it). Given 80% of this site's false positives are
+    # ground, that was a live leak, not a theoretical one.
+    #
+    # `below_floor` still short-circuits: it is discarded either way, so running
+    # three gates on it would be wasted work on the largest population here.
+    is_sub_floor = (
         verdict.pattern_hint == "single_cell"
         and abs(verdict.delta_t_c) < SINGLE_CELL_DELTA_T_MIN_C
-    ):
-        if abs(verdict.delta_t_c) >= SUB_FLOOR_MONITOR_MIN_DELTA_T_C:
-            return replace(verdict, pattern_hint="sub_floor_single_cell"), "monitor"
+    )
+    if is_sub_floor and abs(verdict.delta_t_c) < SUB_FLOOR_MONITOR_MIN_DELTA_T_C:
         return None, "below_floor"
     # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
     # a near-white patch in the RGB crop (or peaks non-physically hot).
@@ -691,6 +701,16 @@ def _gated_module_verdict(
                 and (float(_np.median(shadow_px)) - float(frame_panel_median_c)
                      <= SHADOW_BELOW_FRAME_MEDIAN_K)):
             return None, "shadow"
+
+    # Sub-floor, and it survived every artifact gate. NOW it is a monitor record.
+    #
+    # 🔑 "monitor" remains a DISTINCT reason, never a second flavour of "kept" —
+    # the gold-set scorer keys on `reason == "kept"`, so this cannot leak into the
+    # precision/recall numbers. Only the ORDER changed: an artifact that happens
+    # to be sub-floor is now reported as the artifact it is, rather than as a
+    # monitor finding.
+    if is_sub_floor:
+        return replace(verdict, pattern_hint="sub_floor_single_cell"), "monitor"
     return verdict, "kept"
 
 

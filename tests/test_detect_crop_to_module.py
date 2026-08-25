@@ -808,3 +808,76 @@ def test_production_passes_a_REAL_mask_to_the_gates(monkeypatch):
         f"(got {mask!r}) — the smear is voting again"
     )
     assert mask.dtype == bool and mask.shape[0] == mask.shape[1] == 256
+
+
+# --------------------------------------------------------------------------- #
+# The monitor tier must pass the artifact gates too (2026-08-25)
+#
+# 🔴 It used to return "monitor" BEFORE the reflection, ground and shadow gates,
+# so ~74% of everything detected was never screened for glint, hot desert or
+# row-edge shadow — and reached the customer punch-list as `warm_cell_monitor`
+# (tnv/report.py counts it). With 80% of this site's false positives being
+# ground, that was a live leak. No test caught it: the whole suite passed with
+# the gates bypassed.
+# --------------------------------------------------------------------------- #
+
+def _sub_floor_head():
+    """delta_t in [4.0, 10.0) — the monitor band — with a single_cell hint."""
+    return _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
+
+
+def test_a_sub_floor_GLINT_is_reported_as_reflection_not_monitor(monkeypatch):
+    monkeypatch.setattr(_REFL, lambda *a, **k: True)
+    _v, reason = _gate(_sub_floor_head(), vis_crop=object())
+    assert reason == "reflection", (
+        "a sun glint that happens to be sub-floor is an artifact, not a "
+        "monitor finding — and monitor findings reach the customer"
+    )
+
+
+def test_a_sub_floor_GROUND_detection_is_reported_as_ground_not_monitor(monkeypatch):
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: True)
+    _v, reason = _gate(_sub_floor_head(), vis_crop=object())
+    assert reason == "ground"
+
+
+def test_a_sub_floor_SHADOW_detection_is_reported_as_shadow_not_monitor():
+    import numpy as np
+
+    thermal = np.full((256, 256), -40.0, dtype=np.float32)
+    _v, reason = _gate(_sub_floor_head(), thermal=thermal,
+                       frame_panel_median_c=40.0)
+    assert reason == "shadow"
+
+
+def test_a_CLEAN_sub_floor_detection_is_still_monitor():
+    """The gates must not have swallowed the tier they were added to screen."""
+    verdict, reason = _gate(_sub_floor_head())
+    assert reason == "monitor"
+    assert verdict is not None
+    assert verdict.pattern_hint == "sub_floor_single_cell"
+
+
+def test_below_floor_still_short_circuits_before_the_gates(monkeypatch):
+    """Below the monitor floor the record is discarded either way, so the gates
+    are wasted work on the largest population here — it must not start paying
+    for three RGB tests per discarded detection."""
+    called = {"n": 0}
+
+    def _spy(*a, **k):
+        called["n"] += 1
+        return False
+
+    monkeypatch.setattr(_REFL, _spy)
+    monkeypatch.setattr(_GROUND, _spy)
+    _v, reason = _gate(_FakeHead(delta_t_c=3.0, pattern_hint="single_cell"),
+                       vis_crop=object())
+    assert reason == "below_floor"
+    assert called["n"] == 0, "gates ran on a detection that was discarded anyway"
+
+
+def test_monitor_is_still_a_DISTINCT_reason_not_a_flavour_of_kept():
+    """The gold-set scorer keys on `reason == "kept"`. Only the ORDER changed."""
+    _v, reason = _gate(_sub_floor_head())
+    assert reason == "monitor" and reason != "kept"
