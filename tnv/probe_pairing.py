@@ -56,6 +56,18 @@ MIN_NUC_EVENTS: int = 2
 #: surface the camera sees. The failed 2026-08-12 attempt correlated -0.284.
 MIN_COUPLING_CORRELATION: float = 0.5
 
+#: Whole cycles needed before a correlation is reported at all.
+#:
+#: 🔴 Correlating FEWER than this produces a number that looks like evidence and
+#: is not. The 2026-08-25 pairing yielded 5 cycles: r = +0.430 over n=5, which
+#: neither passes nor means anything. Returning ``None`` and saying "too few
+#: cycles" is the honest output — a failure to TEST must not render as a failed
+#: test.
+#:
+#: ⏭️ Capture implication: ~62 s per NUC cycle means 8 cycles needs roughly a
+#: NINE-MINUTE hover, not the 3 min the criterion currently budgets.
+MIN_COUPLING_CYCLES: int = 8
+
 PASS = "PASS"
 FAIL = "FAIL"
 INCONCLUSIVE = "INCONCLUSIVE"
@@ -96,6 +108,10 @@ class PairingVerdict:
     band_k: Optional[float] = None
     coupling_correlation: Optional[float] = None
     correlation_ran: bool = False
+    #: Whole NUC cycles that had probe coverage — the correlation's sample size.
+    #: Reported because r over 5 cycles is not r over 50, and the reader cannot
+    #: tell the difference from the coefficient alone.
+    coupling_cycles: int = 0
 
     @property
     def passed(self) -> bool:
@@ -153,27 +169,72 @@ def _pearson(xs: Sequence[float], ys: Sequence[float]) -> Optional[float]:
     return sxy / (sxx * syy) ** 0.5
 
 
+def cycle_means(
+    frames: Sequence[FrameSample],
+    probe: Sequence[ProbeSample],
+    *,
+    probe_clock_offset_s: float,
+) -> list:
+    """``(camera_mean, probe_mean)`` per whole NUC cycle, in time order.
+
+    Both traces are averaged over the SAME window, so the comparison is like for
+    like. A cycle with no probe sample inside it is DROPPED rather than
+    interpolated — inventing a probe value to fill a gap is the fabrication this
+    whole module exists to avoid.
+    """
+    shifted = [ProbeSample(p.t_s + probe_clock_offset_s, p.temp_c) for p in probe]
+    events = find_nuc_events(frames)
+    out = []
+    for lo_i, hi_i in zip(events, events[1:]):
+        seg = frames[lo_i:hi_i]
+        if not seg:
+            continue
+        lo, hi = seg[0].t_s, seg[-1].t_s
+        inside = [p.temp_c for p in shifted if lo <= p.t_s <= hi]
+        if not inside:
+            continue
+        out.append((
+            sum(x.temp_c for x in seg) / len(seg),
+            sum(inside) / len(inside),
+        ))
+    return out
+
+
 def coupling_correlation(
     frames: Sequence[FrameSample],
     probe: Sequence[ProbeSample],
     *,
     probe_clock_offset_s: float,
 ) -> Optional[float]:
-    """Correlation between the camera and probe traces, or ``None``.
+    """Correlation between camera and probe, over WHOLE-CYCLE MEANS.
 
-    Each frame is paired with the probe sample nearest in time once the probe
-    clock is shifted onto the camera clock. Returns ``None`` when either trace
-    is flat or too short — never a number that would read as coupled.
+    🔴 **Not the raw traces.** REWRITTEN 2026-08-25, against the first real
+    pairing this function was ever run on. The camera's raw trace that day
+    spanned **14.47 K** while the probe's spanned **1.61 K** — because almost all
+    of the camera's variance is its own NUC sawtooth, not surface change.
+    Correlating raw traces therefore measures the INSTRUMENT ARTIFACT against the
+    probe, and reports near-zero however well the probe is coupled: it gave
+    **+0.073** where the cycle means gave **+0.430**.
+
+    Clause 2b asks whether the probe tracks the camera through a real change in
+    surface temperature. Averaging over whole cycles is what removes the sawtooth
+    and leaves the change.
+
+    Returns ``None`` — never a number — when there are fewer than
+    :data:`MIN_COUPLING_CYCLES` cycles, or when either averaged trace is flat.
+
+    ⚠️ Residual limitation, not solved here: even cycle means carry instrument
+    variation (2026-08-25's ranged 60.48-64.27 °C across a hover whose true
+    surface change was ~1.6 K), so a modest correlation is weak evidence either
+    way. The GAP's consistency is often more telling — that day it was 11.16 K
+    with sd 1.28 K over five cycles, a stable systematic offset, not noise.
     """
     if len(frames) < 3 or len(probe) < 3:
         return None
-    shifted = [ProbeSample(p.t_s + probe_clock_offset_s, p.temp_c) for p in probe]
-    cam, prb = [], []
-    for f in frames:
-        nearest = min(shifted, key=lambda p: abs(p.t_s - f.t_s))
-        cam.append(f.temp_c)
-        prb.append(nearest.temp_c)
-    return _pearson(cam, prb)
+    pairs = cycle_means(frames, probe, probe_clock_offset_s=probe_clock_offset_s)
+    if len(pairs) < MIN_COUPLING_CYCLES:
+        return None
+    return _pearson([c for c, _ in pairs], [p for _, p in pairs])
 
 
 def evaluate_pairing(
@@ -234,6 +295,11 @@ def evaluate_pairing(
 
     mean_c, events, cycles = whole_cycle_mean(frames)
 
+    cycles_paired = (
+        cycle_means(frames, probe_trace, probe_clock_offset_s=probe_clock_offset_s)
+        if probe_trace
+        else []
+    )
     corr = (
         coupling_correlation(
             frames, probe_trace, probe_clock_offset_s=probe_clock_offset_s
@@ -254,6 +320,17 @@ def evaluate_pairing(
         reasons.append(
             "no probe trace supplied, so clause 2b coupling was NOT TESTED — "
             "this is why the verdict is not PASS"
+        )
+    elif len(cycles_paired) < MIN_COUPLING_CYCLES:
+        # 🔴 NOT the same as a failed correlation. Reporting "correlation too
+        # low" here would render a failed TEST where none was run — the
+        # absent-vs-zero distinction, landing in the field that decides whether a
+        # probe is trusted.
+        reasons.append(
+            f"only {len(cycles_paired)} whole cycle(s) had probe coverage; "
+            f"clause 2b needs {MIN_COUPLING_CYCLES} before a correlation means "
+            "anything, so COUPLING WAS NOT TESTED (~62 s per cycle, so budget a "
+            "9-minute hover)"
         )
     elif corr is None:
         reasons.append(
@@ -302,6 +379,7 @@ def evaluate_pairing(
         band_k=float(band_k),
         coupling_correlation=corr,
         correlation_ran=corr_ran,
+        coupling_cycles=len(cycles_paired),
     )
 
 
@@ -313,6 +391,8 @@ __all__ = [
     "find_nuc_events",
     "whole_cycle_mean",
     "coupling_correlation",
+    "cycle_means",
+    "MIN_COUPLING_CYCLES",
     "NUC_STEP_MIN_K",
     "MIN_NUC_EVENTS",
     "MIN_COUPLING_CORRELATION",

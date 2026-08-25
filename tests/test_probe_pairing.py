@@ -19,7 +19,10 @@ from tnv.probe_pairing import (
     REFUSED,
     FrameSample,
     ProbeSample,
+    MIN_COUPLING_CYCLES,
+    _pearson,
     coupling_correlation,
+    cycle_means,
     evaluate_pairing,
     find_nuc_events,
     whole_cycle_mean,
@@ -35,6 +38,12 @@ def _front_glass(temp_c: float = 55.0) -> GroundTruthReading:
         method="contact",
         surface="front_glass",
     )
+
+
+#: 10 alternating levels -> 9 NUC events -> 8 whole cycles, the minimum
+#: `MIN_COUPLING_CYCLES` accepts. Written out rather than generated so the
+#: arithmetic (levels - 2 = cycles) is visible at the call sites.
+_COUPLING_LEVELS = [50.0, 60.0] * 5
 
 
 def _sawtooth(levels, per_cycle=5, t0=0.0, dt=8.0):
@@ -153,7 +162,7 @@ def test_agreement_without_a_probe_trace_is_INCONCLUSIVE_not_PASS():
 
 
 def test_an_uncoupled_probe_is_INCONCLUSIVE_even_inside_the_band():
-    frames = _sawtooth([50.0, 60.0, 50.0, 60.0])
+    frames = _sawtooth(_COUPLING_LEVELS)
     # Probe drifting opposite to the camera — the 2026-08-12 failure shape.
     probe = [ProbeSample(f.t_s, 55.0 - 0.01 * i) for i, f in enumerate(frames)]
     v = evaluate_pairing(_front_glass(), frames, probe_clock_offset_s=0.0,
@@ -171,7 +180,7 @@ def test_a_flat_probe_correlates_to_None_not_to_one():
 
 
 def test_a_coupled_probe_that_agrees_PASSES():
-    frames = _sawtooth([50.0, 60.0, 50.0, 60.0])
+    frames = _sawtooth(_COUPLING_LEVELS)
     probe = [ProbeSample(f.t_s, f.temp_c) for f in frames]   # tracks the camera
     v = evaluate_pairing(_front_glass(), frames, probe_clock_offset_s=0.0,
                          probe_trace=probe)
@@ -184,7 +193,7 @@ def test_a_coupled_probe_that_agrees_PASSES():
 def test_the_clock_offset_actually_shifts_the_pairing():
     """An offset that mis-aligns the traces must change the correlation —
     otherwise the argument is decorative and a wrong offset would pass."""
-    frames = _sawtooth([50.0, 60.0, 50.0, 60.0], per_cycle=5, dt=8.0)
+    frames = _sawtooth(_COUPLING_LEVELS, per_cycle=5, dt=8.0)
     probe = [ProbeSample(f.t_s, f.temp_c) for f in frames]
     aligned = coupling_correlation(frames, probe, probe_clock_offset_s=0.0)
     skewed = coupling_correlation(frames, probe, probe_clock_offset_s=40.0)
@@ -244,3 +253,113 @@ def test_the_reason_names_the_two_event_requirement():
     )
     assert v.verdict == INCONCLUSIVE
     assert "needs 2" in " ".join(v.reasons), " ".join(v.reasons)
+
+
+# --------------------------------------------------------------------------- #
+# Coupling is correlated over CYCLE MEANS, not raw traces (2026-08-25)
+#
+# The first real pairing exposed the flaw: the camera's raw trace spanned 14.47 K
+# and the probe's 1.61 K, because almost all the camera's variance is its own NUC
+# sawtooth. Correlating raw traces measures the ARTIFACT and reports near-zero
+# however well the probe is coupled — +0.073 raw vs +0.430 on cycle means.
+# --------------------------------------------------------------------------- #
+
+def _tracking_probe(frames, lag=0.0):
+    return [ProbeSample(f.t_s + lag, f.temp_c) for f in frames]
+
+
+def test_cycle_means_pairs_each_cycle_with_its_own_probe_window():
+    frames = _sawtooth(_COUPLING_LEVELS)
+    pairs = cycle_means(frames, _tracking_probe(frames), probe_clock_offset_s=0.0)
+    assert len(pairs) == len(_COUPLING_LEVELS) - 2      # N levels -> N-2 cycles
+    for cam, probe in pairs:
+        assert cam == pytest.approx(probe)             # same window, same data
+
+
+def test_a_cycle_with_no_probe_coverage_is_dropped_not_interpolated():
+    """Inventing a probe value to fill a gap is the fabrication this module
+    exists to avoid."""
+    frames = _sawtooth(_COUPLING_LEVELS)
+    # Probe covering only the first half of the hover.
+    half = frames[len(frames) // 2].t_s
+    probe = [ProbeSample(f.t_s, f.temp_c) for f in frames if f.t_s <= half]
+    pairs = cycle_means(frames, probe, probe_clock_offset_s=0.0)
+    assert 0 < len(pairs) < len(_COUPLING_LEVELS) - 2
+
+
+def test_the_sawtooth_no_longer_swamps_the_correlation():
+    """🔴 The regression this rewrite exists for. A probe tracking the UNDERLYING
+    trend while the camera also carries a large sawtooth must still correlate —
+    on the raw traces it did not."""
+    # A real NUC cycle is a JUMP followed by a decay back, so a whole cycle's
+    # mean sits near the true value. (An earlier version of this test held each
+    # cycle flat at an alternating level — then the "cycle mean" IS the sawtooth
+    # and averaging removes nothing. The fixture has to model the decay.)
+    frames, probe = [], []
+    t = 0.0
+    PER = 6
+    for c in range(10):
+        base = 50.0 + 0.15 * c                    # the real surface, rising slowly
+        for k in range(PER):
+            frames.append(FrameSample(t, base + 10.0 * (1 - k / PER)))  # decay
+            probe.append(ProbeSample(t, base))                          # tracks base
+            t += 8.0
+    # sanity: the raw traces are dominated by the sawtooth, as in real data
+    cam_span = max(f.temp_c for f in frames) - min(f.temp_c for f in frames)
+    probe_span = max(p.temp_c for p in probe) - min(p.temp_c for p in probe)
+    assert cam_span > 5 * probe_span
+
+    r = coupling_correlation(frames, probe, probe_clock_offset_s=0.0)
+    assert r is not None and r > MIN_COUPLING_CORRELATION, (
+        f"cycle-mean correlation {r} — the sawtooth is still swamping it"
+    )
+
+
+def test_too_few_cycles_returns_None_rather_than_a_number():
+    """5 cycles gave r = +0.430 on the real flight — neither passing nor
+    meaningful. A number that looks like evidence and is not is worse than
+    silence."""
+    frames = _sawtooth([50.0, 60.0, 50.0, 60.0])       # 2 whole cycles
+    assert coupling_correlation(frames, _tracking_probe(frames),
+                                probe_clock_offset_s=0.0) is None
+
+
+def test_too_few_cycles_reads_as_NOT_TESTED_not_as_a_failed_test():
+    """🔴 The absent-vs-zero distinction, in the field that decides whether a
+    probe is trusted."""
+    frames = _sawtooth([50.0, 60.0, 50.0, 60.0])
+    v = evaluate_pairing(_front_glass(), frames, probe_clock_offset_s=0.0,
+                         probe_trace=_tracking_probe(frames))
+    joined = " ".join(v.reasons)
+    assert "COUPLING WAS NOT TESTED" in joined
+    assert "is below" not in joined, "reads as a failed correlation, not an untested one"
+    assert v.coupling_cycles == 2
+    assert v.verdict == INCONCLUSIVE
+
+
+def test_the_verdict_reports_the_sample_size():
+    frames = _sawtooth(_COUPLING_LEVELS)
+    v = evaluate_pairing(_front_glass(), frames, probe_clock_offset_s=0.0,
+                         probe_trace=_tracking_probe(frames))
+    assert v.coupling_cycles == len(_COUPLING_LEVELS) - 2
+
+
+def test_five_cycles_is_suppressed_even_though_pearson_could_compute_it():
+    """🔴 The real 2026-08-25 case, and the one that distinguishes the cycle
+    guard from `_pearson`'s own n<3 floor.
+
+    A 2-cycle fixture returns None either way — `_pearson` refuses n<3 — so it
+    cannot show the MIN_COUPLING_CYCLES guard is doing anything. Five cycles is
+    computable (that flight got r = +0.430) and must still be withheld, because
+    a coefficient over five points is not evidence about a probe.
+    """
+    levels = [50.0, 60.0] * 3 + [50.0]          # 7 levels -> 6 events -> 5 cycles
+    frames = _sawtooth(levels)
+    probe = _tracking_probe(frames)
+
+    pairs = cycle_means(frames, probe, probe_clock_offset_s=0.0)
+    assert len(pairs) == 5, "fixture must land between pearson's floor and the guard"
+    assert _pearson([c for c, _ in pairs], [p for _, p in pairs]) is not None, (
+        "pearson can compute this — so only the cycle guard can suppress it"
+    )
+    assert coupling_correlation(frames, probe, probe_clock_offset_s=0.0) is None
