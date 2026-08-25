@@ -150,14 +150,32 @@ from . import quality
 #:      26-45° angles measured here, against a 3.0 K reporting floor). Backed by
 #:      §5.4.1 ("as perpendicular as possible", ≥30° from the module plane),
 #:      §5.4.3(e) and Annex A.2;
-#:   2. flights beyond the two this extractor was derived from — unchanged, and
-#:      still the binding constraint;
+#:   2. ✅ flights beyond the two this extractor was derived from — ALREADY MET,
+#:      and I got this wrong on the first pass of this rewrite. I wrote "still
+#:      the binding constraint" three paragraphs below the file's own "HALF ONE
+#:      IS NOW MET", and `docs/scoping/absolute-temperature-stability-2026-08-11.md`
+#:      says the same: block 087, three sorties, 3,638 frames, 4.96/7.25/46.53%
+#:      flagged against a 50% run-level gate, none blocking. Corrected 2026-08-25
+#:      after flight-ops read the criterion back to me.
+#:      ⚠️ Also already recorded: the mounting type clause 1c asks for is in
+#:      `sites/permian-block087-2026-08-11/site.toml`
+#:      (`mount = "single_axis_tracker"`, `tracker_vendor = "NEXTracker"`), and
+#:      that flight's mapping sortie sat at ~21° off-normal, which clause 1c
+#:      itself calls defensible;
 #:   3. ⚠️ the GLINT GATE FIRST. `crop_thumbnails.py` is the one place absolute
 #:      temperature is still load-bearing: `peak_temp_c > 85 °C` suppresses a
 #:      detection outright. Withdrawing the probe gate does not remove that
 #:      dependence — it leaves it resting on an unvalidated scale, and it already
 #:      misbehaves on the measured ±6.5 K sawtooth alone. Replace the absolute
 #:      rail with a relative or geometric test before relying on this rewrite.
+#:
+#: 🚩 CONSEQUENCE, STATED PLAINLY SO NOBODY HAS TO INFER IT: with the
+#: absolute clauses withdrawn, requirement 2 already met and the glint gate fixed,
+#: **there is no outstanding FLIGHT-shaped requirement for extractor `-prod`.**
+#: What remains is a promotion DECISION and a version bump, not another trip.
+#: Whoever makes it should re-read the withdrawn clauses first and satisfy
+#: themselves the withdrawal is right, because promoting this changes what the
+#: publishability gate lets reach a customer.
 #:
 #: 🔑 THE OBLIGATION THAT DOES EXIST, AND IS UNMET: IEC Table 1(j) requires the
 #: camera to be "traceably calibrated at least every two years", documented, with
