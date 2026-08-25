@@ -19,6 +19,21 @@ from ml.inference.solar.thermal.crop_thumbnails import (
 )
 
 
+def _localised_glint(peak=85.0, base=45.0, size=20, at=(120, 120)):
+    """A REALISTIC glint: small, much hotter, near-white, on a dark module.
+
+    ⚠️ Replaces the uniform-bright fixtures these tests used to rely on. A crop
+    that is bright everywhere is the DEGENERATE case — "all-white is glint" is
+    indistinguishable from "everything is bright", and the gate now correctly
+    refuses it. A specular highlight is a LOCAL excess.
+    """
+    y, x = at
+    t = np.full((256, 256), base, dtype="float32")
+    t[y:y + size, x:x + size] = peak
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[y:y + size, x:x + size] = 255
+    return t, rgb, peak
+
 def test_save_thermal_crop_writes_png_and_returns_rel_path(tmp_path):
     arr = (np.random.rand(256, 256).astype("float32") * 30) + 20  # °C-ish
     rel = save_thermal_crop(arr, tmp_path, "abc123")
@@ -90,18 +105,19 @@ def test_a_hot_peak_alone_is_NOT_glint_without_RGB_corroboration():
     assert is_specular_reflection(_hot(), None, 120.0, fabricated=None) is False
 
 
-def test_below_min_peak_is_not_glint():
-    assert is_specular_reflection(np.full((256, 256), 60.0, "float32"), None, 60.0,
-                                  fabricated=None) is False
-
-
-def test_no_visible_below_rail_is_not_glint():
-    assert is_specular_reflection(_hot(), None, 80.0, fabricated=None) is False  # peak<85, no RGB
+# ⛔ Two tests removed 2026-08-25: `test_below_min_peak_is_not_glint` and
+# `test_no_visible_below_rail_is_not_glint`. Both named the rails that no longer
+# exist, and both had come to pass ONLY via the `visible_crop_bgr is None` early
+# return — making them duplicates of `test_no_visible_crop_means_KEEP_not_suppress`
+# under names asserting removed behaviour. They passed unchanged through the rail
+# removal, and that non-failure read as compatibility when it was coincidence.
 
 
 def test_white_specular_rgb_under_hot_footprint_is_glint():
-    vis = np.full((256, 256, 3), 255, dtype="uint8")  # white -> HSV V=255, S=0
-    assert is_specular_reflection(_hot(), vis, 80.0, fabricated=None) is True
+    # Localised, not a uniformly-white crop: an all-white crop is the degenerate
+    # case and the gate now correctly refuses it (see the uniform-bright test).
+    t, rgb, peak = _localised_glint()
+    assert is_specular_reflection(t, rgb, peak, fabricated=None) is True
 
 
 def test_dark_module_rgb_under_hot_footprint_is_not_glint():
@@ -258,7 +274,7 @@ def test_sunlit_dirt_still_ground_after_shadow_band():
 # by calling it glint.
 # --------------------------------------------------------------------------- #
 
-def _edge_mask(cols: int = 128) -> np.ndarray:
+def _edge_mask(cols: int = 40) -> np.ndarray:
     """True over the right-hand `cols` columns — the shape a real overhang makes."""
     m = np.zeros((256, 256), dtype=bool)
     m[:, -cols:] = True
@@ -287,11 +303,10 @@ def test_a_glint_verdict_carried_entirely_by_invented_pixels_is_refused():
 def test_a_real_glint_is_still_caught_when_part_of_the_crop_is_fabricated():
     """The gate must not become blind just because a mask was supplied."""
     fab = _edge_mask(32)
-    thermal = _hot()                      # genuinely hot everywhere
-    vis = _glass().copy()
-    vis[:, :128] = (255, 255, 255)        # a real highlight, well inside the frame
-
-    assert is_specular_reflection(thermal, vis, 80.0, fabricated=fab) is True
+    # A localised glint away from the fabricated edge band. (Was a uniformly hot
+    # crop with half the RGB white — both now correctly refused as degenerate.)
+    thermal, vis, peak = _localised_glint(at=(120, 120))
+    assert is_specular_reflection(thermal, vis, peak, fabricated=fab) is True
 
 
 def test_a_ground_verdict_carried_entirely_by_invented_pixels_is_refused():
@@ -324,8 +339,8 @@ def test_a_mismatched_mask_is_ignored_rather_than_crashing():
     test previously leaned on has been removed — the gate now has to reach the
     RGB comparison for the mask to matter at all."""
     bad = np.ones((64, 64), dtype=bool)
-    white = np.full((256, 256, 3), 255, dtype="uint8")
-    assert is_specular_reflection(_hot(), white, 120.0, fabricated=bad) is True
+    thermal, vis, peak = _localised_glint()
+    assert is_specular_reflection(thermal, vis, peak, fabricated=bad) is True
     assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=bad) is True
 
 
@@ -346,32 +361,38 @@ def test_a_COOL_glint_is_now_caught():
     module — or on any site whose ambient is lower than Permian in August —
     was never tested at all. On a 25 °C-ambient site the gate did not execute
     on 99.9% of detections."""
-    cool = np.full((256, 256), 30.0, dtype="float32")
-    assert is_specular_reflection(cool, _specular_rgb(), 30.0, fabricated=None) is True
+    t, rgb, peak = _localised_glint(peak=32.0, base=20.0)
+    assert is_specular_reflection(t, rgb, peak, fabricated=None) is True
 
 
 def test_a_uniform_scale_shift_does_not_change_the_verdict():
     """The NUC sawtooth is a rigid offset of 8.75-12.73 K. Because the footprint
     is taken against the crop's own maximum, shifting the whole crop must not
     move the answer — that is what makes this gate drift-immune."""
-    base = _hot()
+    t, rgb, peak = _localised_glint()
     for shift in (-12.73, -6.5, 0.0, +6.5, +12.73):
-        shifted = base + shift
-        assert is_specular_reflection(shifted, _specular_rgb(), 80.0 + shift,
+        # Crop AND peak move together, exactly as a rigid per-frame offset does.
+        assert is_specular_reflection(t + shift, rgb, peak + shift,
                                       fabricated=None) is True
-        assert is_specular_reflection(shifted, _glass(), 80.0 + shift,
+        assert is_specular_reflection(t + shift, _glass(), peak + shift,
                                       fabricated=None) is False
 
 
-def test_the_peak_argument_no_longer_decides_anything():
-    """peak_temp_c is retained in the signature for the ground gate's sake, but
-    the specular verdict must not depend on it — otherwise an absolute rail has
-    crept back in."""
-    verdicts = {
-        is_specular_reflection(_hot(), _specular_rgb(), p, fabricated=None)
-        for p in (None, 10.0, 50.0, 80.0, 120.0, 500.0)
-    }
-    assert verdicts == {True}, "the verdict moved with the absolute peak"
+def test_the_verdict_is_invariant_to_a_RIGID_SHIFT_not_to_the_peak_itself():
+    """⚠️ Rewritten after review. The old version asserted `peak_temp_c` may not
+    be USED at all — which is the wrong invariant, and enshrining it is what led
+    to anchoring on the crop maximum and deleting real defects.
+
+    `peak_temp_c` is a legitimate RELATIVE anchor: it comes from the same frame,
+    so a rigid offset cancels. What must hold is INVARIANCE UNDER A SHIFT, not
+    ignorance of the value."""
+    t, rgb, peak = _localised_glint()
+    for shift in (-12.73, 0.0, +12.73):
+        assert is_specular_reflection(t + shift, rgb, peak + shift,
+                                      fabricated=None) is True
+    # And a peak that does NOT correspond to the crop is not a licence to
+    # suppress: an anchor far above everything leaves an empty footprint.
+    assert is_specular_reflection(t, rgb, 500.0, fabricated=None) is False
 
 
 def test_a_hot_module_with_dark_glass_is_kept_however_hot():
@@ -411,3 +432,100 @@ def test_a_hot_region_NOT_co_located_with_the_white_patch_is_kept():
     rgb[200:230, 200:230] = 255                # white somewhere else entirely
 
     assert is_specular_reflection(thermal, rgb, 80.0, fabricated=None) is False
+
+
+# --------------------------------------------------------------------------- #
+# Regressions caught in review, 2026-08-25 — written BEFORE the fix
+# --------------------------------------------------------------------------- #
+
+def test_a_small_glint_must_not_delete_a_large_real_defect():
+    """🔴 The regression the `nanmax` anchor introduced.
+
+    `peak_temp_c` is the max over the DETECTED REGION (`hotspot_unet` computes
+    `temp_array[sub_mask].max()`); `nanmax` is the max over the WHOLE CROP. With
+    the crop max as anchor, any small bright-and-hotter spot captures the
+    footprint and the real defect beside it is never examined. Measured: a 4 px
+    glint suppressed a 3,600 px 20 K defect.
+    """
+    t = np.full((256, 256), 45.0, dtype="float32")
+    t[50:110, 50:110] = 65.0                      # 3600 px, 20 K real defect
+    t[200:202, 200:202] = 90.0                    # 4 px hotter glint elsewhere
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[200:202, 200:202] = 255
+
+    assert is_specular_reflection(t, rgb, 65.0, fabricated=None) is False
+
+
+def test_a_bird_dropping_is_currently_INDISTINGUISHABLE_from_glint():
+    """🔴 A KNOWN LIMITATION, recorded rather than papered over.
+
+    A bird dropping — a localized white deposit over a warm spot — is a
+    reportable IEC soiling anomaly, and this gate suppresses it as `reflection`.
+    I tried to fix it with the background-contrast guard and could not: measured,
+    the deposit sits 195 V above its background in a footprint covering 0.6% of
+    the crop. That is a LOCAL BRIGHT EXCESS, which is precisely the definition of
+    a specular highlight. No spectral test can separate them.
+
+    ⇒ the real discriminators are non-spectral and neither is built:
+      * PERSISTENCE — a deposit stays on the module across the 80/80 overlap
+        stack; a glint tracks the aircraft and will not repeat on that module.
+        The frame-to-frame matching machinery already exists.
+      * SPECULAR GEOMETRY — glint can only appear where the module normal
+        bisects the sun and camera vectors.
+
+    This test asserts today's TRUE behaviour so the limitation is visible and so
+    the fix, when it lands, has something to flip.
+    """
+    t = np.full((256, 256), 45.0, dtype="float32")
+    t[120:140, 120:140] = 55.0
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[120:140, 120:140] = 250
+
+    assert is_specular_reflection(t, rgb, 55.0, fabricated=None) is True
+
+
+def test_a_uniformly_bright_crop_is_NOT_glint():
+    """Snow, a white TPO membrane, or a blown-out exposure. A specular highlight
+    is a LOCAL excess over its own background — a crop that is bright everywhere
+    has no highlight in it."""
+    t = np.full((256, 256), 20.0, dtype="float32")
+    rgb = np.full((256, 256, 3), 250, dtype="uint8")
+
+    assert is_specular_reflection(t, rgb, 20.0, fabricated=None) is False
+
+
+def test_a_glint_covering_the_whole_module_is_NOT_glint():
+    """At ~3 cm GSD a specular lobe does not cover a 1.13 x 2.28 m module. If the
+    footprint is most of the crop, the crop is bright — not reflecting."""
+    t = np.full((256, 256), 60.0, dtype="float32")
+    rgb = np.full((256, 256, 3), 255, dtype="uint8")
+
+    assert is_specular_reflection(t, rgb, 60.0, fabricated=None) is False
+
+
+def test_a_REAL_localised_glint_is_still_caught():
+    """The control: the fix must not disable the gate it is repairing."""
+    t = np.full((256, 256), 45.0, dtype="float32")
+    t[120:140, 120:140] = 85.0                    # small, much hotter
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[120:140, 120:140] = 255                   # near-white exactly there
+
+    assert is_specular_reflection(t, rgb, 85.0, fabricated=None) is True
+
+
+def test_a_small_hot_spot_on_a_UNIFORMLY_BRIGHT_crop_is_not_glint():
+    """🔴 Distinguishes the background-contrast guard from the footprint-fraction
+    one. Here the footprint is TINY (0.6% of the crop, well inside the fraction
+    limit) but the background is just as bright as the footprint — a white TPO
+    membrane, snow, or a blown-out exposure with a warm spot on it.
+
+    There is no local brightness EXCESS, so there is no highlight. Only the
+    contrast guard can reject this; the fraction guard passes it.
+    """
+    t = np.full((256, 256), 20.0, dtype="float32")
+    t[120:140, 120:140] = 30.0                    # small warm spot
+    rgb = np.full((256, 256, 3), 250, dtype="uint8")   # bright EVERYWHERE
+
+    foot_frac = (t >= 30.0 - 2.0).mean()
+    assert foot_frac < 0.35, "fixture must sit inside the fraction limit"
+    assert is_specular_reflection(t, rgb, 30.0, fabricated=None) is False

@@ -57,7 +57,16 @@ _OUT = 256  # crop thumbnail is 256×256 (matches the classifier crop size)
 #
 # The gate is now relative. This band defines the hot footprint against the
 # crop's OWN maximum, so the NUC sawtooth cancels.
-_GLINT_FOOTPRINT_BAND_K = 2.0      # footprint = within this of the crop's own peak
+_GLINT_FOOTPRINT_BAND_K = 2.0      # footprint = within this of the DETECTION's peak
+#: A specular highlight is a LOCAL excess over its own surroundings. Without
+#: this, any uniformly bright crop — snow, a white TPO membrane, a blown-out
+#: exposure — reads as glint, and so does a bird dropping (a white deposit over
+#: a warm spot), which is a REPORTABLE IEC soiling anomaly rather than an
+#: artifact. Both were suppressed until this was added.
+_GLINT_V_EXCESS_MIN = 40           # footprint must out-brighten its background by this
+#: At ~3 cm GSD a specular lobe does not cover a 1.13 x 2.28 m module. A
+#: footprint that is most of the crop means the crop is bright, not reflecting.
+_GLINT_MAX_FOOTPRINT_FRAC_OF_CROP = 0.35
 _GLINT_V_MIN = 225                 # near-white value (HSV V) of a specular highlight
 _GLINT_S_MAX = 45                  # saturation collapses at a specular highlight
 _GLINT_FOOTPRINT_FRAC = 0.25       # min fraction of the hot footprint that is specular
@@ -231,10 +240,25 @@ def is_specular_reflection(
       never executes on 99.9% of detections. It failed CLOSED when hot and OPEN
       when cool — a site-specific constant in a gate that decides delivery.
 
-    ⇒ the gate is now entirely RELATIVE: the footprint is defined against the
-    crop's own maximum, and the discrimination is spectral (HSV V/S), which has
-    no temperature dependence at all. It therefore runs on EVERY detection with
-    a visible crop rather than the 25% that happened to exceed 75 °C.
+    ⇒ the gate is now entirely RELATIVE: the footprint is anchored on the
+    DETECTION's own peak (same frame, so a rigid offset cancels), and the
+    discrimination is spectral (HSV V/S) plus two locality ratios, none of which
+    has any temperature dependence. It therefore runs on EVERY detection with a
+    visible crop rather than the 25% that happened to exceed 75 °C.
+
+    ⚠️ **A specular highlight is LOCAL.** Two guards enforce that, and without
+    them removing the 75 °C floor suppressed things the floor had been shielding
+    by accident: a uniformly bright crop (snow, white membrane, blown exposure)
+    read as glint, and so did a warm spot under a white deposit.
+
+    🔴 **Known limitation, not solved here.** A bird dropping — a localized white
+    deposit over a warm spot — is still suppressed as glint, and no spectral test
+    can separate the two: measured, it sits 195 V above its background across
+    0.6% of the crop, which IS the definition of a specular highlight. It is a
+    reportable IEC soiling anomaly being deleted. The discriminators that would
+    work are non-spectral: PERSISTENCE across the 80/80 overlap stack (a deposit
+    stays on the module, a glint tracks the aircraft) and specular GEOMETRY. See
+    the test that pins today's wrong answer so a fix has something to flip.
 
     ⏭️ Not built here: a specular-GEOMETRY predicate (glint can only appear where
     the module normal bisects the sun and camera vectors — sun vector, gimbal
@@ -255,13 +279,22 @@ def is_specular_reflection(
         import cv2
 
         t = np.asarray(thermal_crop_c, dtype=np.float32)
-        # Footprint against the crop's OWN maximum, not the record's absolute
-        # peak: a rigid offset (the NUC sawtooth) cancels in this difference, so
-        # the gate no longer depends on the absolute scale being right.
-        crop_peak = float(np.nanmax(t))
-        if not np.isfinite(crop_peak):
+        # 🔴 Anchor on the DETECTION's peak, not the crop's maximum. Reverted
+        # 2026-08-25 after review: `peak_temp_c` is the max over the DETECTED
+        # REGION (`hotspot_unet` takes `temp_array[sub_mask].max()`), while
+        # `nanmax` is the max over the whole crop — so a 4 px bright spot
+        # anywhere captured the footprint and deleted a 3,600 px 20 K defect
+        # beside it. Measured, not hypothesised.
+        #
+        # ⚠️ And the change was never needed. `peak_temp_c` comes from the SAME
+        # FRAME as this crop, so the NUC sawtooth — a rigid per-frame offset —
+        # already cancelled in this subtraction. Only the two removed RAILS were
+        # drift-exposed. Using it as a relative ANCHOR introduces no absolute
+        # threshold.
+        anchor = float(peak_temp_c) if peak_temp_c is not None else float(np.nanmax(t))
+        if not np.isfinite(anchor):
             return False
-        foot = t >= (crop_peak - _GLINT_FOOTPRINT_BAND_K)
+        foot = t >= (anchor - _GLINT_FOOTPRINT_BAND_K)
         if fabricated is not None and fabricated.shape == foot.shape:
             # The thermal crop is smeared by the SAME warp, so an edge pixel near
             # the peak replicates a near-peak temperature across the invented
@@ -271,9 +304,19 @@ def is_specular_reflection(
             foot = foot & ~fabricated
         if int(foot.sum()) < 4:
             return False
+        # A glint is LOCAL. Both guards are pure spectral/geometric ratios — no
+        # temperature enters, so neither reintroduces an absolute threshold.
+        if float(foot.mean()) > _GLINT_MAX_FOOTPRINT_FRAC_OF_CROP:
+            return False
         hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV)
-        V = hsv[..., 2].astype(np.float32)[foot]
+        V_all = hsv[..., 2].astype(np.float32)
+        V = V_all[foot]
         S = hsv[..., 1].astype(np.float32)[foot]
+        background = V_all[~foot]
+        if background.size and (
+            float(np.median(V)) - float(np.median(background)) < _GLINT_V_EXCESS_MIN
+        ):
+            return False
         spec_frac = float(np.mean((V >= _GLINT_V_MIN) & (S <= _GLINT_S_MAX)))
         return (
             spec_frac >= _GLINT_FOOTPRINT_FRAC
