@@ -43,10 +43,21 @@ _OUT = 256  # crop thumbnail is 256×256 (matches the classifier crop size)
 # Sun-glint / specular-reflection discriminators, from the 2026-07-23 thermography
 # analysis of the real 2026-07-14 Permian flight: normal modules read HSV V≈138 /
 # S≈68 under the thermal-hot region; genuine glint reads V>225 / S<20 (near-white,
-# saturation-collapsed) and peaks at a non-physical 90–120 °C. The separation is
-# wide, so the false-drop risk on a real hot module is near zero.
-_GLINT_PEAK_C_NONPHYSICAL = 85.0   # silicon cell can't exceed ~85-90 °C -> specular sun disk
-_GLINT_PEAK_C_MIN = 75.0           # below the rail, require RGB corroboration
+# saturation-collapsed). The separation is wide, so the false-drop risk on a real
+# hot module is near zero.
+#
+# ⛔ REMOVED 2026-08-25 — `_GLINT_PEAK_C_NONPHYSICAL = 85.0` ("silicon cell can't
+# exceed ~85-90 °C") and `_GLINT_PEAK_C_MIN = 75.0`. Both were ABSOLUTE rails in
+# a gate that decides whether a finding reaches a customer, and both were wrong:
+# 85 °C is not a ceiling for a reverse-biased hot-spotted cell (it is where the
+# most SEVERE faults live), a resolved specular glint saturates rather than
+# reading 90-120 °C, and the rail's coverage moved with ambient and NUC phase —
+# 12.26% of detections crossed it on the measured ±6.5 K sawtooth alone. Do not
+# reintroduce a temperature threshold here; see `is_specular_reflection`.
+#
+# The gate is now relative. This band defines the hot footprint against the
+# crop's OWN maximum, so the NUC sawtooth cancels.
+_GLINT_FOOTPRINT_BAND_K = 2.0      # footprint = within this of the crop's own peak
 _GLINT_V_MIN = 225                 # near-white value (HSV V) of a specular highlight
 _GLINT_S_MAX = 45                  # saturation collapses at a specular highlight
 _GLINT_FOOTPRINT_FRAC = 0.25       # min fraction of the hot footprint that is specular
@@ -192,11 +203,43 @@ def is_specular_reflection(
 ) -> bool:
     """True when a module's hot region is a specular sun reflection, not a defect.
 
-    A non-physical peak (>85 °C for silicon) is glint outright. Otherwise the hot
-    footprint (thermal pixels within 2 °C of the peak) must co-locate with a
-    near-white, saturation-collapsed patch in the co-registered 256×256 RGB crop —
-    the literal "cross-check with RGB" IEC TS 62446-3 prescribes for
-    ``reflection_artifact``. Best-effort: any error ⇒ not-glint (keep the detection).
+    The hot footprint — thermal pixels within 2 °C of the crop's OWN maximum —
+    must co-locate with a near-white, saturation-collapsed patch in the
+    co-registered 256x256 RGB crop. That is the literal "cross-check with RGB"
+    IEC TS 62446-3 prescribes for ``reflection_artifact``, and §4.3 requires a
+    visual photo of every thermal abnormality. Best-effort: any error ⇒ not-glint
+    (keep the detection).
+
+    🔴 **REWRITTEN 2026-08-25: the two ABSOLUTE-temperature rails are gone.**
+    They were `peak > 85 °C ⇒ glint outright, no RGB consulted` and
+    `peak < 75 °C ⇒ never test`. Both were wrong, and both failed in the
+    direction that costs findings:
+
+    * **85 °C is not a physical ceiling for silicon.** A reverse-biased
+      hot-spotted cell dissipates the full string current — of order kW/m²,
+      several times solar flux — and IEA-PVPS T13-10 §2.2.4 notes hot spots can
+      "lead to smouldering fires". The rail preferentially suppressed the most
+      SEVERE real findings. Measured: the 55 detections above it had median
+      |ΔT| 7.09 K against a population p99 of 21.41 K, and NONE were in the top
+      1% by ΔT. They were ordinary warm cells imaged on a hot frame.
+    * **A real specular glint does not sit at 90-120 °C.** At this GSD the solar
+      disk is resolved across ~7 px and a clean glint SATURATES; the apparent
+      temperature of a partial-fill lobe is a continuum from a few K above
+      background to the sensor rail. There is no threshold to place in it.
+    * **And the rail moved with the weather.** 12.26% of detections cross it on
+      the measured ±6.5 K NUC swing alone; on a 25 °C-ambient site the gate
+      never executes on 99.9% of detections. It failed CLOSED when hot and OPEN
+      when cool — a site-specific constant in a gate that decides delivery.
+
+    ⇒ the gate is now entirely RELATIVE: the footprint is defined against the
+    crop's own maximum, and the discrimination is spectral (HSV V/S), which has
+    no temperature dependence at all. It therefore runs on EVERY detection with
+    a visible crop rather than the 25% that happened to exceed 75 °C.
+
+    ⏭️ Not built here: a specular-GEOMETRY predicate (glint can only appear where
+    the module normal bisects the sun and camera vectors — sun vector, gimbal
+    attitude, AGL and tracker tilt are all available). That is the stronger test
+    and belongs in its own bite.
 
     ``fabricated`` is the ``fabricated_mask`` for this crop — True where
     ``crop_to_array``'s ``BORDER_REPLICATE`` smear INVENTED the pixel. Those
@@ -206,15 +249,19 @@ def is_specular_reflection(
     silently get the pre-2026-08-21 behaviour, which is the bug. Pass ``None``
     explicitly to say "this crop has no fabricated region".
     """
-    if peak_temp_c is not None and peak_temp_c > _GLINT_PEAK_C_NONPHYSICAL:
-        return True
-    if visible_crop_bgr is None or peak_temp_c is None or peak_temp_c < _GLINT_PEAK_C_MIN:
+    if visible_crop_bgr is None:
         return False
     try:
         import cv2
 
         t = np.asarray(thermal_crop_c, dtype=np.float32)
-        foot = t >= (float(peak_temp_c) - 2.0)
+        # Footprint against the crop's OWN maximum, not the record's absolute
+        # peak: a rigid offset (the NUC sawtooth) cancels in this difference, so
+        # the gate no longer depends on the absolute scale being right.
+        crop_peak = float(np.nanmax(t))
+        if not np.isfinite(crop_peak):
+            return False
+        foot = t >= (crop_peak - _GLINT_FOOTPRINT_BAND_K)
         if fabricated is not None and fabricated.shape == foot.shape:
             # The thermal crop is smeared by the SAME warp, so an edge pixel near
             # the peak replicates a near-peak temperature across the invented

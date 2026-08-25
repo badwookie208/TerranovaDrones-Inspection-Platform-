@@ -78,8 +78,16 @@ def test_resolve_visible_frame_finds_sibling_v_frame(tmp_path):
 def _hot(): return np.full((256, 256), 80.0, dtype="float32")
 
 
-def test_nonphysical_peak_is_glint_even_without_rgb():
-    assert is_specular_reflection(_hot(), None, 120.0, fabricated=None) is True  # >85C rail
+def test_a_hot_peak_alone_is_NOT_glint_without_RGB_corroboration():
+    """⛔ The `>85 °C ⇒ glint outright` rail was REMOVED 2026-08-25.
+
+    85 °C is not a ceiling for silicon — a reverse-biased hot-spotted cell runs
+    far hotter, so the rail preferentially suppressed the most SEVERE findings.
+    Measured: the 55 detections above it had median |ΔT| 7.09 K against a
+    population p99 of 21.41 K, and none were in the top 1% by ΔT.
+
+    With no visible crop there is no corroboration, so the detection is KEPT."""
+    assert is_specular_reflection(_hot(), None, 120.0, fabricated=None) is False
 
 
 def test_below_min_peak_is_not_glint():
@@ -310,7 +318,96 @@ def test_an_entirely_fabricated_crop_keeps_the_detection_rather_than_guessing():
 
 
 def test_a_mismatched_mask_is_ignored_rather_than_crashing():
-    """A wrong-shaped mask must not take the gates down mid-flight."""
+    """A wrong-shaped mask must not take the gates down mid-flight.
+
+    Uses a genuinely specular RGB crop, since the `>85 °C` shortcut that this
+    test previously leaned on has been removed — the gate now has to reach the
+    RGB comparison for the mask to matter at all."""
     bad = np.ones((64, 64), dtype=bool)
-    assert is_specular_reflection(_hot(), _glass(), 120.0, fabricated=bad) is True
+    white = np.full((256, 256, 3), 255, dtype="uint8")
+    assert is_specular_reflection(_hot(), white, 120.0, fabricated=bad) is True
     assert is_ground_crop(_hot(), _dirt(), 80.0, fabricated=bad) is True
+
+
+# --------------------------------------------------------------------------- #
+# The specular gate is RELATIVE (2026-08-25)
+#
+# Both absolute rails are gone: `>85 °C ⇒ glint` and `<75 °C ⇒ never test`.
+# The gate now runs on every detection with a visible crop, and the footprint is
+# defined against the crop's OWN maximum so the NUC sawtooth cancels.
+# --------------------------------------------------------------------------- #
+
+def _specular_rgb():
+    return np.full((256, 256, 3), 255, dtype="uint8")
+
+
+def test_a_COOL_glint_is_now_caught():
+    """🔴 The bug the `<75 °C` rail caused. A specular reflection on a cool
+    module — or on any site whose ambient is lower than Permian in August —
+    was never tested at all. On a 25 °C-ambient site the gate did not execute
+    on 99.9% of detections."""
+    cool = np.full((256, 256), 30.0, dtype="float32")
+    assert is_specular_reflection(cool, _specular_rgb(), 30.0, fabricated=None) is True
+
+
+def test_a_uniform_scale_shift_does_not_change_the_verdict():
+    """The NUC sawtooth is a rigid offset of 8.75-12.73 K. Because the footprint
+    is taken against the crop's own maximum, shifting the whole crop must not
+    move the answer — that is what makes this gate drift-immune."""
+    base = _hot()
+    for shift in (-12.73, -6.5, 0.0, +6.5, +12.73):
+        shifted = base + shift
+        assert is_specular_reflection(shifted, _specular_rgb(), 80.0 + shift,
+                                      fabricated=None) is True
+        assert is_specular_reflection(shifted, _glass(), 80.0 + shift,
+                                      fabricated=None) is False
+
+
+def test_the_peak_argument_no_longer_decides_anything():
+    """peak_temp_c is retained in the signature for the ground gate's sake, but
+    the specular verdict must not depend on it — otherwise an absolute rail has
+    crept back in."""
+    verdicts = {
+        is_specular_reflection(_hot(), _specular_rgb(), p, fabricated=None)
+        for p in (None, 10.0, 50.0, 80.0, 120.0, 500.0)
+    }
+    assert verdicts == {True}, "the verdict moved with the absolute peak"
+
+
+def test_a_hot_module_with_dark_glass_is_kept_however_hot():
+    """The severest real faults are the hottest. Nothing about being hot may
+    suppress a finding on its own."""
+    for peak in (85.0, 120.0, 200.0):
+        blazing = np.full((256, 256), peak, dtype="float32")
+        assert is_specular_reflection(blazing, _glass(), peak, fabricated=None) is False
+
+
+def test_no_visible_crop_means_KEEP_not_suppress():
+    assert is_specular_reflection(_hot(), None, 120.0, fabricated=None) is False
+
+
+def test_the_footprint_must_be_the_HOT_REGION_not_the_whole_crop():
+    """🔴 Distinguishes a real footprint from one widened to swallow everything.
+
+    A small specular spot on an otherwise dark module: the hot pixels sit on the
+    white patch, everything else is dark glass. Judged on the footprint it is
+    glint; judged on the whole crop the white patch is a minority and the verdict
+    flips. A band wide enough to include the entire crop is not a footprint.
+    """
+    thermal = np.full((256, 256), 45.0, dtype="float32")
+    thermal[100:120, 100:120] = 80.0          # a 20x20 hot spot
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")   # dark glass
+    rgb[100:120, 100:120] = 255                                  # white exactly there
+
+    assert is_specular_reflection(thermal, rgb, 80.0, fabricated=None) is True
+
+
+def test_a_hot_region_NOT_co_located_with_the_white_patch_is_kept():
+    """The converse: a hot spot somewhere dark, with a bright patch elsewhere,
+    is a real defect beside a reflection — not a reflection."""
+    thermal = np.full((256, 256), 45.0, dtype="float32")
+    thermal[100:120, 100:120] = 80.0          # hot here
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[200:230, 200:230] = 255                # white somewhere else entirely
+
+    assert is_specular_reflection(thermal, rgb, 80.0, fabricated=None) is False
