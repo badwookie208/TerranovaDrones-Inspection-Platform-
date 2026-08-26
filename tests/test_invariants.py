@@ -79,7 +79,8 @@ def _make_methane(tenant_id="t1", mission_id="m1", site_id="s1") -> MethaneDetec
     )
 
 
-def _make_solar(tenant_id="t1", mission_id="m1", site_id="s1") -> SolarDetection:
+def _make_solar(tenant_id="t1", mission_id="m1", site_id="s1",
+                confidence=0.8, head_key="hotspot") -> SolarDetection:
     return SolarDetection(
         tenant_id=tenant_id,
         mission_id=mission_id,
@@ -87,12 +88,73 @@ def _make_solar(tenant_id="t1", mission_id="m1", site_id="s1") -> SolarDetection
         source_type="rjpeg_frame",
         geometry=_POLYGON,
         delta_t_c=5.0,
-        confidence=0.8,
+        confidence=confidence,
         pattern_hint="single_cell",
         model_version="hotspot_unet-0.1.0-scaffold",
-        head_key="hotspot",
+        head_key=head_key,
         extraction_provenance={"extractor_version": "test-0.1.0-scaffold"},
     )
+
+
+# --------------------------------------------------------------------------- #
+# B'  SolarDetection.confidence is NULLABLE — D-SM1, 2026-08-25
+#
+# A rule-based component has no posterior to report, and a fabricated 1.0 would
+# be indistinguishable at every surface from a model that was certain. So the
+# field accepts None — and the parameter stays REQUIRED, with no default, so a
+# caller has to say None out loud rather than omitting it.
+#
+# 🔴 Both halves are tested. Relaxing a validator is exactly how a validator
+# stops validating, and nothing in this repo covered the confidence bounds
+# before this change: `confidence=1.5` and `confidence="high"` had to keep
+# raising, or the relaxation would have quietly become a pass-through.
+# --------------------------------------------------------------------------- #
+
+def test_solar_confidence_may_be_None():
+    det = _make_solar(confidence=None)
+
+    assert det.confidence is None
+    assert det.to_dict()["confidence"] is None
+
+
+def test_solar_confidence_is_still_REQUIRED():
+    """Nullable, not optional. Omitting it must not silently produce a record."""
+    with pytest.raises(TypeError):
+        SolarDetection(
+            tenant_id="t1", mission_id="m1", site_id="s1",
+            source_type="rjpeg_frame", geometry=_POLYGON, delta_t_c=5.0,
+            pattern_hint="single_cell",
+            model_version="hotspot_unet-0.1.0-scaffold",
+            head_key="hotspot", extraction_provenance={},
+        )
+
+
+def test_solar_confidence_is_serialised_as_a_FLOAT():
+    """`to_dict` feeds `json.dump`, and an int 1 and a float 1.0 are different
+    values to anything that reads the file back and compares. The coercion is
+    not decoration."""
+    out = _make_solar(confidence=1).to_dict()
+
+    assert isinstance(out["confidence"], float)
+    assert out["confidence"] == 1.0
+
+
+@pytest.mark.parametrize("bad", [1.5, -0.1, "high", object()])
+def test_solar_confidence_still_rejects_everything_that_is_not_a_probability(bad):
+    with pytest.raises(ValueError):
+        _make_solar(confidence=bad)
+
+
+def test_submodule_is_a_valid_head_key():
+    """The rule emits records, so `submodule` belongs in the record's closed
+    set. It is NOT in `_version.HEAD_KEYS` — that means a per-frame head built
+    by `_construct_head`, which this is not — and it has no
+    MODEL_VERSION_REGISTRY entry of its own."""
+    from ml.inference.solar.thermal._version import HEAD_KEYS, MODEL_VERSION_REGISTRY
+
+    assert _make_solar(head_key="submodule").head_key == "submodule"
+    assert "submodule" not in HEAD_KEYS
+    assert "submodule" not in MODEL_VERSION_REGISTRY
 
 
 def _make_substation(tenant_id="t1", mission_id="m1", site_id="s1") -> SubstationDetection:

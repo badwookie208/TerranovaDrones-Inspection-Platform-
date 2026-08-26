@@ -273,6 +273,18 @@ def _emit_submodule_candidate(
     """
     import numpy as np
 
+    # 🔴 Imported HERE, not read from module globals. `predict()` imports these
+    # three inside ITS OWN body, so they are function-locals and a module-level
+    # function cannot see them: this emitter raised `NameError` on the first
+    # candidate it was ever asked to build, from the day it landed (#687) until
+    # 2026-08-25. Nothing caught it because emission is flag-gated and every
+    # test stopped at `_submodule_band`, the helper that decides WHETHER to
+    # emit. See docs/scoping/submodule-emitter-dead-path-2026-08-25.md.
+    from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        save_bgr_crop,
+        save_thermal_crop,
+    )
     from ml.inference.solar.thermal.module_crops import fabricated_fraction
 
     geom = pixel_polygon_to_wgs84(

@@ -93,11 +93,14 @@ _VALID_PATTERN_HINTS: frozenset[str] = frozenset(
 
 
 #: Which component produced a detection. NOTE this is broader than
-#: ``_version.HEAD_KEYS``: ``uniform`` emits records but is a whole-flight
-#: post-pass rather than a per-frame head, so it belongs here and not there.
-HeadKey = Literal["hotspot", "pattern", "soiling", "uniform"]
+#: ``_version.HEAD_KEYS``: ``uniform`` and ``submodule`` emit records but are not
+#: per-frame heads, so they belong here and not there. Neither has an entry in
+#: ``MODEL_VERSION_REGISTRY`` under its own name — ``submodule`` carries
+#: ``detect.SUBMODULE_MODEL_VERSION`` — so do NOT use this set to look up a
+#: version.
+HeadKey = Literal["hotspot", "pattern", "soiling", "uniform", "submodule"]
 _VALID_HEAD_KEYS: frozenset[str] = frozenset(
-    {"hotspot", "pattern", "soiling", "uniform"}
+    {"hotspot", "pattern", "soiling", "uniform", "submodule"}
 )
 
 
@@ -239,7 +242,7 @@ class SolarDetection:
     source_type: str  # mirrors extraction.source_type
     geometry: Union[Polygon, Point]
     delta_t_c: float
-    confidence: float
+    confidence: Optional[float]      # None = this component reports none
     pattern_hint: PatternHint
     model_version: str
     head_key: HeadKey
@@ -371,16 +374,28 @@ class SolarDetection:
                 )
 
         # Confidence bounds — downstream code treats <0.5 as human-review.
-        if not isinstance(self.confidence, (int, float)):
-            raise ValueError(
-                "SolarDetection.confidence must be a number, "
-                f"got {type(self.confidence).__name__}"
-            )
-        conf = float(self.confidence)
-        if not (0.0 <= conf <= 1.0):
-            raise ValueError(
-                f"SolarDetection.confidence must be in [0, 1], got {conf!r}"
-            )
+        #
+        # 🔴 ``None`` IS PERMITTED, and it is a STATEMENT, not a shrug: this
+        # component has no confidence to report. A rule has no posterior, and a
+        # fabricated 1.0 would be indistinguishable from a model that was
+        # certain — which is the whole reason the field is nullable rather than
+        # defaulted. The parameter stays REQUIRED (no default) so a caller has
+        # to say None out loud.
+        #
+        # ⚠️ Absent is "never scored", never "certainly real". Anything ordering
+        # on this field must sort None LAST, matching `artifact_score` and
+        # `tnv/screening.py`. `frame_match.MatchGroup.primary` does.
+        if self.confidence is not None:
+            if not isinstance(self.confidence, (int, float)):
+                raise ValueError(
+                    "SolarDetection.confidence must be a number or None, "
+                    f"got {type(self.confidence).__name__}"
+                )
+            conf = float(self.confidence)
+            if not (0.0 <= conf <= 1.0):
+                raise ValueError(
+                    f"SolarDetection.confidence must be in [0, 1], got {conf!r}"
+                )
 
         # pattern_hint must be in the closed set.
         if self.pattern_hint not in _VALID_PATTERN_HINTS:
@@ -685,7 +700,9 @@ class SolarDetection:
                 if self.baseline_temp_c is not None
                 else None
             ),
-            "confidence": float(self.confidence),
+            "confidence": (
+                float(self.confidence) if self.confidence is not None else None
+            ),
             "pattern_hint": self.pattern_hint,
             "crop_fabricated_fraction": (
                 float(self.crop_fabricated_fraction)

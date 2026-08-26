@@ -1,7 +1,8 @@
 # The sub-string emitter has never constructed a record
 
-**Status:** D-SM1 **DECIDED 2026-08-25 — option (a)**. Repair is now unblocked
-and is the next PR. See "Decision" below.
+**Status:** ✅ **CLOSED 2026-08-25.** D-SM1 decided (a); all four fatals
+repaired and the emitter now constructs a record. Emission is still OFF — that
+is a separate call, see "What this does NOT authorise".
 **Date:** 2026-08-25, found while replacing the geometry estimator.
 **Reads with:** `ml/inference/solar/thermal/submodule.py`,
 `ml/inference/solar/thermal/detect.py` (`_emit_submodule_candidate`),
@@ -10,16 +11,21 @@ and is the next PR. See "Decision" below.
 ## What is wrong
 
 `_emit_submodule_candidate` landed in #687 (2026-08-20) behind
-`SUBMODULE_EMISSION_ENABLED = False`. It raises on the **first** candidate it is
+`SUBMODULE_EMISSION_ENABLED = False`. It raised on the **first** candidate it was
 ever asked to build, for four independent reasons. Verified by direct call
-2026-08-25, not by reading:
+2026-08-25, not by reading — **all four are now fixed:**
 
-| # | Fault | Fires |
-|---|---|---|
-| 1 | `pixel_polygon_to_wgs84` is imported **inside `predict()`**, so a module-level function cannot resolve it | `NameError`, first projected box |
-| 2 | `save_thermal_crop` / `save_bgr_crop`, same mechanism | `NameError`, whenever `thumbnail_dir` is set |
-| 3 | `confidence=None` — the emitter passes None deliberately, the record requires a number in `[0, 1]` | `ValueError`, every candidate |
-| 4 | `head_key="submodule"` is not in the record's closed set (`hotspot`, `pattern`, `soiling`, `uniform`) | `ValueError`, every candidate |
+| # | Fault | Fired | Fix |
+|---|---|---|---|
+| 1 | `pixel_polygon_to_wgs84` imported **inside `predict()`**, so a module-level function cannot resolve it | `NameError`, first projected box | imported in the emitter's own body |
+| 2 | `save_thermal_crop` / `save_bgr_crop`, same mechanism | `NameError`, whenever `thumbnail_dir` is set | same |
+| 3 | `confidence=None` — the emitter passes None deliberately, the record required a number in `[0, 1]` | `ValueError`, every candidate | `Optional[float]`, still a REQUIRED parameter |
+| 4 | `head_key="submodule"` not in the record's closed set | `ValueError`, every candidate | added to `HeadKey` / `_VALID_HEAD_KEYS` |
+
+⚠️ **Fault 2 needed its own test.** It only fires when `thumbnail_dir` is set, so
+a repair verified with `thumbnail_dir=None` would have left those two names
+exactly as unresolvable as before — the branch referencing them never runs. That
+is the same gap that hid all four in the first place.
 
 Confirmed directly:
 
@@ -41,9 +47,10 @@ cover the emitter (`test_the_emitter_sends_that_exact_hint`,
 `test_a_band_name_would_NOT_route_anywhere`) assert on the SOURCE TEXT and on a
 translation table, never on a constructed record.
 
-`tests/test_submodule_geometry.py::test_the_emitter_still_cannot_construct_a_record`
-now pins this. It goes RED the moment the path is repaired — that is deliberate.
-Whoever repairs it deletes that test and updates this memo.
+A test pinned the breakage so it went RED on repair; it has served its purpose
+and is replaced by `test_the_emitter_constructs_a_record` and four siblings that
+call the emitter with the gate BYPASSED. 🔑 **That is the durable lesson: a flag
+that makes a feature safe also hides whether the thing behind it works.**
 
 ## ⚠️ A figure that cannot be true
 
@@ -167,8 +174,29 @@ be made against the sweep numbers (2.38% of modules, 1.2/frame) once the path
 can actually run and the candidates have somewhere to go. The class stays
 `-scaffold`, so nothing it produces can reach a customer either way.
 
+## 🔴 A fifth defect the repair uncovered
+
+Adding `submodule` to the head-key set exposed that `detect_summary.json`'s
+`by_head_key` was a **hand-written three-key dict** — `hotspot`, `pattern`,
+`soiling` — so it never reported `uniform` either. Since 2026-08-06 `uniform` is
+the component that produces the ONLY `-prod` records a run emits, and
+`frontend/report.py` renders these counts as pills. **A run whose entire
+deliverable was 7 uniform outages showed the customer three zeroes and nothing
+else.**
+
+⚠️ `tests/test_gate_sees_uniform_records.py` already existed for a bug with the
+SAME symptom — the publishability gate running before the uniform post-pass —
+and its own docstring says "the `by_head_key` detection audit sat in the same
+window and was undercounting for the same reason". That fix was applied to the
+audit EVENT and not to the summary FILE.
+
+🔑 **The generator: an ordering bug and an enumeration bug produce the same
+symptom, and fixing the first makes the second harder to see, because the
+obvious explanation is now accounted for.** Now derived from `_VALID_HEAD_KEYS`
+via `tnv.detect._by_head_key_summary`, with every valid key present at an
+explicit 0 so "found nothing" stays distinguishable from "never counted".
+
 ## What is NOT open
 
 The estimator. It is measured, mutation-tested, and its constants have met
-labels. This memo is about the pipe it would flow through, which is separately
-broken.
+labels. And emission: see above.
