@@ -586,8 +586,26 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             bits.append(f"peak {item.peak_temp_c:.1f}°C")
         if item.address:
             bits.append(item.address)
+        # 🔴 WHICH BAND, not just "sub_string". `pattern_hint` is the coarse
+        # token for all three, so a verdict recorded without this cannot say
+        # which variant the operator confirmed — and `two_thirds` / `half_cut`
+        # have never had a verdict at all. The band is carried on the record and
+        # in the queue JSON; stopping it here would withhold the one thing
+        # emitting these candidates was turned on to collect.
+        band = getattr(item, "submodule_band", None)
+        if band:
+            bits.append(f"band {band.replace('_', ' ')}")
         if item.confidence is not None:
-            bits.append(f"conf {item.confidence:.2f}")
+            # ⚠️ This is the PIPELINE's confidence in the CLASS (tnv.classify's
+            # heuristic), not the detector's confidence that the thing is real —
+            # two different quantities that share a word. Say so for a
+            # rule-based candidate, which reports no confidence of its own and
+            # whose 0.95 here comes from its own pattern hint corroborating the
+            # class that same hint selected.
+            if getattr(item, "head_key", None) == "submodule":
+                bits.append(f"class conf {item.confidence:.2f} (rule — no model score)")
+            else:
+                bits.append(f"conf {item.confidence:.2f}")
         # The source frame, so the adjudicator can go look at the WHOLE picture.
         # A 256x256 module crop cannot show the row edge, the array geometry or
         # the shadow the module sits in — the context that decides several of the
