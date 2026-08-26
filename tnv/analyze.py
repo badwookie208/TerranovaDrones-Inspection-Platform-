@@ -65,6 +65,8 @@ from . import suppression
 from .detect import _is_publishable_model_version
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
+from .classify import _load_thresholds
+from .verdicts import apply_verdicts, load_site_adjudications
 from .punchlist import export_all
 from .site_history import list_runs_for_location, location_id_from_site_toml
 from .yoy import TaggingStats, tag_repeat_anomalies
@@ -208,6 +210,17 @@ def run(site_dir: Path) -> dict:
     # 1. Classify
     classified = classify(raws)
 
+    # 1a. OPERATOR VERDICTS (D-BD3, 2026-08-25). Until this landed, an
+    # adjudication was a training label and nothing else: the platform held 42
+    # verdicts saying `bypass_diode` while the deliverable called those same
+    # modules `warm_cell_monitor` at zero derate, with the contradiction visible
+    # nowhere. Applied BEFORE the stage split and before pricing, so a
+    # reclassified finding is delivered, withheld and costed as what the
+    # inspector said it is. See docs/scoping/bypass-diode-band-2026-08-25.md.
+    verdict_overlay = apply_verdicts(
+        classified, load_site_adjudications(site_dir), _load_thresholds()
+    )
+
     # Artifact scores live on the rich detection records, not on the classified
     # anomaly, so they are joined by id — the same join `tnv.review_queue` makes.
     artifact_scores, artifact_versions = _index_artifact_scores(site_dir / "analysis")
@@ -230,6 +243,14 @@ def run(site_dir: Path) -> dict:
     # found" and "hotspots not reported".
     delivered, withheld = [], []
     for a in classified:
+        # 🔴 An inspector's rejection outranks the stage gate. `tnv.verdicts`
+        # already set the flag; honouring it here is what keeps a finding a
+        # human called unreal out of the deliverable and out of the dollar
+        # figure — withheld, never deleted, so the coverage statement still
+        # counts it.
+        if getattr(a, "withheld_from_deliverable", False):
+            withheld.append(a)
+            continue
         mv = a.model_version
         # No model_version at all = a hand-authored or Terra-era row, which this
         # gate has never covered. Treated as delivered, exactly as before.
@@ -283,6 +304,10 @@ def run(site_dir: Path) -> dict:
     classified = delivered + withheld               # analysis/ keeps everything
     summary = summarize(delivered, lm)
     summary["coverage"] = coverage
+    # 🔑 On the summary, not just in a log line. `loaded` sits beside `matched`
+    # so an ORPHANED join — detection_id is a fresh uuid4 every detect run — is
+    # visible in the artifact rather than only in whatever console saw the run.
+    summary["operator_verdicts"] = verdict_overlay.as_dict()
 
     # 2b. YoY repeat-anomaly tagging (PR γ of the YoY trend arc).
     # Best-effort — failures fall back to "no tagging applied" so a
@@ -302,7 +327,8 @@ def run(site_dir: Path) -> dict:
     # C5) rather than always using the hardcoded default — see
     # tnv.cluster.derive_spatial_tolerance_m. tolerance_basis also drives
     # the non-RTK count label stamped into summary.json below.
-    clusters, tolerance_basis = _apply_clustering(site_dir, cfg, classified)
+    clusters, tolerance_basis = _apply_clustering(
+        site_dir, cfg, classified, verdicts_matched=verdict_overlay.matched)
 
     # 3. Write JSON for report.py
     analysis_dir = site_dir / "analysis"
@@ -413,6 +439,7 @@ def _apply_clustering(
     site_dir: Path,
     cfg: dict,
     classified: list[ClassifiedAnomaly],
+    verdicts_matched: int = 0,
 ) -> tuple[list[ClusteredAnomaly], dict]:
     """Cluster *classified* in place + emit
     ``analysis.anomalies_clustered`` (event #35).
@@ -471,8 +498,17 @@ def _apply_clustering(
             cluster_fn=cluster_anomalies,
         )
         if stability is not None:
-            tolerance_basis = {**tolerance_basis,
-                               "count_stability": stability.to_dict()}
+            block = stability.to_dict()
+            # 🔑 SELF-IDENTIFYING. Operator verdicts move this population —
+            # measured on block 087, 1,551 -> 1,583 (+2%) as 50 findings leave
+            # the monitor tier and 18 become Reject-severity. Small, but a
+            # stored measurement whose population shifted must SAY so, or a
+            # later comparison silently mixes two different populations under
+            # one `REPORTABLE_POPULATION` label. Renaming the population would
+            # invalidate every prior run for a 2% change; recording the cause
+            # does not. (Same hazard the emitter change hit at +49%.)
+            block["operator_verdicts_matched"] = verdicts_matched
+            tolerance_basis = {**tolerance_basis, "count_stability": block}
     except Exception:
         logger.debug("count-stability assessment skipped", exc_info=True)
 
