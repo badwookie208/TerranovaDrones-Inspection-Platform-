@@ -76,8 +76,32 @@ from ml.inference.solar.thermal import (
     SolarDetection,
     MODEL_VERSION_REGISTRY,
 )
+from ml.inference.solar.thermal.record import _VALID_HEAD_KEYS
 
 logger = logging.getLogger(__name__)
+
+
+def _by_head_key_summary(records: "list[SolarDetection]") -> dict[str, int]:
+    """Detection counts per head, for ``detect_summary.json``.
+
+    🔴 Derived from the record's OWN closed set, never a hand-written list. It
+    was a hand-written list — ``hotspot`` / ``pattern`` / ``soiling`` — and so
+    it never reported ``uniform``, the component that since 2026-08-06 produces
+    the ONLY ``-prod`` records a run emits. ``frontend/report.py`` renders these
+    counts as pills, so a run whose entire deliverable was 7 uniform outages
+    showed three zeroes and nothing else.
+
+    ⚠️ That is a DIFFERENT bug from the ordering one fixed alongside it, with
+    the same symptom. Fixing the ordering made this one harder to see, because
+    the obvious explanation for a missing count was now accounted for.
+
+    Every valid key is present with an explicit 0, so "this head found nothing"
+    stays distinguishable from "this head was never counted".
+    """
+    counts = {k: 0 for k in sorted(_VALID_HEAD_KEYS)}
+    for d in records:
+        counts[d.head_key] = counts.get(d.head_key, 0) + 1
+    return counts
 
 from .audit_log import emit as _audit_emit  # noqa: E402
 from .irradiance import resolve_irradiance_w_per_m2  # noqa: E402
@@ -2115,10 +2139,8 @@ def _run_detect_body(
     )
 
     # --- detect_summary.json
-    by_head_key: dict[str, int] = defaultdict(int)
     by_pattern_hint: dict[str, int] = defaultdict(int)
     for d in rich_records:
-        by_head_key[d.head_key] += 1
         by_pattern_hint[d.pattern_hint] = (
             by_pattern_hint.get(d.pattern_hint, 0) + 1
         )
@@ -2135,11 +2157,7 @@ def _run_detect_body(
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
         "total_extractions": total_extractions,
-        "by_head_key": {
-            "hotspot": by_head_key.get("hotspot", 0),
-            "pattern": by_head_key.get("pattern", 0),
-            "soiling": by_head_key.get("soiling", 0),
-        },
+        "by_head_key": _by_head_key_summary(rich_records),
         "by_pattern_hint": dict(by_pattern_hint),
         "extractor_versions": sorted(seen_extractor_versions),
         "model_versions": model_versions_used,

@@ -22,6 +22,7 @@ from shapely.geometry import Point
 
 from ml.inference.solar.thermal.frame_match import (
     DEFAULT_MAX_DISTANCE_M,
+    ModuleTrack,
     DEFAULT_MAX_TIME_GAP_S,
     SUSPICIOUS_TRACK_DIAMETER_M,
     match_across_frames,
@@ -401,3 +402,59 @@ def test_stamp_track_ids_is_opt_in_and_rewrites_module_id():
     assert stamped == {tracks[0].track_id}
     # And it now survives the projection the legacy pipeline reads.
     assert dets[0].to_raw_anomaly().module_id == tracks[0].track_id
+
+
+# --------------------------------------------------------------------------- #
+# `primary` must survive a nullable confidence — D-SM1, 2026-08-25
+#
+# `SolarDetection.confidence` became nullable so a RULE-based component can
+# report that it has none. `primary` breaks ties on that field, so a track
+# mixing a rule candidate with a head detection now reaches
+# `None < float`. Two things have to hold, and only the first is obvious.
+# --------------------------------------------------------------------------- #
+
+def _track(*dets) -> ModuleTrack:
+    return ModuleTrack(track_id="tr-1", detections=list(dets))
+
+
+def test_primary_does_not_raise_on_a_mixed_scored_and_unscored_track():
+    """🔴 The TypeError. Equal ΔT forces the tie-break to actually run — with
+    distinct ΔT values `max` never reaches the confidence element, and the test
+    would pass against the broken comparison."""
+    scored = _det(frame="f0", dt=12.0, conf=0.4)
+    unscored = _det(frame="f1", dt=12.0, conf=None)
+
+    assert _track(scored, unscored).primary is scored
+
+
+def test_an_UNSCORED_observation_sorts_last_not_first():
+    """Absent is 'never scored', never 'certainly real' — the same rule
+    `artifact_score` and `tnv/screening.py` use. Order-independent, because a
+    max() that happened to return the first element would pass one ordering."""
+    scored = _det(frame="f0", dt=9.0, conf=0.1)
+    unscored = _det(frame="f1", dt=9.0, conf=None)
+
+    assert _track(scored, unscored).primary is scored
+    assert _track(unscored, scored).primary is scored
+
+
+def test_a_zero_confidence_observation_still_outranks_an_unscored_one():
+    """🔑 Why `d.confidence or 0.0` alone would not do. Coercing None to 0.0
+    makes an unscored observation tie with a genuinely 0.0-confidence one, and
+    the winner then falls to the detection_id — an arbitrary choice between two
+    records that are not equivalent."""
+    zero = _det(frame="f0", dt=9.0, conf=0.0)
+    unscored = _det(frame="f1", dt=9.0, conf=None)
+
+    assert _track(zero, unscored).primary is zero
+    assert _track(unscored, zero).primary is zero
+
+
+def test_worst_delta_t_STILL_wins_over_any_confidence():
+    """The ordering that matters clinically is unchanged: a technician
+    dispatches against the most severe reading."""
+    mild_but_scored = _det(frame="f0", dt=6.0, conf=0.99)
+    severe_unscored = _det(frame="f1", dt=21.0, conf=None)
+
+    assert _track(mild_but_scored, severe_unscored).primary is severe_unscored
+

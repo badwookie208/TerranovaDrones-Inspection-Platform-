@@ -467,48 +467,99 @@ def test_the_band_defaults_to_None_on_every_other_head():
 
 
 # --------------------------------------------------------------------------- #
-# ⛔ THE EMITTER CANNOT CONSTRUCT A RECORD AT ALL — verified 2026-08-25
+# ✅ THE EMITTER CAN NOW CONSTRUCT A RECORD — repaired 2026-08-25 (D-SM1)
 #
-# `_emit_submodule_candidate` has never run to completion since it landed
-# (#687, 2026-08-20). Four independent fatals, each of which fires on the FIRST
-# candidate and none of which any test reached, because emission is flag-gated
-# off and every existing test stops at `_submodule_band`:
+# It could not, from the day it landed (#687) until this fix. Four independent
+# fatals, each firing on the FIRST candidate, and none reached by any test
+# because every test stopped at `_submodule_band` — the helper that decides
+# WHETHER to emit:
 #
-#   1. `pixel_polygon_to_wgs84` is imported INSIDE `predict()`, so a module-level
-#      function cannot see it — NameError at the first line that projects a box;
-#   2. `save_thermal_crop` / `save_bgr_crop`, same, whenever `thumbnail_dir` is set;
-#   3. `confidence=None` — the record requires a number in [0, 1], and the
-#      emitter deliberately passes None because a rule has no confidence;
-#   4. `head_key="submodule"` is not in the record's closed set.
+#   1. `pixel_polygon_to_wgs84` imported inside `predict()`   -> NameError
+#   2. `save_thermal_crop` / `save_bgr_crop`, same            -> NameError
+#   3. `confidence=None` against a required float             -> ValueError
+#   4. `head_key="submodule"` outside the closed set          -> ValueError
 #
-# ⚠️ Consequently the module docstring's "a 20-frame run produced ~2,048
-# detections ... 377 MB of thumbnails" CANNOT describe this code path, and that
-# figure must be re-measured before it is used to justify anything.
-#
-# 🔴 This test PINS the breakage so it is visible rather than latent. It goes RED
-# the moment the path is repaired — that is the intent. Whoever repairs it should
-# delete this test and update
-# `docs/scoping/submodule-emitter-dead-path-2026-08-25.md`.
+# 🔑 The lesson these tests encode: a flag that makes a feature safe also hides
+# whether the thing behind it works. Gated code needs a test that calls it with
+# the gate BYPASSED. See docs/scoping/submodule-emitter-dead-path-2026-08-25.md.
 # --------------------------------------------------------------------------- #
 
-def test_the_emitter_still_cannot_construct_a_record():
+_GEOTRANSFORM = (-102.0, 1e-6, 0.0, 31.9, 0.0, -1e-6)
+
+
+def _emit(thumbnail_dir=None, band="one_third"):
     import importlib
 
     detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    return detect._emit_submodule_candidate(
+        _module(slice(0, 20)), np.zeros((SIZE, SIZE, 3), np.uint8),
+        [(0, 0), (60, 0), (60, 60), (0, 60)], band,
+        geotransform=_GEOTRANSFORM, crs="EPSG:4326", gsd=0.01,
+        capture_pose=None, image_hw=(512, 640), extraction_provenance={},
+        tenant_id="t", mission_id="m", site_id="s", source_type="rjpeg",
+        frame_key="f1", crop=type("C", (), {"module_key": "k"})(),
+        frame_panel_median_c=COOL, capture_timestamp_utc=None,
+        thumbnail_dir=thumbnail_dir,
+    )
 
-    with pytest.raises(Exception) as exc:
-        detect._emit_submodule_candidate(
-            _module(slice(0, 20)), np.zeros((SIZE, SIZE, 3), np.uint8),
-            [(0, 0), (60, 0), (60, 60), (0, 60)], "one_third",
-            geotransform=(-102.0, 1e-6, 0.0, 31.9, 0.0, -1e-6),
-            crs="EPSG:4326", gsd=0.01, capture_pose=None, image_hw=(512, 640),
-            extraction_provenance={}, tenant_id="t", mission_id="m", site_id="s",
-            source_type="rjpeg", frame_key="f1",
-            crop=type("C", (), {"module_key": "k"})(),
-            frame_panel_median_c=COOL, capture_timestamp_utc=None,
-            thumbnail_dir=None,
-        )
 
-    assert "pixel_polygon_to_wgs84" in str(exc.value), (
-        "the FIRST fatal moved; re-read the four listed above before assuming "
-        "the path works now")
+def test_the_emitter_constructs_a_record():
+    """Fatals 1, 3 and 4 at once — this call is what never ran."""
+    det = _emit()
+
+    assert det is not None
+    assert det.head_key == "submodule"
+    assert det.submodule_band == "one_third"
+    assert det.pattern_hint == "sub_string"
+    assert det.delta_t_c == pytest.approx(10.0)
+
+
+def test_the_emitter_writes_its_thumbnails():
+    """🔴 Fatal 2 SEPARATELY, because it only fires when `thumbnail_dir` is set.
+
+    A test that always passed None would leave `save_thermal_crop` /
+    `save_bgr_crop` exactly as unresolvable as they were — the branch that
+    references them would never execute. That is the same gap that hid all four
+    fatals in the first place."""
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        det = _emit(thumbnail_dir=Path(tmp))
+
+        assert det.thermal_thumbnail is not None, "the thermal crop was not saved"
+        written = list(Path(tmp).iterdir())
+        assert written, f"nothing was written to {tmp}"
+
+
+def test_a_RULE_reports_no_confidence_rather_than_a_number():
+    """🔴 D-SM1, decided 2026-08-25. A rule has no posterior, and a fabricated
+    1.0 would be indistinguishable at every surface from a model that was
+    certain. `None` is the statement; the field is nullable, not defaulted."""
+    det = _emit()
+
+    assert det.confidence is None
+    assert det.to_dict()["confidence"] is None
+
+
+def test_the_candidate_can_never_reach_a_customer():
+    """🔴 The safety that makes all of the above acceptable. The rule is staged
+    `-scaffold`, and the publishability gate requires EVERY `+`-joined component
+    to end `-prod`. If this ever passes, a candidate no human has confirmed is
+    one publishable run away from a deliverable."""
+    from tnv.detect import _is_publishable_model_version
+
+    det = _emit()
+
+    assert det.model_version.endswith("-scaffold")
+    assert _is_publishable_model_version(det.model_version) is False
+
+
+def test_the_rejector_does_NOT_score_it():
+    """Out of distribution: the rejector is trained only on hotspot-head
+    detections at one site. `None` reads as KEEP in `tnv.suppression`, which is
+    correct — an unscored finding must never read as 'certainly an artifact'."""
+    det = _emit()
+
+    assert det.artifact_score is None
+    assert det.artifact_rejector_version is None
