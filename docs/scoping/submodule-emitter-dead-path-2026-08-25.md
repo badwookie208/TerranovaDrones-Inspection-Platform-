@@ -1,6 +1,7 @@
 # The sub-string emitter has never constructed a record
 
-**Status:** SCOPED. One owner decision (D-SM1) before it can be repaired.
+**Status:** D-SM1 **DECIDED 2026-08-25 — option (a)**. Repair is now unblocked
+and is the next PR. See "Decision" below.
 **Date:** 2026-08-25, found while replacing the geometry estimator.
 **Reads with:** `ml/inference/solar/thermal/submodule.py`,
 `ml/inference/solar/thermal/detect.py` (`_emit_submodule_candidate`),
@@ -113,17 +114,58 @@ indistinguishable from a confident model at every surface that reads the number.
 
 **(c) Leave emission off and treat the rule as a measurement tool only.** It is
 already doing useful work as one — every figure in the table above came from
-calling `hot_geometry` directly, with no emission. ⚠️ Costs nothing today, and
-defers the decision until adjudication says the class is worth emitting.
+calling `hot_geometry` directly, with no emission.
 
-### Recommendation
+## Decision — (a), 2026-08-25
 
-**(c) now, (a) when emission is actually wanted.** Nothing needs the emitted
-records yet: the class is `-scaffold`, cannot reach a customer, and the open
-question is still whether these candidates are real at this site — which
-adjudication answers from crops, not from records. When that answer arrives,
-(a) is the right shape, and faults 1, 2 and 4 are a half-hour of mechanical
-repair alongside it.
+⚠️ **This reverses the recommendation first written in this memo, which was
+"(c) now, (a) later".** That rested on a premise I had not checked: that
+deferring costs nothing because *"adjudication answers from crops, not from
+records"*. It does not.
+
+`tnv/review_queue.py` builds the queue from `analysis/anomalies.json`, which is
+projected from detections. **A module with no detection cannot enter the queue.**
+And the rule's whole purpose is the modules the head is blind to — 103 of the 115
+in PR-2a produced no detection at all. So under (c) the 13 `two_thirds` and
+`half_cut` candidates in the sweep, and every future one, can never be
+adjudicated. (c) is not a deferral; it is a permanent block on the measurement
+that would settle whether this class is real at this site — the class that is
+59% of the value and the recall gap the screening product is stuck behind.
+
+### Why (a) is cheap enough to pay for now
+
+The blast radius is smaller than this memo first stated, verified 2026-08-25:
+
+* **`RawAnomaly` does not carry `confidence` at all** — `to_raw_anomaly` omits it
+  deliberately ("the legacy pipeline does not consume them"). So no customer
+  surface changes.
+* **`tnv/classify.py` computes its OWN confidence** (`_confidence_for`) from the
+  anomaly. The number a customer reads is not this field.
+* `detect.py:542/560` is `_module_verdict`, which runs over a HEAD's detections
+  inside a crop. A rule candidate is constructed directly and never passes
+  through it.
+
+What actually needs work is therefore four things, not five:
+
+1. `record.py` — `confidence: Optional[float]`, validation accepts None, `to_dict`
+   guards the `float()`;
+2. `record.py` — add `"submodule"` to `_VALID_HEAD_KEYS` (fault 4);
+3. `frame_match.py:160` — `primary` sorts on `(delta_t_c, confidence, id)`, so an
+   unscored candidate in a mixed group raises `TypeError`. Unscored must sort
+   LAST, matching the convention `artifact_score` and `tnv/screening.py` already
+   use: absent is "never measured", never "certainly real";
+4. `detect.py` — the two `NameError`s (faults 1 and 2): move the three
+   `predict()`-local imports so `_emit_submodule_candidate` can resolve them.
+
+And (b) stays rejected for the reason the emitter's own comment gives: a sentinel
+is indistinguishable from a confident model at every surface that reads it.
+
+### What this decision does NOT authorise
+
+Turning `SUBMODULE_EMISSION_ENABLED` on. That is a separate call, and it should
+be made against the sweep numbers (2.38% of modules, 1.2/frame) once the path
+can actually run and the candidates have somewhere to go. The class stays
+`-scaffold`, so nothing it produces can reach a customer either way.
 
 ## What is NOT open
 
