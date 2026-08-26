@@ -599,3 +599,57 @@ def test_opening_the_frame_hands_the_resolved_file_to_the_desktop(qtbot, tmp_pat
     assert len(opened) == 1
     assert Path(opened[0]).name == "DJI_0001_V.JPG"
     assert Path(opened[0]).is_file()
+
+
+# --------------------------------------------------------------------------- #
+# what the adjudicator is actually shown about a sub-string candidate
+# --------------------------------------------------------------------------- #
+
+class _Item:
+    """The fields `_facts_text` reads. A stand-in, because the panel is what is
+    under test here, not the queue loader."""
+
+    def __init__(self, **kw):
+        base = dict(
+            detection_id="d1", delta_t_c=18.0, class_name="Bypass-diode activated",
+            peak_temp_c=70.0, address="INV-1", confidence=0.95,
+            source_frame_name="DJI_0001_T.JPG", submodule_band=None,
+            head_key="hotspot",
+        )
+        base.update(kw)
+        self.__dict__.update(base)
+
+
+def test_the_facts_line_names_WHICH_BAND(qapp):
+    """🔴 The reason emission was turned on. `pattern_hint` is the coarse
+    `sub_string` for all three bands, so an adjudicator who cannot see the band
+    cannot record which variant they confirmed — and `two_thirds` and
+    `half_cut` have never had a verdict at all."""
+    text = ReviewAdjudicationPanel._facts_text(
+        None, _Item(head_key="submodule", submodule_band="two_thirds"))
+
+    assert "two thirds" in text
+
+
+def test_a_RULE_candidates_confidence_is_labelled_as_the_CLASS_confidence(qapp):
+    """⚠️ Two different quantities share the word 'confidence'. The 0.95 comes
+    from `tnv.classify`'s heuristic — the rule's own `sub_string` hint
+    corroborating the class that same hint selected — while the detector itself
+    reports none. Presenting it as a bare `conf` invites the adjudicator to read
+    it as 'the model is 95% sure this is real'."""
+    text = ReviewAdjudicationPanel._facts_text(
+        None, _Item(head_key="submodule", submodule_band="one_third"))
+
+    assert "class conf" in text
+    assert "rule — no model score" in text
+
+
+def test_a_HEAD_detection_is_unchanged(qapp):
+    """The relabelling is scoped to rule-based candidates; it must not restyle
+    every other item in the queue."""
+    text = ReviewAdjudicationPanel._facts_text(None, _Item())
+
+    assert "conf 0.95" in text
+    assert "class conf" not in text
+    assert "band" not in text
+

@@ -169,6 +169,16 @@ class ReviewItem:
     pattern_hint: Optional[str] = None
     model_version: Optional[str] = None
     head_key: Optional[str] = None
+    #: Which sub-string band the geometry rule measured — "one_third",
+    #: "two_thirds" or "half_cut" — on `head_key="submodule"` items only.
+    #:
+    #: 🔴 The adjudicator needs this, and it is the entire reason emission was
+    #: turned on. `pattern_hint` is the coarse `sub_string` for all three bands,
+    #: so without this field a verdict cannot say WHICH variant was confirmed —
+    #: and `two_thirds` and `half_cut` have never had a verdict at all. Carrying
+    #: the band as far as `solar_detections.json` and stopping there would have
+    #: shipped the feature while withholding its only product.
+    submodule_band: Optional[str] = None
     #: ``[x_min, y_min, x_max, y_max]`` in the thumbnail's own 256x256 CROP
     #: pixels — where the head actually fired inside the module. The panel draws
     #: it over the thermal crop so the adjudicator judges the feature the MODEL
@@ -448,6 +458,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         pattern_hint=sd.get("pattern_hint"),
         model_version=sd.get("model_version"),
         head_key=sd.get("head_key"),
+        submodule_band=sd.get("submodule_band"),
         defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
         source_frame_name=_frame_name(sd.get("source_frame_name")),
         artifact_score=_to_float(sd.get("artifact_score")),

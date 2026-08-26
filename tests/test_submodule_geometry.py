@@ -304,62 +304,64 @@ def test_an_injected_baseline_is_preferred_over_the_crop_median():
 
 
 # --------------------------------------------------------------------------- #
-# emission is OFF by default
+# emission is ON — 2026-08-25
 #
-# ⚠️ The reason recorded here used to be a 2026-08-20 note that emission produced
-# "~2,048 detections ... ~100 per frame ... 377 MB of thumbnails". That figure
-# cannot describe this code path (see the block at the end of this file) and is
-# not the current rate: swept over 1,973 real modules on 2026-08-25 the rule
-# fires on 2.38% of them, 1.2 per frame, p90 3.
+# ⚠️ The reason it was off used to be recorded as a 2026-08-20 note that a run
+# produced "~2,048 detections ... ~100 per frame ... 377 MB of thumbnails". That
+# figure cannot describe this code path, which raised on the first candidate
+# until #721; and it is not the rate. Measured on a real 60-frame run of block
+# 087 with emission ON: 33 candidates, 0.55/frame, max 5 in any one frame,
+# against 101 hotspot detections that were completely unchanged.
 #
-# The real reason emission is off is that the emitter cannot construct a record
-# at all — four independent fatals, none of them reached by any test, all
-# documented in docs/scoping/submodule-emitter-dead-path-2026-08-25.md along with
-# the one owner decision (D-SM1) needed to repair it.
+# 🔴 THE SAFETY IS THE STAGE, NOT THE FLAG. `submodule_geometry-0.1.0-scaffold`
+# fails `_is_publishable_model_version`, so every candidate is WITHHELD from the
+# deliverable and named in the report's coverage section. Verified on that same
+# run: 33 of 33 withheld, and the dollar figure did not move.
 # --------------------------------------------------------------------------- #
 
-def test_emission_is_disabled_by_default():
-    """🔴 The guard itself. If this ever reads True without the constants having
-    been derived against labels, a real run emits >100k candidates."""
+def test_emission_is_ON():
     import importlib
 
     detect = importlib.import_module("ml.inference.solar.thermal.detect")
-    assert detect.SUBMODULE_EMISSION_ENABLED is False
+    assert detect.SUBMODULE_EMISSION_ENABLED is True
 
 
-def test_the_geometry_rule_still_works_while_emission_is_off():
-    """The rule and its measurement are NOT reverted - only emission is gated."""
-    g = hot_geometry(_module(slice(0, 20)), baseline_c=COOL)
-
-    assert g is not None and g.band == "one_third"
-
-
-def test_the_band_helper_refuses_while_emission_is_disabled():
-    """🔴 THE GATE ITSELF, not the flag's value.
-
-    A crop that unambiguously IS a one-third candidate still yields None,
-    because the helper checks the flag before measuring. Asserting only that
-    `SUBMODULE_EMISSION_ENABLED is False` passes just as happily when the call
-    site ignores the flag - that mutant survived until this test existed."""
+def test_the_band_helper_answers_while_emission_is_on():
     import importlib
 
     detect = importlib.import_module("ml.inference.solar.thermal.detect")
-    definitely_a_candidate = _module(slice(0, 20))
-
-    # The pure rule sees it...
-    assert hot_geometry(definitely_a_candidate, baseline_c=COOL).band == "one_third"
-    # ...and the gated helper refuses anyway.
-    assert detect._submodule_band(definitely_a_candidate, COOL) is None
-
-
-def test_flipping_the_flag_makes_the_helper_answer(monkeypatch):
-    """The other half: the gate is what suppresses it, not a broken rule."""
-    import importlib
-
-    detect = importlib.import_module("ml.inference.solar.thermal.detect")
-    monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", True)
 
     assert detect._submodule_band(_module(slice(0, 20)), COOL) == "one_third"
+
+
+def test_the_gate_STILL_WORKS_when_switched_off(monkeypatch):
+    """🔴 The gate has to keep functioning in both directions, or turning
+    emission back off in an incident is not actually possible.
+
+    Asserting only that the flag reads True would pass just as happily against
+    a call site that ignored it — which is the mutant that survived on
+    2026-08-20, in the opposite direction."""
+    import importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", False)
+
+    # The pure rule still sees it...
+    assert hot_geometry(_module(slice(0, 20)), baseline_c=COOL).band == "one_third"
+    # ...and the gated helper refuses.
+    assert detect._submodule_band(_module(slice(0, 20)), COOL) is None
+
+
+def test_no_frame_baseline_still_refuses_regardless_of_the_flag():
+    """The other gate, and it is not the feature flag. Without a frame-wide
+    baseline the only reference is the crop itself, whose ceiling is 50% of a
+    module — emitting on it would reintroduce the blindness this class exists
+    to fix."""
+    import importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+
+    assert detect._submodule_band(_module(slice(0, 20)), None) is None
 
 
 # --------------------------------------------------------------------------- #
@@ -485,6 +487,7 @@ def test_the_band_defaults_to_None_on_every_other_head():
 # --------------------------------------------------------------------------- #
 
 _GEOTRANSFORM = (-102.0, 1e-6, 0.0, 31.9, 0.0, -1e-6)
+_SEGMENTER_MV = "module_segmenter-0.2.0-prod"
 
 
 def _emit(thumbnail_dir=None, band="one_third"):
@@ -499,7 +502,7 @@ def _emit(thumbnail_dir=None, band="one_third"):
         tenant_id="t", mission_id="m", site_id="s", source_type="rjpeg",
         frame_key="f1", crop=type("C", (), {"module_key": "k"})(),
         frame_panel_median_c=COOL, capture_timestamp_utc=None,
-        thumbnail_dir=thumbnail_dir,
+        thumbnail_dir=thumbnail_dir, segmenting=_SEGMENTER_MV,
     )
 
 
@@ -551,8 +554,70 @@ def test_the_candidate_can_never_reach_a_customer():
 
     det = _emit()
 
-    assert det.model_version.endswith("-scaffold")
+    # ⚠️ NOT `endswith("-scaffold")` — the version is COMPOSED, so the string
+    # ends with the segmenter's `-prod`. Every `+`-joined component is checked
+    # independently, and it is the ORIGINATING component that carries the rule's
+    # stage. A test that checked only the tail would read this record as
+    # production-staged.
+    assert det.model_version.split("+")[0].endswith("-scaffold")
     assert _is_publishable_model_version(det.model_version) is False
+
+
+def test_the_SEGMENTER_is_stamped_on_the_candidate():
+    """🔴 `_combine_model_versions` is the publishability gate's only sense
+    organ: a model whose version does not reach it is NOT GATED AT ALL. The
+    candidate exists because a segmenter cut this crop out of the frame, and the
+    emitter used to stamp the bare rule version.
+
+    Inert today — `-scaffold` fails the gate on its own — but it ARMS on
+    promotion: `submodule_geometry-1.0.0-prod` would pass while a `-candidate`
+    segmenter decided which pixels the rule ever saw."""
+    from tnv.detect import _is_publishable_model_version
+
+    det = _emit()
+
+    assert det.model_version == f"submodule_geometry-0.1.0-scaffold+segment:{_SEGMENTER_MV}"
+    # And the composed string is what the gate reads, component by component.
+    promoted = det.model_version.replace("0.1.0-scaffold", "1.0.0-prod")
+    assert _is_publishable_model_version(promoted) is True
+    assert _is_publishable_model_version(
+        promoted.replace("-prod+segment", "-prod+segment").replace(
+            f"segment:{_SEGMENTER_MV}", "segment:module_segmenter-0.3.0-candidate")
+    ) is False, "a non-prod segmenter must sink the record it shaped"
+
+
+def test_the_segmenter_stamp_is_MANDATORY_not_defaulted():
+    """Keyword-only with no default, for the reason `_combine_model_versions`
+    gives: a convention you must remember is a convention that gets forgotten."""
+    import importlib, inspect
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    sig = inspect.signature(detect._emit_submodule_candidate)
+    param = sig.parameters["segmenting"]
+
+    assert param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert param.default is inspect.Parameter.empty
+
+
+def test_the_CALL_SITE_passes_the_real_segmenter_version():
+    """🔴 The carry, not the classification — the mutant that survived.
+
+    Every other stamp test calls the emitter directly with a version string of
+    the test's own choosing, so all of them pass while `_detect_per_module`
+    hands it a literal `None`. The parameter being mandatory only forces the
+    caller to say SOMETHING; it cannot force the caller to say the truth."""
+    import importlib, inspect
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    src = inspect.getsource(detect._detect_per_module)
+    call = src[src.index("_emit_submodule_candidate("):]
+    call = call[:call.index("if cand is not None")]
+
+    assert 'MODEL_VERSION_REGISTRY["segment"]' in call, (
+        "the emit call site is not passing the segmenter's real version")
+    assert "segmenter is not None" in call, (
+        "the stamp must be conditional on a segmenter having actually run — "
+        "claiming one when none ran is the same lie in the other direction")
 
 
 def test_the_rejector_does_NOT_score_it():

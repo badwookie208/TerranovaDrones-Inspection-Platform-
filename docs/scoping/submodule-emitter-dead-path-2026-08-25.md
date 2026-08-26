@@ -1,8 +1,8 @@
 # The sub-string emitter has never constructed a record
 
 **Status:** ✅ **CLOSED 2026-08-25.** D-SM1 decided (a); all four fatals
-repaired and the emitter now constructs a record. Emission is still OFF — that
-is a separate call, see "What this does NOT authorise".
+repaired, and **emission is now ON** — see "Emission turned on" at the end for
+the measured before/after.
 **Date:** 2026-08-25, found while replacing the geometry estimator.
 **Reads with:** `ml/inference/solar/thermal/submodule.py`,
 `ml/inference/solar/thermal/detect.py` (`_emit_submodule_candidate`),
@@ -167,12 +167,9 @@ What actually needs work is therefore four things, not five:
 And (b) stays rejected for the reason the emitter's own comment gives: a sentinel
 is indistinguishable from a confident model at every surface that reads it.
 
-### What this decision does NOT authorise
+### What this decision did not authorise (superseded 2026-08-25)
 
-Turning `SUBMODULE_EMISSION_ENABLED` on. That is a separate call, and it should
-be made against the sweep numbers (2.38% of modules, 1.2/frame) once the path
-can actually run and the candidates have somewhere to go. The class stays
-`-scaffold`, so nothing it produces can reach a customer either way.
+Turning `SUBMODULE_EMISSION_ENABLED` on — a separate call, made below.
 
 ## 🔴 A fifth defect the repair uncovered
 
@@ -200,3 +197,69 @@ explicit 0 so "found nothing" stays distinguishable from "never counted".
 
 The estimator. It is measured, mutation-tested, and its constants have met
 labels. And emission: see above.
+
+
+## ✅ Emission turned ON — 2026-08-25
+
+Decided against a real A/B, not the estimate. Same 60-frame subset of block 087,
+run twice through `tnv detect` + `tnv.analyze`:
+
+| | emission OFF | emission ON |
+|---|---|---|
+| detections | 102 | 135 |
+| `hotspot` | 101 | **101 — unchanged** |
+| `submodule` | 0 | 33 (0.55/frame, max 5 in a frame) |
+| delivered / withheld | 1 / 101 | **1 / 134** |
+| `annual_revenue_loss_usd` | 229.0 | **229.0 — unchanged** |
+| publishability reasons | (unpublishable) | **identical** |
+
+⚠️ **0.55/frame, not the 1.2/frame of the earlier sweep.** The sweep measured
+every module; the emitter only runs on the HEAD-BLIND branch, so a module the
+head already found cannot produce a candidate. Dedup against the head is free
+and structural, which was the reason for scoping it there.
+
+All 33 classify as `bypass_diode` / High, all 33 are withheld, and the report's
+coverage section names `bypass_diode` among the withheld classes. 26 of the 33
+reach the review queue; the other 7 are dropped by the >5% fabricated-crop gate
+(#692), which is correct.
+
+🔑 **`two_thirds` outnumbers `one_third` in the field, 18 to 8** — against ZERO
+`two_thirds` in the 42 operator labels. That is the band PR-1 measured as absent
+and 2026-08-20 showed to be unreachable by construction. It is now reachable,
+and it is the majority. Whether those are real faults is exactly what
+adjudication now gets to answer.
+
+### Three more carry-stops fixed on the way
+
+The band reached `solar_detections.json` and stopped. Turning emission on
+without these would have shipped the feature while withholding its only product:
+
+1. **`ReviewItem` had no `submodule_band`** — the queue JSON showed
+   `pattern_hint: sub_string` with no way to say which band.
+2. **The operator panel enumerates facts by hand** — it would not have displayed
+   the field even once the queue carried it.
+3. 🔴 **The candidate's `model_version` did not stamp the segmenter.**
+   `_combine_model_versions` is the publishability gate's only sense organ, and
+   its own docstring says a model whose version does not reach it "is not gated
+   at all". Inert while the rule is `-scaffold`; it ARMS on promotion, when
+   `submodule_geometry-1.0.0-prod` would pass the gate while a `-candidate`
+   segmenter decided which pixels the rule ever saw.
+
+## ⏭️ Still open: the adjudicator is shown `conf 0.95`
+
+`tnv.classify._confidence_for` returns **0.95** for "a specific pattern hint
+matched and ΔT in range". For these candidates the hint IS the rule's own
+`sub_string`, selecting the class that same hint produced — so the corroboration
+is circular, and the number is being computed from one opinion counted twice.
+
+It cannot reach a customer (withheld), but it reaches the ADJUDICATOR, which is
+the judgment this whole change exists to collect. The review panel now labels it
+`class conf 0.95 (rule — no model score)` rather than a bare `conf`, which stops
+it reading as "the model is 95% sure this is real".
+
+⚠️ **The heuristic itself is deliberately NOT changed.** `_confidence_for` is
+shared and customer-facing, and `sub_string` can also arrive from
+`pattern_classifier`, where the hint IS independent of ΔT and the corroboration
+is genuine. Distinguishing those two cases is an owner decision, not a quiet
+edit. **D-SM2**, if it is worth making at all — it may not be, now that the
+review surface says what the number means.

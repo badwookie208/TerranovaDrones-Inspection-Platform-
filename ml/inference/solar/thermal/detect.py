@@ -249,7 +249,7 @@ SUBMODULE_MODEL_VERSION = "submodule_geometry-0.1.0-scaffold"
 #: The geometry rule and its tests are unaffected and stay in place. This gates
 #: only the EMISSION, so `main` behaves as it did before the emitter landed.
 #: Flip it on once the constants have met labels - not before.
-SUBMODULE_EMISSION_ENABLED = False
+SUBMODULE_EMISSION_ENABLED = True
 
 #: Head key for candidates, so they are distinguishable from `hotspot` records
 #: at every downstream surface without parsing the model version.
@@ -261,6 +261,7 @@ def _emit_submodule_candidate(
     geotransform, crs, gsd, capture_pose, image_hw,
     extraction_provenance, tenant_id, mission_id, site_id, source_type,
     frame_key, crop, frame_panel_median_c, capture_timestamp_utc, thumbnail_dir,
+    segmenting,
 ):
     """One sub-string candidate, or None when its box will not project.
 
@@ -325,7 +326,21 @@ def _emit_submodule_candidate(
         # The band itself is not lost: it rides on `submodule_band` below.
         pattern_hint="sub_string",
         submodule_band=band,
-        model_version=SUBMODULE_MODEL_VERSION,
+        # 🔴 STAMPED, not raw. The candidate exists because a segmenter cut this
+        # crop out of the frame, and `_combine_model_versions` is the
+        # publishability gate's ONLY sense organ: a model whose version does not
+        # reach it is not gated at all. Emitting the bare rule version left the
+        # segmenter off the record entirely — inert today, because `-scaffold`
+        # fails the gate on its own, but it ARMS the moment the rule is promoted:
+        # `submodule_geometry-1.0.0-prod` would then pass the gate while a
+        # `-candidate` segmenter decided which pixels it ever saw.
+        #
+        # `segmenting` is keyword-only with NO default for the same reason it is
+        # on `_combine_model_versions` (#405): a convention you must remember is
+        # a convention that gets forgotten.
+        model_version=_combine_model_versions(
+            SUBMODULE_MODEL_VERSION, segmenting=segmenting
+        ),
         head_key=SUBMODULE_HEAD_KEY,
         extraction_provenance=extraction_provenance,
         module_id=f"{frame_key}:{crop.module_key}" if frame_key else None,
@@ -967,6 +982,10 @@ def _detect_per_module(
                     crop=crop, frame_panel_median_c=frame_panel_median_c,
                     capture_timestamp_utc=capture_timestamp_utc,
                     thumbnail_dir=thumbnail_dir,
+                    segmenting=(
+                        str(MODEL_VERSION_REGISTRY["segment"])
+                        if segmenter is not None else None
+                    ),
                 )
                 if cand is not None:
                     n_submodule += 1

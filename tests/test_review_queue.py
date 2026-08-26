@@ -1022,3 +1022,58 @@ def test_fabrication_counters_survive_the_round_trip(tmp_path):
     by_id = {i.detection_id: i for i in q.items}
     assert by_id["a"].crop_fabricated_fraction == 0.02
     assert by_id["c"].crop_fabricated_fraction is None   # unmeasured, not 0.0
+
+
+# --------------------------------------------------------------------------- #
+# the sub-string BAND must reach the adjudicator — 2026-08-25
+#
+# 🔴 It stopped three times on the way out. The emitter took a `band` argument
+# and discarded it; `to_dict` enumerates fields by hand and did not carry it;
+# and `ReviewItem` had no such field, so the queue JSON showed `sub_string` with
+# no way to say WHICH band. Emission was turned on specifically to get
+# `two_thirds` and `half_cut` in front of an adjudicator for the first time — a
+# verdict that cannot name the band collects none of that.
+# --------------------------------------------------------------------------- #
+
+def test_the_review_item_carries_the_submodule_band():
+    from tnv.review_queue import _item_from_anomaly
+
+    item = _item_from_anomaly(
+        _anom("d1", 18.0, class_slug="bypass_diode"),
+        {"d1": {"head_key": "submodule", "pattern_hint": "sub_string",
+                "submodule_band": "two_thirds",
+                "model_version": "submodule_geometry-0.1.0-scaffold"}},
+    )
+
+    assert item.submodule_band == "two_thirds"
+
+
+def test_a_non_submodule_item_has_no_band():
+    """`None` here means "this head does not measure bands", not "unknown"."""
+    from tnv.review_queue import _item_from_anomaly
+
+    item = _item_from_anomaly(
+        _anom("d2", 12.0),
+        {"d2": {"head_key": "hotspot", "pattern_hint": "single_cell",
+                "model_version": "hotspot_unet-0.4.0-candidate"}},
+    )
+
+    assert item.submodule_band is None
+
+
+def test_the_band_survives_the_queue_json_round_trip(tmp_path):
+    """The panel reads the FILE, not the in-memory object."""
+    import dataclasses
+    import json
+
+    from tnv.review_queue import _item_from_anomaly
+
+    item = _item_from_anomaly(
+        _anom("d3", 21.0, class_slug="bypass_diode"),
+        {"d3": {"head_key": "submodule", "submodule_band": "half_cut",
+                "model_version": "submodule_geometry-0.1.0-scaffold"}},
+    )
+    round_tripped = json.loads(json.dumps(dataclasses.asdict(item)))
+
+    assert round_tripped["submodule_band"] == "half_cut"
+
