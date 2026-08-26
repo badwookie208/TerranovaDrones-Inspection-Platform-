@@ -175,6 +175,21 @@ class ClassifiedAnomaly:
     #: computed for a different class and does not transfer to a human's
     #: judgement.
     class_source: str = "model"
+    #: Which physical module this observation is of — `frame_key:module_key`,
+    #: carried through from `RawAnomaly`.
+    #:
+    #: 🔴 It exists here to be a JOIN KEY THAT SURVIVES A DETECT RE-RUN.
+    #: `detection_id` is a `uuid4` minted per run; measured on a 60-frame re-run
+    #: of block 087, **0 of 102** detection ids survived and **101 of 101**
+    #: module ids did (`frame_key` is content-addressed from the frame's sha256).
+    #: Every one-click flow re-runs detect before analyse, so without this an
+    #: operator's verdicts orphan completely.
+    #:
+    #: ⚠️ It was already on `RawAnomaly` and was being folded into `address` and
+    #: dropped — `_build_address` consumes it and nothing carried the value
+    #: itself across. Per-OBSERVATION, not per-module: the same physical module
+    #: seen in five frames has five of these.
+    module_id: Optional[str] = None
     #: When the inspector decided, from `review_queue`'s per-decision stamp.
     #: None on verdicts recorded before that stamping shipped — absent, never
     #: invented.
@@ -342,6 +357,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             recommended_action=cfg["default_action"],
             production_derate=cfg["production_derate"],
             address=_build_address(raw),
+            module_id=raw.module_id,
             rgb_thumbnail=raw.rgb_thumbnail,
             thermal_thumbnail=raw.thermal_thumbnail,
             priority=severity_to_priority(cfg["severity"]),
@@ -392,6 +408,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 recommended_action=cfg["default_action"],
                 production_derate=cfg["production_derate"],
                 address=_build_address(raw),
+            module_id=raw.module_id,
                 rgb_thumbnail=raw.rgb_thumbnail,
                 thermal_thumbnail=raw.thermal_thumbnail,
                 priority=severity_to_priority(cfg["severity"]),
@@ -410,6 +427,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
         recommended_action="Manual review of thermal + RGB tile pair",
         production_derate=0.0,
         address=_build_address(raw),
+        module_id=raw.module_id,
         rgb_thumbnail=raw.rgb_thumbnail,
         thermal_thumbnail=raw.thermal_thumbnail,
         priority=severity_to_priority("Low"),
