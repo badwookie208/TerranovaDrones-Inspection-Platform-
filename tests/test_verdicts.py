@@ -538,3 +538,141 @@ def test_no_rejections_means_no_rejection_sentence():
     assert cov["operator_rejected_count"] == 0
     assert cov["operator_rejected_reason"] is None
 
+
+# --------------------------------------------------------------------------- #
+# the join has to survive a detect re-run
+#
+# 🔴 `detection_id` is `uuid4`, minted fresh every detect run, and `tnv run`,
+# the GUI Process worker and `full_pipeline_worker` ALL re-run detect
+# immediately before analyse. Measured on a 60-frame re-run of block 087:
+#     detection_id stable    0/102
+#     module_id    stable  101/101      <- frame_key is content-addressed
+# Without the fallback this whole feature is a no-op in every one-click flow.
+# --------------------------------------------------------------------------- #
+
+def _with_module(mid, dt=7.1):
+    from tnv.classify import RawAnomaly
+
+    (a,) = classify([RawAnomaly(id="orig", lat=31.9, lon=-102.1, delta_t_c=dt,
+                                pattern_hints=["sub_threshold_warm_cell"],
+                                module_id=mid)])
+    assert a.module_id == mid, "module_id must survive classification"
+    return a
+
+
+def test_a_verdict_survives_a_detect_RERUN():
+    """The id it was recorded against no longer exists; the module does."""
+    a = _with_module("sha12abc:r0m7")
+
+    ov = apply_verdicts(
+        [a],
+        {"a-brand-new-uuid": {"verdict": "confirmed",
+                              "verdict_class": "bypass_diode",
+                              "module_id": "sha12abc:r0m7"}},
+        THRESHOLDS,
+    )
+
+    assert a.class_slug == "bypass_diode"
+    assert ov.matched == 1
+    assert ov.matched_by_module_id == 1
+    assert ov.orphaned is False
+
+
+def test_detection_id_is_still_the_PRIMARY_key():
+    """The fallback is a fallback. Within a run the exact key is right, and a
+    `module_id` that disagrees must not steal the match."""
+    a = _with_module("sha12abc:r0m7")
+    a.id = "still-here"
+
+    ov = apply_verdicts(
+        [a],
+        {"still-here": {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                        "module_id": "sha12abc:r0m7"}},
+        THRESHOLDS,
+    )
+
+    assert ov.matched == 1
+    assert ov.matched_by_module_id == 0
+
+
+def test_an_AMBIGUOUS_module_id_is_refused_not_guessed():
+    """🔴 Two observations of the same module in one run. Attaching the verdict
+    to whichever came first would put a wrong class on a real finding, silently
+    — worse than not matching at all."""
+    a, b = _with_module("dup:r0m7"), _with_module("dup:r0m7")
+    a.id, b.id = "a", "b"
+
+    ov = apply_verdicts(
+        [a, b],
+        {"gone": {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                  "module_id": "dup:r0m7"}},
+        THRESHOLDS,
+    )
+
+    assert ov.matched == 0
+    assert ov.ambiguous_module_ids == 1
+    assert a.class_slug == "warm_cell_monitor"
+    assert b.class_slug == "warm_cell_monitor"
+
+
+def test_a_verdict_with_NO_module_id_still_orphans_loudly(caplog):
+    """Verdicts recorded before the stamp shipped cannot be recovered, and that
+    has to stay visible rather than reading as an unreviewed site."""
+    import logging
+
+    a = _with_module("sha12abc:r0m7")
+
+    with caplog.at_level(logging.WARNING, logger="tnv.verdicts"):
+        ov = apply_verdicts([a], {"gone": {"verdict": "confirmed"}}, THRESHOLDS)
+
+    assert ov.matched == 0
+    assert ov.orphaned is True
+    assert "NONE of them matched" in caplog.text
+
+
+def test_the_save_path_stamps_the_module_id_itself(tmp_path):
+    """🔑 Stamped in `save_adjudications`, not at each call site — a convention
+    you must remember is a convention that gets forgotten. The operator panel
+    does not have to know this key exists."""
+    import json
+
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "solar_detections.json").write_text(json.dumps([
+        {"detection_id": "d1", "module_id": "sha12abc:r0m7"},
+    ]), encoding="utf-8")
+
+    save_adjudications(tmp_path, {"d1": {"verdict": "confirmed"}})
+
+    assert load_adjudications(tmp_path)["d1"]["module_id"] == "sha12abc:r0m7"
+
+
+def test_the_save_path_never_OVERWRITES_an_existing_module_id(tmp_path):
+    """The stamp records which module the operator was LOOKING AT. A later
+    detect run that re-keys the crop grid — which the pending registration fix
+    does exactly — must not silently rewrite that history."""
+    import json
+
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "solar_detections.json").write_text(json.dumps([
+        {"detection_id": "d1", "module_id": "REKEYED:r9m9"},
+    ]), encoding="utf-8")
+
+    save_adjudications(tmp_path, {"d1": {"verdict": "confirmed",
+                                         "module_id": "original:r0m7"}})
+
+    assert load_adjudications(tmp_path)["d1"]["module_id"] == "original:r0m7"
+
+
+def test_a_save_still_works_with_no_detections_file(tmp_path):
+    """Best-effort: a missing solar_detections.json must never cost a save of
+    irreplaceable human judgement."""
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    save_adjudications(tmp_path, {"d1": {"verdict": "confirmed"}})
+
+    assert load_adjudications(tmp_path)["d1"]["verdict"] == "confirmed"
+

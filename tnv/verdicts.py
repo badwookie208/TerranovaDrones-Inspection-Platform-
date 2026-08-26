@@ -106,8 +106,16 @@ class VerdictOverlay:
 
     #: Adjudications present in the file, whatever they matched.
     loaded: int = 0
-    #: Adjudications that joined to a classified anomaly by id.
+    #: Adjudications that joined to a classified anomaly, by either key.
     matched: int = 0
+    #: Of those, how many needed the `module_id` fallback because their
+    #: `detection_id` no longer exists. On any run that re-ran detect this is
+    #: essentially all of them; on a bare re-analyse it is zero.
+    matched_by_module_id: int = 0
+    #: Module ids appearing more than once in one run, and therefore unusable as
+    #: a fallback key. Counted so "the fallback found nothing" is
+    #: distinguishable from "the fallback had nothing safe to match against".
+    ambiguous_module_ids: int = 0
     #: Matched, verdict == confirmed.
     confirmed: int = 0
     #: Matched, verdict == rejected — withheld from the deliverable.
@@ -173,6 +181,8 @@ class VerdictOverlay:
         return {
             "loaded": self.loaded,
             "matched": self.matched,
+            "matched_by_module_id": self.matched_by_module_id,
+            "ambiguous_module_ids": self.ambiguous_module_ids,
             "confirmed": self.confirmed,
             "rejected": self.rejected,
             "rejected_by_reason": {str(k): v
@@ -216,9 +226,38 @@ def apply_verdicts(
         return overlay
 
     by_id = {a.id: a for a in classified}
+    # 🔴 THE FALLBACK THAT MAKES THIS FEATURE WORK AT ALL.
+    #
+    # `detection_id` is `uuid4`, minted fresh by every detect run — and `tnv
+    # run`, the GUI Process worker and `full_pipeline_worker` ALL re-run detect
+    # immediately before analyse. Measured on a 60-frame re-run of block 087:
+    # **0 of 102** detection ids survived; **101 of 101** `module_id`s did.
+    # Without this the overlay is a no-op in every one-click flow and only works
+    # from a bare `python -m tnv.analyze`.
+    #
+    # ⚠️ Built only from anomalies that HAVE a module id, and only when it is
+    # unique within the run. A duplicate would let one verdict attach to the
+    # wrong observation of the same module, which is worse than not matching:
+    # a mis-joined verdict is a wrong class on a real finding, silently.
+    seen: dict = {}
+    for a in classified:
+        mid = getattr(a, "module_id", None)
+        if mid:
+            seen[mid] = None if mid in seen else a
+    by_module = {k: v for k, v in seen.items() if v is not None}
+    overlay.ambiguous_module_ids = sum(1 for v in seen.values() if v is None)
+
     for did, rec in adjudications.items():
+        if not isinstance(rec, dict):
+            continue
         anom = by_id.get(str(did))
-        if anom is None or not isinstance(rec, dict):
+        if anom is None:
+            mid = rec.get("module_id")
+            if mid:
+                anom = by_module.get(str(mid))
+                if anom is not None:
+                    overlay.matched_by_module_id += 1
+        if anom is None:
             continue
         verdict = rec.get("verdict")
         if verdict is None:
