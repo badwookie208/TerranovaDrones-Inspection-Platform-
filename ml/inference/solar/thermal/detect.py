@@ -231,25 +231,60 @@ def _get_artifact_rejector() -> Any:
 #: the three candidates the head did find were all rejected by the operator.
 SUBMODULE_MODEL_VERSION = "submodule_geometry-0.1.0-scaffold"
 
-#: 🔴 OFF BY DEFAULT, AND IT MUST STAY OFF UNTIL PR-2c DERIVES THE CONSTANTS.
+#: ⛔ OFF. TURNED ON 2026-08-25 (#722) AND TURNED BACK OFF THE SAME DAY (#723).
 #:
-#: Measured 2026-08-20: with the emitter enabled, a 20-frame run produced ~2,048
-#: detections - at least ~100 per frame, against a full-flight baseline of
-#: 4.6/frame. Over 22x inflation, 377 MB of thumbnails, and the run had to be
-#: killed. The arc memo predicted ~2,000 candidates per FLIGHT; that rate implies
-#: well over 100,000.
+#: ⚠️ **"Flip it on once the constants have met labels" is what this comment used
+#: to say, and following it is what went wrong.** The constants DID meet labels —
+#: 42 of them, re-derived in #720, taking the rule from 2/42 to 22/42. Every one
+#: of those 42 is a `head_key: hotspot` record. The emitter runs on the
+#: `no_detection` branch. **In production the rule is never asked about a single
+#: module its constants were tuned on.** The paragraph below already said so, in
+#: this file, directly above this flag. Meeting labels is not the bar; meeting
+#: labels FROM THE POPULATION THE RULE RUNS ON is.
 #:
-#: WHY. PR-1's band and `_HOT_DELTA_K` were measured on HEAD-DETECTED crops. The
-#: emitter runs on HEAD-BLIND modules - roughly 75% of every frame - and on that
-#: population `frame_median + 5 K` with a 28-42% band matches a large fraction of
-#: ordinary modules. The contiguity guard is not tight enough to carry it alone.
-#: Same trap as the 2/3 baseline: constants measured under one regime, applied
-#: under another.
+#: 🔴 WHAT THE EMITTED CANDIDATES ACTUALLY ARE. Measured over 1,973 real modules,
+#: 2026-08-25. Three diodes divide a module in thirds, so a real population must
+#: pile band widths at 0.333 and 0.667. They do not:
 #:
-#: The geometry rule and its tests are unaffected and stay in place. This gates
-#: only the EMISSION, so `main` behaves as it did before the emitter landed.
-#: Flip it on once the constants have met labels - not before.
-SUBMODULE_EMISSION_ENABLED = True
+#:   band         n    width p50   sd     sd if UNIFORM in the window
+#:   one_third   72      0.344    0.056          0.058
+#:   two_thirds  45      0.625    0.081          0.072
+#:
+#: The widths are indistinguishable from uniform noise across the acceptance
+#: windows, and `two_thirds` is ANTI-clustered at 0.667 (16% within +-0.04, where
+#: chance alone gives 32%). Two more independent signatures agree: `two_thirds`
+#: sits at a panel row's END 76% of the time and at a row EXTREMITY 100% of the
+#: time, and its peak dT p50 is 20.8 K against a ~4-6 K ceiling for a
+#: non-converting sub-string (eta*G/h).
+#:
+#: THE MECHANISM. `module_crops.derive_pitch_px` returns
+#: `row_depth_px * short_m / long_m`, which is not corrected for the ~21 deg
+#: tracker tilt that foreshortens row depth but not along-row pitch. Measured
+#: step 33.05 px against a true module period of 36.20 px, and the grid anchors
+#: to the row mask's CENTRE rather than a module boundary, so crop phase is
+#: statistically uniform. A "module crop" is therefore typically a blend of TWO
+#: adjacent modules split at an arbitrary vertical line running its full depth —
+#: which is precisely a full-length band at an arbitrary width fraction.
+#:
+#: ⚠️ And this branch is the only emitting path with NO artifact screening:
+#: `_gated_module_verdict` returns `(None, "no_detection")` BEFORE
+#: `is_specular_reflection`, `is_ground_crop` and the shadow gate. #717 measured
+#: those three rejecting 29.3% of real modules.
+#:
+#: 🔑 The cost of being wrong here is not false positives, it is POISONED LABELS.
+#: A verdict recorded on a crop that is 40% a neighbouring module is
+#: indistinguishable afterwards from a good one, and this arc's adjudications are
+#: irreplaceable.
+#:
+#: The geometry rule and its tests stay in place — it is still the instrument the
+#: measurements above were made with. This gates only the EMISSION.
+#:
+#: ⛔ BEFORE FLIPPING THIS AGAIN, in order: fix crop registration (tilt-corrected
+#: pitch + a measured module-boundary anchor); run the three artifact gates on
+#: this branch; and measure specificity on a random sample of HEAD-BLIND modules,
+#: which is the population this flag exposes and which has never been sampled.
+#: See docs/scoping/submodule-emitter-dead-path-2026-08-25.md.
+SUBMODULE_EMISSION_ENABLED = False
 
 #: Head key for candidates, so they are distinguishable from `hotspot` records
 #: at every downstream surface without parsing the model version.

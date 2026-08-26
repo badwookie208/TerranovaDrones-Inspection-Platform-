@@ -304,62 +304,71 @@ def test_an_injected_baseline_is_preferred_over_the_crop_median():
 
 
 # --------------------------------------------------------------------------- #
-# emission is ON — 2026-08-25
+# emission is OFF — turned on 2026-08-25 (#722), turned back off (#723)
 #
-# ⚠️ The reason it was off used to be recorded as a 2026-08-20 note that a run
-# produced "~2,048 detections ... ~100 per frame ... 377 MB of thumbnails". That
-# figure cannot describe this code path, which raised on the first candidate
-# until #721; and it is not the rate. Measured on a real 60-frame run of block
-# 087 with emission ON: 33 candidates, 0.55/frame, max 5 in any one frame,
-# against 101 hotspot detections that were completely unchanged.
+# ⚠️ The rate that was recorded as the reason to keep it off was wrong ("~2,048
+# detections, ~100 per frame"); measured, the emitter produces 0.55/frame. That
+# refutation was correct and it was NOT a reason to turn emission on, because it
+# addressed the volume and not the validity.
 #
-# 🔴 THE SAFETY IS THE STAGE, NOT THE FLAG. `submodule_geometry-0.1.0-scaffold`
-# fails `_is_publishable_model_version`, so every candidate is WITHHELD from the
-# deliverable and named in the report's coverage section. Verified on that same
-# run: 33 of 33 withheld, and the dollar figure did not move.
+# 🔴 What the candidates are, measured over 1,973 real modules: three diodes
+# divide a module in thirds, so a real population must pile band widths at 0.333
+# and 0.667. Measured width sd is 0.056 (one_third) and 0.081 (two_thirds)
+# against 0.058 / 0.072 expected if width were UNIFORM across the acceptance
+# window — indistinguishable from noise, and two_thirds is ANTI-clustered at
+# 0.667. Cause: the crop grid is not registered to the module grid, so a crop is
+# typically a blend of two adjacent modules.
+#
+# 🔑 The cost is POISONED LABELS, not false positives. See the guard comment in
+# detect.py and docs/scoping/submodule-emitter-dead-path-2026-08-25.md.
 # --------------------------------------------------------------------------- #
 
-def test_emission_is_ON():
+def test_emission_is_OFF():
     import importlib
 
     detect = importlib.import_module("ml.inference.solar.thermal.detect")
-    assert detect.SUBMODULE_EMISSION_ENABLED is True
+    assert detect.SUBMODULE_EMISSION_ENABLED is False
 
 
-def test_the_band_helper_answers_while_emission_is_on():
+def test_the_band_helper_refuses_while_emission_is_off():
+    """🔴 THE GATE ITSELF, not the flag's value.
+
+    A crop that unambiguously IS a one-third candidate still yields None,
+    because the helper checks the flag before measuring. Asserting only that
+    the flag reads False passes just as happily when the call site ignores it —
+    that mutant survived on 2026-08-20 until this test existed."""
     import importlib
 
     detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    definitely_a_candidate = _module(slice(0, 20))
+
+    # The pure rule sees it...
+    assert hot_geometry(definitely_a_candidate, baseline_c=COOL).band == "one_third"
+    # ...and the gated helper refuses anyway.
+    assert detect._submodule_band(definitely_a_candidate, COOL) is None
+
+
+def test_the_gate_STILL_WORKS_when_switched_on(monkeypatch):
+    """The other direction. A gate that cannot be opened is not a gate, and the
+    rule has to stay usable as the measurement instrument — every number in the
+    guard comment was produced by calling `hot_geometry` directly."""
+    import importlib
+
+    detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", True)
 
     assert detect._submodule_band(_module(slice(0, 20)), COOL) == "one_third"
 
 
-def test_the_gate_STILL_WORKS_when_switched_off(monkeypatch):
-    """🔴 The gate has to keep functioning in both directions, or turning
-    emission back off in an incident is not actually possible.
-
-    Asserting only that the flag reads True would pass just as happily against
-    a call site that ignored it — which is the mutant that survived on
-    2026-08-20, in the opposite direction."""
-    import importlib
-
-    detect = importlib.import_module("ml.inference.solar.thermal.detect")
-    monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", False)
-
-    # The pure rule still sees it...
-    assert hot_geometry(_module(slice(0, 20)), baseline_c=COOL).band == "one_third"
-    # ...and the gated helper refuses.
-    assert detect._submodule_band(_module(slice(0, 20)), COOL) is None
-
-
-def test_no_frame_baseline_still_refuses_regardless_of_the_flag():
+def test_no_frame_baseline_still_refuses_regardless_of_the_flag(monkeypatch):
     """The other gate, and it is not the feature flag. Without a frame-wide
     baseline the only reference is the crop itself, whose ceiling is 50% of a
     module — emitting on it would reintroduce the blindness this class exists
-    to fix."""
+    to fix. Checked with the flag ON so the feature flag cannot mask it."""
     import importlib
 
     detect = importlib.import_module("ml.inference.solar.thermal.detect")
+    monkeypatch.setattr(detect, "SUBMODULE_EMISSION_ENABLED", True)
 
     assert detect._submodule_band(_module(slice(0, 20)), None) is None
 

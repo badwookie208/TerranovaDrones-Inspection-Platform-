@@ -1,8 +1,9 @@
 # The sub-string emitter has never constructed a record
 
-**Status:** ✅ **CLOSED 2026-08-25.** D-SM1 decided (a); all four fatals
-repaired, and **emission is now ON** — see "Emission turned on" at the end for
-the measured before/after.
+**Status:** The four fatals are FIXED (D-SM1, #721). ⛔ **Emission was turned ON
+(#722) and turned back OFF the same day (#723)** after a four-agent review —
+see "Why emission was turned back off". The blocker is now CROP REGISTRATION,
+not the emitter.
 **Date:** 2026-08-25, found while replacing the geometry estimator.
 **Reads with:** `ml/inference/solar/thermal/submodule.py`,
 `ml/inference/solar/thermal/detect.py` (`_emit_submodule_candidate`),
@@ -223,11 +224,8 @@ coverage section names `bypass_diode` among the withheld classes. 26 of the 33
 reach the review queue; the other 7 are dropped by the >5% fabricated-crop gate
 (#692), which is correct.
 
-🔑 **`two_thirds` outnumbers `one_third` in the field, 18 to 8** — against ZERO
-`two_thirds` in the 42 operator labels. That is the band PR-1 measured as absent
-and 2026-08-20 showed to be unreachable by construction. It is now reachable,
-and it is the majority. Whether those are real faults is exactly what
-adjudication now gets to answer.
+⚠️ **The `two_thirds` 18-to-8 split was reported here as a finding. It is an
+artifact — see "Why emission was turned back off" below.**
 
 ### Three more carry-stops fixed on the way
 
@@ -263,3 +261,160 @@ shared and customer-facing, and `sub_string` can also arrive from
 is genuine. Distinguishing those two cases is an owner decision, not a quiet
 edit. **D-SM2**, if it is worth making at all — it may not be, now that the
 review surface says what the number means.
+
+## ⛔ Why emission was turned back off — 2026-08-25 (#723)
+
+Four reviewers (solar field technician, thermography, cv-ml, code review) landed
+on the same conclusion from different directions. Every number below was
+re-verified independently before acting.
+
+### 1. The constants were tuned on a population the rule cannot run on
+
+All 42 labels are `head_key: hotspot` records. The emitter is attached to the
+`no_detection` branch. **In production the rule is never asked about a single
+module its constants were derived from.**
+
+🔴 **The comment directly above `SUBMODULE_EMISSION_ENABLED` already said this** —
+*"PR-1's band and `_HOT_DELTA_K` were measured on HEAD-DETECTED crops. The
+emitter runs on HEAD-BLIND modules... Same trap as the 2/3 baseline: constants
+measured under one regime, applied under another."* That block was read, its
+**volume** claim was refuted (the "~2,048 detections" figure is genuinely wrong —
+measured 0.55/frame), and the refutation was treated as clearance. It addressed
+the volume, not the validity.
+
+The same comment's closing instruction was *"flip it on once the constants have
+met labels."* They had. That was not the bar. **Labels from the population the
+rule runs on** is the bar, and that population has never been sampled.
+
+### 2. The band widths are uniform noise
+
+Three diodes divide a module in thirds, so a real population must pile band
+widths at 0.333 and 0.667. Measured over 1,973 real modules:
+
+| band | n | width p50 | sd | sd if UNIFORM in window | within ±0.04 of ideal |
+|---|---|---|---|---|---|
+| `one_third` | 72 | 0.344 | **0.056** | 0.058 | 43% (chance ≈ 40%) |
+| `two_thirds` | 45 | 0.625 | **0.081** | 0.072 | 16% (chance ≈ 32%) |
+
+`one_third` is indistinguishable from uniform. `two_thirds` is *more* spread than
+uniform and **anti-clustered** at the ideal. There is no module geometry in this
+signal.
+
+Two independent signatures agree: `two_thirds` sits at a panel row's END **76%**
+of the time and at a row EXTREMITY **100%** of the time; and its peak ΔT p50 is
+**20.8 K** against a ~4-6 K ceiling for a non-converting sub-string (η·G/h).
+
+### 3. The mechanism: the crop grid is not registered to the module grid
+
+`module_crops.derive_pitch_px` returns `row_depth_px × short_m / long_m`, which
+is **not corrected for the ~21° tracker tilt** that foreshortens row depth but
+not along-row pitch (`site.toml` says `mount = "single_axis_tracker"`). Measured
+`step` **33.05 px** against a true module period of **36.20 px** — 11% short, a
+median slip of 1.08 modules across a 10-module row. And the grid anchors to
+`-long_side/2 + step/2`, i.e. the row mask's CENTRE rather than a module
+boundary, so crop phase is **statistically uniform**.
+
+⇒ A "module crop" is typically a blend of two adjacent modules split at an
+arbitrary vertical line running its full depth — precisely a full-length band at
+an arbitrary width fraction.
+
+⚠️ This is NOT the "diode crops are badly framed" hypothesis refuted on
+2026-08-22. That refutation warped the segmenter's **row** mask, which contains
+no module boundaries, so a crop sitting exactly on a seam scores 100% panel
+coverage and passes. The refutation stands for ground contamination and does not
+touch module-boundary phase. `estimate_row_phase_px` exists in
+`module_crops.py`, is exported, and is never called.
+
+### 4. This branch has no artifact screening
+
+`_gated_module_verdict` returns `(None, "no_detection")` **before**
+`is_specular_reflection`, `is_ground_crop` and the shadow gate. #717 measured
+those three rejecting **29.3% of 1,424 real modules**. The emitter is the only
+emitting path in the pipeline that bypasses all of them — on the branch that is
+**90.9% of module observations**.
+
+### 5. Why this justified turning it off rather than tuning it
+
+The cost of being wrong here is not false positives, it is **poisoned labels**. A
+verdict recorded on a crop that is 40% a neighbouring module is indistinguishable
+afterwards from a good one, and this arc's adjudications are irreplaceable. That
+is the one consequence that cannot be undone.
+
+## Corrections to earlier claims in this memo
+
+* ⛔ **"zero of 42 labels in the 15-30 K band" does NOT refute that band.** All 42
+  carry `pattern_hint = sub_floor_single_cell`, which exists only for ΔT < 10 K.
+  The 4.06-9.97 K range is **guaranteed by the sampler**, not discovered. The
+  band is still wrong — see below — but not for that reason.
+* ⛔ **The `two_thirds` 18-to-8 field split is an artifact**, not a finding.
+* ⚠️ **The `_HOT_DELTA_K` physics is ~40% high.** η should be **0.135** (400 W
+  over 2.576 m² = 0.155 at STC, ~0.135 at a 63 °C cell), not 0.16; and h ≈ **30**
+  W/m²K at the measured 3.58 m/s wind, not 20-30. ⇒ **ΔT ≈ 4.4 K**, not 5.2-7.9.
+  3.0 K remains the right threshold — 68% of the corrected signal — but the
+  derivation printed in `submodule.py` flatters it.
+* ⚠️ **Conditions were quoted from the wrong file.** 985.2 W/m² and 40.3 °C are
+  the **2026-08-25 pairing sortie**. The mapping flight the constants come from
+  is 981.6 W/m², ambient 35.28, wind 3.58.
+* ⚠️ **`MIN_LENGTH_FILL = 0.75` is not "75% of the module".** `crop_depth` is
+  0.76 of the row depth, so 0.75 fill = **57% of the module's length**; the
+  half-cut band 0.35-0.60 = **27-46%**. There is a dead zone at 46-57%.
+* ⚠️ **The "0.75 halves the false positives" claim is 2 events vs 4 on n=118.**
+  Wilson intervals overlap almost entirely. Not distinguishable from noise, and
+  it should not sit in a constant's docstring as measured.
+* ⚠️ **"30.9x enrichment" has a 95% CI of roughly 7.6x-143x** on 2 control
+  events — and the controls are the wrong negatives anyway (rejected HEAD
+  detections, drawn from a population the emitter never sees).
+* ⚠️ **`half_cut` is unreachable at the mechanism's ΔT.** The run is found on the
+  column MEAN while fill is measured on the per-pixel mask, so the effective
+  requirement is `bulk_ΔT × fill ≥ _HOT_DELTA_K` — 8.6 K at fill 0.35, against a
+  ~5 K ceiling. Decoupling it was measured and is NOT free: recall 22→19,
+  controls 2→4, enrichment 30.9x→13.3x. The coupling was doing real
+  discriminative work.
+
+## 🔴 A live defect the review found, independent of all the above
+
+**All 42 operator-confirmed `bypass_diode` faults currently classify as
+`warm_cell_monitor` / severity Low / `production_derate` 0.0 / "not a work
+order", at confidence 0.95.** `config/iec_thresholds.toml` sets the floor at
+15.0 K and every confirmed label sits at 4.06-9.97 K.
+
+That threshold has not been touched since the initial commit and carries no
+derivation, while every other value in that file has a dated citation. It is also
+physically unreachable: stopping conversion adds η·G ≈ 128 W/m², which at
+h ≈ 20-30 gives **4.3-6.4 K**. And `[anomaly_classes.string_outage]` — the same
+mechanism over a *larger* area — is banded 3-25 K from four located faults at
++5.31 to +8.74 K. A bypassed third cannot be hotter than a fully dead module.
+
+⛔ **Any change to this band must move `bypass_diode` out of the head of
+`tnv/classify.py`'s `fallback_order` in the SAME PR**, or it silently swallows
+`multi_cell_hotspot` and re-prices every hint-less detection from derate 0.10 to
+0.333.
+
+⛔ **And it must land together with the `delta_t_c` statistic**, which today means
+three different things in one field: crop-local peak (the head), frame-median
+peak (`detect.py:307`, the emitter), and the band's bulk ΔT (what the class
+actually means).
+
+## ⏭️ What has to happen before this flag is flipped again
+
+1. **Fix crop registration** — tilt-corrected pitch, plus a measured
+   module-boundary anchor (`estimate_row_phase_px` exists and is unused).
+   ⚠️ This re-keys `module_id` and therefore re-points all 1,275 existing
+   adjudications; it needs an owner decision and a label-migration plan.
+2. **Run the three artifact gates on the `no_detection` branch**, or move the
+   emitter after them. `vis_crop`, `fabricated` and `frame_panel_median_c` are
+   all already in scope at the call site.
+3. **Measure specificity on a random sample of HEAD-BLIND modules** — the
+   population this flag exposes, which has never been sampled. ~300 stratified
+   (rule-positive and rule-negative) gives precision, the recall denominator, and
+   the first `two_thirds` / `half_cut` verdicts in one session.
+4. **Re-derive the constants frame-disjoint** on that sample, and retire
+   52.4% / 30.9x from every docstring and memo.
+
+## 🔴 Unrelated hole to close first
+
+`tnv/screening.py::rank_confirmed` filters on `verdict == "confirmed"` and
+**nothing else** — no stage check, no `head_key` filter. A confirmed `-scaffold`
+candidate is eligible for the customer screening document. The only thing holding
+it back today is that `artifact_score=None` sorts unscored last, which is a sort
+order, not a gate. Independent of the emission decision; fix regardless.
