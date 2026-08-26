@@ -368,3 +368,186 @@ def test_mask_rejects_a_nonsense_frame_size():
 
     with pytest.raises(ValueError, match="positive ints"):
         fabricated_mask([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)], (512, 0))
+
+
+# --------------------------------------------------------------------------- #
+# the pitch is anchored to the GSD, not to the row's depth — 2026-08-26
+#
+# 🔴 A module is `short_m` wide ALONG the row, and that width is not
+# foreshortened by a tracker rotating underneath the aircraft. The row's DEPTH
+# is. Deriving the pitch from the depth therefore inherits a cos(tilt) error on
+# an axis the answer does not lie on.
+#
+# Measured over 193 block-087 rows against the period independently present in
+# each row's own thermal profile:  row_depth form 0.867, short_m/gsd 0.987.
+# --------------------------------------------------------------------------- #
+
+def test_the_pitch_comes_from_the_GSD_when_one_is_known():
+    from ml.inference.solar.thermal.module_crops import MODULE_SHORT_M, derive_pitch_px
+
+    # A row whose DEPTH is foreshortened — a tracker at ~30 deg off-nadir.
+    upright = [((320.0, 100.0), (600.0, 69.1), 0.0)]
+    tilted = [((320.0, 100.0), (600.0, 69.1 * 0.86), 0.0)]
+
+    gsd = 0.033
+    expected = MODULE_SHORT_M / gsd
+    assert derive_pitch_px(upright, gsd_m_per_px=gsd) == pytest.approx(expected)
+    assert derive_pitch_px(tilted, gsd_m_per_px=gsd) == pytest.approx(expected), (
+        "the pitch moved when only the row's DEPTH changed — it is still being "
+        "derived from the foreshortened axis")
+
+
+def test_WITHOUT_a_gsd_it_falls_back_to_the_row_depth():
+    """The hand-crafted and Terra paths have no GSD and must behave as before."""
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    rects = [((320.0, 100.0), (600.0, 54.0), 0.0)]
+
+    assert derive_pitch_px(rects, gsd_m_per_px=None) == pytest.approx(
+        54.0 * (1.13 / 2.28))
+
+
+def test_the_depth_fallback_STILL_tracks_depth():
+    """Anti-vacuity on the fallback: it must remain the old behaviour, not a
+    constant that happens to agree."""
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    near = derive_pitch_px([((0.0, 0.0), (600.0, 60.0), 0.0)])
+    far = derive_pitch_px([((0.0, 0.0), (600.0, 30.0), 0.0)])
+
+    assert near > far
+
+
+@pytest.mark.parametrize("bad_gsd", [0.0, -0.033, 1e6, float("nan")])
+def test_an_IMPLAUSIBLE_gsd_falls_back_rather_than_inventing_a_pitch(bad_gsd, caplog):
+    """🔴 A GSD that cannot be right is a broken frame, not a reason to emit a
+    sub-2-px 'module'. It falls back to the row's own geometry and says so."""
+    import logging
+
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    rects = [((320.0, 100.0), (600.0, 54.0), 0.0)]
+    with caplog.at_level(logging.WARNING,
+                         logger="ml.inference.solar.thermal.module_crops"):
+        got = derive_pitch_px(rects, gsd_m_per_px=bad_gsd)
+
+    assert got == pytest.approx(54.0 * (1.13 / 2.28))
+
+
+def test_the_module_dims_override_still_reaches_the_gsd_form():
+    """`[array].module_width_m` is per-site (#666/#667). A site with different
+    modules must get a different pitch from the same GSD."""
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    rects = [((320.0, 100.0), (600.0, 54.0), 0.0)]
+    wide = derive_pitch_px(rects, module_dims=(2.00, 2.28), gsd_m_per_px=0.033)
+    narrow = derive_pitch_px(rects, module_dims=(1.00, 2.28), gsd_m_per_px=0.033)
+
+    assert wide == pytest.approx(2.00 / 0.033)
+    assert narrow == pytest.approx(1.00 / 0.033)
+    assert wide > narrow
+
+
+def test_subdivision_actually_USES_the_gsd_form():
+    """🔑 The carry, not the classification. `derive_pitch_px` can be perfect
+    while `module_crops_from_mask` goes on calling it without the GSD."""
+    import inspect
+
+    from ml.inference.solar.thermal import module_crops
+
+    src = inspect.getsource(module_crops.module_crops_from_mask)
+    assert "derive_pitch_px(rects, module_dims, gsd_m_per_px)" in src, (
+        "subdivision is not passing the GSD to the pitch derivation")
+
+
+# --------------------------------------------------------------------------- #
+# the depth inset — 0.12 -> 0.06, measured 2026-08-26
+#
+# 🔑 The property that made this the right layer, and the segmenter threshold the
+# wrong one: it changes the CROP, not the MASK. Module identity is untouched, so
+# it cannot invent a row on bare ground and cannot re-point one of the 1,275
+# adjudications keyed on `module_id`.
+# --------------------------------------------------------------------------- #
+
+def _one_row(depth=70, length=600):
+    m = np.zeros((240, 640), np.uint8)
+    top = (240 - depth) // 2
+    m[top:top + depth, 20:20 + length] = 1
+    return m
+
+
+def test_the_inset_does_NOT_change_module_identity():
+    """🔴 THE LOAD-BEARING PROPERTY. Measured over 1,553 real modules: the count
+    and every `module_key` are identical at 0.12 / 0.06 / 0.00.
+
+    `module_key` -> `module_id` is the review queue's re-key, the training
+    corpus's join, and the key an operator's verdict survives a detect re-run on.
+    A crop-depth change that moved it would re-point irreplaceable labels — which
+    is exactly why the segmenter threshold was refused as the fix for the same
+    problem."""
+    import ml.inference.solar.thermal.module_crops as mc
+
+    mask = _one_row()
+    orig = mc.MODULE_CROP_DEPTH_INSET_FRAC
+    keys = {}
+    try:
+        for inset in (0.12, 0.06, 0.00):
+            mc.MODULE_CROP_DEPTH_INSET_FRAC = inset
+            keys[inset] = [c.module_key for c in
+                           mc.module_crops_from_mask(mask, gsd_m_per_px=GSD)]
+    finally:
+        mc.MODULE_CROP_DEPTH_INSET_FRAC = orig
+
+    assert keys[0.12] == keys[0.06] == keys[0.00]
+    assert keys[0.12], "the fixture produced no crops — the test proves nothing"
+
+
+def test_the_inset_DOES_change_the_crop_depth():
+    """Anti-vacuity on the test above: identity is stable BECAUSE only the depth
+    moves, not because the constant does nothing."""
+    import ml.inference.solar.thermal.module_crops as mc
+
+    mask = _one_row()
+    orig = mc.MODULE_CROP_DEPTH_INSET_FRAC
+    try:
+        mc.MODULE_CROP_DEPTH_INSET_FRAC = 0.12
+        shallow = mc.module_crops_from_mask(mask, gsd_m_per_px=GSD)[0].h
+        mc.MODULE_CROP_DEPTH_INSET_FRAC = 0.06
+        deeper = mc.module_crops_from_mask(mask, gsd_m_per_px=GSD)[0].h
+    finally:
+        mc.MODULE_CROP_DEPTH_INSET_FRAC = orig
+
+    assert deeper > shallow
+
+
+def test_the_inset_is_the_shipped_value():
+    """🔑 Pins the DECISION, not the arithmetic.
+
+    0.12 discarded a third of every module's depth to trim a ground-coupled
+    sliver that a visible-light ruler says is not there — the mask under-runs the
+    glass by 23 cm per side at the 0.6 threshold, it never runs loose.
+
+    ⛔ And it pins the ceiling. Do not continue to 0.00: ground rejections triple
+    (110 -> 391 over 1,553 modules) and the conditional keep rate finally moves,
+    which is a gate being overwhelmed rather than a detector improving."""
+    from ml.inference.solar.thermal.module_crops import MODULE_CROP_DEPTH_INSET_FRAC
+
+    assert MODULE_CROP_DEPTH_INSET_FRAC == 0.06
+
+
+def test_the_pitch_axis_is_never_inset():
+    """The long axis borders the NEXT MODULE, not ground. Insetting it would open
+    a gap between adjacent crops and lose whatever falls in it."""
+    import ml.inference.solar.thermal.module_crops as mc
+
+    mask = _one_row()
+    crops = mc.module_crops_from_mask(mask, gsd_m_per_px=GSD)
+    # Against the row's OWN measured long side, not the fixture's drawn width:
+    # minAreaRect reports 599.0 for a 600 px span (pixel edges vs centres), and
+    # pinning my own fixture number would test the fixture, not the invariant.
+    rects = mc.plausible_rows(mc._row_rects(mask), GSD)
+    long_side = max(max(r[1]) for r in rects)
+
+    assert sum(c.w for c in crops) == pytest.approx(long_side, rel=1e-9), (
+        "the crops no longer tile the row's long axis exactly")
+
