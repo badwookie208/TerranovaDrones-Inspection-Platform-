@@ -113,7 +113,48 @@ _ROW_DEPTH_MAX_FRAC = 1.6
 #: is NOT inset (it borders adjacent modules, not ground). With the 0.6 threshold
 #: doing the primary work this could likely be reduced/removed — confirm on a
 #: re-detect before touching it.
-MODULE_CROP_DEPTH_INSET_FRAC = 0.12
+#:
+#: 🔴 **0.12 -> 0.06, measured 2026-08-26.** The paragraph above says the 0.6
+#: segmenter threshold does "the primary work" and this is a "modest secondary
+#: trim", and asks for exactly this change: *"could likely be reduced/removed —
+#: confirm on a re-detect before touching it."* Confirmed, three ways:
+#:
+#: * **There is no sliver to trim.** A ruler built from the VISIBLE imagery —
+#:   glass is unambiguous in RGB, and the along-row module pitch in the same
+#:   image calibrates it, so no registration and no intrinsics — puts the glass
+#:   at 2.20 m across the row. The 0.6 thermal mask sits at 1.735 m, i.e. **23 cm
+#:   INSIDE the glass on each side**. The mask under-runs the module at every
+#:   threshold >= 0.20; it never runs loose.
+#: * **So the inset was compounding an under-run, not correcting an over-run.**
+#:   At 0.12 the crop kept **1.60 m of a ~2.20 m module — a third of every
+#:   module's depth discarded**. At 0.06 it keeps 1.85 m.
+#: * **The recovered pixels are module, not shadow.** Paired on `module_key`
+#:   (identical across insets, see below) over 1,553 modules: 22 new keeps, 9
+#:   lost. Re-measuring dT against a PANEL-ONLY baseline — pixels within +-5 K of
+#:   the frame panel median, excluding inter-row shadow and sunlit ground — the
+#:   new keeps do not move (12.8 -> 12.9 K, shrink 0.0) and **22 of 22 stay above
+#:   the IEC 10 K floor.** A shadow-baseline artifact shrinks under that test;
+#:   these do not.
+#:
+#: 🔑 **Why this layer and not the segmenter threshold.** The 13% pitch error is
+#: mask erosion, and the obvious fix is to lower the 0.6 threshold — but that was
+#: measured and REFUSED. It moves the mask, so on the 21 verified bare-desert
+#: tiles in `permian_modules_v1` a 0.30 threshold grows a phantom panel row where
+#: 0.60 grows none; it re-keys `module_id` for 22% of crops and with it 1,275
+#: adjudications; and its apparent recall gain was a denominator move (conditional
+#: on the head firing, the keep rate FELL 11.73% -> 10.99%). This constant moves
+#: the CROP: **module count and `module_key` are bit-identical at 0.12 / 0.06 /
+#: 0.00 (1,553 each)**, so it cannot invent a row on bare ground and cannot
+#: re-point a single label.
+#:
+#: ⚠️ It is not free. Ground rejections rise 110 -> 184 and crops over the #692
+#: fabricated-fraction gate rise 13.8% -> 15.1%, because a module's true edge IS
+#: ground-coupled and a deeper crop reaches further off-frame. Those are caught
+#: by gates that exist; the 9 lost keeps are the real cost and are unexplained.
+#: ⛔ Do NOT continue to 0.00 on this evidence — ground rejections triple (391)
+#: and the conditional keep rate finally moves, which is the shape of a gate
+#: being overwhelmed rather than a detector improving.
+MODULE_CROP_DEPTH_INSET_FRAC = 0.06
 
 
 @dataclass(frozen=True)
@@ -347,19 +388,62 @@ def estimate_row_period_px(
 
 def derive_pitch_px(rects: list[tuple],
                     module_dims: Optional[tuple[float, float]] = None,
+                    gsd_m_per_px: Optional[float] = None,
                     ) -> Optional[float]:
-    """Module pitch along a row, in px, from the frame's own geometry.
+    """Module pitch along a row, in px.
 
-    Uses the **median** row depth across the frame: an individual row clipped at
-    the frame edge reports a depth smaller than a module and would drag the pitch
-    down with it.
+    🔴 **PREFERS THE GSD, because the along-row pitch is not foreshortened and the
+    row's depth is.** A module is ``short_m`` wide along the row and the ground
+    sample distance converts that to pixels directly: ``short_m / gsd``. That is
+    a fact about the hardware and the altitude, and a tracker rotating underneath
+    the aircraft cannot change it.
 
-    Expects ``rects`` already filtered by :func:`plausible_rows` — the median is
-    only a defence against *some* rows being wrong, never against all of them.
+    The depth-derived form below — ``row_depth x (short_m / long_m)`` — is what
+    this function used to do unconditionally, and it is the FALLBACK now. It
+    scales the row's measured DEPTH by the module aspect ratio, so on a
+    single-axis tracker it inherits the ``cos(tilt)`` foreshortening of an axis
+    the answer does not lie on. It derives an un-foreshortened quantity from a
+    foreshortened one, which is the bug.
+
+    Measured 2026-08-26 over 193 block-087 rows (a tracker site, ~21 deg
+    off-nadir), against the period independently present in each row's own
+    thermal profile:
+
+    | pitch source                | p50 px | ratio to the measured period |
+    |-----------------------------|--------|------------------------------|
+    | ``row_depth`` (the old form) | 32.1   | **0.867**                    |
+    | ``short_m / gsd`` (this)     | 37.5   | **0.987**                    |
+
+    ⚠️ The residual is not fully explained: derived/GSD is 0.855, implying ~31 deg
+    off-nadir where `site.toml` records ~21. Mask under-run is the likely
+    remainder (`measured_over_expected` 0.646), so treat cos(tilt) as the
+    dominant term rather than the whole story.
+
+    ⛔ **The measured period is NOT used as the pitch**, deliberately.
+    `estimate_row_period_px`'s confidence detects low-frequency power rather than
+    periodicity: measured 2026-08-26, a plain linear **+2 K gradient across a row
+    with no module gaps at all scores 0.925** and inflates the module count 74%.
+    A thermal gradient along a panel row — sun angle, soiling, one hot end — is
+    the ordinary case, so that gate cannot be trusted to slice a row.
+
+    ``gsd_m_per_px`` may be ``None`` on the hand-crafted and Terra paths; the
+    depth-derived fallback keeps those working exactly as before.
 
     Returns ``None`` when there is nothing to measure — the caller must not
     invent a default. A wrong pitch silently mis-slices every module in the frame.
     """
+    short_m, long_m = _dims(module_dims)
+    if gsd_m_per_px and gsd_m_per_px > 0:
+        pitch = short_m / float(gsd_m_per_px)
+        if np.isfinite(pitch) and pitch >= 2.0:
+            return float(pitch)
+        # An implausible GSD is a broken frame, not a reason to invent a pitch;
+        # fall through to the row's own geometry rather than returning nonsense.
+        logger.warning(
+            "gsd_m_per_px=%s gives a module pitch of %.2f px, which cannot be a "
+            "module; falling back to the row-depth derivation",
+            gsd_m_per_px, pitch,
+        )
     if not rects:
         return None
     depths = np.array([min(r[1]) for r in rects], dtype=float)
@@ -367,7 +451,6 @@ def derive_pitch_px(rects: list[tuple],
     if depths.size == 0:
         return None
     row_depth = float(np.median(depths))
-    short_m, long_m = _dims(module_dims)
     return row_depth * (short_m / long_m)
 
 
@@ -389,7 +472,7 @@ def module_crops_from_mask(mask: np.ndarray,
     exactly that).
     """
     rects = plausible_rows(_row_rects(mask), gsd_m_per_px)
-    pitch = derive_pitch_px(rects, module_dims)
+    pitch = derive_pitch_px(rects, module_dims, gsd_m_per_px)
     if pitch is None or pitch < 2.0:
         if rects:
             logger.warning(
