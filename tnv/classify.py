@@ -130,7 +130,10 @@ class ClassifiedAnomaly:
     class_slug: str
     class_name: str
     severity: str
-    confidence: float                  # 0.0 to 1.0
+    #: 0.0 to 1.0, or None when `class_source == "inspector"` — an inspector's
+    #: judgement is not a probability, and the model's number was computed for
+    #: the class it chose, not the one the human did.
+    confidence: Optional[float]
     recommended_action: str
     production_derate: float           # 0..1, fraction of module/string output lost
     address: str                       # Human-readable: "INV-03 / STR-12 / MOD-08"
@@ -151,6 +154,46 @@ class ClassifiedAnomaly:
     # anomalies.json files written before this PR (deserialiser treats
     # missing key as None — same posture as PR #79's review_state).
     prior_run_match: Optional[dict] = None
+    # --- Operator verdicts (D-BD3, 2026-08-25). Stamped by tnv.verdicts.
+    #: The inspector's verdict for this finding: "confirmed" / "rejected" /
+    #: "unsure". None = nobody has adjudicated it, which is NOT "the model was
+    #: right" — it is "nobody looked".
+    verdict: Optional[str] = None
+    #: The class the inspector chose, when they chose one. None on a rejection
+    #: (a rejection says what a thing is NOT) and on a confirmation that did not
+    #: reclassify.
+    verdict_class: Optional[str] = None
+    #: 🔴 What the MODEL said, kept when a verdict overrode it. None means no
+    #: override happened, so `class_slug` is still the model's own answer. The
+    #: model's answer is never overwritten in place — the report shows both, and
+    #: an audit has to be able to ask what the detector said before a human
+    #: touched it.
+    model_class_slug: Optional[str] = None
+    #: Where `class_slug` came from: "model" (the default, unchanged behaviour)
+    #: or "inspector". 🔴 Load-bearing for the customer exports: when it reads
+    #: "inspector", `confidence` is None, because the model's probability was
+    #: computed for a different class and does not transfer to a human's
+    #: judgement.
+    class_source: str = "model"
+    #: Which physical module this observation is of — `frame_key:module_key`,
+    #: carried through from `RawAnomaly`.
+    #:
+    #: 🔴 It exists here to be a JOIN KEY THAT SURVIVES A DETECT RE-RUN.
+    #: `detection_id` is a `uuid4` minted per run; measured on a 60-frame re-run
+    #: of block 087, **0 of 102** detection ids survived and **101 of 101**
+    #: module ids did (`frame_key` is content-addressed from the frame's sha256).
+    #: Every one-click flow re-runs detect before analyse, so without this an
+    #: operator's verdicts orphan completely.
+    #:
+    #: ⚠️ It was already on `RawAnomaly` and was being folded into `address` and
+    #: dropped — `_build_address` consumes it and nothing carried the value
+    #: itself across. Per-OBSERVATION, not per-module: the same physical module
+    #: seen in five frames has five of these.
+    module_id: Optional[str] = None
+    #: When the inspector decided, from `review_queue`'s per-decision stamp.
+    #: None on verdicts recorded before that stamping shipped — absent, never
+    #: invented.
+    verdict_decided_at_utc: Optional[str] = None
     # Anomaly clustering (highest-ROI item from the 2026-06-05
     # three-perspective evaluation) — stamped by tnv.cluster.cluster_anomalies
     # when the analyze pipeline groups co-located same-class anomalies.
@@ -314,6 +357,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             recommended_action=cfg["default_action"],
             production_derate=cfg["production_derate"],
             address=_build_address(raw),
+            module_id=raw.module_id,
             rgb_thumbnail=raw.rgb_thumbnail,
             thermal_thumbnail=raw.thermal_thumbnail,
             priority=severity_to_priority(cfg["severity"]),
@@ -364,6 +408,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 recommended_action=cfg["default_action"],
                 production_derate=cfg["production_derate"],
                 address=_build_address(raw),
+            module_id=raw.module_id,
                 rgb_thumbnail=raw.rgb_thumbnail,
                 thermal_thumbnail=raw.thermal_thumbnail,
                 priority=severity_to_priority(cfg["severity"]),
@@ -382,6 +427,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
         recommended_action="Manual review of thermal + RGB tile pair",
         production_derate=0.0,
         address=_build_address(raw),
+        module_id=raw.module_id,
         rgb_thumbnail=raw.rgb_thumbnail,
         thermal_thumbnail=raw.thermal_thumbnail,
         priority=severity_to_priority("Low"),

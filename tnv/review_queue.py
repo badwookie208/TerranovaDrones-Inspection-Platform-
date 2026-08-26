@@ -34,6 +34,7 @@ committed, ADR-0032).
 
 import dataclasses
 import json
+import logging
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -96,6 +97,8 @@ def queue_sort_key(item: "ReviewItem") -> tuple:
 
 
 from tnv.classify import MONITOR_CLASS_SLUG as _MONITOR_CLASS_SLUG
+
+logger = logging.getLogger(__name__)
 
 TRIGGER_ALL_DELTA_T_RANKED = "hotspots_first_delta_t_ranked"
 
@@ -169,6 +172,16 @@ class ReviewItem:
     pattern_hint: Optional[str] = None
     model_version: Optional[str] = None
     head_key: Optional[str] = None
+    #: Which sub-string band the geometry rule measured — "one_third",
+    #: "two_thirds" or "half_cut" — on `head_key="submodule"` items only.
+    #:
+    #: 🔴 The adjudicator needs this, and it is the entire reason emission was
+    #: turned on. `pattern_hint` is the coarse `sub_string` for all three bands,
+    #: so without this field a verdict cannot say WHICH variant was confirmed —
+    #: and `two_thirds` and `half_cut` have never had a verdict at all. Carrying
+    #: the band as far as `solar_detections.json` and stopping there would have
+    #: shipped the feature while withholding its only product.
+    submodule_band: Optional[str] = None
     #: ``[x_min, y_min, x_max, y_max]`` in the thumbnail's own 256x256 CROP
     #: pixels — where the head actually fired inside the module. The panel draws
     #: it over the thermal crop so the adjudicator judges the feature the MODEL
@@ -448,6 +461,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
         pattern_hint=sd.get("pattern_hint"),
         model_version=sd.get("model_version"),
         head_key=sd.get("head_key"),
+        submodule_band=sd.get("submodule_band"),
         defect_bbox_crop_px=_bbox_crop_px(sd.get("defect_bbox_crop_px")),
         source_frame_name=_frame_name(sd.get("source_frame_name")),
         artifact_score=_to_float(sd.get("artifact_score")),
@@ -821,6 +835,56 @@ def decision_intervals_s(adjudications: dict[str, dict]) -> list:
     return [(b - a).total_seconds() for a, b in zip(stamps, stamps[1:])]
 
 
+def module_ids_by_detection(site_dir: str | Path) -> dict[str, str]:
+    """`{detection_id -> module_id}` from ``analysis/solar_detections.json``.
+
+    Empty when the file is absent or holds no module ids — the Terra and
+    hand-crafted paths never write one.
+    """
+    data = _read_json(Path(site_dir) / "analysis" / "solar_detections.json")
+    if not isinstance(data, list):
+        return {}
+    out = {}
+    for rec in data:
+        if not isinstance(rec, dict):
+            continue
+        did, mid = rec.get("detection_id"), rec.get("module_id")
+        if did and mid:
+            out[str(did)] = str(mid)
+    return out
+
+
+def stamp_module_ids(adjudications: dict, index: dict) -> dict:
+    """Carry a re-run-survivable join key onto each verdict.
+
+    🔴 **`detection_id` is `uuid4`, minted fresh by every detect run.** Measured
+    on a 60-frame re-run of block 087: **0 of 102** detection ids survived, while
+    **101 of 101** `module_id`s did — it is `frame_key:module_key`, and
+    `frame_key` is content-addressed from the frame's own sha256. Since `tnv
+    run`, the GUI Process worker and `full_pipeline_worker` all re-run detect
+    immediately before analyse, a `detection_id`-only join orphans 100% of
+    verdicts in every one-click flow.
+
+    Stamped HERE rather than at each call site, for the reason
+    `_combine_model_versions` gives about its own mandatory argument: a
+    convention you must remember is a convention that gets forgotten.
+
+    ⚠️ An existing `module_id` is never overwritten. The stamp records which
+    module the operator was LOOKING AT; a later detect run that re-keys the crop
+    grid (the pending registration fix does exactly that) must not silently
+    rewrite that history.
+    """
+    out = {}
+    for did, rec in (adjudications or {}).items():
+        rec = dict(rec) if isinstance(rec, dict) else rec
+        if isinstance(rec, dict) and not rec.get("module_id"):
+            mid = index.get(str(did))
+            if mid:
+                rec["module_id"] = mid
+        out[did] = rec
+    return out
+
+
 def save_adjudications(
     site_dir: str | Path,
     adjudications: dict[str, dict],
@@ -862,6 +926,15 @@ def save_adjudications(
     adjudications = stamp_decision_times(
         load_adjudications(site_dir), adjudications, updated_at_utc,
     )
+    # ...and the join key that survives a detect re-run. Best-effort: a missing
+    # or unreadable solar_detections.json must never cost a save of irreplaceable
+    # human judgement.
+    try:
+        adjudications = stamp_module_ids(
+            adjudications, module_ids_by_detection(site_dir))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not stamp module ids onto adjudications for %s",
+                       site_dir, exc_info=True)
 
     payload = {
         "schema_version": REVIEW_QUEUE_SCHEMA_VERSION,
@@ -939,6 +1012,8 @@ __all__ = [
     "capture_review_queue",
     "load_review_queue",
     "load_adjudications",
+    "module_ids_by_detection",
+    "stamp_module_ids",
     "save_adjudications",
     "summarize_verdicts",
     "summarize_adjudications",

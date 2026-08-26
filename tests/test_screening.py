@@ -9,7 +9,10 @@ from __future__ import annotations
 import pytest
 
 from tnv.screening import (
+    DELIVERABLE_STAGES,
     FORBIDDEN_FIELDS,
+    assert_deliverable_stage,
+    is_deliverable_stage,
     ScreeningClaimError,
     ScreeningEntry,
     assert_no_money_or_count,
@@ -21,10 +24,16 @@ from tnv.screening import (
 _NLF = ["cracked glass — no detector exists for this class",
         "junction-box faults — never produced by any flight"]
 
+#: What block 087's findings actually carry. The whole product ships
+#: `-candidate` detections under a narrower claim, so the fixture must be one.
+_CANDIDATE_MV = "hotspot_unet-0.4.0-candidate+segment:module_segmenter-0.2.0-prod"
+_SCAFFOLD_MV = "submodule_geometry-0.1.0-scaffold+segment:module_segmenter-0.2.0-prod"
+
 
 def _entry(rank=1, **kw):
     base = dict(
-        rank=rank, detection_id=f"d{rank}", verdict_class="single_cell_hotspot",
+        rank=rank, detection_id=f"d{rank}", model_version=_CANDIDATE_MV,
+        verdict_class="single_cell_hotspot",
         delta_t_c=12.5, lat=31.9, lon=-102.1, address="INV-03 / STR-12",
         recommended_action="inspect", thermal_thumbnail=None,
     )
@@ -90,10 +99,10 @@ def _fixtures():
         "d": {"verdict": "unsure", "verdict_class": None},
     }
     dets = {
-        "a": {"artifact_score": 0.40, "delta_t_c": 9.0},
-        "b": {"artifact_score": 0.05, "delta_t_c": 15.0},
-        "c": {"artifact_score": 0.01, "delta_t_c": 20.0},
-        "d": {"artifact_score": 0.02, "delta_t_c": 18.0},
+        "a": {"artifact_score": 0.40, "delta_t_c": 9.0, "model_version": _CANDIDATE_MV},
+        "b": {"artifact_score": 0.05, "delta_t_c": 15.0, "model_version": _CANDIDATE_MV},
+        "c": {"artifact_score": 0.01, "delta_t_c": 20.0, "model_version": _CANDIDATE_MV},
+        "d": {"artifact_score": 0.02, "delta_t_c": 18.0, "model_version": _CANDIDATE_MV},
     }
     return adj, dets, {}
 
@@ -117,7 +126,8 @@ def test_ordering_is_most_likely_real_first():
 def test_unscored_entries_sort_LAST_not_first():
     """`None` is 'never scored', not 'certainly real'."""
     adj = {"x": {"verdict": "confirmed"}, "y": {"verdict": "confirmed"}}
-    dets = {"x": {"artifact_score": None}, "y": {"artifact_score": 0.9}}
+    dets = {"x": {"artifact_score": None, "model_version": _CANDIDATE_MV},
+            "y": {"artifact_score": 0.9, "model_version": _CANDIDATE_MV}}
     out = rank_confirmed(adj, dets, {}, top_n=10)
     assert [e.detection_id for e in out] == ["y", "x"]
 
@@ -134,8 +144,10 @@ def test_an_adjudication_with_no_detection_is_skipped():
 
 def test_heavily_fabricated_crops_can_be_excluded():
     adj = {"x": {"verdict": "confirmed"}, "y": {"verdict": "confirmed"}}
-    dets = {"x": {"artifact_score": 0.1, "crop_fabricated_fraction": 0.60},
-            "y": {"artifact_score": 0.2, "crop_fabricated_fraction": 0.01}}
+    dets = {"x": {"artifact_score": 0.1, "crop_fabricated_fraction": 0.60,
+                  "model_version": _CANDIDATE_MV},
+            "y": {"artifact_score": 0.2, "crop_fabricated_fraction": 0.01,
+                  "model_version": _CANDIDATE_MV}}
     out = rank_confirmed(adj, dets, {}, top_n=10, max_fabricated_fraction=0.05)
     assert [e.detection_id for e in out] == ["y"]
 
@@ -144,7 +156,8 @@ def test_UNMEASURED_fabrication_is_kept_not_dropped():
     """The field postdates most existing adjudications. Dropping every `None`
     would empty the list — absent is not 'known bad'."""
     adj = {"x": {"verdict": "confirmed"}}
-    dets = {"x": {"artifact_score": 0.1, "crop_fabricated_fraction": None}}
+    dets = {"x": {"artifact_score": 0.1, "crop_fabricated_fraction": None,
+                  "model_version": _CANDIDATE_MV}}
     out = rank_confirmed(adj, dets, {}, top_n=10, max_fabricated_fraction=0.05)
     assert [e.detection_id for e in out] == ["x"]
 
@@ -218,3 +231,141 @@ def test_write_produces_both_files_and_the_readme_says_it_IS_deliverable(tmp_pat
     # exports. This one must not be mistaken for that.
     assert "this IS for the customer" in readme
     assert "does NOT claim" in readme
+
+
+# --------------------------------------------------------------------------- #
+# the model-STAGE gate
+#
+# 🔴 Until 2026-08-25 `rank_confirmed`'s only eligibility test was
+# `verdict == "confirmed"`. A confirmed `-scaffold` candidate was therefore
+# eligible for a customer document, held back only by `artifact_score=None`
+# sorting unscored last — a sort order, not a gate.
+#
+# 🔑 A HUMAN VERDICT IS NOT A STAGE. The operator answers "is this thermal
+# feature real?", which is not the same question as "was this produced by a
+# component whose constants were chosen to ship?".
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("mv,ok", [
+    (_CANDIDATE_MV, True),
+    ("uniform_anomaly-0.1.0-prod+segment:module_segmenter-0.2.0-prod", True),
+    ("hotspot_unet-0.4.0-shadow", True),
+    (_SCAFFOLD_MV, False),
+    ("submodule_geometry-0.1.0-scaffold", False),
+    # 🔴 The scaffold is the UPSTREAM component here. A candidate head fed by a
+    # scaffold segmenter is not deliverable — the segmenter chose which pixels
+    # the head ever saw.
+    ("hotspot_unet-0.4.0-candidate+segment:module_segmenter-0.2.0-scaffold", False),
+    ("hotspot_unet-0.4.0-candidate+refine:pattern_classifier-0.1.0-scaffold", False),
+])
+def test_every_component_is_checked_not_just_the_first(mv, ok):
+    assert is_deliverable_stage(mv) is ok
+
+
+@pytest.mark.parametrize("mv", [None, "", "   ", "hotspot_unet-0.4.0",
+                                "hotspot_unet-0.4.0-experimental", "garbage"])
+def test_an_UNRECOGNISED_or_MISSING_stage_fails_CLOSED(mv):
+    """🔴 The opposite default from `crop_fabricated_fraction`, on purpose.
+
+    An unmeasured fabrication fraction is KEPT because the field postdates most
+    adjudications and dropping every None would empty the list. A stage is not
+    like that: `model_version` has been mandatory on every record since the
+    initial commit, so absent means "I cannot tell what produced this" — and
+    that must never read as "send it to the customer". An allow-list also means
+    a stage nobody has thought of yet is refused rather than admitted."""
+    assert is_deliverable_stage(mv) is False
+
+
+def test_a_confirmed_SCAFFOLD_finding_is_not_eligible():
+    """The gate itself, through the ranking path."""
+    adj = {"good": {"verdict": "confirmed"}, "scaf": {"verdict": "confirmed"}}
+    dets = {"good": {"artifact_score": 0.1, "model_version": _CANDIDATE_MV},
+            "scaf": {"artifact_score": 0.01, "model_version": _SCAFFOLD_MV}}
+
+    out = rank_confirmed(adj, dets, {}, top_n=10)
+
+    # 🔑 Note "scaf" has the BETTER score, so a ranking that ignored the stage
+    # would put it FIRST, not last.
+    assert [e.detection_id for e in out] == ["good"]
+
+
+def test_CANDIDATE_findings_still_ship____the_product_depends_on_it():
+    """🔴 The anti-over-tightening test. `_is_publishable_model_version` requires
+    every component to be `-prod`; using it here would empty the deliverable —
+    measured, block 087's 5,834 findings are ALL `hotspot_unet-0.4.0-candidate`
+    — and it would empty it SILENTLY, rendering as "No findings were confirmed
+    in this review"."""
+    from tnv.detect import _is_publishable_model_version
+
+    assert _is_publishable_model_version(_CANDIDATE_MV) is False
+    assert is_deliverable_stage(_CANDIDATE_MV) is True
+
+    adj = {"x": {"verdict": "confirmed"}}
+    dets = {"x": {"artifact_score": 0.1, "model_version": _CANDIDATE_MV}}
+    assert len(rank_confirmed(adj, dets, {}, top_n=10)) == 1
+
+
+def test_the_withholding_is_LOGGED_not_silent(caplog):
+    """🔴 If the gate removed everything, the document would render "No findings
+    were confirmed in this review" — which is FALSE. Findings were confirmed and
+    then withheld, and those are different statements. The count stays out of the
+    customer document (it is a count) and goes to the operator."""
+    import logging
+
+    adj = {"s1": {"verdict": "confirmed"}, "s2": {"verdict": "confirmed"}}
+    dets = {"s1": {"model_version": _SCAFFOLD_MV},
+            "s2": {"model_version": _SCAFFOLD_MV}}
+
+    with caplog.at_level(logging.WARNING, logger="tnv.screening"):
+        out = rank_confirmed(adj, dets, {}, top_n=10)
+
+    assert out == []
+    assert "withheld" in caplog.text
+    assert "2" in caplog.text
+
+
+def test_the_WRITE_path_refuses_independently(tmp_path):
+    """🔴 The second layer. `rank_confirmed` filters, but a caller can build
+    entries by hand and hand them straight to the writer — and a filter only one
+    of two entry points applies is not a gate. This one RAISES, matching
+    `assert_no_money_or_count`."""
+    with pytest.raises(ScreeningClaimError, match="scaffold"):
+        write_screening_export(
+            tmp_path, [_entry(model_version=_SCAFFOLD_MV)],
+            site_name="S", flight_date="2026-08-25",
+            not_looked_for=_NLF, reviewed_count=10,
+        )
+    assert not (tmp_path / "deliverable_unpublishable").exists()
+
+
+def test_the_write_gate_runs_BEFORE_anything_is_written(tmp_path):
+    """A file that exists is a file that can be sent — same rule as the money
+    gate, and the stage check must sit on the same side of the write."""
+    with pytest.raises(ScreeningClaimError):
+        write_screening_export(
+            tmp_path, [_entry(1), _entry(2, model_version=None)],
+            site_name="S", flight_date="2026-08-25",
+            not_looked_for=_NLF, reviewed_count=10,
+        )
+    assert not (tmp_path / "deliverable_unpublishable").exists()
+
+
+def test_model_version_is_REQUIRED_on_an_entry():
+    """No default: a row that cannot say what produced it is exactly the row
+    that must not be exported, and a default lets a caller build one by
+    forgetting."""
+    with pytest.raises(TypeError):
+        ScreeningEntry(
+            rank=1, detection_id="d1", verdict_class=None, delta_t_c=1.0,
+            lat=None, lon=None, address=None, recommended_action=None,
+            thermal_thumbnail=None,
+        )
+
+
+def test_the_allow_list_is_not_empty():
+    """Anti-vacuity: an empty DELIVERABLE_STAGES would make every entry fail the
+    gate and every test above pass for the wrong reason."""
+    assert DELIVERABLE_STAGES
+    assert "candidate" in DELIVERABLE_STAGES
+    assert "scaffold" not in DELIVERABLE_STAGES
+

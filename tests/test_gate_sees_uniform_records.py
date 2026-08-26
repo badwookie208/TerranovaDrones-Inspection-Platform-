@@ -88,3 +88,80 @@ def test_the_head_key_audit_also_sees_uniform():
     audit_pos = src.index("by_head_key_audit")
     assert extend_pos < audit_pos, (
         "the detection audit counts by head_key before uniform records exist")
+
+
+# --------------------------------------------------------------------------- #
+# ...and so must detect_summary.json — fixed 2026-08-25
+#
+# 🔴 The ORDER fix above landed on the audit EVENT. The summary FILE kept a
+# hand-written three-key dict — hotspot / pattern / soiling — so `uniform` was
+# never reported there at all, no matter when it ran. `frontend/report.py`
+# renders those counts as pills, so a run whose entire deliverable was 7 uniform
+# outages showed three zeroes and nothing else.
+#
+# 🔑 The generator: an ordering bug and an enumeration bug produce the SAME
+# symptom, and fixing the first makes the second harder to see, because the
+# obvious explanation is now accounted for.
+# --------------------------------------------------------------------------- #
+
+def _rec(head_key, model_version="hotspot_unet-0.4.0-candidate"):
+    from shapely.geometry import Point
+
+    from ml.inference.solar.thermal.record import SolarDetection
+
+    return SolarDetection(
+        tenant_id="t", mission_id="m", site_id="s", source_type="rjpeg_frame",
+        geometry=Point(-102.0, 31.9), delta_t_c=8.0, confidence=0.5,
+        pattern_hint="single_cell", model_version=model_version,
+        head_key=head_key, extraction_provenance={},
+    )
+
+
+def test_the_summary_counts_uniform_records():
+    """🔴 The regression itself, through the SHIPPED function. Before the fix
+    this key was absent from the dict entirely."""
+    from tnv.detect import _by_head_key_summary
+
+    out = _by_head_key_summary([_rec("uniform"), _rec("uniform"), _rec("hotspot")])
+
+    assert out["uniform"] == 2
+    assert out["hotspot"] == 1
+
+
+def test_the_summary_reports_every_head_that_can_emit_a_record():
+    """Derived from the record's own closed set, so a component that can emit
+    cannot be added without appearing here."""
+    from ml.inference.solar.thermal.record import _VALID_HEAD_KEYS
+    from tnv.detect import _by_head_key_summary
+
+    assert set(_by_head_key_summary([])) == set(_VALID_HEAD_KEYS)
+    for key in ("uniform", "submodule"):
+        assert key in _VALID_HEAD_KEYS
+
+
+def test_the_summary_dict_actually_CALLS_the_helper():
+    """🔴 The carry, not the classification.
+
+    Every other test here exercises `_by_head_key_summary` directly, and all of
+    them pass while `detect_summary.json` goes on building its own hand-written
+    dict — which is exactly the state this fix found the code in. That mutant
+    survived until this test existed."""
+    src = _run_src()
+
+    assert '"by_head_key": _by_head_key_summary(' in src, (
+        "the summary is not built by the helper; check what it enumerates "
+        "instead — a hand-written list is what dropped `uniform`")
+
+
+def test_a_head_that_found_nothing_reports_ZERO_not_nothing():
+    """Every valid key present with an explicit 0, so "found nothing" stays
+    distinguishable from "never counted". A dict built only from the records
+    present collapses those two into the same output — which is precisely how
+    `uniform` went unnoticed."""
+    from tnv.detect import _by_head_key_summary
+
+    out = _by_head_key_summary([_rec("hotspot")])
+
+    assert out["uniform"] == 0
+    assert out["submodule"] == 0
+    assert "uniform" in out and "submodule" in out

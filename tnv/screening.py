@@ -24,7 +24,14 @@ double-gated server-side, and a screening pilot does not need that door opened.
   a caller cannot omit the disclosure by forgetting it;
 * **"the worst" faults** — these are the highest-RANKED entries in a list the
   model was able to produce. "Worst" is a completeness claim wearing a
-  superlative, so the renderer never uses it.
+  superlative, so the renderer never uses it;
+* **that a human verdict promotes a component** — 🔴 added 2026-08-25. Until
+  then `verdict == "confirmed"` was the ONLY eligibility test, so a confirmed
+  `-scaffold` candidate was eligible for this document; the only thing holding
+  it back was that `artifact_score=None` sorts unscored last, which is a sort
+  order and not a gate. The operator answers *"is this thermal feature real?"*,
+  which is not *"was this produced by a component whose constants were chosen to
+  ship?"*. :data:`DELIVERABLE_STAGES` answers the second, at both entry points.
 """
 
 from __future__ import annotations
@@ -41,6 +48,30 @@ logger = logging.getLogger(__name__)
 #: exports — true of those, and NOT true of this document, which is deliberately
 #: deliverable under narrower claims. Two artefacts, two statements.
 SCREENING_SUBDIR = "screening"
+
+#: Model stages a screening entry may carry. An ALLOW-LIST, checked per
+#: "+"-joined component, and anything unrecognised is REFUSED.
+#:
+#: 🔴 This is deliberately NOT `tnv.detect._is_publishable_model_version`. That
+#: requires every component to be `-prod`, and the whole premise of this
+#: deliverable (D-SP2) is that it ships `-candidate` detections under a narrower
+#: claim: a human confirmed each one. Gating on publishability would empty the
+#: list — measured: block 087's 5,834 findings are all
+#: `hotspot_unet-0.4.0-candidate` — and it would empty it SILENTLY, rendering as
+#: "No findings were confirmed in this review".
+#:
+#: What is excluded is `-scaffold`: constants "chosen to MAKE A MEASUREMENT, not
+#: to ship", in the words of the one component that carries it. A human verdict
+#: on a scaffold candidate does not mean what a verdict on a trained detector's
+#: output means — measured 2026-08-25, the sub-string rule's own candidates sit
+#: on crops that are frequently two adjacent modules, so the operator may be
+#: confirming a feature that belongs to a module they were not shown.
+#:
+#: ⛔ Do NOT "tighten" this into an allow-list of role prefixes (`refine:`,
+#: `segment:`) — an unrecognised role would then be skipped, and a skipped
+#: component is an ungated one. Same lesson, same words, as
+#: `_is_publishable_model_version`.
+DELIVERABLE_STAGES: frozenset = frozenset({"candidate", "shadow", "prod"})
 
 #: Fields that would turn a triage list into a loss estimate or a census. Checked
 #: by NAME across every outbound row: the pipeline populates these by default, so
@@ -59,6 +90,25 @@ FORBIDDEN_FIELDS: tuple = (
 )
 
 
+def is_deliverable_stage(model_version: Optional[str]) -> bool:
+    """True iff every component of ``model_version`` is staged for delivery.
+
+    Fails CLOSED. ``None``, an empty string, or a component whose stage is not
+    in :data:`DELIVERABLE_STAGES` all return False: "I cannot tell what produced
+    this" must never read as "send it to the customer".
+    """
+    if not model_version or not model_version.strip():
+        return False
+    for component in model_version.split("+"):
+        # Strip any "<role>:" prefix; rpartition yields ("", "", component) when
+        # there is no ":", so an unprefixed component falls through unchanged.
+        _role, _, stage_carrier = component.rpartition(":")
+        stage = stage_carrier.rpartition("-")[2]
+        if stage not in DELIVERABLE_STAGES:
+            return False
+    return True
+
+
 class ScreeningClaimError(RuntimeError):
     """A row carried a field the screening deliverable must never claim.
 
@@ -74,6 +124,11 @@ class ScreeningEntry:
 
     rank: int
     detection_id: str
+    #: What produced the finding, so the write path can re-check the stage
+    #: itself. REQUIRED, with no default: a row that cannot say what produced it
+    #: is exactly the row that must not be exported, and a default would let a
+    #: caller build one by forgetting.
+    model_version: Optional[str]
     verdict_class: Optional[str]
     delta_t_c: Optional[float]
     lat: Optional[float]
@@ -98,6 +153,28 @@ def assert_no_money_or_count(rows: Sequence[dict]) -> None:
                     "neither the recall to support completeness nor a stable "
                     "count (42-64% band). Remove the field; do not zero it."
                 )
+
+
+def assert_deliverable_stage(entries: Sequence["ScreeningEntry"]) -> None:
+    """Raise :class:`ScreeningClaimError` if any entry is not staged for delivery.
+
+    🔴 The SECOND layer, deliberately. :func:`rank_confirmed` filters, but a
+    caller can build ``ScreeningEntry`` objects by hand and hand them straight to
+    :func:`write_screening_export` — and a filter that only one of two entry
+    points applies is not a gate. This one RAISES rather than filtering, matching
+    :func:`assert_no_money_or_count`: at the write boundary, a bad row is a bug
+    in the caller, not something to quietly drop.
+    """
+    for i, e in enumerate(entries):
+        mv = getattr(e, "model_version", None)
+        if not is_deliverable_stage(mv):
+            raise ScreeningClaimError(
+                f"entry {i} ({getattr(e, 'detection_id', '?')}) carries "
+                f"model_version={mv!r}, whose stage is not in "
+                f"{sorted(DELIVERABLE_STAGES)}. A human verdict does not promote "
+                "a component: a scaffold's constants were chosen to make a "
+                "measurement, not to ship."
+            )
 
 
 def rank_confirmed(
@@ -125,11 +202,20 @@ def rank_confirmed(
     existing adjudications, and dropping them all would empty the list.
     """
     eligible = []
+    stage_withheld = 0
     for did, verdict in adjudications.items():
         if verdict.get("verdict") != "confirmed":
             continue
         det = detections.get(did)
         if det is None:
+            continue
+        # 🔴 A HUMAN VERDICT IS NOT A STAGE. `confirmed` was the ONLY test here
+        # until 2026-08-25, so a confirmed `-scaffold` candidate was eligible for
+        # a customer document; the only thing holding it back was that
+        # `artifact_score=None` sorts unscored last, which is a sort order and
+        # not a gate.
+        if not is_deliverable_stage(det.get("model_version")):
+            stage_withheld += 1
             continue
         if max_fabricated_fraction is not None:
             frac = det.get("crop_fabricated_fraction")
@@ -143,12 +229,27 @@ def rank_confirmed(
         ))
     eligible.sort(key=lambda t: (t[0], t[1]))
 
+    if stage_withheld:
+        # 🔴 LOUD, and never a silent shrink. If the stage gate removed
+        # everything, the document would otherwise render "No findings were
+        # confirmed in this review" — which is FALSE: findings were confirmed
+        # and then withheld, and those are different statements. The count stays
+        # out of the customer document (it is a count) and goes to the operator.
+        logger.warning(
+            "%d confirmed finding(s) withheld from the screening export: their "
+            "model stage is not in %s. This is not an error — a scaffold "
+            "component's constants were chosen to make a measurement, not to "
+            "ship. %d remain eligible.",
+            stage_withheld, sorted(DELIVERABLE_STAGES), len(eligible),
+        )
+
     out = []
     for rank, (_unscored, _score, did, verdict, det) in enumerate(eligible[:top_n], 1):
         anom = anomalies.get(did, {})
         out.append(ScreeningEntry(
             rank=rank,
             detection_id=did,
+            model_version=det.get("model_version"),
             verdict_class=verdict.get("verdict_class"),
             delta_t_c=det.get("delta_t_c"),
             lat=anom.get("lat"),
@@ -242,6 +343,7 @@ def write_screening_export(
 
     rows = [asdict(e) for e in entries]
     assert_no_money_or_count(rows)          # before any file exists
+    assert_deliverable_stage(entries)       # ...and so is this
 
     out = Path(site_dir) / "deliverable_unpublishable" / SCREENING_SUBDIR
     out.mkdir(parents=True, exist_ok=True)
@@ -273,7 +375,10 @@ def write_screening_export(
 
 
 __all__ = [
+    "DELIVERABLE_STAGES",
     "FORBIDDEN_FIELDS",
+    "assert_deliverable_stage",
+    "is_deliverable_stage",
     "SCREENING_SUBDIR",
     "ScreeningClaimError",
     "ScreeningEntry",

@@ -154,10 +154,22 @@ class ModuleTrack:
         Worst ΔT wins — a technician dispatches against the most severe reading,
         and averaging ΔT across observations would dilute the very signal that
         drives IEC severity. Ties broken deterministically.
+
+        🔴 ``confidence`` is nullable — a rule-based component reports none — so
+        the tie-break must handle a group that mixes scored and unscored
+        observations. Comparing the raw field would raise ``TypeError`` on
+        ``None < float``, and defaulting None to 0.0 would silently rank an
+        unscored observation below a genuinely 0.0-confidence one. The explicit
+        (has_confidence, value) pair sorts unscored LAST, which is the same
+        absent-is-not-zero rule `artifact_score` and `tnv/screening.py` use.
         """
         return max(
             self.detections,
-            key=lambda d: (d.delta_t_c, d.confidence, str(d.detection_id)),
+            key=lambda d: (
+                d.delta_t_c,
+                (d.confidence is not None, d.confidence or 0.0),
+                str(d.detection_id),
+            ),
         )
 
     @property

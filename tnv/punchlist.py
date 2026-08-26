@@ -330,7 +330,14 @@ def export_kml(
             f"Class: {a.class_name}\n"
             f"Severity: {a.severity}\n"
             f"Delta T: {a.delta_t_c:+.1f} C\n"
-            f"Confidence: {a.confidence:.2f}\n"
+            # 🔴 None when an INSPECTOR assigned the class. `:.2f` would raise on
+            # None, and printing 0.00 would state a certainty nobody computed —
+            # the model's 0.95 was its confidence in the class it chose, not in
+            # the one the human did.
+            "Confidence: "
+            + (f"{a.confidence:.2f}" if a.confidence is not None
+               else "inspector-assigned")
+            + "\n"
             f"Address: {address}\n"
             f"kW affected: {a.kw_affected:.2f}\n"
             f"Action: {action}"

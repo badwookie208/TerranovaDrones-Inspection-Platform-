@@ -382,6 +382,18 @@ def _with_refined_hint(
         # Refinement relabels the pattern; it does not re-read the crop the
         # rejector scored, so the score rides through unchanged.
         artifact_score=det.artifact_score,
+        # 🔴 AND THE STAMP THAT ATTRIBUTES IT. Carrying the score while losing
+        # this was a live defect until 2026-08-25: `tnv.suppression.usable_scores`
+        # drops any score whose rejector version is absent or does not match the
+        # loaded model, so a refined detection looked SCORED and behaved
+        # UNSCORED — permanently unsuppressible, and unsuppressed findings are
+        # the ones that reach a customer. The guard in
+        # tests/test_detection_pixel_geometry.py listed this field as preserved
+        # but compared None to None, because its fixture left it at the default.
+        artifact_rejector_version=det.artifact_rejector_version,
+        # Which sub-string band the rule measured. Refinement relabels the
+        # pattern; it does not re-measure the geometry.
+        submodule_band=det.submodule_band,
         # Nor how much hardware it covers. Dropping this would reprice a
         # multi-module outage as ONE module in tnv/production_loss.py — a silent
         # order-of-magnitude error in a customer-facing dollar figure.
