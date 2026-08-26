@@ -104,7 +104,9 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
 
 def _coverage_statement(delivered: list, withheld: list, *,
                         suppressed_count: int = 0,
-                        would_suppress_count=None) -> dict:
+                        would_suppress_count=None,
+                        operator_rejected_count: int = 0,
+                        operator_rejected_by_reason=None) -> dict:
     """What this inspection actually reports on, and what it does not.
 
     🔴 A deliverable that silently omits a fault class is worse than one that never
@@ -133,6 +135,21 @@ def _coverage_statement(delivered: list, withheld: list, *,
         # deliverable. None means the gate is inert - distinct from 0, which
         # would claim it had looked and found nothing.
         "would_suppress_if_promoted_count": would_suppress_count,
+        # 🔴 A THIRD withholding reason, and the STRONGEST of the three. "Not
+        # validated yet", "the model thinks this is ground", and "a qualified
+        # inspector examined this image and determined it is not a defect" are
+        # completely different statements about the same missing line item.
+        # Without this the third renders as the first — the report would tell a
+        # customer a finding was held for validation reasons when in fact a
+        # human looked at it and dismissed it. That is a false statement in the
+        # one section written to prevent false statements.
+        "operator_rejected_count": operator_rejected_count,
+        "operator_rejected_by_reason": dict(operator_rejected_by_reason or {}),
+        "operator_rejected_reason": (
+            "A field inspector reviewed these and judged them not to be module "
+            "defects — bare ground, specular glint, or crop-edge artifacts. "
+            "They remain in the review queue."
+        ) if operator_rejected_count else None,
         "suppressed_reason": (
             "Withheld because the artifact rejector scored them as probable "
             "ground, glint or array-edge signal rather than module defects. "
@@ -288,6 +305,8 @@ def run(site_dir: Path) -> dict:
         delivered, withheld,
         suppressed_count=len(suppressed),
         would_suppress_count=would_suppress,
+        operator_rejected_count=verdict_overlay.rejected,
+        operator_rejected_by_reason=verdict_overlay.rejected_by_reason,
     )
 
     # 2. Production loss

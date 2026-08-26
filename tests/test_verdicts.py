@@ -50,26 +50,97 @@ def _monitor_finding():
 # the money case
 # --------------------------------------------------------------------------- #
 
-def test_a_confirmed_diode_fault_stops_being_priced_at_zero():
+def test_a_verdict_sets_the_WORK_ORDER():
     """🔴 THE CASE THIS EXISTS FOR. 42 of these on block 087: an operator
-    confirmed `bypass_diode`, and the deliverable went on saying
-    `warm_cell_monitor` / Low / derate 0.0 / "not a work order"."""
+    confirmed `bypass_diode` and the deliverable went on calling it a warm cell
+    to monitor. What a technician is dispatched to do is the human's call."""
     a = _monitor_finding()
 
     ov = apply_verdicts([a], {"d1": {"verdict": "confirmed",
                                      "verdict_class": "bypass_diode"}}, THRESHOLDS)
 
     assert a.class_slug == "bypass_diode"
-    assert a.production_derate == pytest.approx(0.333)
-    assert a.severity == "High"
+    assert a.class_name == THRESHOLDS["anomaly_classes"]["bypass_diode"]["label"]
+    assert a.recommended_action == (
+        THRESHOLDS["anomaly_classes"]["bypass_diode"]["default_action"])
     assert "Monitor" not in a.recommended_action
-    assert a.priority != "P3"
+    assert a.class_source == "inspector"
     assert ov.reclassified == 1
+
+
+def test_a_verdict_does_NOT_set_the_MONEY():
+    """🔴 THE DECISION THIS WAS REBUILT ON. A human owns WHAT IT IS; the
+    measurement owns HOW BAD IT IS.
+
+    Two measured reasons, either sufficient:
+
+    * lifting the whole config row moves a SEVERITY THRESHOLD by a dropdown
+      pick — a 4.72 K anomaly became Medium-High / P1 / "Schedule module
+      replacement", against that class's own 20-50 K band and the 10 K IEC
+      floor;
+    * all 42 diode labels came from ONE 200-item sample of a 4,286-item tier, so
+      pricing them as a census is a claim about how many crops someone looked
+      at. Review 400 next time and the site's "loss" doubles with nothing
+      changing on the ground. `tnv.screening`'s D-SP2 gate exists to stop
+      exactly that."""
+    a = _monitor_finding()
+    before = (a.severity, a.priority, a.production_derate)
+
+    apply_verdicts([a], {"d1": {"verdict": "confirmed",
+                                "verdict_class": "bypass_diode"}}, THRESHOLDS)
+
+    assert (a.severity, a.priority, a.production_derate) == before
+    assert a.production_derate == 0.0, (
+        "the derate followed the class — that is the money, and it is not the "
+        "inspector's to move")
+
+
+def test_the_MODEL_S_CONFIDENCE_does_not_transfer():
+    """0.95 was `_confidence_for`'s answer about the class the MODEL chose.
+    Beside a human's class it is a number computed for a different question —
+    and it reaches the XLSX, the GeoJSON, the KML and the customer web app. The
+    platform has no calibrated confidence for a human judgement, so it states
+    none rather than inheriting one."""
+    a = _monitor_finding()
+    assert a.confidence == 0.95
+
+    apply_verdicts([a], {"d1": {"verdict": "confirmed",
+                                "verdict_class": "bypass_diode"}}, THRESHOLDS)
+
+    assert a.confidence is None
+    assert a.class_source == "inspector"
+
+
+def test_a_reclassification_OUT_OF_ITS_OWN_BAND_is_counted():
+    """⚠️ 50 of the 50 upgrades on block 087 sit outside their new class's ΔT
+    band. That is not fifty mistakes — it is one finding about the band or one
+    about the vocabulary, and D-BD1 is where it gets settled. It has to be
+    visible for that to happen."""
+    a = _monitor_finding()          # 7.1 K, vs bypass_diode's configured 15-30
+
+    ov = apply_verdicts([a], {"d1": {"verdict": "confirmed",
+                                     "verdict_class": "bypass_diode"}}, THRESHOLDS)
+
+    assert ov.reclassified_out_of_band == 1
+    assert ov.reclassified == 1, "counted, not refused"
+
+
+def test_an_IN_BAND_reclassification_is_not_counted_as_out_of_band():
+    """Anti-vacuity: a counter that always fires measures nothing."""
+    (a,) = _anoms(("d1", 12.0, ["single_cell"]))
+
+    ov = apply_verdicts([a], {"d1": {"verdict": "confirmed",
+                                     "verdict_class": "multi_cell_hotspot"}},
+                        THRESHOLDS)
+
+    assert ov.reclassified == 1
+    assert ov.reclassified_out_of_band == 0
 
 
 def test_the_MODEL_S_answer_is_preserved_not_overwritten():
     """An audit has to be able to ask what the detector said before a human
-    touched it. `class_slug` moves; `model_class_slug` remembers."""
+    touched it — and the review queue must not feed an inspector their own prior
+    answer back as the model's."""
     a = _monitor_finding()
 
     apply_verdicts([a], {"d1": {"verdict": "confirmed",
@@ -79,27 +150,6 @@ def test_the_MODEL_S_answer_is_preserved_not_overwritten():
     assert a.class_slug == "bypass_diode"
     assert a.verdict == "confirmed"
     assert a.verdict_class == "bypass_diode"
-
-
-def test_EVERY_derived_field_moves_together():
-    """🔴 A half-applied override is worse than none: a finding carrying the new
-    class with the old derate is priced wrong AND reads as authoritative."""
-    a = _monitor_finding()
-    before = (a.class_name, a.severity, a.recommended_action,
-              a.production_derate, a.priority)
-
-    apply_verdicts([a], {"d1": {"verdict": "confirmed",
-                                "verdict_class": "bypass_diode"}}, THRESHOLDS)
-
-    after = (a.class_name, a.severity, a.recommended_action,
-             a.production_derate, a.priority)
-    for i, (b, c) in enumerate(zip(before, after)):
-        assert b != c, f"field {i} did not move with the class"
-    cfg = THRESHOLDS["anomaly_classes"]["bypass_diode"]
-    assert a.class_name == cfg["label"]
-    assert a.severity == cfg["severity"]
-    assert a.recommended_action == cfg["default_action"]
-    assert a.production_derate == pytest.approx(cfg["production_derate"])
 
 
 # --------------------------------------------------------------------------- #
@@ -319,3 +369,172 @@ def test_the_overlay_serialises_loaded_beside_matched():
     assert d["orphaned"] is False
     assert set(d) >= {"loaded", "matched", "confirmed", "rejected",
                       "reclassified", "orphaned"}
+
+
+# --------------------------------------------------------------------------- #
+# a "confirmed" that is really a rejection
+# --------------------------------------------------------------------------- #
+
+def test_confirming_a_REJECT_severity_class_withholds_rather_than_delivering():
+    """🔴 `reflection_artifact` is labelled "(FALSE POSITIVE)" with the action
+    "Discard from punch-list", and the operator's confirm-class picker offers
+    it. 18 records on block 087 took that path; all 18 score >= 0.5 on the
+    artifact rejector and 44% score exactly 1.0 — MORE artifact-like than the
+    explicit `rejected/reflection` group. The substance is a rejection.
+
+    Delivering it would print a customer line item saying the finding is a false
+    positive, at P3 — because "Reject" is absent from SEVERITY_TO_PRIORITY and
+    the lookup falls through, so it would not even look anomalous.
+
+    ⛔ A REFUSAL TO ACT on an uninterpretable input, not a semantic rule. The
+    real fix is to remove the class from the picker and re-adjudicate the 18."""
+    a = _monitor_finding()
+
+    ov = apply_verdicts([a], {"d1": {"verdict": "confirmed",
+                                     "verdict_class": "reflection_artifact"}},
+                        THRESHOLDS)
+
+    assert a.withheld_from_deliverable is True
+    assert a.class_slug == "warm_cell_monitor", "it must not be reclassified"
+    assert ov.ambiguous_reject_confirmations == 1
+    assert ov.reclassified == 0
+
+
+def test_the_picker_S_OWN_no_config_class_is_not_reported_as_drift(caplog):
+    """`anomaly_class_catalog` appends `unclassified` itself, so an operator
+    choosing it is using a value the platform handed them. Counting it as
+    vocabulary drift would seed the only drift detector with a guaranteed false
+    positive — and a warning that always fires is a warning nobody reads."""
+    import logging
+
+    from tnv.classify import anomaly_class_catalog
+    assert "unclassified" in [s for s, _ in anomaly_class_catalog()]
+    assert "unclassified" not in THRESHOLDS["anomaly_classes"]
+
+    a = _monitor_finding()
+    with caplog.at_level(logging.WARNING, logger="tnv.verdicts"):
+        ov = apply_verdicts([a], {"d1": {"verdict": "confirmed",
+                                         "verdict_class": "unclassified"}},
+                            THRESHOLDS)
+
+    assert ov.no_config_class == 1
+    assert ov.unknown_verdict_classes == {}
+    assert "drifted" not in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# the overlay's arithmetic has to close
+# --------------------------------------------------------------------------- #
+
+def test_every_matched_verdict_lands_in_exactly_one_bucket():
+    """🔑 Anti-vacuity on the overlay's own arithmetic. If a verdict value is
+    added and nothing counts it, `matched` silently exceeds the parts and every
+    ratio computed from this overlay is wrong."""
+    a, b, c, d = _anoms(*[(f"d{i}", 7.1, ["sub_threshold_warm_cell"])
+                          for i in range(1, 5)])
+    ov = apply_verdicts(
+        [a, b, c, d],
+        {"d1": {"verdict": "confirmed"}, "d2": {"verdict": "rejected"},
+         "d3": {"verdict": "unsure"}, "d4": {"verdict": "typo"}},
+        THRESHOLDS,
+    )
+
+    assert (ov.confirmed, ov.rejected, ov.unsure, ov.unrecognised) == (1, 1, 1, 1)
+    assert ov.matched == 4
+    # 🔑 Computed HERE, not read off the property. `accounted_for` hard-coded to
+    # True passes any assertion about itself — the check has to be able to
+    # disagree with the object it is checking.
+    assert ov.matched == ov.confirmed + ov.rejected + ov.unsure + ov.unrecognised
+    assert ov.accounted_for is True
+
+
+def test_the_coverage_call_site_actually_PASSES_the_rejection_count():
+    """🔴 The carry, not the classification — the mutant that survived.
+
+    The test above calls `_coverage_statement` directly with the kwarg, so it
+    passes just as happily while `analyze.py` hard-codes 0 and every human
+    rejection goes on rendering under the stage-gate sentence. This session has
+    been bitten by that exact shape three times."""
+    import inspect
+
+    import tnv.analyze
+
+    src = inspect.getsource(tnv.analyze.run)
+    call = src[src.index("_coverage_statement("):]
+    # Cut at the call's own closing paren, not the first ")" — `len(suppressed)`
+    # is inside the argument list.
+    call = call[:call.index(chr(10) + "    )")]
+
+    assert "operator_rejected_count=verdict_overlay.rejected" in call
+    assert "operator_rejected_by_reason=verdict_overlay.rejected_by_reason" in call
+
+
+def test_an_UNRECOGNISED_verdict_acts_on_nothing():
+    a = _monitor_finding()
+
+    apply_verdicts([a], {"d1": {"verdict": "probably?",
+                                "verdict_class": "bypass_diode"}}, THRESHOLDS)
+
+    assert a.class_slug == "warm_cell_monitor"
+    assert a.withheld_from_deliverable is False
+
+
+def test_rejection_REASONS_are_counted_for_the_coverage_statement():
+    """The report can then say "585 bare ground, 156 solar glint, 26 crop-edge
+    artifact" — the most credibility-building sentence available to this
+    deliverable, and it costs nothing.
+
+    🔑 A reason-less rejection keys under None rather than being folded in: a
+    suppression nobody had to justify must be visible as that."""
+    a, b, c = _anoms(*[(f"d{i}", 7.1, ["sub_threshold_warm_cell"])
+                       for i in range(1, 4)])
+    ov = apply_verdicts(
+        [a, b, c],
+        {"d1": {"verdict": "rejected", "rejection_reason": "ground"},
+         "d2": {"verdict": "rejected", "rejection_reason": "ground"},
+         "d3": {"verdict": "rejected"}},
+        THRESHOLDS,
+    )
+
+    assert ov.rejected_by_reason == {"ground": 2, None: 1}
+    assert ov.as_dict()["rejected_by_reason"] == {"ground": 2, "None": 1}
+
+
+def test_the_coverage_statement_does_not_blame_the_stage_gate_for_a_human():
+    """🔴 A human rejection rendered under "Detected by a component that has not
+    completed validation" is a FALSE statement, in the one report section
+    written to prevent false statements. The three withholding causes are
+    completely different claims and the strongest of them read as the weakest."""
+    from tnv.analyze import _coverage_statement
+
+    class _A:
+        def __init__(self, c): self.class_slug = c
+
+    cov = _coverage_statement(
+        [_A("single_cell_hotspot")], [_A("warm_cell_monitor")],
+        operator_rejected_count=767,
+        operator_rejected_by_reason={"ground": 585, "reflection": 156, "edge": 26},
+    )
+
+    assert cov["operator_rejected_count"] == 767
+    assert cov["operator_rejected_by_reason"]["ground"] == 585
+    assert "inspector" in cov["operator_rejected_reason"]
+    assert "validation" not in cov["operator_rejected_reason"]
+    # ...and the stage-gate reason is still its own, distinct sentence.
+    assert cov["withheld_reason"] != cov["operator_rejected_reason"]
+
+
+def test_no_rejections_means_no_rejection_sentence():
+    """None, not an empty string: a reason that renders when nothing was
+    rejected would claim an inspector dismissed findings on a site nobody
+    reviewed."""
+    from tnv.analyze import _coverage_statement
+
+    class _A:
+        def __init__(self, c): self.class_slug = c
+
+    cov = _coverage_statement([_A("x")], [_A("y")])
+
+    assert cov["operator_rejected_count"] == 0
+    assert cov["operator_rejected_reason"] is None
+

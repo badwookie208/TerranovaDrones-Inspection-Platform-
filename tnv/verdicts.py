@@ -18,12 +18,35 @@ and will always be routed to the monitor tier by its magnitude. The only thing
 that knows better is the human who looked at it. See
 `docs/scoping/bypass-diode-band-2026-08-25.md`.
 
+## 🔑 The rule: a verdict sets the WORK ORDER, not the MONEY
+
+A human owns **what it is**. The measurement owns **how bad it is**. So a verdict
+moves `class_slug`, `class_name` and `recommended_action` — what a technician is
+dispatched to do — and leaves `severity`, `priority` and `production_derate` on
+the ΔT the camera measured.
+
+An earlier build of this module lifted the whole config row. Two measured
+reasons it was rebuilt, either sufficient:
+
+* **It moved a severity THRESHOLD by a dropdown pick.** A 4.72 K anomaly
+  reclassified to `single_cell_hotspot` became Medium-High / P1 / *"Schedule
+  module replacement"* — against that class's own 20-50 K band and the 10 K IEC
+  single-cell floor. 50 of the 50 upgrades on block 087 sit OUTSIDE their new
+  class's band.
+* **It priced a SAMPLE as a census.** All 42 diode labels came from ONE 200-item
+  queue sampling a 4,286-item tier. Pricing those 42 understates by ~21x if the
+  labels are right, and — worse — makes the dollar figure a claim about how many
+  crops someone looked at. Review 400 next time and the site's "loss" doubles
+  with nothing changing on the ground. `tnv.screening`'s D-SP2 gate exists to
+  stop exactly that; this must not reintroduce it by another door.
+
 ## What this module does, and what it deliberately does not
 
-* `confirmed` + a `verdict_class` that differs from the model's → **reclassify**,
-  taking class, severity, action and derate from the same
-  `config/iec_thresholds.toml` entry the model would have used. What the model
-  said is preserved on `model_class_slug`, never overwritten in place.
+* `confirmed` + a `verdict_class` that differs from the model's → **reclassify
+  the work order only**, taking class, label and action from the same
+  `config/iec_thresholds.toml` entry. What the model said is preserved on
+  `model_class_slug`, never overwritten in place, and `confidence` is CLEARED —
+  the model's probability was computed for the class the model chose.
 * `confirmed` with no `verdict_class`, or one that agrees → **stamped, unchanged**.
   The inspector confirmed it is real; they did not reclassify it.
 * `rejected` → **withheld from the deliverable**, never deleted. Same posture as
@@ -89,6 +112,15 @@ class VerdictOverlay:
     confirmed: int = 0
     #: Matched, verdict == rejected — withheld from the deliverable.
     rejected: int = 0
+    #: `{rejection_reason -> n}`. The coverage statement quotes this to the
+    #: customer, so "585 bare ground, 156 solar glint, 26 crop-edge artifact" is
+    #: a sentence the report can actually make — the most credibility-building
+    #: line available to this deliverable, and it costs nothing.
+    #:
+    #: ⚠️ `None` is its own key. A rejection with no reason is a suppression
+    #: nobody has to justify, and it must be visible as that rather than folded
+    #: into the reasoned ones.
+    rejected_by_reason: dict = field(default_factory=dict)
     #: Matched and the operator's class DIFFERED from the model's.
     reclassified: int = 0
     #: Confirmed, but into a Reject-severity class ("that IS a reflection").
@@ -97,6 +129,21 @@ class VerdictOverlay:
     #: Confirmed into a class the picker offers but the config does not define
     #: (`unclassified`). A no-op, and NOT vocabulary drift.
     no_config_class: int = 0
+    #: Matched, verdict == unsure. Neither withheld nor reclassified — but
+    #: counted, so `matched` closes.
+    unsure: int = 0
+    #: A verdict string that is none of confirmed/rejected/unsure. Stamped on the
+    #: record but acted on by nothing. 🔑 Without this counter `matched` does not
+    #: equal the sum of its parts, and a typo'd verdict is invisible.
+    unrecognised: int = 0
+    #: Confirmed into a `severity == "Reject"` class — "yes, it IS a reflection".
+    #: Withheld, and counted separately because the substance is a rejection
+    #: while the button was a confirmation.
+    ambiguous_reject_confirmations: int = 0
+    #: Reclassified into a class whose OWN dT band excludes this finding.
+    #: Measured 50 of 50 on block 087 — that is one finding about the band or
+    #: about the vocabulary, not fifty mistakes. Settled by D-BD1.
+    reclassified_out_of_band: int = 0
     #: `{model_class -> {verdict_class -> n}}`, so a systematic disagreement is
     #: visible rather than buried in a single total.
     reclassified_by_pair: dict = field(default_factory=dict)
@@ -104,6 +151,18 @@ class VerdictOverlay:
     #: silently skipped — an operator picking a class the config does not know
     #: is a vocabulary drift, not a no-op.
     unknown_verdict_classes: dict = field(default_factory=dict)
+
+    @property
+    def accounted_for(self) -> bool:
+        """Every matched verdict landed in exactly one outcome bucket.
+
+        🔑 An anti-vacuity check on this dataclass's own arithmetic. If a new
+        verdict value is added and nothing counts it, `matched` silently exceeds
+        the parts and every ratio computed from this overlay is wrong.
+        """
+        return self.matched == (
+            self.confirmed + self.rejected + self.unsure + self.unrecognised
+        )
 
     @property
     def orphaned(self) -> bool:
@@ -116,9 +175,16 @@ class VerdictOverlay:
             "matched": self.matched,
             "confirmed": self.confirmed,
             "rejected": self.rejected,
+            "rejected_by_reason": {str(k): v
+                                   for k, v in self.rejected_by_reason.items()},
             "reclassified": self.reclassified,
             "rejected_as_artifact": self.rejected_as_artifact,
             "no_config_class": self.no_config_class,
+            "unsure": self.unsure,
+            "unrecognised": self.unrecognised,
+            "ambiguous_reject_confirmations": self.ambiguous_reject_confirmations,
+            "reclassified_out_of_band": self.reclassified_out_of_band,
+            "accounted_for": self.accounted_for,
             "reclassified_by_pair": self.reclassified_by_pair,
             "unknown_verdict_classes": self.unknown_verdict_classes,
             "orphaned": self.orphaned,
@@ -144,8 +210,6 @@ def apply_verdicts(
     Returns the :class:`VerdictOverlay` describing what happened. Never raises on
     a malformed record: a bad adjudication must not take down an analyse run.
     """
-    from tnv.classify import severity_to_priority
-
     classes = (thresholds or {}).get("anomaly_classes", {}) or {}
     overlay = VerdictOverlay(loaded=len(adjudications or {}))
     if not adjudications:
@@ -170,8 +234,23 @@ def apply_verdicts(
         vclass = rec.get("verdict_class")
         anom.verdict_class = vclass
 
+        if verdict == "unsure":
+            # Hesitation is not refutation. An inspector who could not tell has
+            # NOT said the finding is unreal, and rejecting on hesitation would
+            # shrink the deliverable exactly when the imagery is hard to read —
+            # a self-concealing bias. Stamped so the report can flag it for
+            # field verification; not withheld.
+            overlay.unsure += 1
+            continue
+        if verdict not in WITHHOLDING_VERDICTS and verdict not in RECLASSIFYING_VERDICTS:
+            overlay.unrecognised += 1
+            continue
         if verdict in WITHHOLDING_VERDICTS:
             overlay.rejected += 1
+            reason = rec.get("rejection_reason")
+            overlay.rejected_by_reason[reason] = (
+                overlay.rejected_by_reason.get(reason, 0) + 1
+            )
             # 🔴 Withheld, NOT deleted. It stays in analysis/ and in the review
             # queue, and the coverage statement counts it under its own reason —
             # the same rule artifact suppression follows. A gate nobody can see
@@ -199,39 +278,60 @@ def apply_verdicts(
             if str(cfg.get("severity", "")).lower() == "reject":
                 # 🔴 "Confirmed — it IS a reflection" is a natural reading of the
                 # picker, and `reflection_artifact` is labelled "(FALSE
-                # POSITIVE)" with the action "Discard from punch-list". Treating
-                # it as a reclassification would DELIVER a line item telling the
-                # customer the finding is a false positive — and at P3, because
-                # "Reject" is not in SEVERITY_TO_PRIORITY and the lookup falls
-                # through, so it would not even look anomalous.
+                # POSITIVE)" with the action "Discard from punch-list". Measured
+                # on block 087: all 18 such records score >= 0.5 on the artifact
+                # rejector and 44% score exactly 1.0 — MORE artifact-like than
+                # the explicit `rejected/reflection` group. The substance is a
+                # rejection; only the button was wrong.
                 #
-                # A Reject-severity class is a statement that the thing is not a
-                # defect. That is a rejection, whatever button produced it.
-                overlay.rejected_as_artifact += 1
-                anom.verdict_class = vclass
+                # ⛔ This is a REFUSAL TO ACT on an input the platform cannot
+                # interpret, not a semantic rule. The real fix is to remove
+                # `reflection_artifact` from the operator's confirm-class picker
+                # and re-adjudicate those 18 as `rejected/reflection`.
+                overlay.ambiguous_reject_confirmations += 1
                 anom.withheld_from_deliverable = True
                 continue
+
+            # 🔑 THE WORK ORDER, NOT THE MONEY.
+            #
+            # A human owns WHAT IT IS. The measurement owns HOW BAD IT IS. So a
+            # verdict moves `class_slug`, `class_name` and `recommended_action`
+            # — what a technician is dispatched to do — and leaves `severity`,
+            # `priority` and `production_derate` on the ΔT the camera measured.
+            #
+            # 🔴 Lifting the whole config row instead moves a SEVERITY THRESHOLD
+            # by a dropdown pick. Measured: a 4.72 K anomaly reclassified to
+            # `single_cell_hotspot` became Medium-High / P1 / "Schedule module
+            # replacement" — against that class's own 20-50 K band and the 10 K
+            # IEC single-cell floor. 50 of the 50 upgrades on block 087 sit
+            # OUTSIDE their new class's band.
+            #
+            # 🔴 And it kept `production_derate` off the money path for a second
+            # reason: all 42 diode labels came from ONE 200-item sample of a
+            # 4,286-item tier, so pricing them as a census is a claim about how
+            # many crops someone looked at. `tnv.screening`'s D-SP2 gate exists
+            # to stop exactly that; this must not reintroduce it by another door.
+            if not (cfg["delta_t_c_min"] <= anom.delta_t_c <= cfg["delta_t_c_max"]):
+                overlay.reclassified_out_of_band += 1
             pair = overlay.reclassified_by_pair.setdefault(anom.class_slug, {})
             pair[vclass] = pair.get(vclass, 0) + 1
             overlay.reclassified += 1
-            # The model's answer is PRESERVED, never overwritten in place: the
-            # report shows both, and an audit has to be able to ask what the
-            # detector said before a human touched it.
+            # The model's answer is PRESERVED, never overwritten in place: an
+            # audit has to be able to ask what the detector said before a human
+            # touched it, and the queue must not feed an inspector their own
+            # prior answer back as the model's.
             anom.model_class_slug = anom.class_slug
-            # 🔴 THE MODEL'S CONFIDENCE DOES NOT TRANSFER. 0.95 was
-            # `_confidence_for`'s answer about the class the model chose; beside
-            # the class a human chose it is a number computed for a different
-            # question, and it reaches the XLSX, the GeoJSON, the KML and the
-            # customer web app. `class_source` says where the class came from
-            # instead — an inspector's judgement is not a probability.
-            anom.confidence = None
-            anom.class_source = "inspector"
             anom.class_slug = vclass
             anom.class_name = cfg["label"]
-            anom.severity = cfg["severity"]
             anom.recommended_action = cfg["default_action"]
-            anom.production_derate = float(cfg["production_derate"])
-            anom.priority = severity_to_priority(cfg["severity"])
+            anom.class_source = "inspector"
+            # 🔴 The model's confidence does NOT transfer. 0.95 was
+            # `_confidence_for`'s answer about the class the MODEL chose; beside
+            # a human's class it is a number computed for a different question,
+            # and it reaches the XLSX, the GeoJSON, the KML and the customer web
+            # app. The platform has no calibrated confidence for a human
+            # judgement, so it states none.
+            anom.confidence = None
 
     _log(overlay)
     return overlay
@@ -275,16 +375,38 @@ def load_site_adjudications(site_dir) -> dict:
     does not have to import the queue module for one call, and so a missing or
     unreadable file is an empty overlay rather than a failed analyse run.
     """
+    from pathlib import Path
+
     try:
         from tnv.review_queue import load_adjudications
 
-        return load_adjudications(site_dir) or {}
+        loaded = load_adjudications(site_dir) or {}
     except Exception:  # noqa: BLE001 — a review file must never break analyse
         logger.warning(
             "could not read adjudications for %s; the deliverable is being "
             "built with NO operator input", site_dir, exc_info=True,
         )
         return {}
+
+    # 🔴 THE SILENT PATH. `load_adjudications` reads through `_read_json`, which
+    # swallows OSError / JSONDecodeError / ValueError and returns None. So a
+    # CORRUPT or unreadable adjudications file yields `{}` with no log at any
+    # level — byte-identical to a site nobody has ever reviewed. The `except`
+    # above only ever catches an ImportError.
+    #
+    # A file that EXISTS and parses to nothing is the one case that cannot be
+    # innocent, so it is the one case that gets a warning.
+    if not loaded:
+        path = Path(site_dir) / "review_queue" / "adjudications.json"
+        if path.is_file() and path.stat().st_size > 0:
+            logger.warning(
+                "%s exists (%d bytes) but yielded no adjudications. It is most "
+                "likely unreadable or malformed. The deliverable is being built "
+                "with NO operator input, which is indistinguishable in every "
+                "other output from a site nobody has reviewed.",
+                path, path.stat().st_size,
+            )
+    return loaded
 
 
 __all__ = [

@@ -678,7 +678,9 @@ Full georeferenced data in
   <li>Automated radiometric validation (<code>tnv.validate</code>) gates the workflow: no measurements taken from non-radiometric outputs.</li>
   <li>Module-grid segmentation via deterministic computer vision (OpenCV / scikit-image).</li>
   <li>Per-module &Delta;T computed against 8-neighbor and string-median baselines.</li>
-  <li>Classification per IEC TS 62446-3 Annex B taxonomy with severity assigned from &Delta;T magnitude and pattern.</li>
+  <li>Classification per IEC TS 62446-3 Annex B taxonomy with severity assigned from &Delta;T magnitude and pattern.
+      Automated detections are subject to review by a thermographer; where a reviewer assigned the
+      classification it is marked as such, and severity remains derived from the measured &Delta;T.</li>
   <li>Production loss estimated from rated module power, derate per class, and site-specific solar resource &amp; tariff.</li>
   <li>Cross-reference against RGB orthomosaic to reject reflection artifacts before final list.</li>
 </ol>
