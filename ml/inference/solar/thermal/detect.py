@@ -312,6 +312,7 @@ def _emit_submodule_candidate(
         #
         # The band itself is not lost: it rides on `submodule_band` below.
         pattern_hint="sub_string",
+        submodule_band=band,
         model_version=SUBMODULE_MODEL_VERSION,
         head_key=SUBMODULE_HEAD_KEY,
         extraction_provenance=extraction_provenance,

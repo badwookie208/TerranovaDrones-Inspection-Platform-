@@ -331,6 +331,16 @@ class SolarDetection:
     #: multiplies dollars by this number.
     affected_module_count: Optional[int] = None
 
+    #: Which sub-string band the rule estimator measured — "one_third",
+    #: "two_thirds" or "half_cut" — on `head_key="submodule"` candidates only.
+    #:
+    #: 🔴 The emitter's `pattern_hint` is deliberately the coarse `sub_string`
+    #: for every band, because that is the token `_translate_pattern_hint`
+    #: understands. This field is where the SPECIFIC band survives; without it
+    #: the estimator's three outcomes are indistinguishable downstream, and an
+    #: adjudicator cannot tell a half-cut variant from a full-length band.
+    submodule_band: Optional[str] = None
+
     #: Upper end of the module-count BRACKET, set only when the fault is bigger
     #: than one frame can resolve. ``None`` means the frame contained the whole
     #: fault, so ``affected_module_count`` is a measurement and not a floor.
@@ -704,6 +714,7 @@ class SolarDetection:
             "source_frame_name": self.source_frame_name,
             "artifact_score": self.artifact_score,
             "artifact_rejector_version": self.artifact_rejector_version,
+            "submodule_band": self.submodule_band,
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

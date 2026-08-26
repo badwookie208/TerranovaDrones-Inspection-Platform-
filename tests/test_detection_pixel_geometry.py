@@ -279,6 +279,9 @@ _REFINE_PRESERVES = {
     # `artifact_score` forward while losing this would silently make the finding
     # unsuppressible - it would look scored and behave unscored.
     "artifact_rejector_version",
+    # Which sub-string band the geometry rule measured. Refinement relabels the
+    # pattern; it does not re-measure the crop.
+    "submodule_band",
 }
 
 
@@ -310,6 +313,16 @@ def _fully_populated() -> SolarDetection:
         # applying to refined detections.
         crop_fabricated_fraction=0.037,
         affected_module_count=31,
+        # 🔴 Both non-default, and that is the whole point. Until 2026-08-25 this
+        # fixture left them at None, so the loop below compared None to None and
+        # passed while `_with_refined_hint` was DROPPING the version stamp — a
+        # refined finding carried a score no longer attributable to any model,
+        # which `tnv.suppression.usable_scores` discards, making it permanently
+        # unsuppressible. A preserved-field guard whose fixture uses defaults is
+        # not a guard.
+        artifact_score=0.9137,
+        artifact_rejector_version="artifact_rejector-0.3.0-candidate",
+        submodule_band="two_thirds",
         crs="EPSG:4326",
         detection_id=uuid4(),
         created_at_utc=datetime(2026, 7, 29, 18, 30, tzinfo=timezone.utc),
