@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Train the artifact rejector from operator adjudications.
 
-    python ml/training/solar/thermal/train_artifact_rejector.py         <site_dir> <celsius_crop_dir> <frame_panel_median_json>
+    python ml/training/solar/thermal/train_artifact_rejector.py         <site_dir> <celsius_crop_dir> <frame_panel_median_json>         [--holdout-ids <json>] [--supplement <json>]
 
 🔑 Features come from ``ArtifactRejector.extract_features`` — the SAME function
 inference calls. There is no second implementation to drift, which is the failure
@@ -39,6 +39,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 
@@ -48,7 +49,7 @@ sys.path.insert(0, str(REPO_ROOT))
 logger = logging.getLogger(__name__)
 
 #: Written into the checkpoint and into the model card.
-MODEL_VERSION = "artifact_rejector-0.2.0-candidate"
+MODEL_VERSION = "artifact_rejector-0.4.0-candidate"
 
 
 def _label(rec: dict):
@@ -67,7 +68,52 @@ def _label(rec: dict):
     return None
 
 
-def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict):
+#: Below this many held-out REAL defects the cost quantile is a cutoff on noise.
+#: 30 is the point at which the 10% quantile stops being decided by 1-2 events.
+MIN_HELDOUT_REAL_FOR_THRESHOLD = 30
+
+
+def derive_suppression_threshold(scores, labels, cost: float) -> float:
+    """The score at which ``cost`` of held-out REAL defects fall at or above it.
+
+    ⛔ Raises rather than returning a number it cannot support. A gate that is too
+    aggressive looks exactly like a clean site - the findings it withholds are by
+    definition never shown to anyone - so an under-powered threshold is the one
+    failure here that nobody would notice.
+
+    ``labels``: 1 = artifact, 0 = real defect, matching the trainer's convention.
+    """
+    import numpy as _np
+
+    scores = _np.asarray(scores, dtype=float)
+    labels = _np.asarray(labels)
+    real = scores[labels == 0]
+    if real.size < MIN_HELDOUT_REAL_FOR_THRESHOLD:
+        raise ValueError(
+            f"refusing to derive a threshold from {real.size} held-out real "
+            f"defect(s): the {cost:.0%} quantile of that few is noise. Hold out "
+            f"more, or ship with no threshold - `tnv.suppression` then runs the "
+            f"gate INERT and says so, which is correct when nobody has measured "
+            f"a cutoff for this model.")
+    return float(_np.quantile(real, 1.0 - cost))
+
+
+def partition_by_holdout(ids, holdout_ids):
+    """Indices of (train, holdout), given the ids to withhold.
+
+    Returns INDICES rather than ids so the caller masks X/Y with them and cannot
+    accidentally reorder. The two are disjoint and cover every row - the property
+    the threshold's meaning rests on, asserted in
+    `tests/test_rejector_trainer_split.py`.
+    """
+    hold = set(holdout_ids or ())
+    train_idx = [i for i, d in enumerate(ids) if d not in hold]
+    hold_idx = [i for i, d in enumerate(ids) if d in hold]
+    return train_idx, hold_idx
+
+
+def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
+                  supplement: Optional[dict] = None):
     import cv2
 
     from ml.inference.solar.thermal.models.artifact_rejector import extract_features
@@ -86,7 +132,13 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict):
         y = _label(rec)
         if y is None:
             skipped["unusable_verdict"] += 1; continue
-        d = dets.get(did)
+        # 🔴 A label need not have a detection RECORD. The ground-gate sample
+        # (#732 follow-up) labels crops the old gate DELETED before they could
+        # become `SolarDetection`s — which is the entire population the rejector
+        # has never seen. Requiring a record here would silently drop exactly the
+        # labels the retrain exists to learn from, and `skipped` would report it
+        # in a counter nobody reads.
+        d = dets.get(did) or (supplement or {}).get(did)
         if d is None:
             skipped["no_detection_record"] += 1; continue
         cf = crop_dir / f"{did}.npy"
@@ -116,6 +168,24 @@ def main(argv):
         print(__doc__)
         return 2
     site_dir, crop_dir, medians_path = Path(argv[1]), Path(argv[2]), Path(argv[3])
+    opts = {}
+    rest = list(argv[4:])
+    while rest:
+        flag = rest.pop(0)
+        if flag in ("--holdout-ids", "--supplement") and rest:
+            opts[flag] = Path(rest.pop(0))
+        else:
+            print(f"unknown argument {flag!r}"); return 2
+    supplement = (json.loads(opts["--supplement"].read_text(encoding="utf-8"))
+                  if "--supplement" in opts else None)
+    if supplement is not None:
+        supplement = supplement.get("records", supplement)
+        print(f"supplement: {len(supplement)} label(s) carrying no detection record")
+    holdout_ids = set()
+    if "--holdout-ids" in opts:
+        raw = json.loads(opts["--holdout-ids"].read_text(encoding="utf-8"))
+        holdout_ids = set(raw.get("ids", raw) if isinstance(raw, dict) else raw)
+        print(f"holdout: {len(holdout_ids)} id(s) EXCLUDED from training")
     frame_panel_median = {
         k: float(v) for k, v in
         json.loads(medians_path.read_text(encoding="utf-8")).items() if v is not None
@@ -128,7 +198,8 @@ def main(argv):
 
     from ml.inference.solar.thermal.models.artifact_rejector import FEATURE_NAMES
 
-    X, Y, G, ids, skipped = build_dataset(site_dir, crop_dir, frame_panel_median)
+    X, Y, G, ids, skipped = build_dataset(site_dir, crop_dir, frame_panel_median,
+                                          supplement)
     if len(Y) < 50 or len(set(Y)) < 2:
         print(f"not enough usable labels: n={len(Y)}  skipped={dict(skipped)}")
         return 1
@@ -162,15 +233,65 @@ def main(argv):
         print(f"{pct*100:9.0f}% {np.mean(art >= thr)*100:17.1f}% "
               f"{base*100:7.1f}% -> {kr/max(1, kr+ka)*100:.1f}%")
 
-    model = make().fit(X, Y)
+    # 🔴 THE SPLIT IS PART OF THE ARTIFACT. A suppression threshold is a cutoff on
+    # ONE estimator's score distribution; derived against a model trained on a
+    # superset of the same labels it silently means something else, and the error
+    # is invisible because a withheld finding is never shown to anyone. Until
+    # 2026-08-27 this script fitted the shipped model on EVERY label and persisted
+    # no threshold at all — so the 0.3.0 checkpoint's `suppression_threshold` /
+    # `holdout_n` came from a process that is not in this repo, and it recorded
+    # only COUNTS, so nothing committed could verify the split.
+    train_idx, hold_idx = partition_by_holdout(ids, holdout_ids)
+    mask_hold = np.zeros(len(ids), dtype=bool)
+    mask_hold[hold_idx] = True
+    model = make().fit(X[~mask_hold], Y[~mask_hold])
+
+    payload = {"model": model, "feature_names": list(FEATURE_NAMES),
+               "model_version": MODEL_VERSION,
+               "n_train": int((~mask_hold).sum()),
+               "cv_auc_mean": float(np.mean(aucs)), "cv_auc_sd": float(np.std(aucs)),
+               "permuted_auc": float(np.mean(perm)),
+               # ⭐ Persisted so the split can be REPRODUCED, which the 0.3.0
+               # checkpoint could not be.
+               "train_ids": [ids[i] for i in train_idx],
+               "holdout_ids": [ids[i] for i in hold_idx],
+               "n_supplement": int(sum(1 for i in ids if supplement and i in supplement))}
+
+    if hold_idx:
+        from tnv.suppression import SUPPRESSION_REAL_DEFECT_COST as COST
+        hs = model.predict_proba(X[mask_hold])[:, 1]
+        hy = Y[mask_hold]
+        try:
+            thr = derive_suppression_threshold(hs, hy, COST)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        payload.update({
+            "suppression_threshold": thr,
+            "suppression_real_defect_cost": float(COST),
+            "holdout_n": int(mask_hold.sum()),
+            "holdout_auc": float(roc_auc_score(hy, hs)),
+            "holdout_base_rate": float((hy == 1).mean()),
+            "holdout_artifacts_caught": float((hs[hy == 1] >= thr).mean()),
+            "holdout_real_lost_fraction": float((hs[hy == 0] >= thr).mean()),
+        })
+        print(f"\nheld-out n={int(mask_hold.sum())}  AUC {payload['holdout_auc']:.3f}  "
+              f"artifact base rate {payload['holdout_base_rate']:.1%}")
+        print(f"threshold {thr:.6f} at the owner's {COST:.0%} cost -> "
+              f"{payload['holdout_artifacts_caught']:.1%} of artifacts caught, "
+              f"{payload['holdout_real_lost_fraction']:.1%} of real defects lost")
+    else:
+        # ⛔ No holdout -> no threshold, and say so. `tnv.suppression` runs a
+        # checkpoint without one INERT, which is the correct behaviour when
+        # nobody has measured a cutoff for that model.
+        print("\n[!] no --holdout-ids given -> NO suppression_threshold persisted; "
+              "tnv.suppression will run this checkpoint INERT.")
+
     out = REPO_ROOT / "ml/training/solar/thermal/checkpoints" / f"{MODEL_VERSION}.joblib"
     out.parent.mkdir(parents=True, exist_ok=True)
     import joblib
-    joblib.dump({"model": model, "feature_names": list(FEATURE_NAMES),
-                 "model_version": MODEL_VERSION, "n_train": int(len(Y)),
-                 "cv_auc_mean": float(np.mean(aucs)), "cv_auc_sd": float(np.std(aucs)),
-                 "permuted_auc": float(np.mean(perm))}, out)
-    print(f"\nwrote {out}")
+    joblib.dump(payload, out)
+    print(f"\nwrote {out}  (trained on {payload['n_train']}, "
+          f"held out {len(hold_idx)}, supplemented {payload['n_supplement']})")
     return 0
 
 
