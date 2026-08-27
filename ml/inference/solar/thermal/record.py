@@ -315,9 +315,19 @@ class SolarDetection:
     #: stops meaning anything the moment the card is ejected.
     source_frame_name: Optional[str] = None
     #: P(this detection is an ARTIFACT) from `artifact_rejector`, 0-1, or None
-    #: when the model is absent. ⚠️ SCORE ONLY — nothing is dropped on it while
-    #: the model is `-candidate`; it orders the review queue. None must not be
-    #: read as 0.0, which would claim "certainly a real defect".
+    #: when the model is absent. None must not be read as 0.0, which would claim
+    #: "certainly a real defect".
+    #:
+    #: 🔴 **THIS DECIDES WHAT A CUSTOMER IS SHOWN.** `tnv.suppression`
+    #: withholds findings scoring at or above the checkpoint's threshold. It is
+    #: also what orders the review queue.
+    #:
+    #: ⚠️ This comment read "SCORE ONLY — nothing is dropped on it while the
+    #: model is `-candidate`" until 2026-08-27. That was true when written and
+    #: stopped being true at #681, when suppression went live without waiting for
+    #: `-prod`. The model card carried the same stale claim under a heading
+    #: reading "it does not reject anything"; both are corrected together, since
+    #: a reader who believes either will under-weight a change to this field.
     artifact_score: Optional[float] = None
     #: Which rejector produced `artifact_score`. Without it a score is an
     #: unattributed float: `model_version` above names the DETECTOR stack, not

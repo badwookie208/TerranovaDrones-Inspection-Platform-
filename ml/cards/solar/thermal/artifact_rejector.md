@@ -1,10 +1,11 @@
 # Model card: `artifact_rejector`
 
-Model version (current stage): `artifact_rejector-0.2.0-candidate`
+Model version (current stage): `artifact_rejector-0.3.0-candidate`
 
 *(0.1.0 = trained on the first 500 labels, shipped #657. 0.2.0 = retrained on
-all 898, 2026-08-17. The version moved because the training corpus nearly
-doubled and its composition changed — see Training data.)*
+all 898, 2026-08-17. 0.3.0 = retrained 2026-08-19 on 673 labels so a suppression
+threshold could be measured on 392 the model never saw. The version moves when the
+training corpus or its composition changes — see Training data.)*
 
 ## Intended use
 
@@ -13,17 +14,29 @@ that it is a field artifact (bare ground, sun glint, an edge band) rather than a
 real module defect. It emits no detections of its own; `detect` stamps the score
 onto records the `hotspot` head already produced.
 
-**The only consumer today is the review queue's ORDER.** `tnv/review_queue.py`
-sorts most-likely-real first instead of by |ΔT|.
+Two consumers:
 
-## 🔴 Out-of-scope use — it does not reject anything
+1. **The review queue's ORDER** — `tnv/review_queue.py` sorts most-likely-real
+   first instead of by |ΔT|, which the 500 block-087 adjudications measured to be
+   ANTI-predictive (AUC 0.337).
+2. 🔴 **SUPPRESSION FROM THE DELIVERABLE** — `tnv/suppression.py` withholds
+   findings scoring at or above the checkpoint's `suppression_threshold`. **This
+   score decides what a customer is shown.**
 
-Despite the name, at `-candidate` **nothing is dropped on this score.**
-`_gated_module_verdict` does not consult it and `_build_unpublishable_reasons`
-does not either. Ordering a queue cannot lose a defect; rejecting can. Turning it
-into a gate is an owner decision on a measured defect-loss cost, and needs
-held-out validation this model does not yet have.
+⚠️ **This card said the opposite until 2026-08-27.** It read *"The only consumer
+today is the review queue's ORDER"*, under a heading *"🔴 Out-of-scope use — it
+does not reject anything"*, and had done since #681 made the gate live. The
+document most likely to be read before touching this model described a
+customer-facing gate as inert. The claim was true of `-candidate` when it was
+written; what changed is that suppression stopped waiting for `-prod`.
 
+## What it still does NOT do
+
+`_gated_module_verdict` does not consult this score, and
+`_build_unpublishable_reasons` does not either. Note the ordering consequence:
+the detect-layer gates (`is_specular_reflection`, `is_ground_crop`) run BEFORE
+this model, so a crop they drop is never scored, never reaches the review queue,
+and can never be adjudicated — this model cannot rescue it.
 Also out of scope:
 - **ΔT, severity or IEC class** — it consumes those, it does not produce them.
 - **Anything on a non-solar domain**, and anything at a site whose ground is not
@@ -298,11 +311,19 @@ or above it from the deliverable, so the number decides what a customer is shown
 | held out | the **392** adjudicated random-sample labels, entirely excluded |
 | held-out AUC | **0.963** |
 | held-out base rate | 29.6% |
-| **suppression_threshold** | **0.906601** |
-| at that threshold | **85.5%** of artifacts caught, precision **29.6% -> 73.3%** |
+| **suppression_threshold** | **read from the checkpoint — see "The owner decision" above** |
 
-The owner's accepted cost is **5% of real defects** (2026-08-19). The 10% point
-was available and rejected.
+⚠️ **This table carried `0.906601`, and "the owner's accepted cost is 5% of real
+defects", until 2026-08-27 — contradicting this same card's own cost section.**
+Both were the 2026-08-19 state. The owner re-decided the cost to **10%** on
+2026-08-23 and the threshold was re-derived to match, but only the cost section
+was updated. One quantity written in two places drifted, and the
+stale copy was the one sitting under the heading "the SHIPPING model".
+
+⇒ The number is deliberately NOT restated here. It lives in the checkpoint, which
+`tnv/suppression.py` reads directly; a card that repeats it can only go stale
+again. Its provenance — cost, holdout size, AUC, base rate, resulting precision —
+is stored beside it in the artifact.
 
 🔴 **WHY 673 AND NOT ALL 1,065.** A threshold is a cutoff on ONE estimator's
 score distribution. Measured against a model trained on a superset of the same
