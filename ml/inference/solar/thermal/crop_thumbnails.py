@@ -85,6 +85,20 @@ _GLINT_V_EXCESS_MIN = 40           # footprint must out-brighten its background 
 #:
 #: Measured: real glint reads V_med 255 / S_med 0-1 with no tail; the white
 #: aluminium module FRAME reads V_med ~229 / S_med ~20. The rail separates them.
+#:
+#: ⚠️ **THE BYPASS REOPENS, FOR CLIPPED CROPS ONLY, THE HOLE THE EXCESS GUARD WAS
+#: ADDED TO CLOSE** — a genuinely blown-out crop (snow, a white membrane, haze)
+#: has no local excess AND is at the rail, so it now reads as glint. Verified
+#: against synthetic nulls. That is the right trade HERE — a Permian tracker
+#: array has none of those confusers, and precision measured UP (53.0% -> 72.4%)
+#: — but it is a SITE-GENERALISATION exposure, not a solved problem.
+#: `project-multi-site-generalisation` already names contrast polarity as the
+#: first thing to measure at site #2; add this to that list.
+#:
+#: ⚠️ These four constants were tuned against the same 156 operator-labelled
+#: reflections they are scored on, so the 64.4% recall carries an unmeasured
+#: optimism. The cheap correction is a frame-disjoint cross-fit (GroupKFold over
+#: 731 `source_frame_name` groups) — pure compute, no new labels.
 _GLINT_RAIL_V_MIN = 250
 _GLINT_RAIL_S_MAX = 10
 #: At ~3 cm GSD a specular lobe does not cover a 1.13 x 2.28 m module. A
