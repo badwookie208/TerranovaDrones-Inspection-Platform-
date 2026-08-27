@@ -394,6 +394,9 @@ def _with_refined_hint(
         # Which sub-string band the rule measured. Refinement relabels the
         # pattern; it does not re-measure the geometry.
         submodule_band=det.submodule_band,
+        # Which RGB gate flagged the crop. Describes the CROP, not the
+        # classification, so refinement carries it unchanged.
+        rgb_gate_hint=det.rgb_gate_hint,
         # Nor how much hardware it covers. Dropping this would reprice a
         # multi-module outage as ONE module in tnv/production_loss.py — a silent
         # order-of-magnitude error in a customer-facing dollar figure.

@@ -736,10 +736,29 @@ def _gated_module_verdict(
         return None, "reflection"
     # Ground gate: the -candidate segmenter sometimes masks hot desert as a "panel
     # row" (or draws a box loose enough to swallow inter-row dirt). Dirt reads
-    # tan/brown in the RGB crop where glass stays dark — reject it.
+    # tan/brown in the RGB crop where glass stays dark.
+    #
+    # 🔴 IT ANNOTATES, IT NO LONGER DROPS (2026-08-27). Returning the verdict
+    # rather than None lets the record be built, scored and queued; the learned
+    # `artifact_rejector` decides its fate downstream in `tnv.analyze`. Measured
+    # over 1,167 adjudicated crops, dropping here destroyed 40 of 432 real
+    # defects (9.3%) to catch 77 of 542 ground crops — 71 of which the rejector
+    # suppressed anyway. Its UNIQUE contribution was six, at ~6.7 real defects
+    # per artifact only it caught, against the rejector's ~0.06: about 100x worse
+    # per artifact, running FIRST.
+    #
+    # ⛔ And the losses were unrecoverable. A crop dropped here never becomes a
+    # `SolarDetection`, so it gets no `artifact_score`, never enters the review
+    # queue, and can never be adjudicated — this gate was deleting evidence from
+    # the active-learning loop meant to fix the detector.
+    #
+    # ⚠️ Narrowing was tried first and does not exist: swept over both its
+    # thresholds, every operating point meeting this arc's 0.5% wrongly-rejected
+    # bar has a unique contribution of ZERO, and catches nothing at all on the
+    # model-unseen holdout.
     if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c,
                       fabricated=fabricated):
-        return None, "ground"
+        return verdict, "ground"
     # Shadow gate: the box straddled a row edge, so the crop is mostly the cold
     # shadow under the tracker plus a sliver of sunlit ground -- a big internal ΔT
     # that reads as a hotspot. Placed AFTER `ground` on purpose: a crop that is both
@@ -1033,8 +1052,12 @@ def _detect_per_module(
             n_reflection += 1
             continue
         if reason == "ground":
+            # Falls THROUGH to the emit block, exactly as `monitor` does below:
+            # the flag is recorded on the record as `rgb_gate_hint` and the
+            # suppression layer decides. Counted separately so the run summary
+            # still reports how often the RGB gate fired — it is now a
+            # "flagged" count, not a "rejected" one.
             n_ground += 1
-            continue
         if reason == "shadow":
             n_shadow += 1
             continue
@@ -1096,6 +1119,9 @@ def _detect_per_module(
             # scored and 20% from records backfilled by an older rejector, and
             # nothing on the record distinguished the two.
             artifact_rejector_version=_artifact_rejector_version(),
+            # Which RGB gate flagged this crop, if any. An annotation: it does
+            # not suppress, and nothing downstream may treat it as a decision.
+            rgb_gate_hint="ground" if reason == "ground" else None,
             # Frame-space geometry for cross-frame matching. `box` is already in
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.
@@ -1125,10 +1151,10 @@ def _detect_per_module(
     logger.info(
         "solar crop-to-module: %d module(s) examined, %d record(s) emitted "
         "(%d IEC-reportable + %d sub-floor MONITOR + %d SUB-STRING candidate) "
-        "(%d below the monitor floor, %d reflection/glint, %d ground, "
-        "%d inter-row shadow rejected)",
+        "(%d below the monitor floor, %d reflection/glint, %d inter-row shadow "
+        "rejected; %d flagged GROUND and kept for the rejector to judge)",
         len(crops), len(out), len(out) - n_monitor - n_submodule, n_monitor,
-        n_submodule, n_below_floor, n_reflection, n_ground, n_shadow,
+        n_submodule, n_below_floor, n_reflection, n_shadow, n_ground,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )

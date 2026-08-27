@@ -602,6 +602,25 @@ def is_ground_crop(
 ) -> bool:
     """True when a module's hot region is bare desert ground, not a defect.
 
+    ⚠️ **A TRUE FROM THIS NO LONGER DELETES ANYTHING (2026-08-27).** `detect` now
+    records it as `rgb_gate_hint="ground"` and emits the finding anyway; the
+    learned `artifact_rejector` decides, via `tnv.suppression`. Measured over
+    1,167 adjudicated crops, dropping on this predicate destroyed 40 of 432 real
+    defects (9.3%) to catch 77 of 542 ground crops — 71 of which the rejector
+    suppressed regardless. Unique contribution: SIX, at ~6.7 real defects per
+    artifact only it caught, against the rejector's ~0.06.
+
+    Narrowing was measured before removing the drop, and does not exist: swept
+    over both thresholds, every point meeting this arc's 0.5% wrongly-rejected
+    bar has a unique contribution of zero, and catches nothing whatsoever on the
+    model-unseen holdout. `docs/scoping/ground-gate-ceiling-2026-08-13.md`
+    reached the same place from the other direction — RGB dirt features score AUC
+    0.43-0.62, and `_GROUND_FOOTPRINT_FRAC` is 26x the median observed signal.
+
+    ⛔ Do not restore the drop, and do not hand-tune these constants. If this
+    predicate is to earn its place it has to be as a FEATURE of the rejector, not
+    as a gate ahead of it.
+
     Dark module glass stays dark blue-grey in the visible crop even when it is
     thermally hot (RGB colour is temperature-independent), so a warm-hued
     (tan/brown), bright, saturated footprint is dirt. Two modes: the WHOLE crop is

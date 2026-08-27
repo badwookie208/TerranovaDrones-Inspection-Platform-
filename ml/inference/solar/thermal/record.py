@@ -329,6 +329,20 @@ class SolarDetection:
     #: reading "it does not reject anything"; both are corrected together, since
     #: a reader who believes either will under-weight a change to this field.
     artifact_score: Optional[float] = None
+    #: Which detect-layer RGB gate flagged this crop, if any - currently only
+    #: ``"ground"``. An ANNOTATION, not a decision: the finding is emitted,
+    #: scored and queued normally, and `tnv.suppression` decides its fate.
+    #:
+    #: 🔴 Until 2026-08-27 `is_ground_crop` DROPPED these instead. That was
+    #: measured to be a bad trade: over 1,167 adjudicated crops it destroyed 40 of
+    #: 432 real defects (9.3%) to catch 77 of 542 ground crops, of which the
+    #: rejector would have suppressed 71 anyway - a unique contribution of SIX, at
+    #: ~6.7 real defects per artifact only it caught, against the rejector's ~0.06.
+    #: Worse, the losses were unrecoverable and invisible: a dropped crop never
+    #: became a `SolarDetection`, so it got no `artifact_score`, never reached the
+    #: review queue, and could never be adjudicated - the signal was deleted from
+    #: the active-learning loop that is supposed to fix the detector.
+    rgb_gate_hint: Optional[str] = None
     #: Which rejector produced `artifact_score`. Without it a score is an
     #: unattributed float: `model_version` above names the DETECTOR stack, not
     #: the rejector, so a record backfilled by one rejector is indistinguishable

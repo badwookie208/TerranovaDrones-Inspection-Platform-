@@ -282,6 +282,10 @@ _REFINE_PRESERVES = {
     # Which sub-string band the geometry rule measured. Refinement relabels the
     # pattern; it does not re-measure the crop.
     "submodule_band",
+    # Which detect-layer RGB gate flagged the crop. Refinement relabels the
+    # pattern; it does not re-run the gate, and the flag describes the CROP not
+    # the classification. PRESERVED.
+    "rgb_gate_hint",
 }
 
 
@@ -323,6 +327,9 @@ def _fully_populated() -> SolarDetection:
         artifact_score=0.9137,
         artifact_rejector_version="artifact_rejector-0.3.0-candidate",
         submodule_band="two_thirds",
+        # Non-default for the same reason as the two above: left at None this
+        # would compare None to None and pin nothing.
+        rgb_gate_hint="ground",
         crs="EPSG:4326",
         detection_id=uuid4(),
         created_at_utc=datetime(2026, 7, 29, 18, 30, tzinfo=timezone.utc),

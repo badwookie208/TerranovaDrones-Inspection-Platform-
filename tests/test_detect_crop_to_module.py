@@ -641,11 +641,36 @@ def test_gated_verdict_reflection(monkeypatch):
     assert reason == "reflection" and verdict is None
 
 
-def test_gated_verdict_ground(monkeypatch):
+def test_the_ground_gate_ANNOTATES_and_does_not_delete(monkeypatch):
+    """🔴 Changed 2026-08-27: `ground` returns the VERDICT, not None.
+
+    It used to return None, which made the caller `continue` — so the record was
+    never built, got no `artifact_score`, never reached the review queue, and
+    could never be adjudicated. Measured over 1,167 adjudicated crops, that cost
+    40 of 432 real defects (9.3%) to catch 77 of 542 ground crops, 71 of which
+    the learned rejector suppressed anyway: a unique contribution of six, at
+    ~6.7 real defects per artifact only it caught against the rejector's ~0.06.
+
+    The flag still travels — as `rgb_gate_hint` on the record — and
+    `tnv.suppression` makes the call. Contrast `reflection` below, which still
+    drops: #729 measured that gate to be worth its cost.
+    """
     monkeypatch.setattr(_REFL, lambda *a, **k: False)
     monkeypatch.setattr(_GROUND, lambda *a, **k: True)
     verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
-    assert reason == "ground" and verdict is None
+    assert reason == "ground"
+    assert verdict is not None, (
+        "a ground-flagged crop must still produce a verdict — returning None "
+        "here is what deleted it from the pipeline before it could be scored")
+    assert verdict.confidence == 0.9, "the verdict must be the head's, unaltered"
+
+
+def test_the_reflection_gate_still_DROPS(monkeypatch):
+    """The counterpart, so the two cannot be changed together by accident: the
+    ground gate was measured net-negative and the reflection gate was not."""
+    monkeypatch.setattr(_REFL, lambda *a, **k: True)
+    verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+    assert reason == "reflection" and verdict is None
 
 
 def test_gated_verdict_kept():
@@ -881,3 +906,51 @@ def test_monitor_is_still_a_DISTINCT_reason_not_a_flavour_of_kept():
     """The gold-set scorer keys on `reason == "kept"`. Only the ORDER changed."""
     _v, reason = _gate(_sub_floor_head())
     assert reason == "monitor" and reason != "kept"
+
+
+def test_a_ground_flagged_crop_REACHES_THE_OUTPUT_carrying_its_hint(monkeypatch):
+    """The behaviour the annotation change exists for, asserted end-to-end.
+
+    Before 2026-08-27 this produced ZERO records: `_gated_module_verdict`
+    returned None for `ground` and the emit loop skipped it, so the crop got no
+    `artifact_score`, never entered the review queue, and could never be
+    adjudicated. The evidence was deleted from the active-learning loop that is
+    supposed to fix the detector.
+
+    ⛔ The hint must be an ANNOTATION and nothing more — it may not alter the
+    verdict, the severity, or the confidence. `tnv.suppression` owns the
+    decision, using the learned rejector's score.
+    """
+    head = _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster")
+    _wire(monkeypatch, head)
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: True)
+
+    out = sdetect.detect(_extraction())
+
+    assert out, (
+        "a ground-flagged crop produced no record at all — this is the deletion "
+        "the change removes")
+    assert all(r.rgb_gate_hint == "ground" for r in out), (
+        "every emitted record must carry the flag that was raised on it")
+    assert all(r.confidence == 0.9 for r in out), (
+        "the hint must not touch the head's confidence")
+    assert all(r.delta_t_c == 15.0 for r in out), (
+        "nor the measurement")
+
+
+def test_an_UNFLAGGED_crop_carries_no_hint(monkeypatch):
+    """The other half: `rgb_gate_hint` must be None when no gate fired, or the
+    field means nothing. Without this, stamping the literal "ground" on every
+    record would pass the test above.
+    """
+    head = _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster")
+    _wire(monkeypatch, head)
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: False)
+
+    out = sdetect.detect(_extraction())
+    assert out, "fixture emitted nothing"
+    assert all(r.rgb_gate_hint is None for r in out), (
+        f"unflagged records carry a hint: "
+        f"{ {r.rgb_gate_hint for r in out} }")
