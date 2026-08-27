@@ -157,21 +157,31 @@ _GLINT_FOOTPRINT_FRAC = 0.50       # min fraction of the hot footprint that is s
 #:     reflection catches retained                86/146 -> 84/146
 #:     ground crops still held by THIS gate           16 -> 0
 #:
-#: ⚠️⚠️ THE THIRD ROW IS A COST, NOT A BENEFIT — it was written up as one, and
-#: that was exactly backwards. Those 16 are crops the operator rejected as GROUND.
-#: This gate was suppressing them, for the wrong reason but suppressing them.
-#: Releasing them does not hand them to the ground gate, which catches 0 of 16:
-#: traced end-to-end through `_gated_module_verdict`, all 16 are DELIVERED. The
-#: row measures WHICH GATE suppresses, not WHETHER anything is suppressed.
+#: ⚠️ THE THIRD ROW IS NOT A BENEFIT — it was first written up as this change's
+#: strongest result, and it is not one. Those 16 are crops the operator rejected
+#: as GROUND, which this gate was suppressing for the wrong reason. The row
+#: measures WHICH GATE suppresses, not WHETHER anything is suppressed, and
+#: `is_ground_crop` catches 0 of the 16.
 #:
-#: The real trade, end to end: +8 real defects (7 multi-cell, 1 single-cell, dT
-#: 8.7-14.8 K) reach the customer, and +18 operator-rejected crops (16 ground, 2
-#: reflections) reach the review queue with them — about 2 rejects per recovered
-#: defect. Swept across the whole threshold range that ratio never improves on
-#: 1.86:1, because the veto cannot tell a real defect sitting on a bright member
-#: from a ground artifact sitting on one. It is a RECALL BUY priced in
-#: adjudication time, and only defensible while a human is in the path
-#: (`tnv/screening.py`).
+#: ⛔ BUT `is_ground_crop` IS NOT THE END OF THE CHAIN, AND TWO SUCCESSIVE
+#: READINGS OF THIS STOPPED THERE. The learned `artifact_rejector` suppresses
+#: downstream in `tnv.analyze`, and on this population it separates the two
+#: classes completely:
+#:
+#:     the 8 real defects      score 0.000 - 0.019   -> all 8 DELIVERED
+#:     the 18 rejected crops   score 0.463 - 0.999   -> 15 suppressed, 3 through
+#:                             (threshold 0.734, the owner's 10% cost)
+#:
+#: A 24x gap, with every real defect below every artifact. So the customer-facing
+#: trade is +8 real defects for +3 ground artifacts, ~2.7:1 IN FAVOUR — not the
+#: 1:2.25 against that a `_gated_module_verdict`-only trace reports. The review
+#: queue does carry all 18, because a suppressed finding stays in the queue by
+#: design; the adjudication cost is real and the DELIVERY cost is three crops.
+#:
+#: 🔑 The general lesson, which cost two wrong write-ups: in a pipeline with
+#: gates at more than one LAYER, "run the chain to its end" means the end of the
+#: PIPELINE, not the end of the FUNCTION you are editing. Both readings stopped
+#: at the last gate in this file.
 #:
 #: ⚠️ One flight, one sun angle, and the constant is now COUPLED to the brightness
 #: gate above it — which changed twice this month. 40% of operator-labelled
