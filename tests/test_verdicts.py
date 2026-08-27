@@ -676,3 +676,30 @@ def test_a_save_still_works_with_no_detections_file(tmp_path):
 
     assert load_adjudications(tmp_path)["d1"]["verdict"] == "confirmed"
 
+
+
+def test_the_module_docstring_does_not_claim_a_verdict_moves_the_MONEY():
+    """⛔ The docstring said a confirmed verdict mutates `severity` and
+    `production_derate`. The code explicitly refuses to — that refusal is the
+    whole point of the D-BD3 rebuild, after an earlier build let a dropdown turn
+    a 4.72 K anomaly into "Schedule module replacement".
+
+    A stale docstring is not cosmetic here: it is the first thing a developer
+    reads before changing this file, and it described the defect the file was
+    rebuilt to remove. Asserted against the CODE's own contract rather than a
+    fixed string.
+    """
+    import tnv.verdicts as V
+
+    doc = V.__doc__ or ""
+    fn_doc = V.apply_verdicts.__doc__ or ""
+    combined = doc + fn_doc
+
+    assert "does NOT move ``severity``" in fn_doc or "does NOT move `severity`" in fn_doc, (
+        "the contract must be stated, not merely implied by omission")
+    # The mutation list must not name the three fields the code leaves alone.
+    head = fn_doc.split("⛔")[0]
+    for field in ("severity", "production_derate", "priority"):
+        assert f"``{field}``" not in head, (
+            f"the docstring lists {field} among the fields a verdict mutates, "
+            f"but `apply_verdicts` deliberately leaves it on the measurement")
