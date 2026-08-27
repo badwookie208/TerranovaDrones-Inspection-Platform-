@@ -653,3 +653,133 @@ def test_a_HEAD_detection_is_unchanged(qapp):
     assert "class conf" not in text
     assert "band" not in text
 
+
+
+# --------------------------------------------------------------------------- #
+# The fault outline is never SILENT                                            #
+# --------------------------------------------------------------------------- #
+# ⭐ Standing practice from 2026-08-27: the adjudicator must never have to infer
+# which pixels a detection refers to. The magenta box says it when it can be
+# drawn; the facts line says it when it cannot. An absent box that says nothing
+# is indistinguishable from "nothing to outline", and the guess that follows
+# becomes a training label.
+
+
+def test_the_facts_line_says_the_fault_is_outlined_when_it_IS():
+    text = ReviewAdjudicationPanel._facts_text(
+        None, _Item(defect_bbox_crop_px=[40, 50, 90, 110]))
+    assert "outlined in magenta" in text
+
+
+def test_the_facts_line_says_NOT_RECORDED_rather_than_going_quiet():
+    """The case that used to be silent, and the reason this exists."""
+    text = ReviewAdjudicationPanel._facts_text(None, _Item(defect_bbox_crop_px=None))
+    assert "NOT RECORDED" in text, (
+        "an outline-less crop must SAY so; silence is what forces the guess")
+
+
+def test_a_box_that_does_not_FIT_the_crop_is_reported_as_REFUSED():
+    """🔴 The worst silent case: the crop geometry moved since the run, so the
+    recorded box points somewhere the model never fired. Drawing it would aim the
+    adjudicator at the wrong feature; drawing nothing without saying so lets them
+    believe there was nothing to see."""
+    text = ReviewAdjudicationPanel._facts_text(
+        None, _Item(defect_bbox_crop_px=[10, 10, 9999, 9999]))
+    assert "REFUSED" in text
+    assert "geometry changed" in text, "say WHY, or it reads as a bug"
+
+
+def test_a_malformed_box_is_reported_as_unreadable_not_as_absent():
+    text = ReviewAdjudicationPanel._facts_text(
+        None, _Item(defect_bbox_crop_px=["a", "b", "c", "d"]))
+    assert "unreadable" in text
+
+
+def test_the_CAPTION_and_the_DRAWING_can_never_disagree():
+    """⭐ THE INVARIANT. Both read one decision, so the panel cannot claim an
+    outline it did not draw — or draw one it did not announce. Without this the
+    two could drift apart and the caption would become the lie."""
+    cases = {
+        "drawn": [40, 50, 90, 110],
+        "absent": None,
+        "outside": [10, 10, 9999, 9999],
+        "malformed": ["a", "b", "c", "d"],
+    }
+    for expected, bbox in cases.items():
+        status, _ = ReviewAdjudicationPanel._marker_status(bbox, 256, 256)
+        assert status == expected, f"{bbox!r} classified {status!r}"
+
+        _, magenta = _marked(bbox)
+        drew = magenta > 0
+        assert drew is (status == "drawn"), (
+            f"status {status!r} but {'drew' if drew else 'drew nothing'} — the "
+            f"caption and the image disagree")
+
+        text = ReviewAdjudicationPanel._facts_text(
+            None, _Item(defect_bbox_crop_px=bbox))
+        assert ReviewAdjudicationPanel._MARKER_CAPTIONS[status] in text
+
+
+def test_the_box_is_judged_against_the_CROP_geometry_not_the_widget():
+    """`defect_bbox_crop_px` is in 256 px crop pixels. Judging it against a
+    scaled QLabel would refuse valid boxes on a small window and accept invalid
+    ones on a large — a marker whose correctness depended on window size."""
+    from terranova_operator.screens.pipeline_panels.review_adjudication import _CROP_PX
+
+    assert _CROP_PX == 256
+    status, _ = ReviewAdjudicationPanel._marker_status([0, 0, 256, 256], _CROP_PX, _CROP_PX)
+    assert status == "drawn"
+
+
+def test_the_marker_colour_cannot_be_confused_with_the_THERMAL_palette():
+    """⛔ Every other test here reads the colour FROM `_MARKER_RGB`, so all of
+    them pass if it is changed to green — measured, that mutation survived the
+    whole file. They verify the marker is drawn in whatever colour it is drawn
+    in, which is a tautology.
+
+    This one tests the PROPERTY the colour was chosen for: magenta appears
+    nowhere in INFERNO (black -> purple -> orange -> yellow), so an outline can
+    never be mistaken for hot pixels. A marker that blends into the palette is
+    worse than none — the adjudicator would read image content as a machine
+    annotation, or vice versa.
+    """
+    import cv2
+    import numpy as np
+
+    ramp = np.arange(256, dtype=np.uint8).reshape(1, 256)
+    inferno = cv2.applyColorMap(ramp, cv2.COLORMAP_INFERNO)[0]      # BGR
+    marker = np.array(ReviewAdjudicationPanel._MARKER_RGB[::-1], dtype=np.int16)
+
+    d = np.abs(inferno.astype(np.int16) - marker).sum(axis=1)
+    assert int(d.min()) > 120, (
+        f"the marker colour sits within L1 {int(d.min())} of an INFERNO value "
+        f"(index {int(d.argmin())}) — it can be mistaken for thermal content")
+
+    # ⚠️ And the literal, deliberately. The property test above is the
+    # substantive one — it rejects orange (L1 16 from INFERNO) and tan (0 from
+    # desert) — but it PASSES green, measured. The exact colour is an
+    # operator-facing CONVENTION: the owner asked for magenta so that "the
+    # magenta box is the machine's guess" needs no explanation at any site, on
+    # any crop, in any future panel. Changing it is a workflow change, not a
+    # refactor, so it must fail here first.
+    assert tuple(ReviewAdjudicationPanel._MARKER_RGB) == (255, 0, 255), (
+        "the fault outline is magenta by convention across the platform")
+
+
+def test_the_marker_colour_cannot_be_confused_with_DESERT_RGB():
+    """The other surface it is drawn on. Tan dirt and blue-grey glass are the two
+    things a Permian visible crop contains; the marker must be far from both, or
+    the outline disappears into exactly the terrain the operator is judging."""
+    import numpy as np
+
+    marker = np.array(ReviewAdjudicationPanel._MARKER_RGB, dtype=np.int16)
+    scene = {
+        "tan dirt": (194, 154, 108),
+        "dry grass": (170, 160, 90),
+        "module glass": (40, 45, 60),
+        "white frame": (245, 245, 245),
+        "row shadow": (30, 30, 34),
+    }
+    for name, rgb in scene.items():
+        d = int(np.abs(np.array(rgb, dtype=np.int16) - marker).sum())
+        assert d > 150, f"marker is only L1 {d} from {name} {rgb}"
