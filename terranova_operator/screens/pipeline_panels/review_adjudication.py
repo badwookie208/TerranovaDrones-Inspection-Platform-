@@ -87,6 +87,13 @@ _VERDICT_MARKER = {
 }
 
 
+#: Module crops are saved at this size and ``defect_bbox_crop_px`` is expressed
+#: in those pixels (`crop_thumbnails._OUT`). Named here so the facts line judges
+#: a box against the geometry it was recorded in, not against whatever the
+#: on-screen QLabel happens to be scaled to.
+_CROP_PX = 256
+
+
 class ReviewAdjudicationPanel(PipelinePanelBase):
     section_title = "Review queue"
 
@@ -584,6 +591,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             f"Detection {item.detection_id}",
             f"ΔT {(item.delta_t_c or 0.0):+.1f}°C",
         ]
+        # ⭐ WHERE the model fired, stated in words, every time. Standing practice
+        # since 2026-08-27: the adjudicator must never have to infer which pixels
+        # a detection refers to. The magenta box carries it when it can be drawn;
+        # this carries it when it cannot, so "no box" is never ambiguous.
+        # Referenced through the CLASS, not `self`: `_facts_text` is called with
+        # self=None in tests and that convention is worth preserving - it is what
+        # lets the facts line be tested without standing up a whole Qt panel.
+        status, _ = ReviewAdjudicationPanel._marker_status(
+            getattr(item, "defect_bbox_crop_px", None), _CROP_PX, _CROP_PX)
+        bits.append(ReviewAdjudicationPanel._MARKER_CAPTIONS[status])
+
         if item.class_name:
             bits.append(f"pipeline guess: {item.class_name}")
         if item.peak_temp_c is not None:
@@ -739,6 +757,46 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
     #: glass), so it cannot be mistaken for image content on either crop.
     _MARKER_RGB = (255, 0, 255)
 
+    #: What the operator is told when the outline is not drawn. ⛔ Silence is the
+    #: one thing that must never happen here: an absent box that says nothing is
+    #: indistinguishable from "the detector found nothing to outline", and the
+    #: adjudicator then guesses which pixels the model actually fired on. That
+    #: guess becomes a training label.
+    _MARKER_CAPTIONS = {
+        # Says THERMAL ONLY out loud. The RGB pane carries no box on purpose —
+        # `defect_bbox_crop_px` is in thermal crop pixels and the two crops are
+        # not registered, so a box there would point at a feature the head
+        # never fired on. Without this the operator sees a marker on one pane
+        # and none on the other and has to guess why.
+        "drawn": "fault outlined in magenta (thermal pane; the RGB crop is not "
+                 "registered to it, so it carries no box)",
+        "absent": "⚠ fault outline: NOT RECORDED for this detection",
+        "malformed": "⚠ fault outline: unreadable on this record",
+        "outside": ("⚠ fault outline: REFUSED — the recorded box does not fit "
+                    "this crop, so the crop geometry changed since the run"),
+    }
+
+    @staticmethod
+    def _marker_status(bbox, width: int, height: int):
+        """``(status, (x0, y0, x1, y1))`` — the single decision both the drawing
+        and the caption read, so they can never disagree.
+
+        🔴 ``outside`` is a REFUSAL, not a fallback. The bbox and the thumbnail
+        can only disagree if the crop geometry moved since the run, and a box in
+        the wrong place is worse than none: it points the adjudicator at a
+        feature the model never flagged, and nothing downstream can detect a
+        label formed that way.
+        """
+        if not bbox or len(bbox) != 4:
+            return "absent", None
+        try:
+            x0, y0, x1, y1 = (int(v) for v in bbox)
+        except (TypeError, ValueError):
+            return "malformed", None
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            return "outside", None
+        return "drawn", (x0, y0, x1, y1)
+
     @staticmethod
     def _with_defect_marker(pix: QPixmap, bbox: Optional[list]) -> QPixmap:
         """Outline where the head fired. Returns *pix* unchanged when unknown.
@@ -753,17 +811,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         feature the model never flagged, and the label that follows would be
         confidently wrong in a way nothing downstream could detect.
         """
-        if not bbox or len(bbox) != 4 or pix.isNull():
+        if pix.isNull():
             return pix
-        try:
-            x0, y0, x1, y1 = (int(v) for v in bbox)
-        except (TypeError, ValueError):
+        status, box = ReviewAdjudicationPanel._marker_status(
+            bbox, pix.width(), pix.height())
+        if status != "drawn":
             return pix
-        # Must lie within the image we are about to draw on: the bbox and the
-        # thumbnail can only disagree if the crop geometry changed since the run,
-        # and a box drawn off-image is worse than none.
-        if not (0 <= x0 < x1 <= pix.width() and 0 <= y0 < y1 <= pix.height()):
-            return pix
+        x0, y0, x1, y1 = box
 
         out = QPixmap(pix)
         painter = QPainter(out)
