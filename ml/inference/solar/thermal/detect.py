@@ -753,13 +753,23 @@ def _gated_module_verdict(
     # tan/brown in the RGB crop where glass stays dark.
     #
     # 🔴 IT ANNOTATES, IT NO LONGER DROPS (2026-08-27). Returning the verdict
-    # rather than None lets the record be built, scored and queued; the learned
-    # `artifact_rejector` decides its fate downstream in `tnv.analyze`. Measured
-    # over 1,167 adjudicated crops, dropping here destroyed 40 of 432 real
-    # defects (9.3%) to catch 77 of 542 ground crops — 71 of which the rejector
-    # suppressed anyway. Its UNIQUE contribution was six, at ~6.7 real defects
-    # per artifact only it caught, against the rejector's ~0.06: about 100x worse
-    # per artifact, running FIRST.
+    # rather than None lets the record be built, scored and queued.
+    #
+    # It cannot carry a delete decision, and the reason has nothing to do with
+    # what happens downstream: the FEATURE has no signal. Measured over 500
+    # labels in `docs/scoping/ground-gate-ceiling-2026-08-13.md`, RGB dirt scores
+    # AUC 0.431 at the crop centre — BELOW CHANCE — 0.444 at the border ring and
+    # 0.624 at the exact footprint; and an 841-point sweep of both constants
+    # finds NO operating point meeting this arc's 0.5% wrongly-rejected bar at
+    # all. On model-unseen, tier-weighted data its incremental cost is ~20x the
+    # rejector's (95% bootstrap [6.9, 74.3]).
+    #
+    # ⛔ WHERE IT GOES NEXT DEPENDS ON THE PRODUCT, and an earlier version of this
+    # comment named the wrong one. `tnv.analyze` + `tnv.suppression` withhold on
+    # the rejector's score — but `tnv/screening.py::rank_confirmed`, which is what
+    # the platform actually sells today, never calls suppression at all: it gates
+    # on the OPERATOR's `confirmed` verdict and uses `artifact_score` only as a
+    # SORT KEY. On that path a human decides, not the model.
     #
     # ⛔ And the losses were unrecoverable. A crop dropped here never becomes a
     # `SolarDetection`, so it gets no `artifact_score`, never enters the review
@@ -1080,9 +1090,11 @@ def _detect_per_module(
             n_shadow += 1
             continue
         if verdict is not None and verdict.rgb_gate_hint == "ground":
-            # A "flagged and kept" count, NOT a "rejected" one. Counted here so a
-            # ground-flagged crop that a later gate drops is not counted as
-            # emitted.
+            # ⚠️ This counts crops FLAGGED **AND SURVIVING**, not gate firings —
+            # a ground-flagged crop that `shadow` or the monitor floor drops is
+            # not counted, so this UNDER-REPORTS firings by a few percent. It is
+            # the number the log line claims, but do not read it as "how often
+            # the ground gate fired".
             n_ground += 1
         if reason == "monitor":
             # Falls THROUGH to the emit block deliberately: a monitor finding is a

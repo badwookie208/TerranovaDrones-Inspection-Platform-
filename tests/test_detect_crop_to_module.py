@@ -646,10 +646,12 @@ def test_the_ground_gate_ANNOTATES_and_does_not_delete(monkeypatch):
 
     It used to return None, which made the caller `continue` — so the record was
     never built, got no `artifact_score`, never reached the review queue, and
-    could never be adjudicated. Measured over 1,167 adjudicated crops, that cost
-    40 of 432 real defects (9.3%) to catch 77 of 542 ground crops, 71 of which
-    the learned rejector suppressed anyway: a unique contribution of six, at
-    ~6.7 real defects per artifact only it caught against the rejector's ~0.06.
+    could never be adjudicated.
+
+    The predicate lost its delete authority because the FEATURE has no signal:
+    RGB dirt scores AUC 0.431 at the crop centre — below chance — and an
+    841-point sweep of both its constants finds no operating point meeting this
+    arc's 0.5% wrongly-rejected bar at all.
 
     The flag still travels — as `rgb_gate_hint` on the record — and
     `tnv.suppression` makes the call. Contrast `reflection` below, which still
@@ -946,8 +948,9 @@ def test_a_ground_flagged_crop_REACHES_THE_OUTPUT_carrying_its_hint(monkeypatch)
     supposed to fix the detector.
 
     ⛔ The hint must be an ANNOTATION and nothing more — it may not alter the
-    verdict, the severity, or the confidence. `tnv.suppression` owns the
-    decision, using the learned rejector's score.
+    verdict, the severity, or the confidence. the decision belongs downstream:
+    `tnv.suppression` on the analyze path, the OPERATOR on the screening path
+    (`rank_confirmed` never calls suppression; it only SORTS by the score).
     """
     head = _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster")
     _wire(monkeypatch, head)
