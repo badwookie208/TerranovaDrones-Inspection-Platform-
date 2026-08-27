@@ -9,6 +9,7 @@ cv2 = pytest.importorskip("cv2")
 
 from ml.inference.solar.thermal.crop_thumbnails import (
     THUMBNAIL_SUBDIR,
+    _GLINT_MAX_FOOTPRINT_FRAC_OF_CROP,
     _map_thermal_pt_to_visible,
     is_ground_crop,
     is_specular_reflection,
@@ -513,19 +514,245 @@ def test_a_REAL_localised_glint_is_still_caught():
     assert is_specular_reflection(t, rgb, 85.0, fabricated=None) is True
 
 
-def test_a_small_hot_spot_on_a_UNIFORMLY_BRIGHT_crop_is_not_glint():
-    """🔴 Distinguishes the background-contrast guard from the footprint-fraction
-    one. Here the footprint is TINY (0.6% of the crop, well inside the fraction
-    limit) but the background is just as bright as the footprint — a white TPO
-    membrane, snow, or a blown-out exposure with a warm spot on it.
+def test_a_hot_spot_on_a_BRIGHT_BUT_UNCLIPPED_crop_is_not_glint():
+    """🔴 RE-SCOPED 2026-08-26. This test used to use a uniformly 250-value crop
+    and justify it as "a white TPO membrane, snow, or a blown-out exposure".
 
-    There is no local brightness EXCESS, so there is no highlight. Only the
-    contrast guard can reject this; the fraction guard passes it.
+    All three premises were wrong for this platform. There is no TPO and no snow
+    on a Permian single-axis tracker array — and **the blown-out exposure IS the
+    glint**: measured, a strong specular return saturates the whole RGB crop, so
+    the very case the fixture called a false positive is the true positive. The
+    test was pinning a falsehood, and the guard it pinned was suppressing 68 of
+    86 real saturated glints.
+
+    What the contrast guard should actually reject is a crop that is bright but
+    NOT clipped — hazy glass, a washed exposure — where the footprint has no
+    local excess AND is not at the sensor's white rail.
     """
     t = np.full((256, 256), 20.0, dtype="float32")
     t[120:140, 120:140] = 30.0                    # small warm spot
-    rgb = np.full((256, 256, 3), 250, dtype="uint8")   # bright EVERYWHERE
+    # Bright everywhere, but well below the rail: V 235 with real saturation, so
+    # `at_rail` is False and the contrast guard is the only thing that can act.
+    rgb = np.full((256, 256, 3), 235, dtype="uint8")
+    rgb[..., 0] = 200                             # give it colour: S ~ 38
 
     foot_frac = (t >= 30.0 - 2.0).mean()
-    assert foot_frac < 0.35, "fixture must sit inside the fraction limit"
+    assert foot_frac < _GLINT_MAX_FOOTPRINT_FRAC_OF_CROP, (
+        "fixture must sit inside the fraction limit or it proves nothing")
     assert is_specular_reflection(t, rgb, 30.0, fabricated=None) is False
+
+
+# --------------------------------------------------------------------------- #
+# 🔴 THE SENSOR'S WHITE RAIL BYPASSES THE LOCALITY GUARD — 2026-08-26
+#
+# The locality guard (`_GLINT_V_EXCESS_MIN`) was added in review to stop a
+# uniformly bright crop reading as glint. Measured on 5,639 real module crops, it
+# FIRES HARDEST ON THE STRONGEST GLINTS: a real specular return blows out the
+# whole RGB crop, so `median(V_footprint) - median(V_background) ~ 0` and the
+# guard vetoes. Of 86 unambiguous saturated specular artifacts it blocked 68 —
+# and blocked zero for any other reason. Recall 79% -> 21%.
+#
+# The bypass: a footprint clipped at the sensor's white point IS a specular
+# highlight whatever its background does.
+# --------------------------------------------------------------------------- #
+
+def _crop(bg, footprint, foot_frac):
+    """`footprint` is a callable (k) -> (k,k,3) BGR, so a fixture can be
+    non-uniform. That matters: my first attempt at the white-frame fixture used
+    a UNIFORM patch, which gives spec_frac 1.0 where a real frame rail measures
+    0.44 — and it made a correct gate look broken."""
+    n = 256
+    t = np.full((n, n), 50.0, dtype="float32")
+    k = int(np.sqrt(foot_frac * n * n))
+    t[10:10 + k, 10:10 + k] = 150.0
+    rgb = np.full((n, n, 3), bg, dtype="uint8")
+    rgb[10:10 + k, 10:10 + k] = footprint(k)
+    return t, rgb
+
+
+def _rail(k):
+    """A real glint: clipped at the sensor's white point, no tail. Measured
+    V_med 255 / S_med 0-1."""
+    return np.full((k, k, 3), 255, dtype="uint8")
+
+
+def test_a_SATURATED_glint_is_caught_even_when_its_background_is_blown_out_too():
+    """🔴 THE CASE THE GUARD WAS BLINDING. This is what the module docstring
+    calls the definition of glint — "a clean glint saturates" — and before the
+    rail bypass the gate returned False on it."""
+    t, rgb = _crop(bg=250, footprint=_rail, foot_frac=0.05)
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is True
+
+
+def test_a_saturated_glint_on_a_DARK_module_is_still_caught():
+    """The case the guard did handle. Both must pass, or the fix has traded one
+    blindness for another."""
+    t, rgb = _crop(bg=40, footprint=_rail, foot_frac=0.05)
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is True
+
+
+def test_a_WHOLE_MODULE_wash_is_glint():
+    """🔴 "A specular lobe does not cover a whole module" is false at this site:
+    41% of the 156 operator-labelled reflections exceed a 0.35 footprint
+    fraction, p90 = 0.99. The old 0.35 cap discarded 64 of 156 for free."""
+    t, rgb = _crop(bg=250, footprint=_rail, foot_frac=0.60)
+
+    assert 0.60 > 0.35, "fixture must exceed the OLD cap or it proves nothing"
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is True
+
+
+def test_the_white_ALUMINIUM_FRAME_is_not_glint():
+    """🔴 Removing the 75 °C floor exposed the gate to the 70% of detections it
+    never used to see, and the brightest thing down there is the white aluminium
+    module frame and mounting rail — not glint.
+
+    Measured: frame rails read V_med ~229 / S_med ~20 with spec_frac ~0.44, real
+    glint reads 255 / 0-1 at spec_frac 1.00. The fixture models that mixture
+    rather than a uniform patch, because a uniform one does not occur."""
+    rng = np.random.default_rng(0)
+
+    def frame(k):
+        # Both MEASURED properties at once: V_med ~229 AND spec_frac ~0.44. An
+        # earlier fixture matched only spec_frac and left V_med at 55, so it
+        # never reached the rail threshold and could not pin it — four mutants
+        # walked through it.
+        a = np.zeros((k, k, 3), dtype="uint8")
+        spec = rng.random((k, k)) < 0.44
+        a[spec] = np.array([222, 229, 232], dtype="uint8")    # V 232, S ~11
+        a[~spec] = np.array([150, 210, 229], dtype="uint8")   # V 229, S ~88
+        return a
+
+    t, rgb = _crop(bg=40, footprint=frame, foot_frac=0.05)
+
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    k = int(np.sqrt(0.05 * 256 * 256))
+    fv = hsv[10:10 + k, 10:10 + k, 2]
+    fs = hsv[10:10 + k, 10:10 + k, 1]
+    assert 220 <= float(np.median(fv)) <= 235, (
+        f"fixture must reproduce the MEASURED frame V_med ~229, got "
+        f"{float(np.median(fv)):.0f} — otherwise it never reaches the rail "
+        f"threshold and cannot pin it")
+    assert float(np.median(fs)) > 10.0, "measured frame S_med ~20, not at the rail"
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
+
+
+def test_a_bright_but_SATURATED_object_is_not_glint():
+    """🔴 Pins the rail's SATURATION half. A specular highlight is white because
+    the reflection is the sun's own spectrum — saturation collapses. A bright
+    ORANGE object (hot dirt, a vehicle roof) can hit V 255 and is not glint.
+
+    Without this the S threshold could be loosened to 45 and nothing would fail.
+    """
+    t, rgb = _crop(bg=40,
+                   footprint=lambda k: np.full((k, k, 3), (0, 140, 255), "uint8"),
+                   foot_frac=0.05)
+
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    k = int(np.sqrt(0.05 * 256 * 256))
+    assert float(np.median(hsv[10:10 + k, 10:10 + k, 2])) >= 250, "must be at V rail"
+    assert float(np.median(hsv[10:10 + k, 10:10 + k, 1])) > 45, "but strongly coloured"
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
+
+
+def test_a_real_defect_on_dark_glass_is_never_glint():
+    """The one that must never move. Measured: 470 operator-confirmed defects
+    read V_med p50 76 / S_med p50 50 — nowhere near the rail."""
+    t, rgb = _crop(bg=40, footprint=lambda k: np.full((k, k, 3), 70, "uint8"),
+                   foot_frac=0.02)
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
+
+
+# --------------------------------------------------------------------------- #
+# where the rail thresholds actually BITE
+#
+# 🔑 `at_rail` only changes an outcome when it BYPASSES the excess guard — and
+# the excess guard only acts when the background is bright. On a dark module the
+# excess is large either way, so a loosened rail changes nothing and a fixture
+# built there cannot pin the threshold. Both of these put the footprint on a
+# WASHED-OUT crop, which is the only place the number is load-bearing.
+# --------------------------------------------------------------------------- #
+
+def test_the_white_frame_on_a_WASHED_OUT_crop_is_still_not_glint():
+    """Pins `_GLINT_RAIL_V_MIN`. The frame reads V_med ~229; the rail is 250. If
+    the rail were loosened to 225 the frame would clear it, bypass the excess
+    guard, and be suppressed as glint on every hazy frame."""
+    rng = np.random.default_rng(1)
+
+    def frame(k):
+        a = np.zeros((k, k, 3), dtype="uint8")
+        spec = rng.random((k, k)) < 0.44
+        a[spec] = np.array([222, 229, 232], dtype="uint8")
+        a[~spec] = np.array([150, 210, 229], dtype="uint8")
+        return a
+
+    t, rgb = _crop(bg=245, footprint=frame, foot_frac=0.05)   # washed background
+
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    k = int(np.sqrt(0.05 * 256 * 256))
+    v_med = float(np.median(hsv[10:10 + k, 10:10 + k, 2]))
+    assert 225 <= v_med < 250, (
+        f"fixture must sit BETWEEN a loosened rail (225) and the real one (250), "
+        f"got {v_med:.0f} — otherwise it cannot pin the threshold")
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
+
+
+def test_a_bright_SLIGHTLY_COLOURED_footprint_on_a_washed_crop_is_not_glint():
+    """Pins `_GLINT_RAIL_S_MAX`. Measured: real glint collapses to S 0-1; the
+    module frame sits near S 20. At V 255 with S ~20 this is not a specular
+    return, and loosening the rail's saturation to 45 would call it one."""
+    t, rgb = _crop(bg=245,
+                   footprint=lambda k: np.full((k, k, 3), (235, 250, 255), "uint8"),
+                   foot_frac=0.05)
+
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    k = int(np.sqrt(0.05 * 256 * 256))
+    v_med = float(np.median(hsv[10:10 + k, 10:10 + k, 2]))
+    s_med = float(np.median(hsv[10:10 + k, 10:10 + k, 1]))
+    assert v_med >= 250, f"must be at the V rail, got {v_med:.0f}"
+    assert 10 < s_med <= 45, (
+        f"fixture must sit BETWEEN the real S rail (10) and a loosened one (45), "
+        f"got {s_med:.0f}")
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
+
+
+def test_a_DESATURATED_but_UNCLIPPED_footprint_is_not_glint():
+    """Pins `_GLINT_RAIL_V_MIN` from below — the frame fixture above cannot,
+    because its saturation blocks the rail first whatever V is set to.
+
+    Near-white but not clipped, with no local excess: hazy glass, a frame rail in
+    shade. Measured, real glint clips at V_med 255 with no tail; loosening the
+    rail to 225 would sweep this whole population in.
+
+    ⚠️ The margin between 250 and 255 is a JUDGEMENT, not a measurement — the
+    data show glint at 255 and the module frame at 229, and nothing distinguishes
+    250 from 255. Tightening it to 255 is not pinned, deliberately, because
+    inventing a test for a boundary nobody measured would pin a guess.
+    """
+    t, rgb = _crop(bg=245,
+                   footprint=lambda k: np.full((k, k, 3), 238, "uint8"),
+                   foot_frac=0.05)
+
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    k = int(np.sqrt(0.05 * 256 * 256))
+    v_med = float(np.median(hsv[10:10 + k, 10:10 + k, 2]))
+    s_med = float(np.median(hsv[10:10 + k, 10:10 + k, 1]))
+    assert 225 <= v_med < 250, (
+        f"must sit between a loosened rail (225) and the real one (250), got {v_med:.0f}")
+    assert s_med <= 10, (
+        f"and must CLEAR the saturation test, or S blocks the rail before V does "
+        f"and the fixture pins nothing — got S {s_med:.0f}")
+
+    assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
+
