@@ -50,3 +50,98 @@ def test_the_registry_row_matches_the_version_INSIDE_the_checkpoint():
         f"checkpoint says {inside!r}, registry says "
         f"{str(MODEL_VERSION_REGISTRY['reject'])!r}"
     )
+
+
+# ---------------------------------------------------------------------------
+# The MODEL CARD is the third copy of this version, and the only one a human
+# reads before touching the model. It had no guard at all until 2026-08-27, and
+# it had drifted twice over: it named `0.2.0-candidate` while `0.3.0` shipped,
+# and it described the score as consumed only for queue ORDER — under a heading
+# reading "🔴 Out-of-scope use — it does not reject anything" — while
+# `tnv/suppression.py` had been withholding customer findings on it since #681.
+#
+# The two tests above tie the registry to the checkpoint. These tie the CARD to
+# the checkpoint and to what the code actually does with the score.
+# ---------------------------------------------------------------------------
+
+CARD = "ml/cards/solar/thermal/artifact_rejector.md"
+
+
+def _card_text():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    return (root / CARD).read_text(encoding="utf-8")
+
+
+def test_the_card_names_the_version_that_actually_loads():
+    """A card naming a stale stage sends every reader to the wrong numbers."""
+    import re
+
+    from ml.inference.solar.thermal.detect import _artifact_rejector_version
+
+    shipped = _artifact_rejector_version()
+    if shipped is None:
+        pytest.skip("no checkpoint on this machine")
+
+    m = re.search(r"Model version \(current stage\): `([^`]+)`", _card_text())
+    assert m, "the card no longer states a current stage in the expected form"
+    assert m.group(1) == shipped, (
+        f"the model card says `{m.group(1)}` but the checkpoint that loads is "
+        f"`{shipped}` — the card is the document a human reads before touching "
+        f"this model"
+    )
+
+
+def test_the_card_does_not_claim_the_score_is_unused_while_it_gates_delivery():
+    """⛔ The card described a live customer-facing gate as inert.
+
+    This asserts the claim against the CODE rather than against a fixed string:
+    if `tnv.suppression` can withhold on this score, the card must say so, and
+    must not carry the old "it does not reject anything" heading.
+    """
+    from tnv import suppression
+
+    text = _card_text()
+    gate_is_live = suppression.suppression_threshold() is not None
+
+    if not gate_is_live:
+        pytest.skip("suppression is inert on this checkpoint; nothing to claim")
+
+    assert "## 🔴 Out-of-scope use — it does not reject anything" not in text, (
+        "the suppression gate is LIVE but the card still heads its scope "
+        "section with 'it does not reject anything'"
+    )
+    assert "tnv/suppression.py" in text, (
+        "the card must name the consumer that decides what a customer is shown"
+    )
+
+
+def test_the_card_does_not_restate_the_suppression_threshold():
+    """One quantity in two places drifts, and here it did: the card's own
+    "SHIPPING model" table held `0.906601` / 5% cost while the checkpoint carried
+    `0.7343239124519392` / 10% after the 2026-08-23 re-decision.
+
+    The threshold is a measurement paired to a model and lives in the artifact.
+    A card that repeats it can only go stale, so the value must appear at most
+    once — in the cost section that explains the owner decision behind it.
+    """
+    import re
+
+    from tnv import suppression
+
+    thr = suppression.suppression_threshold()
+    if thr is None:
+        pytest.skip("no threshold on this checkpoint")
+
+    text = _card_text()
+    # Historical values quoted as history are fine; the CURRENT one repeated as
+    # fact is what drifts.
+    # NB `repr` and `str` of a float are the same string in Python 3 — counting
+    # both double-counts every occurrence, which is how this test first failed
+    # against a card that was already correct.
+    hits = len(re.findall(re.escape(repr(thr)), text))
+    assert hits <= 1, (
+        f"the live threshold {thr} appears {hits} times in the card; keep it in "
+        f"one place or it will drift again"
+    )
