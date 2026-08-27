@@ -602,6 +602,46 @@ def is_ground_crop(
 ) -> bool:
     """True when a module's hot region is bare desert ground, not a defect.
 
+    ⚠️ **A TRUE FROM THIS NO LONGER DELETES ANYTHING (2026-08-27).** `detect`
+    records it as `rgb_gate_hint` on the verdict and the module continues through
+    every remaining gate.
+
+    **The evidence that the predicate cannot carry a delete decision, strongest
+    first — none of it depends on the artifact rejector:**
+
+    1. The FEATURE has no signal. `docs/scoping/ground-gate-ceiling-2026-08-13.md`
+       measured RGB dirt independently over 500 labels: crop centre **AUC 0.431 —
+       below chance**, border ring 0.444, whole crop 0.441, exact footprint 0.624.
+    2. No threshold rescues it. An 841-point sweep of both constants
+       (0.30-1.00 x 0.30-1.00, step 0.025) over four populations found **no
+       operating point meeting this arc's 0.5% wrongly-rejected bar at all** — not
+       even the degenerate one. There is no narrower gate; there is no gate.
+    3. `_GROUND_FOOTPRINT_FRAC` is 0.5 against a median observed signal of
+       **0.019** — 26x the signal — so mode 2 barely fires by construction.
+
+    On model-unseen data, tier-weighted to the site, the gate's incremental cost
+    is **~20x the rejector's** (95% bootstrap [6.9, 74.3]).
+
+    ⛔ **Earlier drafts of this docstring said ~100x, and "unique contribution:
+    six".** Both were artifacts of the sample. The adjudicated corpus is four
+    differently-drawn queues mixed into one average, and `queue.ranked-500.json`
+    is *strictly ascending by artifact_score* (max 0.4816) — so "the rejector
+    scores these as real" was forced by the sampling rule for 20 of the 34 cases
+    it was claimed of. The 6.7 figure was that stratum; out-of-sample it is 1.5.
+
+    ⚠️ And the whole corpus is **post-filter**: a crop this gate dropped never
+    became a `SolarDetection`, so it cannot appear in `adjudications.json`. Every
+    number above describes gate SURVIVORS. Measured on the pre-filter population
+    (40 random frames, 1,596 crops), lifting the drop changes record volume by
+    **+154%** [+105%, +225%] — about 6,484 new records site-wide, ~1,472 of which
+    the rejector does not suppress. Those crops have never been looked at by
+    anyone. The open question is their real-defect rate, and the only thing that
+    settles it is adjudicating ~150 of them.
+
+    ⛔ Do not restore the drop, and do not hand-tune these constants. If this
+    predicate is to earn its place it has to be as a FEATURE of the rejector, not
+    as a gate ahead of it.
+
     Dark module glass stays dark blue-grey in the visible crop even when it is
     thermally hot (RGB colour is temperature-independent), so a warm-hued
     (tan/brown), bright, saturated footprint is dirt. Two modes: the WHOLE crop is

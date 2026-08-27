@@ -329,6 +329,24 @@ class SolarDetection:
     #: reading "it does not reject anything"; both are corrected together, since
     #: a reader who believes either will under-weight a change to this field.
     artifact_score: Optional[float] = None
+    #: Which detect-layer RGB gate flagged this crop, if any - currently only
+    #: ``"ground"``. An ANNOTATION, never a decision. Nothing may branch on it for
+    #: severity, price, publishability or delivery.
+    #:
+    #: ⚠️ Who decides depends on the product, and an earlier version of this
+    #: comment named only one: `tnv.analyze` + `tnv.suppression` withhold on
+    #: `artifact_score`, but `tnv/screening.py::rank_confirmed` - today's actual
+    #: deliverable - never calls suppression, gating on the OPERATOR's verdict and
+    #: using the score only to SORT.
+    #:
+    #: 🔴 Until 2026-08-27 `is_ground_crop` DROPPED these instead, and the losses
+    #: were unrecoverable and invisible: a dropped crop never became a
+    #: `SolarDetection`, so it got no `artifact_score`, never reached the review
+    #: queue, and could never be adjudicated - the signal was deleted from the
+    #: active-learning loop that is supposed to fix the detector. It is also why
+    #: every label in `adjudications.json` describes a gate SURVIVOR; see
+    #: `is_ground_crop` for what that does to any statistic taken on them.
+    rgb_gate_hint: Optional[str] = None
     #: Which rejector produced `artifact_score`. Without it a score is an
     #: unattributed float: `model_version` above names the DETECTOR stack, not
     #: the rejector, so a record backfilled by one rejector is indistinguishable
@@ -742,6 +760,15 @@ class SolarDetection:
             "artifact_score": self.artifact_score,
             "artifact_rejector_version": self.artifact_rejector_version,
             "submodule_band": self.submodule_band,
+            # 🔴 Omitting this destroyed the annotation at the process boundary.
+            # `tnv.detect` writes `solar_detections.json` from this dict, so a
+            # field missing here never reaches the review queue, the training
+            # corpus, `tnv/screening.py` or the operator GUI — and the stated
+            # purpose of the flag (become a FEATURE of the rejector) is
+            # unreachable, because the training set never records which crops
+            # were flagged. It was the only field of the dataclass missing, and
+            # nothing validated the set, so it failed silently.
+            "rgb_gate_hint": self.rgb_gate_hint,
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

@@ -60,11 +60,25 @@ VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
 
 #: WHY a detection was rejected, in the DETECTOR'S OWN reason vocabulary.
 #:
-#: ⭐ The alignment is the point. Every item in a review queue was returned
-#: ``"kept"`` by ``_gated_module_verdict`` — it passed the reflection, ground and
-#: shadow gates. So an operator rejection of ``ground`` is precisely the statement
-#: *"``is_ground_crop`` missed this one"*, and the counts become a per-gate MISS
-#: RATE in the same words the gate uses, with no translation layer to drift.
+#: ⭐ The alignment is the point: the counts are in the same words the gates use,
+#: with no translation layer to drift.
+#:
+#: 🔴 **BUT `ground` IS NO LONGER A CLEAN MISS RATE (2026-08-27).** This used to
+#: read *"every queued item was returned `kept`, so an operator rejection of
+#: `ground` is precisely `is_ground_crop` missed this one"*. That stopped being
+#: true when the ground gate was changed to ANNOTATE rather than drop: a
+#: ground-flagged crop now reaches this queue by design, so a `ground` rejection
+#: conflates *"the gate missed it"* with *"the gate caught it and we queued it
+#: anyway"*.
+#:
+#: ⚠️ The distinction is recoverable, but only from the record: read
+#: ``rgb_gate_hint`` on the detection. ``None`` ⇒ a genuine miss; ``"ground"`` ⇒
+#: the gate saw it. Any future per-gate miss-rate figure MUST condition on that
+#: field, or it will silently blend the two populations — and it is exactly the
+#: instrument the 1,167-crop measurement behind that change was taken with.
+#:
+#: `reflection` and `shadow` are unaffected: both of those gates still DROP, so
+#: for them the original reading holds.
 #:
 #: ``edge`` has no gate behind it: the 2026-08-12 markers showed the top
 #: detections are bands spanning a whole crop edge, a shape nothing currently

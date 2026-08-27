@@ -531,6 +531,17 @@ class _ModuleVerdict:
     #: says what they are: this is the one piece of the head's geometry that is
     #: safe to keep, because it never claims to be a place.
     defect_bbox_crop_px: Optional[tuple[int, int, int, int]] = None
+    #: Which detect-layer RGB gate flagged this crop, if any - currently only
+    #: ``"ground"``. An ANNOTATION carried alongside the verdict; it is NOT the
+    #: keep/drop decision, which is the returned ``reason``.
+    #:
+    #: 🔴 It lives here rather than in ``reason`` for a measured reason. A first
+    #: cut returned ``(verdict, "ground")`` straight from the gate, which
+    #: short-circuited the sub-floor rewrite below - so flagging a crop as GROUND
+    #: PROMOTED a Low / zero-derate ``warm_cell_monitor`` into a Medium-High
+    #: ``single_cell_hotspot`` carrying a 0.05 derate and *"Schedule module
+    #: replacement"*. An annotation that changes severity is not an annotation.
+    rgb_gate_hint: Optional[str] = None
 
 
 def _frame_key(provenance: dict) -> Optional[str]:
@@ -654,7 +665,10 @@ def _gated_module_verdict(
       - anything else            -> ``verdict is None``; the module is dropped.
         ``"no_detection"`` (head returned nothing), ``"below_floor"`` (sub-floor
         single-cell texture under the monitor floor too), ``"reflection"``
-        (specular sun glint), ``"ground"`` (bare dirt masked as a panel),
+        (specular sun glint), ``"shadow"``. ⚠️ ``"ground"`` is NO LONGER among them: since
+        2026-08-27 that gate annotates ``_ModuleVerdict.rgb_gate_hint`` and the
+        module continues through the remaining gates, so a ground-flagged crop is
+        kept, demoted to monitor, or dropped by ``shadow`` on its own merits.
         ``"shadow"`` (the crop is inter-row shadow, not a module -- needs
         ``frame_panel_median_c``).
 
@@ -736,14 +750,47 @@ def _gated_module_verdict(
         return None, "reflection"
     # Ground gate: the -candidate segmenter sometimes masks hot desert as a "panel
     # row" (or draws a box loose enough to swallow inter-row dirt). Dirt reads
-    # tan/brown in the RGB crop where glass stays dark — reject it.
+    # tan/brown in the RGB crop where glass stays dark.
+    #
+    # 🔴 IT ANNOTATES, IT NO LONGER DROPS (2026-08-27). Returning the verdict
+    # rather than None lets the record be built, scored and queued.
+    #
+    # It cannot carry a delete decision, and the reason has nothing to do with
+    # what happens downstream: the FEATURE has no signal. Measured over 500
+    # labels in `docs/scoping/ground-gate-ceiling-2026-08-13.md`, RGB dirt scores
+    # AUC 0.431 at the crop centre — BELOW CHANCE — 0.444 at the border ring and
+    # 0.624 at the exact footprint; and an 841-point sweep of both constants
+    # finds NO operating point meeting this arc's 0.5% wrongly-rejected bar at
+    # all. On model-unseen, tier-weighted data its incremental cost is ~20x the
+    # rejector's (95% bootstrap [6.9, 74.3]).
+    #
+    # ⛔ WHERE IT GOES NEXT DEPENDS ON THE PRODUCT, and an earlier version of this
+    # comment named the wrong one. `tnv.analyze` + `tnv.suppression` withhold on
+    # the rejector's score — but `tnv/screening.py::rank_confirmed`, which is what
+    # the platform actually sells today, never calls suppression at all: it gates
+    # on the OPERATOR's `confirmed` verdict and uses `artifact_score` only as a
+    # SORT KEY. On that path a human decides, not the model.
+    #
+    # ⛔ And the losses were unrecoverable. A crop dropped here never becomes a
+    # `SolarDetection`, so it gets no `artifact_score`, never enters the review
+    # queue, and can never be adjudicated — this gate was deleting evidence from
+    # the active-learning loop meant to fix the detector.
+    #
+    # ⚠️ Narrowing was tried first and does not exist: swept over both its
+    # thresholds, every operating point meeting this arc's 0.5% wrongly-rejected
+    # bar has a unique contribution of ZERO, and catches nothing at all on the
+    # model-unseen holdout.
     if is_ground_crop(thermal_crop, vis_crop, verdict.peak_temp_c,
                       fabricated=fabricated):
-        return None, "ground"
+        verdict = replace(verdict, rgb_gate_hint="ground")
     # Shadow gate: the box straddled a row edge, so the crop is mostly the cold
     # shadow under the tracker plus a sliver of sunlit ground -- a big internal ΔT
-    # that reads as a hotspot. Placed AFTER `ground` on purpose: a crop that is both
-    # is more usefully reported as ground, and the two predicates are independent.
+    # that reads as a hotspot. Runs AFTER `ground`, which since 2026-08-27 only
+    # ANNOTATES — so a crop that is both is still DROPPED here. That is
+    # deliberate: `ground`'s authority was measured net-negative and removed,
+    # `shadow`'s was not measured at all, so it keeps it. Under the old code both
+    # branches dropped and the order only decided the label; now it decides the
+    # outcome, so the ordering is load-bearing where it was cosmetic.
     #
     # Verified NOT redundant with the RGB gates: of the operator's 4 shadow findings
     # on block 072, three are still `kept` once the ground gate has run with a real
@@ -772,6 +819,9 @@ def _gated_module_verdict(
     # precision/recall numbers. Only the ORDER changed: an artifact that happens
     # to be sub-floor is now reported as the artifact it is, rather than as a
     # monitor finding.
+    # `replace` preserves `rgb_gate_hint`, so a ground-flagged sub-floor crop is
+    # still demoted to monitor. That is the whole point of annotating rather than
+    # returning early here.
     if is_sub_floor:
         return replace(verdict, pattern_hint="sub_floor_single_cell"), "monitor"
     return verdict, "kept"
@@ -1032,12 +1082,20 @@ def _detect_per_module(
         if reason == "reflection":
             n_reflection += 1
             continue
-        if reason == "ground":
-            n_ground += 1
-            continue
+        # 🔴 `reason` is never "ground" any more: since 2026-08-27 the ground gate
+        # ANNOTATES and falls through, so a flagged crop is emitted (or dropped by
+        # a LATER gate) like any other. The flag is counted off the verdict below,
+        # once we know the record actually survived.
         if reason == "shadow":
             n_shadow += 1
             continue
+        if verdict is not None and verdict.rgb_gate_hint == "ground":
+            # ⚠️ This counts crops FLAGGED **AND SURVIVING**, not gate firings —
+            # a ground-flagged crop that `shadow` or the monitor floor drops is
+            # not counted, so this UNDER-REPORTS firings by a few percent. It is
+            # the number the log line claims, but do not read it as "how often
+            # the ground gate fired".
+            n_ground += 1
         if reason == "monitor":
             # Falls THROUGH to the emit block deliberately: a monitor finding is a
             # real record, just a Low-severity one carrying zero production
@@ -1096,6 +1154,9 @@ def _detect_per_module(
             # scored and 20% from records backfilled by an older rejector, and
             # nothing on the record distinguished the two.
             artifact_rejector_version=_artifact_rejector_version(),
+            # Which RGB gate flagged this crop, if any. An annotation: it does
+            # not suppress, and nothing downstream may treat it as a decision.
+            rgb_gate_hint=verdict.rgb_gate_hint,
             # Frame-space geometry for cross-frame matching. `box` is already in
             # WHOLE-FRAME pixels (see `crop_box_px`) — it is the same value fed
             # to `pixel_polygon_to_wgs84` above, kept instead of discarded.
@@ -1124,11 +1185,11 @@ def _detect_per_module(
         )
     logger.info(
         "solar crop-to-module: %d module(s) examined, %d record(s) emitted "
-        "(%d IEC-reportable + %d sub-floor MONITOR + %d SUB-STRING candidate) "
-        "(%d below the monitor floor, %d reflection/glint, %d ground, "
-        "%d inter-row shadow rejected)",
+        "(%d non-monitor + %d sub-floor MONITOR + %d SUB-STRING candidate) "
+        "(%d below the monitor floor, %d reflection/glint, %d inter-row shadow "
+        "rejected; %d flagged GROUND and kept for the rejector to judge)",
         len(crops), len(out), len(out) - n_monitor - n_submodule, n_monitor,
-        n_submodule, n_below_floor, n_reflection, n_ground, n_shadow,
+        n_submodule, n_below_floor, n_reflection, n_shadow, n_ground,
         extra={"tenant_id": tenant_id, "mission_id": mission_id,
                "site_id": site_id, "source_type": source_type},
     )
