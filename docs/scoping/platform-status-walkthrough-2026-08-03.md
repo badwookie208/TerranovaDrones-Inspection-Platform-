@@ -133,7 +133,7 @@ edge→cloud interchange.
 
 ## Related
 
-- `count-stability-gate-2026-08-03.md`, `rtk-tier-2026-08-03.md`,
-  `segmenter-held-out-site-2026-08-03.md` — the three live scopes
-- `gold-set-block072-2026-08-03.md` — tomorrow's work
-- `quote-system-arc-2026-06-30.md` — the unbuilt commercial surface
+- [`count-stability-gate-2026-08-03.md`](count-stability-gate-2026-08-03.md), [`rtk-tier-2026-08-03.md`](rtk-tier-2026-08-03.md),
+  [`segmenter-held-out-site-2026-08-03.md`](segmenter-held-out-site-2026-08-03.md) — the three live scopes
+- [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md) — tomorrow's work
+- [`quote-system-arc-2026-06-30.md`](quote-system-arc-2026-06-30.md) — the unbuilt commercial surface

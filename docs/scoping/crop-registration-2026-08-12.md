@@ -9,7 +9,7 @@ top-500 queue, **80% of all false positives are `ground`** (317 of 398) and
 precision is **20.1%**. Counterfactual: **55.2%** if the ground gate worked,
 **99.0%** if ground and reflection both worked. The two gates that would remove
 397 of those 398 are exactly the two this defect breaks. Full analysis and its
-scope limits: `block087-adjudication-results-2026-08-13.md`. This memo's
+scope limits: [`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md). This memo's
 prediction — "very likely why crops with obvious ground contamination pass the
 gate" — is now measured at scale rather than inferred from 72 modules.
 **Date:** 2026-08-12
@@ -240,7 +240,7 @@ with a constant: the offset **drifts within a single flight**, 0 → −20 px at
 fixed altitude and gimbal yaw, and a per-frame estimate is unavailable on
 production scenes (flight 007: 0 usable frames of 550 over mid-array). The gates
 must instead stop depending on registration —
-see `registration-robust-rgb-gates-2026-08-13.md`.
+see [`registration-robust-rgb-gates-2026-08-13.md`](registration-robust-rgb-gates-2026-08-13.md).
 
 **PR-2 — fix the mapping** according to what PR-1 finds, and re-verify with the
 same test. ⚠️ The verification must be the 72-module comparison above, not the
@@ -266,8 +266,8 @@ land.
 
 ## Related
 
-- `competitor-deliverable-benchmark-2026-08-12.md` — the RGB-as-detection idea.
-- `submodule-diode-detection-2026-08-12.md` — its shape pass surfaced this, and
+- [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — the RGB-as-detection idea.
+- [`submodule-diode-detection-2026-08-12.md`](submodule-diode-detection-2026-08-12.md) — its shape pass surfaced this, and
   its dirt filter is unsound until this is fixed.
-- `rgb-shadow-gate-2026-08-12.md` — ⛔ **do not start that arc first.** It adds a
+- [`rgb-shadow-gate-2026-08-12.md`](rgb-shadow-gate-2026-08-12.md) — ⛔ **do not start that arc first.** It adds a
   THIRD RGB-indexed gate on top of a mapping that is known broken.

@@ -90,7 +90,7 @@ Combiner ID / Electrical ID / Client ID / Stack ID / Position ID — the positio
 field encodes a row/module offset with a compass sense, e.g.
 `<n>[<a>-<b>S,<c>-<d>N]`. (Real identifiers deliberately not reproduced; the
 SHAPE is what matters here.) A crew navigates by **asset address**.
-⇒ This is exactly the argument `count-stability-gate-2026-08-03.md` already
+⇒ This is exactly the argument [`count-stability-gate-2026-08-03.md`](count-stability-gate-2026-08-03.md) already
 made — *"locatability does not rest on coordinates … a repair crew navigates by
 asset identity and a marked frame, not by walking to a lat/lon"* — and the market
 leader's deliverable is the proof. **The whole RTK-precision anxiety is aimed at

@@ -2,7 +2,7 @@
 
 **Status:** ✅ **SCOPED — LBDs locked via AskUserQuestion 2026-07-02.**
 Implementation PRs P0.1 → P0.3 below. Backend (+ one small web UI) prerequisites
-for the React Native technician app (`technician-mobile-app-2026-07-02.md`);
+for the React Native technician app ([`technician-mobile-app-2026-07-02.md`](technician-mobile-app-2026-07-02.md));
 nothing in the app can be built correctly until access + sync are settled.
 
 ## Why Phase 0 gates the app

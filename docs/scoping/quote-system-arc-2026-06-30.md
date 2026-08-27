@@ -238,7 +238,7 @@ adjustments touch one file.
 - Sidebar "Quotes" entry (admin-only via the `roles: ['admin']` pattern from #176)
 - 4-5 Playwright tests
 
-## Strategic-direction alignment (per `strategic-direction-2026-06-23.md`)
+## Strategic-direction alignment (per [`strategic-direction-2026-06-23.md`](strategic-direction-2026-06-23.md))
 
 - **Priority 1 (solar + substation focus):** direct — vertical-specific input forms (D6 + D7) make the form actively better for the two focus verticals; methane / agriculture not represented
 - **Priority 2 (fresh-hire operator UX bar):** direct — D1's tablet-friendly form means a sales hire with zero CLI experience can produce a quote on-site; the alternative (operator-Qt-app quote tool) would have violated this priority

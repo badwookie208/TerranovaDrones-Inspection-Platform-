@@ -26,7 +26,7 @@ unifies both goals:**
 
 - Detector is `prod` → the one-command pipeline **delivers to the customer**.
 - Detector is not `prod` (true today — 1.4% precision on real data, see
-  `gold-set-arc-2026-07-15.md`) → the same pipeline routes detections to **review**,
+  [`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md)) → the same pipeline routes detections to **review**,
   which *is* the active-learning capture step.
 
 So: **the one-command pipeline feeds the learning loop until the detector earns its way
@@ -50,7 +50,7 @@ EXIF/parity failures before a wasted detect run).
 
 ## Hard constraints (these shape every choice below)
 
-- **Strategic Priority #2 — fresh-hire operator UX** (`strategic-direction-2026-06-23.md`):
+- **Strategic Priority #2 — fresh-hire operator UX** ([`strategic-direction-2026-06-23.md`](strategic-direction-2026-06-23.md)):
   GUI-first for every operator workflow; **no env vars in the daily flow**; no "open a
   terminal"; readable errors, never stack traces. Any automation ships as a **GUI action**
   with GUI config; the CLI is a power-user shim only.
@@ -138,5 +138,5 @@ toil win and has no ML dependency; B1/B2 start accumulating labels immediately.
 - methane / agriculture (stewardship-mode).
 - The novelty/uncertainty *model* (a research sub-problem; the loop works without it first).
 
-See `gold-set-arc-2026-07-15.md`, `train-detectors-arc-2026-07-13.md`,
-`strategic-direction-2026-06-23.md`.
+See [`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md), [`train-detectors-arc-2026-07-13.md`](train-detectors-arc-2026-07-13.md),
+[`strategic-direction-2026-06-23.md`](strategic-direction-2026-06-23.md).

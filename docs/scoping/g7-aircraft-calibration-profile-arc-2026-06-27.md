@@ -5,7 +5,7 @@ AskUserQuestion 2026-06-27 (all recommended-pick). No code shipped yet.
 PR α next.
 **Date:** 2026-06-27
 **Driver:** Last open item from the 2026-06-24 solar+substation feature
-stocktake (`solar-substation-feature-stocktake-2026-06-24.md`, G7 line
+stocktake ([`solar-substation-feature-stocktake-2026-06-24.md`](solar-substation-feature-stocktake-2026-06-24.md), G7 line
 222). Closes the operator quality-of-life gap where the seven
 calibration fields the camera-calibration arc (#82-#85) wired through
 the pipeline must be re-typed for every flight in the Acquisition panel
@@ -37,7 +37,7 @@ unless an audit-log query specifically asks for them.
 device discovery, no MAVLink. The profiles are operator-curated
 records, not auto-discovered from the airframe.
 
-## Strategic alignment (vs `strategic-direction-2026-06-23.md`)
+## Strategic alignment (vs [`strategic-direction-2026-06-23.md`](strategic-direction-2026-06-23.md))
 
 | Priority | How G7 honors it |
 |---|---|

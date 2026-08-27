@@ -44,15 +44,15 @@
 > 🔴 **Every one was CI-green and found by rendering a report and reading it.**
 > Details, plus the site-topology anchor (one inverter = one block ≈ 9,700 modules)
 > and a retracted premise about LBD fragmentation:
-> **`outage-sizing-and-report-fidelity-2026-08-05.md`**.
+> **[`outage-sizing-and-report-fidelity-2026-08-05.md`](outage-sizing-and-report-fidelity-2026-08-05.md)**.
 >
 > **Still true, and not softened by any of the above:** one site, one operator, one
 > labeller — this does not license `-prod`, and `-shadow` needs a held-out SITE.
 >
-> Findings: `stratum-a-finding-2026-08-04.md`, `stratum-b-finding-2026-08-05.md`,
-> `uniform-scorer-finding-2026-08-05.md`, `hotspot-class-finding-2026-08-05.md`,
-> `outage-sizing-and-report-fidelity-2026-08-05.md`.
-> The gold set that produced them: `gold-set-block072-2026-08-03.md`.
+> Findings: [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md), [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md),
+> [`uniform-scorer-finding-2026-08-05.md`](uniform-scorer-finding-2026-08-05.md), [`hotspot-class-finding-2026-08-05.md`](hotspot-class-finding-2026-08-05.md),
+> [`outage-sizing-and-report-fidelity-2026-08-05.md`](outage-sizing-and-report-fidelity-2026-08-05.md).
+> The gold set that produced them: [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md).
 
 **Status (2026-07-20 — SUPERSEDED by the block above; the "the data is the bottleneck"
 conclusion held until block 072 was labelled, and is now a per-class statement):**
@@ -65,7 +65,7 @@ failed — best precision **1.4%**. **Root cause: this block's defects are therm
 mild (all < 10 K ΔT, below the IEC actionable line); it reads essentially healthy,
 and the models were never the bottleneck — the data is.** `-prod` now needs a flight
 with ACTIONABLE (≥10 K) defects; the merged benchmark (see
-`gold-set-arc-2026-07-15.md`) is ready to score the next detector against it. Phase 0
+[`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md)) is ready to score the next detector against it. Phase 0
 COMPLETE + merged (#377–#380). **Date:** 2026-07-13; materially corrected 2026-07-15;
 concluded 2026-07-20. **Domain:** solar + substation ML (`ml/inference/*`).
 
@@ -295,7 +295,7 @@ production backend ingestion (Terra is the only production path today).
   `ml/eval/solar/thermal/evaluate.py` (no-fabricated-metrics rule)
 - `ml/cards/solar/thermal/*.md`, `ml/cards/substation/*.md` (per-head promotion
   criteria)
-- Move #3 EL (`competitive-el-inspection-arc-2026-06-28.md`) — shares the
+- Move #3 EL ([`competitive-el-inspection-arc-2026-06-28.md`](competitive-el-inspection-arc-2026-06-28.md)) — shares the
   substation UV/corona hardware dependency
 - `docs/scoping/strategic-direction-2026-06-23.md` (solar+substation focus this
   arc respects)

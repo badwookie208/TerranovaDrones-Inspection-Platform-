@@ -4,8 +4,8 @@
 **Origin:** fell out of comparing owner-supplied competitor videos against
 `tnv/classify.py`. The videos are the reason anyone looked; the finding is
 entirely internal.
-**Reads with:** `submodule-diode-detection-2026-08-12.md`,
-`competitor-anchors-2026-08-20.md`.
+**Reads with:** [`submodule-diode-detection-2026-08-12.md`](submodule-diode-detection-2026-08-12.md),
+[`competitor-anchors-2026-08-20.md`](competitor-anchors-2026-08-20.md).
 
 ## The measurement
 

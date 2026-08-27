@@ -275,7 +275,7 @@ solar/substation/customer PR β pattern.
 - `docs/operator/how-to-run.md` top-of-file gains a one-line
   callout: "**Stewardship-mode notice**: methane + agriculture
   pipelines are in stewardship mode per ADR-0025. See
-  [`stewardship-mode.md`](stewardship-mode.md)."
+  [`docs/operator/stewardship-mode.md`](../operator/stewardship-mode.md)."
 - `docs/operator/wizard-family.md` "Related work" section
   gains a cross-reference to the new page.
 - Tests: ~5 in

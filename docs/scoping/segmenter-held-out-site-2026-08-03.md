@@ -171,6 +171,6 @@ module is a purchase, not a flight** — and it is the other structural blocker.
 
 - `ml/cards/solar/thermal/module_segmenter.md` — the `-shadow` criterion this addresses
 - `ml/cards/solar/thermal/hotspot_unet.md` — the 8× Mendeley overprediction precedent
-- `gold-set-block072-2026-08-03.md` — the labelling workflow P2 reuses
+- [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md) — the labelling workflow P2 reuses
 - `multi-site-generalisation` memo — scoped, and this is the cheap first probe of it
 - ADR-0012 / ADR-0021 — the corpus's adoption record

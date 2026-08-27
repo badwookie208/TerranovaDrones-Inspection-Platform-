@@ -12,7 +12,7 @@ geolocated defect, see what it is, fix it, and mark it done — often at remote
 solar sites with **no cell signal**. A publicly-downloadable native app puts the
 inspection findings in the technician's hand with true GPS navigation, robust
 offline, and a camera for resolution evidence. It's the **interactive, in-field
-sibling of the EPC punch-list** (`epc-punch-list-arc-2026-07-02.md`): the
+sibling of the EPC punch-list** ([`epc-punch-list-arc-2026-07-02.md`](epc-punch-list-arc-2026-07-02.md)): the
 punch-list is the offline CSV/PDF artifact; this app is the live version.
 
 ## What already exists (reuse — don't rebuild)

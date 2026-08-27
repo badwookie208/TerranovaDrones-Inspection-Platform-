@@ -63,7 +63,7 @@ row-anchoring step that does not exist.
 **(b) Positional, with better geometry.** Fix the accuracy instead: RTK hardware
 (none owned), PPK post-processing, or ground control points. Turns the problem
 into the designed centroid lookup.
-⚠️ `rtk-tier-2026-08-03.md` frames RTK as a **paid upsell**, so making addressing
+⚠️ [`rtk-tier-2026-08-03.md`](rtk-tier-2026-08-03.md) frames RTK as a **paid upsell**, so making addressing
 depend on it would put a core deliverable feature behind the upsell.
 
 ⭐ (a) is the one worth scoping first: it works on flights ALREADY FLOWN, which
@@ -106,6 +106,6 @@ here can start without it, and asking is free.
 
 ## Related
 
-- `competitor-deliverable-benchmark-2026-08-12.md` — where this gap was found.
-- `frame-to-frame-matching-arc-2026-07-29.md` — the matcher mechanism (a) builds on.
-- `count-stability-gate-2026-08-03.md` — the 1–3 m vs 1.13 m problem, same root.
+- [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — where this gap was found.
+- [`frame-to-frame-matching-arc-2026-07-29.md`](frame-to-frame-matching-arc-2026-07-29.md) — the matcher mechanism (a) builds on.
+- [`count-stability-gate-2026-08-03.md`](count-stability-gate-2026-08-03.md) — the 1–3 m vs 1.13 m problem, same root.

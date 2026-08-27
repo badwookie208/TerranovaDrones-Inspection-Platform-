@@ -9,7 +9,7 @@ and data types."
 
 ## ⛔ READ FIRST — THE DRONE HALF ALREADY EXISTS. DO NOT REBUILD IT.
 
-The **G7 arc** (`g7-aircraft-calibration-profile-arc-2026-06-27.md`) already
+The **G7 arc** ([`g7-aircraft-calibration-profile-arc-2026-06-27.md`](g7-aircraft-calibration-profile-arc-2026-06-27.md)) already
 shipped precisely that, for aircraft:
 
 | Piece | Where |

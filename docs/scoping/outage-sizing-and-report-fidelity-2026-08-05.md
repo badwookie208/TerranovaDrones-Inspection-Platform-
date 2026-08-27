@@ -1,7 +1,7 @@
 # Outage sizing + report fidelity — what a rendered report knows that CI doesn't
 
 **Status:** ✅ **FINDINGS + shipped changes.** **Date:** 2026-08-05 (evening).
-Follows `stratum-b-finding-2026-08-05.md` and `hotspot-class-finding-2026-08-05.md`.
+Follows [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md) and [`hotspot-class-finding-2026-08-05.md`](hotspot-class-finding-2026-08-05.md).
 Shipped as **#542, #543, #544, #545, #546** (+ #547 wording).
 
 ## The one thing to take from this memo
@@ -125,5 +125,5 @@ count and every dollar figure.**
 
 ## Related
 
-- `stratum-b-finding-2026-08-05.md` · `hotspot-class-finding-2026-08-05.md`
-- `uniform-scorer-finding-2026-08-05.md` · `asset-layout-importer-arc-2026-07-13.md`
+- [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md) · [`hotspot-class-finding-2026-08-05.md`](hotspot-class-finding-2026-08-05.md)
+- [`uniform-scorer-finding-2026-08-05.md`](uniform-scorer-finding-2026-08-05.md) · [`asset-layout-importer-arc-2026-07-13.md`](asset-layout-importer-arc-2026-07-13.md)

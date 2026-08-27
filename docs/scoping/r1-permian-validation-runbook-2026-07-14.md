@@ -119,7 +119,7 @@ bypass_reason = "M3T flown without the RTK module; ~1-3 m GPS knowingly accepted
 >
 > Note: `irradiance_w_per_m2 = 0` blocked every frame on the first attempt. `0`
 > means *measured zero*; **omit the key** to mean "unknown" (soft
-> `irradiance_unknown`, detection runs). See `preflight-iec-intake-gap-2026-07-15.md`.
+> `irradiance_unknown`, detection runs). See [`preflight-iec-intake-gap-2026-07-15.md`](preflight-iec-intake-gap-2026-07-15.md).
 ```bash
 tnv detect <site_dir>     # HotspotUNet over real °C → analysis/raw_anomalies.json
 tnv analyze <site_dir>
@@ -196,7 +196,7 @@ the output is from a model that isn't a model.
 defect rate, IEC ΔT convention) — the exact move that produced this arc's other
 failures. The over-firing factor is somewhere between ~4× and ~50× and **cannot be
 narrowed without labels**. Converting it to a number is what
-`gold-set-arc-2026-07-15.md` is for. Do not quote a factor as fact.
+[`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md) is for. Do not quote a factor as fact.
 
 ### 5b. The anomaly COUNT is tolerance-determined, not data-determined
 
@@ -278,8 +278,8 @@ PY
 
   Do **not** substitute estimates: a modelled number in an IEC field is exactly
   the failure this arc already paid for once (see
-  `terra-premise-correction-2026-07-15.md`).
+  [`terra-premise-correction-2026-07-15.md`](terra-premise-correction-2026-07-15.md)).
 - **Asset tree** — none seeded, so defects stay `unmapped`. Fine for validation;
   seed a module tree later if you want per-module mapping.
-- **Detection validation without an oracle** — see §4 + §5. Now scoped in `gold-set-arc-2026-07-15.md`.
+- **Detection validation without an oracle** — see §4 + §5. Now scoped in [`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md).
 - **Prod portal walk** — §6, when you're ready.

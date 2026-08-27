@@ -2,7 +2,7 @@
 
 **Status:** Phase 1 COMPLETE — PR 1 (ingest flag), PR 2 (list filter/badge),
 PR 3 (dashboard KPI) merged; PR 4 (operator wizard) open 2026-07-13.
-**Supersedes the Phase-1 plan in** `competitive-construction-commissioning-extension-2026-06-28.md`
+**Supersedes the Phase-1 plan in** [`competitive-construction-commissioning-extension-2026-06-28.md`](competitive-construction-commissioning-extension-2026-06-28.md)
 **(Move #5), which was written before the `post-commissioning-inspection-arc-2026-07-02` shipped.**
 
 ## Why this memo exists (the reconciliation)
@@ -75,6 +75,6 @@ undone work is (a) the connective tissue and (b) the operator workflow.
 
 ## Cross-references
 
-- Original Move #5 memo: `competitive-construction-commissioning-extension-2026-06-28.md`
-- Shipped acceptance: `post-commissioning-inspection-arc-2026-07-02.md`,
+- Original Move #5 memo: [`competitive-construction-commissioning-extension-2026-06-28.md`](competitive-construction-commissioning-extension-2026-06-28.md)
+- Shipped acceptance: [`post-commissioning-inspection-arc-2026-07-02.md`](post-commissioning-inspection-arc-2026-07-02.md),
   `app/services/acceptance_service.py`, `app/db/models.py::InspectionType`.

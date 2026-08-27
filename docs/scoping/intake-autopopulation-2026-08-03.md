@@ -155,6 +155,6 @@ profile is device-physical truth. Only sun elevation was genuinely still typed.
 
 ## Related
 
-- `automation-and-active-learning-arc-2026-07-20.md` — Workstream A, complete
-- `gold-set-block072-2026-08-03.md` — the scoring this arc's corrections feed
+- [`automation-and-active-learning-arc-2026-07-20.md`](automation-and-active-learning-arc-2026-07-20.md) — Workstream A, complete
+- [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md) — the scoring this arc's corrections feed
 - ADR-0032 — site configs and imagery are never committed

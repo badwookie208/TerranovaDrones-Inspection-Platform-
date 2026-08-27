@@ -231,8 +231,8 @@ acceptance set; if the estimator is tuned against them, it needs a held-out spli
 
 ## Related
 
-- `crop-to-module-arc-2026-07-15.md` — where subdivision came from; carried this as
+- [`crop-to-module-arc-2026-07-15.md`](crop-to-module-arc-2026-07-15.md) — where subdivision came from; carried this as
   "PHASE IS NOT ALIGNED (known, unsolved)" and "plausibly contributes to the 58%"
-- `train-detectors-arc-2026-07-13.md` — the detector arc this unblocks
+- [`train-detectors-arc-2026-07-13.md`](train-detectors-arc-2026-07-13.md) — the detector arc this unblocks
 - `ml/cards/solar/thermal/module_segmenter.md` — the 4 of 11 offsets >3 m are segmenter
   recall, not phase, and belong to that model's story

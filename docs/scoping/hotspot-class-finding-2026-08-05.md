@@ -1,7 +1,7 @@
 # The hotspot class: the head is not blind, the floor is doing its job
 
 **Status:** ✅ **FINDING + shipped behaviour change.** **Date:** 2026-08-05.
-Follows `stratum-b-finding-2026-08-05.md`, which measured **0 of 39 marked hotspots
+Follows [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md), which measured **0 of 39 marked hotspots
 found** across both strata and called the class the next thing to attack.
 
 ## The premise inverted under measurement
@@ -143,7 +143,7 @@ served at 79–92% recall, so "data-blocked" now applies to *one class*, not the
 
 ## Related
 
-- `stratum-b-finding-2026-08-05.md` — the 0-of-39 measurement this explains
-- `uniform-scorer-finding-2026-08-05.md` — the other detector's side
+- [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md) — the 0-of-39 measurement this explains
+- [`uniform-scorer-finding-2026-08-05.md`](uniform-scorer-finding-2026-08-05.md) — the other detector's side
 - `ml/inference/solar/thermal/config.py` — `SUB_FLOOR_MONITOR_MIN_DELTA_T_C`, with the
   scoreboard that set it

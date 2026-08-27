@@ -105,7 +105,7 @@ another overlay). Each is corrected in place below rather than quietly rewritten
 **Production solar detection becomes: segment modules → crop each module →
 classify the crop.** Not: run a full-frame U-Net and mask afterwards.
 
-This is option 5 of `panel-segmentation-gap-2026-07-15.md`, chosen over the cheap
+This is option 5 of [`panel-segmentation-gap-2026-07-15.md`](panel-segmentation-gap-2026-07-15.md), chosen over the cheap
 full-frame mask. The reasoning:
 
 **HotspotUNet was trained on one module filling a 256×256 input.** Feeding it full
@@ -312,7 +312,7 @@ Q1). Its own metrics, its own card, its own ADR, `-candidate` stage.
 a segment → crop → resize-to-256 → per-module `predict` path. Emit one detection per
 *defective* module with a real `module_id`.
 
-**Phase 4 — NOW the gold set is informative.** `gold-set-arc-2026-07-15.md` unblocks:
+**Phase 4 — NOW the gold set is informative.** [`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md) unblocks:
 per-module labels + containment matching finally score a per-module detector. This is
 the first honest precision/recall number the platform will ever have.
 
@@ -825,8 +825,8 @@ blanket V relaxation), both fail the suite.
 
 ## Related
 
-- `panel-segmentation-gap-2026-07-15.md` — the finding that forced this; option 5 chosen
-- `gold-set-arc-2026-07-15.md` — blocked until Phase 3; its design already assumes per-module
-- `r1-permian-validation-runbook-2026-07-14.md` §5 — the run that exposed it
+- [`panel-segmentation-gap-2026-07-15.md`](panel-segmentation-gap-2026-07-15.md) — the finding that forced this; option 5 chosen
+- [`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md) — blocked until Phase 3; its design already assumes per-module
+- [`r1-permian-validation-runbook-2026-07-14.md`](r1-permian-validation-runbook-2026-07-14.md) §5 — the run that exposed it
 - `ml/cards/solar/thermal/hotspot_unet.md` — documents the single-module-crop input distribution
 - `docs/templates/candidate-promotion-checklist.md` — binding for any new `-candidate.pt`

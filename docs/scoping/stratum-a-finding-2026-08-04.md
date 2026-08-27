@@ -100,13 +100,13 @@ dead, and the FP problem lies elsewhere.
    under the 2 K noise floor. **Not a tuning problem and not a model problem either —
    the class is floor-limited end to end.** What shipped instead is a sub-floor MONITOR
    tier (#540), so the platform stops being silent on warm cells the standard will not
-   report. See `hotspot-class-finding-2026-08-05.md`.
+   report. See [`hotspot-class-finding-2026-08-05.md`](hotspot-class-finding-2026-08-05.md).
 3. ✅ **"Do not re-flight for this."** — still correct **for the platform**, now wrong
    **for one class**: the hotspot class's only remaining lever IS data, a block carrying
    genuinely ≥10 K single-cell hotspots. Dead strings need no such flight.
 
 ## Related
 
-- `gold-set-block072-2026-08-03.md` — the acceptance criteria this answers
-- `train-detectors-arc-2026-07-13.md` — the arc this unblocks
+- [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md) — the acceptance criteria this answers
+- [`train-detectors-arc-2026-07-13.md`](train-detectors-arc-2026-07-13.md) — the arc this unblocks
 - `ml/eval/.../stratum_a/eval_report.json` — the committed numbers

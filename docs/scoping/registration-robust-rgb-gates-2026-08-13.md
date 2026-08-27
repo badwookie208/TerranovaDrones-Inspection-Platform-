@@ -1,13 +1,13 @@
 # Make the RGB gates stop depending on a registration they cannot have
 
-**Status:** ⛔ **SUPERSEDED SAME DAY by `ground-gate-ceiling-2026-08-13.md`.** Both
+**Status:** ⛔ **SUPERSEDED SAME DAY by [`ground-gate-ceiling-2026-08-13.md`](ground-gate-ceiling-2026-08-13.md).** Both
 proposed options were measured against the 500 labels and REFUTED: the border-ring
 test has AUC 0.444 (no signal) and dilating the footprint makes it monotonically
 WORSE (0.624 → 0.566). Mode 2's real problem is that its threshold is 26x the
 observed signal, which is independent of registration. Kept for the record.
 
 **Status (original):** SCOPED, not started. This REPLACES the original PR-2/PR-3 of
-`crop-registration-2026-08-12.md` ("fix the mapping", then "re-enable the
+[`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) ("fix the mapping", then "re-enable the
 gates"). The mapping cannot be fixed with a constant — see below — so the gates
 have to stop needing one.
 **Date:** 2026-08-13
@@ -109,7 +109,7 @@ precision and recall per gate — instead of against a rejection-rate delta.
 
 ## Why this is the critical path
 
-`block087-adjudication-results-2026-08-13.md`: **80% of all false positives are
+[`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md): **80% of all false positives are
 `ground`** (317 of 398), precision on the top-500 slice is **20.1%**, and it
 would be **55.2%** if the ground gate worked. The gate that would remove them is
 the one this defect breaks. Nothing else on the roadmap moves precision that far.
@@ -119,10 +119,10 @@ flying**.
 
 ## Related
 
-- `crop-registration-2026-08-12.md` — PR-1/PR-2 measurements and the three
+- [`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) — PR-1/PR-2 measurements and the three
   methods that failed first.
-- `block087-adjudication-results-2026-08-13.md` — the 500 labels this should be
+- [`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md) — the 500 labels this should be
   scored against.
-- `rgb-shadow-gate-2026-08-12.md` — ⛔ still do not start that first; it would add
+- [`rgb-shadow-gate-2026-08-12.md`](rgb-shadow-gate-2026-08-12.md) — ⛔ still do not start that first; it would add
   a THIRD footprint-indexed gate. Fold it in only after PR-3 establishes the
   registration-free pattern.

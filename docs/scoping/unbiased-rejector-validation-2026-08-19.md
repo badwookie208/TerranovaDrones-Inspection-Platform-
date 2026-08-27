@@ -93,5 +93,5 @@ transfer to gravel, grass or a rooftop array. The artifact mix at block 087 is
 ## Related
 
 - `ml/cards/solar/thermal/artifact_rejector.md` — carries these numbers.
-- `ground-gate-ceiling-2026-08-13.md` — why a learned model at all.
-- `block087-adjudication-results-2026-08-13.md` — the first 500 labels.
+- [`ground-gate-ceiling-2026-08-13.md`](ground-gate-ceiling-2026-08-13.md) — why a learned model at all.
+- [`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md) — the first 500 labels.

@@ -24,7 +24,7 @@ is answered. **Date:** 2026-08-03; closed 2026-08-05. **Domain:**
 > then split by class.** `uniform_anomaly` finds dead strings well; `hotspot_unet` finds
 > **0 of 39 marked hotspots**, because every one measures 2.2–8.4 K against a 10 K IEC
 > floor. **The hotspot class is floor-limited end to end**
-> (`hotspot-class-finding-2026-08-05.md`), so its lever is a block carrying genuinely
+> ([`hotspot-class-finding-2026-08-05.md`](hotspot-class-finding-2026-08-05.md)), so its lever is a block carrying genuinely
 > ≥10 K single-cell hotspots — a **one-class** data gap, not a platform one.
 >
 > ⚠️ **Unchanged by any of this:** one site, one operator, one labeller. This does not
@@ -33,8 +33,8 @@ is answered. **Date:** 2026-08-03; closed 2026-08-05. **Domain:**
 > ⚠️ Stratum B's 62 un-returned frames are "some nothing found, some couldn't tell"
 > (operator, verbatim in the MANIFEST) — **excluded, never counted as clean**.
 >
-> Findings: `stratum-a-finding-2026-08-04.md`, `stratum-b-finding-2026-08-05.md`,
-> `uniform-scorer-finding-2026-08-05.md`, `hotspot-class-finding-2026-08-05.md`.
+> Findings: [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md), [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md),
+> [`uniform-scorer-finding-2026-08-05.md`](uniform-scorer-finding-2026-08-05.md), [`hotspot-class-finding-2026-08-05.md`](hotspot-class-finding-2026-08-05.md).
 
 ## Why this, and why now
 
@@ -218,6 +218,6 @@ the whole stratum.
 
 - `ml/eval/solar/thermal/gold_sets/permian_r1_2026_07/README.md` — the format and the
   blind-labelling discipline to copy
-- `crop-to-module-arc-2026-07-15.md` — the corrected recall table this rests on
-- `train-detectors-arc-2026-07-13.md` — the arc `-prod` belongs to
+- [`crop-to-module-arc-2026-07-15.md`](crop-to-module-arc-2026-07-15.md) — the corrected recall table this rests on
+- [`train-detectors-arc-2026-07-13.md`](train-detectors-arc-2026-07-13.md) — the arc `-prod` belongs to
 - ADR-0032 — confidential customer imagery: geometry only, never frames

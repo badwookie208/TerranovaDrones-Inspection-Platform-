@@ -55,7 +55,7 @@ Counterfactual on this same slice:
 | if the ground gate worked | **55.2%** |
 | if ground **and** reflection worked | **99.0%** |
 
-⚠️ **CORRECTED 2026-08-13 (same day) — read `ground-gate-ceiling-2026-08-13.md`
+⚠️ **CORRECTED 2026-08-13 (same day) — read [`ground-gate-ceiling-2026-08-13.md`](ground-gate-ceiling-2026-08-13.md)
 before using the counterfactual below.** The 55.2% is an upper bound on a
 **perfect** gate. Measured against these labels, no crop-level feature or
 combination reaches it: the ceiling is **~24% precision** at an acceptable
@@ -149,7 +149,7 @@ answer either.
 
 ## What this changes about the critical path
 
-`crop-registration-2026-08-12.md` was scoped as cleanup behind the RGB shadow
+[`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) was scoped as cleanup behind the RGB shadow
 gate. It is now **the** blocker: it gates 80% of the observed error, and both
 gates that would remove that error are the ones it breaks. It should run before
 the shadow gate, before sub-module/diode detection, and before any further ΔT
@@ -163,9 +163,9 @@ panel, so a sample of the 317 can be checked against the whole picture.
 
 ## Related
 
-- `crop-registration-2026-08-12.md` — the cause, now measured at scale.
+- [`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) — the cause, now measured at scale.
 - `project-permian-r1-validation` — the `-prod` data bar this speaks to.
-- `rgb-shadow-gate-2026-08-12.md` — ⛔ still do not start first.
-- `competitor-deliverable-benchmark-2026-08-12.md` — their hot spots are 0.26%
+- [`rgb-shadow-gate-2026-08-12.md`](rgb-shadow-gate-2026-08-12.md) — ⛔ still do not start first.
+- [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — their hot spots are 0.26%
   of findings; ours are ~100% of what we look for, and 80% of what we return is
   ground.

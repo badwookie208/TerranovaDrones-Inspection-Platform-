@@ -1,6 +1,6 @@
 # Strategic direction — 2026-06-23
 
-> **Extended by `strategic-direction-2026-07-03.md`** — adds Priority 4
+> **Extended by [`strategic-direction-2026-07-03.md`](strategic-direction-2026-07-03.md)** — adds Priority 4
 > (field-technician ease-of-use, for the on-site phone app). The three
 > priorities below still stand; read both memos.
 
@@ -143,10 +143,10 @@ Concretely this means:
 
 - ADR-0025 (the methane/agriculture stewardship pivot — this memo
   extends it)
-- `pilot-readiness-eval-2026-06-23.md` (the Tier-S work that closed
+- [`pilot-readiness-eval-2026-06-23.md`](pilot-readiness-eval-2026-06-23.md) (the Tier-S work that closed
   the pre-pilot gates; "robust backend" is the permanent successor)
-- `c9-hosting-target-2026-06-23.md` (Render — supports robust
+- [`c9-hosting-target-2026-06-23.md`](c9-hosting-target-2026-06-23.md) (Render — supports robust
   backend by making it actually deployable)
-- `audit-logging-arc-2026-06-23.md` (S2 — example of an arc that
+- [`audit-logging-arc-2026-06-23.md`](audit-logging-arc-2026-06-23.md) (S2 — example of an arc that
   hit all three priorities: backend-first, GUI surface via the
   customer page, no operator-side CLI burden imposed by default)
