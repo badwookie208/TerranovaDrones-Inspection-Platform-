@@ -27,7 +27,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MEMO = ROOT / "docs" / "scoping" / "bypass-diode-band-2026-08-25.md"
+
+#: 🔴 NOT IN THE REPO. `sites/` has been gitignored since #557 — it holds real
+#: customer imagery and configuration (ADR-0032) — with only named fixtures
+#: re-admitted. This site is a real customer record, so the derivation tests below
+#: can only run on a machine that has the flight.
+#:
+#: ⚠️ I shipped this file without noticing, and it broke CI on merge: the tests
+#: passed locally, where the site exists, and could ONLY ever fail on a runner.
+#: A test whose subject is untracked is not a test the pipeline can run.
 SITE = ROOT / "sites" / "permian-block087-2026-08-11" / "site.toml"
+_HAVE_SITE = SITE.is_file()
+_NEEDS_SITE = pytest.mark.skipif(
+    not _HAVE_SITE,
+    reason="sites/ is gitignored (#557); the derivation runs where the flight is")
 
 #: The derate the memo prices against — one bypassed sub-string of three.
 #: Externally sourced, unlike the ΔT band in the same memo: Sitemark publishes
@@ -55,6 +68,7 @@ def _per_module_year() -> float:
         m["specific_yield_kwh_per_kw"]) * float(m["tariff_usd_per_kwh"])
 
 
+@_NEEDS_SITE
 def test_the_site_still_carries_the_inputs_this_test_reads():
     """Anti-vacuity: if the keys were renamed, every assertion below would be
     comparing two numbers derived from the same missing value."""
@@ -64,6 +78,7 @@ def test_the_site_still_carries_the_inputs_this_test_reads():
     assert _per_module_year() > 0
 
 
+@_NEEDS_SITE
 def test_the_memo_quotes_the_UNDISCOUNTED_per_module_figure():
     expected = _per_module_year()
     text = MEMO.read_text(encoding="utf-8")
@@ -72,6 +87,7 @@ def test_the_memo_quotes_the_UNDISCOUNTED_per_module_figure():
         f"(kW x yield x tariff, no performance ratio)")
 
 
+@_NEEDS_SITE
 def test_the_memo_quotes_the_UNDISCOUNTED_fleet_figure():
     expected = _per_module_year() * DERATE * N_MODULES
     text = MEMO.read_text(encoding="utf-8")
@@ -80,6 +96,7 @@ def test_the_memo_quotes_the_UNDISCOUNTED_fleet_figure():
         f"at derate {DERATE}")
 
 
+@_NEEDS_SITE
 def test_the_performance_ratio_figures_are_GONE_and_stay_gone():
     """⛔ The specific regression. These two values are what the arithmetic
     produces WITH the performance ratio applied, i.e. #601 restated in prose."""
@@ -108,7 +125,22 @@ def test_the_memo_does_not_claim_the_delta_T_BAND_is_sourced():
 
 @pytest.mark.parametrize("figure", ["25.48", "356.36"])
 def test_the_corrected_figures_are_the_ones_present(figure):
-    """Belt and braces: the values this test derives are also literally what a
-    reader sees, so a future edit cannot satisfy the derivation while showing
-    something else."""
+    """⭐ Runs EVERYWHERE, including CI, because it needs only the memo.
+
+    The derivation tests above are the better guard but they are skipped wherever
+    the flight is absent — which is every runner. This one carries the regression
+    on its own: the corrected values must be what a reader sees."""
     assert figure in MEMO.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("wrong", ["21.15", "295.78"])
+def test_the_PERFORMANCE_RATIO_VALUES_never_come_back(wrong):
+    """⛔ The regression itself, guarded without needing the site.
+
+    These are #601's values — the arithmetic with the performance ratio applied.
+    Pinned as literals ON PURPOSE: the derived test that computes them is skipped
+    on every CI runner, so if this one did not exist the guard would be decorative
+    exactly where it is most needed. The correction note is excluded from the
+    search, since it quotes both figures in order to explain them."""
+    body = MEMO.read_text(encoding="utf-8").split("CORRECTED 2026-08-27")[0]
+    assert wrong not in body
