@@ -43,13 +43,79 @@ _OUT = 256  # crop thumbnail is 256×256 (matches the classifier crop size)
 # Sun-glint / specular-reflection discriminators, from the 2026-07-23 thermography
 # analysis of the real 2026-07-14 Permian flight: normal modules read HSV V≈138 /
 # S≈68 under the thermal-hot region; genuine glint reads V>225 / S<20 (near-white,
-# saturation-collapsed) and peaks at a non-physical 90–120 °C. The separation is
-# wide, so the false-drop risk on a real hot module is near zero.
-_GLINT_PEAK_C_NONPHYSICAL = 85.0   # silicon cell can't exceed ~85-90 °C -> specular sun disk
-_GLINT_PEAK_C_MIN = 75.0           # below the rail, require RGB corroboration
+# saturation-collapsed). The separation is wide, so the false-drop risk on a real
+# hot module is near zero.
+#
+# ⛔ REMOVED 2026-08-25 — `_GLINT_PEAK_C_NONPHYSICAL = 85.0` ("silicon cell can't
+# exceed ~85-90 °C") and `_GLINT_PEAK_C_MIN = 75.0`. Both were ABSOLUTE rails in
+# a gate that decides whether a finding reaches a customer, and both were wrong:
+# 85 °C is not a ceiling for a reverse-biased hot-spotted cell (it is where the
+# most SEVERE faults live), a resolved specular glint saturates rather than
+# reading 90-120 °C, and the rail's coverage moved with ambient and NUC phase —
+# 12.26% of detections crossed it on the measured ±6.5 K sawtooth alone. Do not
+# reintroduce a temperature threshold here; see `is_specular_reflection`.
+#
+# The gate is now relative. This band defines the hot footprint against the
+# DETECTION's peak (`peak_temp_c`), falling back to the crop maximum only when no
+# peak is supplied — a rigid per-frame NUC offset shifts both equally, so the
+# sawtooth cancels either way.
+#
+# ⚠️ An earlier cut anchored on the crop maximum unconditionally and was REVERTED
+# in review as a measured regression: a 4 px glint elsewhere in the crop became
+# the anchor and deleted a 3,600 px 20 K defect. Two prose sites still described
+# that reverted version; corrected 2026-08-26.
+_GLINT_FOOTPRINT_BAND_K = 2.0      # footprint = within this of the DETECTION's peak
+#: A specular highlight is a LOCAL excess over its own surroundings. Without
+#: this, any uniformly bright crop — snow, a white TPO membrane, a blown-out
+#: exposure — reads as glint, and so does a bird dropping (a white deposit over
+#: a warm spot), which is a REPORTABLE IEC soiling anomaly rather than an
+#: artifact. Both were suppressed until this was added.
+_GLINT_V_EXCESS_MIN = 40           # footprint must out-brighten its background by this
+#: 🔴 ...UNLESS the footprint is at the sensor's WHITE RAIL, which bypasses the
+#: excess test entirely. A clipped white patch IS a specular highlight whatever
+#: its background does.
+#:
+#: Without this bypass the locality guard fires HARDEST ON THE STRONGEST GLINTS,
+#: which is the opposite of its intent: a real specular return blows out the
+#: WHOLE crop, so `median(V_footprint) - median(V_background) ~ 0` and the guard
+#: vetoes. Measured on 5,639 real module crops — of 86 unambiguous saturated
+#: specular artifacts (median |dT| 17.4 K, peak up to 241 C), the guard blocked
+#: **68 of them, and blocked zero for any other reason**. Recall on that class
+#: was 79% before the guard and 21% after.
+#:
+#: Measured: real glint reads V_med 255 / S_med 0-1 with no tail; the white
+#: aluminium module FRAME reads V_med ~229 / S_med ~20. The rail separates them.
+#:
+#: ⚠️ **THE BYPASS REOPENS, FOR CLIPPED CROPS ONLY, THE HOLE THE EXCESS GUARD WAS
+#: ADDED TO CLOSE** — a genuinely blown-out crop (snow, a white membrane, haze)
+#: has no local excess AND is at the rail, so it now reads as glint. Verified
+#: against synthetic nulls. That is the right trade HERE — a Permian tracker
+#: array has none of those confusers, and precision measured UP (53.0% -> 72.4%)
+#: — but it is a SITE-GENERALISATION exposure, not a solved problem.
+#: `project-multi-site-generalisation` already names contrast polarity as the
+#: first thing to measure at site #2; add this to that list.
+#:
+#: ⚠️ These four constants were tuned against the same 156 operator-labelled
+#: reflections they are scored on, so the 64.4% recall carries an unmeasured
+#: optimism. The cheap correction is a frame-disjoint cross-fit (GroupKFold over
+#: 731 `source_frame_name` groups) — pure compute, no new labels.
+_GLINT_RAIL_V_MIN = 250
+_GLINT_RAIL_S_MAX = 10
+#: At ~3 cm GSD a specular lobe does not cover a 1.13 x 2.28 m module. A
+#: footprint that is most of the crop means the crop is bright, not reflecting.
+#: 🔴 0.35 -> 0.75, measured. "A specular lobe does not cover a whole module" is
+#: false at this site: 41% of the 156 operator-labelled reflections have a
+#: footprint over 0.35 of the crop, p90 = 0.99. At a low sun angle a whole module
+#: washes out. The old value discarded 64 of 156 known reflections for free.
+_GLINT_MAX_FOOTPRINT_FRAC_OF_CROP = 0.75
 _GLINT_V_MIN = 225                 # near-white value (HSV V) of a specular highlight
 _GLINT_S_MAX = 45                  # saturation collapses at a specular highlight
-_GLINT_FOOTPRINT_FRAC = 0.25       # min fraction of the hot footprint that is specular
+#: 🔴 0.25 -> 0.50. Removing the 75 C floor exposed the gate to the 70% of
+#: detections it never used to see, and the brightest thing down there is not
+#: glint — it is the white aluminium module FRAME and mounting rail. Those come
+#: through this branch at a median spec_frac of 0.44 against 1.00 for real glint,
+#: so 0.50 separates them. Measured: 59 white-frame false suppressions -> 25.
+_GLINT_FOOTPRINT_FRAC = 0.50       # min fraction of the hot footprint that is specular
 
 # Ground / bare-desert discriminators, from the 2026-07-24 field analysis of the
 # real flight: ~40% of flagged hotspots are hot desert ground the -candidate
@@ -192,11 +258,73 @@ def is_specular_reflection(
 ) -> bool:
     """True when a module's hot region is a specular sun reflection, not a defect.
 
-    A non-physical peak (>85 °C for silicon) is glint outright. Otherwise the hot
-    footprint (thermal pixels within 2 °C of the peak) must co-locate with a
-    near-white, saturation-collapsed patch in the co-registered 256×256 RGB crop —
-    the literal "cross-check with RGB" IEC TS 62446-3 prescribes for
-    ``reflection_artifact``. Best-effort: any error ⇒ not-glint (keep the detection).
+    The hot footprint — thermal pixels within 2 °C of the DETECTION's peak —
+    must co-locate with a near-white, saturation-collapsed patch in the
+    co-registered 256x256 RGB crop. That is the literal "cross-check with RGB"
+    IEC TS 62446-3 prescribes for ``reflection_artifact``, and §4.3 requires a
+    visual photo of every thermal abnormality. Best-effort: any error ⇒ not-glint
+    (keep the detection).
+
+    🔴 **REWRITTEN 2026-08-25: the two ABSOLUTE-temperature rails are gone.**
+    They were `peak > 85 °C ⇒ glint outright, no RGB consulted` and
+    `peak < 75 °C ⇒ never test`. Both were wrong, and both failed in the
+    direction that costs findings:
+
+    * **85 °C is not a physical ceiling for silicon.** A reverse-biased
+      hot-spotted cell dissipates the full string current — of order kW/m²,
+      several times solar flux — and IEA-PVPS T13-10 §2.2.4 notes hot spots can
+      "lead to smouldering fires".
+
+      ⛔ **CORRECTED 2026-08-26. This paragraph used to claim the rail
+      "preferentially suppressed the most SEVERE findings", and the repo's own
+      data refutes it.** Of 488 operator-confirmed findings, ZERO exceed 85 °C
+      and the maximum is 84.6 K. In the uncensored channel — `sub_floor_single
+      _cell`, which short-circuited before the gates — 7 of 4,286 exceed 85 °C
+      and all 7 carry ΔT of just 5.1-9.3 K. The 55 detections above the rail had
+      median |ΔT| **7.09 K**, which is LOW; that figure was cited as evidence of
+      severity and in fact says the opposite.
+
+      **The honest reason to remove the rail is DRIFT, not lost severity** (see
+      the third bullet). 85 °C sits at the top of the real range rather than
+      above it — it was mis-set, not conceptually absurd.
+
+      🔑 The RELATIVE version of the idea survives and is worth keeping in mind:
+      148-241 °C at ΔT 77-173 K against a ~50 °C panel baseline is not a module.
+      A frame-relative form of that would be a legitimate, drift-free
+      discriminator — it just is not this gate.
+    * **A real specular glint does not sit at 90-120 °C.** At this GSD the solar
+      disk is resolved across ~7 px and a clean glint SATURATES; the apparent
+      temperature of a partial-fill lobe is a continuum from a few K above
+      background to the sensor rail. There is no threshold to place in it.
+    * **And the rail moved with the weather.** 12.26% of detections cross it on
+      the measured ±6.5 K NUC swing alone; on a 25 °C-ambient site the gate
+      never executes on 99.9% of detections. It failed CLOSED when hot and OPEN
+      when cool — a site-specific constant in a gate that decides delivery.
+
+    ⇒ the gate is now entirely RELATIVE: the footprint is anchored on the
+    DETECTION's own peak (same frame, so a rigid offset cancels), and the
+    discrimination is spectral (HSV V/S) plus two locality ratios, none of which
+    has any temperature dependence. It therefore runs on EVERY detection with a
+    visible crop rather than the 25% that happened to exceed 75 °C.
+
+    ⚠️ **A specular highlight is LOCAL.** Two guards enforce that, and without
+    them removing the 75 °C floor suppressed things the floor had been shielding
+    by accident: a uniformly bright crop (snow, white membrane, blown exposure)
+    read as glint, and so did a warm spot under a white deposit.
+
+    🔴 **Known limitation, not solved here.** A bird dropping — a localized white
+    deposit over a warm spot — is still suppressed as glint, and no spectral test
+    can separate the two: measured, it sits 195 V above its background across
+    0.6% of the crop, which IS the definition of a specular highlight. It is a
+    reportable IEC soiling anomaly being deleted. The discriminators that would
+    work are non-spectral: PERSISTENCE across the 80/80 overlap stack (a deposit
+    stays on the module, a glint tracks the aircraft) and specular GEOMETRY. See
+    the test that pins today's wrong answer so a fix has something to flip.
+
+    ⏭️ Not built here: a specular-GEOMETRY predicate (glint can only appear where
+    the module normal bisects the sun and camera vectors — sun vector, gimbal
+    attitude, AGL and tracker tilt are all available). That is the stronger test
+    and belongs in its own bite.
 
     ``fabricated`` is the ``fabricated_mask`` for this crop — True where
     ``crop_to_array``'s ``BORDER_REPLICATE`` smear INVENTED the pixel. Those
@@ -206,15 +334,28 @@ def is_specular_reflection(
     silently get the pre-2026-08-21 behaviour, which is the bug. Pass ``None``
     explicitly to say "this crop has no fabricated region".
     """
-    if peak_temp_c is not None and peak_temp_c > _GLINT_PEAK_C_NONPHYSICAL:
-        return True
-    if visible_crop_bgr is None or peak_temp_c is None or peak_temp_c < _GLINT_PEAK_C_MIN:
+    if visible_crop_bgr is None:
         return False
     try:
         import cv2
 
         t = np.asarray(thermal_crop_c, dtype=np.float32)
-        foot = t >= (float(peak_temp_c) - 2.0)
+        # 🔴 Anchor on the DETECTION's peak, not the crop's maximum. Reverted
+        # 2026-08-25 after review: `peak_temp_c` is the max over the DETECTED
+        # REGION (`hotspot_unet` takes `temp_array[sub_mask].max()`), while
+        # `nanmax` is the max over the whole crop — so a 4 px bright spot
+        # anywhere captured the footprint and deleted a 3,600 px 20 K defect
+        # beside it. Measured, not hypothesised.
+        #
+        # ⚠️ And the change was never needed. `peak_temp_c` comes from the SAME
+        # FRAME as this crop, so the NUC sawtooth — a rigid per-frame offset —
+        # already cancelled in this subtraction. Only the two removed RAILS were
+        # drift-exposed. Using it as a relative ANCHOR introduces no absolute
+        # threshold.
+        anchor = float(peak_temp_c) if peak_temp_c is not None else float(np.nanmax(t))
+        if not np.isfinite(anchor):
+            return False
+        foot = t >= (anchor - _GLINT_FOOTPRINT_BAND_K)
         if fabricated is not None and fabricated.shape == foot.shape:
             # The thermal crop is smeared by the SAME warp, so an edge pixel near
             # the peak replicates a near-peak temperature across the invented
@@ -224,13 +365,36 @@ def is_specular_reflection(
             foot = foot & ~fabricated
         if int(foot.sum()) < 4:
             return False
+        # A glint is LOCAL. Both guards are pure spectral/geometric ratios — no
+        # temperature enters, so neither reintroduces an absolute threshold.
+        if float(foot.mean()) > _GLINT_MAX_FOOTPRINT_FRAC_OF_CROP:
+            return False
         hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV)
-        V = hsv[..., 2].astype(np.float32)[foot]
+        V_all = hsv[..., 2].astype(np.float32)
+        V = V_all[foot]
         S = hsv[..., 1].astype(np.float32)[foot]
+        background = V_all[~foot]
+        # 🔴 THE RAIL BYPASS. A footprint clipped at the sensor's white point is a
+        # specular highlight on its own evidence, and it is the case where the
+        # locality guard is guaranteed to fail — a strong return blows out the
+        # background too, so there is no excess left to measure. Checked BEFORE
+        # the excess test for exactly that reason.
+        at_rail = (float(np.median(V)) >= _GLINT_RAIL_V_MIN
+                   and float(np.median(S)) <= _GLINT_RAIL_S_MAX)
+        # A glint is LOCAL. Pure spectral/geometric ratios — no temperature
+        # enters, so neither guard reintroduces an absolute threshold.
+        if not at_rail and background.size and (
+            float(np.median(V)) - float(np.median(background)) < _GLINT_V_EXCESS_MIN
+        ):
+            return False
         spec_frac = float(np.mean((V >= _GLINT_V_MIN) & (S <= _GLINT_S_MAX)))
         return (
             spec_frac >= _GLINT_FOOTPRINT_FRAC
-            or (float(np.median(V)) >= 210 and float(np.median(S)) <= _GLINT_S_MAX)
+            # 🔴 210/45 -> 250/10. The loose band was eating the white aluminium
+            # module frame (V_med ~229, S_med ~20); real glint sits at 255/0-1.
+            # Same test as `at_rail`: one number, checked once. It reads twice
+            # only because `at_rail` has to be known BEFORE the excess guard.
+            or at_rail
         )
     except Exception as exc:  # pragma: no cover — best-effort
         logger.warning("specular test failed: %s", exc)
