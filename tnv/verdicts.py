@@ -213,9 +213,21 @@ def apply_verdicts(
 
     Mutates each matched anomaly's ``verdict`` / ``verdict_class``, and — for a
     ``confirmed`` verdict naming a different class — its ``class_slug``,
-    ``class_name``, ``severity``, ``recommended_action``, ``production_derate``
-    and ``priority``, recording the model's original class on
-    ``model_class_slug``.
+    ``class_name`` and ``recommended_action``, recording the model's original
+    class on ``model_class_slug``.
+
+    ⛔ **It does NOT move ``severity``, ``priority`` or ``production_derate``.**
+    Those stay on the ΔT the camera measured — the rule this module exists to
+    enforce, stated at the call site as *"the work order, not the money"*.
+
+    ⚠️ This paragraph said the opposite until 2026-08-27: it listed ``severity``
+    and ``production_derate`` among the fields a verdict mutates, which is the
+    behaviour the D-BD3 REBUILD removed. That build let an operator's dropdown
+    move a severity threshold — a 4.72 K anomaly reclassified to
+    ``single_cell_hotspot`` became Medium-High / P1 / *"Schedule module
+    replacement"*, against that class's own 20-50 K band. The code was fixed and
+    the docstring was not, so the file has been describing the defect it was
+    rebuilt to remove.
 
     Returns the :class:`VerdictOverlay` describing what happened. Never raises on
     a malformed record: a bad adjudication must not take down an analyse run.
