@@ -756,6 +756,15 @@ class SolarDetection:
             "artifact_score": self.artifact_score,
             "artifact_rejector_version": self.artifact_rejector_version,
             "submodule_band": self.submodule_band,
+            # 🔴 Omitting this destroyed the annotation at the process boundary.
+            # `tnv.detect` writes `solar_detections.json` from this dict, so a
+            # field missing here never reaches the review queue, the training
+            # corpus, `tnv/screening.py` or the operator GUI — and the stated
+            # purpose of the flag (become a FEATURE of the rejector) is
+            # unreachable, because the training set never records which crops
+            # were flagged. It was the only field of the dataclass missing, and
+            # nothing validated the set, so it failed silently.
+            "rgb_gate_hint": self.rgb_gate_hint,
             "pixel_polygon": (
                 [[float(x), float(y)] for x, y in self.pixel_polygon]
                 if self.pixel_polygon is not None

@@ -658,10 +658,13 @@ def test_the_ground_gate_ANNOTATES_and_does_not_delete(monkeypatch):
     monkeypatch.setattr(_REFL, lambda *a, **k: False)
     monkeypatch.setattr(_GROUND, lambda *a, **k: True)
     verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
-    assert reason == "ground"
     assert verdict is not None, (
         "a ground-flagged crop must still produce a verdict — returning None "
         "here is what deleted it from the pipeline before it could be scored")
+    assert verdict.rgb_gate_hint == "ground", "the flag must be recorded"
+    assert reason == "kept", (
+        f"`reason` is the keep/drop decision and must NOT carry the annotation — "
+        f"overloading it is what skipped the sub-floor rewrite; got {reason!r}")
     assert verdict.confidence == 0.9, "the verdict must be the head's, unaltered"
 
 
@@ -860,11 +863,36 @@ def test_a_sub_floor_GLINT_is_reported_as_reflection_not_monitor(monkeypatch):
     )
 
 
-def test_a_sub_floor_GROUND_detection_is_reported_as_ground_not_monitor(monkeypatch):
+def test_a_ground_flag_does_not_PROMOTE_a_sub_floor_finding(monkeypatch):
+    """🔴 REGRESSION. The first cut of the annotation change returned
+    `(verdict, "ground")` straight from the gate, which short-circuited the
+    sub-floor rewrite below it.
+
+    The effect was backwards from every intention: flagging a crop as GROUND
+    turned a Low-severity, zero-derate `warm_cell_monitor` into a Medium-High
+    `single_cell_hotspot` carrying a 0.05 production derate and the recommended
+    action *"Schedule module replacement"* — because `pattern_hint` never got
+    rewritten to `sub_floor_single_cell`. A 7.5 K ground-flagged crop that
+    survived the rejector would have been billed as a module replacement, and it
+    would have entered `count_stability.reportable_anomalies`, which is on the
+    critical path.
+
+    An annotation that changes severity is not an annotation. This pins that the
+    flag rides on the verdict and every later gate still gets its turn.
+    """
     monkeypatch.setattr(_REFL, lambda *a, **k: False)
     monkeypatch.setattr(_GROUND, lambda *a, **k: True)
-    _v, reason = _gate(_sub_floor_head(), vis_crop=object())
-    assert reason == "ground"
+    verdict, reason = _gate(_sub_floor_head(), vis_crop=object())
+
+    assert reason == "monitor", (
+        f"a sub-floor crop must still be demoted to monitor when the ground gate "
+        f"flags it; got reason={reason!r}")
+    assert verdict is not None
+    assert verdict.pattern_hint == "sub_floor_single_cell", (
+        f"the sub-floor rewrite was skipped — this is the severity promotion; "
+        f"got {verdict.pattern_hint!r}")
+    assert verdict.rgb_gate_hint == "ground", (
+        "the flag must still travel, or the demotion came for free")
 
 
 def test_a_sub_floor_SHADOW_detection_is_reported_as_shadow_not_monitor():
@@ -933,6 +961,10 @@ def test_a_ground_flagged_crop_REACHES_THE_OUTPUT_carrying_its_hint(monkeypatch)
         "the change removes")
     assert all(r.rgb_gate_hint == "ground" for r in out), (
         "every emitted record must carry the flag that was raised on it")
+    assert all(d.get("rgb_gate_hint") == "ground" for d in (r.to_dict() for r in out)), (
+        "the flag must survive `to_dict` — `analysis/solar_detections.json` is "
+        "what the review queue and the training corpus actually read, and the "
+        "field was missing from it when this change first shipped")
     assert all(r.confidence == 0.9 for r in out), (
         "the hint must not touch the head's confidence")
     assert all(r.delta_t_c == 15.0 for r in out), (

@@ -184,9 +184,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         verdict_row.addWidget(self._class_combo, stretch=1)
         detail_layout.addLayout(verdict_row)
 
-        # WHY it was rejected, in the gates' own words. Every queued item was
-        # `kept` by _gated_module_verdict, so "ground" here means is_ground_crop
-        # missed it — the counts are a per-gate miss rate. Optional by owner
+        # WHY it was rejected, in the gates' own words. ⚠️ "ground" is NOT a
+        # clean per-gate miss rate any more: since 2026-08-27 is_ground_crop
+        # ANNOTATES instead of dropping, so a crop it flagged still reaches this
+        # queue. Condition on the record's `rgb_gate_hint` to tell a real miss
+        # (None) from a flag we queued anyway ("ground"). `reflection` and
+        # `shadow` still drop, so for those the miss-rate reading holds.
+        # Optional by owner
         # decision: a rejection with no reason stays valid, and the summary
         # reports how many carry none so silence cannot read as zero.
         reason_row = QHBoxLayout()

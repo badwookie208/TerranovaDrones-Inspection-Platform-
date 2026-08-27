@@ -387,3 +387,33 @@ def test_refinement_preserves_every_field_it_should():
 
     # Still matchable after refinement — the reason this test exists.
     assert out.is_frame_matchable is True
+
+
+def test_to_dict_emits_EVERY_field_of_the_dataclass():
+    """⛔ Anti-drift guard, added after `rgb_gate_hint` shipped missing from
+    `to_dict` — the only field of the dataclass that was absent.
+
+    `tnv.detect` writes `analysis/solar_detections.json` from `to_dict`, so a
+    field missing here is destroyed at the process boundary: the review queue,
+    the training corpus, `tnv/screening.py` and the operator GUI all read the
+    JSON, not the object. Nothing validated the field set, so it failed silently
+    and the annotation simply did not exist downstream.
+
+    Compares NAMES, not values, so it cannot be satisfied by a `None`.
+    """
+    import inspect
+    import re
+
+    names = {f.name for f in dataclasses.fields(SolarDetection)}
+    assert len(names) >= 25, f"only {len(names)} fields enumerated — sanity"
+
+    src = inspect.getsource(SolarDetection.to_dict)
+    emitted = set(re.findall(r'"([a-z_0-9]+)":', src))
+    assert emitted, "no keys parsed out of to_dict — the guard would be vacuous"
+
+    missing = names - emitted
+    assert not missing, (
+        f"SolarDetection field(s) {sorted(missing)} are never written by "
+        f"to_dict(), so they cannot survive `analysis/solar_detections.json`. "
+        f"Add them, or if a field is deliberately transient say so here."
+    )
