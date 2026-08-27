@@ -1,8 +1,8 @@
 # The uniform pass has a number — 92% recall, and 0 false positives on clean ground
 
 **Status:** ✅ **FINDING — measured, not estimated.** **Date:** 2026-08-05.
-Closes the gap `stratum-a-finding-2026-08-04.md` named as *"the largest gap in the
-evaluation"* and `stratum-b-finding-2026-08-05.md` re-named as *"the top gap"*.
+Closes the gap [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md) named as *"the largest gap in the
+evaluation"* and [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md) re-named as *"the top gap"*.
 
 ## Why it needed its own harness
 
@@ -94,11 +94,11 @@ at one class rather than at a model.
   nothing on, which is the same negative the seg-head's precision uses and carries the
   same caveat.
 * The 62 stratum-B frames that never came back are excluded, not clean — see
-  `stratum-b-finding-2026-08-05.md`.
+  [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md).
 
 ## Related
 
-- `stratum-b-finding-2026-08-05.md` — the labels, and the seg-head's side of this
-- `stratum-a-finding-2026-08-04.md` — the systematic stratum
+- [`stratum-b-finding-2026-08-05.md`](stratum-b-finding-2026-08-05.md) — the labels, and the seg-head's side of this
+- [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md) — the systematic stratum
 - `ml/eval/.../stratum_{a,b}/uniform_eval_report.json` — the committed numbers
 - `ml/inference/solar/thermal/uniform_anomaly.py` — the detector, and its design rationale

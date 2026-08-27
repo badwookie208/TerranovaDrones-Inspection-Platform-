@@ -4,7 +4,7 @@
 **Date:** 2026-08-22
 **Origin:** owner asked how close the platform is to a customer deliverable.
 **Reads with:** `ml/cards/solar/thermal/artifact_rejector.md` (the limits this
-rests on), `count-stability-gate-2026-08-03.md`, `submodule-diode-detection-2026-08-12.md`.
+rests on), [`count-stability-gate-2026-08-03.md`](count-stability-gate-2026-08-03.md), [`submodule-diode-detection-2026-08-12.md`](submodule-diode-detection-2026-08-12.md).
 
 ## The problem this exists to route around
 

@@ -20,7 +20,7 @@ rather than re-deriving it each session.
 
 **Memo-only PR; no code.** Single file under
 `docs/scoping/pilot-readiness-eval-2026-06-23.md`. The pattern is the
-same as `three-perspective-evaluation-2026-06-13.md` — surface ranked
+same as [`three-perspective-evaluation-2026-06-13.md`](three-perspective-evaluation-2026-06-13.md) — surface ranked
 options, let the owner pick, scope the chosen move as its own arc
 memo if it warrants one.
 

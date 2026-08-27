@@ -33,7 +33,7 @@ condition was never measured.
 
 **Do not "fix" this by writing a plausible number into the field.** That converts
 an honest gap into a false measurement, which is strictly worse — see
-`terra-premise-correction-2026-07-15.md` for what that costs.
+[`terra-premise-correction-2026-07-15.md`](terra-premise-correction-2026-07-15.md) for what that costs.
 
 Pilot attestation ("irradiance was definitely above 600") is real evidence and
 belongs in `[acquisition].notes`. It is **not** a measurement and must never be

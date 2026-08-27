@@ -56,7 +56,7 @@ must first MANUFACTURE queue items from the module scan.
 `1.26%` is a **candidate** rate, not a fault rate. A contiguous ~1/3-module warm
 region is also consistent with a shadow edge, partial soiling, or a crop
 straddling a module boundary (registration is measured as imperfect — see
-`crop-registration-2026-08-12.md`). The agreement with Zeitview's 1.00% is
+[`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md)). The agreement with Zeitview's 1.00% is
 suggestive, **not confirmation**. Only adjudication settles it.
 
 🔑 **Zero at 2/3 is unexplained.** A bypass-diode fault can be 1/3 or 2/3
@@ -236,7 +236,7 @@ detections, so it can relabel what was found and never surface what was not.
 PR-1's heuristic used `baseline + 5 K` and a 28–42% area band. Both were chosen
 to make a measurement, not to ship. Re-derive them against adjudicated labels,
 and record what moves if they shift — the same discipline
-`ground-gate-ceiling-2026-08-13.md` applied to `_GROUND_FOOTPRINT_FRAC`, whose
+[`ground-gate-ceiling-2026-08-13.md`](ground-gate-ceiling-2026-08-13.md) applied to `_GROUND_FOOTPRINT_FRAC`, whose
 0.5 turned out to be 26x the observed signal.
 
 ### ✅ THE 2/3 GAP IS RESOLVED — 2026-08-20, and it was neither option
@@ -293,10 +293,10 @@ evidence.
 
 ## Related
 
-- `competitor-deliverable-benchmark-2026-08-12.md` — where the 59% comes from.
-- `review-queue-learning-loop-2026-08-12.md` — labels currently reach nothing;
+- [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — where the 59% comes from.
+- [`review-queue-learning-loop-2026-08-12.md`](review-queue-learning-loop-2026-08-12.md) — labels currently reach nothing;
   this arc is its first real consumer.
-- `ungate-the-deliverable-2026-08-12.md` — D-UNGATE2 makes this the gate on
+- [`ungate-the-deliverable-2026-08-12.md`](ungate-the-deliverable-2026-08-12.md) — D-UNGATE2 makes this the gate on
   shipping any report.
 
 
@@ -355,7 +355,7 @@ producer? If nothing was ever written, the emitter is the right shape (with
 derived constants). If a producer exists somewhere and never fires, that is a
 different bug and the emitter is the wrong fix.
 
-Full measurement: `taxonomy-producer-gap-2026-08-20.md`.
+Full measurement: [`taxonomy-producer-gap-2026-08-20.md`](taxonomy-producer-gap-2026-08-20.md).
 
 ---
 

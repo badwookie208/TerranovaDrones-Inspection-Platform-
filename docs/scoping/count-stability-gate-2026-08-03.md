@@ -197,7 +197,7 @@ analysis output, so nothing else is contaminated.)*
 ## What this does NOT change
 
 * **Model stages.** Every component must still reach `-prod`; `module_segmenter` remains
-  the binding constraint (`segmenter-held-out-site-2026-08-03.md`).
+  the binding constraint ([`segmenter-held-out-site-2026-08-03.md`](segmenter-held-out-site-2026-08-03.md)).
 * **The other unpublishable reasons** — blocking quality flags, zero extractions, non-prod
   extractor — are untouched.
 * This does not make any current Permian run deliverable on its own. It removes **one**
@@ -207,9 +207,9 @@ analysis output, so nothing else is contaminated.)*
 
 - `tnv/cluster.py` — `DEFAULT_SPATIAL_TOLERANCE_M`, `NO_RTK_SPATIAL_TOLERANCE_M`,
   `derive_spatial_tolerance_m`
-- `frame-to-frame-matching-arc-2026-07-29.md` — matching alone was measured NOT to fix
+- [`frame-to-frame-matching-arc-2026-07-29.md`](frame-to-frame-matching-arc-2026-07-29.md) — matching alone was measured NOT to fix
   the count; this is a different lever on the same problem
-- `segmenter-held-out-site-2026-08-03.md` — the other structural blocker
+- [`segmenter-held-out-site-2026-08-03.md`](segmenter-held-out-site-2026-08-03.md) — the other structural blocker
 
 
 ---
@@ -319,7 +319,7 @@ new flight sits in the *same* regime as the runs this memo excluded for being in
 it. **There is still no healthy baseline to cut a threshold against**, and the
 2026-08-10 sequencing claim above — "one flight unblocks BOTH" — held for the
 extractor half (the contact reading happened; see
-`absolute-temperature-stability-2026-08-11.md`) but **is refuted for this half.**
+[`absolute-temperature-stability-2026-08-11.md`](absolute-temperature-stability-2026-08-11.md)) but **is refuted for this half.**
 
 ## 🔴 WHY: the statistic is measuring a population the deliverable does not count
 
@@ -432,4 +432,4 @@ not help while the head is `-candidate`.
 
 ⚠️ A count-free deliverable sidesteps this entirely — the gate's stated harm is a
 count "delivered to a customer as a precise figure", and a triage list makes no
-such claim. See `screening-product-2026-08-22.md`.
+such claim. See [`screening-product-2026-08-22.md`](screening-product-2026-08-22.md).

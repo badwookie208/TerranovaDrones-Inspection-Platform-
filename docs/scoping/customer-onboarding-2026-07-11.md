@@ -1,7 +1,7 @@
 # Customer onboarding — from disconnected primitives to a real flow (2026-07-11)
 
 **Status:** 🔨 **IN PROGRESS 2026-07-11.** Follow-on to the proprietary-
-repositioning arc (`proprietary-repositioning-2026-07-11.md`): now that self-
+repositioning arc ([`proprietary-repositioning-2026-07-11.md`](proprietary-repositioning-2026-07-11.md)): now that self-
 serve sign-up is gone, the ONLY way a customer gets portal access is Terranova
 provisioning them — but that path is a set of disconnected primitives with a
 black hole in it. This arc makes onboarding a real, in-app flow.

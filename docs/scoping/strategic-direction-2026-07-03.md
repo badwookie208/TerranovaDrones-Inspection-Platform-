@@ -1,7 +1,7 @@
 # Strategic direction (successor) — 2026-07-03
 
 **Status:** owner-set strategic direction. **Extends** (does not
-supersede) `strategic-direction-2026-06-23.md`. The three priorities in
+supersede) [`strategic-direction-2026-06-23.md`](strategic-direction-2026-06-23.md). The three priorities in
 that memo still stand; this memo **adds a fourth** and records the
 native-app decision. **Read the 2026-06-23 memo first, then this one.**
 **Date:** 2026-07-03.
@@ -118,11 +118,11 @@ sits directly on the bid/contract-win path.
 
 ## Cross-references
 
-- `strategic-direction-2026-06-23.md` — the three priorities this memo
+- [`strategic-direction-2026-06-23.md`](strategic-direction-2026-06-23.md) — the three priorities this memo
   extends; Priority 2 there is the operator-side UX bar this parallels.
-- `technician-mobile-app-2026-07-02.md` — the mobile app program scope
+- [`technician-mobile-app-2026-07-02.md`](technician-mobile-app-2026-07-02.md) — the mobile app program scope
   (v1 flow: map → detail → navigate → resolve + photos).
-- `mobile-app-phase0-access-sync-2026-07-02.md` — Phase 0 access model
+- [`mobile-app-phase0-access-sync-2026-07-02.md`](mobile-app-phase0-access-sync-2026-07-02.md) — Phase 0 access model
   + sync API the app is a client of (incl. D-b tombstones, #286).
-- `epc-punch-list-arc-2026-07-02.md` — the batch/report sibling of the
+- [`epc-punch-list-arc-2026-07-02.md`](epc-punch-list-arc-2026-07-02.md) — the batch/report sibling of the
   interactive field app.

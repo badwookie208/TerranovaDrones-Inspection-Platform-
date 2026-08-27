@@ -79,7 +79,7 @@ rows (geometry + asset_type + parent hierarchy + external_id).**
   `COPY` / `execute_values` over per-row `INSERT`.
 - Storage: ~1M polygon rows + geometry is non-trivial but bounded; string/table
   grain (D2b) cuts it ~30–100×.
-- Ties directly to `first-real-data-validation-plan-2026-07-13.md`: the layout
+- Ties directly to [`first-real-data-validation-plan-2026-07-13.md`](first-real-data-validation-plan-2026-07-13.md): the layout
   import is what upgrades the 420 MW site's addressing from *approximate* (Terra's
   own `module_id`, if any) to **exact spatial**. Sequence it **before R1** if
   exact addressing is a round-1 goal, or accept `(unaddressed)` / Terra-supplied

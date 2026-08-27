@@ -1,7 +1,7 @@
 # Stratum B scored — the hotspot blindness holds at 5x the sample
 
 **Status:** ✅ **FINDING — measured, not estimated.** **Date:** 2026-08-05.
-Companion to `stratum-a-finding-2026-08-04.md`; the two strata are **never pooled**.
+Companion to [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md); the two strata are **never pooled**.
 
 ## The gold set
 
@@ -98,6 +98,6 @@ calculation; it is now derived from committed code.
 
 ## Related
 
-- `stratum-a-finding-2026-08-04.md` — the systematic stratum, and the precision number
-- `gold-set-block072-2026-08-03.md` — the acceptance criteria
+- [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md) — the systematic stratum, and the precision number
+- [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md) — the acceptance criteria
 - `ml/eval/.../stratum_b/eval_report.json` — the committed seg-head numbers

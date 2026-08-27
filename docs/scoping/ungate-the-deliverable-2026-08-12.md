@@ -84,7 +84,7 @@ And the count-stability memo's own open question #5 anticipated exactly this:
 
 ⇒ The gate can be replaced by a check that **the range IS being reported**, which
 is verifiable per run. **No threshold, no known-good run, no flight** — which
-dissolves the blocker recorded in `count-stability-gate-2026-08-03.md` on
+dissolves the blocker recorded in [`count-stability-gate-2026-08-03.md`](count-stability-gate-2026-08-03.md) on
 2026-08-12 (block 087 landed in the same 110-112% regime as block 072).
 
 ## Proposed shape
@@ -159,9 +159,9 @@ operator's own adjudications reject at 12 of 13 on the highest-ΔT items.
 
 ## Related
 
-- `count-stability-gate-2026-08-03.md` — Gate B's history, and the 2026-08-12
+- [`count-stability-gate-2026-08-03.md`](count-stability-gate-2026-08-03.md) — Gate B's history, and the 2026-08-12
   block showing a threshold is not reachable from current data.
-- `absolute-temperature-stability-2026-08-11.md` — Gate A's origin; superseded on
+- [`absolute-temperature-stability-2026-08-11.md`](absolute-temperature-stability-2026-08-11.md) — Gate A's origin; superseded on
   the amplitude by the 2026-08-12 measurement (#646).
-- `rtk-tier-2026-08-03.md` — RTK as a paid upsell, which requires the standard
+- [`rtk-tier-2026-08-03.md`](rtk-tier-2026-08-03.md) — RTK as a paid upsell, which requires the standard
   tier to have a product at all.

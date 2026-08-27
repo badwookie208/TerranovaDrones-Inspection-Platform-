@@ -351,7 +351,7 @@ block. Worth folding into the active-learning loop
 - The `-prod` evaluation basis: "does this block contain actionable defects" only
   becomes answerable once observations collapse to modules.
 - **Software-only.** The alternative route to the same outcome is an RTK
-  airframe (see `lidar-scanning-option-2026-07-29.md`, which flags RTK as the
+  airframe (see [`lidar-scanning-option-2026-07-29.md`](lidar-scanning-option-2026-07-29.md), which flags RTK as the
   uncounted second payoff of an M350-class purchase). This arc is the cheaper
   path and it also fixes flights **already flown**, which hardware cannot.
 

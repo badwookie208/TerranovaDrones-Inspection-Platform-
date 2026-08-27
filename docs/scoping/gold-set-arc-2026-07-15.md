@@ -52,7 +52,7 @@ real**, and the evidence below says most of them are not.
 That was always going to be true, but it used to be somebody else's problem: the
 train-detectors arc planned to score the in-house detector against **DJI Terra as
 a reference oracle**. That oracle does not exist and never did
-(`terra-premise-correction-2026-07-15.md`). `tnv/shadow.py` + `tnv shadow` (#378,
+([`terra-premise-correction-2026-07-15.md`](terra-premise-correction-2026-07-15.md)). `tnv/shadow.py` + `tnv shadow` (#378,
 #380) are built around it.
 
 So the gold set is no longer the "proper but expensive" option. **It is the only

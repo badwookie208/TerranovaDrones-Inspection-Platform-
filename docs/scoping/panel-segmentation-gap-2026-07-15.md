@@ -94,7 +94,7 @@ inside them regardless of how hot it is.
 
 ## Why this blocks the gold set
 
-`gold-set-arc-2026-07-15.md` (#402) is still the right instrument, but it is **not
+[`gold-set-arc-2026-07-15.md`](gold-set-arc-2026-07-15.md) (#402) is still the right instrument, but it is **not
 the next step**. Labelling 40 frames for 3 hours to discover that a ground-detector
 has ~0 precision on panels is spending an afternoon to confirm one image. **The
 gold set becomes informative only once the detector is looking at panels.**

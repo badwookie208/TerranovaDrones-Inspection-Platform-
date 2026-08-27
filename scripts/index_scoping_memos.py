@@ -51,7 +51,13 @@ BUCKETS: list[tuple[str, str, str]] = [
      "📐 MEASURED — a finding, not a plan"),
 ]
 
-_SUPERSEDES = re.compile(r"supersed\w*\s+\**`?([a-z0-9][a-z0-9._-]*\.md)`?", re.I)
+#: Tolerates BOTH forms: a bare code-span and the linked form that
+#: `linkify_scoping_refs.py` produces — ``supersedes [`x.md`](x.md)``. It
+#: matched only the bare form until 2026-08-27, so linkifying the corpus
+#: silently emptied the supersession column of this index. The guard in
+#: `tests/test_scoping_index.py` is what caught it.
+_SUPERSEDES = re.compile(
+    r"supersed\w*\s+\**\[?`?([a-z0-9][a-z0-9._-]*\.md)`?", re.I)
 #: 🔴 NEGATED forms, stripped before classification. "Supersedes NO decision" and
 #: "does not close" both contain the closure keywords while asserting the
 #: opposite, and a survey memo was classified CLOSED on exactly that. A false

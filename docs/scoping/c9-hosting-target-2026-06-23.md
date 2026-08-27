@@ -4,7 +4,7 @@
 follow-on PRs (S1 backup, A4 better-health, A5 verify-Sentry-on,
 rate-limit-X-Forwarded-For) scope themselves against this target.
 **Date:** 2026-06-23.
-**Driver:** Pilot-readiness eval (`pilot-readiness-eval-2026-06-23.md`)
+**Driver:** Pilot-readiness eval ([`pilot-readiness-eval-2026-06-23.md`](pilot-readiness-eval-2026-06-23.md))
 flagged C9 as the decision that unblocks S1 and shapes A4/A5 + the
 rate-limit X-Forwarded-For follow-on from #169.
 
@@ -105,7 +105,7 @@ Render eats that work.
 
 ## Cross-references
 
-- `pilot-readiness-eval-2026-06-23.md` C9 + S1 + A4 + A5 entries
+- [`pilot-readiness-eval-2026-06-23.md`](pilot-readiness-eval-2026-06-23.md) C9 + S1 + A4 + A5 entries
 - `terranova/infrastructure/docker-compose.yml` — local-dev only;
   prod will use Render's PG service, not this container
 - `terranova/backend/.env.example` — the env vars Render needs in

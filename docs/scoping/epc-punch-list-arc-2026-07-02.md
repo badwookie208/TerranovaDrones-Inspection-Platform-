@@ -6,7 +6,7 @@ Implementation PRs β.1 → γ below. The founder chose the more ambitious optio
 full multi-PR arc, not a lightweight add-on.
 
 **Successor to:** the post-commissioning inspection arc
-(`post-commissioning-inspection-arc-2026-07-02.md`), where this was the deferred
+([`post-commissioning-inspection-arc-2026-07-02.md`](post-commissioning-inspection-arc-2026-07-02.md)), where this was the deferred
 tier-3 item (D2 "+ EPC punch-list export") and D-sub-5 ("EPC capture"). The
 acceptance report says *"here's what the EPC must remediate before you sign
 off"*; **this arc produces the actionable list the EPC works from.**

@@ -2,7 +2,7 @@
 
 **Status:** SCOPED. Needs an owner decision (D-PC1) before a fourth flight.
 **Date:** 2026-08-25, after the third pairing attempt.
-**Reads with:** `flight-capture-checklist-2026-08-25.md`,
+**Reads with:** [`flight-capture-checklist-2026-08-25.md`](flight-capture-checklist-2026-08-25.md),
 `thermography/extract/solar/rjpeg.py` (clause 2b), `tnv/probe_pairing.py`.
 
 ## The pattern

@@ -1,7 +1,7 @@
 # Audit logging arc — 2026-06-23
 
 **Status:** open. Arc memo for the audit-logging pilot-readiness gap
-picked from `pilot-readiness-eval-2026-06-23.md` (Tier-S2). Memo-only
+picked from [`pilot-readiness-eval-2026-06-23.md`](pilot-readiness-eval-2026-06-23.md) (Tier-S2). Memo-only
 PR; the code PR(s) come after the platform owner accepts or amends
 the decisions below.
 **Date:** 2026-06-23.
@@ -232,7 +232,7 @@ precedent for future operator-to-SaaS CLIs.
 
 ## Cross-references
 
-- `pilot-readiness-eval-2026-06-23.md` — parent eval; this arc
+- [`pilot-readiness-eval-2026-06-23.md`](pilot-readiness-eval-2026-06-23.md) — parent eval; this arc
   implements its Tier-S2 recommendation
 - `terranova/CLAUDE.md` — multi-tenancy invariant; audit_log entries
   scope by `organization_id` like every other table

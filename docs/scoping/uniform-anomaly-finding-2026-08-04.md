@@ -1,7 +1,7 @@
 # `uniform_anomaly` finds the dead strings — and can now be scored properly
 
 **Status:** ✅ **FINDING + enabling change.** **Date:** 2026-08-04.
-Companion to `stratum-a-finding-2026-08-04.md`, which measured the *hotspot* head.
+Companion to [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md), which measured the *hotspot* head.
 
 ## The finding: the dead-string detector works
 
@@ -64,6 +64,6 @@ inside fault regions) is the stratum that can measure uniform**, and it is unlab
 
 ## Related
 
-- `stratum-a-finding-2026-08-04.md` — the hotspot head's 0/5, and `-prod` being
+- [`stratum-a-finding-2026-08-04.md`](stratum-a-finding-2026-08-04.md) — the hotspot head's 0/5, and `-prod` being
   model-blocked
-- `gold-set-block072-2026-08-03.md` — the two-stratum design, and why B measures recall
+- [`gold-set-block072-2026-08-03.md`](gold-set-block072-2026-08-03.md) — the two-stratum design, and why B measures recall

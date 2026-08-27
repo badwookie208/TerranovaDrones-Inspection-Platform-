@@ -1,13 +1,13 @@
 # The ground problem cannot be fixed by a hand-tuned gate — but a LEARNED one gets most of the way
 
 **Status:** MEASURED, 2026-08-13. This CLOSES the hand-tuned-gate line of attack
-and **supersedes `registration-robust-rgb-gates-2026-08-13.md` (PR-3a/3b)**.
+and **supersedes [`registration-robust-rgb-gates-2026-08-13.md`](registration-robust-rgb-gates-2026-08-13.md) (PR-3a/3b)**.
 **Evidence:** all 500 block-087 adjudications (100 real, 380 artifacts, 2 unsure),
 scored against the crops and records actually on disk.
 
 ## The headline, and a correction to my own number
 
-`block087-adjudication-results-2026-08-13.md` records that precision would be
+[`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md) records that precision would be
 **55.2%** with a working ground gate. That is an upper bound on a **perfect**
 gate. Measured against the labels, **no single feature and no hand-tuned
 threshold gets near it** — but a learned model over many crop features does.
@@ -68,9 +68,9 @@ does. There is no geometric margin that separates them.
 `ground` crop is **0.019**; `_GROUND_FOOTPRINT_FRAC` is **0.5**. Only 30 of 317
 ground crops reach it. Mode 2 barely fires — and that is **independent of
 registration**. The registration defect is real (see
-`crop-registration-2026-08-12.md`) but it is **not** what stops this gate working.
+[`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md)) but it is **not** what stops this gate working.
 
-⚠️ So the causal story in `block087-adjudication-results-2026-08-13.md` — "the
+⚠️ So the causal story in [`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md) — "the
 gates that would remove them are the ones the registration defect breaks" — is
 **wrong**. The gates would not remove them at any registration, because the dirt
 evidence does not distinguish the two populations.
@@ -80,7 +80,7 @@ evidence does not distinguish the two populations.
 `is_ground_crop`'s docstring bans a temperature-based ground test, citing:
 *"operator-CONFIRMED faults sit further below their frame's module median
 (−11.2 K) than ordinary detections do (−2.9 K)"* (from
-`crop-to-module-arc-2026-07-15.md`, measured 2026-08-02).
+[`crop-to-module-arc-2026-07-15.md`](crop-to-module-arc-2026-07-15.md), measured 2026-08-02).
 
 🔴 **That does not reproduce here.** On block 087, n=398, stable across
 min-detections-per-frame filters of 2/3/5/10:
@@ -131,7 +131,7 @@ record-level features top out at +3 points. **A learned rejector over rich crop
 features reaches +10 to +40 points** and is the path to take.
 
 **Use the 500 adjudications as TRAINING DATA** — which is what Workstream B
-built the review queue for (`automation-and-active-learning-arc-2026-07-20.md`).
+built the review queue for ([`automation-and-active-learning-arc-2026-07-20.md`](automation-and-active-learning-arc-2026-07-20.md)).
 A learned false-positive rejector over the crop *pixels* can use texture and
 context that hand-features discard, and 380 labelled negatives against 100
 positives is a real signal. ⚠️ It needs held-out validation by FRAME (not by
@@ -143,8 +143,8 @@ resting on the same premise this memo just refuted.
 
 ## Related
 
-- `block087-adjudication-results-2026-08-13.md` — the labels. ⚠️ Its 55.2%
+- [`block087-adjudication-results-2026-08-13.md`](block087-adjudication-results-2026-08-13.md) — the labels. ⚠️ Its 55.2%
   counterfactual and its causal attribution are corrected here.
-- `registration-robust-rgb-gates-2026-08-13.md` — SUPERSEDED by this.
-- `crop-registration-2026-08-12.md` — the registration defect is real and
+- [`registration-robust-rgb-gates-2026-08-13.md`](registration-robust-rgb-gates-2026-08-13.md) — SUPERSEDED by this.
+- [`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) — the registration defect is real and
   separately true; it is just not the cause of the ground problem.

@@ -100,7 +100,7 @@ These came up in the analysis but were rejected:
 - ~~**Construction/commissioning stage support** (Sitemark): pulls
   TerranovaDrones away from O&M-focus + strategic priority 1's
   solar+substation lens~~ **PROMOTED to scoped Move #5 on 2026-06-28**
-  at `competitive-construction-commissioning-extension-2026-06-28.md`.
+  at [`competitive-construction-commissioning-extension-2026-06-28.md`](competitive-construction-commissioning-extension-2026-06-28.md).
   Founder direct experience across all 3 lifecycle stages (construction,
   commissioning, O&M) makes the original "scope creep" framing wrong.
   Phase 1 (commissioning thermal acceptance) reuses 80% of existing
@@ -113,7 +113,7 @@ These came up in the analysis but were rejected:
 - **Wind-turbine inspection vertical extension** — surfaced by founder
   question during this PR's review. **Candidate Move #6, deferred to
   Year-2 strategic review** with 4 trigger conditions documented at
-  `competitive-wind-vertical-extension-2026-06-28.md`. Rejected for
+  [`competitive-wind-vertical-extension-2026-06-28.md`](competitive-wind-vertical-extension-2026-06-28.md). Rejected for
   near-term execution because: founder-bio leverage doesn't extend to
   wind, different physics requires new detector model line (~2-3K LOC
   + 6-12 months), established wind incumbent (SkySpecs/Aero) has OEM
