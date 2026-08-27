@@ -117,6 +117,78 @@ _GLINT_S_MAX = 45                  # saturation collapses at a specular highligh
 #: so 0.50 separates them. Measured: 59 white-frame false suppressions -> 25.
 _GLINT_FOOTPRINT_FRAC = 0.50       # min fraction of the hot footprint that is specular
 
+#: 🔴 THE SIZE VETO. Bright is not enough: the white aluminium frame a module is
+#: bolted into clips the sensor exactly as a sun lobe does. This guard asks how
+#: much bright area there is per unit of its length — normalised by the crop's
+#: own long side, so the constant cannot move with `out_hw`.
+#:
+#: ⛔ IT IS NOT A SHAPE TEST, though an earlier version of this comment said it
+#: was ("a lobe is an AREA, a frame is a LINE") and named elongation as the thing
+#: it improved on. The field data refutes that outright, and the refutation is
+#: kept because the story was so plausible:
+#:
+#:     1/elongation — the literal line-vs-blob statistic:  glint  0.695
+#:                                                         ground 0.710  INVERTED
+#:     82% of firings have the component's long side CLAMPED at the crop edge, so
+#:     this reduces to bright-area-fraction there: r = 0.985 between the two.
+#:     Raw area, carrying no shape term at all, reproduces every number below.
+#:
+#: The synthetic rails and discs it was first tested against matched the story
+#: rather than the field; a fixture drawn from the hypothesis cannot test it. What
+#: the field actually contains is thin members CROSSING the crop — two 9 px
+#: members simulate to thickness 17.68 / fill 0.069 against a measured worst-case
+#: false fire of 17.77 / 0.069. So 20 px is not "several times a frame member": it
+#: is 2.2 of them, and a crop holding three scores 26.4 and passes. #728 moved the
+#: crop inset 0.12 -> 0.06, which raised members-per-crop. Watch this constant.
+#:
+#: ⛔ AND THE ANCHOR THAT ONCE JUSTIFIED 20 PX WAS INADMISSIBLE. It read a length
+#: off the crop's short-axis scale; `module_crops.py` warps a 1.13 x 2.28 m module
+#: onto a SQUARE grid and says in terms: the scale is anisotropic, "do not reuse
+#: this for a distance, a length, or a projection". 20 px is 88 mm or 178 mm
+#: depending on orientation. The value stands on its measured stability instead —
+#: a frame-disjoint cross-fit (GroupKFold over `source_frame_name`) refits to
+#: 19.2-23.5 and puts total fitting optimism at ONE firing in 87.
+#:
+#: Scored on the full production crop path over the 1,275 operator adjudications
+#: of the 2026-08-11 Permian flight, paired on the same crop, veto toggled
+#: (baseline = the gate as merged in #719):
+#:
+#:     real defects no longer deleted as glint    10/432 -> 2/432
+#:     reflection catches retained                86/146 -> 84/146
+#:     ground crops still held by THIS gate           16 -> 0
+#:
+#: ⚠️⚠️ THE THIRD ROW IS A COST, NOT A BENEFIT — it was written up as one, and
+#: that was exactly backwards. Those 16 are crops the operator rejected as GROUND.
+#: This gate was suppressing them, for the wrong reason but suppressing them.
+#: Releasing them does not hand them to the ground gate, which catches 0 of 16:
+#: traced end-to-end through `_gated_module_verdict`, all 16 are DELIVERED. The
+#: row measures WHICH GATE suppresses, not WHETHER anything is suppressed.
+#:
+#: The real trade, end to end: +8 real defects (7 multi-cell, 1 single-cell, dT
+#: 8.7-14.8 K) reach the customer, and +18 operator-rejected crops (16 ground, 2
+#: reflections) reach the review queue with them — about 2 rejects per recovered
+#: defect. Swept across the whole threshold range that ratio never improves on
+#: 1.86:1, because the veto cannot tell a real defect sitting on a bright member
+#: from a ground artifact sitting on one. It is a RECALL BUY priced in
+#: adjudication time, and only defensible while a human is in the path
+#: (`tnv/screening.py`).
+#:
+#: ⚠️ One flight, one sun angle, and the constant is now COUPLED to the brightness
+#: gate above it — which changed twice this month. 40% of operator-labelled
+#: reflections that the gate does NOT currently fire on are below this floor, so
+#: any loosening upstream pulls them into range and this veto releases them.
+#: Re-measure the two together, never one alone. A 27% shift in bright-component
+#: area closes the separation entirely.
+_GLINT_MIN_LOBE_THICKNESS_FRAC = 0.078
+#: The lobe mask uses the LOOSE pre-2026-08-25 spectral band on purpose: this is a
+#: SIZE probe, not a spectral gate, and the tight 250/10 rail fragments a real lobe
+#: at its dimmer margin, shrinking the very measurement being taken.
+#: ⚠️ Deliberately the SAME numbers as `_GLINT_V_MIN`/`_GLINT_S_MAX`, which is what
+#: makes the abstention branch below unreachable. Read the note there before
+#: decoupling them.
+_GLINT_LOBE_V_MIN = 225
+_GLINT_LOBE_S_MAX = 45
+
 # Ground / bare-desert discriminators, from the 2026-07-24 field analysis of the
 # real flight: ~40% of flagged hotspots are hot desert ground the -candidate
 # segmenter masked as "panel rows". Dark module glass stays dark blue-grey in RGB
@@ -249,6 +321,57 @@ def save_rgb_crop(
                          thumbnail_dir, base)
 
 
+def _bright_lobe_thickness_frac(
+    V_all: np.ndarray, S_all: np.ndarray, foot: np.ndarray,
+    fabricated: Optional[np.ndarray] = None,
+) -> Optional[float]:
+    """Normalised area-per-unit-length of the bright blob the footprint sits on.
+
+    Bright-component area per unit of its long side, normalised by the crop's own
+    long side. NOT a shape discriminator, though it was introduced as one — see
+    the constant block for the elongation measurement that refutes that reading.
+
+    Returns ``None`` when no bright blob overlaps the footprint - an ABSTENTION,
+    not a "small" verdict. The caller must leave its decision unchanged.
+    """
+    import cv2
+
+    bright = (V_all >= _GLINT_LOBE_V_MIN) & (S_all <= _GLINT_LOBE_S_MAX)
+    # 🔴 The caller's contract says invented pixels are excluded from EVERY
+    # statistic, and this one was violating it. `foot` is fabricated-excluded, but
+    # the COMPONENT whose area decides the verdict was measured over the whole
+    # crop. `BORDER_REPLICATE` smears a bright edge pixel into a full-length
+    # stripe, inflating the area - in the direction that makes the veto NOT fire,
+    # so the gate silently reverts to its pre-veto behaviour. 9 of 116 firings
+    # carry fabricated pixels, one at 49% of the crop. Correcting it moved 0 of
+    # 1,167 verdicts on THIS flight; it is the contract that justifies it, not a
+    # measured delta.
+    if fabricated is not None and fabricated.shape == bright.shape:
+        bright = bright & ~fabricated
+    overlap = foot & bright
+    if not overlap.any():
+        return None
+    _, labels = cv2.connectedComponents(bright.astype(np.uint8))
+    touched = np.unique(labels[overlap])
+    touched = touched[touched > 0]
+    if touched.size == 0:  # pragma: no cover - overlap implies a label
+        return None
+    # 🔴 The LARGEST touched blob, not the first. A footprint straddling a frame
+    # rail AND the lobe beside it touches both; scoring the smaller one would let
+    # a real glint be vetoed by a rail it merely overlaps.
+    areas = {int(t): int((labels == t).sum()) for t in touched}
+    big = max(areas, key=lambda t: areas[t])
+    ys, xs = np.nonzero(labels == big)
+    long_side = max(int(xs.max() - xs.min()) + 1, int(ys.max() - ys.min()) + 1)
+    # area-per-unit-length, then normalised by the crop's own long side so the
+    # constant cannot move with `out_hw`. Raw px scaled linearly with resolution
+    # and raw area quadratically, with nothing tying either to the 256 default:
+    # measured, the same scene at 128 px destroyed real glints and at 512 px
+    # reverted to pre-veto behaviour.
+    crop_side = float(max(bright.shape))
+    return (float(areas[big]) / float(long_side)) / crop_side
+
+
 def is_specular_reflection(
     thermal_crop_c: np.ndarray,
     visible_crop_bgr: Optional[np.ndarray],
@@ -371,8 +494,9 @@ def is_specular_reflection(
             return False
         hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV)
         V_all = hsv[..., 2].astype(np.float32)
+        S_all = hsv[..., 1].astype(np.float32)
         V = V_all[foot]
-        S = hsv[..., 1].astype(np.float32)[foot]
+        S = S_all[foot]
         background = V_all[~foot]
         # 🔴 THE RAIL BYPASS. A footprint clipped at the sensor's white point is a
         # specular highlight on its own evidence, and it is the case where the
@@ -388,7 +512,7 @@ def is_specular_reflection(
         ):
             return False
         spec_frac = float(np.mean((V >= _GLINT_V_MIN) & (S <= _GLINT_S_MAX)))
-        return (
+        verdict = (
             spec_frac >= _GLINT_FOOTPRINT_FRAC
             # 🔴 210/45 -> 250/10. The loose band was eating the white aluminium
             # module frame (V_med ~229, S_med ~20); real glint sits at 255/0-1.
@@ -396,6 +520,36 @@ def is_specular_reflection(
             # only because `at_rail` has to be known BEFORE the excess guard.
             or at_rail
         )
+        if not verdict:
+            return False
+        # 🔴 SIZE VETO, last. Everything above votes on how BRIGHT the footprint
+        # is, and the white module frame is exactly as bright as a sun lobe. This
+        # one asks how much bright area there is per unit of its length.
+        extent = _bright_lobe_thickness_frac(V_all, S_all, foot, fabricated)
+        # ⛔ ABSTAIN, do not suppress. `None` means no bright blob overlaps the
+        # footprint at all, so there is no shape to judge — and a gate that
+        # silently votes "not glint" whenever its measurement is unavailable is
+        # the failure-path-produces-the-value-that-means-fine shape.
+        #
+        # ⚠️ As the constants stand this branch is UNREACHABLE, and the honest
+        # reason is STRUCTURAL, not empirical: `_GLINT_LOBE_*` and the `spec_frac`
+        # band are the SAME two numbers, so a `spec_frac >= 0.50` verdict
+        # guarantees a non-empty overlap by construction. `at_rail` cannot reach
+        # it either - a footprint needs V_med >= 250 with S_med <= 10, and
+        # lifting the median that far requires its dim half to sit above 225,
+        # which puts those pixels in the mask anyway.
+        #
+        # It is kept because that coupling is INCIDENTAL. Tighten the lobe band
+        # relative to the spectral one - a reasonable thing to try at site #2 -
+        # and this goes live the same day. An earlier comment here claimed
+        # "measured 0 such cases among the 116 firings", which dressed a
+        # structural impossibility as an empirical rarity.
+        # `test_the_veto_ABSTAINS_when_the_bands_are_DECOUPLED` builds the case;
+        # without it, mutating `is not None and` to `is None or` survived the
+        # entire suite.
+        if extent is not None and extent < _GLINT_MIN_LOBE_THICKNESS_FRAC:
+            return False
+        return True
     except Exception as exc:  # pragma: no cover — best-effort
         logger.warning("specular test failed: %s", exc)
         return False
