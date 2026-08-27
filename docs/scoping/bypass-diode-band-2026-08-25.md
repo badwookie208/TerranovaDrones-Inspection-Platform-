@@ -75,10 +75,29 @@ derate. This is structural, not a tuning miss.
 **What it is worth**, on this block alone:
 
 ```
-module 400 W, 1820 kWh/kW, PR 0.83, $0.035/kWh -> $21.15 per module-year
+module 400 W, 1820 kWh/kW, $0.035/kWh -> $25.48 per module-year
   42 modules @ derate 0.000 (today)         =   $0.00 /yr
-  42 modules @ derate 0.333 (one substring) = $295.78 /yr
+  42 modules @ derate 0.333 (one substring) = $356.36 /yr
 ```
+
+🔴 **CORRECTED 2026-08-27. This block said $21.15 and $295.78, and both
+had the PERFORMANCE RATIO applied — which is the #601 regression, in prose.**
+`tnv/production_loss.py` states it in terms: *"There is no performance-ratio term
+in that chain, on purpose - the specific yield already carries it"*, and
+`LossModel.performance_ratio` adds *"anything that reintroduces it into the
+arithmetic is a regression - see `test_production_loss_pr_not_applied`"*. #601
+was exactly this defect in the code, where it made every dollar in every
+delivered report ~17% low.
+
+The code has had a guard since. **Prose had none**, so the same error walked back
+in through a memo, in the one place no test was looking. `tests/test_diode_memo_loss_figures.py`
+now derives both figures from `site.toml` through the real model, so the memo
+cannot drift from the arithmetic it claims to describe.
+
+⚠️ The **0.333 derate** is the one number in this block that IS sourced:
+Sitemark publishes "Single Bypassed Substring = one-third (33.33%)" and Raptor
+Maps' glossary carries *Diode - "typically 1/3 of the module"*. The `delta_t_c_min`
+band below still has no source; do not let the two borrow each other's authority.
 
 Modest here, and 42 is only what one queue tier surfaced. PR-1 put the geometry
 at **1.26% of 9,092 modules ≈ 115** on this block.
