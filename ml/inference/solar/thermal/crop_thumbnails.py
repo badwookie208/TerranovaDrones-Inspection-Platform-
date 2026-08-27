@@ -117,6 +117,72 @@ _GLINT_S_MAX = 45                  # saturation collapses at a specular highligh
 #: so 0.50 separates them. Measured: 59 white-frame false suppressions -> 25.
 _GLINT_FOOTPRINT_FRAC = 0.50       # min fraction of the hot footprint that is specular
 
+#: 🔴 THE SHAPE VETO. A specular lobe is an AREA; a module frame is a LINE.
+#:
+#: Every guard above this one is a BRIGHTNESS test, and brightness cannot tell a
+#: sun lobe from the white aluminium frame the module is bolted into — both clip
+#: the sensor at V=255/S=0. This is the only guard that asks what SHAPE the
+#: bright thing is: mean thickness = blob area / longest bbox side.
+#:
+#: Scored on the FULL production crop path over the 1,275 operator adjudications
+#: of the 2026-08-11 Permian flight, paired on the same crop with the veto
+#: toggled (baseline = the gate as merged in #719):
+#:
+#:                                    #719     +veto    McNemar
+#:     books human GROUND as glint   16/542    0/542     0.0000
+#:     deletes a REAL defect         10/432    2/432     0.0078
+#:     catches human REFLECTION      86/146   84/146     0.5000
+#:
+#: It returns EIGHT human-confirmed defects (7 multi-cell, 1 single-cell, dT
+#: 8.7-14.8 K) that the gate was deleting as glint, and removes every ground
+#: false fire. The 2 it still deletes are `5187dfc6` and `0f59da1f` — both
+#: independently read as genuine specular blooms on inspection, i.e. label
+#: errors rather than gate errors.
+#:
+#: ⚠️ IT IS NOT FREE, and an earlier version of this comment claimed it was.
+#: It costs 2 of 146 reflection catches (thickness 15.3 and 19.8) — not
+#: significant at n=146, but not zero either. The claim "costs ZERO recall" came
+#: from a side-channel rebuild; the production path refuted it. For the same
+#: reason the "empty gap" is gone: real glint reaches DOWN to 15.3 px, inside the
+#: ground-artifact band.
+#:
+#: WHY 20 AND NOT 19. Both harms bottom out over the whole interval T in [19, 46]
+#: — 0 ground false fires, 2 defect deletions. Within it, T=19 is the argmax: it
+#: keeps 85 catches against 84. It is also a RAZOR, sitting in the 1.8 px gap
+#: between the thickest frame artifact (18.0) and the thinnest glint above it
+#: (19.8) — two individual crops. T=20 lands in the 11 px plateau (19.8, 31.1)
+#: where every threshold scores identically, and it is the physically anchored
+#: value: at 256 px across a 1.13 x 2.28 m module the crop pixel is ~4.4 mm on
+#: the short axis, so a 40 mm module frame is ~9 px and 20 px is ~9 cm. Buying an
+#: 11 px margin for one catch is the right trade on ONE flight at ONE sun angle.
+#:
+#: ⚠️ Fitted and scored on that one flight, like everything else in this block.
+#: What makes it shippable anyway is the DIRECTION of its errors: it is applied
+#: AFTER the verdict and only ever turns a firing OFF (asserted by
+#: `test_the_veto_can_only_turn_a_firing_OFF_never_ON`), so it cannot trade a
+#: real defect away for a suppressed artifact whatever its threshold is. The
+#: frame-disjoint cross-fit over the 731 `source_frame_name` groups is the
+#: correction, and it is pure compute.
+#:
+#: ⚠️ THE KNOWN FAILURE MODE, measured rather than guessed. `area / long_side`
+#: UNDER-reads when the bright region is diffuse and crop-spanning rather than
+#: compact — the long side becomes the crop width while the area does not keep
+#: up. Both lost catches are exactly that: bright blobs of fill 0.14-0.17 and
+#: elongation ~1.5, i.e. scattered washout, not a line. It is a real limit of the
+#: statistic, but not a common one here — 80 of the 87 catches KEPT also sit on a
+#: crop-spanning blob and clear the floor comfortably. Expect it to bite harder
+#: at a lower sun angle, where washout is more diffuse; that is another entry for
+#: the site-#2 list alongside the rail bypass above.
+_GLINT_MIN_LOBE_THICKNESS_PX = 20.0
+#: The lobe mask uses the LOOSE pre-2026-08-25 spectral band on purpose. This is a
+#: SHAPE probe, not a spectral gate: the tight 250/10 rail fragments a real lobe at
+#: its dimmer margin and would shrink the very measurement being taken.
+#: ⚠️ These are deliberately the SAME numbers as `_GLINT_V_MIN`/`_GLINT_S_MAX`,
+#: which is what makes the abstention branch below unreachable. See the note
+#: there before decoupling them.
+_GLINT_LOBE_V_MIN = 225
+_GLINT_LOBE_S_MAX = 45
+
 # Ground / bare-desert discriminators, from the 2026-07-24 field analysis of the
 # real flight: ~40% of flagged hotspots are hot desert ground the -candidate
 # segmenter masked as "panel rows". Dark module glass stays dark blue-grey in RGB
@@ -249,6 +315,43 @@ def save_rgb_crop(
                          thumbnail_dir, base)
 
 
+def _bright_lobe_thickness_px(
+    V_all: np.ndarray, S_all: np.ndarray, foot: np.ndarray
+) -> Optional[float]:
+    """Mean thickness, in crop px, of the bright blob the hot footprint sits on.
+
+    ``area / longest_bbox_side`` — the average width of the blob measured across
+    its long axis. A sun lobe is a disc and scores its own diameter; a module
+    frame or mounting rail is a stripe and scores its own width, whatever its
+    length. That is the whole discriminator, and it is why elongation is NOT used
+    instead: a lobe clipped by the crop edge is a short stub with an elongation
+    near 1, and a frame crossing one corner is short too. Thickness is invariant
+    to how much of the member the crop happens to contain; elongation is not.
+
+    Returns ``None`` when no bright blob overlaps the footprint — an ABSTENTION,
+    not a "thin" verdict. The caller must leave its decision unchanged.
+    """
+    import cv2
+
+    bright = (V_all >= _GLINT_LOBE_V_MIN) & (S_all <= _GLINT_LOBE_S_MAX)
+    overlap = foot & bright
+    if not overlap.any():
+        return None
+    _, labels = cv2.connectedComponents(bright.astype(np.uint8))
+    touched = np.unique(labels[overlap])
+    touched = touched[touched > 0]
+    if touched.size == 0:  # pragma: no cover — overlap implies a label
+        return None
+    # 🔴 The LARGEST touched blob, not the first. A footprint straddling a frame
+    # rail AND the lobe beside it touches both; scoring the smaller one would let
+    # a real glint be vetoed by a rail it happens to overlap.
+    areas = {int(t): int((labels == t).sum()) for t in touched}
+    big = max(areas, key=lambda t: areas[t])
+    ys, xs = np.nonzero(labels == big)
+    long_side = max(int(xs.max() - xs.min()) + 1, int(ys.max() - ys.min()) + 1)
+    return float(areas[big]) / float(long_side)
+
+
 def is_specular_reflection(
     thermal_crop_c: np.ndarray,
     visible_crop_bgr: Optional[np.ndarray],
@@ -371,8 +474,9 @@ def is_specular_reflection(
             return False
         hsv = cv2.cvtColor(visible_crop_bgr, cv2.COLOR_BGR2HSV)
         V_all = hsv[..., 2].astype(np.float32)
+        S_all = hsv[..., 1].astype(np.float32)
         V = V_all[foot]
-        S = hsv[..., 1].astype(np.float32)[foot]
+        S = S_all[foot]
         background = V_all[~foot]
         # 🔴 THE RAIL BYPASS. A footprint clipped at the sensor's white point is a
         # specular highlight on its own evidence, and it is the case where the
@@ -388,7 +492,7 @@ def is_specular_reflection(
         ):
             return False
         spec_frac = float(np.mean((V >= _GLINT_V_MIN) & (S <= _GLINT_S_MAX)))
-        return (
+        verdict = (
             spec_frac >= _GLINT_FOOTPRINT_FRAC
             # 🔴 210/45 -> 250/10. The loose band was eating the white aluminium
             # module frame (V_med ~229, S_med ~20); real glint sits at 255/0-1.
@@ -396,6 +500,36 @@ def is_specular_reflection(
             # only because `at_rail` has to be known BEFORE the excess guard.
             or at_rail
         )
+        if not verdict:
+            return False
+        # 🔴 SHAPE VETO, last. Everything above votes on how BRIGHT the footprint
+        # is, and the white module frame is exactly as bright as a sun lobe. This
+        # is the only guard that asks what SHAPE the bright thing is.
+        thickness = _bright_lobe_thickness_px(V_all, S_all, foot)
+        # ⛔ ABSTAIN, do not suppress. `None` means no bright blob overlaps the
+        # footprint at all, so there is no shape to judge — and a gate that
+        # silently votes "not glint" whenever its measurement is unavailable is
+        # the failure-path-produces-the-value-that-means-fine shape.
+        #
+        # ⚠️ As the constants stand this branch is UNREACHABLE, and the honest
+        # reason is STRUCTURAL, not empirical: `_GLINT_LOBE_*` and the `spec_frac`
+        # band are the SAME two numbers, so a `spec_frac >= 0.50` verdict
+        # guarantees a non-empty overlap by construction. `at_rail` cannot reach
+        # it either - a footprint needs V_med >= 250 with S_med <= 10, and
+        # lifting the median that far requires its dim half to sit above 225,
+        # which puts those pixels in the mask anyway.
+        #
+        # It is kept because that coupling is INCIDENTAL. Tighten the lobe band
+        # relative to the spectral one - a reasonable thing to try at site #2 -
+        # and this goes live the same day. An earlier comment here claimed
+        # "measured 0 such cases among the 116 firings", which dressed a
+        # structural impossibility as an empirical rarity.
+        # `test_the_veto_ABSTAINS_when_the_bands_are_DECOUPLED` builds the case;
+        # without it, mutating `is not None and` to `is None or` survived the
+        # entire suite.
+        if thickness is not None and thickness < _GLINT_MIN_LOBE_THICKNESS_PX:
+            return False
+        return True
     except Exception as exc:  # pragma: no cover — best-effort
         logger.warning("specular test failed: %s", exc)
         return False

@@ -7,6 +7,7 @@ import pytest
 
 cv2 = pytest.importorskip("cv2")
 
+import ml.inference.solar.thermal.crop_thumbnails as ct
 from ml.inference.solar.thermal.crop_thumbnails import (
     THUMBNAIL_SUBDIR,
     _GLINT_MAX_FOOTPRINT_FRAC_OF_CROP,
@@ -756,3 +757,185 @@ def test_a_DESATURATED_but_UNCLIPPED_footprint_is_not_glint():
 
     assert is_specular_reflection(t, rgb, float(t.max()), fabricated=None) is False
 
+
+
+# ---------------------------------------------------------------------------
+# The SHAPE veto: a specular lobe is an AREA, a module frame is a LINE.
+# ---------------------------------------------------------------------------
+# ⚠️ Every fixture below asserts that the crop DOES fire with the veto disabled
+# before asserting what the veto does to it. Without that, a test named for the
+# veto can pass because the crop never reached the veto at all — which is how two
+# earlier fixtures in this file came to pin nothing (see the degenerate-crop and
+# `at_rail` notes above).
+
+
+def _rail_crop(width_px=9, peak=70.0, base=45.0):
+    """A white module FRAME RAIL spanning the crop: bright, clipped, and THIN."""
+    t = np.full((256, 256), base, dtype="float32")
+    t[120:120 + width_px, :] = peak
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[120:120 + width_px, :] = 255
+    return t, rgb, peak
+
+
+def _lobe_crop(radius_px=40, peak=70.0, base=45.0):
+    """A specular LOBE: bright, clipped, and BROAD."""
+    yy, xx = np.mgrid[0:256, 0:256]
+    disc = ((yy - 128) ** 2 + (xx - 128) ** 2) <= radius_px ** 2
+    t = np.full((256, 256), base, dtype="float32")
+    t[disc] = peak
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[disc] = 255
+    return t, rgb, peak
+
+
+def _fires_without_veto(t, rgb, peak, monkeypatch):
+    """Prove the crop reaches the veto, so the assertion after it means something."""
+    monkeypatch.setattr(ct, "_GLINT_MIN_LOBE_THICKNESS_PX", 0.0)
+    fired = is_specular_reflection(t, rgb, peak, fabricated=None)
+    monkeypatch.undo()
+    return fired
+
+
+def test_a_thin_white_FRAME_RAIL_is_not_glint_however_bright(monkeypatch):
+    """THE POINT OF THE VETO. Every other guard is a BRIGHTNESS test, and the
+    white aluminium frame the module is bolted into is exactly as bright as a sun
+    lobe — both clip the sensor at V=255, S=0.
+
+    Measured on the full production crop path over 1,275 operator adjudications:
+    this shape accounted for ALL 16 ground false fires (thickness 4.7-17.7 px)
+    and 8 of the 10 human-CONFIRMED real defects the gate was deleting.
+    """
+    t, rgb, peak = _rail_crop(width_px=9)
+    assert _fires_without_veto(t, rgb, peak, monkeypatch) is True, (
+        "fixture must reach the veto — if it does not fire with the veto "
+        "disabled, this test pins nothing")
+    assert is_specular_reflection(t, rgb, peak, fabricated=None) is False
+
+
+def test_a_broad_specular_LOBE_survives_the_shape_veto(monkeypatch):
+    """The other side of the same boundary: the veto must not eat real glint.
+
+    Measured on the production path: reflection catches 86/146 -> 84/146. NOT
+    zero — the two lost sit at thickness 15.3 and 19.8, just under the floor —
+    but not significant at n=146 (McNemar p = 0.50), and bought against 16 ground
+    false fires and 8 real defects returned. A broad lobe (p10 = 45.6 px against
+    a 20 px floor) must never be the thing that is lost.
+    """
+    t, rgb, peak = _lobe_crop(radius_px=40)
+    assert _fires_without_veto(t, rgb, peak, monkeypatch) is True
+    assert is_specular_reflection(t, rgb, peak, fabricated=None) is True
+
+
+def test_thickness_is_invariant_to_how_much_of_the_rail_the_crop_CONTAINS():
+    """Why thickness and not elongation.
+
+    A rail crossing one corner is SHORT — its elongation is near 1, the same as a
+    lobe's. Its thickness is unchanged, because thickness measures the member's
+    width rather than how much of it the crop happens to frame.
+    """
+    import cv2
+
+    def thickness_of(rgb, foot):
+        hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+        return ct._bright_lobe_thickness_px(
+            hsv[..., 2].astype("float32"), hsv[..., 1].astype("float32"), foot)
+
+    full = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    full[120:129, :] = 255                      # spans the crop: elongation ~28
+    stub = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    stub[120:129, :12] = 255                    # a corner stub: elongation ~1.3
+
+    foot_full = np.zeros((256, 256), dtype=bool); foot_full[120:129, 40:80] = True
+    foot_stub = np.zeros((256, 256), dtype=bool); foot_stub[120:129, :12] = True
+
+    assert thickness_of(full, foot_full) == pytest.approx(9.0, abs=0.5)
+    assert thickness_of(stub, foot_stub) == pytest.approx(9.0, abs=0.5)
+
+
+def test_thickness_scores_the_LARGEST_touched_blob_not_an_arbitrary_one():
+    """A footprint straddling a rail AND the lobe beside it touches both. Scoring
+    the smaller one would let a real glint be vetoed by a rail it merely overlaps.
+    """
+    import cv2
+
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[10:19, :] = 255                                   # a thin rail, disjoint
+    yy, xx = np.mgrid[0:256, 0:256]
+    rgb[((yy - 150) ** 2 + (xx - 128) ** 2) <= 40 ** 2] = 255   # a broad lobe
+
+    foot = np.zeros((256, 256), dtype=bool)
+    foot[10:19, 100:140] = True                           # on the rail...
+    foot[140:160, 118:138] = True                         # ...and on the lobe
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    thickness = ct._bright_lobe_thickness_px(
+        hsv[..., 2].astype("float32"), hsv[..., 1].astype("float32"), foot)
+
+    assert thickness > 20.0, (
+        f"must score the LOBE (~62 px), not the rail (9 px); got {thickness:.1f}")
+
+
+def test_the_veto_ABSTAINS_rather_than_suppressing_when_it_cannot_measure():
+    """⛔ The platform's most common defect shape: the failure path produces the
+    value that means "fine". If no bright blob overlaps the footprint there is no
+    shape to judge, and the veto must return None so the caller's decision stands
+    — not silently vote "thin, therefore not glint".
+    """
+    import cv2
+
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[10:19, :] = 255                        # bright, but nowhere near the foot
+    foot = np.zeros((256, 256), dtype=bool)
+    foot[200:210, 200:210] = True
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+
+    assert ct._bright_lobe_thickness_px(
+        hsv[..., 2].astype("float32"), hsv[..., 1].astype("float32"), foot) is None
+
+
+def test_the_veto_can_only_turn_a_firing_OFF_never_ON(monkeypatch):
+    """The safety property that makes a one-flight-tuned constant shippable: the
+    veto is applied AFTER the verdict and only ever subtracts. It cannot trade a
+    real defect away for a suppressed artifact, whatever its threshold is.
+    """
+    t = np.full((256, 256), 45.0, dtype="float32")
+    t[120:140, 120:140] = 70.0
+    dark = np.full((256, 256, 3), 40, dtype="uint8")      # dark glass: not glint
+
+    for threshold in (0.0, 20.0, 10_000.0):
+        monkeypatch.setattr(ct, "_GLINT_MIN_LOBE_THICKNESS_PX", threshold)
+        assert is_specular_reflection(t, dark, 70.0, fabricated=None) is False
+        monkeypatch.undo()
+
+
+def test_the_veto_ABSTAINS_when_the_bands_are_DECOUPLED(monkeypatch):
+    """The abstention branch is unreachable ONLY because the lobe mask and the
+    `spec_frac` band are the same two constants — a firing therefore guarantees a
+    bright blob to measure. That coupling is incidental, not designed.
+
+    ⚠️ This test exists because it is the ONLY thing standing between the code and
+    a live defect: with the suite as it was, mutating the guard from
+    `thickness is not None and ...` to `thickness is None or ...` — i.e. suppress
+    whenever the shape cannot be measured — passed all 57 tests. Decoupling the
+    bands is a plausible site-#2 tuning move, and on that day the mutation
+    becomes a gate that deletes a real defect every time its own measurement is
+    unavailable.
+    """
+    t = np.full((256, 256), 45.0, dtype="float32")
+    t[110:150, 110:150] = 70.0
+    rgb = np.full((256, 256, 3), (55, 45, 40), dtype="uint8")
+    rgb[110:150, 110:150] = (250, 250, 250)     # AT the rail, but not above 254
+
+    # Tighten the lobe band above the footprint's value while leaving the
+    # spectral band alone: the gate still fires, and now has nothing to measure.
+    monkeypatch.setattr(ct, "_GLINT_LOBE_V_MIN", 254)
+
+    import cv2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    foot = t >= (70.0 - 2.0)
+    assert ct._bright_lobe_thickness_px(
+        hsv[..., 2].astype("float32"), hsv[..., 1].astype("float32"), foot) is None, (
+        "fixture must actually reach the abstention, or this pins nothing")
+
+    assert is_specular_reflection(t, rgb, 70.0, fabricated=None) is True, (
+        "an unmeasurable shape must leave the verdict ALONE, not suppress it")
