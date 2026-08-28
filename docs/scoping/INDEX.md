@@ -54,6 +54,8 @@ here had already refuted two weeks earlier.
 
 ## ✅ COMPLETE — shipped; open for history and gotchas
 
+- [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md) — **Stamp the crop grid, and make the verdict join refuse across versions**
+  - ✅ SHIPPED 2026-08-28 (e153d732, 9bf35ee5, 771475a9). The prerequisite for the registration fix — no grid change can land before it.
 - [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — **What a competitor's deliverable actually contains, and what it changes**
   - ANALYSIS, complete. No code proposed here; it reprioritises two arcs already scoped and supplies evidence for decisions already owed.
 - [`presigned-object-urls-2026-08-12.md`](presigned-object-urls-2026-08-12.md) — **Presigned object URLs — stop serving customer deliverables from a public bucket**
@@ -129,8 +131,6 @@ here had already refuted two weeks earlier.
 
 ## 📋 SCOPED — not started
 
-- [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md) — **Stamp the crop grid, and make the verdict join refuse across versions**
-  - SCOPED, not started. This is the prerequisite for the registration fix — no grid change can land before it.
 - [`bypass-diode-band-2026-08-25.md`](bypass-diode-band-2026-08-25.md) — **The bypass-diode band, and the 42 faults priced at zero**
   - SCOPED. Three owner decisions (D-BD1, D-BD2, D-BD3) — they are separable and only one of them is about the band.
 - [`probe-coupling-problem-2026-08-25.md`](probe-coupling-problem-2026-08-25.md) — **The probe reads 10-14 K low, three attempts running**

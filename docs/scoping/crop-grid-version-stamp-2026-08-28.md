@@ -1,7 +1,7 @@
 # Stamp the crop grid, and make the verdict join refuse across versions
 
-**Status:** SCOPED, not started. **This is the prerequisite for the registration
-fix** — no grid change can land before it.
+**Status:** ✅ **SHIPPED** 2026-08-28 (`e153d732`, `9bf35ee5`, `771475a9`).
+The prerequisite for the registration fix — no grid change can land before it.
 **Date:** 2026-08-28
 **Domain:** `ml/inference/solar/thermal/module_crops.py`,
 `ml/inference/solar/thermal/detect.py`, `tnv/review_queue.py`, `tnv/verdicts.py`
@@ -53,7 +53,7 @@ models that shaped a record and feeds the publishability gate. The crop grid is
 gets its own field.
 
 ```
-cropgrid-<semver>+dims:<short>x<long>      e.g. cropgrid-1.0.0+dims:1.130x2.280
+cropgrid-<semver>+dims:<short>x<long>      e.g. cropgrid-1.1.0+dims:1.130x2.280
 ```
 
 Two components, because two independent things move the grid:
@@ -72,7 +72,8 @@ change. Each covers the other's blind spot.
 Roughly 350–450 LOC including tests. One discrete piece: nothing about it
 changes a single crop.
 
-1. **`module_crops.py`** — `CROP_GRID_VERSION = "1.0.0"` and
+1. **`module_crops.py`** — `CROP_GRID_VERSION` (shipped at **`"1.1.0"`**, see
+   below) and
    `crop_grid_version(module_dims) -> str`. The docstring carries the bump rule
    and names the four things that require one.
 2. **`SolarDetection`** — new `crop_grid_version: Optional[str]` field.
@@ -91,18 +92,52 @@ changes a single crop.
 5. **`verdicts.py`** — a `skipped_stale_grid` counter on `VerdictOverlay`, and
    the **`module_id` fallback refuses when the versions differ**. An exact
    `detection_id` match still joins: that key is unambiguous and grid-independent.
-6. **Migration** — one-time stamp of existing adjudications with
-   `cropgrid-1.0.0+dims:...`, mirroring the D-BD3 `module_id` migration that
-   stamped 1,274 of 1,275. Existing labels *were* made on today's grid, so this
-   records a fact rather than assuming one.
+6. **Migration** — the existing `scripts/backfill_adjudication_module_ids.py`
+   needed no new script: it round-trips through the shipped save path, so it
+   picks the version up for free once detections carry one. It reports 1,424 of
+   1,425 already stamped with `module_id`.
 
-### The back-compat decision, stated because it is the dangerous one
+### 🔴 The back-compat decision — and the bug it had on the first attempt
 
-A missing `crop_grid_version` is treated as **v1** (today's grid), not as
-"matches whatever is running". Treating it as a match is the platform's signature
-defect — *the failure path producing the value that means "fine"* — and it would
-make every pre-existing label silently survive the very change this PR exists to
-catch. The migration is what makes v1 a recorded fact instead of an assumption.
+A missing `crop_grid_version` resolves to `_PRE_VERSIONING_ALGORITHM`, **not** to
+"matches whatever is running". Treating absent as a match is the platform's
+signature defect — *the failure path producing the value that means "fine"*.
+
+**The first cut got the constant wrong, and it defeated the whole PR.** It shipped
+`CROP_GRID_VERSION = "1.0.0"` alongside `_PRE_VERSIONING_ALGORITHM = "1.0.0"`, so
+"absent" compared **equal to the running grid** and every pre-existing label would
+have sailed through.
+
+And the grid had **already moved**. #728 (2026-08-26 18:17) changed
+`derive_pitch_px` from the row-depth form to `short_m / gsd` while its commit
+message argued only the crop inset; its safety sweep varied the **inset** with the
+pitch held fixed, so it never tested the change it shipped alongside. Measured off
+the boxes on disk — `solar_detections.json` was written 2026-08-23, three days
+earlier:
+
+| | |
+|---|---|
+| shipped module box short side | p50 **32.63 px** |
+| today's `derive_pitch_px` | **37.42 px** (+14.7%) |
+| module ids that re-key on the next detect run | **3,885 / 5,834 = 66.6%** |
+| rows losing one to four modules | **2,275 / 3,078** |
+
+⇒ **"1.0.0" denotes the PRE-#728 grid**, which is what every existing
+adjudication was recorded against, and the running grid must not share that
+number. Fixed in `9bf35ee5` by bumping to **1.1.0**.
+
+🔑 The guard that catches this pins to the **live constant**, not a literal: a
+test written against `"cropgrid-1.0.0+..."` passes no matter what the code
+emits, which is exactly why the original six tests missed it.
+
+### 🔴 A correct refusal must not read as an empty review queue
+
+With 1.1.0 and 0 of 1,425 adjudications stamped, the next detect+analyse refuses
+**every** verdict on block 087. That is correct. But `matched = 0` is precisely
+what a site nobody has adjudicated produces, and `skipped_stale_grid` was written
+by one line and **read by nothing** — no log, no warning, no gate. Fixed in
+`771475a9`: a `stale_grid_wholesale` flag, WARNING on any refusal, ERROR when
+total, both naming the backfill as the remedy.
 
 ## Tests — each verified RED before its fix
 
@@ -134,21 +169,87 @@ depend on a future bump to have something to assert.
 
 ## Then, in order
 
-1. **Fix `step`** — flight-level fitted pitch; stop re-deriving it from the mask
-   extent; let the grid not exactly tile a ragged mask. Removes the p50 4.4% /
-   p90 10.6% per-row term, the dominant error.
-2. **Correct `MODULE_SHORT_M`-as-pitch** — it is the module WIDTH used as a
-   PITCH; true pitch is width + gap, +0.91%, implying a 0.8 cm gap.
-3. **The anchor**, via phase pooled **across frames** (~25 looks per module at
-   80/80 overlap ⇒ ~5x phase-error reduction). Band-passed frame registration
-   lands within 3.2 px of GPS on 91% of pairs, so the blocker there opens. 2–4
-   weeks.
+🔴 **THIS ORDERING WAS WRONG AND IS CORRECTED. Measured 2026-08-28, same day.**
+It read *"1. Fix `step` … removes the dominant error"*. It does not. Scored
+against independently detected module boundaries:
 
-⚠️ Carried into step 1: **8.3% of production crops (860/10,403) come from rows
-with n<6**, which every measurement on both sides of this review excluded. And
-`estimate_row_phase_px` hard-codes gap-is-darkest polarity — at a site or hour
-where the inter-row strip reads hot it returns a *confident* half-module error.
+| grid | within 2 px |
+|---|---|
+| current | 9.5% |
+| **fix the period only** | **9.2%** ← a no-op |
+| random shift (baseline) | 10.7% |
+| + phase | 18.1% (see the caveat below) |
+| phase + period | 16.7% |
 
-⚠️ The cheapest thing that would reverse the whole programme: overlay the
-detected thermal minima on the `_V.JPG` RGB siblings, where module edges are
-visible without any thermal interpretation. The data is already on disk.
+Correcting the period while the starting offset stays arbitrary buys **nothing**,
+and `corr(step, a row's true period) = +0.003` — the mask-snapped step carries no
+information about a row's real scale, so the "flight-level pitch" rationale is
+gone too. Shipping step 1 as written would have moved half the adjudicated crops
+for zero benefit.
+
+⚠️ **And the 18.1% is roughly 3x inflated by circularity.**
+`estimate_row_phase_px` reads the Fourier phase of the inter-module dips; the
+ground truth is peak-finding on the *same* profile. A broadband, lattice-free
+null scores **15.0%** on that arm at matched peak density. The honest number is
+held-out — fit the phase on one half of a row, score only the disjoint other
+half: **+2.1 points, CI [+1.4, +2.8]**, with the null collapsing to +0.2 ± 0.4.
+
+**The corrected order:**
+
+1. **Phase, gated.** It is the only arm that moves anything. But
+   `estimate_row_phase_px` has **no confidence gate**, and ⛔ `ROW_PERIOD_CONFIDENCE_MIN`
+   is *not* the gate to use — the codebase already records it scoring 0.925 on a
+   plain gradient. Gate on fitted-period peak height against the in-band
+   background: bare ground measures 1.09, real rows 3.97.
+   🔴 **Blocker:** 371 of 1,424 adjudications (26%) sit in rows carrying fewer
+   than 6 modules, which every measurement on both sides excluded. On a short,
+   lattice-free row an ungated estimator returns a *confident* half-module shift.
+   Those rows must be **gated, not shifted blind**.
+2. **The period**, second and small: with the phase fixed, a period fitted to the
+   ground truth itself buys only 0.7 further points.
+3. **Cross-frame pooling** if more is needed (~25 looks per module at 80/80
+   overlap ⇒ ~5x phase-error reduction; band-passed frame registration lands
+   within 3.2 px of GPS on 91% of pairs). 2–4 weeks.
+
+⚠️ Ceiling check before spending any of that: a rigid (period, phase) fitted
+directly to the ground truth reaches **61.3%**, and **27% of ground-truth
+boundaries lie >4 px off any rigid lattice**. Nobody has characterised that
+irregularity, and it caps every arm.
+
+⚠️ `estimate_row_phase_px` hard-codes gap-is-darkest polarity — at a site or
+hour where the inter-row strip reads hot it returns a *confident* half-module
+error, which is worse than today's random.
+
+## ✅ The reversal test was RUN, and the premise HOLDS (2026-08-28)
+
+The thermal dips **are** module boundaries. Table joints are necessarily module
+boundaries, so `distance(joint → nearest feature) / pitch` is 1.0 for boundaries
+and 0.5 for centres: **thermal 1.004, RGB 1.046**, ~88% within ±0.15 of 1.0 and
+~1% near 0.5. Both modalities independently find **8 modules per table** and
+track k/8 with a max divergence of 0.112 of a pitch. None of it needed
+cross-modal alignment. Figure: `terranova-workbench/out/visual_table_*.png`.
+
+⚠️ **It nearly died on an artefact.** DJI's `FocalLengthIn35mmFilm` is
+**diagonal**-based, so the RGB EXIF GSD is ~8% wrong and the first pass showed a
+9% pitch disagreement. Caught by a seam-free panel-mask registration control
+(3.948 vs the seam ratio 3.932; mask seam leak 0.032%) and by asking whether the
+implied cell size is one anyone manufactures.
+
+✅ **`module_width_m = 1.13` is CORRECT.** The RGB resolves the cell grid at
+182 mm (M10); six across plus two 21 mm rails = **1134 mm**. The value has
+carried an `inferred_not_datasheet` flag since 2026-08-17 and it is right. This
+also dissolves the "pitch below the glass" paradox: the thermal pitch is ~38.2 px
+= 1.155 m against a 1.134 m module, a ~21 mm gap.
+
+⭐ **LEAD — this may be the arc's central mystery.** `crop_thumbnails.py` L33-34
+implies a thermal→RGB scale of 4.0776 against a measured 3.93–3.95. That 3.5% is
+**~10 thermal px of position-dependent error growing linearly from the frame
+centre**, and as panels traverse the frame it would masquerade as *temporal*
+drift — the exact shape of the "offset drifts 0 → −20 px within a flight"
+symptom that defeated seven approaches. Not confirmed; first mechanism that fits.
+
+⚠️ Unexplained: a GPS-baseline scale estimate gives RGB 0.833 cm/px (bimodal,
+n=8), favouring the EXIF value. Discounted on scatter and because it implies an
+unmanufacturable 198 mm cell, but not explained. **A tape measure on one module
+settles it in thirty seconds** and retires the `inferred_not_datasheet` flag that
+three separate findings now lean on.
