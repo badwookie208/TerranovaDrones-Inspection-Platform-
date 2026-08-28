@@ -168,7 +168,19 @@ MODULE_CROP_DEPTH_INSET_FRAC = 0.06
 #: gets ``index_in_row``, and ``module_id`` is the join key for 1,425
 #: adjudications and 1,274 D-BD3 verdict stamps — a shift re-points labels at
 #: different glass WITHOUT ERRORING.
-CROP_GRID_VERSION = "1.0.0"
+#:
+#: 🔴 **"1.0.0" IS TAKEN. It denotes the grid BEFORE #728**, which is the grid
+#: every existing adjudication was recorded against — `solar_detections.json`
+#: on block 087 was written 2026-08-23 and #728 landed 2026-08-26. #728 changed
+#: `derive_pitch_px` from the row-depth form to `short_m / gsd` while arguing
+#: only the crop inset in its message: a **+14.7%** pitch move (32.63 -> 37.42 px
+#: measured off the shipped boxes) that re-keys **3,885 of 5,834 module ids
+#: (66.6%)** and drops modules from 2,275 of 3,078 rows.
+#:
+#: So the running grid MUST NOT be 1.0.0, or `tnv.verdicts._same_crop_grid`
+#: reads an unstamped verdict as matching it and applies it to different glass.
+#: Pinned by `test_an_unstamped_verdict_does_not_join_to_a_CURRENT_grid_detection`.
+CROP_GRID_VERSION = "1.1.0"
 
 
 @dataclass(frozen=True)
@@ -497,12 +509,19 @@ def module_crops_from_mask(mask: np.ndarray,
                            ) -> list[ModuleCrop]:
     """Panel-row mask -> per-module oriented boxes.
 
-    ``gsd_m_per_px`` is the frame's ground sample distance. It is **not** used to
-    compute the pitch — that is still derived from the row's own depth, which
-    measured 27.3 px against ~26 px predicted from GSD and is the more accurate of
-    the two. It is used only to *bound* the derivation, rejecting blobs that
-    cannot be a module at this altitude. Pass it whenever it is known; omitting it
-    leaves speckle able to masquerade as a row (see :func:`plausible_rows`).
+    ``gsd_m_per_px`` is the frame's ground sample distance.
+
+    🔴 **This paragraph said the GSD is "not used to compute the pitch". #728
+    (2026-08-26) made that false** — :func:`derive_pitch_px` now PREFERS
+    ``short_m / gsd`` and keeps the row-depth form only as a fallback, because
+    the along-row pitch is not foreshortened and the row's depth is. The change
+    moved the pitch +14.7% (32.63 -> 37.42 px on block 087) and this docstring
+    went on describing the behaviour it replaced.
+
+    The GSD is ALSO still used to *bound* the derivation, rejecting blobs that
+    cannot be a module at this altitude. Pass it whenever it is known; omitting
+    it leaves speckle able to masquerade as a row (see :func:`plausible_rows`)
+    AND drops the pitch onto the foreshortened fallback.
 
     Empty list when the mask is empty or no pitch can be derived — the honest
     answer for a frame with no panels in it (21 of our 61 labelled frames are

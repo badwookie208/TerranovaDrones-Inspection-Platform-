@@ -119,6 +119,41 @@ def test_unstamped_adjudication_is_treated_as_v1_not_as_a_wildcard():
 
 
 # --------------------------------------------------------------------------
+# 4b. THE ONE THAT MATTERS: pinned to the LIVE constant, not to a literal
+# --------------------------------------------------------------------------
+def test_an_unstamped_verdict_does_not_join_to_a_CURRENT_grid_detection():
+    """`_PRE_VERSIONING_ALGORITHM` must name a grid that is NOT the running one.
+
+    🔴 It did not, and the miss was live. #728 (2026-08-26) changed the pitch
+    source in `derive_pitch_px` from row-depth to `short_m / gsd` — a +14.7% move
+    — while arguing only the crop inset in its message. Every adjudication on
+    block 087 was recorded against the OLD grid: `solar_detections.json` was
+    written 2026-08-23, three days before #728, and its module boxes measure
+    32.63 px short side against today's 37.42.
+
+    With `CROP_GRID_VERSION` also at "1.0.0", an unstamped verdict resolved to
+    the pre-versioning algorithm, compared equal to the CURRENT one, and would
+    have been applied to different glass on the next detect run — measured at
+    **3,885 of 5,834 module ids (66.6%)** re-keying, with 2,275 of 3,078 rows
+    losing modules outright.
+
+    Pinning to the live constant rather than a literal is the whole point: a
+    test written against "cropgrid-1.0.0+..." passes no matter what the code is
+    actually emitting.
+    """
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+
+    live = crop_grid_version((1.13, 2.28))
+    overlay = apply_verdicts([_one(grid=live)], _adj(grid=None), _thresholds())
+    assert overlay.matched == 0, (
+        f"an UNSTAMPED verdict joined to a detection on the running grid "
+        f"({live}) — so every pre-#728 label re-points silently. Bump "
+        "CROP_GRID_VERSION so the pre-versioning grid is not the current one."
+    )
+    assert overlay.skipped_stale_grid == 1
+
+
+# --------------------------------------------------------------------------
 # 5. an anomaly with no grid version of its own is v1 too, symmetrically
 # --------------------------------------------------------------------------
 def test_unstamped_anomaly_is_also_v1():
