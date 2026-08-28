@@ -1,0 +1,187 @@
+"""The crop grid is versioned, and a verdict does not cross grid versions.
+
+``module_id`` is ``f"{frame_key}:r{row}m{index_in_row}"`` — a POSITION IN A GRID,
+not a property of a module. It is also the only re-run-survivable join key the
+platform has (``detection_id`` is uuid4; 0 of 102 survived a 60-frame re-run of
+block 087 while 101 of 101 module ids did), so 1,425 adjudications and 1,274
+D-BD3 verdict stamps ride on it.
+
+Move the grid and the same string points at different glass, silently. These
+tests are what makes that loud.
+
+⚠️ Everything currently emits v1, so the guard changes no behaviour today. That
+is exactly why every test here constructs the version MISMATCH EXPLICITLY —
+a guard that only fires after some future bump is a guard nobody has run.
+"""
+import pytest
+
+from tnv.classify import _load_thresholds, classify
+from tnv.verdicts import apply_verdicts
+
+V1 = "cropgrid-1.0.0+dims:1.130x2.280"
+V2 = "cropgrid-2.0.0+dims:1.130x2.280"
+
+
+def _anoms(*specs):
+    """Classified anomalies built through the SHIPPED classifier."""
+    from tnv.classify import RawAnomaly
+
+    raws = [
+        RawAnomaly(id=i, lat=31.9, lon=-102.1, delta_t_c=dt,
+                   pattern_hints=list(h), module_id=mid)
+        for i, dt, h, mid in specs
+    ]
+    return classify(raws)
+
+
+def _one(module_id="fr01:r2m3", grid=V1):
+    (a,) = _anoms(("d1", 21.0, ["single_cell"], module_id))
+    a.crop_grid_version = grid
+    return a
+
+
+def _adj(detection_id="OTHER", module_id="fr01:r2m3", grid=V1, **extra):
+    rec = {"verdict": "confirmed", "verdict_class": "bypass_diode",
+           "module_id": module_id}
+    if grid is not None:
+        rec["crop_grid_version"] = grid
+    rec.update(extra)
+    return {detection_id: rec}
+
+
+def _thresholds():
+    return _load_thresholds()
+
+
+# --------------------------------------------------------------------------
+# 1. the whole point: a verdict recorded on a DIFFERENT grid must not join
+# --------------------------------------------------------------------------
+def test_stale_grid_version_blocks_the_module_id_fallback():
+    anom = _one(grid=V2)
+    overlay = apply_verdicts([anom], _adj(grid=V1), _thresholds())
+
+    assert overlay.matched == 0, (
+        "a verdict recorded on grid v1 was applied to a v2 crop — the same "
+        "module_id points at different glass across a grid change"
+    )
+    assert overlay.matched_by_module_id == 0
+    assert overlay.skipped_stale_grid == 1, (
+        "the refusal must be COUNTED; a silent skip is indistinguishable from "
+        "'there was nothing to match'"
+    )
+    assert getattr(anom, "verdict", None) is None
+
+
+# --------------------------------------------------------------------------
+# 2. ...and the guard is not simply off
+# --------------------------------------------------------------------------
+def test_matching_grid_version_still_joins_by_module_id():
+    anom = _one(grid=V1)
+    overlay = apply_verdicts([anom], _adj(grid=V1), _thresholds())
+
+    assert overlay.matched == 1
+    assert overlay.matched_by_module_id == 1
+    assert overlay.skipped_stale_grid == 0
+    assert anom.verdict == "confirmed"
+
+
+# --------------------------------------------------------------------------
+# 3. an EXACT detection_id match is grid-independent — that key is unambiguous
+# --------------------------------------------------------------------------
+def test_detection_id_match_joins_regardless_of_grid_version():
+    anom = _one(grid=V2)
+    overlay = apply_verdicts([anom], _adj(detection_id=anom.id, grid=V1),
+                             _thresholds())
+
+    assert overlay.matched == 1, (
+        "detection_id is an exact identity, not a grid position; the version "
+        "guard must not block it"
+    )
+    assert overlay.matched_by_module_id == 0
+    assert overlay.skipped_stale_grid == 0
+
+
+# --------------------------------------------------------------------------
+# 4. back-compat: an UNSTAMPED adjudication is v1, and v1 is not a wildcard
+# --------------------------------------------------------------------------
+def test_unstamped_adjudication_is_treated_as_v1_not_as_a_wildcard():
+    """Absent must mean 'the grid that was current when it was recorded', never
+    'matches whatever is running'. Treating absent as a match is the failure
+    path emitting the value that means fine — and it would let every
+    pre-existing label survive the exact change this guard exists to catch."""
+    on_v1 = _one(grid=V1)
+    assert apply_verdicts([on_v1], _adj(grid=None), _thresholds()).matched == 1
+
+    on_v2 = _one(grid=V2)
+    overlay = apply_verdicts([on_v2], _adj(grid=None), _thresholds())
+    assert overlay.matched == 0
+    assert overlay.skipped_stale_grid == 1
+
+
+# --------------------------------------------------------------------------
+# 5. an anomaly with no grid version of its own is v1 too, symmetrically
+# --------------------------------------------------------------------------
+def test_unstamped_anomaly_is_also_v1():
+    (anom,) = _anoms(("d1", 21.0, ["single_cell"], "fr01:r2m3"))
+    assert getattr(anom, "crop_grid_version", None) is None
+    assert apply_verdicts([anom], _adj(grid=V1), _thresholds()).matched == 1
+    assert apply_verdicts([anom], _adj(grid=V2), _thresholds()).matched == 0
+
+
+# --------------------------------------------------------------------------
+# 6. the version string is load-bearing in BOTH of its components
+# --------------------------------------------------------------------------
+def test_version_string_moves_with_the_algorithm_constant(monkeypatch):
+    from ml.inference.solar.thermal import module_crops as mc
+
+    before = mc.crop_grid_version((1.13, 2.28))
+    monkeypatch.setattr(mc, "CROP_GRID_VERSION", "9.9.9")
+    after = mc.crop_grid_version((1.13, 2.28))
+    assert before != after, (
+        "bumping CROP_GRID_VERSION did not change the emitted string — the "
+        "algorithm half of the version is inert"
+    )
+    assert "9.9.9" in after
+
+
+def test_version_string_moves_with_the_site_dimensions():
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+
+    assert crop_grid_version((1.13, 2.28)) != crop_grid_version((1.13, 2.278)), (
+        "a 2 mm module-length change did not change the version — yet it "
+        "re-indexed modules on 1 of 60 block-087 frames (measured 2026-08-18)"
+    )
+
+
+def test_version_falls_back_to_the_platform_constants_not_to_none():
+    from ml.inference.solar.thermal.module_crops import (
+        crop_grid_version, MODULE_SHORT_M, MODULE_LONG_M,
+    )
+
+    assert crop_grid_version(None) == crop_grid_version(
+        (MODULE_SHORT_M, MODULE_LONG_M)), (
+        "a site with no [array] section uses the platform constants, so it must "
+        "report the version those constants produce — not a null that would "
+        "compare equal to everything"
+    )
+
+
+# --------------------------------------------------------------------------
+# 7. the stamp is carried onto adjudications alongside module_id
+# --------------------------------------------------------------------------
+def test_stamp_carries_the_grid_version_and_never_overwrites_it():
+    from tnv.review_queue import stamp_module_ids
+
+    adjs = {
+        "new": {"verdict": "confirmed"},
+        "already": {"verdict": "confirmed", "module_id": "old:r0m0",
+                    "crop_grid_version": V1},
+    }
+    index = {"new": ("fr01:r2m3", V2), "already": ("fr09:r9m9", V2)}
+    out = stamp_module_ids(adjs, index)
+
+    assert out["new"]["crop_grid_version"] == V2
+    assert out["new"]["module_id"] == "fr01:r2m3"
+    # An existing stamp records which module the operator was LOOKING AT.
+    assert out["already"]["crop_grid_version"] == V1
+    assert out["already"]["module_id"] == "old:r0m0"

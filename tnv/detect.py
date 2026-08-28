@@ -2096,7 +2096,8 @@ def _run_detect_body(
     # --- raw_anomalies.json
     # Field set MUST match tnv/analyze.py:_load_raw_anomalies() exactly.
     # Required (non-.get()): id, lat, lon, delta_t_c
-    # Optional (.get() with defaults): module_id, inverter_id, string_id,
+    # Optional (.get() with defaults): module_id, crop_grid_version,
+    #     inverter_id, string_id,
     #     pattern_hints (default []), rgb_thumbnail, thermal_thumbnail,
     #     affected_module_count (default None = one module)
     raw_rows = []
@@ -2107,6 +2108,11 @@ def _run_detect_body(
             "lon": a.lon,
             "delta_t_c": a.delta_t_c,
             "module_id": a.module_id,
+            # The grid that gave module_id its meaning. Dropping it here would
+            # make every verdict join read as "pre-versioning", which
+            # tnv.verdicts treats as v1 — so a re-keyed grid would re-point
+            # labels silently, the exact failure the stamp exists to catch.
+            "crop_grid_version": a.crop_grid_version,
             "inverter_id": a.inverter_id,
             "string_id": a.string_id,
             "pattern_hints": a.pattern_hints,

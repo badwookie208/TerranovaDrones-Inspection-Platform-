@@ -156,6 +156,20 @@ _ROW_DEPTH_MAX_FRAC = 1.6
 #: being overwhelmed rather than a detector improving.
 MODULE_CROP_DEPTH_INSET_FRAC = 0.06
 
+#: Bump when the CROP GRID's geometry changes. Not a model version: the grid
+#: gates nothing, and folding it into ``_combine_model_versions`` would make
+#: ``_is_publishable_model_version`` parse a component that has no ``-prod``
+#: stage.
+#:
+#: 🔴 **Bump this for a change to ANY of:** the pitch source
+#: (:func:`derive_pitch_px`), ``step`` in :func:`module_crops_from_mask`, the
+#: grid anchor (``start = -long_side/2 + step/2``), or
+#: ``MODULE_CROP_DEPTH_INSET_FRAC``. Each of them moves which physical module
+#: gets ``index_in_row``, and ``module_id`` is the join key for 1,425
+#: adjudications and 1,274 D-BD3 verdict stamps — a shift re-points labels at
+#: different glass WITHOUT ERRORING.
+CROP_GRID_VERSION = "1.0.0"
+
 
 @dataclass(frozen=True)
 class ModuleCrop:
@@ -175,6 +189,29 @@ class ModuleCrop:
         tree or a georeferenced grid, and this site has neither (and no RTK, so a
         grid could not be aligned to 1.1 m modules anyway)."""
         return f"r{self.row_index}m{self.index_in_row}"
+
+
+def crop_grid_version(module_dims: "Optional[tuple[float, float]]") -> str:
+    """Identity of the grid that produced a ``module_key``.
+
+    ``"cropgrid-<semver>+dims:<short>x<long>"``, e.g.
+    ``"cropgrid-1.0.0+dims:1.130x2.280"``.
+
+    TWO components because two independent things move the grid, and each covers
+    the other's blind spot:
+
+    * the **semver** (:data:`CROP_GRID_VERSION`) — hand-bumped for an ALGORITHM
+      change, which no hash of the parameters could see;
+    * the **dims** — per-site ``[array]`` values, which move the grid with no
+      code change at all. Measured 2026-08-18: a 0.088% ratio change (2.278 vs
+      2.28) re-indexed modules on 1 of 60 block-087 frames.
+
+    ``None`` resolves through :func:`_dims` to the platform constants rather than
+    returning a null. A null would compare equal to every other null, which is
+    the one behaviour this identity exists to prevent.
+    """
+    short_m, long_m = _dims(module_dims)
+    return f"cropgrid-{CROP_GRID_VERSION}+dims:{short_m:.3f}x{long_m:.3f}"
 
 
 def _row_rects(mask: np.ndarray) -> list[tuple]:
@@ -688,6 +725,8 @@ def fabricated_mask(box_px: list[tuple[float, float]],
 
 
 __all__ = [
+    "CROP_GRID_VERSION",
+    "crop_grid_version",
     "ModuleCrop",
     "module_crops_from_mask",
     "derive_pitch_px",

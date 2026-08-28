@@ -99,6 +99,10 @@ class RawAnomaly:
     lon: float
     delta_t_c: float                   # Signed: + hotter, - cooler than baseline
     module_id: Optional[str] = None    # E.g. "INV-03/STR-12/MOD-08" if known
+    #: Which crop grid produced ``module_id``. Carried so
+    #: ``tnv.verdicts`` can refuse a verdict recorded against a different
+    #: grid instead of mis-joining it onto different glass.
+    crop_grid_version: Optional[str] = None
     inverter_id: Optional[str] = None
     string_id: Optional[str] = None
     pattern_hints: list[str] = field(default_factory=list)
@@ -190,6 +194,10 @@ class ClassifiedAnomaly:
     #: itself across. Per-OBSERVATION, not per-module: the same physical module
     #: seen in five frames has five of these.
     module_id: Optional[str] = None
+    #: Which crop grid produced ``module_id``. Carried so
+    #: ``tnv.verdicts`` can refuse a verdict recorded against a different
+    #: grid instead of mis-joining it onto different glass.
+    crop_grid_version: Optional[str] = None
     #: When the inspector decided, from `review_queue`'s per-decision stamp.
     #: None on verdicts recorded before that stamping shipped — absent, never
     #: invented.
@@ -358,6 +366,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             production_derate=cfg["production_derate"],
             address=_build_address(raw),
             module_id=raw.module_id,
+            crop_grid_version=raw.crop_grid_version,
             rgb_thumbnail=raw.rgb_thumbnail,
             thermal_thumbnail=raw.thermal_thumbnail,
             priority=severity_to_priority(cfg["severity"]),
@@ -409,6 +418,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 production_derate=cfg["production_derate"],
                 address=_build_address(raw),
             module_id=raw.module_id,
+            crop_grid_version=raw.crop_grid_version,
                 rgb_thumbnail=raw.rgb_thumbnail,
                 thermal_thumbnail=raw.thermal_thumbnail,
                 priority=severity_to_priority(cfg["severity"]),
@@ -428,6 +438,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
         production_derate=0.0,
         address=_build_address(raw),
         module_id=raw.module_id,
+        crop_grid_version=raw.crop_grid_version,
         rgb_thumbnail=raw.rgb_thumbnail,
         thermal_thumbnail=raw.thermal_thumbnail,
         priority=severity_to_priority("Low"),

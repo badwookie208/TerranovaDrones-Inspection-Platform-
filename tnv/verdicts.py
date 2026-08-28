@@ -116,6 +116,12 @@ class VerdictOverlay:
     #: a fallback key. Counted so "the fallback found nothing" is
     #: distinguishable from "the fallback had nothing safe to match against".
     ambiguous_module_ids: int = 0
+    #: Adjudications whose `module_id` DID find an anomaly, but which were
+    #: recorded against a different crop grid and were therefore refused.
+    #: A `module_id` is `r{row}m{index_in_row}` — a position in a grid — so
+    #: across a re-keying it names DIFFERENT GLASS. Counted, never silent:
+    #: a refused join and an absent one must not look the same.
+    skipped_stale_grid: int = 0
     #: Matched, verdict == confirmed.
     confirmed: int = 0
     #: Matched, verdict == rejected — withheld from the deliverable.
@@ -183,6 +189,7 @@ class VerdictOverlay:
             "matched": self.matched,
             "matched_by_module_id": self.matched_by_module_id,
             "ambiguous_module_ids": self.ambiguous_module_ids,
+            "skipped_stale_grid": self.skipped_stale_grid,
             "confirmed": self.confirmed,
             "rejected": self.rejected,
             "rejected_by_reason": {str(k): v
@@ -199,6 +206,39 @@ class VerdictOverlay:
             "unknown_verdict_classes": self.unknown_verdict_classes,
             "orphaned": self.orphaned,
         }
+
+
+#: The grid algorithm in force before `crop_grid_version` was stamped. An
+#: unstamped record was produced by it, so "absent" resolves HERE rather than
+#: matching whatever is running — treating absent as a match is the failure path
+#: emitting the value that means "fine", and it would let every pre-existing
+#: label survive the exact change this guard exists to catch.
+_PRE_VERSIONING_ALGORITHM = "1.0.0"
+
+
+def _grid_algorithm(version: "str | None") -> "str | None":
+    """``"1.0.0"`` from ``"cropgrid-1.0.0+dims:1.130x2.280"``; None if absent."""
+    if not version:
+        return None
+    head = str(version).split("+", 1)[0]
+    return head.split("-", 1)[1] if "-" in head else None
+
+
+def _same_crop_grid(recorded: "str | None", current: "str | None") -> bool:
+    """Whether a verdict's grid and an anomaly's grid are the same grid.
+
+    ⚠️ When exactly one side is absent this compares only the ALGORITHM half, so
+    a pre-versioning record is assumed to share the running site's dimensions.
+    That is an approximation, and the backfill migration
+    (`scripts/backfill_adjudication_module_ids.py`) is what removes it: once a
+    site's adjudications are stamped, both sides are exact.
+    """
+    if recorded == current:
+        return True
+    if recorded is None or current is None:
+        known = current if recorded is None else recorded
+        return _grid_algorithm(known) == _PRE_VERSIONING_ALGORITHM
+    return False
 
 
 def apply_verdicts(
@@ -266,9 +306,18 @@ def apply_verdicts(
         if anom is None:
             mid = rec.get("module_id")
             if mid:
-                anom = by_module.get(str(mid))
-                if anom is not None:
-                    overlay.matched_by_module_id += 1
+                cand = by_module.get(str(mid))
+                if cand is not None:
+                    # 🔴 The fallback keys on a GRID POSITION. Across a grid
+                    # re-key the same string names different glass, and a
+                    # mis-joined verdict is a wrong class on a real finding,
+                    # silently — strictly worse than not matching.
+                    if _same_crop_grid(rec.get("crop_grid_version"),
+                                       getattr(cand, "crop_grid_version", None)):
+                        anom = cand
+                        overlay.matched_by_module_id += 1
+                    else:
+                        overlay.skipped_stale_grid += 1
         if anom is None:
             continue
         verdict = rec.get("verdict")

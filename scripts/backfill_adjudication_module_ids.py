@@ -14,11 +14,17 @@ i.e. until someone re-runs detect on the site. After that they are unrecoverable
 
 ## What this does, and what it refuses to do
 
-Adds one key, `module_id`, to each adjudication that resolves. **It changes no
-verdict, no verdict_class, no rejection_reason and no decision time**, and it
-verifies that byte-for-byte before replacing the file. A backup is written
-alongside first. Idempotent: an adjudication that already carries a `module_id`
-is left exactly as it is.
+Adds `module_id` — and, since 2026-08-28, `crop_grid_version` alongside it — to
+each adjudication that resolves. **It changes no verdict, no verdict_class, no
+rejection_reason and no decision time**, and it verifies that byte-for-byte
+before replacing the file. A backup is written alongside first. Idempotent: an
+adjudication that already carries a `module_id` is left exactly as it is.
+
+⚠️ `crop_grid_version` is stamped only where the DETECTION carries one, so on a
+site whose `solar_detections.json` predates the stamp this backfills nothing new
+and that is correct: `tnv.verdicts._same_crop_grid` reads an absent version as
+the pre-versioning grid (algorithm 1.0.0), which is what those verdicts were
+actually recorded against. The version fills in on the next detect run.
 
     python scripts/backfill_adjudication_module_ids.py            # report only
     python scripts/backfill_adjudication_module_ids.py --apply    # write

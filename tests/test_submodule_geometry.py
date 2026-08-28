@@ -497,6 +497,7 @@ def test_the_band_defaults_to_None_on_every_other_head():
 
 _GEOTRANSFORM = (-102.0, 1e-6, 0.0, 31.9, 0.0, -1e-6)
 _SEGMENTER_MV = "module_segmenter-0.2.0-prod"
+_GRID_V = "cropgrid-1.0.0+dims:1.130x2.280"
 
 
 def _emit(thumbnail_dir=None, band="one_third"):
@@ -512,7 +513,18 @@ def _emit(thumbnail_dir=None, band="one_third"):
         frame_key="f1", crop=type("C", (), {"module_key": "k"})(),
         frame_panel_median_c=COOL, capture_timestamp_utc=None,
         thumbnail_dir=thumbnail_dir, segmenting=_SEGMENTER_MV,
+        # Keyword-only with no default, for the same reason `segmenting` is: the
+        # emitted `module_id` is an INDEX INTO A GRID and is meaningless without
+        # the grid that produced it.
+        grid_version=_GRID_V,
     )
+
+
+def test_the_CROP_GRID_is_stamped_on_the_candidate():
+    """Same reasoning as the segmenter stamp above, for a different consumer.
+    `module_id` is an index into a grid; without the grid identity a verdict
+    recorded against a re-keyed grid joins onto different glass silently."""
+    assert _emit().crop_grid_version == _GRID_V
 
 
 def test_the_emitter_constructs_a_record():

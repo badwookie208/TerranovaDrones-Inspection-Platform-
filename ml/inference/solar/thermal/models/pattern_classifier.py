@@ -394,6 +394,13 @@ def _with_refined_hint(
         # Which sub-string band the rule measured. Refinement relabels the
         # pattern; it does not re-measure the geometry.
         submodule_band=det.submodule_band,
+        # 🔴 AND THE GRID THAT GAVE `module_id` ITS MEANING. `module_id` is
+        # r{row}m{index_in_row} — a POSITION IN A GRID — and it is carried above.
+        # Carrying the position while losing the grid leaves a refined detection
+        # matchable by a key nobody can verify: `tnv.verdicts._same_crop_grid`
+        # would read the missing version as pre-versioning v1 and join a verdict
+        # recorded on a DIFFERENT grid onto different glass, silently.
+        crop_grid_version=det.crop_grid_version,
         # Which RGB gate flagged the crop. Describes the CROP, not the
         # classification, so refinement carries it unchanged.
         rgb_gate_hint=det.rgb_gate_hint,

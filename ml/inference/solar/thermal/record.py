@@ -382,6 +382,16 @@ class SolarDetection:
     #: multiplies it.
     affected_module_count_max: Optional[int] = None
 
+    #: Which crop grid produced ``module_id``. See
+    #: ``module_crops.crop_grid_version``.
+    #:
+    #: 🔴 ``module_id`` is a POSITION IN A GRID (``r{row}m{index_in_row}``), not
+    #: a property of a module, and it is the only re-run-survivable join key the
+    #: platform has. Move the grid and the same string points at different
+    #: glass. This field is what lets ``tnv.verdicts.apply_verdicts`` REFUSE a
+    #: verdict recorded against a different grid instead of mis-joining it.
+    crop_grid_version: Optional[str] = None
+
     detection_id: UUID = field(default_factory=uuid4)
     created_at_utc: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -738,6 +748,7 @@ class SolarDetection:
                 else None
             ),
             "module_id": self.module_id,
+            "crop_grid_version": self.crop_grid_version,
             "inverter_id": self.inverter_id,
             "string_id": self.string_id,
             "rgb_thumbnail": self.rgb_thumbnail,
