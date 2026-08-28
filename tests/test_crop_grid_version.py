@@ -13,6 +13,8 @@ tests are what makes that loud.
 is exactly why every test here constructs the version MISMATCH EXPLICITLY —
 a guard that only fires after some future bump is a guard nobody has run.
 """
+import logging
+
 import pytest
 
 from tnv.classify import _load_thresholds, classify
@@ -220,3 +222,41 @@ def test_stamp_carries_the_grid_version_and_never_overwrites_it():
     # An existing stamp records which module the operator was LOOKING AT.
     assert out["already"]["crop_grid_version"] == V1
     assert out["already"]["module_id"] == "old:r0m0"
+
+
+# --------------------------------------------------------------------------
+# 8. a refusal that empties the deliverable must be impossible to miss
+# --------------------------------------------------------------------------
+def test_a_wholesale_stale_grid_refusal_is_loud(caplog):
+    """`skipped_stale_grid` was written by one line and read by NOTHING.
+
+    With CROP_GRID_VERSION at 1.1.0 and 0 of 1,425 adjudications stamped, the
+    next detect+analyse refuses EVERY verdict — correctly, because #728 moved
+    the grid. But `matched=0` then makes the deliverable indistinguishable from
+    "nobody ever adjudicated this site", and the only trace is an integer inside
+    summary["operator_verdicts"]. A correct refusal that reads as an empty
+    review queue is the failure path emitting the value that means "fine".
+    """
+    with caplog.at_level(logging.WARNING, logger="tnv.verdicts"):
+        overlay = apply_verdicts([_one(grid=V2)], _adj(grid=V1), _thresholds())
+
+    assert overlay.skipped_stale_grid == 1
+    assert overlay.stale_grid_wholesale is True, (
+        "every loaded verdict was refused for a grid mismatch and nothing "
+        "recorded that as a wholesale failure"
+    )
+    joined = " ".join(r.getMessage() for r in caplog.records).lower()
+    assert "grid" in joined and "backfill" in joined, (
+        f"no actionable warning was logged; got: {joined!r}"
+    )
+
+
+def test_a_partial_refusal_is_not_called_wholesale():
+    """The escalation must distinguish 'some drifted' from 'the join is dead'."""
+    ok, stale = _one(module_id="fr01:r2m3", grid=V1), _one(module_id="fr01:r9m9", grid=V2)
+    adjs = {}
+    adjs.update(_adj(detection_id="A", module_id="fr01:r2m3", grid=V1))
+    adjs.update(_adj(detection_id="B", module_id="fr01:r9m9", grid=V1))
+    overlay = apply_verdicts([ok, stale], adjs, _thresholds())
+    assert overlay.matched == 1 and overlay.skipped_stale_grid == 1
+    assert overlay.stale_grid_wholesale is False
