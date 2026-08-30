@@ -122,6 +122,12 @@ class VerdictOverlay:
     #: across a re-keying it names DIFFERENT GLASS. Counted, never silent:
     #: a refused join and an absent one must not look the same.
     skipped_stale_grid: int = 0
+
+    #: Verdicts joined across a DECLARED content-only grid transition,
+    #: each individually proven unaffected. A subset of
+    #: `matched_by_module_id`, reported separately because it rests on a
+    #: stamp made earlier rather than on the versions agreeing now.
+    carried_across_grid: int = 0
     #: True when EVERY loaded verdict was refused for a grid mismatch. Not a
     #: nicety: `matched = 0` is what a site with no adjudications looks like, so
     #: without this a correct wholesale refusal is indistinguishable from an
@@ -231,6 +237,70 @@ def _grid_algorithm(version: "str | None") -> "str | None":
     return head.split("-", 1)[1] if "-" in head else None
 
 
+#: Grid-version transitions that changed a crop's CONTENT but not which module
+#: it names. Keyed ``(from_semver, to_semver)`` -> the reason.
+#:
+#: 🔴 **THIS TABLE IS THE ONLY WAY A VERDICT CROSSES A GRID VERSION, AND IT
+#: FAILS CLOSED.** A transition not listed here refuses, so a future bump is
+#: refused until somebody adds it deliberately with evidence. That is the point:
+#: the semver alone cannot say whether a bump moved `index_in_row` (identity,
+#: never carryable) or only what the crop shows (content, carryable for the
+#: subset proven unaffected).
+#:
+#: ⚠️ A listed transition is NOT a blanket pass. It only makes an adjudication
+#: ELIGIBLE; the adjudication must also carry
+#: ``content_invariant_through == to_semver``, stamped by
+#: ``scripts/stamp_content_invariant_adjudications.py`` while the OLD detections
+#: were still on disk. Without that stamp it still refuses.
+CONTENT_ONLY_GRID_TRANSITIONS: dict = {
+    ("1.1.0", "1.2.0"):
+        "MODULE_CROP_DEPTH_INSET_FRAC 0.06 -> 0.09. #728 measured module count "
+        "and module_key BIT-IDENTICAL at 0.12 / 0.06 / 0.00, so the inset "
+        "cannot re-point a label; it changes only the crop's depth extent.",
+}
+
+
+def _content_only_transition(recorded: "str | None",
+                             current: "str | None") -> "str | None":
+    """The target semver when this pair is a declared content-only transition."""
+    a, b = _grid_algorithm(recorded), _grid_algorithm(current)
+    if not a or not b or a == b:
+        return None
+    return b if (a, b) in CONTENT_ONLY_GRID_TRANSITIONS else None
+
+
+def _grid_tail(version: "str | None") -> str:
+    """Everything after the semver -- dims, gsd, gap. An IDENTITY change."""
+    return str(version).split("+", 1)[1] if version and "+" in str(version) else ""
+
+
+def may_carry_across_grid(recorded: "str | None", current: "str | None",
+                          adjudication: dict) -> bool:
+    """May this verdict be carried across a grid version change?
+
+    Three conditions, all required:
+
+    1. the semver pair is a **declared** content-only transition;
+    2. everything after the semver -- ``dims``, ``gsd``, ``gap`` -- is
+       **identical**, because those move which module gets ``index_in_row`` and
+       no content argument survives an identity change;
+    3. the adjudication carries ``content_invariant_through`` naming exactly
+       this target semver, i.e. it was PROVEN unaffected while the evidence
+       still existed.
+
+    🔑 Condition 3 is the one that cannot be reconstructed later. The proof is
+    the defect's recorded ``defect_bbox_crop_px`` lying wholly inside the new
+    crop's retained band, and a detect re-run overwrites the box it was computed
+    from. Same window the module_id backfill has, for the same reason.
+    """
+    target = _content_only_transition(recorded, current)
+    if target is None:
+        return False
+    if _grid_tail(recorded) != _grid_tail(current):
+        return False
+    return str(adjudication.get("content_invariant_through") or "") == target
+
+
 def _same_crop_grid(recorded: "str | None", current: "str | None") -> bool:
     """Whether a verdict's grid and an anomaly's grid are the same grid.
 
@@ -319,10 +389,20 @@ def apply_verdicts(
                     # re-key the same string names different glass, and a
                     # mis-joined verdict is a wrong class on a real finding,
                     # silently — strictly worse than not matching.
-                    if _same_crop_grid(rec.get("crop_grid_version"),
-                                       getattr(cand, "crop_grid_version", None)):
+                    _rec_gv = rec.get("crop_grid_version")
+                    _cur_gv = getattr(cand, "crop_grid_version", None)
+                    if _same_crop_grid(_rec_gv, _cur_gv):
                         anom = cand
                         overlay.matched_by_module_id += 1
+                    elif may_carry_across_grid(_rec_gv, _cur_gv, rec):
+                        # A DECLARED content-only transition, identical dims/gsd/
+                        # gap, and this verdict was PROVEN unaffected while the
+                        # old crop boxes still existed. Counted separately: a
+                        # carried verdict is a weaker claim than a matched one
+                        # and must never be invisible inside `matched`.
+                        anom = cand
+                        overlay.matched_by_module_id += 1
+                        overlay.carried_across_grid += 1
                     else:
                         overlay.skipped_stale_grid += 1
         if anom is None:
