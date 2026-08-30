@@ -39,6 +39,7 @@ tool; this page is the map across all of them.
 | 3. Pre-flight gate | New Inspection → Acquisition conditions | `tnv wizard preflight <site_dir>` | [`how-to-run.md` § transcribe](how-to-run.md#transcribe-the-pre-flight-checklist) |
 | 4. Run pipeline | New Inspection → Process (gated until Submit) | `tnv detect <site_dir>` *(solar)* / `tnv substation <site_dir>`; or `tnv run <site_dir>` *(one-command: ingest audit → detect → analyze → report)* | [how-to-run.md](how-to-run.md) |
 | 5. Deliver + audit | New Inspection → Deliver; Audit log tab for queries | `tnv customer-pdf <site_dir>` then `tnv delivery <site_dir>`; query via `tnv audit-dashboard` or `tnv dashboard` | [audit-dashboard.md](audit-dashboard.md) |
+| 5b. Screening export *(when the run is not publishable)* | — CLI only | `tnv screening <site_dir>` | [screening-product-2026-08-22.md](../scoping/screening-product-2026-08-22.md) |
 
 > **GUI panel column** names each phase's sub-panel in the operator
 > GUI's left-rail navigation. The GUI bundles intake panels behind
@@ -444,6 +445,21 @@ Render + dispatch:
 tnv customer-pdf sites\<site-id>
 tnv delivery sites\<site-id>
 ```
+
+### When the run is not publishable
+
+A run blocked by the publishability gate has no customer report — but its
+adjudicated findings are still worth delivering, as a **triage list** rather
+than a census:
+
+```powershell
+tnv screening sites\<site-id>
+```
+
+Writes `deliverable_unpublishable/screening/`. Every entry was confirmed by an
+inspector; the document states **no count and no dollar figure**, and lists the
+fault classes that were not screened for. It is deliberately kept out of
+`deliverable/` and out of the customer portal.
 
 Status + audit (operator JSONL — per-site files under
 `<site_dir>/analysis/audit_log.jsonl`):

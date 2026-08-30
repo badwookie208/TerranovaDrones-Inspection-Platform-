@@ -154,6 +154,13 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv pair-check <site_dir> --frames <hover_dir>",
         walkthrough="docs/operator/how-to-run.md",
     ),
+    _Entry(
+        name="screening",
+        category="Deliver",
+        summary="Human-confirmed triage export (no count, no dollar figure)",
+        next_cmd="python -m tnv screening <site-dir>",
+        walkthrough="docs/scoping/screening-product-2026-08-22.md",
+    ),
 )
 
 
@@ -170,6 +177,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "methane":         ("tnv.methane",             "cli"),
     "agriculture":     ("tnv.agriculture",         "cli"),
     "customer-pdf":    ("tnv.customer_pdf.cli",    "main"),
+    "screening":       ("tnv.screening",           "cli"),
     "delivery":        ("tnv.delivery.cli",        "main"),
     "dashboard":       ("tnv.dashboard",           "cli"),
     "audit-dashboard": ("tnv.audit_dashboard.cli", "cli"),
