@@ -59,6 +59,31 @@ logger = logging.getLogger(__name__)
 #: — it converts a measured row depth into a pitch without needing the GSD.
 MODULE_LONG_M = 2.28
 
+#: Air gap between two adjacent module FRAMES along a row, in metres. The module
+#: PITCH is ``short_m + this``, and ``derive_pitch_px`` needs the pitch, not the
+#: module -- ``MODULE_SHORT_M`` has been standing in for a pitch since the file
+#: was written (recorded 2026-08-28, fixed 2026-08-30).
+#:
+#: Defaults to 0.0 so a site that does not declare a gap behaves EXACTLY as it
+#: did: the old value absorbed the gap into an over-large module width, and
+#: correcting the width without restoring the gap makes the grid worse, not
+#: better (measured on block 087: -0.43% -> -1.24% against the real lattice,
+#: back to -0.25% with the gap). 0.0 is not a claim that the gap is zero; it is
+#: a claim that this site has not measured one.
+MODULE_GAP_M = 0.0
+
+
+def _gap(module_gap_m: "Optional[float]") -> float:
+    """Resolved inter-module gap (m). Negative or unusable -> the constant."""
+    if isinstance(module_gap_m, bool) or not isinstance(module_gap_m, (int, float)):
+        return MODULE_GAP_M
+    g = float(module_gap_m)
+    if not np.isfinite(g) or g < 0.0 or g > 0.25:
+        logger.warning("module_gap_m=%r is not a plausible inter-module gap; "
+                       "using %.3f m", module_gap_m, MODULE_GAP_M)
+        return MODULE_GAP_M
+    return g
+
 
 def _dims(module_dims: "Optional[tuple[float, float]]") -> tuple[float, float]:
     """``(short_m, long_m)`` for this site, or the platform constants.
@@ -206,7 +231,8 @@ class ModuleCrop:
 
 
 def crop_grid_version(module_dims: "Optional[tuple[float, float]]",
-                      gsd_calibration: "Optional[float]" = None) -> str:
+                      gsd_calibration: "Optional[float]" = None,
+                      module_gap_m: "Optional[float]" = None) -> str:
     """Identity of the grid that produced a ``module_key``.
 
     ``"cropgrid-<semver>+dims:<short>x<long>"``, e.g.
@@ -240,7 +266,12 @@ def crop_grid_version(module_dims: "Optional[tuple[float, float]]",
     short_m, long_m = _dims(module_dims)
     base = f"cropgrid-{CROP_GRID_VERSION}+dims:{short_m:.3f}x{long_m:.3f}"
     cal = normalised_gsd_calibration(gsd_calibration)
-    return base if cal is None else f"{base}+gsd:{cal:.4f}"
+    if cal is not None:
+        base = f"{base}+gsd:{cal:.4f}"
+    gap = _gap(module_gap_m)
+    # Omitted at the 0.0 default, for the same reason the gsd component is:
+    # an undeclared site's identity must not change.
+    return base if gap == 0.0 else f"{base}+gap:{gap:.4f}"
 
 
 def _row_rects(mask: np.ndarray) -> list[tuple]:
@@ -455,6 +486,7 @@ def estimate_row_period_px(
 def derive_pitch_px(rects: list[tuple],
                     module_dims: Optional[tuple[float, float]] = None,
                     gsd_m_per_px: Optional[float] = None,
+                    module_gap_m: Optional[float] = None,
                     ) -> Optional[float]:
     """Module pitch along a row, in px.
 
@@ -499,8 +531,12 @@ def derive_pitch_px(rects: list[tuple],
     invent a default. A wrong pitch silently mis-slices every module in the frame.
     """
     short_m, long_m = _dims(module_dims)
+    # 🔑 The PITCH is the module plus the air gap between two frames. Using
+    # short_m alone under-runs the real lattice by the gap -- measured on block
+    # 087 at 1.0% once the module width and the GSD were both made true.
+    pitch_m = short_m + _gap(module_gap_m)
     if gsd_m_per_px and gsd_m_per_px > 0:
-        pitch = short_m / float(gsd_m_per_px)
+        pitch = pitch_m / float(gsd_m_per_px)
         if np.isfinite(pitch) and pitch >= 2.0:
             return float(pitch)
         # An implausible GSD is a broken frame, not a reason to invent a pitch;
@@ -523,6 +559,7 @@ def derive_pitch_px(rects: list[tuple],
 def module_crops_from_mask(mask: np.ndarray,
                            *, gsd_m_per_px: Optional[float] = None,
                            module_dims: Optional[tuple[float, float]] = None,
+                           module_gap_m: Optional[float] = None,
                            ) -> list[ModuleCrop]:
     """Panel-row mask -> per-module oriented boxes.
 
@@ -545,7 +582,7 @@ def module_crops_from_mask(mask: np.ndarray,
     exactly that).
     """
     rects = plausible_rows(_row_rects(mask), gsd_m_per_px)
-    pitch = derive_pitch_px(rects, module_dims, gsd_m_per_px)
+    pitch = derive_pitch_px(rects, module_dims, gsd_m_per_px, module_gap_m)
     if pitch is None or pitch < 2.0:
         if rects:
             logger.warning(
@@ -766,6 +803,7 @@ __all__ = [
     "normalised_gsd_calibration",
     "ModuleCrop",
     "module_crops_from_mask",
+    "MODULE_GAP_M",
     "derive_pitch_px",
     "plausible_rows",
     "estimate_row_period_px",

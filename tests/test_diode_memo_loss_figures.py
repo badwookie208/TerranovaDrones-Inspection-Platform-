@@ -123,7 +123,11 @@ def test_the_memo_does_not_claim_the_delta_T_BAND_is_sourced():
         "the memo must keep the sourced derate and the unsourced band distinct")
 
 
-@pytest.mark.parametrize("figure", ["25.48", "356.36"])
+#: ⚠️ These literals track `[loss_model].module_w_dc`. They moved 25.48 -> 25.80
+#: and 356.36 -> 360.82 on 2026-08-30 when the module nameplate was read off the
+#: array (JinkoSolar JKM405M-72HL-V, 405 W) and the site's inferred 400 W was
+#: corrected. The derivation tests above are what caught the memo drifting.
+@pytest.mark.parametrize("figure", ["25.80", "360.82"])
 def test_the_corrected_figures_are_the_ones_present(figure):
     """⭐ Runs EVERYWHERE, including CI, because it needs only the memo.
 
@@ -133,7 +137,11 @@ def test_the_corrected_figures_are_the_ones_present(figure):
     assert figure in MEMO.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("wrong", ["21.15", "295.78"])
+#: The same two figures with the performance ratio (0.83) wrongly applied --
+#: #601. Recomputed at 405 W alongside the correct pair, so the guard keeps
+#: testing the CURRENT arithmetic rather than a historical pair that can no
+#: longer appear for an unrelated reason.
+@pytest.mark.parametrize("wrong", ["21.41", "299.48"])
 def test_the_PERFORMANCE_RATIO_VALUES_never_come_back(wrong):
     """⛔ The regression itself, guarded without needing the site.
 

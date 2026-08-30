@@ -75,9 +75,9 @@ derate. This is structural, not a tuning miss.
 **What it is worth**, on this block alone:
 
 ```
-module 400 W, 1820 kWh/kW, $0.035/kWh -> $25.48 per module-year
+module 405 W, 1820 kWh/kW, $0.035/kWh -> $25.80 per module-year
   42 modules @ derate 0.000 (today)         =   $0.00 /yr
-  42 modules @ derate 0.333 (one substring) = $356.36 /yr
+  42 modules @ derate 0.333 (one substring) = $360.82 /yr
 ```
 
 🔴 **CORRECTED 2026-08-27. This block said $21.15 and $295.78, and both

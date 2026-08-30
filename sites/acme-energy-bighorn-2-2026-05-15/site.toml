@@ -97,3 +97,34 @@ tilt_deg = 25.0            # fixed_tilt only; trackers vary through the day
 module_width_m = 1.13
 module_length_m = 2.278
 module_dimensions_source = "datasheet"
+
+# Air gap between two adjacent module FRAMES along a row, in metres. The crop
+# grid needs the module PITCH, which is module_width_m + this; MODULE_SHORT_M
+# has been standing in for a pitch since the file was written.
+#
+# ⚠️ Only meaningful alongside a TRUE module_width_m. An over-large width
+# absorbs the gap, so declaring both when the width is inferred double-counts
+# it. Omit the key (-> 0.0) rather than guessing; 0.0 is not a claim that the
+# gap is zero, it is a claim that nobody measured one.
+#
+# Measurable with no GSD at all: in the RGB frames, module-period / cell-period
+# is dimensionless, and pitch = cell_mm * that ratio.
+module_gap_m = 0.012
+
+# Per-sortie correction applied to the GSD computed from EXIF altitude and
+# camera intrinsics: GSD = AGL * pixel_pitch_um / (focal_mm * 1000).
+#
+# 🔴 PER SORTIE, NOT PER CAMERA. The intrinsics are right; the altitude is only
+# as right as that flight's barometric zero. Measured 2026-08-30 on block 087
+# against a datasheet module: the 2026-08-11 sortie ran +10.3 to +11.2% across
+# its three flights while the 2026-08-13 sortie over the same array ran -0.2 to
+# +6.3%. Same camera, same code, same modules.
+#
+# ⚠️ Flights of ONE sortie share a takeoff point and a barometric zero, so their
+# agreement is not replication -- the three 2026-08-11 flights agreed to 0.9%
+# while all being ~11% out. Do not read cross-flight agreement as validation.
+#
+# Omit unless it has been MEASURED. Absent leaves the GSD as the intrinsics give
+# it, and stays distinguishable from a measured 1.000 in the crop grid version.
+gsd_calibration = 0.98
+gsd_calibration_source = "measured_from_module_lattice"

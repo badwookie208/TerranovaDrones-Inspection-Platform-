@@ -456,7 +456,7 @@ def test_subdivision_actually_USES_the_gsd_form():
     from ml.inference.solar.thermal import module_crops
 
     src = inspect.getsource(module_crops.module_crops_from_mask)
-    assert "derive_pitch_px(rects, module_dims, gsd_m_per_px)" in src, (
+    assert "derive_pitch_px(rects, module_dims, gsd_m_per_px, module_gap_m)" in src, (
         "subdivision is not passing the GSD to the pitch derivation")
 
 

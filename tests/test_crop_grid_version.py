@@ -365,3 +365,88 @@ def test_the_site_config_reader_finds_it_and_refuses_the_boolean():
     assert _gsd_calibration_from_cfg({"array": {"gsd_calibration": True}}) is None
     assert _gsd_calibration_from_cfg({"array": {}}) is None
     assert _gsd_calibration_from_cfg({}) is None
+
+
+# --------------------------------------------------------------------------
+# 10. the inter-module GAP -- the fourth thing that moves the grid
+#
+# `derive_pitch_px` needs the module PITCH; `MODULE_SHORT_M` is the module
+# WIDTH, and has been standing in for a pitch since the file was written
+# (recorded 2026-08-28). While the width was ~13% too large it absorbed the
+# gap and the grid happened to land. Correcting the width without restoring
+# the gap makes the grid WORSE -- which is why the two must ship together.
+# --------------------------------------------------------------------------
+def test_an_undeclared_gap_changes_no_identity_and_no_pitch():
+    from ml.inference.solar.thermal.module_crops import (
+        crop_grid_version, derive_pitch_px,
+    )
+
+    assert crop_grid_version((1.13, 2.28), None, None) == crop_grid_version((1.13, 2.28))
+    assert crop_grid_version((1.13, 2.28), None, 0.0) == crop_grid_version((1.13, 2.28))
+    assert derive_pitch_px([], (1.13, 2.28), 0.03) == \
+        derive_pitch_px([], (1.13, 2.28), 0.03, 0.0)
+
+
+def test_the_gap_component_is_load_bearing_on_its_own():
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+
+    base = crop_grid_version((1.002, 2.008), 0.894)
+    assert crop_grid_version((1.002, 2.008), 0.894, 0.010) != base
+    assert crop_grid_version((1.002, 2.008), 0.894, 0.010) != \
+        crop_grid_version((1.002, 2.008), 0.894, 0.020)
+
+
+def test_the_gap_is_added_to_the_module_to_make_a_pitch():
+    """Exactly one gap's worth of pixels, not some fraction of one."""
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    gsd = 0.027
+    without = derive_pitch_px([], (1.002, 2.008), gsd)
+    with_gap = derive_pitch_px([], (1.002, 2.008), gsd, 0.010)
+    assert with_gap - without == pytest.approx(0.010 / gsd)
+
+
+def test_correcting_the_dims_without_the_gap_would_make_the_grid_WORSE():
+    """⭐ The reason PR B moves dims, GSD and gap in one commit.
+
+    Measured on block 087 2026-08-30: the real along-row lattice pitch is
+    37.63 px at 22.87 m (two independent estimators, 0.4% apart). The old
+    config was wrong twice in opposite directions and nearly cancelled; a
+    half-fix un-cancels it.
+    """
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    MEASURED = 37.63
+    shipped = 22.87 * 12.0 / (9.1 * 1000.0)      # the uncalibrated GSD
+    calibrated = shipped * 0.894
+
+    err = lambda p: abs(p / MEASURED - 1.0)
+    today = err(derive_pitch_px([], (1.13, 2.28), shipped))
+    half = err(derive_pitch_px([], (1.002, 2.008), calibrated))
+    whole = err(derive_pitch_px([], (1.002, 2.008), calibrated, 0.010))
+
+    assert half > today, (
+        "the half-fix (datasheet dims + calibrated GSD, no gap) was expected to "
+        "be worse than today's compensating pair -- if it is not, the argument "
+        "for shipping them together needs re-deriving"
+    )
+    assert whole < today, (
+        "the whole fix must beat today, or it is not worth re-keying 1,425 "
+        "adjudications for"
+    )
+
+
+def test_the_gap_config_reader_finds_it_and_refuses_the_boolean():
+    from tnv.detect import _module_gap_from_cfg
+
+    assert _module_gap_from_cfg({"array": {"module_gap_m": 0.010}}) == pytest.approx(0.010)
+    assert _module_gap_from_cfg({"array": {"module_gap_m": True}}) is None
+    assert _module_gap_from_cfg({"array": {}}) is None
+
+
+@pytest.mark.parametrize("bad", [-0.01, 0.9, float("nan")])
+def test_an_implausible_gap_falls_back_to_the_constant(bad):
+    from ml.inference.solar.thermal.module_crops import derive_pitch_px
+
+    assert derive_pitch_px([], (1.002, 2.008), 0.027, bad) == \
+        derive_pitch_px([], (1.002, 2.008), 0.027)
