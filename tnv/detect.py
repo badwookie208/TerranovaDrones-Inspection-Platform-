@@ -279,6 +279,28 @@ def _resolve_rtk_gate(cfg: dict) -> dict:
     return {"bypass": bypass, "bypass_reason": reason}
 
 
+def _module_gap_from_cfg(cfg: dict) -> "float | None":
+    """``[array].module_gap_m`` -- the air gap between adjacent module frames.
+
+    🔑 The module PITCH is ``module_width_m + this``, and the crop grid needs the
+    PITCH. ``MODULE_SHORT_M`` has been standing in for a pitch since the file was
+    written; while the module width was ~13% too large it absorbed the gap and
+    the grid happened to land. Correcting the width WITHOUT restoring the gap
+    makes the grid worse: measured on block 087, -0.43% -> -1.24% against the
+    real lattice, and back to -0.25% once the gap is declared.
+
+    ``None`` leaves the ML layer on ``MODULE_GAP_M`` (0.0), which is not a claim
+    that the gap is zero -- it is a claim that this site has not measured one.
+    """
+    arr = cfg.get("array") if isinstance(cfg, dict) else None
+    if not isinstance(arr, dict):
+        return None
+    v = arr.get("module_gap_m")
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v)
+
+
 def _gsd_calibration_from_cfg(cfg: dict) -> "float | None":
     """``[array].gsd_calibration`` for this site, or ``None``.
 
@@ -1834,6 +1856,7 @@ def _run_detect_body(
                 coverage_sink=coverage_frames,
                 module_dims=_module_dims_from_cfg(cfg),
                 gsd_calibration=_gsd_calibration_from_cfg(cfg),
+                module_gap_m=_module_gap_from_cfg(cfg),
             )
             if _frame_modules:
                 if not uniform_provenance:

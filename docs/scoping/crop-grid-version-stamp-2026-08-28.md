@@ -235,7 +235,14 @@ cross-modal alignment. Figure: `terranova-workbench/out/visual_table_*.png`.
 (3.948 vs the seam ratio 3.932; mask seam leak 0.032%) and by asking whether the
 implied cell size is one anyone manufactures.
 
-✅ **`module_width_m = 1.13` is CORRECT.** The RGB resolves the cell grid at
+⛔ **REFUTED 2026-08-30 — see
+[`gsd-per-sortie-calibration-2026-08-30.md`](gsd-per-sortie-calibration-2026-08-30.md).**
+The owner's datasheet (JinkoSolar JKM405M-72HL-V, 2008x1002 mm) makes 1.13
+**12.8% too big**; the cell is 166 mm (M6), not 182 mm (M10), and this RGB
+cross-check inherited the thermal GSD's ~11% per-sortie altitude error. The
+paragraph below is kept as the record of how a wrong answer looked confirmed.
+
+~~✅ **`module_width_m = 1.13` is CORRECT.**~~ The RGB resolves the cell grid at
 182 mm (M10); six across plus two 21 mm rails = **1134 mm**. The value has
 carried an `inferred_not_datasheet` flag since 2026-08-17 and it is right. This
 also dissolves the "pitch below the glass" paradox: the thermal pitch is ~38.2 px
