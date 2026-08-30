@@ -1,0 +1,71 @@
+# PV module profiles — the datasheet dimensions of the modules a site is built
+# from, keyed by model.
+#
+# Schema source of truth: tnv.module_profiles.ModuleProfile.
+# Memo: docs/scoping/module-catalogue-2026-08-30.md
+#
+# WHY THIS FILE EXISTS
+#
+# Every length the platform reports traces back to one anchor, and until
+# 2026-08-30 that anchor was a barometer. `module_width_m` carried 1.13 m for
+# block 087 — inferred from that site's own imagery, whose GSD turned out to be
+# ~11% high — against a real 1.002 m. It was 12.8% wrong for six weeks, it was
+# "confirmed" once by a cross-check that shared the same error, and the thing
+# that finally settled it was the owner reading the sticker on the back of a
+# panel.
+#
+# A model number is a fact the customer already has: it is on the nameplate, in
+# the as-built, and in the O&M binder. Recording it turns a per-site inference
+# into a per-site lookup, and gives the imagery something to check itself
+# against.
+#
+# 🔑 WHAT DOES NOT BELONG IN THIS FILE
+#
+# The INTER-MODULE GAP. The pitch of a row is `width_m + gap`, but the gap is
+# how the installer clamped the panels to the rail — it varies by mounting
+# system, by installer and by row, and two sites running identical modules will
+# not share it. Measured across four block-087 flights it came out 1.7–11.8 mm.
+#
+# Storing it here would mean a number typed once, for a module, later reported
+# as the geometry of an array it was never measured on. That is the same
+# device-vs-setup split the base-station catalog already had to make: antenna
+# height is measured at the tripod every setup, so it lives in the flight
+# record, not in `basestation_profiles.toml`. See the "WHAT DOES NOT BELONG"
+# block in that file — this is the same rule, for the same reason.
+#
+# The gap is recorded PER SITE in site.toml's `[array].module_gap_m`.
+#
+# Likewise `gsd_calibration`: that is a property of a SORTIE's altitude
+# reference, not of the glass.
+#
+# ADDING AN ENTRY
+#
+# `width_m` and `length_m` are frame outer edge to frame outer edge, the
+# dimension a datasheet's "Dimension" line gives and the one a tape reproduces.
+# `cells_across` and `cell_mm` describe the cell grid along the SHORT axis; they
+# are validated against `width_m` on load, so a mistyped row is caught by its
+# own arithmetic rather than by a wrong answer six weeks later.
+
+[[module]]
+model = "JKM405M-72HL-V"
+make = "JinkoSolar"
+# Nameplate photographed on block 087's own array, 2026-08-30:
+#   "PHOTOVOLTAIC MODULE ... Solar Module Type: JKM405M-72HL-V ... 405W ...
+#    Dimension 2008x1002x40(mm) ... Weight 22.5(kg)"
+# An owner tape frame-to-frame read 39 7/16" x 79" = 1001.7 x 2006.6 mm,
+# agreeing with the datasheet to 0.3 mm and 1.4 mm.
+width_m = 1.002
+length_m = 2.008
+# 144 half-cells: 6 x 166 mm (M6) across, 12 rows down.
+#   6 x 166 = 996 mm + 6 mm frame/margin  = 1002  ✓
+#  12 x 166 = 1992 mm + 16 mm             = 2008  ✓
+# ⚠️ The RGB cell grid was read as 182 mm (M10) on 2026-08-28 and that was
+#    wrong by exactly one cell format. 182 mm IS a manufactured size, which is
+#    why it was believed — but so is 166 mm, and the GSD was 11% out. A
+#    quantised value matching a catalogue entry is weak evidence when the
+#    catalogue has several entries inside your error bar.
+cells_across = 6
+cell_mm = 166.0
+nameplate_w = 405.0
+dimensions_source = "datasheet"
+notes = "Block 087 (Permian). Nameplate photo + owner tape, 2026-08-30."

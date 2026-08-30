@@ -98,6 +98,24 @@ module_width_m = 1.13
 module_length_m = 2.278
 module_dimensions_source = "datasheet"
 
+# ⭐ PREFERRED over typing the dimensions: name the module and let the platform
+# read them off its datasheet. The model is on the nameplate, in the as-built
+# and in the O&M binder, so it is a fact the customer already has.
+#
+#   module_model = "JKM405M-72HL-V"
+#
+# Resolved through config/module_profiles.toml (tnv.module_profiles).
+# ⚠️ Declaring BOTH a model and dimensions that CONTRADICT it RAISES
+# ModuleProfileConflict rather than picking a winner: these values set the crop
+# pitch that produces module_id, which every adjudication joins through, so a
+# silent choice would re-point labels onto different glass. Either delete the
+# explicit dimensions or fix whichever is wrong.
+# An UNKNOWN model warns and falls back — an incomplete catalogue is not a
+# contradiction.
+#
+# Commented here because this fixture's module is not a real catalogue entry,
+# and inventing a datasheet row to demonstrate a field would be fiction.
+
 # Air gap between two adjacent module FRAMES along a row, in metres. The crop
 # grid needs the module PITCH, which is module_width_m + this; MODULE_SHORT_M
 # has been standing in for a pitch since the file was written.
