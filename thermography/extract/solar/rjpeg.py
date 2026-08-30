@@ -74,6 +74,7 @@ from .contract import (
     SolarCalibration,
     SolarCapturePose,
     SolarThermalExtraction,
+    normalised_gsd_calibration,
 )
 from . import quality
 
@@ -377,6 +378,27 @@ class RJPEGExtractionParams:
         coverage should compare the number of yielded extractions against the
         number of input paths, because this generator cannot report the
         difference itself.
+    gsd_calibration : float | None
+        Per-sortie multiplicative correction applied to the GSD computed from
+        EXIF altitude and camera intrinsics. ``None`` (default) leaves the GSD
+        exactly as the intrinsics give it, i.e. today's behaviour.
+
+        🔴 **This exists because the altitude reference is per-sortie, not
+        per-camera.** Measured 2026-08-30 against a datasheet module (Jinko
+        JKM405M-72HL-V, 1002 mm) using the along-row module lattice: the
+        2026-08-11 block-087 sortie reads **+10.3 to +11.2%** across its three
+        flights, while the 2026-08-13 sortie over the same patch of array reads
+        **-0.2 to +6.3%**. Same camera, same code, same modules. A wrong focal
+        length or pixel pitch would be a constant on every flight, so it is the
+        flight's altitude reference that moves.
+
+        ⚠️ The three 2026-08-11 flights agree with each other to 0.9%, which
+        reads as replication and is not: they share a takeoff point and a
+        barometric zero, so they are one measurement made three times.
+
+        Validated through
+        :func:`thermography.extract.solar.contract.normalised_gsd_calibration`
+        — an out-of-range or boolean value is ignored, not applied.
     rtk_gate_bypass : bool
         The site declares it is flown WITHOUT an RTK module (``[rtk_gate]``
         in site.toml). The blocking ``rtk_lost`` flag is downgraded to the
@@ -394,6 +416,7 @@ class RJPEGExtractionParams:
     distance_m_override: Optional[float] = None
     skip_bad_exif: bool = False
     rtk_gate_bypass: bool = False
+    gsd_calibration: Optional[float] = None
 
 
 def extract_frame(
@@ -626,6 +649,7 @@ def extract_frame(
         # raise ``dem_lookup_skipped`` so downstream consumers know
         # the AGL is unrefined.
         gsd_m_per_px, gsd_flags = _compute_gsd_m_per_px(
+            gsd_calibration=params.gsd_calibration,
             exif=exif, camera_model=exif_cam,
         )
         frame_quality_flags.extend(gsd_flags)
@@ -810,7 +834,7 @@ _NADIR_PITCH_TOLERANCE_DEG: float = 5.0
 
 
 def _compute_gsd_m_per_px(
-    *, exif: dict, camera_model: str,
+    *, exif: dict, camera_model: str, gsd_calibration: float | None = None,
 ) -> tuple[float | None, list[str]]:
     """Return ``(gsd_m_per_px, quality_flags)`` from EXIF + camera
     intrinsics.
@@ -856,6 +880,16 @@ def _compute_gsd_m_per_px(
     # GSD = AGL * (pitch_µm * 1e-6) / (focal_mm * 1e-3)
     #     = AGL * pitch_µm / (focal_mm * 1000)
     gsd_m_per_px = float(agl_m) * float(pitch_um) / (float(focal_mm) * 1000.0)
+
+    # Per-sortie correction. The formula above is right about the CAMERA and
+    # only as right about the ALTITUDE as the barometric zero it was given;
+    # see RJPEGExtractionParams.gsd_calibration for the measurement. Applied
+    # here, at the single point the GSD is produced, so every consumer -- crop
+    # pitch, row plausibility, crop area, geolocation -- sees one number.
+    cal = normalised_gsd_calibration(gsd_calibration)
+    if cal is not None:
+        gsd_m_per_px *= cal
+        flags.append("gsd_calibrated")
 
     # Off-nadir → DEM lookup would refine AGL; we bypassed it.
     gimbal_pitch = _coerce_float(exif.get("drone-dji:GimbalPitchDegree"))

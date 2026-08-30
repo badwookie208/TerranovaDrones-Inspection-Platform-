@@ -21,6 +21,7 @@ Example
 >>> from thermography.extract.solar import (
 ...     extract_ortho,
 ...     SolarThermalExtraction,
+    normalised_gsd_calibration,
 ...     BLOCKING_FLAGS,
 ... )
 >>> for tile in extract_ortho(
@@ -51,6 +52,7 @@ from .contract import (
     SolarCalibration,
     SolarCapturePose,
     SolarThermalExtraction,
+    normalised_gsd_calibration,
     SourceType,
 )
 
@@ -83,6 +85,7 @@ __version__ = "0.1.0"
 __all__ = [
     # Contract
     "SolarThermalExtraction",
+    "normalised_gsd_calibration",
     "SourceType",
     "SolarCapturePose",
     "SolarAmbient",

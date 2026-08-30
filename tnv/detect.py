@@ -65,6 +65,7 @@ from thermography.extract.solar import (
     RJPEGExtractionParams,
     extract_ortho,
     extract_rjpeg,
+    normalised_gsd_calibration,
     scene_temperature_stats,
 )
 from thermography.standards.atmospheric_transmission import (
@@ -276,6 +277,34 @@ def _resolve_rtk_gate(cfg: dict) -> dict:
             "The reason is what an auditor reads to justify the accuracy claim."
         )
     return {"bypass": bypass, "bypass_reason": reason}
+
+
+def _gsd_calibration_from_cfg(cfg: dict) -> "float | None":
+    """``[array].gsd_calibration`` for this site, or ``None``.
+
+    🔴 A per-SORTIE correction, not a per-camera one. The GSD is computed from
+    EXIF altitude and camera intrinsics; the intrinsics are right and the
+    altitude reference is only as right as the flight's barometric zero.
+    Measured 2026-08-30 against a datasheet module (Jinko JKM405M-72HL-V,
+    1002 mm) via the along-row module lattice: the 2026-08-11 block-087 sortie
+    runs **+10.3 to +11.2%** across its three flights while the 2026-08-13
+    sortie over the same array runs **-0.2 to +6.3%**.
+
+    ⚠️ It therefore belongs to the FLIGHT, and a site directory holds one
+    sortie. Pointing a site.toml at frames from a different sortie applies the
+    wrong calibration with no error — the same class of hazard as
+    ``module_width_m``, and for the same reason: it re-keys ``module_id``.
+
+    ``None`` (absent or unusable) leaves the GSD exactly as the intrinsics give
+    it, so a site without the key behaves precisely as it does today.
+    Validation — including the boolean trap — lives in
+    :func:`~thermography.extract.solar.contract.normalised_gsd_calibration`, so
+    the value cannot be believed here and rejected downstream.
+    """
+    arr = cfg.get("array") if isinstance(cfg, dict) else None
+    if not isinstance(arr, dict):
+        return None
+    return normalised_gsd_calibration(arr.get("gsd_calibration"))
 
 
 def _module_dims_from_cfg(cfg: dict) -> "tuple[float, float] | None":
@@ -1566,6 +1595,7 @@ def _run_detect_body(
         extract_params = RJPEGExtractionParams(
             distance_m_override=distance_m,
             rtk_gate_bypass=rtk_gate["bypass"],
+            gsd_calibration=_gsd_calibration_from_cfg(cfg),
         )
 
         # What progress is measured against. Known before the first frame is read,
@@ -1803,6 +1833,7 @@ def _run_detect_body(
                 module_sink=_frame_modules,
                 coverage_sink=coverage_frames,
                 module_dims=_module_dims_from_cfg(cfg),
+                gsd_calibration=_gsd_calibration_from_cfg(cfg),
             )
             if _frame_modules:
                 if not uniform_provenance:

@@ -942,6 +942,7 @@ def _detect_per_module(
     module_sink: "Optional[list]" = None,
     coverage_sink: "Optional[list]" = None,
     module_dims: "Optional[tuple[float, float]]" = None,
+    gsd_calibration: "Optional[float]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -972,7 +973,13 @@ def _detect_per_module(
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd, module_dims=module_dims)
     # Stamped on every detection that carries a `module_id`, because that key is
     # an INDEX INTO THIS GRID and means nothing without it.
-    grid_version = crop_grid_version(module_dims)
+    # ⚠️ `gsd` arriving here is ALREADY calibrated -- the factor is applied once,
+    # at the single point the GSD is produced (`_compute_gsd_m_per_px`). It is
+    # passed in here ONLY so the grid identity can record which calibration
+    # produced this `module_key`; nothing below multiplies by it again. Doing the
+    # arithmetic in two places is how a correction becomes a double-correction,
+    # which is exactly what #601 was.
+    grid_version = crop_grid_version(module_dims, gsd_calibration)
     _sink_frame_coverage(coverage_sink, mask, crops, gsd)
     # Reference for the shadow gate: the frame's own panel median. Measured against
     # the median-of-module-medians the calibration used, this proxy differs by at most

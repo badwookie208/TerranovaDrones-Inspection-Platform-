@@ -50,6 +50,8 @@ from typing import Optional
 
 import numpy as np
 
+from thermography.extract.solar.contract import normalised_gsd_calibration
+
 logger = logging.getLogger(__name__)
 
 #: Physical module dimensions (m). 400 W JA/Jinko-class 144-half-cell module,
@@ -203,27 +205,42 @@ class ModuleCrop:
         return f"r{self.row_index}m{self.index_in_row}"
 
 
-def crop_grid_version(module_dims: "Optional[tuple[float, float]]") -> str:
+def crop_grid_version(module_dims: "Optional[tuple[float, float]]",
+                      gsd_calibration: "Optional[float]" = None) -> str:
     """Identity of the grid that produced a ``module_key``.
 
     ``"cropgrid-<semver>+dims:<short>x<long>"``, e.g.
-    ``"cropgrid-1.0.0+dims:1.130x2.280"``.
+    ``"cropgrid-1.0.0+dims:1.130x2.280"``, with ``+gsd:<factor>`` appended when
+    the site carries a GSD calibration.
 
-    TWO components because two independent things move the grid, and each covers
-    the other's blind spot:
+    THREE components because three independent things move the grid, and each
+    covers the others' blind spot:
 
     * the **semver** (:data:`CROP_GRID_VERSION`) — hand-bumped for an ALGORITHM
       change, which no hash of the parameters could see;
     * the **dims** — per-site ``[array]`` values, which move the grid with no
       code change at all. Measured 2026-08-18: a 0.088% ratio change (2.278 vs
-      2.28) re-indexed modules on 1 of 60 block-087 frames.
+      2.28) re-indexed modules on 1 of 60 block-087 frames;
+    * the **gsd** — a per-sortie GSD calibration. ``derive_pitch_px`` prefers
+      ``short_m / gsd``, so scaling the GSD scales the pitch and re-keys every
+      ``module_key`` just as surely as changing ``short_m`` does.
 
-    ``None`` resolves through :func:`_dims` to the platform constants rather than
-    returning a null. A null would compare equal to every other null, which is
-    the one behaviour this identity exists to prevent.
+    🔑 **The component is OMITTED when there is no calibration, rather than
+    written as ``1.000``.** An uncalibrated site's string is therefore
+    byte-identical to what it was before this component existed, so adding it
+    re-stamps nothing and invalidates no adjudication. It also keeps
+    "uncalibrated" distinguishable from "calibrated, and the answer was 1.000" —
+    the same distinction ``_PRE_VERSIONING_ALGORITHM`` exists to preserve, and
+    for the same reason: absent must not silently read as *fine*.
+
+    ``None`` module_dims resolve through :func:`_dims` to the platform constants
+    rather than returning a null. A null would compare equal to every other null,
+    which is the one behaviour this identity exists to prevent.
     """
     short_m, long_m = _dims(module_dims)
-    return f"cropgrid-{CROP_GRID_VERSION}+dims:{short_m:.3f}x{long_m:.3f}"
+    base = f"cropgrid-{CROP_GRID_VERSION}+dims:{short_m:.3f}x{long_m:.3f}"
+    cal = normalised_gsd_calibration(gsd_calibration)
+    return base if cal is None else f"{base}+gsd:{cal:.4f}"
 
 
 def _row_rects(mask: np.ndarray) -> list[tuple]:
@@ -746,6 +763,7 @@ def fabricated_mask(box_px: list[tuple[float, float]],
 __all__ = [
     "CROP_GRID_VERSION",
     "crop_grid_version",
+    "normalised_gsd_calibration",
     "ModuleCrop",
     "module_crops_from_mask",
     "derive_pitch_px",

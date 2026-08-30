@@ -260,3 +260,108 @@ def test_a_partial_refusal_is_not_called_wholesale():
     overlay = apply_verdicts([ok, stale], adjs, _thresholds())
     assert overlay.matched == 1 and overlay.skipped_stale_grid == 1
     assert overlay.stale_grid_wholesale is False
+
+
+# --------------------------------------------------------------------------
+# 9. the GSD calibration is the THIRD thing that moves the grid
+#
+# `derive_pitch_px` prefers `short_m / gsd`, so scaling the GSD scales the
+# pitch and re-keys every module_key exactly as changing short_m does. The
+# calibration is per-SORTIE: measured 2026-08-30 against a datasheet module
+# (Jinko JKM405M-72HL-V, 1002 mm), the 2026-08-11 block-087 sortie reads
+# +10.3 to +11.2% across its three flights while the 2026-08-13 sortie over
+# the same array reads -0.2 to +6.3%.
+# --------------------------------------------------------------------------
+def test_an_uncalibrated_site_emits_the_string_it_emitted_before_this_feature():
+    """The no-op guarantee. This is what makes the feature safe to land.
+
+    Pinned against the LIVE constant rather than a literal: a test written as
+    `== "cropgrid-1.1.0+dims:..."` passes no matter what the code emits, which
+    is precisely why the original six version tests missed that 1.0.0 had been
+    taken (see CROP_GRID_VERSION's own docstring).
+    """
+    from ml.inference.solar.thermal.module_crops import (
+        CROP_GRID_VERSION, crop_grid_version,
+    )
+
+    assert crop_grid_version((1.13, 2.28)) == (
+        f"cropgrid-{CROP_GRID_VERSION}+dims:1.130x2.280"), (
+        "adding the gsd component changed the string an UNCALIBRATED site "
+        "emits — every existing adjudication would go stale for a feature "
+        "that is not in use"
+    )
+    assert crop_grid_version((1.13, 2.28), None) == crop_grid_version((1.13, 2.28))
+
+
+def test_the_gsd_component_is_load_bearing_on_its_own():
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+
+    dims = (1.002, 2.008)
+    uncal = crop_grid_version(dims)
+    assert crop_grid_version(dims, 0.903) != uncal, (
+        "a calibrated grid reported the same identity as an uncalibrated one"
+    )
+    assert crop_grid_version(dims, 0.903) != crop_grid_version(dims, 0.950), (
+        "two different calibrations produced the same grid identity"
+    )
+
+
+def test_calibrated_to_one_is_not_the_same_claim_as_uncalibrated():
+    """`1.0` means "measured, and it needed no correction". Absent means nobody
+    looked. Collapsing them is the failure path producing the value that means
+    fine — the same distinction `_PRE_VERSIONING_ALGORITHM` exists to keep."""
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+
+    assert crop_grid_version((1.13, 2.28), 1.0) != crop_grid_version((1.13, 2.28))
+
+
+@pytest.mark.parametrize("bad", [True, False, "0.9", None, float("nan"), 0.1, 5.0])
+def test_an_unusable_calibration_is_ignored_rather_than_applied(bad):
+    """Refusals land on UNCALIBRATED, which is honest: the value was not applied,
+    so the grid really is uncalibrated. `True` is in here because TOML `true` is
+    a Python int and would otherwise multiply the GSD by 1.0 and read as a
+    deliberate no-correction calibration."""
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+    from thermography.extract.solar.contract import normalised_gsd_calibration
+
+    assert normalised_gsd_calibration(bad) is None
+    assert crop_grid_version((1.13, 2.28), bad) == crop_grid_version((1.13, 2.28))
+
+
+def test_a_real_calibration_survives_normalisation():
+    """The mirror of the test above: a validator that rejects everything would
+    pass every refusal test while making the feature inert."""
+    from thermography.extract.solar.contract import normalised_gsd_calibration
+
+    assert normalised_gsd_calibration(0.903) == pytest.approx(0.903)
+    assert normalised_gsd_calibration(1.0) == pytest.approx(1.0)
+    assert normalised_gsd_calibration(1) == pytest.approx(1.0)
+
+
+def test_the_calibration_actually_scales_the_gsd_and_says_so():
+    from thermography.extract.solar.rjpeg import _compute_gsd_m_per_px
+
+    exif = {"XMP drone-dji:RelativeAltitude": "+22.900"}
+    base, base_flags = _compute_gsd_m_per_px(exif=exif, camera_model="M3T")
+    cal, cal_flags = _compute_gsd_m_per_px(
+        exif=exif, camera_model="M3T", gsd_calibration=0.903)
+
+    assert base is not None
+    assert cal == pytest.approx(base * 0.903), (
+        "the calibration did not reach the one place the GSD is produced"
+    )
+    assert "gsd_calibrated" in cal_flags
+    assert "gsd_calibrated" not in base_flags, (
+        "an UNcalibrated frame claimed to be calibrated — absent must not "
+        "read as fine"
+    )
+
+
+def test_the_site_config_reader_finds_it_and_refuses_the_boolean():
+    from tnv.detect import _gsd_calibration_from_cfg
+
+    assert _gsd_calibration_from_cfg({"array": {"gsd_calibration": 0.903}}) == \
+        pytest.approx(0.903)
+    assert _gsd_calibration_from_cfg({"array": {"gsd_calibration": True}}) is None
+    assert _gsd_calibration_from_cfg({"array": {}}) is None
+    assert _gsd_calibration_from_cfg({}) is None

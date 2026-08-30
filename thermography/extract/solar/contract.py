@@ -45,6 +45,9 @@ Standards basis
 """
 from __future__ import annotations
 
+import logging
+import math
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Optional
@@ -422,3 +425,52 @@ __all__ = [
     "IEC_MAX_WIND_M_S",
     "IEC_TS_62446_3_MAX_GSD_M_PER_PX",
 ]
+
+
+logger = logging.getLogger(__name__)
+
+
+#: Bounds a GSD calibration factor must sit inside to be believed. A calibration
+#: is a CORRECTION, not a rescue: measured 2026-08-30 the worst real sortie was
+#: 0.903 (block 087, 2026-08-11, ~11% high), and the four flights of the
+#: following sortie sat at 0.94-1.00. Anything outside these bounds is a wrong
+#: camera, a wrong altitude unit or a typo, none of which a silent multiply
+#: should paper over.
+_GSD_CALIBRATION_MIN = 0.75
+_GSD_CALIBRATION_MAX = 1.3333
+
+
+def normalised_gsd_calibration(value: "Optional[float]") -> "Optional[float]":
+    """The one place a GSD calibration is validated. ``None`` when there isn't one.
+
+    Every consumer routes through this so the factor cannot be believed by one
+    caller and rejected by another — the same "one quantity derived in two
+    places will drift" failure the module-width floor already had to fix.
+
+    Refuses, all to ``None`` (uncalibrated, i.e. exactly today's behaviour):
+
+    * non-numbers, NaN, infinities;
+    * **booleans** — TOML ``true`` is a Python ``int``, so an unguarded
+      ``gsd_calibration = true`` would multiply the GSD by 1.0 and read as a
+      deliberate no-correction calibration. That is the failure path producing
+      the value that means *fine*;
+    * anything outside ``[_GSD_CALIBRATION_MIN, _GSD_CALIBRATION_MAX]``.
+
+    ``1.0`` is **allowed and meaningful**: it says a sortie was calibrated and
+    needed no correction, which is a different claim from never having been
+    calibrated. :func:`crop_grid_version` keeps the two distinguishable.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    v = float(value)
+    if not math.isfinite(v):
+        return None
+    if not (_GSD_CALIBRATION_MIN <= v <= _GSD_CALIBRATION_MAX):
+        logger.warning(
+            "gsd_calibration=%r is outside the plausible range [%.2f, %.2f]; "
+            "ignoring it and leaving the GSD uncalibrated. A calibration this "
+            "far out is a wrong camera or a wrong unit, not a correction.",
+            value, _GSD_CALIBRATION_MIN, _GSD_CALIBRATION_MAX,
+        )
+        return None
+    return v
