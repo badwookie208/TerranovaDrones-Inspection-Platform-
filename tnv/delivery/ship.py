@@ -272,6 +272,31 @@ def ship(
                 attachments=artifacts,
             )
     elif channel == "cmms_webhook":
+        # 🔴 PUBLISHABILITY GATE. Owner decision 2026-08-30.
+        #
+        # This channel reads `analysis/` directly and POSTs, so it is the one
+        # delivery path that never touches `deliverable/` and therefore never
+        # inherited the directory routing that protects the others: after the
+        # portal fix an unpublishable run leaves `deliverable/` empty and the
+        # email and signed_link channels fail at `_HTML_GLOB`. This one sailed
+        # past, raising a work order per anomaly in the customer's maintenance
+        # system for a run the platform had classified as undeliverable.
+        #
+        # ⚠️ It RAISES rather than skipping, unlike `_publish_to_cloud`, and the
+        # difference is deliberate: that step is best-effort and runs ALONGSIDE
+        # the primary channel, while this IS the primary channel -- a
+        # customer-chosen path that must succeed for `ship()` to report success.
+        # A silent skip here would return success having delivered nothing,
+        # which is the failure path producing the value that means fine.
+        _ds = _load_detect_summary(site_dir)
+        if bool(_ds.get("unpublishable")):
+            raise ValueError(
+                "ship: run is unpublishable, so the CMMS webhook is refused - "
+                "it would raise work orders in the customer's maintenance "
+                "system for findings the platform will not stand behind. "
+                "Reasons: %s"
+                % (_ds.get("unpublishable_reasons") or "unrecorded",))
+
         # CMMS webhook delivery (unscoped customer-value item).
         # POSTs a canonical Terra Inspection Result envelope to the
         # customer's CMMS endpoint with an HMAC signature. The
@@ -525,10 +550,11 @@ def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
     the fourth reader of the same file and the only one whose output leaves the
     building automatically.
 
-    ⚠️ SEPARATE, STILL OPEN: this webhook has no PUBLISHABILITY gate either.
-    `ship.py`'s only `unpublishable` check guards `_publish_to_cloud`, so an
-    undeliverable run can still raise CMMS work orders. That is a delivery-policy
-    change rather than a leak fix and is left for an explicit decision.
+    ⚠️ The publishability gate is SEPARATE and lives at the channel, not here:
+    an unpublishable run refuses the whole webhook rather than posting a
+    filtered subset of it (owner decision 2026-08-30). This filter still matters
+    on a PUBLISHABLE run that legitimately withheld some findings -- mixed
+    stages have been possible since 2026-08-06.
     """
     import json
     path = site_dir / "analysis" / "anomalies.json"

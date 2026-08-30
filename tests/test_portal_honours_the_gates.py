@@ -77,3 +77,42 @@ def test_the_cmms_webhook_does_not_post_withheld_findings():
 
     src = inspect.getsource(ship._load_cmms_anomalies)
     assert 'a.get("withheld_from_deliverable")' in src
+
+
+# --------------------------------------------------------------------------
+# the CMMS webhook is gated, not just filtered (owner decision 2026-08-30)
+# --------------------------------------------------------------------------
+def test_the_cmms_webhook_refuses_an_unpublishable_run():
+    """⭐ It RAISES rather than skipping, and that is the point.
+
+    `_publish_to_cloud` skips softly because it is best-effort and runs
+    alongside the primary channel. `cmms_webhook` IS the primary channel — a
+    customer-chosen path that must succeed for `ship()` to report success — so
+    a silent skip would return success having delivered nothing.
+    """
+    from tnv.delivery import ship
+
+    src = inspect.getsource(ship.ship)
+    assert '_ds.get("unpublishable")' in src, (
+        "the CMMS webhook posts work orders into the customer's maintenance "
+        "system with no publishability check")
+    assert "raise ValueError(" in src.split('elif channel == "cmms_webhook"')[1][:2000], (
+        "the gate skips instead of refusing — ship() would report success "
+        "having delivered nothing")
+
+
+def test_the_refusal_names_why_the_run_was_unpublishable():
+    """An operator hitting this needs the reasons, not just the refusal."""
+    from tnv.delivery import ship
+
+    src = inspect.getsource(ship.ship)
+    assert "unpublishable_reasons" in src
+
+
+def test_the_cloud_publish_still_SKIPS_rather_than_raising():
+    """The two paths must not converge: a dashboard-sync failure must never
+    block the customer's primary delivery."""
+    from tnv.delivery import ship
+
+    src = inspect.getsource(ship._publish_findings_to_cloud)
+    assert 'return None, "unpublishable"' in src
