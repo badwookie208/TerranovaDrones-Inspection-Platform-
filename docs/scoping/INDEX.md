@@ -13,7 +13,7 @@ here had already refuted two weeks earlier.
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
 - [`cross-frame-phase-pooling-2026-08-30.md`](cross-frame-phase-pooling-2026-08-30.md) — **Cross-frame phase pooling — the last route to a registered crop grid**
-  - SCOPED, not started, and gated on a cheap experiment that can kill it (§2). Do not begin §4 until §2 has run.
+  - ⛔ DO NOT BUILD. The §2 experiment ran on 2026-08-30 and the kill criterion FIRED. See §7 — and it redirected the arc to a different axis.
 - [`ground-gate-ceiling-2026-08-13.md`](ground-gate-ceiling-2026-08-13.md) — **The ground problem cannot be fixed by a hand-tuned gate — but a LEARNED one gets most of the way**
   - MEASURED, 2026-08-13. This CLOSES the hand-tuned-gate line of attack and supersedes [registration-robust-rgb-gates-2026-08-13.md](registration-robust-rgb-gates-2026-08-13.md) (PR-3a/3b).
   - supersedes: `registration-robust-rgb-gates-2026-08-13.md`

@@ -1,7 +1,7 @@
 # Cross-frame phase pooling — the last route to a registered crop grid
 
-**Status:** SCOPED, **not started**, and **gated on a cheap experiment that can
-kill it** (§2). Do not begin §4 until §2 has run.
+**Status:** ⛔ **DO NOT BUILD.** The §2 experiment ran on 2026-08-30 and the
+kill criterion FIRED. See §7 — and it redirected the arc to a different axis.
 **Date:** 2026-08-30
 **Domain:** `ml/inference/solar/thermal/module_crops.py`,
 `ml/inference/solar/thermal/frame_match.py`, `tnv/detect.py`
@@ -132,3 +132,79 @@ does not clear its bar** rather than proceeding on the strength of the plan.
 - [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md) — the refutation this memo starts from, and the label-safety machinery.
 - [`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) — the arc, and seven approaches that failed.
 - [`gsd-per-sortie-calibration-2026-08-30.md`](gsd-per-sortie-calibration-2026-08-30.md) — why the period half is already done.
+
+## 7. ⛔ THE KILL EXPERIMENT RAN, AND IT KILLED THE ARC (2026-08-30)
+
+Script: `scripts/oracle_grid_experiment.py`, `oracle_controls.py`,
+`inset_sweep.py` (all read-only). 90 frames / 257 rows of block 087.
+
+An **oracle grid** — best rigid per-row (period, phase) by brute force, scoring
+**66.7%** of boundaries within 2 px against the shipped grid's ~10%, and better
+than cross-frame pooling can ever deliver — changes the non-panel content of a
+crop by essentially nothing:
+
+    grid                     mean ground   p90     >20% ground
+    current (shipped)           0.1975    0.3214      37.4%
+    ORACLE (upper bound)        0.1932    0.3068      36.1%
+                                -2.2% relative
+
+⇒ **The mechanism the arc rests on does not hold.** Perfect along-row
+registration does not clean up the crops, so it cannot be what limits the
+ground false-positive rate.
+
+### The manipulation was real — this is a null, not a no-op
+
+The oracle moved crop centres a median **8.87 px** (24% of a module pitch);
+**72.3%** moved more than 5 px and **43.4%** more than 10 px. The grids are
+genuinely different and the outcome still does not move.
+
+### ⭐⭐ THE ARC WAS ON THE WRONG AXIS
+
+Non-panel fraction *by position inside the crop*:
+
+    top     0.2983      across-row edges (set by row DEPTH) : 0.3485
+    bottom  0.3987      along-row edges  (set by PHASE)     : 0.1366
+    left    0.1254      ratio                              : 2.55x
+    right   0.1477
+    middle  0.0496
+
+**Ground enters a crop from the top and bottom at 2.55x the rate it enters from
+the left and right.** Along-row phase can only ever affect left/right. Every
+approach in this arc — `step`, the anchor, `estimate_row_phase_px`, cross-frame
+pooling — operates on the axis carrying the smaller share of the problem.
+
+Note also the asymmetry: **bottom 0.3987 vs top 0.2983**. The crop is not
+centred on the glass in the depth direction.
+
+### The lead that replaces it: the DEPTH INSET
+
+`MODULE_CROP_DEPTH_INSET_FRAC` sets exactly those top/bottom edges, and **#728
+halved it (0.12 -> 0.06)** to recover module depth. Swept against ground
+content:
+
+    inset   mean ground   p90 ground   >20% ground
+    0.06 (shipped)  0.1318    0.2646      17.6%
+    0.09            0.1004    0.2341      12.8%
+    0.12 (pre-#728) 0.0787    0.2039      10.4%
+    0.22            0.0494    0.1420       6.6%
+
+Restoring the pre-#728 value would cut mean ground contamination **40%** and
+nearly **halve** the >20% tail — one constant, against a 2-4 week arc that
+measured -2.2%.
+
+### ⚠️ What is NOT measured, and must be before anything changes
+
+**The cost side.** My signal-retention metric was wrong: it counted panel pixels
+in the RESIZED crop, and `crop_to_array` resizes to a fixed output, so trimming
+harder made the number go *up*. The real question — does a larger inset cut into
+glass where defects live, particularly near the module's top and bottom edge —
+**is unanswered**, and #728 reduced the inset deliberately and with a stated
+reason.
+
+⇒ The next work is a **trade measurement**: ground contamination against
+defect-recall at the module's depth extremes, on the adjudicated corpus. Not a
+constant change on the strength of one side of a trade.
+
+🔑 **The reusable half:** the arc spent months improving an intermediate
+quantity — grid registration — that a one-day oracle experiment shows does not
+move the outcome. The experiment cost a day and was available at any point.
