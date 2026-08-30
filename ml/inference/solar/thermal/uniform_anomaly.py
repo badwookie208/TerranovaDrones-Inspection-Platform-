@@ -139,7 +139,20 @@ class ModuleObservation:
     median_temp_c: float
     frame_order: int
     frame_id: Optional[str] = None
+
+    #: ``"{frame_key}:{module_key}"`` — the SAME join key the hotspot head emits,
+    #: and the only re-run-survivable one the platform has. It was declared here
+    #: from the start and the producer hard-coded ``None`` into it, so every
+    #: uniform detection reached the deliverable with no way back to the glass it
+    #: describes, no way to re-key after a detect run, and no way into the review
+    #: queue (which joins on it).
     module_id: Optional[str] = None
+
+    #: The R-JPEG this observation came from. Recorded for the same reason
+    #: ``module_id`` is: on 2026-08-30 the three findings carrying 100% of the
+    #: run's delivered value were the ONLY three detections in 5,837 with no
+    #: source frame, and tracing them back needed a hand-built index.
+    source_frame_name: Optional[str] = None
     #: The module's crop box in the SOURCE FRAME's pixel space, and that frame's
     #: (h, w). Carried so a uniform detection can be scored against a pixel-space
     #: gold set WITHOUT projecting the ground truth into lat/lon — projecting the
@@ -625,6 +638,7 @@ def to_detections(
     source_type: str,
     model_version: str,
     extraction_provenance: Optional[dict] = None,
+    crop_grid_version: Optional[str] = None,
 ) -> list:
     """Project anomalies to ``SolarDetection`` records — ONE per anomaly.
 
@@ -681,6 +695,20 @@ def to_detections(
             head_key="uniform",
             extraction_provenance=dict(extraction_provenance or {}),
             frame_id=primary.frame_id,
+            # ⚠️ The PRIMARY module -- the warmest of the group -- not the group's
+            # extent. An anomaly spans 9-11 modules; this names the one the record
+            # is anchored to, exactly as `frame_id` names one frame rather than
+            # blending several. Without it a uniform finding could not be re-keyed
+            # after a detect run, could not carry an operator verdict, and sorted
+            # out of the review queue, which joins on it.
+            module_id=primary.module_id,
+            source_frame_name=primary.source_frame_name,
+            # Stamped for the same reason the hotspot path stamps it: `module_id`
+            # is a POSITION IN A GRID and means nothing without the grid that
+            # produced it. Omitting it here while emitting a module_id would let
+            # `tnv.verdicts` join a verdict across grid versions -- the exact
+            # failure the stamp exists to refuse.
+            crop_grid_version=crop_grid_version,
             pixel_polygon=pixel_polygon,
             frame_hw=frame_hw,
             affected_module_count=a.n_distinct_modules,

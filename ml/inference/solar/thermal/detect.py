@@ -832,7 +832,8 @@ def _gated_module_verdict(
 
 
 def _sink_module_observation(sink, thermal_crop, box, geotransform, crs,
-                             capture_pose, image_hw, gsd, frame_key, ts) -> None:
+                             capture_pose, image_hw, gsd, frame_key, ts,
+                             module_key=None, source_frame_name=None) -> None:
     """Append one ``ModuleObservation`` for a module that was examined.
 
     Best-effort by design: this feeds a DIAGNOSTIC post-pass, so a projection
@@ -861,7 +862,14 @@ def _sink_module_observation(sink, thermal_crop, box, geotransform, crs,
             median_temp_c=float(_np.median(thermal_crop)),
             frame_order=-1,                      # assigned by the caller per frame
             frame_id=frame_key,
-            module_id=None,
+            # 🔑 Was hard-coded None. `module_id` is the platform's only
+            # re-run-survivable join key, and withholding it here meant the
+            # uniform head's findings could not be re-keyed, could not carry a
+            # verdict, and sorted out of the review queue that joins on it --
+            # while being the only findings that reached the customer.
+            module_id=(f"{frame_key}:{module_key}"
+                       if frame_key and module_key else None),
+            source_frame_name=source_frame_name,
             # Kept in PIXEL space so the uniform pass can be scored against a
             # pixel-space gold set without projecting the labels.
             pixel_box=tuple((float(x), float(y)) for x, y in box),
@@ -1049,6 +1057,9 @@ def _detect_per_module(
             _sink_module_observation(
                 module_sink, thermal_crop, box, geotransform, crs,
                 capture_pose, (h, w), gsd, frame_key, capture_timestamp_utc,
+                module_key=crop.module_key,
+                source_frame_name=source_frame_name_from_provenance(
+                    extraction_provenance),
             )
         # Warp the visible crop once (reused by the gates AND the RGB thumbnail).
         # `box` is in FRAME pixels and needs no geometry projection, so this is
