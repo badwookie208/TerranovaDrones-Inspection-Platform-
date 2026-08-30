@@ -85,6 +85,7 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
             lon=d["lon"],
             delta_t_c=d["delta_t_c"],
             module_id=d.get("module_id"),
+            crop_grid_version=d.get("crop_grid_version"),
             inverter_id=d.get("inverter_id"),
             string_id=d.get("string_id"),
             pattern_hints=d.get("pattern_hints", []),

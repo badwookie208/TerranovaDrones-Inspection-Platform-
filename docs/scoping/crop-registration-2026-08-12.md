@@ -1,5 +1,23 @@
 # The thermal and RGB module crops do not frame the same patch
 
+> ⭐ **2026-08-28 — the along-row half of this arc is resolved, and a lead on the
+> across-row half.** The crop grid is statistically indistinguishable from
+> placing module boundaries at random (10.0% within 2 px vs 10.7% for a random
+> shift, P=0.939), and the module lattice it fails to find is blatant: ~3,300
+> inter-module gaps by plain peak-finding, 5.51 K deep, confirmed against the
+> RGB frames as genuine module boundaries. See
+> [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md)
+> for the measured ordering of fixes and the label-safety prerequisite.
+>
+> ⭐ **A candidate mechanism for THIS memo's offset drift:**
+> `crop_thumbnails.py` L33-34 implies a thermal→RGB scale of 4.0776 against a
+> measured 3.93–3.95. At ±320 thermal px from centre that 3.5% is ~10 px of
+> position-dependent error growing from the frame centre — which, as panels
+> traverse the frame, would present as the temporal 0 → −20 px drift this memo
+> records as unexplained. Untested. Also: the RGB frames are **not fully
+> dewarped** (local seam pitch −3.9% from centre to r=2000), so no single scale
+> constant is right everywhere in the frame.
+
 **Status:** **SCOPED, not started — and as of 2026-08-13 this is THE critical
 path, not cleanup.** Marker already mitigated (thermal-only); the two RGB gates
 are still operating on the defect.

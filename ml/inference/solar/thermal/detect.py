@@ -296,7 +296,7 @@ def _emit_submodule_candidate(
     geotransform, crs, gsd, capture_pose, image_hw,
     extraction_provenance, tenant_id, mission_id, site_id, source_type,
     frame_key, crop, frame_panel_median_c, capture_timestamp_utc, thumbnail_dir,
-    segmenting,
+    segmenting, grid_version,
 ):
     """One sub-string candidate, or None when its box will not project.
 
@@ -379,6 +379,10 @@ def _emit_submodule_candidate(
         head_key=SUBMODULE_HEAD_KEY,
         extraction_provenance=extraction_provenance,
         module_id=f"{frame_key}:{crop.module_key}" if frame_key else None,
+        # The grid that produced that key. Keyword-only with NO default upstream,
+        # for the reason `segmenting` is: a convention you must remember is a
+        # convention that gets forgotten.
+        crop_grid_version=grid_version,
         source_frame_name=source_frame_name_from_provenance(extraction_provenance),
         artifact_score=None,
         artifact_rejector_version=None,
@@ -938,6 +942,7 @@ def _detect_per_module(
     module_sink: "Optional[list]" = None,
     coverage_sink: "Optional[list]" = None,
     module_dims: "Optional[tuple[float, float]]" = None,
+    gsd_calibration: "Optional[float]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -949,6 +954,7 @@ def _detect_per_module(
     from ml.inference.solar.thermal._geo import pixel_polygon_to_wgs84
     from ml.inference.solar.thermal.module_crops import (
         crop_box_px,
+        crop_grid_version,
         fabricated_fraction,
         fabricated_mask,
         crop_to_array,
@@ -965,6 +971,15 @@ def _detect_per_module(
     # soiling head so the segmenter runs once per frame); else segment here.
     mask = segmenter.segment(temp_array) if panel_mask is None else panel_mask
     crops = module_crops_from_mask(mask, gsd_m_per_px=gsd, module_dims=module_dims)
+    # Stamped on every detection that carries a `module_id`, because that key is
+    # an INDEX INTO THIS GRID and means nothing without it.
+    # ⚠️ `gsd` arriving here is ALREADY calibrated -- the factor is applied once,
+    # at the single point the GSD is produced (`_compute_gsd_m_per_px`). It is
+    # passed in here ONLY so the grid identity can record which calibration
+    # produced this `module_key`; nothing below multiplies by it again. Doing the
+    # arithmetic in two places is how a correction becomes a double-correction,
+    # which is exactly what #601 was.
+    grid_version = crop_grid_version(module_dims, gsd_calibration)
     _sink_frame_coverage(coverage_sink, mask, crops, gsd)
     # Reference for the shadow gate: the frame's own panel median. Measured against
     # the median-of-module-medians the calibration used, this proxy differs by at most
@@ -1071,6 +1086,7 @@ def _detect_per_module(
                         str(MODEL_VERSION_REGISTRY["segment"])
                         if segmenter is not None else None
                     ),
+                    grid_version=grid_version,
                 )
                 if cand is not None:
                     n_submodule += 1
@@ -1131,6 +1147,8 @@ def _detect_per_module(
             module_id=(
                 f"{frame_key}:{crop.module_key}" if frame_key else None
             ),
+            # See `crop_grid_version`: module_id is an index into THIS grid.
+            crop_grid_version=grid_version,
             # Where in the crop the head fired, for the review UI's marker. CROP
             # pixels, matching the thumbnails — NOT frame pixels like
             # `pixel_polygon` below, and not geography like `geometry` above.

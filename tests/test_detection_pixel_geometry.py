@@ -258,6 +258,7 @@ def test_malformed_frame_hw_rejected(bad):
 _REFINE_TRANSFORMS = {"pattern_hint", "model_version"}
 _REFINE_PRESERVES = {
     "crop_fabricated_fraction",
+    "crop_grid_version",
     "tenant_id", "mission_id", "site_id", "source_type", "geometry",
     "delta_t_c", "confidence", "head_key", "extraction_provenance", "crs",
     "centroid_lat", "centroid_lon", "peak_temp_c", "baseline_temp_c",
@@ -327,6 +328,11 @@ def _fully_populated() -> SolarDetection:
         artifact_score=0.9137,
         artifact_rejector_version="artifact_rejector-0.3.0-candidate",
         submodule_band="two_thirds",
+        # Non-default for the same reason as the two above. Left at None this
+        # would compare None to None while `_with_refined_hint` dropped the grid
+        # identity, and a module_id whose grid is unknown is exactly the state
+        # the version guard exists to prevent.
+        crop_grid_version="cropgrid-9.9.9+dims:1.130x2.280",
         # Non-default for the same reason as the two above: left at None this
         # would compare None to None and pin nothing.
         rgb_gate_hint="ground",

@@ -50,6 +50,8 @@ from typing import Optional
 
 import numpy as np
 
+from thermography.extract.solar.contract import normalised_gsd_calibration
+
 logger = logging.getLogger(__name__)
 
 #: Physical module dimensions (m). 400 W JA/Jinko-class 144-half-cell module,
@@ -156,6 +158,32 @@ _ROW_DEPTH_MAX_FRAC = 1.6
 #: being overwhelmed rather than a detector improving.
 MODULE_CROP_DEPTH_INSET_FRAC = 0.06
 
+#: Bump when the CROP GRID's geometry changes. Not a model version: the grid
+#: gates nothing, and folding it into ``_combine_model_versions`` would make
+#: ``_is_publishable_model_version`` parse a component that has no ``-prod``
+#: stage.
+#:
+#: 🔴 **Bump this for a change to ANY of:** the pitch source
+#: (:func:`derive_pitch_px`), ``step`` in :func:`module_crops_from_mask`, the
+#: grid anchor (``start = -long_side/2 + step/2``), or
+#: ``MODULE_CROP_DEPTH_INSET_FRAC``. Each of them moves which physical module
+#: gets ``index_in_row``, and ``module_id`` is the join key for 1,425
+#: adjudications and 1,274 D-BD3 verdict stamps — a shift re-points labels at
+#: different glass WITHOUT ERRORING.
+#:
+#: 🔴 **"1.0.0" IS TAKEN. It denotes the grid BEFORE #728**, which is the grid
+#: every existing adjudication was recorded against — `solar_detections.json`
+#: on block 087 was written 2026-08-23 and #728 landed 2026-08-26. #728 changed
+#: `derive_pitch_px` from the row-depth form to `short_m / gsd` while arguing
+#: only the crop inset in its message: a **+14.7%** pitch move (32.63 -> 37.42 px
+#: measured off the shipped boxes) that re-keys **3,885 of 5,834 module ids
+#: (66.6%)** and drops modules from 2,275 of 3,078 rows.
+#:
+#: So the running grid MUST NOT be 1.0.0, or `tnv.verdicts._same_crop_grid`
+#: reads an unstamped verdict as matching it and applies it to different glass.
+#: Pinned by `test_an_unstamped_verdict_does_not_join_to_a_CURRENT_grid_detection`.
+CROP_GRID_VERSION = "1.1.0"
+
 
 @dataclass(frozen=True)
 class ModuleCrop:
@@ -175,6 +203,44 @@ class ModuleCrop:
         tree or a georeferenced grid, and this site has neither (and no RTK, so a
         grid could not be aligned to 1.1 m modules anyway)."""
         return f"r{self.row_index}m{self.index_in_row}"
+
+
+def crop_grid_version(module_dims: "Optional[tuple[float, float]]",
+                      gsd_calibration: "Optional[float]" = None) -> str:
+    """Identity of the grid that produced a ``module_key``.
+
+    ``"cropgrid-<semver>+dims:<short>x<long>"``, e.g.
+    ``"cropgrid-1.0.0+dims:1.130x2.280"``, with ``+gsd:<factor>`` appended when
+    the site carries a GSD calibration.
+
+    THREE components because three independent things move the grid, and each
+    covers the others' blind spot:
+
+    * the **semver** (:data:`CROP_GRID_VERSION`) — hand-bumped for an ALGORITHM
+      change, which no hash of the parameters could see;
+    * the **dims** — per-site ``[array]`` values, which move the grid with no
+      code change at all. Measured 2026-08-18: a 0.088% ratio change (2.278 vs
+      2.28) re-indexed modules on 1 of 60 block-087 frames;
+    * the **gsd** — a per-sortie GSD calibration. ``derive_pitch_px`` prefers
+      ``short_m / gsd``, so scaling the GSD scales the pitch and re-keys every
+      ``module_key`` just as surely as changing ``short_m`` does.
+
+    🔑 **The component is OMITTED when there is no calibration, rather than
+    written as ``1.000``.** An uncalibrated site's string is therefore
+    byte-identical to what it was before this component existed, so adding it
+    re-stamps nothing and invalidates no adjudication. It also keeps
+    "uncalibrated" distinguishable from "calibrated, and the answer was 1.000" —
+    the same distinction ``_PRE_VERSIONING_ALGORITHM`` exists to preserve, and
+    for the same reason: absent must not silently read as *fine*.
+
+    ``None`` module_dims resolve through :func:`_dims` to the platform constants
+    rather than returning a null. A null would compare equal to every other null,
+    which is the one behaviour this identity exists to prevent.
+    """
+    short_m, long_m = _dims(module_dims)
+    base = f"cropgrid-{CROP_GRID_VERSION}+dims:{short_m:.3f}x{long_m:.3f}"
+    cal = normalised_gsd_calibration(gsd_calibration)
+    return base if cal is None else f"{base}+gsd:{cal:.4f}"
 
 
 def _row_rects(mask: np.ndarray) -> list[tuple]:
@@ -460,12 +526,19 @@ def module_crops_from_mask(mask: np.ndarray,
                            ) -> list[ModuleCrop]:
     """Panel-row mask -> per-module oriented boxes.
 
-    ``gsd_m_per_px`` is the frame's ground sample distance. It is **not** used to
-    compute the pitch — that is still derived from the row's own depth, which
-    measured 27.3 px against ~26 px predicted from GSD and is the more accurate of
-    the two. It is used only to *bound* the derivation, rejecting blobs that
-    cannot be a module at this altitude. Pass it whenever it is known; omitting it
-    leaves speckle able to masquerade as a row (see :func:`plausible_rows`).
+    ``gsd_m_per_px`` is the frame's ground sample distance.
+
+    🔴 **This paragraph said the GSD is "not used to compute the pitch". #728
+    (2026-08-26) made that false** — :func:`derive_pitch_px` now PREFERS
+    ``short_m / gsd`` and keeps the row-depth form only as a fallback, because
+    the along-row pitch is not foreshortened and the row's depth is. The change
+    moved the pitch +14.7% (32.63 -> 37.42 px on block 087) and this docstring
+    went on describing the behaviour it replaced.
+
+    The GSD is ALSO still used to *bound* the derivation, rejecting blobs that
+    cannot be a module at this altitude. Pass it whenever it is known; omitting
+    it leaves speckle able to masquerade as a row (see :func:`plausible_rows`)
+    AND drops the pitch onto the foreshortened fallback.
 
     Empty list when the mask is empty or no pitch can be derived — the honest
     answer for a frame with no panels in it (21 of our 61 labelled frames are
@@ -688,6 +761,9 @@ def fabricated_mask(box_px: list[tuple[float, float]],
 
 
 __all__ = [
+    "CROP_GRID_VERSION",
+    "crop_grid_version",
+    "normalised_gsd_calibration",
     "ModuleCrop",
     "module_crops_from_mask",
     "derive_pitch_px",

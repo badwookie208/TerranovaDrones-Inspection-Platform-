@@ -77,6 +77,17 @@ MIN_PROFILE_PERIODS: float = 2.2
 #: autocorrelation along a row has measured prominence 0.000 — there is no
 #: periodic signal there to control against. Any along-row k this module reports
 #: is INDICATIVE ONLY and must not be used to change the mapping.
+#:
+#: ⚠️ **2026-08-28 — "no periodic signal" is about THE MASK, not the imagery, and
+#: reads as more than it measured.** Prominence 0.000 was measured on the
+#: SEGMENTER MASK, which has no along-row structure by construction (row-level
+#: components). The TEMPERATURE ARRAY does: plain
+#: `find_peaks(-profile, prominence=1.0)` finds ~3,300 inter-module gaps over 252
+#: rows, median spacing 37.00 px and median depth 5.51 K, matching
+#: `module_width_m` to 1.2%. The two are different measurements on different
+#: objects, so this is a scope correction rather than a contradiction — but the
+#: sentence above, read alone, would tell you not to look. Look.
+#: The flag stays True: what this module reports is still derived from the mask.
 ALONG_ROW_IS_UNCONTROLLED = True
 
 

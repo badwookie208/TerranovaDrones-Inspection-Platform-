@@ -217,6 +217,25 @@ def test_module_ids_are_unique_within_a_frame(monkeypatch):
     assert len(ids) == len(set(ids))
 
 
+def test_every_module_id_carries_the_grid_that_produced_it(monkeypatch):
+    """`module_id` is `r{row}m{index_in_row}` — an INDEX INTO A GRID. Emitting it
+    without the grid identity leaves `tnv.verdicts` unable to tell a re-keyed
+    grid from the original, so a verdict recorded on the old grid joins onto
+    different glass with no error. This is the HOTSPOT path; the sub-module path
+    has the same assertion in test_submodule_geometry.py."""
+    from ml.inference.solar.thermal.module_crops import crop_grid_version
+
+    head = _FakeHead()
+    _wire(monkeypatch, head)
+    dets = [d for d in sdetect.detect(_extraction()) if d.module_id]
+    assert dets, "fixture produced no module-keyed detections — nothing asserted"
+    expected = crop_grid_version(None)
+    assert all(d.crop_grid_version == expected for d in dets), (
+        "a detection carries a module_id but not the grid it indexes into: "
+        f"{sorted({d.crop_grid_version for d in dets})}"
+    )
+
+
 def test_frame_key_reads_the_contract_dict_shape_not_the_filename():
     """raw_sha256 is dict[path -> sha] per the extraction contract, and rjpeg.py
     builds it that way. A str-only check silently downgrades to filenames, and

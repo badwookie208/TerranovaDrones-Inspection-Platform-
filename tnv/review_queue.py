@@ -849,11 +849,17 @@ def decision_intervals_s(adjudications: dict[str, dict]) -> list:
     return [(b - a).total_seconds() for a, b in zip(stamps, stamps[1:])]
 
 
-def module_ids_by_detection(site_dir: str | Path) -> dict[str, str]:
-    """`{detection_id -> module_id}` from ``analysis/solar_detections.json``.
+def module_ids_by_detection(site_dir: str | Path) -> dict[str, tuple]:
+    """`{detection_id -> (module_id, crop_grid_version)}` from
+    ``analysis/solar_detections.json``.
 
     Empty when the file is absent or holds no module ids — the Terra and
     hand-crafted paths never write one.
+
+    ⚠️ Returns a PAIR, not a bare id. ``module_id`` is ``r{row}m{index_in_row}``
+    — an index into a crop grid — so it is meaningless without the grid that
+    produced it. Carrying one without the other is what lets a re-keyed grid
+    re-point a label silently.
     """
     data = _read_json(Path(site_dir) / "analysis" / "solar_detections.json")
     if not isinstance(data, list):
@@ -864,7 +870,8 @@ def module_ids_by_detection(site_dir: str | Path) -> dict[str, str]:
             continue
         did, mid = rec.get("detection_id"), rec.get("module_id")
         if did and mid:
-            out[str(did)] = str(mid)
+            gv = rec.get("crop_grid_version")
+            out[str(did)] = (str(mid), str(gv) if gv else None)
     return out
 
 
@@ -887,14 +894,31 @@ def stamp_module_ids(adjudications: dict, index: dict) -> dict:
     module the operator was LOOKING AT; a later detect run that re-keys the crop
     grid (the pending registration fix does exactly that) must not silently
     rewrite that history.
+
+    `crop_grid_version` rides alongside and is protected the same way: it is the
+    grid that gave `module_id` its meaning, and `tnv.verdicts` compares it before
+    trusting the fallback. Stamped together, because a module id whose grid is
+    unknown is exactly the state this pair exists to prevent.
     """
     out = {}
     for did, rec in (adjudications or {}).items():
         rec = dict(rec) if isinstance(rec, dict) else rec
         if isinstance(rec, dict) and not rec.get("module_id"):
-            mid = index.get(str(did))
-            if mid:
+            entry = index.get(str(did))
+            if entry:
+                # ⚠️ Refuse anything that is not the documented pair. A bare
+                # 2-character string would unpack into two characters SILENTLY,
+                # writing a one-letter module_id that still joins to nothing and
+                # reads as "stamped".
+                if not (isinstance(entry, tuple) and len(entry) == 2):
+                    raise TypeError(
+                        "module id index must map detection_id -> "
+                        "(module_id, crop_grid_version); got "
+                        f"{entry!r} for {did!r}")
+                mid, gv = entry
                 rec["module_id"] = mid
+                if gv and not rec.get("crop_grid_version"):
+                    rec["crop_grid_version"] = gv
         out[did] = rec
     return out
 
