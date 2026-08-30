@@ -200,8 +200,11 @@ def test_the_run_creates_the_sink_passes_it_and_summarises_it():
     src = inspect.getsource(td)
     assert "lattice_sink=lattice_samples" in src, (
         "the run does not pass its sink to the detector")
-    assert '"lattice_check": _summarize_lattice(lattice_samples)' in src, (
+    assert '"lattice_check": _summarize_lattice(' in src, (
         "the collected samples never reach the run summary")
+    assert "_gsd_calibration_from_cfg(cfg))" in src, (
+        "the summary is built without the calibration, so factor_raw cannot be "
+        "computed and a corrected site hides its altitude-reference error")
 
 
 def test_the_run_summary_reports_no_verdict_rather_than_agreement():
@@ -230,3 +233,53 @@ def test_measuring_a_frame_with_no_gsd_yields_nothing_not_a_guess():
     blank = np.zeros((64, 64), dtype=np.uint8)
     assert measure_row_periods(blank, blank.astype(float), None) == []
     assert measure_row_periods(blank, blank.astype(float), 0.03) == []
+
+
+# --------------------------------------------------------------------------
+# 7. ⭐ factor_raw — the altitude reference stays auditable after correction
+#
+# On the site a calibration was FITTED to, `factor` equals 1 by construction,
+# so a quiet check there is not independent evidence that the barometric zero
+# is good. factor_raw divides the calibration back out and keeps reporting it.
+# --------------------------------------------------------------------------
+def test_a_calibrated_site_still_reports_its_raw_altitude_error():
+    from tnv.detect import _summarize_lattice
+
+    # block 087 as it now runs: expected computed with the calibrated gsd
+    r = _summarize_lattice([(37.63, 37.49)] * 200, 0.894)
+    assert r["disagrees"] is False, "the correction is holding, so no disagreement"
+    assert r["factor_raw"] == pytest.approx(1.123, abs=0.01), (
+        "the ~12% altitude-reference error was absorbed by the calibration and "
+        "is no longer visible anywhere")
+    assert r["raw_altitude_reference_suspect"] is True
+
+
+def test_a_healthy_site_is_clean_on_both_factors():
+    from tnv.detect import _summarize_lattice
+
+    r = _summarize_lattice([(37.63, 37.55)] * 200, 1.0)
+    assert r["disagrees"] is False
+    assert r["raw_altitude_reference_suspect"] is False
+    assert r["factor_raw"] == pytest.approx(r["factor"])
+
+
+def test_an_uncalibrated_site_reports_no_raw_factor_rather_than_a_fake_one():
+    """No calibration means factor IS the raw factor; inventing a second field
+    equal to the first would imply an audit that did not happen."""
+    from tnv.detect import _summarize_lattice
+
+    r = _summarize_lattice([(37.63, 33.52)] * 200)
+    assert "factor_raw" not in r and "raw_altitude_reference_suspect" not in r
+
+
+def test_a_wrong_calibration_still_trips_the_main_check():
+    """⭐ Refutes the review claim that the check goes quiet on a bad
+    calibration. Measured: over- and under-correction both land outside the
+    floor, because the measured pitch in PIXELS is fixed by the image."""
+    from tnv.lattice_check import assess_lattice
+
+    measured, expected_true = 37.63, 37.49          # correctly calibrated
+    for bad_cal, truth in ((0.80, 0.894), (0.95, 0.894)):
+        scale = bad_cal / truth
+        r = assess_lattice([measured] * 200, [expected_true / scale] * 200)
+        assert r.disagrees, f"calibration {bad_cal} should not have passed"

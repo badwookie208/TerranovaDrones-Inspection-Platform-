@@ -362,7 +362,8 @@ def _module_dims_from_cfg(cfg: dict,
     return resolve_module_dims(arr, site_dir)
 
 
-def _summarize_lattice(samples: "list[tuple[float, float]]") -> "dict | None":
+def _summarize_lattice(samples: "list[tuple[float, float]]",
+                       gsd_calibration: "float | None" = None) -> "dict | None":
     """Run the lattice self-check over a run's collected row periods.
 
     Warns loudly on a disagreement and returns the numbers for the summary. It
@@ -384,11 +385,46 @@ def _summarize_lattice(samples: "list[tuple[float, float]]") -> "dict | None":
         return None
     if result is None:
         return None
+    out = result.as_dict()
+
+    # ⭐ factor_RAW: the same comparison against the UNCALIBRATED GSD.
+    #
+    # `factor` above is measured against the gsd the run actually used, which on
+    # a calibrated site already carries `gsd_calibration`. That is the right
+    # number for "is this run's geometry sound", and it does still fire on a
+    # WRONG calibration (measured: cal 0.80 -> 0.898, cal 0.95 -> 1.067, both
+    # outside the floor). But on the site the calibration was FITTED to, it
+    # equals 1 by construction, so a quiet check there is not independent
+    # evidence that the altitude reference is good -- only that the correction
+    # for it is self-consistent.
+    #
+    # factor_raw divides that back out. It audits the ALTITUDE REFERENCE itself
+    # and keeps reading ~1.12 on the 2026-08-11 sortie however well calibrated
+    # the run is, so a barometric zero that drifts again is visible instead of
+    # being absorbed. It needs no re-measurement: the factor scales linearly
+    # with the gsd, so factor_raw = factor / calibration.
+    from tnv.lattice_check import MATERIAL_DISCREPANCY
+    from ml.inference.solar.thermal.module_crops import normalised_gsd_calibration
+
+    cal = normalised_gsd_calibration(gsd_calibration)
+    if cal:
+        out["gsd_calibration"] = round(float(cal), 4)
+        out["factor_raw"] = round(result.factor / float(cal), 5)
+        out["raw_altitude_reference_suspect"] = bool(
+            abs(out["factor_raw"] - 1.0) > MATERIAL_DISCREPANCY)
+
     if result.disagrees:
         logger.warning("%s", result.message)
+    elif out.get("raw_altitude_reference_suspect"):
+        logger.warning(
+            "lattice self-check: this run AGREES with the datasheet (%.4f) only "
+            "because gsd_calibration=%.3f is applied; the uncalibrated geometry "
+            "is off by %.1f%%. The correction is holding, the altitude reference "
+            "underneath it is not.",
+            result.factor, cal, abs(out["factor_raw"] - 1.0) * 100.0)
     else:
         logger.info("%s", result.message)
-    return result.as_dict()
+    return out
 
 
 def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
@@ -2312,7 +2348,8 @@ def _run_detect_body(
         # one, and a ~11% GSD error survived six weeks because of it. Absent
         # (None) means NO VERDICT -- too few rows, or no module declared -- and
         # must never be read as agreement.
-        "lattice_check": _summarize_lattice(lattice_samples),
+        "lattice_check": _summarize_lattice(
+            lattice_samples, _gsd_calibration_from_cfg(cfg)),
         # ABSOLUTE temperature, retained at last. Run-level here (small, always
         # read); per-frame rows in analysis/scene_temperatures.json. Everything
         # else in this summary is a ΔT or a count, which is exactly why the
