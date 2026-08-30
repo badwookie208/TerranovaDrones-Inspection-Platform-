@@ -1,6 +1,14 @@
 # Stamp the crop grid, and make the verdict join refuse across versions
 
-**Status:** ✅ **SHIPPED** 2026-08-28 (`e153d732`, `9bf35ee5`, `771475a9`).
+**Status:** ✅ **SHIPPED** 2026-08-28 as `e153d732`, `9bf35ee5`, `771475a9` —
+⚠️ **those SHAs are LOCAL-ONLY and are not on `origin`.** They sat unpushed on a
+local `main` until 2026-08-30, when a branch cut from that local `main` carried
+them into #740 and the squash merge collapsed all four commits plus #740's own
+into **`264a66d1`**, whose message describes only the GSD calibration. The
+CONTENT is intact (`git diff 264a66d1 <local main + #740>` was empty); only the
+history is merged. 🔑 Cite `264a66d1` for this arc, not the four SHAs above.
+🔑 And verify a branch's range against `origin/main`, never the local ref —
+`git log main..HEAD` read a `main` that was four commits behind the remote.
 The prerequisite for the registration fix — no grid change can land before it.
 **Date:** 2026-08-28
 **Domain:** `ml/inference/solar/thermal/module_crops.py`,
@@ -124,7 +132,7 @@ earlier:
 
 ⇒ **"1.0.0" denotes the PRE-#728 grid**, which is what every existing
 adjudication was recorded against, and the running grid must not share that
-number. Fixed in `9bf35ee5` by bumping to **1.1.0**.
+number. Fixed by bumping to **1.1.0** (`9bf35ee5`, local-only; see Status).
 
 🔑 The guard that catches this pins to the **live constant**, not a literal: a
 test written against `"cropgrid-1.0.0+..."` passes no matter what the code
@@ -136,7 +144,7 @@ With 1.1.0 and 0 of 1,425 adjudications stamped, the next detect+analyse refuses
 **every** verdict on block 087. That is correct. But `matched = 0` is precisely
 what a site nobody has adjudicated produces, and `skipped_stale_grid` was written
 by one line and **read by nothing** — no log, no warning, no gate. Fixed in
-`771475a9`: a `stale_grid_wholesale` flag, WARNING on any refusal, ERROR when
+`771475a9` (local-only; see Status): a `stale_grid_wholesale` flag, WARNING on any refusal, ERROR when
 total, both naming the backfill as the remedy.
 
 ## Tests — each verified RED before its fix

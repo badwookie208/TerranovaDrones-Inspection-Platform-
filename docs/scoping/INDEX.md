@@ -57,7 +57,7 @@ here had already refuted two weeks earlier.
 - [`gsd-per-sortie-calibration-2026-08-30.md`](gsd-per-sortie-calibration-2026-08-30.md) — **modulewidthm = 1.13 was 12.8% too big, and the GSD is per-sortie**
   - ✅ SHIPPED 2026-08-30, in two PRs — the mechanism (a strict no-op) then the values.
 - [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md) — **Stamp the crop grid, and make the verdict join refuse across versions**
-  - ✅ SHIPPED 2026-08-28 (e153d732, 9bf35ee5, 771475a9). The prerequisite for the registration fix — no grid change can land before it.
+  - ✅ SHIPPED 2026-08-28 as e153d732, 9bf35ee5, 771475a9 — ⚠️ those SHAs are LOCAL-ONLY and are not on origin. They sat unpushed on a local main until 2026-08-30, when a branch cut from that lo…
 - [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — **What a competitor's deliverable actually contains, and what it changes**
   - ANALYSIS, complete. No code proposed here; it reprioritises two arcs already scoped and supplies evidence for decisions already owed.
 - [`presigned-object-urls-2026-08-12.md`](presigned-object-urls-2026-08-12.md) — **Presigned object URLs — stop serving customer deliverables from a public bucket**
