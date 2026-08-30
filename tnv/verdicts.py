@@ -453,8 +453,12 @@ def apply_verdicts(
             "%d of %d operator verdict(s) were REFUSED: recorded against a "
             "different crop grid, and module_id is a position in a grid so the "
             "same key names different modules across a re-key.%s "
-            "Run scripts/backfill_adjudication_module_ids.py to stamp them, or "
-            "re-adjudicate. They are NOT in this deliverable.",
+            "REMEDY: scripts/backfill_adjudication_module_ids.py helps ONLY "
+            "verdicts carrying no version yet - it is idempotent and will not "
+            "touch one already stamped. Where both versions are present and "
+            "DIFFER, the grid genuinely moved and the verdicts must be "
+            "RE-ADJUDICATED; running the backfill will report 0 stamped and "
+            "change nothing. They are NOT in this deliverable.",
             overlay.skipped_stale_grid, overlay.loaded,
             " EVERY verdict was refused - this deliverable carries NO operator "
             "judgements at all." if overlay.stale_grid_wholesale else "",

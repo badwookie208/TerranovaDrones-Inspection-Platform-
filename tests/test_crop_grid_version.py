@@ -450,3 +450,18 @@ def test_an_implausible_gap_falls_back_to_the_constant(bad):
 
     assert derive_pitch_px([], (1.002, 2.008), 0.027, bad) == \
         derive_pitch_px([], (1.002, 2.008), 0.027)
+
+
+def test_the_wholesale_refusal_does_not_dead_end_the_operator():
+    """⚠️ The message used to offer the backfill as the first remedy. That is
+    right for an IDENTITY re-key, where the backfill fills verdicts carrying no
+    version — and wrong for a CONTENT change like the 2026-08-30 inset move,
+    where every verdict is already stamped and the backfill reports 0 and
+    changes nothing. An operator following it would be stuck."""
+    import inspect
+
+    from tnv import verdicts
+
+    src = inspect.getsource(verdicts)
+    assert "helps ONLY" in src and "RE-ADJUDICATED" in src, (
+        "the refusal offers a remedy that cannot work on a version MISMATCH")
