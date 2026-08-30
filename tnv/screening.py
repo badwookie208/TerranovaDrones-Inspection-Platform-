@@ -37,6 +37,7 @@ double-gated server-side, and a screening pilot does not need that door opened.
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
@@ -177,6 +178,27 @@ def assert_deliverable_stage(entries: Sequence["ScreeningEntry"]) -> None:
             )
 
 
+def _load_class_config() -> dict:
+    """``[anomaly_classes]`` from ``config/iec_thresholds.toml``, or ``{}``.
+
+    Walks up from this file exactly as ``tnv.detect._load_iec_thresholds`` does.
+    Returns ``{}`` on any failure — and :func:`rank_confirmed` treats an empty
+    config as "cannot classify", which means it cannot apply the Reject guard
+    and says so, rather than silently letting everything through.
+    """
+    import tomllib
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        cfg_path = parent / "config" / "iec_thresholds.toml"
+        if cfg_path.is_file():
+            try:
+                with open(cfg_path, "rb") as f:
+                    return (tomllib.load(f) or {}).get("anomaly_classes", {}) or {}
+            except (OSError, tomllib.TOMLDecodeError):
+                return {}
+    return {}
+
+
 def rank_confirmed(
     adjudications: dict,
     detections: dict,
@@ -184,6 +206,7 @@ def rank_confirmed(
     *,
     top_n: int,
     max_fabricated_fraction: Optional[float] = None,
+    class_config: Optional[dict] = None,
 ) -> list:
     """The top ``top_n`` CONFIRMED findings, most-likely-real first.
 
@@ -201,8 +224,10 @@ def rank_confirmed(
     means unmeasured, and unmeasured entries are KEPT: the field postdates most
     existing adjudications, and dropping them all would empty the list.
     """
+    classes = _load_class_config() if class_config is None else class_config
     eligible = []
     stage_withheld = 0
+    reject_class_withheld = 0
     for did, verdict in adjudications.items():
         if verdict.get("verdict") != "confirmed":
             continue
@@ -216,6 +241,24 @@ def rank_confirmed(
         # not a gate.
         if not is_deliverable_stage(det.get("model_version")):
             stage_withheld += 1
+            continue
+        # 🔴 A CONFIRMED REJECT-SEVERITY CLASS IS NOT A FINDING.
+        #
+        # `reflection_artifact` is labelled "Reflection artifact (FALSE
+        # POSITIVE)" with the action "Discard from punch-list", and the operator
+        # picker offers it as a confirm class -- so "confirmed: it IS a
+        # reflection" is a natural reading of the button. `tnv.verdicts` already
+        # refuses these (`ambiguous_reject_confirmations`); this module did not,
+        # and it is the one that writes a document whose whole claim is that a
+        # human stood behind every line.
+        #
+        # Measured 2026-08-30 on block 087: 18 of 488 entries, at ranks 465-488.
+        # Latent only because unscored/high-score entries sort last -- a sort
+        # order and not a gate, the same distinction the stage check above was
+        # added to fix.
+        vcfg = classes.get(str(verdict.get("verdict_class") or ""))
+        if vcfg and str(vcfg.get("severity", "")).lower() == "reject":
+            reject_class_withheld += 1
             continue
         if max_fabricated_fraction is not None:
             frac = det.get("crop_fabricated_fraction")
@@ -241,6 +284,26 @@ def rank_confirmed(
             "component's constants were chosen to make a measurement, not to "
             "ship. %d remain eligible.",
             stage_withheld, sorted(DELIVERABLE_STAGES), len(eligible),
+        )
+
+    if reject_class_withheld:
+        # Loud for the same reason `stage_withheld` is: findings WERE confirmed
+        # and then withheld, which is a different statement from "nothing was
+        # confirmed". The count stays out of the customer document.
+        logger.warning(
+            "%d confirmed finding(s) withheld from the screening export: their "
+            "verdict class carries severity 'Reject' in config/iec_thresholds."
+            "toml, i.e. the class the operator confirmed is defined as a FALSE "
+            "POSITIVE. The substance is a rejection; only the button was wrong. "
+            "The durable fix is to remove those classes from the confirm-class "
+            "picker and re-adjudicate them.",
+            reject_class_withheld,
+        )
+    if not classes:
+        logger.warning(
+            "no [anomaly_classes] config was found, so confirmed findings could "
+            "not be checked against their class severity; a Reject-severity "
+            "class would pass through unnoticed",
         )
 
     out = []
@@ -387,3 +450,126 @@ __all__ = [
     "render_screening_report",
     "write_screening_export",
 ]
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+#: How many confirmed findings a screening export carries by default. The
+#: deliverable is a TRIAGE list, not a census — the whole point is that it is
+#: short enough for a crew to work through. Overridable per run.
+DEFAULT_TOP_N = 150
+
+
+def _classes_not_screened(class_config: dict, anomalies: dict,
+                          entries: "Sequence[ScreeningEntry]" = ()) -> list[str]:
+    """Configured classes this run produced NOTHING for.
+
+    🔑 The report's scope statement must be built from the TAXONOMY minus what
+    was produced, never from a Counter over the records that exist. A class with
+    no producer at all appears in neither the delivered nor the withheld list,
+    so counting records makes the classes the platform cannot see the ones it
+    never mentions — the absence rendering as "fine" again.
+
+    Reject-severity classes are left out: "we did not look for false positives"
+    is not a scope limitation a customer needs told.
+
+    ⚠️ A class an operator ASSIGNED is also excluded, even where the model has no
+    producer for it. Caught by reading the first real export: the detector never
+    emits `bypass_diode`, so the taxonomy check correctly listed it as not
+    screened — while 42 entries below carried it as an operator verdict class,
+    and the document contradicted itself on the same page. The scope line has to
+    mean "not screened for AND not in this list", which is what a reader takes
+    it to mean.
+    """
+    produced = {str(a.get("class_slug")) for a in anomalies.values()
+                if isinstance(a, dict) and a.get("class_slug")}
+    produced |= {str(e.verdict_class) for e in entries if e.verdict_class}
+    out = []
+    for slug, cfg in (class_config or {}).items():
+        if not isinstance(cfg, dict):
+            continue
+        if str(cfg.get("severity", "")).lower() == "reject":
+            continue
+        if slug not in produced:
+            out.append(str(cfg.get("label") or slug))
+    return sorted(out)
+
+
+def cli(argv: "Optional[Sequence[str]]" = None) -> int:
+    """``tnv screening <site_dir>`` — write the human-confirmed triage export.
+
+    🔴 This module shipped fully tested with NO caller: absent from the launcher
+    table, from `bin/`, and from every GUI panel, so no screening export had
+    ever been produced. It is also the one artefact the platform can honestly
+    sell today, because it makes a narrower claim than the census report — every
+    line human-confirmed, no count, no dollar figure.
+    """
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(
+        prog="python -m tnv screening",
+        description=("Write the human-confirmed screening (triage) export for a "
+                     "site. Ranked most-likely-real first; states what was not "
+                     "screened; carries no count and no dollar figure."))
+    ap.add_argument("site_dir", type=Path)
+    ap.add_argument("--top-n", type=int, default=DEFAULT_TOP_N,
+                    help=f"how many confirmed findings to carry (default {DEFAULT_TOP_N})")
+    ap.add_argument("--max-fabricated-fraction", type=float, default=None,
+                    help=("drop entries whose module crop was more than this "
+                          "fraction invented by the warp's edge smear"))
+    args = ap.parse_args(list(argv) if argv is not None else None)
+
+    site_dir = args.site_dir
+    analysis = site_dir / "analysis"
+    try:
+        import tomllib
+        with open(site_dir / "site.toml", "rb") as f:
+            site_cfg = tomllib.load(f)
+        adjudications = json.loads(
+            (site_dir / "review_queue" / "adjudications.json").read_text(
+                encoding="utf-8")).get("adjudications", {})
+        detections = {r["detection_id"]: r for r in json.loads(
+            (analysis / "solar_detections.json").read_text(encoding="utf-8"))}
+        anomalies = {a["id"]: a for a in json.loads(
+            (analysis / "anomalies.json").read_text(encoding="utf-8"))}
+    except (OSError, KeyError, ValueError) as exc:
+        print(f"tnv screening: cannot read {site_dir}: {exc}", file=sys.stderr)
+        return 2
+
+    classes = _load_class_config()
+    entries = rank_confirmed(
+        adjudications, detections, anomalies,
+        top_n=args.top_n,
+        max_fabricated_fraction=args.max_fabricated_fraction,
+        class_config=classes,
+    )
+    if not entries:
+        # ⚠️ NOT an error, and NOT rendered as a clean bill. Nothing was
+        # confirmed that is eligible; that is a statement about how much review
+        # has happened, not about the array.
+        print("tnv screening: no eligible confirmed findings — nothing written. "
+              "This says the review queue has not produced confirmations at a "
+              "deliverable model stage; it does not say the array is healthy.",
+              file=sys.stderr)
+        return 1
+
+    out = write_screening_export(
+        site_dir, entries,
+        site_name=str(site_cfg.get("site", {}).get("name")
+                      or site_cfg.get("site", {}).get("short_id") or site_dir.name),
+        flight_date=str(site_cfg.get("flight", {}).get("date") or "unrecorded"),
+        not_looked_for=_classes_not_screened(classes, anomalies, entries),
+        # 🔑 How much review HAPPENED, not how much was found. A count from an
+        # adjudicated subset measures the former and is routinely misread as the
+        # latter.
+        reviewed_count=len(adjudications),
+    )
+    print(f"tnv screening: wrote {out} ({len(entries)} confirmed finding(s))")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(cli())
