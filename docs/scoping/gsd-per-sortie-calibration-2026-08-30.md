@@ -158,9 +158,22 @@ Eleven tests, each verified RED by mutation.
 * `tnv.cluster.MODULE_WIDTH_M` / `module_crops.MODULE_SHORT_M` remain the
   IRSAD-derived platform globals for a **different site**. Deliberately
   untouched.
-* ⭐ **The permanent fix is not a per-site constant.** The M3T carries a laser
-  rangefinder (`LRFStatus Normal`, `LRFTargetDistance 0.000` — fitted, switched
-  off) that would give true range per frame. And once a site records its module
+* ⛔ **CORRECTED 2026-08-30: the "switched-off laser rangefinder" was my error.**
+  This memo originally proposed enabling the M3T's LRF as the permanent fix, on
+  the strength of `LRFStatus="Normal"` in the XMP. **The M3E/M3T has no laser
+  rangefinder** — DJI ships LRF hardware on the M30/M30T, M300/M350 and
+  Matrice 4T; the Mavic 3 Enterprise line carries a short-range infrared/vision
+  sensor for obstacle avoidance (~0.3–18 m down), which is neither survey-grade
+  nor usable at a 20 m mapping altitude. The LRF XMP block is written across the
+  Enterprise camera line regardless of hardware: measured over 360 frames from
+  three flights on two dates, `LRFStatus` is `"Normal"` on every one and
+  `LRFTargetDistance`/`Lat`/`Lon`/`Alt` are exactly `0.000` on every one.
+  🔑 **I read a field NAME as a hardware inventory.** "Normal" beside four
+  zeroes is the not-equipped sentinel, and in any case an all-zero field was
+  never evidence the hardware was there — only that it had produced nothing.
+  ⏭️ Ranging remains the right permanent fix; it needs an LRF-equipped airframe,
+  not a settings change. Verify in DJI Pilot 2 (does this airframe expose
+  laser ranging / PinPoint?) before planning around it. And once a site records its module
   MODEL, the module lattice is a free ruler in every frame, so each flight can
   check its own GSD.
 

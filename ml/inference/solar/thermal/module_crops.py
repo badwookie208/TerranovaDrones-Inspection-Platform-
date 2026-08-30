@@ -483,6 +483,56 @@ def estimate_row_period_px(
     return float(k + lo), float(window[k])
 
 
+def measure_row_periods(mask: "np.ndarray",
+                        image: "np.ndarray",
+                        gsd_m_per_px: Optional[float],
+                        module_dims: Optional[tuple[float, float]] = None,
+                        module_gap_m: Optional[float] = None,
+                        ) -> "list[tuple[float, float]]":
+    """``(measured_period_px, expected_period_px)`` per plausible row.
+
+    The raw material for the lattice self-check (:mod:`tnv.lattice_check`): the
+    along-row module pitch is a fact about the hardware, so measuring it and
+    dividing by what the declared module predicts audits the GSD on every
+    flight, for free, from frames already in memory.
+
+    ``expected`` is returned PER ROW rather than once per flight because it
+    depends on the frame's GSD, which moves with altitude — a single scalar
+    would average across a climb.
+
+    Returns ``[]`` when there is no GSD (nothing to compare against), no
+    plausible row, or no period stands out. 🔑 Empty is "nothing measured", and
+    the caller must not read it as agreement.
+
+    ⚠️ ``estimate_row_period_px`` reads ~1.4% below two independent methods on
+    the same frames; the offset is roughly constant and documented in
+    :mod:`tnv.lattice_check`, whose floor absorbs it.
+    """
+    if not gsd_m_per_px or gsd_m_per_px <= 0:
+        return []
+    rects = plausible_rows(_row_rects(mask), gsd_m_per_px)
+    expected = derive_pitch_px(rects, module_dims, gsd_m_per_px, module_gap_m)
+    if not rects or not expected or expected <= 0:
+        return []
+    out: list[tuple[float, float]] = []
+    for (cx, cy), (w, h), ang in rects:
+        long_px, short_px = (w, h) if w >= h else (h, w)
+        angle = ang if w >= h else ang + 90.0
+        try:
+            profile = sample_row_profile(image, (cx, cy), long_px, short_px, angle)
+            period, _confidence = estimate_row_period_px(profile, expected)
+        except Exception:  # pragma: no cover - a diagnostic must never sink a run
+            logger.debug("row period measurement failed", exc_info=True)
+            continue
+        # ⛔ The confidence is deliberately NOT used as a gate: this module
+        # records that it detects low-frequency power rather than periodicity
+        # (a plain +2 K gradient scores 0.925). The self-check's own statistics
+        # do the filtering instead.
+        if period and period > 0:
+            out.append((float(period), float(expected)))
+    return out
+
+
 def derive_pitch_px(rects: list[tuple],
                     module_dims: Optional[tuple[float, float]] = None,
                     gsd_m_per_px: Optional[float] = None,
@@ -805,6 +855,7 @@ __all__ = [
     "module_crops_from_mask",
     "MODULE_GAP_M",
     "derive_pitch_px",
+    "measure_row_periods",
     "plausible_rows",
     "estimate_row_period_px",
     "estimate_row_phase_px",
