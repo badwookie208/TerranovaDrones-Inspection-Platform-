@@ -103,6 +103,20 @@ def queue_sort_key(item: "ReviewItem") -> tuple:
     """Ordering for the review queue. PUBLIC so tests exercise the shipped key
     rather than a copy of it that can drift."""
     return (
+        # 🔴 DELIVERED FIRST, ahead of every other term.
+        #
+        # Measured 2026-08-30: the three findings carrying 100% of block 087's
+        # delivered value were absent from a 150-item queue drawn from 5,837
+        # detections, so no operator was ever asked about them. They came from
+        # the `uniform` head, which the artifact rejector is expressly forbidden
+        # to score -- so `artifact_score is None` was True, and True sorts LAST.
+        #
+        # 🔑 The ordering buried the delivered population BECAUSE it is the one
+        # the ranker cannot score. That is the same shape as the monitor-tier
+        # bug documented in DEPRIORITIZED_CLASSES below, which hid for as long
+        # as the ordering happened to correlate with the missing filter. Here
+        # "unscoreable" correlated with "the only findings a customer sees".
+        not item.delivered,
         item.class_slug in DEPRIORITIZED_CLASSES,
         item.artifact_score is None,
         item.artifact_score if item.artifact_score is not None else 0.0,
@@ -185,6 +199,12 @@ class ReviewItem:
     baseline_temp_c: Optional[float] = None
     pattern_hint: Optional[str] = None
     model_version: Optional[str] = None
+    #: True when this finding REACHED THE CUSTOMER (not withheld). It sorts to
+    #: the top of the queue: a delivered finding is the only one whose
+    #: correctness anyone outside this building is exposed to, so it is the most
+    #: valuable thing an operator can spend a verdict on, not the least.
+    delivered: bool = False
+
     head_key: Optional[str] = None
     #: Which sub-string band the geometry rule measured — "one_third",
     #: "two_thirds" or "half_cut" — on `head_key="submodule"` items only.
@@ -459,6 +479,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
     sd = enrich.get(did, {})
     return ReviewItem(
         detection_id=did,
+        delivered=not bool(anom.get("withheld_from_deliverable")),
         delta_t_c=_to_float(anom.get("delta_t_c")) or 0.0,
         lat=_to_float(anom.get("lat")),
         lon=_to_float(anom.get("lon")),

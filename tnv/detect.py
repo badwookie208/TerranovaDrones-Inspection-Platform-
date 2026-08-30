@@ -2068,12 +2068,23 @@ def _run_detect_body(
                 uniform_observations, uniform_frame_medians
             )
             uniform_summary = u_summary.to_dict()
+            from ml.inference.solar.thermal.module_crops import (
+                crop_grid_version as _crop_grid_version,
+            )
+
             u_dets = to_detections(
                 anomalies,
                 tenant_id=tenant_id, mission_id=mission_id, site_id=site_id,
                 source_type=source_type, model_version=uniform_mv,
                 extraction_provenance={**uniform_provenance,
                                        "model_version": uniform_mv},
+                # The uniform head now emits a module_id, so it must emit the
+                # grid that gives it meaning -- same components the hotspot path
+                # stamps, resolved from the same site config.
+                crop_grid_version=_crop_grid_version(
+                    _module_dims_from_cfg(cfg, site_dir),
+                    _gsd_calibration_from_cfg(cfg),
+                    _module_gap_from_cfg(cfg)),
             )
             rich_records.extend(u_dets)
             for d in u_dets:
