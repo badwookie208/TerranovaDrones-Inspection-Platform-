@@ -510,8 +510,26 @@ def _load_cmms_summary(site_dir: Path) -> dict:
 
 
 def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
-    """Best-effort anomalies.json read. Empty list on any failure
-    so an empty-inspection webhook still POSTs cleanly."""
+    """Best-effort anomalies.json read, WITHHELD FINDINGS EXCLUDED.
+
+    Empty list on any failure so an empty-inspection webhook still POSTs
+    cleanly.
+
+    🔴 The filter was missing here until 2026-08-30, and this is an OUTBOUND
+    PUSH into the customer's maintenance system -- a work order per anomaly, not
+    a file sitting in a directory. On block 087 it would have posted all 5,837
+    records where the deliverable reports 3, including 4,286 monitor-tier
+    findings the platform explicitly does not consider reportable.
+
+    `tnv.report`, `tnv.customer_portal` and the YoY panel all filter; this was
+    the fourth reader of the same file and the only one whose output leaves the
+    building automatically.
+
+    ⚠️ SEPARATE, STILL OPEN: this webhook has no PUBLISHABILITY gate either.
+    `ship.py`'s only `unpublishable` check guards `_publish_to_cloud`, so an
+    undeliverable run can still raise CMMS work orders. That is a delivery-policy
+    change rather than a leak fix and is left for an explicit decision.
+    """
     import json
     path = site_dir / "analysis" / "anomalies.json"
     if not path.is_file():
@@ -521,7 +539,10 @@ def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return []
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    return [a for a in data
+            if isinstance(a, dict) and not a.get("withheld_from_deliverable")]
 
 
 # ---------------------------------------------------------------------------
