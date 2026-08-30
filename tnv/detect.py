@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from tnv.module_profiles import ModuleProfileConflict, resolve_module_dims
 from thermography.extract.solar import (
     ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
     SolarAmbient,
@@ -329,27 +330,35 @@ def _gsd_calibration_from_cfg(cfg: dict) -> "float | None":
     return normalised_gsd_calibration(arr.get("gsd_calibration"))
 
 
-def _module_dims_from_cfg(cfg: dict) -> "tuple[float, float] | None":
-    """``(module_width_m, module_length_m)`` from ``[array]``, or ``None``.
+def _module_dims_from_cfg(cfg: dict,
+                          site_dir: "Path | None" = None,
+                          ) -> "tuple[float, float] | None":
+    """``(module_width_m, module_length_m)`` for this site, or ``None``.
+
+    Resolves through :func:`tnv.module_profiles.resolve_module_dims`, so
+    ``[array].module_model`` takes the dimensions from the module's DATASHEET
+    rather than from a number somebody inferred. Explicit ``module_width_m`` /
+    ``module_length_m`` still work unchanged when no model is declared.
 
     🔴 NOT a cosmetic knob. The RATIO of these two drives the pitch that
     subdivides a panel row into modules, so it determines ``module_key`` ->
     ``module_id`` -> the review queue's adjudication re-key. Measured
     2026-08-18: a 0.088% ratio change re-indexed modules on 1 of 60 block-087
-    frames, silently re-pointing labels at different modules. Changing these for
-    a site that already has adjudications invalidates them.
+    frames, silently re-pointing labels at different modules.
 
-    ``None`` (absent or unusable) leaves the ML layer on its platform constants,
-    so a site without ``[array]`` behaves exactly as before.
+    ⚠️ **Raises** :class:`~tnv.module_profiles.ModuleProfileConflict` when a
+    site declares BOTH a model and dimensions that contradict it. That is the
+    one non-fail-soft path here and it is deliberate: silently preferring one
+    source would move labels onto different glass and report success. No
+    existing site can trip it — ``module_model`` is a new key.
+
+    ``None`` (absent or unusable) leaves the ML layer on its platform
+    constants, so a site without ``[array]`` behaves exactly as before.
     """
     arr = cfg.get("array") if isinstance(cfg, dict) else None
     if not isinstance(arr, dict):
         return None
-    w, l = arr.get("module_width_m"), arr.get("module_length_m")
-    ok = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    if not (ok(w) and ok(l)):
-        return None
-    return float(w), float(l)
+    return resolve_module_dims(arr, site_dir)
 
 
 def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
@@ -1854,7 +1863,7 @@ def _run_detect_body(
                 extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails",
                 module_sink=_frame_modules,
                 coverage_sink=coverage_frames,
-                module_dims=_module_dims_from_cfg(cfg),
+                module_dims=_module_dims_from_cfg(cfg, site_dir),
                 gsd_calibration=_gsd_calibration_from_cfg(cfg),
                 module_gap_m=_module_gap_from_cfg(cfg),
             )
