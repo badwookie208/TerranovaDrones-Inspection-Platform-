@@ -120,6 +120,24 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
         site_cfg = tomllib.load(f)
     with open(site_dir / "analysis" / "anomalies.json", encoding="utf-8") as f:
         raw_anomalies = json.load(f)
+
+    # 🔴 WITHHELD FINDINGS DO NOT GO IN THE PORTAL, for the same reason they do
+    # not go in the PDF (`tnv.report`) or the punch-list exports or the YoY
+    # panel. This was the FOURTH consumer of anomalies.json and the only one
+    # without the filter: on block 087 it would have embedded all 5,837 records
+    # -- 4,286 of them monitor-tier -- inside a page whose own headline card,
+    # read from the same summary.json, says "3 anomalies identified".
+    #
+    # ⚠️ It is also the artefact that matters most. `tnv/delivery/ship.py`
+    # REQUIRES the portal HTML and treats the PDF as best-effort, so the fix that
+    # `tnv.report` already carries had been applied to the optional file and not
+    # the mandatory one.
+    #
+    # `.get(...)` so an anomalies.json written before the flag existed renders
+    # unchanged.
+    raw_anomalies = [a for a in raw_anomalies
+                     if isinstance(a, dict)
+                     and not a.get("withheld_from_deliverable")]
     with open(site_dir / "analysis" / "summary.json", encoding="utf-8") as f:
         summary = json.load(f)
 
@@ -191,7 +209,21 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
             site_dir, site_cfg, yoy_report, panel_kind="customer_portal"
         )
 
-    deliverable = site_dir / "deliverable"
+    # 🔴 The portal goes wherever the GATE says, exactly as the PDF and the
+    # punch-list exports do. Writing to deliverable/ unconditionally put the one
+    # artefact `ship.py` REQUIRES into the send-ready directory for a run two
+    # gates had classified as undeliverable -- while the optional PDF beside it
+    # was correctly quarantined.
+    #
+    # Imported from tnv.analyze rather than re-read here, on the same reasoning
+    # tnv.report gives: two code paths deciding this independently is what
+    # produced the split, and a second reader would drift the same way.
+    from tnv.analyze import _read_publishability
+
+    unpublishable, _reasons = _read_publishability(site_dir)
+    deliverable = site_dir / (
+        "deliverable_unpublishable" if unpublishable else "deliverable"
+    )
     deliverable.mkdir(parents=True, exist_ok=True)
     out_path = deliverable / f"{short_id}-customer-portal.html"
     out_path.write_text(html, encoding="utf-8")

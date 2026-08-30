@@ -272,6 +272,31 @@ def ship(
                 attachments=artifacts,
             )
     elif channel == "cmms_webhook":
+        # 🔴 PUBLISHABILITY GATE. Owner decision 2026-08-30.
+        #
+        # This channel reads `analysis/` directly and POSTs, so it is the one
+        # delivery path that never touches `deliverable/` and therefore never
+        # inherited the directory routing that protects the others: after the
+        # portal fix an unpublishable run leaves `deliverable/` empty and the
+        # email and signed_link channels fail at `_HTML_GLOB`. This one sailed
+        # past, raising a work order per anomaly in the customer's maintenance
+        # system for a run the platform had classified as undeliverable.
+        #
+        # ⚠️ It RAISES rather than skipping, unlike `_publish_to_cloud`, and the
+        # difference is deliberate: that step is best-effort and runs ALONGSIDE
+        # the primary channel, while this IS the primary channel -- a
+        # customer-chosen path that must succeed for `ship()` to report success.
+        # A silent skip here would return success having delivered nothing,
+        # which is the failure path producing the value that means fine.
+        _ds = _load_detect_summary(site_dir)
+        if bool(_ds.get("unpublishable")):
+            raise ValueError(
+                "ship: run is unpublishable, so the CMMS webhook is refused - "
+                "it would raise work orders in the customer's maintenance "
+                "system for findings the platform will not stand behind. "
+                "Reasons: %s"
+                % (_ds.get("unpublishable_reasons") or "unrecorded",))
+
         # CMMS webhook delivery (unscoped customer-value item).
         # POSTs a canonical Terra Inspection Result envelope to the
         # customer's CMMS endpoint with an HMAC signature. The
@@ -510,8 +535,27 @@ def _load_cmms_summary(site_dir: Path) -> dict:
 
 
 def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
-    """Best-effort anomalies.json read. Empty list on any failure
-    so an empty-inspection webhook still POSTs cleanly."""
+    """Best-effort anomalies.json read, WITHHELD FINDINGS EXCLUDED.
+
+    Empty list on any failure so an empty-inspection webhook still POSTs
+    cleanly.
+
+    🔴 The filter was missing here until 2026-08-30, and this is an OUTBOUND
+    PUSH into the customer's maintenance system -- a work order per anomaly, not
+    a file sitting in a directory. On block 087 it would have posted all 5,837
+    records where the deliverable reports 3, including 4,286 monitor-tier
+    findings the platform explicitly does not consider reportable.
+
+    `tnv.report`, `tnv.customer_portal` and the YoY panel all filter; this was
+    the fourth reader of the same file and the only one whose output leaves the
+    building automatically.
+
+    ⚠️ The publishability gate is SEPARATE and lives at the channel, not here:
+    an unpublishable run refuses the whole webhook rather than posting a
+    filtered subset of it (owner decision 2026-08-30). This filter still matters
+    on a PUBLISHABLE run that legitimately withheld some findings -- mixed
+    stages have been possible since 2026-08-06.
+    """
     import json
     path = site_dir / "analysis" / "anomalies.json"
     if not path.is_file():
@@ -521,7 +565,10 @@ def _load_cmms_anomalies(site_dir: Path) -> list[dict]:
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return []
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    return [a for a in data
+            if isinstance(a, dict) and not a.get("withheld_from_deliverable")]
 
 
 # ---------------------------------------------------------------------------
