@@ -268,3 +268,63 @@ n=8), favouring the EXIF value. Discounted on scatter and because it implies an
 unmanufacturable 198 mm cell, but not explained. **A tape measure on one module
 settles it in thirty seconds** and retires the `inferred_not_datasheet` flag that
 three separate findings now lean on.
+
+## 🔴 2026-08-30 — THE PRESCRIBED ORDER IS REFUTED. RE-MEASURED, DO NOT SHIP THE PHASE FIX.
+
+Every A/B above was taken with `module_width_m = 1.13` and an uncalibrated GSD.
+**Both moved on 2026-08-30** (#741 datasheet dims + calibration + gap, #742 the
+catalogue, #743 the self-check), so the ordering had to be re-derived rather
+than carried — the platform's own rule about re-opening what a corrected
+measurement decided.
+
+Re-run on 120 block-087 frames, 339 rows, with today's config
+(`1.002 x 2.008`, `gap 0.010`, `gsd_calibration 0.894`).
+⚠️ **Every arm scored on the SAME held-out half of each row** — the first pass
+scored the non-held-out arms on the whole row, which flattered them against a
+phase arm restricted to half the data. Script: `scripts/grid_ab_2026_08_30.py`.
+
+    grid                            n bnds   median |d|   within 2px
+    A  current (mask-snapped step)    2341        9.27        9.8%
+    B  physical pitch (config)        2341        9.93        9.4%
+    C  + phase, HELD OUT              2341       11.05        9.0%
+    R  random shift (baseline)        2341        9.43       10.6%
+
+⇒ **All four are indistinguishable from random, and random is nominally the
+best.** The held-out phase measures **−0.8 points**, against the **+2.1 [+1.4,
++2.8]** this memo records. That number does not reproduce under corrected
+dimensions.
+
+### The instrument was checked before the negative was believed
+
+| check | result | expected |
+|---|---|---|
+| detected boundary spacing | **36–37 px**, stable across a 4-point prominence/distance sweep | the real lattice, ~37.5 |
+| boundary depth | **5.34 K** | memo: 5.51 K |
+| profile length / mask long_side | **1.0010** | 1.0 — no unit mismatch |
+| best rigid (phase+period) fit, per row | **63–67% within 2 px** | memo ceiling 56.2% |
+
+The lattice is real, the ground truth is sound, and a correctly placed grid
+reaches **two thirds** — so the ~10% is a statement about the candidate grids,
+not about the signal.
+
+### What this means
+
+* ⛔ **Do not ship the "phase, gated" fix.** Its evidence does not survive the
+  corrected config. A half-row phase estimate is underpowered by construction
+  (this memo already records per-half fundamental SNR ~2.5 ⇒ best-case phase sd
+  1.7–2.4 px), and the measurement now agrees.
+* ✅ **The period half is already done** — not by fixing `step`, but by #741/#742
+  making `derive_pitch_px` correct at source. `step` still snaps to mask extent
+  and it no longer matters much: A and B differ by 0.4 points.
+* ⭐ **The ceiling is only reachable PER ROW**, by fitting phase *and* period —
+  and a per-row lattice fit is refuted above (per-row pitch scatters ±5% against
+  a pooled 1σ of 0.4%; the SNR gate does not select recoverable rows; split-half
+  scoring of a fitted period is circular).
+* ⇒ **The one route left with enough power is cross-frame phase pooling** (~25
+  looks per module at 80/80 overlap ⇒ ~5x phase-error reduction). That is the
+  2–4 week arc this memo already scoped, not a PR.
+
+🔑 The reusable half: **a fix whose evidence was measured against inputs that
+have since been corrected is not a fix, it is a leftover.** This one would have
+shipped a grid change that moves half the adjudicated crops for a measured
+*loss*.
