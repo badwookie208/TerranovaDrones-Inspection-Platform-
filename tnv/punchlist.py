@@ -66,6 +66,35 @@ KML_COLORS = {
 }
 
 
+#: 🔴 `confidence` IS NOT EXPORTED TO THE CUSTOMER, and must not be re-added.
+#:
+#: `tnv.classify._confidence_for` is a four-level heuristic -- 0.95 when a
+#: pattern hint matched and ΔT was in range, down to 0.40 -- and its docstring
+#: says so. The word "heuristic" never reached the customer: it was rendered as
+#: a bare number in a column headed "Confidence", which a reader takes as
+#: "95% likely correct".
+#:
+#: MEASURED 2026-08-30 against 1,255 adjudicated findings on block 087, it does
+#: not merely fail to inform, it points the WRONG WAY:
+#:
+#:     confidence 0.40   n=808   actually confirmed 43.8%
+#:     confidence 0.95   n=447   actually confirmed 30.0%
+#:     AUC 0.474
+#:
+#: The findings it calls 95% confident are LESS likely to be real than the ones
+#: it calls 40%. (On the unbiased random sample it measures 0.490 -- both at or
+#: below chance.) Only those two of its four branches ever fire, because
+#: `classify` returns on the first matching pattern hint.
+#:
+#: Owner decision 2026-08-30: keep the heuristic internally, where it feeds
+#: class assignment and queue ordering, and remove it from the three delivered
+#: formats. Any customer-visible form invites a reader to weight findings by a
+#: number that is anti-correlated with truth. The artifact rejector's model card
+#: already applies this discipline to its own scores; it had not reached the one
+#: field actually named "Confidence".
+_CONFIDENCE_IS_INTERNAL_ONLY = True
+
+
 def _sort_for_om(anomalies: list[ClassifiedAnomaly]) -> list[ClassifiedAnomaly]:
     """Severity desc, then production impact desc, then address asc.
 
@@ -153,7 +182,7 @@ def export_xlsx(
     headers = [
         "ID", "Repeat", "Cluster size", "Severity", "Class",
         "Inverter / String / Module",
-        "Latitude", "Longitude", "Delta T (C)", "Confidence",
+        "Latitude", "Longitude", "Delta T (C)",
         "kW affected", "Recommended Action", "QR",
     ]
     ws.append(headers)
@@ -196,7 +225,6 @@ def export_xlsx(
             lat,
             lon,
             a.delta_t_c,
-            a.confidence,
             a.kw_affected,
             _masked_field(a, masked, "recommended_action"),
             "",  # QR column — image anchored below.
@@ -276,7 +304,6 @@ def export_geojson(
                 "class_slug": a.class_slug,
                 "severity": a.severity,
                 "delta_t_c": a.delta_t_c,
-                "confidence": a.confidence,
                 "address": _masked_field(a, masked, "address"),
                 "kw_affected": a.kw_affected,
                 "recommended_action": _masked_field(a, masked, "recommended_action"),
@@ -330,14 +357,6 @@ def export_kml(
             f"Class: {a.class_name}\n"
             f"Severity: {a.severity}\n"
             f"Delta T: {a.delta_t_c:+.1f} C\n"
-            # 🔴 None when an INSPECTOR assigned the class. `:.2f` would raise on
-            # None, and printing 0.00 would state a certainty nobody computed —
-            # the model's 0.95 was its confidence in the class it chose, not in
-            # the one the human did.
-            "Confidence: "
-            + (f"{a.confidence:.2f}" if a.confidence is not None
-               else "inspector-assigned")
-            + "\n"
             f"Address: {address}\n"
             f"kW affected: {a.kw_affected:.2f}\n"
             f"Action: {action}"
