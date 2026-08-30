@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from tnv.lattice_check import assess_lattice
 from tnv.module_profiles import ModuleProfileConflict, resolve_module_dims
 from thermography.extract.solar import (
     ABSOLUTE_TEMPERATURE_UNCERTAINTY_K,
@@ -359,6 +360,35 @@ def _module_dims_from_cfg(cfg: dict,
     if not isinstance(arr, dict):
         return None
     return resolve_module_dims(arr, site_dir)
+
+
+def _summarize_lattice(samples: "list[tuple[float, float]]") -> "dict | None":
+    """Run the lattice self-check over a run's collected row periods.
+
+    Warns loudly on a disagreement and returns the numbers for the summary. It
+    never applies a correction: a disagreement means EITHER a wrong module OR a
+    wrong altitude and this cannot tell which, and a check that writes the
+    calibration it validates can never disagree again.
+
+    ``None`` when there is nothing to assess. 🔑 That is "no verdict", not
+    "agrees".
+    """
+    if not samples:
+        return None
+    measured = [m for m, _ in samples]
+    expected = [e for _, e in samples]
+    try:
+        result = assess_lattice(measured, expected)
+    except Exception:  # pragma: no cover - a diagnostic must not sink a run
+        logger.debug("lattice self-check failed", exc_info=True)
+        return None
+    if result is None:
+        return None
+    if result.disagrees:
+        logger.warning("%s", result.message)
+    else:
+        logger.info("%s", result.message)
+    return result.as_dict()
 
 
 def _build_ambient(cfg: dict, dcfg: dict) -> SolarAmbient:
@@ -1654,6 +1684,10 @@ def _run_detect_body(
     uniform_observations: list = []
     uniform_frame_medians: list[float] = []
     coverage_frames: list[dict] = []
+    #: (measured_px, expected_px) per plausible row, for the lattice
+    #: self-check. Costs one autocorrelation per row on a mask and an
+    #: array the frame already holds.
+    lattice_samples: list[tuple[float, float]] = []
     #: Provenance of the first frame that yielded modules — the post-pass emits
     #: mission-level records, so it borrows a real extraction's provenance rather
     #: than inventing one, keeping extractor_version/params in the audit trail.
@@ -1863,6 +1897,7 @@ def _run_detect_body(
                 extraction, thumbnail_dir=site_dir / "analysis" / "thumbnails",
                 module_sink=_frame_modules,
                 coverage_sink=coverage_frames,
+                lattice_sink=lattice_samples,
                 module_dims=_module_dims_from_cfg(cfg, site_dir),
                 gsd_calibration=_gsd_calibration_from_cfg(cfg),
                 module_gap_m=_module_gap_from_cfg(cfg),
@@ -2272,6 +2307,12 @@ def _run_detect_body(
         # a true ~110) until two segmenter checkpoints were run side by side.
         "coverage": _summarize_coverage(coverage_frames, cfg, poses_seen,
                                         frames_flown=total_extractions),
+        # Does the imagery agree with the module this site says it flew? Until
+        # 2026-08-30 nothing ever compared a computed length against a known
+        # one, and a ~11% GSD error survived six weeks because of it. Absent
+        # (None) means NO VERDICT -- too few rows, or no module declared -- and
+        # must never be read as agreement.
+        "lattice_check": _summarize_lattice(lattice_samples),
         # ABSOLUTE temperature, retained at last. Run-level here (small, always
         # read); per-frame rows in analysis/scene_temperatures.json. Everything
         # else in this summary is a ΔT or a count, which is exactly why the

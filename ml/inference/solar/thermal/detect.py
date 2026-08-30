@@ -944,6 +944,7 @@ def _detect_per_module(
     module_dims: "Optional[tuple[float, float]]" = None,
     gsd_calibration: "Optional[float]" = None,
     module_gap_m: "Optional[float]" = None,
+    lattice_sink: "Optional[list]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -956,6 +957,7 @@ def _detect_per_module(
     from ml.inference.solar.thermal.module_crops import (
         crop_box_px,
         crop_grid_version,
+        measure_row_periods,
         fabricated_fraction,
         fabricated_mask,
         crop_to_array,
@@ -983,6 +985,15 @@ def _detect_per_module(
     # which is exactly what #601 was.
     grid_version = crop_grid_version(module_dims, gsd_calibration, module_gap_m)
     _sink_frame_coverage(coverage_sink, mask, crops, gsd)
+    if lattice_sink is not None:
+        # The lattice self-check's raw material, from a mask and an array this
+        # frame already has in memory. Best-effort like the coverage sink: a
+        # diagnostic must never be able to sink an inspection.
+        try:
+            lattice_sink.extend(measure_row_periods(
+                mask, temp_array, gsd, module_dims, module_gap_m))
+        except Exception:  # pragma: no cover
+            logger.debug("lattice sample collection failed", exc_info=True)
     # Reference for the shadow gate: the frame's own panel median. Measured against
     # the median-of-module-medians the calibration used, this proxy differs by at most
     # 0.84 K over 12 real frames -- immaterial against an ~18 K threshold, and it costs

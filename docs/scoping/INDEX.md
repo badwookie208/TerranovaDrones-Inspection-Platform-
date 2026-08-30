@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-104 memos · 19 closed · 1 superseded by a later memo
+105 memos · 19 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -56,6 +56,8 @@ here had already refuted two weeks earlier.
 
 - [`gsd-per-sortie-calibration-2026-08-30.md`](gsd-per-sortie-calibration-2026-08-30.md) — **modulewidthm = 1.13 was 12.8% too big, and the GSD is per-sortie**
   - ✅ SHIPPED 2026-08-30, in two PRs — the mechanism (a strict no-op) then the values.
+- [`lattice-self-check-2026-08-30.md`](lattice-self-check-2026-08-30.md) — **Make every flight check its own GSD against the module it flew**
+  - ✅ SHIPPED 2026-08-30.
 - [`module-catalogue-2026-08-30.md`](module-catalogue-2026-08-30.md) — **Name the module; stop inferring its size**
   - ✅ SHIPPED 2026-08-30 (data layer + site key). The lattice self-check is the follow-on PR.
 - [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md) — **Stamp the crop grid, and make the verdict join refuse across versions**
