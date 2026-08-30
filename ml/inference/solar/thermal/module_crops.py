@@ -181,7 +181,45 @@ _ROW_DEPTH_MAX_FRAC = 1.6
 #: ⛔ Do NOT continue to 0.00 on this evidence — ground rejections triple (391)
 #: and the conditional keep rate finally moves, which is the shape of a gate
 #: being overwhelmed rather than a detector improving.
-MODULE_CROP_DEPTH_INSET_FRAC = 0.06
+#:
+#: ⭐ **0.06 -> 0.09, 2026-08-30, on a measured TRADE.** #728's reasoning above
+#: is about recovering module depth and stands; what it never measured is what
+#: the recovered depth lets IN. Measured on 90 frames / 257 rows, non-panel area
+#: inside a crop by position:
+#:
+#:     top 0.2983 · bottom 0.3987  => across-row edges 0.3485  (this constant)
+#:     left 0.1254 · right 0.1477  => along-row edges  0.1366  (the phase arc)
+#:     middle 0.0496                  ratio 2.55x
+#:
+#: Ground enters from the depth edges at **2.55x** the rate it enters from the
+#: along-row edges — the axis the whole crop-registration arc was working, and
+#: which an ORACLE grid was measured to improve by only -2.2% (#750).
+#:
+#: The trade, against 488 confirmed and 767 rejected adjudicated crops, using
+#: each defect's recorded `defect_bbox_crop_px` centre on the depth axis:
+#:
+#:     inset   mean ground   REAL lost   ARTIFACT lost   ratio
+#:     0.06        0.1318        0.0%           0.0%       —
+#:     0.09        0.1004        7.8%          18.0%    2.31x   <- here
+#:     0.12        0.0787       15.0%          31.7%    2.11x
+#:     0.22        0.0494       33.0%          61.9%    1.87x
+#:
+#: 🔑 The ratio is BEST at the smallest trim and decays, so this is not "trim
+#: further is better". 0.09 keeps real-defect loss at **7.8%**, inside the
+#: owner's recorded 5-10% acceptance, for 18% artifact removal and a 24% cut in
+#: ground content. 0.12 costs 15% — outside that band — for a WORSE ratio.
+#:
+#: ⛔ An ASYMMETRIC inset was tested and REFUTED: artifacts sit at BOTH depth
+#: edges (16% in the lowest octile, 34% in the highest), so trimming one end
+#: scores 2.01-2.14x against symmetric's 2.12-2.16x.
+#:
+#: ⚠️ "Centre lost" is an UPPER BOUND on real-defect loss — a partly trimmed
+#: defect may still be detected, and this does not simulate re-detection. The
+#: corpus is the adjudicated one, self-selected, one site, one flight.
+#: ⚠️ **42.8% of confirmed defects already touch the crop's depth edge at 0.06**,
+#: so defects genuinely live at the module's depth extremes. That is also why
+#: the numbers here are a bound and not a simulation.
+MODULE_CROP_DEPTH_INSET_FRAC = 0.09
 
 #: Bump when the CROP GRID's geometry changes. Not a model version: the grid
 #: gates nothing, and folding it into ``_combine_model_versions`` would make
@@ -191,10 +229,19 @@ MODULE_CROP_DEPTH_INSET_FRAC = 0.06
 #: 🔴 **Bump this for a change to ANY of:** the pitch source
 #: (:func:`derive_pitch_px`), ``step`` in :func:`module_crops_from_mask`, the
 #: grid anchor (``start = -long_side/2 + step/2``), or
-#: ``MODULE_CROP_DEPTH_INSET_FRAC``. Each of them moves which physical module
-#: gets ``index_in_row``, and ``module_id`` is the join key for 1,425
-#: adjudications and 1,274 D-BD3 verdict stamps — a shift re-points labels at
-#: different glass WITHOUT ERRORING.
+#: ``MODULE_CROP_DEPTH_INSET_FRAC``.
+#:
+#: The first three move which physical module gets ``index_in_row``, and
+#: ``module_id`` is the join key for 1,425 adjudications and 1,274 D-BD3 verdict
+#: stamps — a shift re-points labels at different glass WITHOUT ERRORING.
+#:
+#: ⚠️ **The inset is here for a DIFFERENT reason, and this comment used to state
+#: the wrong one.** #728 measured module count and ``module_key`` as
+#: **bit-identical at 0.12 / 0.06 / 0.00** (1,553 each), so the inset cannot
+#: re-point a label. What it changes is the crop's CONTENT: measured 2026-08-30,
+#: moving 0.06 -> 0.09 trims **7.8% of confirmed defects' centres** out of the
+#: crop. A verdict recorded against the deeper crop no longer describes what the
+#: trimmed one shows, so the join must still refuse — for content, not identity.
 #:
 #: 🔴 **"1.0.0" IS TAKEN. It denotes the grid BEFORE #728**, which is the grid
 #: every existing adjudication was recorded against — `solar_detections.json`
@@ -207,7 +254,11 @@ MODULE_CROP_DEPTH_INSET_FRAC = 0.06
 #: So the running grid MUST NOT be 1.0.0, or `tnv.verdicts._same_crop_grid`
 #: reads an unstamped verdict as matching it and applies it to different glass.
 #: Pinned by `test_an_unstamped_verdict_does_not_join_to_a_CURRENT_grid_detection`.
-CROP_GRID_VERSION = "1.1.0"
+#: 🔴 **1.2.0 (2026-08-30):** ``MODULE_CROP_DEPTH_INSET_FRAC`` 0.06 -> 0.09.
+#: Not an identity change — ``module_key`` is unaffected — but 7.8% of confirmed
+#: defects lose their centre, so every existing verdict must be re-stamped
+#: rather than joined across.
+CROP_GRID_VERSION = "1.2.0"
 
 
 @dataclass(frozen=True)

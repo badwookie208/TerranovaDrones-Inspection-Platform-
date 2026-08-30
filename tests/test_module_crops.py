@@ -521,18 +521,49 @@ def test_the_inset_DOES_change_the_crop_depth():
 
 
 def test_the_inset_is_the_shipped_value():
-    """🔑 Pins the DECISION, not the arithmetic.
+    """🔑 Pins the DECISION, not the arithmetic — and it is BOUNDED BOTH WAYS.
 
-    0.12 discarded a third of every module's depth to trim a ground-coupled
-    sliver that a visible-light ruler says is not there — the mask under-runs the
-    glass by 23 cm per side at the 0.6 threshold, it never runs loose.
+    0.09, chosen 2026-08-30 on a measured trade. Ground enters a crop from the
+    DEPTH edges at 2.55x the rate it enters from the along-row edges, so this
+    constant — not the crop-registration arc's phase work — is what controls
+    ground contamination (an ORACLE grid was measured at only -2.2%, #750).
 
-    ⛔ And it pins the ceiling. Do not continue to 0.00: ground rejections triple
-    (110 -> 391 over 1,553 modules) and the conditional keep rate finally moves,
-    which is a gate being overwhelmed rather than a detector improving."""
+    Against 488 confirmed / 767 rejected adjudicated crops:
+
+        inset   mean ground   REAL lost   ARTIFACT lost   ratio
+        0.06        0.1318        0.0%           0.0%       —
+        0.09        0.1004        7.8%          18.0%    2.31x
+        0.12        0.0787       15.0%          31.7%    2.11x
+
+    ⛔ Do not RAISE it to 0.12: real-defect loss reaches 15%, outside the
+    owner's recorded 5-10% acceptance, for a WORSE artifact-to-real ratio. The
+    ratio is best at the smallest trim and decays, so "trim further" is not an
+    improvement.
+
+    ⛔ Do not LOWER it toward 0.00: #728 measured ground rejections tripling
+    (110 -> 391 over 1,553 modules) with the conditional keep rate finally
+    moving — a gate being overwhelmed rather than a detector improving.
+
+    ⛔ And do not make it ASYMMETRIC: tested and refuted, because artifacts sit
+    at BOTH depth edges (16% lowest octile, 34% highest), so one-sided trims
+    score 2.01-2.14x against symmetric's 2.12-2.16x.
+    """
     from ml.inference.solar.thermal.module_crops import MODULE_CROP_DEPTH_INSET_FRAC
 
-    assert MODULE_CROP_DEPTH_INSET_FRAC == 0.06
+    assert MODULE_CROP_DEPTH_INSET_FRAC == 0.09
+
+
+def test_changing_the_inset_requires_a_grid_version_bump():
+    """The inset does not re-point a label — #728 measured module_key
+    bit-identical at 0.12 / 0.06 / 0.00 — but it changes what the crop SHOWS:
+    7.8% of confirmed defects lose their centre at 0.09. A verdict recorded
+    against the deeper crop no longer describes the trimmed one, so the join
+    must refuse."""
+    from ml.inference.solar.thermal.module_crops import CROP_GRID_VERSION
+
+    assert CROP_GRID_VERSION == "1.2.0", (
+        "the inset moved without the grid version moving with it; every "
+        "existing verdict would silently join across a content change")
 
 
 def test_the_pitch_axis_is_never_inset():
