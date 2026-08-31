@@ -104,6 +104,7 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
 
 
 def _coverage_statement(delivered: list, withheld: list, *,
+                        class_config: "dict | None" = None,
                         suppressed_count: int = 0,
                         would_suppress_count=None,
                         operator_rejected_count: int = 0,
@@ -120,14 +121,36 @@ def _coverage_statement(delivered: list, withheld: list, *,
     """
     from collections import Counter
 
+    from .classify import classes_with_no_producer
+
     delivered_classes = Counter(a.class_slug for a in delivered)
     withheld_classes = Counter(a.class_slug for a in withheld)
+
+    # 🔴 THE HALF THIS DOCSTRING PROMISED AND DID NOT DELIVER.
+    #
+    # Both Counters above are over records that EXIST, so a class with NO
+    # PRODUCER appears in neither list and vanishes from the disclosure
+    # entirely. `module_outage` / `string_outage` are the largest dollar
+    # lines in the taxonomy; on a run where the uniform head silently
+    # contributed nothing they were absent from the findings AND from the
+    # statement of what was not reported.
+    #
+    # Built from the TAXONOMY minus what was produced, through the one
+    # shared implementation `tnv.screening` already used correctly.
+    produced = set(delivered_classes) | set(withheld_classes)
+    not_screened = classes_with_no_producer(class_config, produced)
+
     return {
         "delivered_classes": sorted(delivered_classes),
         "delivered_count": len(delivered),
         "withheld_classes": sorted(withheld_classes),
         "withheld_count": len(withheld),
         "withheld_by_class": dict(withheld_classes),
+        # Configured classes this run produced NOTHING for. ⚠️ An EMPTY
+        # list means "every configured class produced something", NOT
+        # "nothing to disclose" - the template renders the section either
+        # way, or absence reads as fine all over again.
+        "not_screened_classes": not_screened,
         # Suppression is counted SEPARATELY from the stage gate. Both withhold,
         # but for reasons a reader would judge very differently: one says "not
         # validated yet", the other says "we think this is ground".
@@ -304,6 +327,7 @@ def run(site_dir: Path) -> dict:
     )
     coverage = _coverage_statement(
         delivered, withheld,
+        class_config=(_load_thresholds() or {}).get("anomaly_classes", {}),
         suppressed_count=len(suppressed),
         would_suppress_count=would_suppress,
         operator_rejected_count=verdict_overlay.rejected,

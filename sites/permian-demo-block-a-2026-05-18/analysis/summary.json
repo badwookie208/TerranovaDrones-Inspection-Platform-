@@ -126,5 +126,34 @@
       "target_completion": "within 30 days"
     }
   ],
-  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,599 at the modeled tariff of $0.052/kWh."
+  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,599 at the modeled tariff of $0.052/kWh.",
+  "coverage": {
+    "delivered_classes": [
+      "bypass_diode",
+      "glass_crack",
+      "junction_box",
+      "module_outage",
+      "multi_cell_hotspot",
+      "pid",
+      "reflection_artifact",
+      "single_cell_hotspot",
+      "soiling",
+      "string_outage",
+      "vegetation_shading"
+    ],
+    "delivered_count": 17,
+    "withheld_classes": [],
+    "withheld_count": 0,
+    "withheld_by_class": {},
+    "not_screened_classes": [],
+    "suppressed_as_artifact_count": 0,
+    "would_suppress_if_promoted_count": null,
+    "operator_rejected_count": 0,
+    "operator_rejected_by_reason": {},
+    "operator_rejected_reason": null,
+    "suppressed_reason": null,
+    "withheld_reason": null
+  },
+  "inspection_complete": true,
+  "heads_not_run": []
 }
