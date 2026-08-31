@@ -137,6 +137,13 @@ class ScreeningEntry:
     address: Optional[str]
     recommended_action: Optional[str]
     thermal_thumbnail: Optional[str]
+    #: The RGB crop of the same module. A thermal image alone cannot show a
+    #: crew that the warm patch is glass rather than dirt; the pair can.
+    rgb_thumbnail: Optional[str] = None
+    #: The grid position this finding sits at. Carried so the renderer can tell
+    #: a REAL plant address from a bare `module_id` by exact comparison rather
+    #: than by pattern-matching a format that may change.
+    module_id: Optional[str] = None
 
 
 def assert_no_money_or_count(rows: Sequence[dict]) -> None:
@@ -405,8 +412,44 @@ def rank_confirmed(
             address=anom.get("address"),
             recommended_action=anom.get("recommended_action"),
             thermal_thumbnail=det.get("thermal_thumbnail"),
+            rgb_thumbnail=det.get("rgb_thumbnail"),
+            module_id=det.get("module_id"),
         ))
     return out
+
+
+#: Subdirectory of the screening export holding the crops, so the folder a
+#: customer receives is SELF-CONTAINED. A report that references
+#: `../../analysis/thumbnails/` renders as broken images the moment it is
+#: emailed, which is worse than having no images: it looks like the pictures
+#: were lost rather than never sent.
+IMAGE_SUBDIR = "images"
+
+
+def plant_address(entry: "ScreeningEntry") -> "Optional[str]":
+    """A CUSTOMER-FACING address, or ``None`` when the platform has none.
+
+    🔴 `tnv.classify._build_address` joins `inverter_id / string_id /
+    module_id`, and this platform has NO plant topology -- `inverter_id` and
+    `string_id` are null on all 5,837 block-087 anomalies. So the join
+    degenerates to the bare `module_id`, and the customer document printed
+
+        Address: 392171f24c88:r1m13
+
+    on 5,834 of 5,837 findings. That is a frame content-hash and a grid index.
+    It is not an address, a crew cannot navigate to it, and labelling it
+    "Address" is a claim the value does not support.
+
+    ⚠️ Detected by EXACT COMPARISON against the entry's own `module_id`, not by
+    pattern-matching the id format -- a regex would silently stop working the
+    day the format changes, and would then start printing grid keys again.
+    """
+    a = (entry.address or "").strip()
+    if not a or a == "(unaddressed)":
+        return None
+    if entry.module_id and a == str(entry.module_id).strip():
+        return None            # a bare grid position wearing an address label
+    return a
 
 
 def render_screening_report(
@@ -482,11 +525,31 @@ def render_screening_report(
             f"### {e.rank}. {e.verdict_class or 'thermal anomaly'}",
             "",
             f"* Location: {loc}",
-            f"* Address: {e.address or 'not recorded'}",
+        ]
+        # 🔴 Only print an address when there IS one. See `plant_address`: the
+        # bare `module_id` this used to print is a frame hash and a grid index.
+        addr = plant_address(e)
+        if addr:
+            lines.append(f"* Plant address: {addr}")
+        lines += [
             f"* Temperature rise: {dt}",
             f"* Suggested action: {e.recommended_action or 'inspect'}",
-            "",
         ]
+        # The images, side by side. A thermal crop alone cannot show a crew
+        # that the warm patch is glass rather than dirt; the pair can, and the
+        # RGB is what makes a finding checkable without a site visit.
+        imgs = []
+        for label, src in (("thermal", e.thermal_thumbnail), ("visible", e.rgb_thumbnail)):
+            if src:
+                imgs.append(f"![{label} crop, finding {e.rank}]"
+                            f"({IMAGE_SUBDIR}/{Path(str(src)).name})")
+        if imgs:
+            lines += ["", " ".join(imgs)]
+        elif e.thermal_thumbnail is None and e.rgb_thumbnail is None:
+            # ⚠️ Stated, never silent. A finding with no image cannot be checked
+            # by the reader, and its absence must not look like an oversight.
+            lines += ["", "_No crop image was produced for this finding._"]
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -513,6 +576,40 @@ def write_screening_export(
 
     out = Path(site_dir) / "deliverable_unpublishable" / SCREENING_SUBDIR
     out.mkdir(parents=True, exist_ok=True)
+
+    # 🔴 COPY the crops in, so the folder that goes to a customer is
+    # self-contained. Referencing `../../analysis/thumbnails/` renders as broken
+    # images the moment the folder is emailed or zipped -- which reads as "the
+    # pictures were lost", worse than never having sent any.
+    #
+    # 488 of 488 confirmed findings on block 087 have BOTH a thermal and an RGB
+    # crop, and 32,710 crops sit in analysis/thumbnails/. The report embedded
+    # none of them until 2026-08-31: the images existed and the document did
+    # not show them.
+    import shutil
+
+    img_dir = out / IMAGE_SUBDIR
+    img_dir.mkdir(exist_ok=True)
+    copied = missing = 0
+    for e in entries:
+        for src in (e.thermal_thumbnail, e.rgb_thumbnail):
+            if not src:
+                continue
+            p = Path(site_dir) / "analysis" / str(src)
+            if p.is_file():
+                shutil.copy2(p, img_dir / p.name)
+                copied += 1
+            else:
+                # Counted, never silent. A finding whose crop did not copy
+                # renders a broken image, and the count is how anyone finds out.
+                missing += 1
+    if missing:
+        logger.warning(
+            "%d crop image(s) referenced by the screening export could not be "
+            "found under %s/analysis/ and were NOT copied; those findings will "
+            "render a broken image in the report.", missing, site_dir)
+    logger.info("screening export: copied %d crop image(s) into %s",
+                copied, img_dir)
     (out / "screening-report.md").write_text(
         render_screening_report(
             entries, site_name=site_name, flight_date=flight_date,

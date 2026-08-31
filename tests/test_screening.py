@@ -480,3 +480,84 @@ def test_the_section_is_absent_when_every_class_has_a_producer():
     """It must not print an empty scare-heading on a run with nothing to warn."""
     assert "not systematically screened for" not in _render(
         present_but_not_screened=[])
+
+
+# --------------------------------------------------------------------------- #
+# the deliverable a customer actually receives (2026-08-31)
+# --------------------------------------------------------------------------- #
+
+def test_a_bare_module_id_is_NOT_printed_as_an_address():
+    """🔴 5,834 of 5,837 block-087 findings printed
+    `Address: 392171f24c88:r1m13` -- a frame content-hash and a grid index. A
+    crew cannot navigate to it, and the label is a claim the value cannot
+    support."""
+    from tnv.screening import plant_address
+    e = _entry(1, address="392171f24c88:r1m13", module_id="392171f24c88:r1m13")
+    assert plant_address(e) is None
+
+
+def test_a_REAL_plant_address_survives():
+    """The guard must remove the grid key without removing a genuine address."""
+    from tnv.screening import plant_address
+    e = _entry(1, address="INV-03 / STR-12 / M7", module_id="392171f24c88:r1m13")
+    assert plant_address(e) == "INV-03 / STR-12 / M7"
+
+
+@pytest.mark.parametrize("addr", [None, "", "   ", "(unaddressed)"])
+def test_an_absent_address_is_None(addr):
+    from tnv.screening import plant_address
+    assert plant_address(_entry(1, address=addr, module_id="f:r1m1")) is None
+
+
+def test_the_report_omits_the_address_line_when_there_is_no_topology():
+    body = _render([_entry(1, address="f00d:r1m13", module_id="f00d:r1m13")])
+    assert "Address" not in body
+    assert "f00d:r1m13" not in body          # the key must not leak at all
+
+
+def test_the_report_shows_a_real_address_when_there_is_one():
+    body = _render([_entry(1, address="INV-03 / STR-12", module_id="f00d:r1m13")])
+    assert "Plant address: INV-03 / STR-12" in body
+
+
+def test_both_crops_are_embedded_and_referenced_RELATIVELY():
+    """A folder a customer receives must be self-contained -- an `../../analysis`
+    path renders as a broken image the moment it is emailed."""
+    body = _render([_entry(1, thermal_thumbnail="thumbnails/abc_thermal.png",
+                           rgb_thumbnail="thumbnails/abc_rgb.png")])
+    assert "![thermal crop, finding 1](images/abc_thermal.png)" in body
+    assert "![visible crop, finding 1](images/abc_rgb.png)" in body
+    assert "../" not in body
+
+
+def test_a_finding_with_no_crop_SAYS_SO():
+    """Absence must be stated. A silently image-less finding reads as an
+    oversight rather than as a finding the reader cannot check."""
+    body = _render([_entry(1, thermal_thumbnail=None, rgb_thumbnail=None)])
+    assert "No crop image was produced" in body
+
+
+def test_write_copies_the_crops_into_the_export(tmp_path):
+    src = tmp_path / "analysis" / "thumbnails"
+    src.mkdir(parents=True)
+    (src / "abc_thermal.png").write_bytes(b"\x89PNG_t")
+    (src / "abc_rgb.png").write_bytes(b"\x89PNG_r")
+    out = write_screening_export(
+        tmp_path,
+        [_entry(1, thermal_thumbnail="thumbnails/abc_thermal.png",
+                rgb_thumbnail="thumbnails/abc_rgb.png")],
+        site_name="S", flight_date="2026-08-11",
+        not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=10)
+    assert (out / "images" / "abc_thermal.png").read_bytes() == b"\x89PNG_t"
+    assert (out / "images" / "abc_rgb.png").read_bytes() == b"\x89PNG_r"
+
+
+def test_a_crop_that_cannot_be_copied_is_WARNED_not_swallowed(tmp_path, caplog):
+    import logging
+    (tmp_path / "analysis").mkdir(parents=True)
+    with caplog.at_level(logging.WARNING, logger="tnv.screening"):
+        write_screening_export(
+            tmp_path, [_entry(1, thermal_thumbnail="thumbnails/gone.png")],
+            site_name="S", flight_date="2026-08-11",
+            not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=10)
+    assert "could not be found" in caplog.text

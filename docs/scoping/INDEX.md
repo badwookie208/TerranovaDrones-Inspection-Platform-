@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-106 memos · 20 closed · 1 superseded by a later memo
+107 memos · 20 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -186,6 +186,8 @@ here had already refuted two weeks earlier.
 
 ## 📐 MEASURED — a finding, not a plan
 
+- [`uniform-head-ground-finding-2026-08-31.md`](uniform-head-ground-finding-2026-08-31.md) — **All six block-087 module-outage findings are hot ground**
+  - 🔴 MEASURED. Both controls passed. No code changed yet.
 - [`taxonomy-producer-gap-2026-08-20.md`](taxonomy-producer-gap-2026-08-20.md) — **The taxonomy promises 15 classes. Real flights produce 4.**
   - MEASURED 2026-08-20, across every analysis/anomalies.json on disk.
 - [`unbiased-rejector-validation-2026-08-19.md`](unbiased-rejector-validation-2026-08-19.md) — **The rejector, measured on a uniform random sample**
