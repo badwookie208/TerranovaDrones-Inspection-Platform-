@@ -82,7 +82,7 @@ def test_the_gate_runs_BEFORE_anything_is_written(tmp_path):
         write_screening_export(
             tmp_path, [_Tainted(**{**_entry().__dict__})],
             site_name="S", flight_date="2026-08-25",
-            not_looked_for=_NLF, reviewed_count=10,
+            not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=10,
         )
     assert not (tmp_path / "deliverable_unpublishable").exists()
 
@@ -168,7 +168,7 @@ def test_UNMEASURED_fabrication_is_kept_not_dropped():
 
 def _render(entries=None, **kw):
     opts = dict(site_name="Permian 087", flight_date="2026-08-25",
-                not_looked_for=_NLF, reviewed_count=500)
+                not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=500)
     opts.update(kw)
     return render_screening_report(entries if entries is not None else [_entry()], **opts)
 
@@ -223,7 +223,7 @@ def test_an_empty_confirmed_set_says_so_rather_than_implying_a_clean_site():
 def test_write_produces_both_files_and_the_readme_says_it_IS_deliverable(tmp_path):
     out = write_screening_export(
         tmp_path, [_entry()], site_name="S", flight_date="2026-08-25",
-        not_looked_for=_NLF, reviewed_count=100,
+        not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=100,
     )
     assert (out / "screening-report.md").is_file()
     readme = (out / "README.txt").read_text(encoding="utf-8")
@@ -333,7 +333,7 @@ def test_the_WRITE_path_refuses_independently(tmp_path):
         write_screening_export(
             tmp_path, [_entry(model_version=_SCAFFOLD_MV)],
             site_name="S", flight_date="2026-08-25",
-            not_looked_for=_NLF, reviewed_count=10,
+            not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=10,
         )
     assert not (tmp_path / "deliverable_unpublishable").exists()
 
@@ -345,7 +345,7 @@ def test_the_write_gate_runs_BEFORE_anything_is_written(tmp_path):
         write_screening_export(
             tmp_path, [_entry(1), _entry(2, model_version=None)],
             site_name="S", flight_date="2026-08-25",
-            not_looked_for=_NLF, reviewed_count=10,
+            not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=10,
         )
     assert not (tmp_path / "deliverable_unpublishable").exists()
 
@@ -369,3 +369,114 @@ def test_the_allow_list_is_not_empty():
     assert "candidate" in DELIVERABLE_STAGES
     assert "scaffold" not in DELIVERABLE_STAGES
 
+
+
+# --------------------------------------------------------------------------- #
+# the module_id join (2026-08-30)
+#
+# `detection_id` is a uuid4 minted per detect run. Measured on a 60-frame re-run
+# of block 087: 0 of 102 survived, 101 of 101 `module_id`s did. Every one-click
+# flow re-runs detect before analyse, so without this fallback the export
+# rendered "No findings were confirmed" — false, in the direction of a clean
+# site.
+# --------------------------------------------------------------------------- #
+
+_GV_OLD = "cropgrid-1.1.0+dims:1002x2008+gsd:0.894+gap:0.0"
+_GV_NEW = "cropgrid-1.2.0+dims:1002x2008+gsd:0.894+gap:0.0"
+_GV_REKEY = "cropgrid-1.2.0+dims:1130x2280+gsd:1.0+gap:0.0"
+
+
+def _reran(det_extra=None, adj_extra=None):
+    """One confirmed verdict whose detection_id is GONE — only module_id is left."""
+    adj = {"old-uuid": dict({"verdict": "confirmed",
+                             "verdict_class": "single_cell_hotspot",
+                             "module_id": "F1:r3m7"}, **(adj_extra or {}))}
+    dets = {"new-uuid": dict({"module_id": "F1:r3m7", "artifact_score": 0.1,
+                              "delta_t_c": 11.0, "model_version": _CANDIDATE_MV},
+                             **(det_extra or {}))}
+    return adj, dets
+
+
+def test_a_verdict_survives_a_detect_rerun_via_module_id():
+    adj, dets = _reran()
+    out = rank_confirmed(adj, dets, {}, top_n=10)
+    assert [e.detection_id for e in out] == ["old-uuid"]
+    assert out[0].delta_t_c == 11.0        # it really joined the NEW detection
+
+
+def test_a_REKEYED_grid_is_refused_not_joined():
+    """`module_id` is `r{row}m{index_in_row}` — a POSITION. Across a re-key the
+    same string names different glass, and a mis-joined verdict is a wrong
+    finding in the one document claiming a human stood behind every line."""
+    adj, dets = _reran(det_extra={"crop_grid_version": _GV_REKEY},
+                       adj_extra={"crop_grid_version": _GV_OLD})
+    assert rank_confirmed(adj, dets, {}, top_n=10) == []
+
+
+def test_a_declared_content_only_transition_carries_ONLY_when_stamped():
+    """Eligibility is not permission: the adjudication must also carry
+    `content_invariant_through` naming the target."""
+    unstamped, dets = _reran(det_extra={"crop_grid_version": _GV_NEW},
+                             adj_extra={"crop_grid_version": _GV_OLD})
+    assert rank_confirmed(unstamped, dets, {}, top_n=10) == []
+
+    stamped, dets = _reran(det_extra={"crop_grid_version": _GV_NEW},
+                           adj_extra={"crop_grid_version": _GV_OLD,
+                                      "content_invariant_through": "1.2.0"})
+    assert len(rank_confirmed(stamped, dets, {}, top_n=10)) == 1
+
+
+def test_an_AMBIGUOUS_module_id_is_never_used_as_a_key():
+    """Two observations of one module: attaching the verdict to either is a
+    coin flip, and a silently wrong finding is worse than a missing one."""
+    adj, dets = _reran()
+    dets["another-uuid"] = {"module_id": "F1:r3m7", "artifact_score": 0.2,
+                            "model_version": _CANDIDATE_MV}
+    assert rank_confirmed(adj, dets, {}, top_n=10) == []
+
+
+def test_the_module_id_fallback_does_not_fire_when_the_detection_id_still_hits():
+    """The direct key wins, so a bare re-analyse is unaffected."""
+    adj = {"same-id": {"verdict": "confirmed", "module_id": "F1:r3m7"}}
+    dets = {"same-id": {"module_id": "F1:r3m7", "delta_t_c": 1.0,
+                        "artifact_score": 0.1, "model_version": _CANDIDATE_MV},
+            "other": {"module_id": "F1:r3m7", "delta_t_c": 99.0,
+                      "artifact_score": 0.0, "model_version": _CANDIDATE_MV}}
+    out = rank_confirmed(adj, dets, {}, top_n=10)
+    assert out[0].delta_t_c == 1.0
+
+
+def test_the_stage_gate_still_applies_to_a_module_id_join():
+    """A fallback must not become a way around a gate the direct path enforces."""
+    adj, dets = _reran(det_extra={"model_version": _SCAFFOLD_MV})
+    assert rank_confirmed(adj, dets, {}, top_n=10) == []
+
+
+# --------------------------------------------------------------------------- #
+# present-but-not-screened (2026-08-30)
+# --------------------------------------------------------------------------- #
+
+def test_a_class_the_detector_cannot_produce_is_disclosed_as_not_screened():
+    """42 block-087 entries carry `bypass_diode` as an OPERATOR relabel, and the
+    detector emits it never. Dropping the caveat let 42 findings read as
+    coverage."""
+    from tnv.screening import _classes_present_but_not_screened
+    anomalies = {"1": {"class_slug": "single_cell_hotspot"}}
+    entries = [_entry(1, verdict_class="bypass_diode"),
+               _entry(2, verdict_class="single_cell_hotspot")]
+    out = _classes_present_but_not_screened(
+        {"bypass_diode": {"label": "Bypass-diode failure"}}, anomalies, entries)
+    assert out == ["Bypass-diode failure"]
+
+
+def test_the_report_says_a_present_class_is_NOT_evidence_of_coverage():
+    body = _render(present_but_not_screened=["Bypass-diode failure"])
+    assert "Present in this list, but not systematically screened for" in body
+    assert "Bypass-diode failure" in body
+    assert "not** evidence that the site was screened" in body
+
+
+def test_the_section_is_absent_when_every_class_has_a_producer():
+    """It must not print an empty scare-heading on a run with nothing to warn."""
+    assert "not systematically screened for" not in _render(
+        present_but_not_screened=[])

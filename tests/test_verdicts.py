@@ -703,3 +703,50 @@ def test_the_module_docstring_does_not_claim_a_verdict_moves_the_MONEY():
         assert f"``{field}``" not in head, (
             f"the docstring lists {field} among the fields a verdict mutates, "
             f"but `apply_verdicts` deliberately leaves it on the measurement")
+
+
+# --------------------------------------------------------------------------- #
+# grid_join_decision — the ONE rule, extracted 2026-08-30 so `tnv.screening`
+# could not grow a second copy of it.
+# --------------------------------------------------------------------------- #
+
+def _gv(sem="1.2.0", tail="dims:1002x2008+gsd:0.894+gap:0.0"):
+    return f"cropgrid-{sem}+{tail}"
+
+
+def test_UNGATED_when_neither_side_records_a_grid():
+    """🔴 Measured 2026-08-30: this is 100% of block 087 — 5,837 detections and
+    1,427 adjudications, all produced before grid stamping shipped. The guard
+    has never once been exercised on real data, and its silence was reading as
+    approval."""
+    from tnv.verdicts import GRID_JOIN_UNGATED, grid_join_decision
+    assert grid_join_decision(None, None, {}) == GRID_JOIN_UNGATED
+
+
+def test_UNGATED_is_distinct_from_SAME():
+    """"the grids agree" and "nobody recorded a grid" must not be one value."""
+    from tnv.verdicts import GRID_JOIN_SAME, GRID_JOIN_UNGATED, grid_join_decision
+    assert grid_join_decision(_gv(), _gv(), {}) == GRID_JOIN_SAME
+    assert GRID_JOIN_SAME != GRID_JOIN_UNGATED
+
+
+def test_a_changed_TAIL_is_stale_even_across_a_declared_transition():
+    """dims/gsd/gap move which module gets `index_in_row`. No content argument
+    survives an identity change, so the stamp cannot rescue it."""
+    from tnv.verdicts import GRID_JOIN_STALE, grid_join_decision
+    assert grid_join_decision(
+        _gv("1.1.0"), _gv("1.2.0", "dims:1130x2280+gsd:1.0+gap:0.0"),
+        {"content_invariant_through": "1.2.0"}) == GRID_JOIN_STALE
+
+
+def test_an_undeclared_transition_fails_CLOSED():
+    from tnv.verdicts import GRID_JOIN_STALE, grid_join_decision
+    assert grid_join_decision(_gv("1.2.0"), _gv("9.9.9"),
+                              {"content_invariant_through": "9.9.9"}) == GRID_JOIN_STALE
+
+
+def test_a_declared_transition_still_needs_the_stamp():
+    from tnv.verdicts import GRID_JOIN_CARRY, GRID_JOIN_STALE, grid_join_decision
+    assert grid_join_decision(_gv("1.1.0"), _gv("1.2.0"), {}) == GRID_JOIN_STALE
+    assert grid_join_decision(_gv("1.1.0"), _gv("1.2.0"),
+                              {"content_invariant_through": "1.2.0"}) == GRID_JOIN_CARRY
