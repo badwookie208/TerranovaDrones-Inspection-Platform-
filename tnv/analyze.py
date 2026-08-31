@@ -322,7 +322,13 @@ def run(site_dir: Path) -> dict:
     compute_per_anomaly_loss(withheld, lm)          # still costed for the review queue
     delivered = compute_per_anomaly_loss(delivered, lm)
     classified = delivered + withheld               # analysis/ keeps everything
-    summary = summarize(delivered, lm)
+    # 🔴 The clean-bill sentence requires POSITIVE evidence that the detectors
+    # ran. Without it, "no anomalies found" is what a crashed head looks like.
+    _complete, _not_run = inspection_completeness(_read_detect_summary(site_dir))
+    summary = summarize(delivered, lm,
+                        inspection_complete=_complete, heads_not_run=_not_run)
+    summary["inspection_complete"] = _complete
+    summary["heads_not_run"] = _not_run
     summary["coverage"] = coverage
     # 🔑 On the summary, not just in a log line. `loaded` sits beside `matched`
     # so an ORPHANED join — detection_id is a fresh uuid4 every detect run — is
@@ -436,6 +442,79 @@ def run(site_dir: Path) -> dict:
         "anomaly_count": summary["anomaly_count"],
         "annual_loss_usd": summary["annual_revenue_loss_usd"],
     }
+
+
+def _read_detect_summary(site_dir: "Path") -> "dict | None":
+    """``analysis/detect_summary.json``, or ``None`` when there isn't one.
+
+    ``None`` means the Terra / hand-crafted ``raw_anomalies.json`` path, which
+    ran no in-house detector — NOT "the detectors ran and found nothing".
+    """
+    p = Path(site_dir) / "analysis" / "detect_summary.json"
+    if not p.is_file():
+        return None
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+#: Detector heads whose execution this module can positively verify from
+#: ``detect_summary.json``. ⚠️ DELIBERATELY SHORT AND HONEST: it is the ONE head
+#: that writes a self-identifying block. `by_head_key` and
+#: `model_versions_would_have_used` both omit `uniform` entirely, so a reader
+#: diffing "ran" against "should have run" cannot see it there.
+_VERIFIABLE_HEADS = {"uniform": "module-outage / dead-string detector"}
+
+
+def inspection_completeness(summary: "dict | None") -> "tuple[bool | None, list[str]]":
+    """Did every head this function can check actually execute?
+
+    Returns ``(complete, heads_not_run)``:
+
+    * ``(True, [])``  — every verifiable head ran.
+    * ``(False, [...])`` — a head demonstrably did not run; the names are for
+      the customer-facing sentence.
+    * ``(None, [])`` — no ``detect_summary.json``, so nothing can be
+      established. The Terra / hand-crafted ``raw_anomalies.json`` path has no
+      in-house detector at all.
+
+    🔴 WHY THIS EXISTS. `tnv.production_loss.summarize` printed "Array is
+    performing within expected thermal signature" whenever nothing was
+    classified — including when a detector silently contributed nothing. Block
+    085 was analysed on 2026-07-30, a day before ``uniform_anomaly.py`` was
+    committed; its ``detect_summary.json`` has NO ``uniform_warm`` key and no
+    ``uniform_anomaly`` in ``model_versions``. Its zero outages was never a
+    measurement, and for a month it read as one.
+
+    ⚠️ ``None`` IS NOT ``True``. The caller must refuse the clean bill on
+    ``None`` as firmly as on ``False`` — "we could not establish that we
+    looked" is not "we looked and it was fine". This is the same rule
+    :func:`tnv.lattice_check.assess_lattice` follows by returning ``None``
+    rather than a passing verdict.
+
+    ⚠️ SCOPE. A ``True`` here means *the heads listed in `_VERIFIABLE_HEADS`
+    ran*, not *the inspection was complete in every sense*. It cannot see a
+    head that produces no self-identifying artifact.
+    """
+    if not isinstance(summary, dict):
+        return None, []
+    not_run: list[str] = []
+    if "uniform" in _VERIFIABLE_HEADS:
+        uw = summary.get("uniform_warm", _ABSENT)
+        # ABSENT  -> the head did not exist in the build that produced this run
+        # None     -> it was skipped, or its post-pass raised
+        # dict     -> it ran, whatever it found
+        if not isinstance(uw, dict):
+            not_run.append(_VERIFIABLE_HEADS["uniform"])
+    return (not not_run), not_run
+
+
+#: Sentinel so a MISSING key and an explicit ``null`` stay distinguishable —
+#: they mean different things (never built vs ran and failed) even though both
+#: are "did not run".
+_ABSENT = object()
 
 
 def _read_rtk_info(site_dir: Path) -> dict | None:

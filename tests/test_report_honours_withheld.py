@@ -87,9 +87,27 @@ def test_the_template_scope_section_and_the_tables_cannot_disagree():
     assert "summary.coverage.withheld_classes" in tpl
     # The findings table renders summary.by_class, which is computed over delivered
     # only (tnv.production_loss.summarize is called with `delivered`).
+    # ⚠️ WAS `assert "summarize(delivered, lm)" in src` -- a SOURCE-TEXT
+    # assertion, which broke the moment the call was reformatted across lines
+    # while the behaviour was unchanged. That is the same anti-pattern that let
+    # the detect() call-chain crash through: `test_lattice_check` asserted the
+    # source text of tnv/detect.py and could not see a real TypeError.
+    # Assert the STRUCTURE instead: whatever the formatting, the first
+    # positional argument to summarize() must be `delivered`.
+    import ast
+
     import tnv.analyze
-    src = inspect.getsource(tnv.analyze)
-    assert "summarize(delivered, lm)" in src
+    tree = ast.parse(inspect.getsource(tnv.analyze))
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call)
+             and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) == "summarize"]
+    assert calls, "no summarize(...) call found in tnv.analyze"
+    for c in calls:
+        assert c.args, "summarize() called with no positional argument"
+        assert getattr(c.args[0], "id", None) == "delivered", (
+            "summarize() must be called with the DELIVERED list; pricing "
+            "withheld findings would put a dollar figure on output the "
+            "platform does not stand behind")
 
 
 def test_the_yoy_trend_panel_also_excludes_withheld_findings():
