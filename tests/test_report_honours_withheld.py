@@ -193,11 +193,17 @@ def test_the_scope_section_survives_a_run_with_NOTHING_withheld():
 
 def test_a_class_with_NO_PRODUCER_is_named_as_not_screened():
     """The whole point: `module_outage` must be disclosed even though no record
-    of it exists anywhere, delivered or withheld."""
+    of it exists anywhere, delivered or withheld.
+
+    ⚠️ The sentence deliberately says "no observations were produced", NOT "was
+    not screened for". Block 087 seg3 came back inspection_complete=True with
+    `module_outage` in this list -- the head RAN and found none -- and the
+    platform has no class->head map to tell that from "nothing can produce it".
+    """
     body = _scope({"withheld_count": 0, "withheld_classes": [],
                    "not_screened_classes": ["Module outage"]},
                   inspection_complete=True)
-    assert "not screened for" in body
+    assert "No observations of the following" in body
     assert "Module outage" in body
     assert "not</strong> evidence that they" in body
 
@@ -307,3 +313,20 @@ def test_the_MONITOR_tier_is_never_called_unscreened():
     out = classes_with_no_producer(cfg, set())
     assert "Warm cell (MONITOR)" not in out
     assert "Module outage" in out          # a real gap still reported
+
+
+def test_the_disclosure_never_claims_a_class_was_NOT_SCREENED_FOR():
+    """🔴 The wording is a CLAIM the data cannot support.
+
+    `classes_with_no_producer` is taxonomy minus produced RECORDS, so a class
+    whose head ran and found nothing lands in the same list as a class nothing
+    can produce. Saying "not screened for" asserts the second. Block 087 seg3
+    proved it live: inspection_complete=True with `module_outage` listed.
+
+    Pinned so nobody restores the stronger sentence without first building the
+    class->head map that would justify it."""
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": ["Module outage"]},
+                  inspection_complete=True)
+    assert "not screened for" not in body
+    assert "No observations of the following" in body

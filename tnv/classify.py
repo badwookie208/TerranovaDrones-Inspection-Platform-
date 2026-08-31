@@ -295,7 +295,17 @@ def anomaly_class_catalog(repo_root: Optional[Path] = None) -> list[tuple[str, s
 
 def classes_with_no_producer(class_config: dict,
                              produced: "set") -> "list[str]":
-    """Configured fault classes this run produced NOTHING for, as LABELS.
+    """Configured fault classes this run produced NO RECORDS for, as LABELS.
+
+    ⚠️ **It cannot tell "the head ran and found none" from "nothing can
+    produce this class".** Caught on the first real run: block 087 seg3
+    returned `inspection_complete=True` -- the uniform head DID run -- with
+    `module_outage` in this list. There is no class->head map in the
+    platform (`HEAD_KEYS` is {hotspot, pattern, soiling}; nothing records
+    that `module_outage` comes from `uniform`), so the distinction is not
+    derivable today. Callers must word their disclosure so it is true
+    EITHER way -- which is why the report says "no observations were
+    produced" and NOT "was not screened for".
 
     🔴 THE DISCLOSURE MUST BE BUILT FROM THE TAXONOMY MINUS WHAT WAS PRODUCED,
     never from a Counter over the records that exist. A class with no producer

@@ -308,8 +308,15 @@
 Those observations are retained for internal review and are available on request.</p>
 {% endif %}
 {% if summary.coverage.not_screened_classes %}
-<p>The following fault classes were <strong>not screened for</strong> in this
-inspection, because no detector produced any observation of them:
+{# ⚠️ "not screened for" was too strong, and was caught on the first real
+   run: block 087 seg3 came back inspection_complete=True with `module_outage`
+   in this list -- i.e. the uniform head DID run and produced nothing. The
+   platform has no class->head map (HEAD_KEYS is {hotspot, pattern, soiling}
+   and nothing records that module_outage comes from `uniform`), so this
+   section CANNOT distinguish "the head ran and found none" from "nothing can
+   produce this". The wording below is true in both cases. #}
+<p>No observations of the following fault classes were produced in this
+inspection:
 {% for c in summary.coverage.not_screened_classes %}{% if not loop.first %}, {% endif %}<strong>{{ c }}</strong>{% endfor %}.
 Their absence from the findings above is <strong>not</strong> evidence that they
 are absent from the array.</p>
