@@ -1300,8 +1300,22 @@ def detect(
     module_sink: "Optional[list]" = None,
     coverage_sink: "Optional[list]" = None,
     module_dims: "Optional[tuple[float, float]]" = None,
+    gsd_calibration: "Optional[float]" = None,
+    module_gap_m: "Optional[float]" = None,
+    lattice_sink: "Optional[list]" = None,
 ) -> list[SolarDetection]:
     """Run solar PV thermal inference on a single ``SolarThermalExtraction``.
+
+    🔴 ``gsd_calibration`` / ``module_gap_m`` / ``lattice_sink`` were added to
+    ``_detect_per_module`` and to this function's CALLER (#742/#743) but not to
+    this function, which sits between them. Every rjpeg run raised
+    ``TypeError: detect() got an unexpected keyword argument 'lattice_sink'`` on
+    the first frame from 2026-08-30 until it was fixed.
+
+    ⚠️ CI could not see it. Every test that reaches this layer replaces it with
+    ``lambda extraction, **kw: []`` — a double MORE PERMISSIVE than the real
+    function, so it absorbed exactly the arguments the real one rejected. A mock
+    that accepts anything cannot test a signature.
 
     ``thumbnail_dir`` (opt-in): when given, each defective module's thermal (and,
     if the ``_V`` frame is available, RGB) crop is saved there and its
@@ -1440,6 +1454,9 @@ def detect(
                 module_sink=module_sink,
                 coverage_sink=coverage_sink,
                 module_dims=module_dims,
+                gsd_calibration=gsd_calibration,
+                module_gap_m=module_gap_m,
+                lattice_sink=lattice_sink,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the
