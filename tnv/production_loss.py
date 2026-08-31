@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, Optional, Sequence
 
 from .classify import MONITOR_CLASS_SLUG, ClassifiedAnomaly, severity_to_priority
 
@@ -153,7 +153,9 @@ def compute_per_anomaly_loss(
     return out
 
 
-def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
+def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
+              inspection_complete: "Optional[bool]" = None,
+              heads_not_run: "Sequence[str]" = ()) -> dict:
     """
     Aggregate per-class totals for the executive summary table.
 
@@ -240,10 +242,37 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel) -> dict:
         if monitor else ""
     )
     if not reportable:
-        headline = (
-            "No anomalies found within IEC TS 62446-3 classification thresholds. "
-            "Array is performing within expected thermal signature." + monitor_clause
-        )
+        # 🔴 A CLEAN BILL OF HEALTH REQUIRES POSITIVE EVIDENCE THAT WE LOOKED.
+        #
+        # This branch fires whenever `reportable` is empty -- including when a
+        # detector silently contributed nothing. Block 085 sat for a month with
+        # 10,126 findings read as a fault census of a block whose highest-value
+        # class (`module_outage`) was never examined: the uniform head did not
+        # exist when it was analysed, and its zero was indistinguishable from a
+        # healthy array. The failure path emitted the value that means "fine",
+        # in the report's own voice, to a customer.
+        #
+        # ⚠️ `inspection_complete=None` (unknown) must NOT produce the clean
+        # bill. Only an explicit True does. Absence of evidence is not evidence
+        # that every head ran -- the same rule `lattice_check` follows when it
+        # returns None rather than "agrees".
+        if inspection_complete is True:
+            headline = (
+                "No anomalies found within IEC TS 62446-3 classification "
+                "thresholds. Array is performing within expected thermal "
+                "signature." + monitor_clause
+            )
+        else:
+            missing = ", ".join(str(h) for h in heads_not_run)
+            why = (f" The following did not run: {missing}." if missing else
+                   " Which detectors executed could not be established from "
+                   "this run.")
+            headline = (
+                "No anomalies were classified in this run. THIS IS NOT A CLEAN "
+                "BILL OF HEALTH: the inspection is incomplete." + why +
+                " No conclusion should be drawn about fault classes that were "
+                "not examined." + monitor_clause
+            )
     else:
         headline = (
             f"{len(reportable)} anomalies identified, {high_sev_count} requiring "

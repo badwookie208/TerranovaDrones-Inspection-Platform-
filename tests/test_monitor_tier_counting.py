@@ -55,7 +55,10 @@ def test_anomaly_count_excludes_the_monitor_tier():
 def test_a_monitor_only_run_reports_zero_anomalies_not_a_clean_bill():
     """🔴 Both halves matter: the count is 0, AND the operator still learns the warm
     cells exist. Silently reporting 'no anomalies' would hide what was found."""
-    s = summarize([_monitor(i) for i in range(3)], MODEL)
+    # `inspection_complete=True` because this test is about the MONITOR tier,
+    # not about head execution. The default is None, which now (correctly)
+    # refuses the clean bill -- see tests/test_clean_bill_requires_evidence.py.
+    s = summarize([_monitor(i) for i in range(3)], MODEL, inspection_complete=True)
 
     assert s["anomaly_count"] == 0
     assert s["monitor_count"] == 3
