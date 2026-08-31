@@ -15,15 +15,62 @@ much of the module's depth the crop shows. So the question is not "does this
 verdict name the same glass" (it does) but "does it still describe what the crop
 shows".
 
-Measured on block 087's 1,274 adjudications carrying a box:
+## REFUTED 2026-08-30 — THIS SCRIPT STAMPED 368 RECORDS AGAINST A TRANSITION
+## BLOCK 087 NEVER CROSSED
+
+It previously recorded, as measured fact:
 
     already edge-touching at 0.06   856 (67%)
     NEWLY clipped by 0.09            50 ( 4%)
     defect centre now outside       180 (14%)
     fully inside the new band       368 (29%)
 
-Only the last group is stamped. Everything else keeps refusing and must be
-re-adjudicated.
+**Every one of those numbers was computed for a 0.06 -> 0.09 SHRINK, and the
+corpus never made that move.** Block 087's detections carry
+``created_at_utc = 2026-08-12``; #728 (inset 0.12 -> 0.06) landed 2026-08-26,
+two weeks LATER. Checking out the tree as of 2026-08-12 shows
+``MODULE_CROP_DEPTH_INSET_FRAC = 0.12``.
+
+The real transition for this corpus is **0.12 -> 0.09**, and it runs the other
+way:
+
+    depth kept, old crop (0.12)          0.760 of module depth
+    depth kept, new crop (0.09)          0.820
+    the crop GREW                        +7.9%
+    of the new crop, never adjudicated   7.3%   (all of it top and bottom)
+
+    assumed instead (0.06 -> 0.09)       a 6.8% SHRINK -- same magnitude,
+                                         opposite direction
+
+So the question this script asks -- *is the defect box still inside the crop?*
+-- has no force here. Nothing was cropped out. The live risk is the reverse and
+this script cannot see it: the new crop ADDS ground at exactly the edges where
+ground enters (non-panel fraction top 0.2983 / bottom 0.3987, against ~0.13
+left and right), and measured ground content rises 0.0787 -> 0.1004. **Every
+verdict in the corpus was made on a crop carrying 21.6% less ground than the
+one that now ships.** A rejection only gets reinforced by that; a confirmation
+can flip.
+
+⇒ The 368 stamps were **removed**. They may well be carryable, but not on this
+evidence, and a stamp whose proof was computed for the wrong geometry is worse
+than no stamp. See `docs/scoping/crop-grid-version-stamp-2026-08-28.md`.
+
+## 🔑 THE BUG WAS THAT IT VERIFIED THE DESTINATION AND ASSUMED THE ORIGIN
+
+    before, after = TRANSITION_GEOMETRY[pair]
+    if abs(after - MODULE_CROP_DEPTH_INSET_FRAC) > 1e-9:   # DESTINATION: checked
+        ...refuse...
+    lo, hi = retained_band(before, after)                  # ORIGIN: taken on faith
+
+``after`` was carefully checked against the code actually running. ``before``
+came out of a hard-coded table with nothing tying it to the corpus on disk, so
+the script could not tell it was reasoning about the wrong move. It then
+reported a confident, specific, entirely wrong breakdown.
+
+:func:`corpus_grid_semver` closes it: the DETECTIONS must state the grid they
+were produced under, and it must match ``from``. Fail-closed -- an unstamped
+corpus (which is every corpus produced before 2026-08-28) now refuses instead
+of being assumed to match.
 
 ## What this refuses to do
 
@@ -69,6 +116,30 @@ TRANSITION_GEOMETRY: dict = {
 CROP_PX = 256
 
 
+def corpus_grid_semver(dets: dict) -> "str | None":
+    """The grid semver **every** detection agrees it was produced under.
+
+    Returns ``None`` when the corpus cannot state its own grid — because a
+    record is missing ``crop_grid_version``, or because they disagree. ``None``
+    is *"this corpus makes no claim"*, never *"it matches"*.
+
+    🔑 A partially-stamped corpus returns ``None`` too. Taking the semver of
+    whichever records happen to carry one would let the stamped minority speak
+    for the unstamped majority — the same absence-reads-as-agreement failure
+    this guard exists to stop.
+    """
+    # `_grid_algorithm` is the parser `tnv.verdicts` matches transitions with.
+    # Imported rather than re-implemented: a second copy of "which semver is
+    # this" would drift from the table it is checked against.
+    from tnv.verdicts import _grid_algorithm
+
+    vals = [_grid_algorithm(r.get("crop_grid_version"))
+            if isinstance(r, dict) else None for r in dets.values()]
+    if not vals or any(v is None for v in vals):
+        return None
+    return vals[0] if len(set(vals)) == 1 else None
+
+
 def retained_band(inset_before: float, inset_after: float) -> tuple:
     """``(lo, hi)`` of the OLD crop that the NEW inset still shows.
 
@@ -84,8 +155,15 @@ def retained_band(inset_before: float, inset_after: float) -> tuple:
         # more. Nothing is lost and every verdict is content-invariant -- but
         # that is a different argument and this script does not make it.
         raise ValueError(
-            "the new inset is smaller than the old one, so the crop grew; this "
-            "script only proves invariance under a crop that SHRANK")
+            f"the new inset ({inset_after}) is smaller than the old one "
+            f"({inset_before}), so the crop GREW. This script only reasons "
+            f"about a crop that SHRANK, where the question is whether the "
+            f"defect box survived. Under a grow nothing was cropped out and "
+            f"that question is vacuous - the live risk is the ground the wider "
+            f"crop ADDS at its top and bottom edges, which this script cannot "
+            f"see. Do not stamp; split the carry by verdict type instead (a "
+            f"rejection is only reinforced by more ground, a confirmation can "
+            f"flip). See this module's docstring.")
     half = (CROP_PX - 1) / 2.0
     return half * (1.0 - frac), half * (1.0 + frac)
 
@@ -117,6 +195,29 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 1
     before, after = TRANSITION_GEOMETRY[pair]
+
+    # 🔴 THE ORIGIN, CHECKED RATHER THAN ASSUMED. Until 2026-08-30 only `after`
+    # was validated (against the running code) while `before` came from
+    # TRANSITION_GEOMETRY on faith. Block 087 was detected at inset 0.12, and
+    # this script stamped 368 records as though it had been 0.06 — a move in
+    # the opposite direction — then reported a confident breakdown of it.
+    corpus = corpus_grid_semver(dets)
+    if corpus != pair[0]:
+        print("refusing to stamp: this script would reason about the "
+              f"transition {pair[0]} -> {pair[1]}, but the detections in "
+              f"{args.site_dir} "
+              + (f"state they were produced under {corpus!r}."
+                 if corpus else
+                 "do not state which grid produced them (crop_grid_version is "
+                 "absent, or not unanimous). Grid stamping shipped 2026-08-28; "
+                 "anything detected before that cannot state its own grid.")
+              + " The source inset must be established FROM THE CORPUS, not "
+                "assumed from the table - assuming it is exactly how 368 "
+                "records came to be stamped against a transition that never "
+                "happened. See this module's docstring.",
+              file=sys.stderr)
+        return 2
+
     if abs(after - MODULE_CROP_DEPTH_INSET_FRAC) > 1e-9:
         print(f"declared transition {pair} ends at inset {after}, but the code "
               f"ships {MODULE_CROP_DEPTH_INSET_FRAC}; refusing to stamp against "
