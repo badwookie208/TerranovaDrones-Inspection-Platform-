@@ -719,18 +719,13 @@ def _classes_not_screened(class_config: dict, anomalies: dict,
     mean "not screened for AND not in this list", which is what a reader takes
     it to mean.
     """
+    from tnv.classify import classes_with_no_producer
+
     produced = {str(a.get("class_slug")) for a in anomalies.values()
                 if isinstance(a, dict) and a.get("class_slug")}
     produced |= {str(e.verdict_class) for e in entries if e.verdict_class}
-    out = []
-    for slug, cfg in (class_config or {}).items():
-        if not isinstance(cfg, dict):
-            continue
-        if str(cfg.get("severity", "")).lower() == "reject":
-            continue
-        if slug not in produced:
-            out.append(str(cfg.get("label") or slug))
-    return sorted(out)
+    # Delegated so the census report and this export cannot drift apart again.
+    return classes_with_no_producer(class_config, produced)
 
 
 def cli(argv: "Optional[Sequence[str]]" = None) -> int:

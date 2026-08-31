@@ -293,6 +293,58 @@ def anomaly_class_catalog(repo_root: Optional[Path] = None) -> list[tuple[str, s
     return catalog
 
 
+def classes_with_no_producer(class_config: dict,
+                             produced: "set") -> "list[str]":
+    """Configured fault classes this run produced NO RECORDS for, as LABELS.
+
+    ⚠️ **It cannot tell "the head ran and found none" from "nothing can
+    produce this class".** Caught on the first real run: block 087 seg3
+    returned `inspection_complete=True` -- the uniform head DID run -- with
+    `module_outage` in this list. There is no class->head map in the
+    platform (`HEAD_KEYS` is {hotspot, pattern, soiling}; nothing records
+    that `module_outage` comes from `uniform`), so the distinction is not
+    derivable today. Callers must word their disclosure so it is true
+    EITHER way -- which is why the report says "no observations were
+    produced" and NOT "was not screened for".
+
+    🔴 THE DISCLOSURE MUST BE BUILT FROM THE TAXONOMY MINUS WHAT WAS PRODUCED,
+    never from a Counter over the records that exist. A class with no producer
+    at all appears in neither the delivered nor the withheld list, so counting
+    records makes the classes the platform CANNOT SEE the ones it never
+    mentions — absence rendering as "fine", the platform's signature defect.
+
+    Two kinds of class are excluded, because their absence is a RESULT rather
+    than a gap in scope:
+
+    * **Reject-severity** — "we did not look for false positives" is not a scope
+      limitation a customer needs told.
+    * **The MONITOR tier** — it is populated by the same head that produces the
+      reportable hotspot classes, so no records means "nothing fell below the
+      threshold", not "nobody looked". Caught by reading the first real render:
+      the demo report announced it had not screened for "Warm cell below IEC
+      threshold (MONITOR)", which is the opposite of what an empty monitor tier
+      means.
+
+    ⚠️ ONE implementation, two callers — `tnv.analyze._coverage_statement` (the
+    census report) and `tnv.screening._classes_not_screened` (the triage
+    export). They had drifted: screening did this correctly while the census
+    path counted records, so the census silently omitted whole fault classes.
+    A quantity derived in two places drifts, and this one drifted into a
+    customer document.
+    """
+    out = []
+    for slug, cfg in (class_config or {}).items():
+        if not isinstance(cfg, dict):
+            continue
+        if str(cfg.get("severity", "")).lower() == "reject":
+            continue
+        if slug == MONITOR_CLASS_SLUG:
+            continue
+        if slug not in produced:
+            out.append(str(cfg.get("label") or slug))
+    return sorted(out)
+
+
 def _build_address(raw: RawAnomaly) -> str:
     parts = [p for p in (raw.inverter_id, raw.string_id, raw.module_id) if p]
     return " / ".join(parts) if parts else "(unaddressed)"

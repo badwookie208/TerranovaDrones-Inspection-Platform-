@@ -260,7 +260,22 @@ def main() -> int:
 
     # Build the executive summary (now includes p1_recoverable_annual_usd +
     # priority per by_class row).
-    summary = summarize(anomalies, model)
+    # 🔴 The SAMPLE must look like a real report. This called `summarize()`
+    # bare, so `summary.coverage` was absent and the demo report had NO "Scope
+    # of this inspection" section at all -- the one artefact a prospect reads
+    # was the one that disclosed nothing. Build the same coverage block the
+    # real pipeline builds, and declare the inspection complete, because for a
+    # synthetic bundle it is: every class here was produced deliberately.
+    from tnv.analyze import _coverage_statement
+    from tnv.classify import _load_thresholds
+
+    coverage = _coverage_statement(
+        anomalies, [],
+        class_config=(_load_thresholds() or {}).get("anomaly_classes", {}))
+    summary = summarize(anomalies, model, inspection_complete=True)
+    summary["coverage"] = coverage
+    summary["inspection_complete"] = True
+    summary["heads_not_run"] = []
     print(f"P0+P1 recoverable: ${summary['p1_recoverable_annual_usd']:,.0f}")
     print(f"Total annual loss: ${summary['annual_revenue_loss_usd']:,.0f}")
 

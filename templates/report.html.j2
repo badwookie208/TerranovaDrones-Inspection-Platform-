@@ -292,13 +292,56 @@
    legitimately contain dead strings and no hotspots. Saying so is not optional —
    a reader who is not told cannot tell "none found" from "not reported", and
    would reasonably assume the latter never happened. #}
-{% if summary.coverage and summary.coverage.withheld_count %}
+{# The section is rendered WHENEVER there is a coverage block, never gated on
+   withheld_count. It used to vanish entirely when nothing was withheld - the
+   target end state - so a reader was told nothing at all about scope in exactly
+   the run that looked cleanest. A class with NO producer appeared in neither
+   the findings nor this section, so `module_outage` could be absent from both
+   while the uniform head silently contributed nothing. #}
+{% if summary.coverage %}
 <h2>Scope of this inspection</h2>
+{% if summary.coverage.withheld_count %}
 <p>This report covers the fault classes listed in the findings below. It does
 <strong>not</strong> report
 {% for c in summary.coverage.withheld_classes %}{% if not loop.first %}, {% endif %}<strong>{{ c|replace('_',' ') }}</strong>{% endfor %}:
 {{ summary.coverage.withheld_reason }}
 Those observations are retained for internal review and are available on request.</p>
+{% endif %}
+{% if summary.coverage.not_screened_classes %}
+{# ⚠️ "not screened for" was too strong, and was caught on the first real
+   run: block 087 seg3 came back inspection_complete=True with `module_outage`
+   in this list -- i.e. the uniform head DID run and produced nothing. The
+   platform has no class->head map (HEAD_KEYS is {hotspot, pattern, soiling}
+   and nothing records that module_outage comes from `uniform`), so this
+   section CANNOT distinguish "the head ran and found none" from "nothing can
+   produce this". The wording below is true in both cases. #}
+<p>No observations of the following fault classes were produced in this
+inspection:
+{% for c in summary.coverage.not_screened_classes %}{% if not loop.first %}, {% endif %}<strong>{{ c }}</strong>{% endfor %}.
+Their absence from the findings above is <strong>not</strong> evidence that they
+are absent from the array.</p>
+{% endif %}
+{% if not summary.coverage.withheld_count and not summary.coverage.not_screened_classes %}
+<p>Every fault class this inspection is configured to detect produced at least
+one observation, and none were withheld.</p>
+{% endif %}
+{% if summary.inspection_complete is not sameas true %}
+<p><strong>This inspection is incomplete.</strong>
+{% if summary.heads_not_run %}The following did not run:
+{% for h in summary.heads_not_run %}{% if not loop.first %}, {% endif %}<strong>{{ h }}</strong>{% endfor %}.
+{% else %}Which detectors executed could not be established from this run.
+{% endif %}
+No conclusion should be drawn about fault classes that were not examined.</p>
+{% endif %}
+{% else %}
+{# 🔴 NO coverage block at all. Absence must not hide the disclosure -- that is
+   the same failure this section was rewritten to close, one level up. Any path
+   that calls `summarize()` without `_coverage_statement` lands here. #}
+<h2>Scope of this inspection</h2>
+<p>The scope of this inspection <strong>could not be established</strong>: this
+report was produced without a coverage record, so it cannot state which fault
+classes were screened for. Absence of a class from the findings above is
+<strong>not</strong> evidence that it is absent from the array.</p>
 {% endif %}
 
 <h2>Findings by class</h2>

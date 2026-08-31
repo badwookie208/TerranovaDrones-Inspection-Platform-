@@ -150,3 +150,183 @@ def test_the_yoy_loader_filters_and_keeps_history_intact(tmp_path):
     rows = load_run_anomalies(tmp_path)
 
     assert [r["id"] for r in rows] == ["a", "b"]
+
+
+# --------------------------------------------------------------------------- #
+# the scope section must never vanish (2026-08-31)
+# --------------------------------------------------------------------------- #
+
+def _scope(coverage, **summary):
+    from jinja2 import ChainableUndefined, Environment, FileSystemLoader
+    # ChainableUndefined so the REAL template can be rendered without building
+    # a whole report context: everything this test does not supply resolves to
+    # empty rather than raising, and the scope block still renders from the
+    # coverage data that IS supplied.
+    env = Environment(loader=FileSystemLoader("templates"),
+                      undefined=ChainableUndefined)
+    class _Lenient(dict):
+        """A summary whose UNSET keys read as empty rather than raising, so the
+        test supplies only the fields it is actually about."""
+        def __getattr__(self, k):
+            # 0, not "" -- the template compares several summary fields to
+            # numbers, and a string default raises TypeError before the scope
+            # block is ever reached.
+            return self.get(k, 0)
+
+    html = env.get_template("report.html.j2").render(
+        summary=_Lenient(coverage=coverage, by_class=[], priority_actions=[],
+                         **summary),
+        anomalies=[], site={}, generated_at="", model={},
+    )
+    i = html.find("Scope of this inspection")
+    return html[i:i + 1400] if i >= 0 else ""
+
+
+def test_the_scope_section_survives_a_run_with_NOTHING_withheld():
+    """🔴 It used to be gated on `withheld_count`, so it vanished entirely in
+    exactly the run that looked cleanest — the target end state."""
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": []}, inspection_complete=True)
+    assert body, "the Scope section disappeared when nothing was withheld"
+    assert "produced at least" in body
+
+
+def test_a_class_with_NO_PRODUCER_is_named_as_not_screened():
+    """The whole point: `module_outage` must be disclosed even though no record
+    of it exists anywhere, delivered or withheld.
+
+    ⚠️ The sentence deliberately says "no observations were produced", NOT "was
+    not screened for". Block 087 seg3 came back inspection_complete=True with
+    `module_outage` in this list -- the head RAN and found none -- and the
+    platform has no class->head map to tell that from "nothing can produce it".
+    """
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": ["Module outage"]},
+                  inspection_complete=True)
+    assert "No observations of the following" in body
+    assert "Module outage" in body
+    assert "not</strong> evidence that they" in body
+
+
+def test_the_all_clear_sentence_only_appears_when_it_is_TRUE():
+    """It must not claim full coverage while a class is undisclosed."""
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": ["Module outage"]},
+                  inspection_complete=True)
+    assert "produced at least" not in body
+
+
+def test_an_incomplete_inspection_says_so_in_the_report_body():
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": []},
+                  inspection_complete=False,
+                  heads_not_run=["module-outage / dead-string detector"])
+    assert "This inspection is incomplete" in body
+    assert "module-outage / dead-string detector" in body
+
+
+def test_UNKNOWN_completeness_also_warns():
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": []}, inspection_complete=None)
+    assert "This inspection is incomplete" in body
+    assert "could not be established" in body
+
+
+# --------------------------------------------------------------------------- #
+# the DERIVATION underneath the template
+# --------------------------------------------------------------------------- #
+
+_CFG = {
+    "single_cell_hotspot": {"label": "Single cell hotspot", "severity": "High"},
+    "module_outage": {"label": "Module outage", "severity": "High"},
+    "reflection_artifact": {"label": "Reflection (FALSE POSITIVE)",
+                            "severity": "Reject"},
+}
+
+
+class _A:
+    def __init__(self, slug):
+        self.class_slug = slug
+
+
+def test_a_class_with_no_producer_is_derived_from_the_TAXONOMY():
+    """🔴 The bug: both lists were Counters over records that EXIST, so a class
+    nothing produced appeared in neither and vanished from the disclosure."""
+    from tnv.analyze import _coverage_statement
+    cov = _coverage_statement([_A("single_cell_hotspot")], [], class_config=_CFG)
+    assert cov["delivered_classes"] == ["single_cell_hotspot"]
+    assert cov["withheld_classes"] == []
+    assert cov["not_screened_classes"] == ["Module outage"]
+
+
+def test_a_class_that_was_WITHHELD_is_not_also_called_unscreened():
+    """Withheld and never-looked-for are different statements; a class must not
+    appear as both."""
+    from tnv.analyze import _coverage_statement
+    cov = _coverage_statement([], [_A("module_outage")], class_config=_CFG)
+    assert "Module outage" not in cov["not_screened_classes"]
+
+
+def test_REJECT_severity_classes_are_never_disclosed_as_unscreened():
+    """'We did not look for false positives' is not a scope limitation a
+    customer needs told."""
+    from tnv.classify import classes_with_no_producer
+    assert classes_with_no_producer(_CFG, set()) == ["Module outage",
+                                                     "Single cell hotspot"]
+
+
+def test_an_empty_config_yields_nothing_rather_than_raising():
+    from tnv.classify import classes_with_no_producer
+    assert classes_with_no_producer({}, set()) == []
+    assert classes_with_no_producer(None, set()) == []
+
+
+def test_screening_and_the_census_agree_on_what_was_not_screened():
+    """They had drifted -- screening did it correctly while the census counted
+    records -- and the drift reached a customer document.
+
+    ⚠️ This asserted `"classes_with_no_producer" in inspect.getsource(...)`
+    first. The mutation "return [] instead of delegating" SURVIVED it, because
+    the import line keeps the string alive after the call is gone. A source-text
+    assertion again -- the third today. Assert the BEHAVIOUR: both paths must
+    return the same answer for the same taxonomy and the same produced set."""
+    from tnv.analyze import _coverage_statement
+    from tnv.screening import _classes_not_screened
+
+    census = _coverage_statement([_A("single_cell_hotspot")], [],
+                                 class_config=_CFG)["not_screened_classes"]
+    triage = _classes_not_screened(
+        _CFG, {"x": {"class_slug": "single_cell_hotspot"}})
+    assert census == triage == ["Module outage"]
+
+
+def test_the_MONITOR_tier_is_never_called_unscreened():
+    """🔴 Caught by reading the first real render: the demo report announced it
+    had not screened for "Warm cell below IEC threshold (MONITOR)".
+
+    The monitor tier is populated by the same head that produces the reportable
+    hotspot classes, so an empty tier means "nothing fell below the threshold",
+    not "nobody looked" -- the opposite of what the disclosure would say."""
+    from tnv.classify import MONITOR_CLASS_SLUG, classes_with_no_producer
+    cfg = dict(_CFG)
+    cfg[MONITOR_CLASS_SLUG] = {"label": "Warm cell (MONITOR)", "severity": "Low"}
+    out = classes_with_no_producer(cfg, set())
+    assert "Warm cell (MONITOR)" not in out
+    assert "Module outage" in out          # a real gap still reported
+
+
+def test_the_disclosure_never_claims_a_class_was_NOT_SCREENED_FOR():
+    """🔴 The wording is a CLAIM the data cannot support.
+
+    `classes_with_no_producer` is taxonomy minus produced RECORDS, so a class
+    whose head ran and found nothing lands in the same list as a class nothing
+    can produce. Saying "not screened for" asserts the second. Block 087 seg3
+    proved it live: inspection_complete=True with `module_outage` listed.
+
+    Pinned so nobody restores the stronger sentence without first building the
+    class->head map that would justify it."""
+    body = _scope({"withheld_count": 0, "withheld_classes": [],
+                   "not_screened_classes": ["Module outage"]},
+                  inspection_complete=True)
+    assert "not screened for" not in body
+    assert "No observations of the following" in body
