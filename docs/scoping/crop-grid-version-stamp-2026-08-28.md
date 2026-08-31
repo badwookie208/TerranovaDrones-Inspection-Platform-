@@ -10,6 +10,13 @@ history is merged. 🔑 Cite `264a66d1` for this arc, not the four SHAs above.
 🔑 And verify a branch's range against `origin/main`, never the local ref —
 `git log main..HEAD` read a `main` that was four commits behind the remote.
 The prerequisite for the registration fix — no grid change can land before it.
+
+⛔ **2026-08-30: the CONTENT-ONLY CARRY built on this (#752) rested on the wrong
+inset, and its 368 stamps have been removed.** Block 087 ran at inset **0.12**,
+not the 0.06 assumed — so the transition was a crop that GREW, not one that
+shrank. Read [the last section](#-2026-08-30--the-content-only-carry-was-built-on-the-wrong-inset)
+before touching anything carry-shaped. The stamping machinery in THIS memo is
+unaffected and still correct.
 **Date:** 2026-08-28
 **Domain:** `ml/inference/solar/thermal/module_crops.py`,
 `ml/inference/solar/thermal/detect.py`, `tnv/review_queue.py`, `tnv/verdicts.py`
@@ -328,3 +335,77 @@ not about the signal.
 have since been corrected is not a fix, it is a leftover.** This one would have
 shipped a grid change that moves half the adjudicated crops for a measured
 *loss*.
+
+---
+
+## ⛔ 2026-08-30 — THE CONTENT-ONLY CARRY WAS BUILT ON THE WRONG INSET
+
+`CONTENT_ONLY_GRID_TRANSITIONS` and
+`scripts/stamp_content_invariant_adjudications.py` (#752) declared **one**
+carryable transition, `("1.1.0", "1.2.0")` = inset **0.06 → 0.09**, and stamped
+**368** of block 087's adjudications as proven unaffected by it.
+
+**Block 087 never made that move.** Its detections carry
+`created_at_utc = 2026-08-12`; #728 (inset 0.12 → 0.06) landed **2026-08-26**,
+two weeks later. Checking out the tree as of 2026-08-12 shows
+`MODULE_CROP_DEPTH_INSET_FRAC = 0.12`.
+
+    the corpus's real move       0.12 -> 0.09    the crop GREW +7.9%
+    what was assumed             0.06 -> 0.09    a 6.8% SHRINK
+                                                 same magnitude, opposite sign
+
+    of the new crop, never adjudicated           7.3%, all top and bottom
+    mean ground content, crop they judged        0.0787
+    mean ground content, crop that ships now     0.1004   (+27.6% relative)
+
+⇒ **The 368 stamps were removed.** They may well be carryable; they were not
+carryable *on that evidence*, and a proof computed for the wrong geometry is
+worse than no proof.
+
+### 🔑 It verified the destination and assumed the origin
+
+    before, after = TRANSITION_GEOMETRY[pair]
+    if abs(after - MODULE_CROP_DEPTH_INSET_FRAC) > 1e-9:   # DESTINATION: checked
+        ...refuse...
+    lo, hi = retained_band(before, after)                  # ORIGIN: on faith
+
+`after` was checked against the code actually running. `before` came from a
+hard-coded table with nothing tying it to the corpus, so the script could not
+tell it was reasoning about the wrong move — and reported a confident, specific,
+entirely wrong breakdown (856/50/180/368). **`corpus_grid_semver` closes it:**
+the detections must *state* their grid, unanimously, and it must match `from`.
+An unstamped corpus — every corpus produced before 2026-08-28 — now refuses.
+
+### ⭐⭐ The question was vacuous, and the real risk points the other way
+
+Under a **grow**, nothing is cropped out, so *"is the defect box still inside?"*
+has no force. What a grow does is **add ground at the top and bottom edges** —
+exactly where ground enters (non-panel fraction top 0.2983 / bottom 0.3987,
+against ~0.13 left and right).
+
+⇒ **A rejection is only reinforced by more ground. A confirmation can flip.**
+Owner decision 2026-08-30: carry rejections, re-adjudicate confirmations.
+
+### 🔴 And the guard has never once run on real data
+
+Block 087 predates grid stamping, so **both sides are `None`** and
+`_same_crop_grid(None, None)` is `True` — 100% of the corpus joins unchecked.
+`tnv.verdicts.GRID_JOIN_UNGATED` (#753) makes that visible instead of letting
+silence read as approval. A check that cannot fail is not a check.
+
+### ⏭️ What the carry actually needs
+
+`pitch_px` moved only **+0.19%** across the dims/GSD correction (the two errors
+nearly cancelled), so module *positions* are preserved — but
+`round(long_side / pitch)` flips on **4.9%** of row lengths, and on those rows
+every index shifts. A string comparison cannot tell which 5%.
+
+⇒ An exact old→new map keyed on `frame_id` + **pixel-space** polygon centroid,
+which is grid-independent and survives a re-run. The pre-regrid corpus is
+snapshotted at `sites/permian-block087-2026-08-11/analysis/_pre_regrid_snapshot/`
+because the next detect run overwrites the evidence.
+
+🔑 **The reusable half:** *a transition has two ends, and checking the one you
+control is not checking the transition.* The origin was the half that could not
+be seen from inside the running code — so it was the half that went unverified,
+and it was wrong.
