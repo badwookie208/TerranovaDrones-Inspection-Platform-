@@ -224,16 +224,74 @@ def rank_confirmed(
     means unmeasured, and unmeasured entries are KEPT: the field postdates most
     existing adjudications, and dropping them all would empty the list.
     """
+    from tnv.verdicts import (
+        GRID_JOIN_CARRY, GRID_JOIN_SAME, GRID_JOIN_STALE, GRID_JOIN_UNGATED,
+        grid_join_decision,
+    )
+
     classes = _load_class_config() if class_config is None else class_config
     eligible = []
     stage_withheld = 0
     reject_class_withheld = 0
+    stale_grid_withheld = 0
+    matched_by_module_id = 0
+    ungated_grid = 0
+
+    # 🔴 THE JOIN THAT DECIDED WHETHER THIS DOCUMENT HAD ANY CONTENT.
+    #
+    # Until 2026-08-30 this function looked up `detections[detection_id]` and
+    # gave up when that missed. `detection_id` is a uuid4 minted fresh by every
+    # detect run — measured on a 60-frame re-run of block 087, **0 of 102**
+    # survived while **101 of 101** `module_id`s did — and `tnv run`, the GUI
+    # Process worker and `full_pipeline_worker` all re-run detect immediately
+    # before analyse. So in every one-click flow this document would have
+    # rendered "No findings were confirmed in this review": false, and false in
+    # the direction that reads as a clean site.
+    #
+    # ⚠️ Built only from detections with a UNIQUE `module_id`. A duplicate would
+    # let one verdict attach to the wrong observation of the same module, and a
+    # mis-joined verdict is a wrong finding in a document whose entire claim is
+    # that a human stood behind every line — strictly worse than no match.
+    _seen: dict = {}
+    for _r in detections.values():
+        _m = _r.get("module_id")
+        if _m:
+            _seen[_m] = None if _m in _seen else _r
+    by_module = {k: v for k, v in _seen.items() if v is not None}
+
     for did, verdict in adjudications.items():
+        if not isinstance(verdict, dict):
+            continue
         if verdict.get("verdict") != "confirmed":
             continue
         det = detections.get(did)
         if det is None:
-            continue
+            # `module_id` is a POSITION IN A GRID, so it only means the same
+            # glass while the grid is the same. `tnv.verdicts.grid_join_decision`
+            # is the single place that rule lives; this module must not grow a
+            # second copy of it.
+            cand = by_module.get(str(verdict.get("module_id") or ""))
+            if cand is None:
+                continue
+            decision = grid_join_decision(
+                verdict.get("crop_grid_version"),
+                cand.get("crop_grid_version"),
+                verdict,
+            )
+            # ⚠️ ONE decision point, stated as an ALLOW-LIST. This was two
+            # guards until mutation testing on 2026-08-30: a redundant
+            # `decision == STALE` check in front of a fail-closed `not in
+            # (SAME, CARRY)` check. Deleting either left the other catching the
+            # case, so BOTH mutants survived and neither guard was actually
+            # under test. A guard masked by another guard is untested.
+            if decision not in (GRID_JOIN_SAME, GRID_JOIN_CARRY,
+                                GRID_JOIN_UNGATED):
+                stale_grid_withheld += 1
+                continue
+            if decision == GRID_JOIN_UNGATED:
+                ungated_grid += 1
+            det = cand
+            matched_by_module_id += 1
         # 🔴 A HUMAN VERDICT IS NOT A STAGE. `confirmed` was the ONLY test here
         # until 2026-08-25, so a confirmed `-scaffold` candidate was eligible for
         # a customer document; the only thing holding it back was that
@@ -299,6 +357,33 @@ def rank_confirmed(
             "picker and re-adjudicate them.",
             reject_class_withheld,
         )
+    if stale_grid_withheld:
+        # Loud for the same reason the others are: these findings WERE
+        # confirmed and were then withheld, which is a different statement from
+        # "nothing was confirmed".
+        logger.warning(
+            "%d confirmed finding(s) withheld from the screening export: their "
+            "verdict was recorded against a different crop grid, so the "
+            "module_id names different glass and the join was refused. Those "
+            "entries must be re-adjudicated; they are NOT in this document.",
+            stale_grid_withheld,
+        )
+    if matched_by_module_id:
+        logger.info(
+            "%d confirmed finding(s) joined via the module_id fallback (their "
+            "detection_id no longer exists, i.e. detect has been re-run).",
+            matched_by_module_id,
+        )
+    if ungated_grid:
+        # 🔴 See `tnv.verdicts.grid_join_decision`: this is the guard being
+        # UNABLE to run, not the guard approving.
+        logger.warning(
+            "%d module_id join(s) in this screening export were admitted with "
+            "NO crop-grid check possible - neither side records a "
+            "crop_grid_version. Detections predating grid stamping are all in "
+            "this state.",
+            ungated_grid,
+        )
     if not classes:
         logger.warning(
             "no [anomaly_classes] config was found, so confirmed findings could "
@@ -330,9 +415,10 @@ def render_screening_report(
     site_name: str,
     flight_date: str,
     not_looked_for: Sequence[str],
+    present_but_not_screened: Sequence[str],
     reviewed_count: int,
 ) -> str:
-    """The deliverable's text. ``not_looked_for`` has NO DEFAULT on purpose.
+    """The deliverable's text. The disclosures have NO DEFAULT on purpose.
 
     The disclosure is the load-bearing half of this document: without it a
     ranked list of real defects reads as a complete list of defects. Making it a
@@ -370,6 +456,22 @@ def render_screening_report(
         "",
     ]
     lines += [f"* {item}" for item in not_looked_for]
+    if present_but_not_screened:
+        # 🔴 Both halves, or the document misleads either way. See
+        # `_classes_present_but_not_screened`.
+        lines += [
+            "",
+            "## Present in this list, but not systematically screened for",
+            "",
+            "The detector has no producer for the classes below. Entries",
+            "carrying them were surfaced by a different detector and then",
+            "identified by the inspector reviewing them. Their presence here is",
+            "**not** evidence that the site was screened for them, and the",
+            "absence of such an entry on any given row is not evidence that row",
+            "is free of them.",
+            "",
+        ]
+        lines += [f"* {item}" for item in present_but_not_screened]
     lines += ["", "## Findings, in review order", ""]
     if not entries:
         lines.append("_No findings were confirmed in this review._")
@@ -395,6 +497,7 @@ def write_screening_export(
     site_name: str,
     flight_date: str,
     not_looked_for: Sequence[str],
+    present_but_not_screened: Sequence[str],
     reviewed_count: int,
 ) -> Path:
     """Write the screening report under ``deliverable_unpublishable/screening/``.
@@ -413,7 +516,9 @@ def write_screening_export(
     (out / "screening-report.md").write_text(
         render_screening_report(
             entries, site_name=site_name, flight_date=flight_date,
-            not_looked_for=not_looked_for, reviewed_count=reviewed_count,
+            not_looked_for=not_looked_for,
+            present_but_not_screened=present_but_not_screened,
+            reviewed_count=reviewed_count,
         ),
         encoding="utf-8",
     )
@@ -460,6 +565,40 @@ __all__ = [
 #: deliverable is a TRIAGE list, not a census — the whole point is that it is
 #: short enough for a crew to work through. Overridable per run.
 DEFAULT_TOP_N = 150
+
+
+def _classes_present_but_not_screened(class_config: dict, anomalies: dict,
+                                     entries: "Sequence[ScreeningEntry]") -> list[str]:
+    """Classes carried by entries in THIS list that the detector cannot produce.
+
+    🔴 The other half of a disclosure that was briefly a self-contradiction, and
+    then briefly a worse thing than that.
+
+    `bypass_diode` has no producer: the detector emits it never, and measured
+    recall on sub-module geometry is ~10%. But 42 block-087 entries carry it as
+    an OPERATOR verdict class — found because they tripped some other head, then
+    relabelled by an inspector who could see what it was. So:
+
+    * listing it under "what was not looked for" contradicted the 42 entries
+      printed on the same page, and :func:`_classes_not_screened` was correctly
+      changed to exclude operator-assigned classes;
+    * but simply dropping it made the document **more** misleading, not less. A
+      reader who sees 42 bypass-diode findings and no caveat concludes the site
+      was screened for bypass diodes. It was not.
+
+    Both statements are true and the customer needs both. This function supplies
+    the second: *these classes appear here, and their appearing here is not
+    coverage.* Absence of a class from a row is not evidence the row is clean.
+    """
+    model_produced = {str(a.get("class_slug")) for a in anomalies.values()
+                      if isinstance(a, dict) and a.get("class_slug")}
+    present = {str(e.verdict_class) for e in entries if e.verdict_class}
+    out = []
+    for slug in sorted(present - model_produced):
+        cfg = (class_config or {}).get(slug)
+        label = str((cfg or {}).get("label") or slug)
+        out.append(label)
+    return out
 
 
 def _classes_not_screened(class_config: dict, anomalies: dict,
@@ -562,6 +701,8 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
                       or site_cfg.get("site", {}).get("short_id") or site_dir.name),
         flight_date=str(site_cfg.get("flight", {}).get("date") or "unrecorded"),
         not_looked_for=_classes_not_screened(classes, anomalies, entries),
+        present_but_not_screened=_classes_present_but_not_screened(
+            classes, anomalies, entries),
         # 🔑 How much review HAPPENED, not how much was found. A count from an
         # adjudicated subset measures the former and is routinely misread as the
         # latter.

@@ -128,6 +128,13 @@ class VerdictOverlay:
     #: `matched_by_module_id`, reported separately because it rests on a
     #: stamp made earlier rather than on the versions agreeing now.
     carried_across_grid: int = 0
+    #: Joins admitted with NO grid check possible, because neither the
+    #: adjudication nor the anomaly records a `crop_grid_version`. These joined;
+    #: the count exists so that is visible. 🔴 Measured 2026-08-30 on block 087
+    #: this is 100% of the corpus — the guard has never once been exercised on
+    #: real data, and "no verdicts were refused" was reading as "the grids
+    #: agree" when it meant "nobody asked".
+    ungated_grid: int = 0
     #: True when EVERY loaded verdict was refused for a grid mismatch. Not a
     #: nicety: `matched = 0` is what a site with no adjudications looks like, so
     #: without this a correct wholesale refusal is indistinguishable from an
@@ -202,6 +209,7 @@ class VerdictOverlay:
             "matched_by_module_id": self.matched_by_module_id,
             "ambiguous_module_ids": self.ambiguous_module_ids,
             "skipped_stale_grid": self.skipped_stale_grid,
+            "ungated_grid": self.ungated_grid,
             "stale_grid_wholesale": self.stale_grid_wholesale,
             "confirmed": self.confirmed,
             "rejected": self.rejected,
@@ -318,6 +326,49 @@ def _same_crop_grid(recorded: "str | None", current: "str | None") -> bool:
     return False
 
 
+#: The outcomes of asking whether a verdict may join a given run's grid.
+#: :data:`GRID_JOIN_UNGATED` is the fourth and least comfortable one: BOTH sides
+#: are unstamped, so the question cannot be answered and the join proceeds
+#: unchecked. It joins exactly as ``SAME`` does — it is reported separately so
+#: that "the grids agree" and "nobody recorded a grid" stop looking identical.
+GRID_JOIN_SAME = "same"
+GRID_JOIN_CARRY = "carry"
+GRID_JOIN_STALE = "stale"
+GRID_JOIN_UNGATED = "ungated"
+
+
+def grid_join_decision(recorded: "str | None", current: "str | None",
+                       adjudication: dict) -> str:
+    """May this verdict join THIS run's grid? **The one place that decides.**
+
+    Returns one of :data:`GRID_JOIN_SAME`, :data:`GRID_JOIN_CARRY`,
+    :data:`GRID_JOIN_STALE`, :data:`GRID_JOIN_UNGATED`. The first three JOIN;
+    only ``STALE`` refuses.
+
+    Extracted 2026-08-30 because a second caller (`tnv.screening`) needed the
+    same rule and was about to grow its own copy. One quantity derived in two
+    places drifts, and here the drift would be silent: a screening export
+    admitting a join the analyse path refuses would put a verdict on the wrong
+    glass in the one document whose entire claim is that a human stood behind
+    every line.
+
+    🔴 **``UNGATED`` is not a curiosity — measured 2026-08-30 it is the WHOLE of
+    the only real corpus.** Block 087 was detected on 2026-08-12, before
+    ``crop_grid_version`` was stamped, so all 5,837 detections and all 1,427
+    adjudications carry ``None``. ``_same_crop_grid(None, None)`` is ``True``,
+    so every join is admitted and the guard cannot fail. A check that cannot
+    fail is not a check, and it had been reporting success for exactly that
+    reason.
+    """
+    if not recorded and not current:
+        return GRID_JOIN_UNGATED
+    if _same_crop_grid(recorded, current):
+        return GRID_JOIN_SAME
+    if may_carry_across_grid(recorded, current, adjudication):
+        return GRID_JOIN_CARRY
+    return GRID_JOIN_STALE
+
+
 def apply_verdicts(
     classified: Sequence[Any],
     adjudications: dict,
@@ -391,10 +442,15 @@ def apply_verdicts(
                     # silently — strictly worse than not matching.
                     _rec_gv = rec.get("crop_grid_version")
                     _cur_gv = getattr(cand, "crop_grid_version", None)
-                    if _same_crop_grid(_rec_gv, _cur_gv):
+                    _decision = grid_join_decision(_rec_gv, _cur_gv, rec)
+                    if _decision in (GRID_JOIN_SAME, GRID_JOIN_UNGATED):
                         anom = cand
                         overlay.matched_by_module_id += 1
-                    elif may_carry_across_grid(_rec_gv, _cur_gv, rec):
+                        if _decision == GRID_JOIN_UNGATED:
+                            # Neither side records a grid, so this join was
+                            # never actually checked. See `grid_join_decision`.
+                            overlay.ungated_grid += 1
+                    elif _decision == GRID_JOIN_CARRY:
                         # A DECLARED content-only transition, identical dims/gsd/
                         # gap, and this verdict was PROVEN unaffected while the
                         # old crop boxes still existed. Counted separately: a
@@ -570,6 +626,21 @@ def _log(overlay: VerdictOverlay) -> None:
             overlay.matched, overlay.loaded, overlay.confirmed,
             overlay.rejected, overlay.reclassified,
         )
+    if overlay.ungated_grid:
+        # 🔴 NOT a pass. The grid guard exists to stop a verdict landing on
+        # different glass after a re-key, and on these joins it was never able
+        # to run: neither side records a `crop_grid_version`. Silence here used
+        # to be indistinguishable from the guard checking and approving.
+        logger.warning(
+            "%d of %d verdict join(s) were admitted WITHOUT a crop-grid check: "
+            "neither the adjudication nor the anomaly records a "
+            "crop_grid_version, so the guard had nothing to compare. This is "
+            "not the guard passing - it is the guard being unable to run. "
+            "Detections produced before grid stamping shipped (2026-08-28) are "
+            "all in this state; re-running detect will stamp them, and every "
+            "unstamped verdict will then be REFUSED.",
+            overlay.ungated_grid, overlay.loaded,
+        )
     if overlay.unknown_verdict_classes:
         logger.warning(
             "verdict class(es) with no entry in iec_thresholds.toml, so no "
@@ -621,10 +692,15 @@ def load_site_adjudications(site_dir) -> dict:
 
 
 __all__ = [
+    "GRID_JOIN_CARRY",
+    "GRID_JOIN_SAME",
+    "GRID_JOIN_STALE",
+    "GRID_JOIN_UNGATED",
     "KNOWN_NON_CONFIG_CLASSES",
     "RECLASSIFYING_VERDICTS",
     "WITHHOLDING_VERDICTS",
     "VerdictOverlay",
     "apply_verdicts",
+    "grid_join_decision",
     "load_site_adjudications",
 ]
