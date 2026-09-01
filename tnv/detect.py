@@ -185,6 +185,28 @@ PROD_VALIDATED_LOCATION_PREFIXES: tuple[str, ...] = ("2w-permian-",)
 PUBLISHABLE_EXTRACTOR_SUFFIXES = ("-prod",)
 
 
+class FramesNotFoundError(RuntimeError):
+    """`frames_dir` does not exist, or holds no readable frames.
+
+    🔴 THIS MUST RAISE, NEVER WARN. A detect run that reads zero frames
+    writes `raw_anomalies.json` = [] and `solar_detections.json` = [], reports
+    `detection_count: 0`, and exits 0. That output is INDISTINGUISHABLE from a
+    genuinely clean site -- the failure path produces the value that means
+    "fine", which is this platform's most expensive recurring bug shape.
+
+    Measured, 2026-09-01: block 087's `frames_dir` pointed at `D:/DCIM/...`,
+    the drive letter the SD card had at flight time. The archive had since
+    moved to `G:`. Re-running detect silently overwrote a live 5,837-detection
+    analysis with empty files and printed only its usual "detect run is
+    UNPUBLISHABLE" line, which is a NORMAL outcome for that site. The single
+    tell was that 1,372 frames finished in seconds. Had that zero been
+    believed, it would have been read as a detector fix working.
+
+    ⚠️ Raised BEFORE any output file is opened, so a bad path cannot
+    destroy the previous run's analysis on its way to failing.
+    """
+
+
 # ---------------------------------------------------------------------------
 # Configuration loading and validation
 # ---------------------------------------------------------------------------
@@ -1665,9 +1687,25 @@ def _run_detect_body(
         # Collect R-JPEG paths.  DJI thermal frames are *_T.JPG by convention;
         # fall back to all .JPG/.jpg if none match (operator may use a flat
         # naming scheme).
+        if not frames_dir.is_dir():
+            raise FramesNotFoundError(
+                f"[detect.rjpeg_frame].frames_dir does not exist: {frames_dir}\n"
+                "Nothing was read and nothing was written. This is usually a "
+                "stale drive letter -- an SD card mounts as D: in the field "
+                "and the archive lives somewhere else. Fix frames_dir in "
+                f"{site_dir / 'site.toml'} and re-run."
+            )
+
         rjpeg_paths = sorted(frames_dir.glob("*_T.JPG"))
         if not rjpeg_paths:
             rjpeg_paths = sorted(frames_dir.glob("*.[Jj][Pp][Gg]"))
+        if not rjpeg_paths:
+            raise FramesNotFoundError(
+                f"No frames in [detect.rjpeg_frame].frames_dir: {frames_dir}\n"
+                "The directory exists but holds no *_T.JPG and no *.JPG. "
+                "Nothing was read and nothing was written. Check that the "
+                "thermal frames were copied, not just the visible ones."
+            )
 
         # PR γ — plumb [acquisition].distance_to_target_m through to the
         # extractor so the SDK consumes the operator's nominal AGL. Note the

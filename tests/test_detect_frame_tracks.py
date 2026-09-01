@@ -71,6 +71,13 @@ def _extraction() -> SolarThermalExtraction:
 
 def _write_site_toml(site_dir: Path) -> None:
     (site_dir / "frames").mkdir(parents=True, exist_ok=True)
+    # A placeholder R-JPEG so the run has real INPUT. These tests inject
+    # extractions via monkeypatch, so the file's CONTENT is never read --
+    # but detect refuses a frames_dir with no frames in it, and rightly:
+    # without this, a test asserting "an empty result is fine" would be
+    # asserting "a missing input is fine", which is how a stale drive
+    # letter silently emptied a live analysis on 2026-09-01.
+    (site_dir / "frames" / "DJI_00000000000000_0001_T.JPG").write_bytes(b"")
     (site_dir / "site.toml").write_text(
         """
 [detect]
