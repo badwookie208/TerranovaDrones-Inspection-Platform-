@@ -1458,8 +1458,58 @@ def run(site_dir: Path, *, force: bool = False,
         details={"source_type": source_type, "force": force},
     )
 
+    # 🔴 The acquisition plausibility check runs HERE, on the run, not only
+    # at intake. `tnv.acquisition_check` was built (#515) to catch placeholder
+    # values being fed to the radiometry as measurements -- but it was wired only
+    # into the intake wizard and the operator GUI's review-submit screen. A site
+    # created before it existed, or edited by hand afterwards, was never checked
+    # by anything, and `tnv detect` would consume the placeholder in silence.
+    #
+    # Measured 2026-09-01: 12 site.toml files on this machine still carry
+    # `rh_percent = 0.0` and/or `pressure_hpa = 0.0`, including all three
+    # block-087 sorties and all three block-085 sorties. The module's own
+    # docstring records what that costs: correcting block 072's zeros on
+    # 2026-08-03 moved that flight's median scene temperature by +2.6 to +4.9 C.
+    #
+    # ⚠️ WARN, DO NOT BLOCK. That is `acquisition_check`'s stated
+    # contract ("returns findings; the caller decides", and the pre-flight gate
+    # is the thing that refuses to fly). Blocking here would strand every
+    # existing site. What it must NOT do is stay silent, which is what it did.
+    acquisition_findings: list = []
+    try:
+        from tnv.acquisition_check import check_acquisition
+        acquisition_findings = [
+            {"field": f.field, "severity": f.severity, "message": f.message,
+             "observed": f.observed}
+            for f in check_acquisition(cfg, frames_dir=None)
+        ]
+    except Exception:
+        # Never let a plausibility check take down a detect run. But do not let
+        # the failure read as "nothing wrong" either -- an empty list and a
+        # crashed checker are different things, so record which happened.
+        logger.exception("acquisition plausibility check failed; continuing")
+        acquisition_findings = [{"field": "_checker", "severity": "error",
+                                 "message": "the acquisition check itself "
+                                            "raised; findings are UNKNOWN, "
+                                            "not absent", "observed": None}]
+    for _f in acquisition_findings:
+        # Once per finding, not once per frame. The SDK already logs its own
+        # clamp per image (1372 identical lines on block 087), which is exactly
+        # how a real problem becomes scrollback.
+        logger.warning("acquisition.%s: %s (observed: %r)",
+                       _f["field"], _f["message"], _f["observed"])
+    if acquisition_findings:
+        _audit_emit(
+            **_audit_common,
+            event_type="calibration.iec_validity_warning",
+            severity="warning",
+            details={"field": "acquisition_block",
+                     "findings": acquisition_findings},
+        )
+
     try:
         result = _run_detect_body(
+            acquisition_findings=acquisition_findings,
             on_progress=on_progress,
             site_dir=site_dir,
             cfg=cfg,
@@ -1505,6 +1555,7 @@ def _run_detect_body(
     site_id: str,
     mission_id: str,
     _audit_common: dict,
+    acquisition_findings: "Optional[list]" = None,
 ) -> dict:
 
     ambient = _build_ambient(cfg, dcfg)
@@ -2370,6 +2421,11 @@ def _run_detect_body(
     )
 
     detect_summary = {
+        # ⚠️ Placeholder values found in [acquisition]. An EMPTY LIST here
+        # means the check ran and found nothing; a MISSING key means an older
+        # run that never checked. They are not the same and must not read the
+        # same -- see `tnv.acquisition_check`.
+        "acquisition_findings": list(acquisition_findings or []),
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
         "total_extractions": total_extractions,
