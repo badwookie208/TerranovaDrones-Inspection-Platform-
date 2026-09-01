@@ -88,20 +88,33 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # analysis (two dead LBDs, two partial string outages), against a 2,274-module
 # control: +5.38, +5.31, +5.39 and +8.74 K. Not one was cooler.
 #
-# 🟢 ELECTRICALLY CONFIRMED 2026-09-01. A clamp meter read 0 A on the dead
-# LBDs. These are open circuits, verified with an instrument -- not inferred from
-# thermography, not an operator's visual mark. This is the FIRST electrical
-# ground truth on this platform: before it, every fault this system has ever
-# reported rested on thermal inference alone.
+# 🟢 ELECTRICALLY CONFIRMED 2026-09-01, FOR TWO OF THE FOUR. A clamp meter
+# read 0 A at the combiner box on the TWO DEAD LBDs. Those are open circuits,
+# verified with an instrument -- not inferred from thermography, not an
+# operator's visual mark. First electrical ground truth on this platform:
+# before it, every fault this system has ever reported rested on thermal
+# inference alone.
 #
-# What it establishes: the class is real, it is detectable, and the sign above
-# is right. A genuine open circuit at this site reads roughly +5 K, and this
-# range is anchored on measured hardware.
+# ⚠️ SCOPE, THREE WAYS, because each one is a way to over-quote this:
 #
-# ⚠️ What it does NOT establish: a false-alarm rate. Confirming four true
-# positives says nothing about how often this class fires on something that is
-# not a fault -- that needs the negative side, and the platform still has none.
-# n=4, one site, one aircraft. Do not quote it as a validation of the detector.
+#   n = 2, NOT 4. The two PARTIAL string outages were not clamped and remain
+#   thermally-inferred. A partial should read reduced-but-nonzero current, so
+#   0 A would not even be the expected result for them.
+#
+#   MEASURED AT THE COMBINER BOX. That confirms the string/LBD is open. It does
+#   NOT localise the fault to particular modules, so it does not validate the
+#   per-module extent, count or geolocation of any finding -- only that an open
+#   circuit exists on that circuit.
+#
+#   WHICH of the four thermal readings below belong to the two confirmed LBDs is
+#   NOT RECORDED. So "a real one reads about +5 K" is supported by the SET, not
+#   pinned to the confirmed pair. Pairing them is a five-minute records job and
+#   would make this anchor exact.
+#
+# What it does NOT establish at all: a false-alarm rate. Two confirmed true
+# positives say nothing about how often this class fires on something that is
+# not a fault -- that needs the negative side, and the platform has none. One
+# site, one aircraft. Do not quote it as a validation of the detector.
 #
 # Consequence of the old sign: every real outage fell outside its own class
 # range, so `_confidence_for` scored it 0.4 -- the LOWEST confidence in the

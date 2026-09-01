@@ -168,11 +168,19 @@ these findings.** Do not build a panel-fraction gate on the retracted numbers.
 
 ## 🟢 ELECTRICAL GROUND TRUTH, 2026-09-01 — and it sharpens this memo
 
-A clamp meter read **0 A on the dead LBDs** at block 072. The four faults the
-operator marked from a ground/air recon on 2026-07-30, before any analysis, are
-**open circuits verified with an instrument** — not thermal inference, not a
-visual mark. This is the first electrical ground truth this platform has ever
-had.
+A clamp meter read **0 A at the combiner box on the two dead LBDs** at block
+072. Those two are **open circuits verified with an instrument** — not thermal
+inference, not a visual mark. First electrical ground truth this platform has
+ever had.
+
+⚠️ **n = 2, not 4.** The operator marked four faults on 2026-07-30 — two dead
+LBDs and two partial string outages. Only the two LBDs were clamped. The
+partials remain thermally-inferred, and 0 A would not be the expected reading
+for them anyway; a partial should draw reduced-but-nonzero current.
+
+⚠️ **Measured at the combiner.** That establishes the circuit is open. It does
+not localise the fault to particular modules, so it does not validate the
+per-module extent, count or geolocation of any finding.
 
 ⭐ It makes the contrast in this memo quantitative rather than argued:
 
@@ -191,10 +199,10 @@ false-alarm rate remains unmeasured, because that needs the negative side and
 the platform still has none. n=4, one site, one aircraft. It is not a
 validation of the detector, and must not be quoted as one.
 
-⚠️ One open question worth closing while the meter is out: the operator's
-original note describes **two dead LBDs AND two partial string outages**. A
-partial outage should read reduced-but-nonzero current, not 0 A. Whether all
-four were clamped, or only the two LBDs, decides whether n=4 or n=2 here.
+⚠️ **Which of the four thermal readings belongs to the two confirmed LBDs is
+not recorded.** So "a real one reads about +5 K" is supported by the SET of four,
+not pinned to the electrically confirmed pair. Pairing them is a records job, not
+a field trip, and it would make this anchor exact.
 
 ## ⛔ What this does NOT overturn — and one correction
 
