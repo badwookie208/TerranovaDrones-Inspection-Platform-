@@ -186,11 +186,21 @@ def test_fault_survives_when_it_fills_whole_frames():
     healthy level.
 
     Simulated here by making the faulted frames' medians themselves elevated.
+
+    ⚠️ The lift is DAMPED by the panel fraction, and that matters since the
+    frame-step guard (2026-08-31) segments the baseline on this series.
+    Measured on a real block-072 frame: panels are 33.7% of the pixels, so
+    lifting EVERY panel by 5.4 K moves the whole-frame median by only +1.17 K.
+    The fixture previously lifted it by the full 5.4 K, which is not what a
+    fault does -- it is what a NUC step does, and the guard correctly split on
+    it. Separation is clean: a fault moves this series ~1.2 K, the measured
+    instrument step moved it 10.7 K.
     """
     n_frames = 40
     meds = _medians(n_frames)
+    # 0.337 = measured panel fraction; see the note above.
     for i in range(18, 23):                       # frames sitting on the outage
-        meds[i] = CONTROL_C + FAULT_EXCESS_K      # their own median is lifted
+        meds[i] = CONTROL_C + FAULT_EXCESS_K * 0.337
     obs = _healthy(200) + [
         _obs(_at(i * MODULE_PITCH_M, 12.0)[0],
              _at(i * MODULE_PITCH_M, 12.0)[1],
