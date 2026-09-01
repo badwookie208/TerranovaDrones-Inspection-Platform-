@@ -32,8 +32,10 @@ def _obs(frame, k, temp):
                              module_id="f%d:r1m%d" % (frame, k))
 
 
-def _run(obs, n_frames=20, **kw):
-    return find_uniform_anomalies(obs, [60.0] * n_frames, **kw)
+def _run(obs, n_frames=20, frame_medians=None, **kw):
+    return find_uniform_anomalies(
+        obs, frame_medians if frame_medians is not None else [60.0] * n_frames,
+        **kw)
 
 
 def _frame_wide_offset(lift=10.0, hot_frames=range(5, 8), n_mod=12):
@@ -66,8 +68,15 @@ def test_an_offset_that_fills_the_frame_FALLS_THROUGH_but_is_counted():
     instrument offset does not (6 -> 17 -> 32 -> 42 -> 52 -> 70 -> 68 -> 2 -> 2
     across seven seconds). Not built.
     """
-    anomalies, summary = _run(_frame_wide_offset())
-    assert anomalies, "a frame-filling candidate must fall through, not vanish"
+    # A REAL outage filling whole frames: frames 5-9 contain nothing but the
+    # fault, so there is no in-frame reference. The lift is kept under
+    # DEFAULT_FRAME_STEP_K so the step guard does not fire -- this test is about
+    # the same-frame gate's fall-through, not about discontinuities.
+    obs = [_obs(f, k, 60.0) for f in list(range(5)) + list(range(10, 20))
+           for k in range(30)]
+    obs += [_obs(f, 100 + k, 64.5) for f in range(5, 10) for k in range(12)]
+    anomalies, summary = _run(obs)
+    assert anomalies, "a frame-filling outage must fall through, not vanish"
     assert summary.n_no_same_frame_reference >= 1, (
         "the blind spot must be COUNTED so it is visible in the summary")
     assert anomalies[0].same_frame_excess_k is None
@@ -217,3 +226,100 @@ def test_TWO_outages_in_one_frame_do_not_cancel_each_other():
         obs += [_obs(f, 200 + k, 65.0) for k in range(10)]
     anomalies, _ = _run(obs)
     assert len(anomalies) == 2, "two outages in one frame cancelled each other"
+
+
+# --------------------------------------------------------------------------- #
+# the frame-step guard
+# --------------------------------------------------------------------------- #
+
+from ml.inference.solar.thermal.uniform_anomaly import (  # noqa: E402
+    DEFAULT_FRAME_STEP_K, frame_step_indices, rolling_baseline,
+)
+
+#: The measured block-072 NUC step: p25/p50/p75/p90 all fell ~10.7 K in 0.7 s.
+_NUC = [60.0] * 10 + [49.3] * 10
+
+
+def test_a_NUC_step_is_detected():
+    assert frame_step_indices(_NUC) == [10]
+
+
+def test_the_baseline_does_NOT_smooth_across_a_step():
+    """🔴 The failure, exactly. Smoothed, the baseline lands BETWEEN the two
+    levels and every module on the hot side reads phantom excess."""
+    b = rolling_baseline(_NUC, window=40, segment_at=frame_step_indices(_NUC))
+    assert b[:10] == [60.0] * 10
+    assert b[10:] == [49.3] * 10
+
+
+def test_WITHOUT_the_guard_the_baseline_lands_between_the_levels():
+    """The counter-test that proves the guard is what changes it — and shows
+    the size of the phantom: 60.0 - 54.65 = +5.35 K, squarely inside the
+    4.4-8.9 K band the block-072 findings occupied."""
+    b = rolling_baseline(_NUC, window=40, segment_at=None)
+    assert b[0] == pytest.approx(54.65, abs=0.1)
+    assert 60.0 - b[0] > 5.0
+
+
+def test_smooth_sun_drift_is_NOT_split():
+    """Sun drift is ~0.05 K/frame. Splitting on it would collapse the baseline
+    to each frame's own median — the masking trap the rolling window exists to
+    avoid."""
+    drift = [50.0 + 0.05 * i for i in range(100)]
+    assert frame_step_indices(drift) == []
+
+
+def test_a_step_no_longer_manufactures_findings_end_to_end():
+    """The whole point, through `find_uniform_anomalies`."""
+    # A NUC step moves EVERY pixel, so it shows in the whole-frame median too.
+    obs = [_obs(f, k, 60.0 if f < 10 else 49.3)
+           for f in range(20) for k in range(30)]
+    anomalies, summary = _run(obs, frame_medians=_NUC)
+    assert summary.n_frame_steps == 1
+    assert anomalies == [], "a NUC step must not produce an outage"
+
+
+def test_the_same_run_DOES_report_without_the_guard():
+    """Counter-test: the guard is load-bearing, not decorative."""
+    obs = [_obs(f, k, 60.0 if f < 10 else 49.3)
+           for f in range(20) for k in range(30)]
+    anomalies, summary = _run(obs, frame_medians=_NUC, frame_step_k=None)
+    assert summary.n_frame_steps == 0
+    assert summary.n_flagged > 0, "without the guard the step flags modules"
+
+
+def test_zero_steps_is_a_measurement_not_an_absence():
+    """`n_frame_steps` is always computed, so 0 means 'looked, found none'."""
+    obs = [_obs(f, k, 60.0) for f in range(20) for k in range(30)]
+    _, summary = _run(obs)
+    assert summary.n_frame_steps == 0
+    assert "n_frame_steps" in summary.to_dict()
+
+
+def test_the_threshold_sits_between_drift_and_the_measured_step():
+    assert 0.05 * 40 < DEFAULT_FRAME_STEP_K < 10.6
+
+
+def test_a_fault_does_NOT_trip_the_step_guard_even_filling_the_frame():
+    """🔴 The trap my first cut fell into. Segmenting on the MODULE median makes
+    a frame-filling fault its own reference — the exact masking bug the rolling
+    baseline exists to prevent, and nine existing tests caught it.
+
+    Measured on a real block-072 frame: panels are 33.7% of the pixels, so a
+    fault lifting EVERY panel by 5.4 K moves the WHOLE-FRAME median by +1.17 K.
+    The measured NUC step moved it 10.7 K. That 9x separation is why the guard
+    reads the frame median and never the module median.
+    """
+    fault_lift = 5.4
+    frame_meds = [60.0 + (fault_lift * 0.337 if 5 <= f <= 9 else 0.0)
+                  for f in range(20)]
+    assert frame_step_indices(frame_meds) == [], (
+        "a fault must not look like an instrument step")
+
+    obs = [_obs(f, k, 60.0) for f in list(range(5)) + list(range(10, 20))
+           for k in range(30)]
+    obs += [_obs(f, 100 + k, 60.0 + fault_lift)
+            for f in range(5, 10) for k in range(12)]
+    anomalies, summary = _run(obs, frame_medians=frame_meds)
+    assert summary.n_frame_steps == 0
+    assert anomalies, "the fault cancelled — the guard split on it"

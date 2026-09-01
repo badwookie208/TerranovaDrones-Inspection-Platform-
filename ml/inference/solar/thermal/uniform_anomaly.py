@@ -151,6 +151,38 @@ DEFAULT_BASELINE_WINDOW: int = 20
 #: rejects every one of them; the frame-filling "70-module outage" is NOT
 #: rejected and needs the persistence check instead.
 DEFAULT_SAME_FRAME_EXCESS_K: float = 3.0
+
+#: A jump this large in the per-frame module median between CONSECUTIVE frames
+#: is an instrument event, not the array changing. The rolling baseline is
+#: SPLIT there rather than smoothed across it.
+#:
+#: 🔴 Measured on block 072, frames 0024 -> 0025, 0.7 s apart:
+#:
+#:     p25 59.3 -> 48.4   p50 65.3 -> 54.4   p75 70.0 -> 59.3   p90 72.3 -> 61.7
+#:            -10.8              -10.8              -10.7              -10.6
+#:
+#: Every percentile moved by the same amount. A scene change alters a
+#: distribution's SHAPE; only a radiometric event -- an uncooled-microbolometer
+#: NUC / flat-field step -- shifts all of it rigidly. Altitude, gimbal, zoom and
+#: LRF were all constant across the pair.
+#:
+#: Smoothing across such a step puts the baseline BETWEEN the two levels, so
+#: every module on the hot side reads several K excess and every module on the
+#: cool side is suppressed. 5.0 K is well above real sun drift over the +/-14 s
+#: the window spans (measured: ~0.05 K/frame) and well below the 10.7 K step.
+#:
+#: 🔴 IT MUST BE MEASURED ON THE WHOLE-FRAME MEDIAN, NOT THE MODULE
+#: MEDIAN. At the module level a large fault and an instrument step are the same
+#: shape -- both are rigid jumps -- so segmenting on the module median makes a
+#: frame-filling fault cancel against itself, which is precisely the masking
+#: trap the rolling baseline exists to avoid. Measured first cut: it broke nine
+#: tests, two of which say so by name.
+#:
+#: The whole-frame median separates them. A NUC step moves EVERY pixel, ground
+#: included -- on block 072 p25/p50/p75/p90 all fell ~10.7 K together. A fault
+#: moves only the modules, which are a minority of the frame (panel fraction
+#: ~0.32), so it barely shifts the frame median at all.
+DEFAULT_FRAME_STEP_K: float = 5.0
 """Frames either side used for the rolling baseline.
 
 Wide enough that a fault cannot set its own reference — a 34 m outage spans a
@@ -485,6 +517,11 @@ class UniformSummary:
     #: on, so this is the one to compare the threshold against.
     largest_cluster_modules: int = 0
     baseline_span_c: tuple[float, float] = (0.0, 0.0)
+    #: Radiometric discontinuities found in the per-frame module median. A
+    #: flight with these cannot have its absolute temperatures compared across
+    #: them; the baseline is split at each. 0 is a real measurement here, not an
+    #: absence -- the field is always computed.
+    n_frame_steps: int = 0
     #: Candidates that cleared min_modules but stood less than
     #: `same_frame_excess` above the other modules in their own frames.
     n_below_same_frame: int = 0
@@ -503,6 +540,7 @@ class UniformSummary:
             "largest_cluster_modules": self.largest_cluster_modules,
             "baseline_span_c": [round(self.baseline_span_c[0], 2),
                                 round(self.baseline_span_c[1], 2)],
+            "n_frame_steps": self.n_frame_steps,
             "n_below_same_frame": self.n_below_same_frame,
             "n_no_same_frame_reference": self.n_no_same_frame_reference,
             "params": {"excess_k": self.excess_k, "link_m": self.link_m,
@@ -517,8 +555,21 @@ def _distance_m(lat_a: float, lon_a: float, lat_b: float, lon_b: float) -> float
     return math.hypot(de, dn)
 
 
+def frame_step_indices(
+    medians: Sequence[float], *, step_k: float = DEFAULT_FRAME_STEP_K
+) -> "list[int]":
+    """Indices where the per-frame level jumps by more than ``step_k``.
+
+    Index ``i`` means "a discontinuity sits BETWEEN i-1 and i", so it is the
+    first frame of a new segment. See :data:`DEFAULT_FRAME_STEP_K`.
+    """
+    return [i for i in range(1, len(medians))
+            if abs(medians[i] - medians[i - 1]) > step_k]
+
+
 def rolling_baseline(
-    frame_medians: Sequence[float], *, window: int = 40
+    frame_medians: Sequence[float], *, window: int = 40,
+    segment_at: "Optional[Sequence[int]]" = None,
 ) -> list[float]:
     """Median of each frame's neighbours in CAPTURE ORDER, ±``window`` frames.
 
@@ -529,11 +580,20 @@ def rolling_baseline(
     cannot drag the baseline up to meet them.
     """
     n = len(frame_medians)
-    out = []
-    for i in range(n):
-        lo = max(0, i - window)
-        hi = min(n, i + window + 1)
-        out.append(statistics.median(frame_medians[lo:hi]))
+    # \U0001f534 The window never spans a radiometric discontinuity. Smoothing
+    # across a NUC step puts the baseline BETWEEN the two levels and turns every
+    # module on the hot side into a finding -- the block-072 failure.
+    #
+    # \u26a0\ufe0f `segment_at` MUST come from the WHOLE-FRAME median, never from
+    # the module median -- see DEFAULT_FRAME_STEP_K. Empty or None restores the
+    # flat window exactly.
+    bounds = [0] + sorted(set(segment_at or ())) + [n]
+    out = [0.0] * n
+    for a, b in zip(bounds, bounds[1:]):
+        for i in range(a, b):
+            lo = max(a, i - window)
+            hi = min(b, i + window + 1)
+            out[i] = statistics.median(frame_medians[lo:hi])
     return out
 
 
@@ -586,6 +646,7 @@ def find_uniform_anomalies(
     min_modules: int = DEFAULT_MIN_MODULES,
     baseline_window: int = DEFAULT_BASELINE_WINDOW,
     same_frame_excess: float = DEFAULT_SAME_FRAME_EXCESS_K,
+    frame_step_k: "Optional[float]" = DEFAULT_FRAME_STEP_K,
 ) -> tuple[list[UniformAnomaly], UniformSummary]:
     """Find contiguous groups of uniformly-warm modules.
 
@@ -641,8 +702,26 @@ def find_uniform_anomalies(
         ]
     else:                       # nothing segmented anywhere; nothing to report
         module_medians = list(frame_medians)
-    base = rolling_baseline(module_medians, window=baseline_window)
+    # Segment on the WHOLE-FRAME median (ground included), which a NUC step
+    # moves and a fault does not. Never on module_medians -- that is the same
+    # quantity the baseline is built from, and splitting it makes a
+    # frame-filling fault its own reference.
+    steps = (frame_step_indices(frame_medians, step_k=frame_step_k)
+             if frame_step_k is not None else [])
+    summary.n_frame_steps = len(steps)
+    base = rolling_baseline(module_medians, window=baseline_window,
+                            segment_at=steps)
     summary.baseline_span_c = (min(base), max(base))
+    if steps:
+        # Loud: a flight with radiometric discontinuities is a flight whose
+        # absolute temperatures cannot be compared across them, and that is
+        # worth knowing whether or not anything was reported.
+        logger.warning(
+            "uniform-anomaly: %d radiometric discontinuit(ies) in the per-frame "
+            "module median (>%.1f K between consecutive frames). The baseline "
+            "was SPLIT at each rather than smoothed across it. This is an "
+            "instrument event (NUC / flat-field step), not the array changing.",
+            len(steps), frame_step_k)
 
     flagged: list[tuple[ModuleObservation, float]] = []
     for m in obs:
