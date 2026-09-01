@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-107 memos · 20 closed · 1 superseded by a later memo
+108 memos · 20 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -139,6 +139,8 @@ here had already refuted two weeks earlier.
 
 ## 📋 SCOPED — not started
 
+- [`uniform-head-frame-offset-2026-08-31.md`](uniform-head-frame-offset-2026-08-31.md) — **The uniform head is measuring when the frame was taken**
+  - 🔴 ROOT CAUSE FOUND AND VERIFIED. No code changed. Scoped below.
 - [`bypass-diode-band-2026-08-25.md`](bypass-diode-band-2026-08-25.md) — **The bypass-diode band, and the 42 faults priced at zero**
   - SCOPED. Three owner decisions (D-BD1, D-BD2, D-BD3) — they are separable and only one of them is about the band.
 - [`probe-coupling-problem-2026-08-25.md`](probe-coupling-problem-2026-08-25.md) — **The probe reads 10-14 K low, three attempts running**
