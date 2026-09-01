@@ -1,61 +1,72 @@
 {
   "anomaly_count": 16,
+  "annual_revenue_loss_usd_max": 1813.0,
+  "has_loss_range": false,
+  "monitor_count": 0,
   "high_severity_count": 7,
   "affected_kw": 16.9,
-  "annual_revenue_loss_usd": 1541.0,
+  "annual_revenue_loss_usd": 1813.0,
+  "p1_recoverable_annual_usd": 1760.0,
   "by_class": [
     {
       "class_slug": "string_outage",
       "class_name": "String / combiner outage",
       "severity": "High",
+      "priority": "P0",
       "count": 1,
       "kw_affected": 15.4,
-      "annual_loss_usd": 1405.0
+      "annual_loss_usd": 1652.0
     },
     {
       "class_slug": "module_outage",
       "class_name": "Module outage",
       "severity": "High",
+      "priority": "P0",
       "count": 1,
       "kw_affected": 0.55,
-      "annual_loss_usd": 50.0
+      "annual_loss_usd": 59.0
     },
     {
       "class_slug": "bypass_diode",
       "class_name": "Bypass-diode activated (substring)",
       "severity": "High",
+      "priority": "P0",
       "count": 2,
       "kw_affected": 0.37,
-      "annual_loss_usd": 33.0
+      "annual_loss_usd": 39.0
     },
     {
       "class_slug": "pid",
       "class_name": "Potential Induced Degradation (PID)",
       "severity": "Medium",
+      "priority": "P2",
       "count": 4,
       "kw_affected": 0.33,
-      "annual_loss_usd": 30.0
+      "annual_loss_usd": 36.0
     },
     {
       "class_slug": "multi_cell_hotspot",
       "class_name": "Multi-cell hotspot",
       "severity": "Medium",
+      "priority": "P2",
       "count": 2,
       "kw_affected": 0.11,
-      "annual_loss_usd": 10.0
+      "annual_loss_usd": 12.0
     },
     {
       "class_slug": "single_cell_hotspot",
       "class_name": "Single-cell hotspot",
       "severity": "Medium-High",
+      "priority": "P1",
       "count": 2,
       "kw_affected": 0.06,
-      "annual_loss_usd": 5.0
+      "annual_loss_usd": 6.0
     },
     {
       "class_slug": "junction_box",
       "class_name": "Junction box hotspot",
       "severity": "Medium-High",
+      "priority": "P1",
       "count": 1,
       "kw_affected": 0.03,
       "annual_loss_usd": 3.0
@@ -64,6 +75,7 @@
       "class_slug": "glass_crack",
       "class_name": "Glass crack / delamination",
       "severity": "Medium",
+      "priority": "P2",
       "count": 1,
       "kw_affected": 0.03,
       "annual_loss_usd": 3.0
@@ -72,6 +84,7 @@
       "class_slug": "vegetation_shading",
       "class_name": "Vegetation shading",
       "severity": "Low",
+      "priority": "P3",
       "count": 1,
       "kw_affected": 0.02,
       "annual_loss_usd": 2.0
@@ -80,6 +93,7 @@
       "class_slug": "soiling",
       "class_name": "Soiling / bird dropping",
       "severity": "Low",
+      "priority": "P3",
       "count": 1,
       "kw_affected": 0.01,
       "annual_loss_usd": 1.0
@@ -87,30 +101,96 @@
   ],
   "priority_actions": [
     {
+      "priority": "P0",
+      "description": "String / combiner outage: 1 affected, 15.4 kW, $1,652/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P0",
+      "description": "Module outage: 1 affected, 0.6 kW, $59/yr",
+      "target_completion": "within 14 days"
+    },
+    {
+      "priority": "P0",
+      "description": "Bypass-diode activated (substring): 2 affected, 0.4 kW, $39/yr",
+      "target_completion": "within 14 days"
+    },
+    {
       "priority": "P1",
-      "description": "String / combiner outage: 1 affected, 15.4 kW, $1,405/yr",
-      "target_completion": "within 14 days"
-    },
-    {
-      "priority": "P2",
-      "description": "Module outage: 1 affected, 0.6 kW, $50/yr",
-      "target_completion": "within 14 days"
-    },
-    {
-      "priority": "P3",
-      "description": "Bypass-diode activated (substring): 2 affected, 0.4 kW, $33/yr",
-      "target_completion": "within 14 days"
-    },
-    {
-      "priority": "P4",
-      "description": "Single-cell hotspot: 2 affected, 0.1 kW, $5/yr",
+      "description": "Single-cell hotspot: 2 affected, 0.1 kW, $6/yr",
       "target_completion": "within 30 days"
     },
     {
-      "priority": "P5",
+      "priority": "P1",
       "description": "Junction box hotspot: 1 affected, 0.0 kW, $3/yr",
       "target_completion": "within 30 days"
     }
   ],
-  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,541 at the modeled tariff of $0.058/kWh."
+  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,813 at the modeled tariff of $0.058/kWh.",
+  "inspection_complete": null,
+  "heads_not_run": [],
+  "coverage": {
+    "delivered_classes": [
+      "bypass_diode",
+      "glass_crack",
+      "junction_box",
+      "module_outage",
+      "multi_cell_hotspot",
+      "pid",
+      "reflection_artifact",
+      "single_cell_hotspot",
+      "soiling",
+      "string_outage",
+      "vegetation_shading"
+    ],
+    "delivered_count": 17,
+    "withheld_classes": [],
+    "withheld_count": 0,
+    "withheld_by_class": {},
+    "not_screened_classes": [],
+    "suppressed_as_artifact_count": 0,
+    "would_suppress_if_promoted_count": 0,
+    "operator_rejected_count": 0,
+    "operator_rejected_by_reason": {},
+    "operator_rejected_reason": null,
+    "suppressed_reason": null,
+    "withheld_reason": null
+  },
+  "operator_verdicts": {
+    "loaded": 0,
+    "matched": 0,
+    "matched_by_module_id": 0,
+    "ambiguous_module_ids": 0,
+    "skipped_stale_grid": 0,
+    "ungated_grid": 0,
+    "stale_grid_wholesale": false,
+    "confirmed": 0,
+    "rejected": 0,
+    "rejected_by_reason": {},
+    "reclassified": 0,
+    "rejected_as_artifact": 0,
+    "no_config_class": 0,
+    "unsure": 0,
+    "unrecognised": 0,
+    "ambiguous_reject_confirmations": 0,
+    "reclassified_out_of_band": 0,
+    "accounted_for": true,
+    "reclassified_by_pair": {},
+    "unknown_verdict_classes": {},
+    "orphaned": false
+  },
+  "rtk_status": "unknown",
+  "anomaly_count_caveat": null,
+  "count_stability": {
+    "tolerance_m": 2.0,
+    "band_low_m": 1.0,
+    "band_high_m": 3.0,
+    "count_tight": 16,
+    "count_at_tolerance": 16,
+    "count_loose": 16,
+    "band_fraction": 0.0,
+    "basis": "consumer_gps_band",
+    "population": "reportable_non_monitor",
+    "operator_verdicts_matched": 0
+  }
 }
