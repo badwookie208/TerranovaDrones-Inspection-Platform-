@@ -88,6 +88,21 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # analysis (two dead LBDs, two partial string outages), against a 2,274-module
 # control: +5.38, +5.31, +5.39 and +8.74 K. Not one was cooler.
 #
+# 🟢 ELECTRICALLY CONFIRMED 2026-09-01. A clamp meter read 0 A on the dead
+# LBDs. These are open circuits, verified with an instrument -- not inferred from
+# thermography, not an operator's visual mark. This is the FIRST electrical
+# ground truth on this platform: before it, every fault this system has ever
+# reported rested on thermal inference alone.
+#
+# What it establishes: the class is real, it is detectable, and the sign above
+# is right. A genuine open circuit at this site reads roughly +5 K, and this
+# range is anchored on measured hardware.
+#
+# ⚠️ What it does NOT establish: a false-alarm rate. Confirming four true
+# positives says nothing about how often this class fires on something that is
+# not a fault -- that needs the negative side, and the platform still has none.
+# n=4, one site, one aircraft. Do not quote it as a validation of the detector.
+#
 # Consequence of the old sign: every real outage fell outside its own class
 # range, so `_confidence_for` scored it 0.4 -- the LOWEST confidence in the
 # report -- while a routine single-cell hotspot scored 0.95.

@@ -166,6 +166,36 @@ these findings.** Do not build a panel-fraction gate on the retracted numbers.
 
 ---
 
+## 🟢 ELECTRICAL GROUND TRUTH, 2026-09-01 — and it sharpens this memo
+
+A clamp meter read **0 A on the dead LBDs** at block 072. The four faults the
+operator marked from a ground/air recon on 2026-07-30, before any analysis, are
+**open circuits verified with an instrument** — not thermal inference, not a
+visual mark. This is the first electrical ground truth this platform has ever
+had.
+
+⭐ It makes the contrast in this memo quantitative rather than argued:
+
+    block 072, electrically confirmed faults   same-frame excess  3.78 .. 8.47 K
+    block 087, the three delivered findings    same-frame excess -1.05 .. +1.64 K
+    physics, a 100% outage at 087                                    ~3.5 K
+
+A real one, on hardware confirmed dead with a meter, reads **+5 K** at this site
+(+5.38 / +5.31 / +5.39 / +8.74 K against a 2,274-module control). The block-087
+findings read ±1 K. The conclusion of this memo now rests on a measured positive
+class rather than only on physics and drift statistics.
+
+⚠️ **What it does not do.** It confirms four TRUE POSITIVES. It says nothing
+about how often the head fires on something that is not a fault — the
+false-alarm rate remains unmeasured, because that needs the negative side and
+the platform still has none. n=4, one site, one aircraft. It is not a
+validation of the detector, and must not be quoted as one.
+
+⚠️ One open question worth closing while the meter is out: the operator's
+original note describes **two dead LBDs AND two partial string outages**. A
+partial outage should read reduced-but-nonzero current, not 0 A. Whether all
+four were clamped, or only the two LBDs, decides whether n=4 or n=2 here.
+
 ## ⛔ What this does NOT overturn — and one correction
 
 **Block 072's 4-of-4 stands.** Four operator-marked outage regions from a
@@ -237,8 +267,8 @@ the constant is most likely to be wrong.
    other — one combiner visit covers them:
    `38504be2` 32.1199699,-102.5334265 · `29bc764d` 32.1199923,-102.5333432 ·
    `d16efdfc` 32.1199622,-102.5335060
-   **No finding on this platform has ever been checked against an electrical
-   instrument.**
+   ✅ **DONE for block 072 on 2026-09-01 — 0 A on the dead LBDs.** Still not
+   done for block 087, which is what this item is about.
 2. **Re-analyse block 072** now that its frames are reachable, and measure
    same-frame excess on the four confirmed regions. That is the missing positive
    half, and it directly answers the gate question above.
