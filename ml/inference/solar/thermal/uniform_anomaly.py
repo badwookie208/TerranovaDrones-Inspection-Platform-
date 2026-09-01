@@ -133,10 +133,41 @@ DEFAULT_BASELINE_WINDOW: int = 20
 #: distribution, with altitude, gimbal, zoom and LRF constant. A scene change
 #: moves a distribution's SHAPE; only an instrument event moves all of it.
 #:
-#: 3.0 K sits below the 3.9 K an open circuit produces at block 072's recorded
-#: conditions (eta*G/U, G=1012 W/m2, wind 3.1 m/s, Faiman U=46.2), with margin
-#: for the ~0.6 K quantisation of the extraction. It is a FALSE-POSITIVE filter,
-#: deliberately looser than the physics, not a second detection threshold.
+#: ⭐⭐ TWO-SIDED VALIDATION, measured 2026-09-01. This is the only gate on
+#: the head with confirmed positives AND confirmed negatives on the same scale:
+#:
+#:     block 072, findings in operator-marked regions (7)   3.78 .. 8.47 K
+#:     block 087, the three delivered artifacts (3)        -1.05 .. +1.64 K
+#:                                                  gap:    1.64 -> 3.78 K
+#:
+#: 3.0 K sits INSIDE that gap with margin both ways (1.36 K below the tightest
+#: true positive, 1.36 K above the loosest artifact). All 11 block-072 findings
+#: pass, including 7 of 7 falling in the four regions a crew marked from a
+#: ground/air recon on 2026-07-30, BEFORE any analysis.
+#:
+#: ⚠️ AN EARLIER VERSION OF THIS COMMENT SAID THE OPPOSITE -- that the 11
+#: block-072 findings "measured +0.3 to +2.8 K, so this gate rejects every one of
+#: them". That was measured against the FIRST cut of the reference population,
+#: which excluded only the candidate's own members; the shipped code excludes
+#: every flagged observation, so the reference is the healthy population and the
+#: excess is correspondingly higher. The stale number made this gate look like it
+#: destroyed the head's only confirmed detections, and it was quoted as a blocker
+#: for a full day before anyone re-ran it. 🔑 A THRESHOLD'S JUSTIFYING
+#: MEASUREMENT MUST BE RE-RUN WHEN THE QUANTITY IT MEASURES CHANGES.
+#:
+#: 🔴 IT IS STILL SITE-BLIND, AND THAT IS THE REAL RESIDUAL RISK. A real
+#: outage produces `eta*G/U` with Faiman `U = 25.0 + 6.84*v`, so the signal this
+#: gate must stay under SHRINKS AS WIND RISES:
+#:
+#:     block 072  G=1012  v=3.10 m/s   ->  3.90 K   (gate is 77% of it)
+#:     block 087  G= 982  v=3.58 m/s   ->  3.46 K   (gate is 87% of it)
+#:                       v=5.00 m/s    ->  2.89 K   (gate EXCEEDS it)
+#:
+#: Above roughly 5 m/s a genuine 100% outage falls UNDER this constant and is
+#: rejected. `expected_outage_excess_k` computes the site's own figure and
+#: `same_frame_gate_for` applies the margin, so the gate travels with the
+#: physics instead of the constant travelling alone -- the failure mode
+#: `docs/scoping/multi-site-generalisation-2026-07-30.md` warns about.
 #:
 #: ⚠️ It does NOT replace `DEFAULT_EXCESS_K`. Both must hold. The rolling
 #: baseline still does the job it was built for -- stopping a fault from setting
@@ -146,11 +177,19 @@ DEFAULT_BASELINE_WINDOW: int = 20
 #: contain OTHER modules to compare against. A candidate covering every segmented
 #: module in each of its frames gets no opinion and passes on the rolling
 #: baseline alone -- because that shape is ALSO what a real outage larger than
-#: the 21x17 m frame footprint looks like. All 11 block-072 findings adjudicated
-#: on 2026-08-01 had a reference and measured +0.3 to +2.8 K, so this gate
-#: rejects every one of them; the frame-filling "70-module outage" is NOT
-#: rejected and needs the persistence check instead.
+#: the 21x17 m frame footprint looks like. The frame-filling "70-module outage"
+#: on block 072 is NOT rejected by this gate; the baseline discontinuity split
+#: (`DEFAULT_FRAME_STEP_K`) is what removed it, taking that location from 55
+#: distinct modules to 2.
 DEFAULT_SAME_FRAME_EXCESS_K: float = 3.0
+
+#: Fraction of the site's OWN expected outage excess that the gate sits at.
+#:
+#: Anchored on block 072, the only site with confirmed positives: 3.0 / 3.90 K.
+#: Chosen there rather than fitted here -- at 087 the same fraction gives 2.66 K,
+#: which still clears the loosest artifact (+1.64 K) by 1.0 K. It is a
+#: FALSE-POSITIVE filter, deliberately looser than the physics.
+SAME_FRAME_FRACTION_OF_EXPECTED: float = 0.77
 
 #: A jump this large in the per-frame module median between CONSECUTIVE frames
 #: is an instrument event, not the array changing. The rolling baseline is
@@ -565,6 +604,91 @@ def _distance_m(lat_a: float, lon_a: float, lat_b: float, lon_b: float) -> float
     dn = (lat_b - lat_a) * _METRES_PER_DEG_LAT
     de = (lon_b - lon_a) * _METRES_PER_DEG_LAT * math.cos(mean_lat)
     return math.hypot(de, dn)
+
+
+def expected_outage_excess_k(
+    irradiance_w_per_m2: float,
+    wind_avg_m_per_s: float,
+    module_efficiency: float,
+) -> float:
+    """How much hotter a FULLY open-circuited module runs, at these conditions.
+
+    A module converts a fraction of the incident irradiance to electricity. Open
+    the circuit and that power has nowhere to go, so it becomes heat: the excess
+    is ``eta * G / U``, with ``U`` the Faiman convective coefficient
+    ``25.0 + 6.84 * v``. See IEC TS 62446-3.
+
+    🔴 WIND DOMINATES, and it moves the answer the DANGEROUS way -- more
+    wind means better cooling means a SMALLER signal for the same fault:
+
+        eta=0.1781 (block 072, derated)   eta=0.1747 (block 087, derated)
+
+        G=1012  v=3.10  ->  3.90 K      (block 072)
+        G= 982  v=3.58  ->  3.47 K      (block 087)
+        G= 982  v=5.00  ->  2.90 K
+        G= 982  v=8.00  ->  2.14 K
+
+    ⚠️ THE TABLE ABOVE IS AT THE DERATED eta. At STC eta (0.2013 for
+    these modules) block 072 reads 4.41 K, not 3.90. An unstated eta is how the
+    two wrong figures above got into circulation -- always say which one a
+    number came from, because the choice moves the answer ~13%.
+
+    ⚠️ Two figures previously quoted on this platform were wrong and both
+    erred the same way -- too HIGH, which makes a real fault look refutable:
+    "10-20 K" (relayed twice, 2026-08-31) and "+6 to +10 K" (the 2026-08-30
+    machine adjudication, which used a still-air h of 20-30 W/m2K at a site
+    recording 3.58 m/s). Neither came from this formula. Use this function.
+
+    ``module_efficiency`` is nameplate over area; pass the temperature-derated
+    value for a tighter figure (~-11% at 63 C with gamma -0.35%/K).
+    """
+    u = 25.0 + 6.84 * max(0.0, float(wind_avg_m_per_s))
+    return float(module_efficiency) * float(irradiance_w_per_m2) / u
+
+
+def same_frame_gate_for(
+    irradiance_w_per_m2: "Optional[float]" = None,
+    wind_avg_m_per_s: "Optional[float]" = None,
+    module_efficiency: "Optional[float]" = None,
+) -> "tuple[float, Optional[str]]":
+    """The same-frame gate for THIS site, and a warning when it is not safe.
+
+    Returns ``(threshold_k, warning_or_None)``.
+
+    ⚠️ Falls back to the flat :data:`DEFAULT_SAME_FRAME_EXCESS_K` when any
+    input is missing -- which is the pre-2026-09-01 behaviour, and is why the
+    fallback is REPORTED rather than silent. An unmeasured wind is exactly the
+    case where the constant is most likely to be wrong, so returning it without
+    saying so would be the failure path producing the value that means "fine".
+
+    🔴 The gate is never raised above the flat default, only lowered. A
+    site whose physics permits a LARGER signal does not license a stricter
+    filter -- this is a false-positive filter, not a detection threshold, and
+    tightening it on a windless day would start rejecting real faults for the
+    opposite reason.
+    """
+    if (irradiance_w_per_m2 is None or wind_avg_m_per_s is None
+            or module_efficiency is None):
+        return DEFAULT_SAME_FRAME_EXCESS_K, (
+            "same-frame gate: falling back to the flat "
+            f"{DEFAULT_SAME_FRAME_EXCESS_K} K -- irradiance, wind or module "
+            "efficiency was not supplied, so the site's own expected outage "
+            "excess could not be computed. That constant was derived at block "
+            "072 (wind 3.10 m/s); at higher wind a REAL outage can fall under "
+            "it.")
+    expected = expected_outage_excess_k(
+        irradiance_w_per_m2, wind_avg_m_per_s, module_efficiency)
+    gate = min(DEFAULT_SAME_FRAME_EXCESS_K,
+               SAME_FRAME_FRACTION_OF_EXPECTED * expected)
+    warn = None
+    if DEFAULT_SAME_FRAME_EXCESS_K > expected:
+        warn = (
+            f"same-frame gate: the flat {DEFAULT_SAME_FRAME_EXCESS_K} K EXCEEDS "
+            f"the {expected:.2f} K a full outage produces at this site "
+            f"(G={irradiance_w_per_m2:.0f} W/m2, wind={wind_avg_m_per_s:.2f} "
+            f"m/s). Gate lowered to {gate:.2f} K. A real outage would have been "
+            "rejected by the constant.")
+    return gate, warn
 
 
 def frame_step_indices(

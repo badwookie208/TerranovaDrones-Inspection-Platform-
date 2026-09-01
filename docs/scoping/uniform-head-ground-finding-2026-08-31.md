@@ -182,22 +182,51 @@ region can now actually be looked at.
 block it found the outages a crew already knew about; on another, its findings
 are indistinguishable from the sensor's own drift.**
 
-## 🔴 The unresolved blocker
+## ✅ The gate, re-measured 2026-09-01 — and the "blocker" was a stale number
 
-#765 added a same-frame gate at `DEFAULT_SAME_FRAME_EXCESS_K = 3.0 K`. Two
-measurements put it in question:
+An earlier version of this section, and the comment on
+`DEFAULT_SAME_FRAME_EXCESS_K` itself, said the gate **rejects all 11 block-072
+findings (+0.3 to +2.8 K) including the four the crew confirmed**, and called
+that an unresolved blocker. ⛔ **That is false.** Re-measured with the shipped
+code:
 
-* It **rejects all 11 block-072 findings** (+0.3 to +2.8 K) — *including the four
-  the crew confirmed*. Either the gate is too tight, or the 4/4 was region-level
-  coincidence.
-* At block 087 it is **87% of the 3.46 K physical requirement**, not comfortably
-  below it. Above ~5 m/s wind a genuine 100% outage falls **under** the gate.
-  Block 087's wind was measured 79 minutes before capture and deliberately not
-  extrapolated, so the wind at capture is unknown.
+    block 072, findings in operator-marked regions (7)   3.78 .. 8.47 K   PASS
+    block 072, all reported findings          (11)       3.78 .. 8.47 K   PASS
+    block 087, the three delivered artifacts   (3)      -1.05 .. +1.64 K  REJECT
+                                                 gap:    1.64 -> 3.78 K
 
-The 3.0 K was derived at block 072 and applied globally — the shape
-`multi-site-generalisation-2026-07-30.md` warns fails open. **This is an owner
-decision, not a patch.**
+**The 3.0 K gate keeps 11 of 11, including 7 of 7 in the four regions the crew
+marked before any analysis, and rejects 3 of 3 artifacts.** It sits inside a
+real gap with 1.36 K of margin on each side — the first two-sided validation
+this head has had.
+
+The +0.3 to +2.8 K figure was measured against the FIRST cut of the reference
+population, which excluded only the candidate's own members. The shipped code
+excludes every flagged observation, so the reference is the healthy population
+and the excess is correspondingly higher. 🔑 **A threshold's justifying
+measurement must be re-run when the quantity it measures changes** — this stale
+number was quoted as a blocker for a full day.
+
+### What was real, and is now fixed
+
+The gate was **site-blind**, and that half stands. A real outage produces
+`eta*G/U` with Faiman `U = 25.0 + 6.84*v`, so the signal SHRINKS as wind rises:
+
+    eta derated       G=1012  v=3.10  ->  3.90 K   (072, gate is 77% of it)
+                      G= 982  v=3.58  ->  3.47 K   (087, gate is 87% of it)
+                      G= 982  v=5.00  ->  2.90 K   (gate EXCEEDS it)
+
+Above ~5 m/s a genuine 100% outage falls under the flat constant. Block 087's
+wind was measured 79 minutes before capture and deliberately not extrapolated,
+so the wind at capture is unknown.
+
+`expected_outage_excess_k()` and `same_frame_gate_for()` now derive the gate
+from the site's own conditions at `SAME_FRAME_FRACTION_OF_EXPECTED = 0.77`,
+anchored at block 072 as 3.0/3.90 — chosen where the confirmed positives are,
+not fitted at 087. The gate is only ever **lowered**, never raised: this is a
+false-positive filter, not a detection threshold. Missing inputs fall back to
+the flat constant and **say so**, because an unmeasured wind is precisely when
+the constant is most likely to be wrong.
 
 ## ⏭️ What would settle it
 
