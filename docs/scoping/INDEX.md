@@ -188,8 +188,8 @@ here had already refuted two weeks earlier.
 
 ## 📐 MEASURED — a finding, not a plan
 
-- [`uniform-head-ground-finding-2026-08-31.md`](uniform-head-ground-finding-2026-08-31.md) — **All six block-087 module-outage findings are hot ground**
-  - 🔴 MEASURED. Both controls passed. No code changed yet.
+- [`uniform-head-ground-finding-2026-08-31.md`](uniform-head-ground-finding-2026-08-31.md) — **The block-087 module-outage findings are instrument drift, not outages**
+  - 🔴 MEASURED, then CORRECTED 2026-09-01. Conclusion HOLDS on stronger evidence; the original MECHANISM and its panel-fraction table are RETRACTED — they measured the wrong frames (`raw_paths` was a run-level constant, fixed in #767). ⭐⭐ A real outage here is 3.5 K and the sensor's own drift exceeds that on 30% of frames.
 - [`taxonomy-producer-gap-2026-08-20.md`](taxonomy-producer-gap-2026-08-20.md) — **The taxonomy promises 15 classes. Real flights produce 4.**
   - MEASURED 2026-08-20, across every analysis/anomalies.json on disk.
 - [`unbiased-rejector-validation-2026-08-19.md`](unbiased-rejector-validation-2026-08-19.md) — **The rejector, measured on a uniform random sample**
