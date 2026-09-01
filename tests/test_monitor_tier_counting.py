@@ -58,7 +58,13 @@ def test_a_monitor_only_run_reports_zero_anomalies_not_a_clean_bill():
     # `inspection_complete=True` because this test is about the MONITOR tier,
     # not about head execution. The default is None, which now (correctly)
     # refuses the clean bill -- see tests/test_clean_bill_requires_evidence.py.
-    s = summarize([_monitor(i) for i in range(3)], MODEL, inspection_complete=True)
+    s = summarize([_monitor(i) for i in range(3)], MODEL,
+                  inspection_complete=True,
+                  # Explicit: this fixture asserts nothing was held back and no
+                  # class went unscreened. It was relying on a permissive
+                  # default before 2026-09-01, which is exactly the assumption
+                  # a clean-bill test should have to state out loud.
+                  coverage={'withheld_count': 0, 'not_screened_classes': []})
 
     assert s["anomaly_count"] == 0
     assert s["monitor_count"] == 3

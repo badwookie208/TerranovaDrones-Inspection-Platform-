@@ -350,7 +350,13 @@ def run(site_dir: Path) -> dict:
     # ran. Without it, "no anomalies found" is what a crashed head looks like.
     _complete, _not_run = inspection_completeness(_read_detect_summary(site_dir))
     summary = summarize(delivered, lm,
-                        inspection_complete=_complete, heads_not_run=_not_run)
+                        inspection_complete=_complete, heads_not_run=_not_run,
+                        # 🔴 A withheld finding is a finding, and an
+                        # unscreened class is not a clean one. The whole
+                        # coverage dict, not a scalar: one source for the
+                        # number, so the lead sentence and the Scope section
+                        # can never state different counts. See summarize().
+                        coverage=coverage)
     summary["inspection_complete"] = _complete
     summary["heads_not_run"] = _not_run
     summary["coverage"] = coverage

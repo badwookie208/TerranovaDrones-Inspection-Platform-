@@ -155,7 +155,8 @@ def compute_per_anomaly_loss(
 
 def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
               inspection_complete: "Optional[bool]" = None,
-              heads_not_run: "Sequence[str]" = ()) -> dict:
+              heads_not_run: "Sequence[str]" = (),
+              coverage: "Optional[dict]" = None) -> dict:
     """
     Aggregate per-class totals for the executive summary table.
 
@@ -256,11 +257,69 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         # bill. Only an explicit True does. Absence of evidence is not evidence
         # that every head ran -- the same rule `lattice_check` follows when it
         # returns None rather than "agrees".
-        if inspection_complete is True:
+        # 🔴 AND NOTHING MAY HAVE BEEN WITHHELD. "The heads ran" is not
+        # "nothing was found" -- a head can run, find thousands of things, and
+        # have every one of them held back because its model is `-candidate`.
+        # `inspection_complete` cannot see that: it asks whether the detector
+        # EXECUTED, not whether its output reached the reader.
+        #
+        # Measured 2026-09-01 on block 087, and this is not hypothetical -- the
+        # artifact was generated: 9,131 findings withheld, 244 of them CONFIRMED
+        # REAL BY A HUMAN INSPECTOR, and the summary read "No anomalies found...
+        # Array is performing within expected thermal signature" with
+        # `inspection_complete: true`. Every individual guard behaved as
+        # designed. The sentence was still false.
+        #
+        # A withheld finding is a finding. The honest statement when the census
+        # is empty only because everything was held back is "we found things we
+        # cannot report yet", never "the array is healthy".
+        # 🔴 AND NOTHING MAY HAVE BEEN HELD BACK. "The heads ran" is not
+        # "nothing was found" -- a head can run, find thousands of things, and
+        # have every one of them held back. `inspection_complete` cannot see
+        # that: it asks whether the detector EXECUTED, not whether its output
+        # reached the reader.
+        #
+        # Measured 2026-09-01, and the artifact was GENERATED, not imagined:
+        # `sites/permian-block087-seg3-2026-08-11/analysis/summary.json` still
+        # carries "Array is performing within expected thermal signature" beside
+        # `withheld_count: 946` and an eight-entry `not_screened_classes`. Every
+        # guard behaved as designed. The sentence was false.
+        #
+        # ⚠️ `coverage=None` REFUSES, exactly as `inspection_complete=None`
+        # does. "We could not establish what was held back" is not "nothing was
+        # held back" -- and an int defaulting to 0 would have made the failure
+        # path produce the value that means fine.
+        held = None if coverage is None else int(
+            coverage.get("withheld_count") or 0)
+        unscreened = () if coverage is None else tuple(
+            coverage.get("not_screened_classes") or ())
+        if inspection_complete is True and held == 0 and not unscreened:
             headline = (
                 "No anomalies found within IEC TS 62446-3 classification "
                 "thresholds. Array is performing within expected thermal "
                 "signature." + monitor_clause
+            )
+        elif inspection_complete is True and coverage is not None:
+            # ⚠️ REASON-NEUTRAL. `withheld_count` mixes at least three
+            # populations: held for model stage, suppressed as artifact, and
+            # REJECTED BY A HUMAN INSPECTOR. `tnv/analyze.py` already warns that
+            # calling a human rejection "held for validation" is "a false
+            # statement in the one section written to prevent false statements".
+            # Asserting a single reason here would reintroduce that one layer
+            # up, where more people read it. The Scope section carries the split.
+            bits = []
+            if held:
+                bits.append(f"{held:,} finding(s) were detected but are not "
+                            "reported here")
+            if unscreened:
+                bits.append(f"{len(unscreened)} fault class(es) had no "
+                            "producer in this run")
+            headline = (
+                "No anomalies are REPORTABLE in this run. THIS IS NOT A CLEAN "
+                "BILL OF HEALTH: " + "; ".join(bits) +
+                ". An empty report here means findings could not be published, "
+                "not that the array is free of defects. See Scope for what was "
+                "held back and why." + monitor_clause
             )
         else:
             missing = ", ".join(str(h) for h in heads_not_run)
