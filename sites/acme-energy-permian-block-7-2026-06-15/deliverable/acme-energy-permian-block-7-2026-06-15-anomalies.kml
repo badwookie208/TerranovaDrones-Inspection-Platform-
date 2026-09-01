@@ -89,7 +89,6 @@
                 <description>Class: String / combiner outage
 Severity: High
 Delta T: -11.2 C
-Confidence: 0.95
 Address: INV-03 / STR-12
 kW affected: 15.40
 Action: Inverter / combiner electrical check; trace open circuit</description>
@@ -103,7 +102,6 @@ Action: Inverter / combiner electrical check; trace open circuit</description>
                 <description>Class: Module outage
 Severity: High
 Delta T: -8.5 C
-Confidence: 0.95
 Address: INV-03 / STR-12 / MOD-04
 kW affected: 0.55
 Action: Check MC4 connectors and module junction box</description>
@@ -117,7 +115,6 @@ Action: Check MC4 connectors and module junction box</description>
                 <description>Class: Bypass-diode activated (substring)
 Severity: High
 Delta T: +18.7 C
-Confidence: 0.95
 Address: INV-05 / STR-07 / MOD-18
 kW affected: 0.18
 Action: Replace module; check for shorted diode and substring damage</description>
@@ -131,7 +128,6 @@ Action: Replace module; check for shorted diode and substring damage</descriptio
                 <description>Class: Bypass-diode activated (substring)
 Severity: High
 Delta T: +22.1 C
-Confidence: 0.95
 Address: INV-05 / STR-07 / MOD-19
 kW affected: 0.18
 Action: Replace module; check for shorted diode and substring damage</description>
@@ -196,7 +192,6 @@ Action: Replace module; check for shorted diode and substring damage</descriptio
                 <description>Class: Junction box hotspot
 Severity: Medium-High
 Delta T: +16.5 C
-Confidence: 0.95
 Address: INV-01 / STR-08 / MOD-15
 kW affected: 0.03
 Action: Inspect j-box; replace if connector damaged</description>
@@ -210,7 +205,6 @@ Action: Inspect j-box; replace if connector damaged</description>
                 <description>Class: Single-cell hotspot
 Severity: Medium-High
 Delta T: +28.4 C
-Confidence: 0.95
 Address: INV-04 / STR-14 / MOD-22
 kW affected: 0.03
 Action: Schedule module replacement; possible cell crack or soldering defect</description>
@@ -224,7 +218,6 @@ Action: Schedule module replacement; possible cell crack or soldering defect</de
                 <description>Class: Single-cell hotspot
 Severity: Medium-High
 Delta T: +33.6 C
-Confidence: 0.95
 Address: INV-04 / STR-14 / MOD-31
 kW affected: 0.03
 Action: Schedule module replacement; possible cell crack or soldering defect</description>
@@ -353,7 +346,6 @@ Action: Schedule module replacement; possible cell crack or soldering defect</de
                 <description>Class: Potential Induced Degradation (PID)
 Severity: Medium
 Delta T: +4.5 C
-Confidence: 0.95
 Address: INV-07 / STR-03 / MOD-01
 kW affected: 0.08
 Action: PID-mitigation device (PV-Offset); review grounding</description>
@@ -367,7 +359,6 @@ Action: PID-mitigation device (PV-Offset); review grounding</description>
                 <description>Class: Potential Induced Degradation (PID)
 Severity: Medium
 Delta T: +5.1 C
-Confidence: 0.95
 Address: INV-07 / STR-03 / MOD-02
 kW affected: 0.08
 Action: PID-mitigation device (PV-Offset); review grounding</description>
@@ -381,7 +372,6 @@ Action: PID-mitigation device (PV-Offset); review grounding</description>
                 <description>Class: Potential Induced Degradation (PID)
 Severity: Medium
 Delta T: +3.8 C
-Confidence: 0.95
 Address: INV-07 / STR-03 / MOD-03
 kW affected: 0.08
 Action: PID-mitigation device (PV-Offset); review grounding</description>
@@ -395,7 +385,6 @@ Action: PID-mitigation device (PV-Offset); review grounding</description>
                 <description>Class: Potential Induced Degradation (PID)
 Severity: Medium
 Delta T: +4.2 C
-Confidence: 0.95
 Address: INV-07 / STR-03 / MOD-04
 kW affected: 0.08
 Action: PID-mitigation device (PV-Offset); review grounding</description>
@@ -409,7 +398,6 @@ Action: PID-mitigation device (PV-Offset); review grounding</description>
                 <description>Class: Multi-cell hotspot
 Severity: Medium
 Delta T: +14.2 C
-Confidence: 0.95
 Address: INV-02 / STR-21 / MOD-09
 kW affected: 0.06
 Action: Replace module within next O&amp;M window</description>
@@ -423,7 +411,6 @@ Action: Replace module within next O&amp;M window</description>
                 <description>Class: Multi-cell hotspot
 Severity: Medium
 Delta T: +12.8 C
-Confidence: 0.95
 Address: INV-02 / STR-21 / MOD-10
 kW affected: 0.06
 Action: Replace module within next O&amp;M window</description>
@@ -437,7 +424,6 @@ Action: Replace module within next O&amp;M window</description>
                 <description>Class: Glass crack / delamination
 Severity: Medium
 Delta T: +7.2 C
-Confidence: 0.95
 Address: INV-03 / STR-15 / MOD-07
 kW affected: 0.03
 Action: Replace module; document for warranty claim</description>
@@ -486,7 +472,6 @@ Action: Replace module; document for warranty claim</description>
                 <description>Class: Vegetation shading
 Severity: Low
 Delta T: +8.3 C
-Confidence: 0.95
 Address: INV-06 / STR-19 / MOD-12
 kW affected: 0.02
 Action: Vegetation management</description>
@@ -500,7 +485,6 @@ Action: Vegetation management</description>
                 <description>Class: Soiling / bird dropping
 Severity: Low
 Delta T: +9.7 C
-Confidence: 0.95
 Address: INV-01 / STR-08 / MOD-25
 kW affected: 0.01
 Action: Schedule cleaning</description>
@@ -515,7 +499,6 @@ Action: Schedule cleaning</description>
             <description>Class: Reflection artifact (FALSE POSITIVE)
 Severity: Reject
 Delta T: +24.0 C
-Confidence: 0.95
 Address: (unaddressed)
 kW affected: 0.00
 Action: Discard from punch-list; cross-check with RGB</description>
