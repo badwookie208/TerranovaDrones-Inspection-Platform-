@@ -116,6 +116,41 @@ headroom."""
 MULTI_MODULE_RUN: int = 15
 
 DEFAULT_BASELINE_WINDOW: int = 20
+
+#: A candidate must ALSO stand above the other modules in ITS OWN FRAME by this
+#: much. 🔴 Without it the rolling baseline reports every per-frame
+#: radiometric offset as a fault.
+#:
+#: Measured on block 072, 2026-08-31, over 11 operator-adjudicated findings:
+#:
+#:     corr(rolling excess_k, frame module median)  = +0.907  R2 = 0.823
+#:     corr(rolling excess_k, same-frame contrast)  = -0.023
+#:
+#: i.e. 82% of the emitted number was WHICH FRAME YOU WERE IN, and its relation
+#: to how hot the modules are against their own neighbours was zero. The
+#: mechanism is an uncooled-microbolometer NUC step: between two frames 0.7 s
+#: apart, p25/p50/p75/p90 ALL fell by 10.7 K -- a rigid shift of the whole
+#: distribution, with altitude, gimbal, zoom and LRF constant. A scene change
+#: moves a distribution's SHAPE; only an instrument event moves all of it.
+#:
+#: 3.0 K sits below the 3.9 K an open circuit produces at block 072's recorded
+#: conditions (eta*G/U, G=1012 W/m2, wind 3.1 m/s, Faiman U=46.2), with margin
+#: for the ~0.6 K quantisation of the extraction. It is a FALSE-POSITIVE filter,
+#: deliberately looser than the physics, not a second detection threshold.
+#:
+#: ⚠️ It does NOT replace `DEFAULT_EXCESS_K`. Both must hold. The rolling
+#: baseline still does the job it was built for -- stopping a fault from setting
+#: its own reference -- and this stops the frame from setting it instead.
+#:
+#: ⛔ WHAT IT DOES NOT CATCH. It only applies where the candidate's frames
+#: contain OTHER modules to compare against. A candidate covering every segmented
+#: module in each of its frames gets no opinion and passes on the rolling
+#: baseline alone -- because that shape is ALSO what a real outage larger than
+#: the 21x17 m frame footprint looks like. All 11 block-072 findings adjudicated
+#: on 2026-08-01 had a reference and measured +0.3 to +2.8 K, so this gate
+#: rejects every one of them; the frame-filling "70-module outage" is NOT
+#: rejected and needs the persistence check instead.
+DEFAULT_SAME_FRAME_EXCESS_K: float = 3.0
 """Frames either side used for the rolling baseline.
 
 Wide enough that a fault cannot set its own reference — a 34 m outage spans a
@@ -170,6 +205,11 @@ class UniformAnomaly:
 
     modules: list[ModuleObservation]
     mean_excess_k: float
+
+    #: Excess over the OTHER modules in this candidate's own frames
+    #: (leave-one-cluster-out). ⚠️ `None` means no in-frame reference existed —
+    #: it is NOT zero and NOT a pass. See `same_frame_excess_k`.
+    same_frame_excess_k: Optional[float] = None
 
     @property
     def n_modules(self) -> int:
@@ -445,6 +485,13 @@ class UniformSummary:
     #: on, so this is the one to compare the threshold against.
     largest_cluster_modules: int = 0
     baseline_span_c: tuple[float, float] = (0.0, 0.0)
+    #: Candidates that cleared min_modules but stood less than
+    #: `same_frame_excess` above the other modules in their own frames.
+    n_below_same_frame: int = 0
+    #: Candidates with NO in-frame reference at all - they covered every
+    #: segmented module in each of their frames. Refused, never passed: that is
+    #: the signature of a frame-wide radiometric offset.
+    n_no_same_frame_reference: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -456,6 +503,8 @@ class UniformSummary:
             "largest_cluster_modules": self.largest_cluster_modules,
             "baseline_span_c": [round(self.baseline_span_c[0], 2),
                                 round(self.baseline_span_c[1], 2)],
+            "n_below_same_frame": self.n_below_same_frame,
+            "n_no_same_frame_reference": self.n_no_same_frame_reference,
             "params": {"excess_k": self.excess_k, "link_m": self.link_m,
                        "min_modules": self.min_modules},
         }
@@ -488,6 +537,46 @@ def rolling_baseline(
     return out
 
 
+def same_frame_excess_k(
+    members: Sequence["ModuleObservation"],
+    by_frame: "dict",
+    excluded_ids: "Optional[set]" = None,
+) -> "Optional[float]":
+    """How far a candidate stands above the OTHER modules in its own frames.
+
+    ``by_frame`` maps ``frame_order`` -> list of ``(id(obs), median_temp_c)`` for
+    every observation in that frame. The reference is built from the modules in
+    that frame that were NOT FLAGGED -- i.e. the healthy population.
+
+    🔴 ``excluded_ids`` must be EVERY flagged observation, not just this
+    candidate's own members. Two outages visible in one frame otherwise become
+    each other's reference and cancel to zero: caught by
+    `test_findings_are_ordered_by_real_size_not_by_overflight_count`, whose
+    fixture puts a 9-module and a 20-module run in the same frame and got 0
+    findings instead of 2. Defaults to the candidate's own members only, which
+    is correct for a single-candidate call but never for the detector loop.
+
+    Returns the MEDIAN over members of ``member - median(other modules in that
+    member's frame)``, or ``None`` when no member has a reference at all.
+
+    🔴 ``None`` MEANS REFUSE, NEVER PASS. A candidate covering every
+    segmented module in each of its frames has no reference, and that is exactly
+    the shape a frame-wide radiometric offset produces: on block 072 one such
+    "70-module outage" ran 6 -> 17 -> 32 -> 42 -> 52 -> 70 -> 68 -> 2 -> 2 across
+    seven seconds. Treating "no reference" as a pass would admit precisely the
+    class this gate exists to reject.
+    """
+    excluded = set(excluded_ids) if excluded_ids is not None else {
+        id(m) for m in members}
+    deltas = []
+    for m in members:
+        others = [t for oid, t in by_frame.get(m.frame_order, ())
+                  if oid not in excluded]
+        if others:
+            deltas.append(m.median_temp_c - statistics.median(others))
+    return statistics.median(deltas) if deltas else None
+
+
 def find_uniform_anomalies(
     observations: Iterable[ModuleObservation],
     frame_medians: Sequence[float],
@@ -496,6 +585,7 @@ def find_uniform_anomalies(
     link_m: float = DEFAULT_LINK_M,
     min_modules: int = DEFAULT_MIN_MODULES,
     baseline_window: int = DEFAULT_BASELINE_WINDOW,
+    same_frame_excess: float = DEFAULT_SAME_FRAME_EXCESS_K,
 ) -> tuple[list[UniformAnomaly], UniformSummary]:
     """Find contiguous groups of uniformly-warm modules.
 
@@ -595,8 +685,19 @@ def find_uniform_anomalies(
     summary.n_clusters = len(clusters)
     summary.largest_cluster = max((len(c) for c in clusters), default=0)
 
+    # Every observation in each frame, tagged by identity so a candidate can be
+    # excluded from its own reference.
+    by_frame: dict = {}
+    for m in obs:
+        by_frame.setdefault(m.frame_order, []).append((id(m), m.median_temp_c))
+    # EVERY flagged observation, so a second outage in the same frame cannot
+    # become the first one's reference.
+    flagged_ids = {id(m) for m, _ in flagged}
+
     out: list[UniformAnomaly] = []
     largest_modules = 0
+    n_no_reference = 0
+    n_below_same_frame = 0
     for comp in clusters:
         members = [flagged[i][0] for i in comp]
         mean_exc = sum(flagged[i][1] for i in comp) / len(comp)
@@ -609,9 +710,44 @@ def find_uniform_anomalies(
         largest_modules = max(largest_modules, n)
         if n < min_modules:
             continue
+        # \U0001f534 SAME-FRAME GATE. See DEFAULT_SAME_FRAME_EXCESS_K: the rolling
+        # baseline alone reports a per-frame radiometric offset as a fault.
+        sfe = same_frame_excess_k(members, by_frame, flagged_ids)
+        candidate.same_frame_excess_k = sfe
+        if sfe is None:
+            # ⚠️ NO IN-FRAME REFERENCE, SO NO OPINION -- falls through to the
+            # rolling baseline's verdict, and is COUNTED so the blind spot is
+            # visible rather than silent.
+            #
+            # Owner decision 2026-08-31. "Covers every segmented module in its
+            # frames" does NOT separate a real fault from a frame offset: a dead
+            # string is ~34 m against a 21x17 m footprint, so a genuine outage
+            # fills whole frames too. `test_fault_survives_when_it_fills_whole_
+            # frames` defends that and is right to.
+            #
+            # ⛔ SO THIS GATE DOES NOT CATCH THE "70-MODULE OUTAGE" -- that
+            # candidate covered whole frames and lands here. What separates the
+            # two is PERSISTENCE: a real fault is bounded in SPACE and holds its
+            # extent as the aircraft moves; an instrument offset is bounded in
+            # TIME and does not (measured: 6 -> 17 -> 32 -> 42 -> 52 -> 70 -> 68
+            # -> 2 -> 2 across seven seconds). That is a separate bite and it is
+            # not built.
+            n_no_reference += 1
+        elif sfe < same_frame_excess:
+            n_below_same_frame += 1
+            continue
         out.append(candidate)
     summary.n_reported = len(out)
     summary.largest_cluster_modules = largest_modules
+    summary.n_below_same_frame = n_below_same_frame
+    summary.n_no_same_frame_reference = n_no_reference
+    if n_below_same_frame or n_no_reference:
+        logger.info(
+            "uniform-anomaly: same-frame gate rejected %d candidate(s) below "
+            "+%.1f K against their own frame, and %d with no in-frame reference "
+            "at all (the candidate covered every segmented module). Those are "
+            "frame-level radiometric offsets, not outages.",
+            n_below_same_frame, same_frame_excess, n_no_reference)
 
     # Deterministic order regardless of input ordering. Sorted by DISTINCT
     # modules so the biggest real outage leads, not the most-overflown one.
