@@ -200,9 +200,24 @@ SAME_FRAME_FRACTION_OF_EXPECTED: float = 0.77
 #:     p25 59.3 -> 48.4   p50 65.3 -> 54.4   p75 70.0 -> 59.3   p90 72.3 -> 61.7
 #:            -10.8              -10.8              -10.7              -10.6
 #:
-#: Every percentile moved by the same amount. A scene change alters a
-#: distribution's SHAPE; only a radiometric event -- an uncooled-microbolometer
-#: NUC / flat-field step -- shifts all of it rigidly. Altitude, gimbal, zoom and
+#: Every percentile moved by the same amount -- spread 0.3 K across p25..p90.
+#:
+#: ⚠️ BUT RIGIDITY IS NOT A RELIABLE DISCRIMINATOR, and the sentence that
+#: used to stand here ("only a radiometric event shifts all of it rigidly") is
+#: REFUTED. Measured 2026-09-01 on a 574-frame STATIC HOVER (aircraft held
+#: station to 0.5 m for 7 minutes, scene identical in every frame, so every
+#: kelvin is by construction the instrument):
+#:
+#:     step @57    p25 +6.25  p50 +6.66  p75 +5.49  p90 +3.54   spread 3.13 K
+#:     step @371   p25 +5.72  p50 +5.39  p75 +3.72  p90 +3.20   spread 2.52 K
+#:
+#: Two unambiguous instrument events that moved the distribution NON-rigidly,
+#: cooler pixels further than hotter -- the signature of a gain change, not a
+#: pure offset. So a rigid shift implies an instrument event, but an instrument
+#: event does NOT imply a rigid shift. The step DETECTION here is unaffected
+#: (it keys on the median jumping, which both do); what fails is using rigidity
+#: to CLASSIFY an event, which nothing in this module does and nothing should
+#: start doing on the strength of the block-072 pair alone. Altitude, gimbal, zoom and
 #: LRF were all constant across the pair.
 #:
 #: Smoothing across such a step puts the baseline BETWEEN the two levels, so
