@@ -526,8 +526,20 @@ class UniformSummary:
     #: `same_frame_excess` above the other modules in their own frames.
     n_below_same_frame: int = 0
     #: Candidates with NO in-frame reference at all - they covered every
-    #: segmented module in each of their frames. Refused, never passed: that is
-    #: the signature of a frame-wide radiometric offset.
+    #: segmented module in each of their frames.
+    #:
+    #: ⚠️ THESE PASSED. They are COUNTED, not refused -- owner decision
+    #: 2026-08-31, "gate only when a reference exists". A dead string is ~34 m
+    #: against a 21x17 m footprint, so a REAL outage fills whole frames too and
+    #: has no reference either; refusing on that shape would drop the faults the
+    #: detector exists to find (`test_fault_survives_when_it_fills_whole_frames`
+    #: defends exactly this). They fall through to the rolling baseline's
+    #: verdict and are counted here so the blind spot stays visible.
+    #:
+    #: 🔴 So READ THIS AS "n passed ungated", NEVER as "n were refused".
+    #: This comment said "Refused, never passed" until 2026-09-01 -- it described
+    #: the FIRST cut of the gate, which broke five tests and was replaced. A
+    #: reader who believes the old wording has the sign backwards.
     n_no_same_frame_reference: int = 0
 
     def to_dict(self) -> dict:
@@ -619,12 +631,17 @@ def same_frame_excess_k(
     Returns the MEDIAN over members of ``member - median(other modules in that
     member's frame)``, or ``None`` when no member has a reference at all.
 
-    🔴 ``None`` MEANS REFUSE, NEVER PASS. A candidate covering every
-    segmented module in each of its frames has no reference, and that is exactly
-    the shape a frame-wide radiometric offset produces: on block 072 one such
-    "70-module outage" ran 6 -> 17 -> 32 -> 42 -> 52 -> 70 -> 68 -> 2 -> 2 across
-    seven seconds. Treating "no reference" as a pass would admit precisely the
-    class this gate exists to reject.
+    ⚠️ ``None`` MEANS "NO OPINION" -- the caller lets it through and
+    counts it in ``n_no_same_frame_reference``. It is NOT zero and NOT a
+    rejection, and this docstring asserted the opposite ("MEANS REFUSE, NEVER
+    PASS") until 2026-09-01.
+
+    The first cut did refuse, and it was wrong: a candidate covering every
+    segmented module in its frames is ALSO what a real outage larger than the
+    21x17 m frame footprint looks like, so refusing on that shape drops genuine
+    dead strings. Five tests said so immediately. What separates a real fault
+    from a frame-wide offset is not the absence of a reference -- it is
+    PERSISTENCE, and that is measured elsewhere (#763/#765), not here.
     """
     excluded = set(excluded_ids) if excluded_ids is not None else {
         id(m) for m in members}
@@ -854,6 +871,7 @@ def to_detections(
     model_version: str,
     extraction_provenance: Optional[dict] = None,
     crop_grid_version: Optional[str] = None,
+    provenance_by_frame: Optional[dict] = None,
 ) -> list:
     """Project anomalies to ``SolarDetection`` records — ONE per anomaly.
 
@@ -870,6 +888,14 @@ def to_detections(
 
     Geometry is the run's bounding box, so the record shows the outage's EXTENT
     rather than a single point.
+
+    ``provenance_by_frame`` maps ``frame_id`` -> that frame's extraction
+    provenance. 🔴 Each record gets the provenance of ITS OWN primary
+    frame -- the same frame ``frame_id``, ``pixel_polygon`` and ``frame_hw``
+    already describe. ``extraction_provenance`` is the fallback for a frame the
+    map does not carry, and ONLY that; passing it alone reproduces the
+    2026-09-01 defect in which every uniform record in a run claimed the first
+    frame's ``raw_paths``.
     """
     from shapely.geometry import Polygon
 
@@ -908,7 +934,10 @@ def to_detections(
             pattern_hint=a.pattern_hint,
             model_version=model_version,
             head_key="uniform",
-            extraction_provenance=dict(extraction_provenance or {}),
+            # Its OWN frame's provenance, keyed by the same `primary.frame_id`
+            # stamped on the line below, so the two can never disagree.
+            extraction_provenance=_provenance_for(
+                primary.frame_id, provenance_by_frame, extraction_provenance),
             frame_id=primary.frame_id,
             # ⚠️ The PRIMARY module -- the warmest of the group -- not the group's
             # extent. An anomaly spans 9-11 modules; this names the one the record
@@ -943,8 +972,32 @@ def to_detections(
                 if (a.exceeds_frame_capture or a.count_basis != "distinct")
                 else None
             ),
+            # Diagnostic, not a decision. The gate already ran; this records
+            # WHAT IT SAW so a reader of the artifact can tell a finding that
+            # cleared +3.0 K from one that fell through on `None`.
+            same_frame_excess_k=a.same_frame_excess_k,
         ))
     return out
+
+
+def _provenance_for(frame_id, by_frame, fallback) -> dict:
+    """This frame's provenance, falling back to the run-level dict.
+
+    ⚠️ The fallback keeps `model_version`, which the caller merges in and which
+    is genuinely run-level -- but it is otherwise a LAST RESORT. A record built
+    from it names a frame it may not describe; that is the whole defect this
+    function exists to close, and it is preferable only to emitting nothing.
+    """
+    base = dict(fallback or {})
+    own = (by_frame or {}).get(frame_id)
+    if own:
+        # `model_version` is merged into the fallback by the caller and is not
+        # part of a frame's own provenance, so carry it across.
+        mv = base.get("model_version")
+        base = dict(own)
+        if mv is not None:
+            base["model_version"] = mv
+    return base
 
 
 def _confidence(a: "UniformAnomaly") -> float:

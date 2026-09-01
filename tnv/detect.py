@@ -1766,6 +1766,10 @@ def _run_detect_body(
     #: mission-level records, so it borrows a real extraction's provenance rather
     #: than inventing one, keeping extractor_version/params in the audit trail.
     uniform_provenance: dict = {}
+    #: frame_id -> that frame's extraction provenance. 🔴 The uniform head
+    #: emits one detection per CLUSTER, anchored to its primary module's frame,
+    #: so its provenance must be that frame's -- not the run's first.
+    uniform_provenance_by_frame: dict = {}
     raw_anomalies = []
     seen_extractor_versions: set[str] = set()
     seen_quality_flags: set[str] = set()
@@ -1978,7 +1982,29 @@ def _run_detect_body(
             )
             if _frame_modules:
                 if not uniform_provenance:
+                    # Retained ONLY as the fallback for a cluster whose primary
+                    # frame is somehow absent from the per-frame map.
                     uniform_provenance = copy.deepcopy(extraction.provenance)
+                # 🔴 Per FRAME. This assignment used to happen once, on the
+                # first frame with modules, and that one dict was then stamped on
+                # every uniform detection in the run -- so a finding's
+                # `extraction_provenance.raw_paths` named a frame it had nothing
+                # to do with, while its `frame_id` (a sha256 of the real frame)
+                # named the right one. Two fields disagreeing, with the wrong one
+                # the more readable.
+                #
+                # Measured 2026-09-01 on block 087: all 3 uniform detections
+                # carried `..._0006_T.JPG` while their frame_ids resolved to
+                # `..._0046_T` and `..._0047_T`, 41 frames and ~28 s away, with
+                # panel medians 51.02 vs 57.76 C -- a different patch of array.
+                # `docs/scoping/uniform-head-ground-finding-2026-08-31.md` (#760)
+                # trusted the readable field and measured the wrong images; so
+                # did the workbench crop cache. The hotspot path was never
+                # affected (1253 distinct provenances over 5834 records).
+                _fid = getattr(_frame_modules[0], "frame_id", None)
+                if _fid and _fid not in uniform_provenance_by_frame:
+                    uniform_provenance_by_frame[_fid] = copy.deepcopy(
+                        extraction.provenance)
                 _order = len(uniform_frame_medians)
                 for _m in _frame_modules:
                     _m.frame_order = _order
@@ -2116,6 +2142,7 @@ def _run_detect_body(
                 source_type=source_type, model_version=uniform_mv,
                 extraction_provenance={**uniform_provenance,
                                        "model_version": uniform_mv},
+                provenance_by_frame=uniform_provenance_by_frame,
                 # The uniform head now emits a module_id, so it must emit the
                 # grid that gives it meaning -- same components the hotspot path
                 # stamps, resolved from the same site config.

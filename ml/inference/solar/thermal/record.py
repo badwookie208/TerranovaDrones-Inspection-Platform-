@@ -329,6 +329,20 @@ class SolarDetection:
     #: reading "it does not reject anything"; both are corrected together, since
     #: a reader who believes either will under-weight a change to this field.
     artifact_score: Optional[float] = None
+    #: How far this UNIFORM finding stood above the other modules in its own
+    #: frames (leave-all-flagged-out). ``None`` = there was no in-frame
+    #: reference, which is NOT zero and NOT a failure -- see
+    #: `uniform_anomaly.same_frame_excess_k`.
+    #:
+    #: 🔴 Serialised because without it a uniform finding CANNOT BE
+    #: INTERPRETED after the fact. `delta_t_c` carries the excess over the
+    #: rolling baseline, which is a cross-frame quantity and therefore moves
+    #: with the frame's radiometric state -- the whole failure #763/#765
+    #: addressed. This field is the same-frame quantity, and the only thing on
+    #: disk that says whether a finding cleared the gate on its own merits or
+    #: fell through with no reference. Diagnostic ONLY: nothing branches on it
+    #: for severity, price, publishability or delivery.
+    same_frame_excess_k: Optional[float] = None
     #: Which detect-layer RGB gate flagged this crop, if any - currently only
     #: ``"ground"``. An ANNOTATION, never a decision. Nothing may branch on it for
     #: severity, price, publishability or delivery.
@@ -769,6 +783,7 @@ class SolarDetection:
             ),
             "source_frame_name": self.source_frame_name,
             "artifact_score": self.artifact_score,
+            "same_frame_excess_k": self.same_frame_excess_k,
             "artifact_rejector_version": self.artifact_rejector_version,
             "submodule_band": self.submodule_band,
             # 🔴 Omitting this destroyed the annotation at the process boundary.
