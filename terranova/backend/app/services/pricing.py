@@ -110,6 +110,62 @@ def solar_per_inspection_rate(mw: float) -> Decimal:
     )
 
 
+#: Flight-time multiplier for IEC-grade ground sample distance.
+#:
+#: 🔑 DERIVED FROM GEOMETRY, NOT CHOSEN. Ground swath scales with altitude, so
+#: area covered per flight-hour scales with altitude SQUARED. Our standard
+#: template flies 22.9 m for 3.3 cm/px (`sites/*/site.toml`); IEC TS 62446-3
+#: prefers 3.0 cm/px, which is 20.8 m. (20.8/22.9)^2 = 0.825 area per hour,
+#: so flight time x 1.21.
+#:
+#: ⭐ AND WE ARE ALREADY MOST OF THE WAY THERE. SiteMark flies 35 m for 5 cm/px
+#: and drops to 23 m "to comply with the 3cm/pix resolution" — for them the same
+#: step costs (23/35)^2 -> x2.32 flight time, nearly double ours. They price
+#: IEC/Commissioning as a GSD upgrade tier ("3cm if doing an IEC or Commissioning
+#: inspection"). We fly low as standard, so the premium is margin rather than
+#: recovered cost.
+_IEC_GSD_FLIGHT_MULTIPLIER = Decimal("1.21")
+"""Applies to the PER-MW work only.
+
+⚠️ NOT to mobilization. Showing up costs the same whatever altitude you then
+fly at; it is the area-proportional flying and processing that grows. Applying
+it to the whole tariff would charge 21% more for the drive.
+"""
+
+#: The IEC TS 62446-3 conditions verification and conformance statement:
+#: instrument identity and calibration traceability, plane-of-array readings
+#: taken DURING the capture window, a signed conditions statement, and an
+#: explicit non-conformance disclosure. Owner decision 2026-09-01.
+#:
+#: ⚠️ This is NOT a charge for measuring irradiance. We measure on every flight,
+#: the pre-flight gate fails closed without it, and the marginal cost is 1.3-3.9%
+#: of the minimum engagement — charging for that would be billing a customer for
+#: our own compliance. What is sold is the DOCUMENT, which does not otherwise
+#: exist, and only on work where a rejectable report is worthless.
+_IEC_CONFORMANCE_PACKAGE = Decimal("450.00")
+
+
+def commissioning_per_inspection_rate(mw: float) -> Decimal:
+    """$/inspection for acceptance-grade (IEC 62446-1 / TS 62446-3) work.
+
+    The standard inspection flown to IEC-grade GSD, plus the conformance
+    package. Not a different product — a stricter capture and a document.
+
+    🔴 `inspection_type = post_commissioning` has shipped end to end since the
+    commissioning-acceptance arc — `tnv/wizard/commissioning_acceptance.py`
+    gates on 600 W/m², writes a `[commissioning]` block and emits
+    `commissioning.acceptance_started` / `.acceptance_signed_off` — and this
+    module had NO line item for it. A shipped product with no price.
+
+    Monotonic by construction, like `solar_per_inspection_rate`: a sum of
+    non-negative terms in MW, so growth can never make the bill fall. That is
+    the defect #603 removed from the solar curve and it must not re-enter here.
+    """
+    scaled = _SOLAR_MOBILIZATION + (
+        solar_marginal_mw_charge(mw) * _IEC_GSD_FLIGHT_MULTIPLIER)
+    return max(_SOLAR_MIN_PER_INSPECTION, scaled) + _IEC_CONFORMANCE_PACKAGE
+
+
 # D10 (substation) — unchanged. Founder kept flat per 2026-06-30 evening
 # pricing review (no firm voltage/NERC/bay numbers yet; surcharges stay
 # as quick-add line items until quote volume gives real pricing signal).
