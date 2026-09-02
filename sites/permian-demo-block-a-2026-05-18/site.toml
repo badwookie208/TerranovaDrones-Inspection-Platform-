@@ -30,6 +30,12 @@ performance_ratio            = 0.83
 
 [acquisition]
 irradiance_w_per_m2     = 920
+# The demo shows a TRACEABLE reading: the instrument, its certificate
+# and its calibration date, not just the number. A demo that omitted
+# them would model the gap as acceptable.
+irradiance_instrument = "Apogee MP-100"
+irradiance_cal_cert_id = "MP100-A-1138"
+irradiance_cal_date = "2026-02-10"
 wind_avg_m_per_s        = 2.4
 wind_gust_m_per_s       = 5.1
 ambient_c_takeoff       = 28

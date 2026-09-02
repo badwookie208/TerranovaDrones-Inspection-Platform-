@@ -93,3 +93,84 @@ def resolve_irradiance_w_per_m2(acq: dict) -> tuple[Optional[float], Optional[st
         return None, None
 
     return min(values), "derived_from_readings_min"
+
+
+#: Recalibration interval for a field pyranometer, in days. Apogee recommend
+#: every 2 years for the MP-100 class; IEC TS 62446-3 requires the irradiance
+#: sensor calibrated to +/-5% and is silent on interval, so the manufacturer's
+#: figure is the binding one.
+IRRADIANCE_CAL_INTERVAL_DAYS: int = 730
+
+#: The three fields that make an irradiance reading TRACEABLE rather than merely
+#: present.
+_TRACE_FIELDS = ("irradiance_instrument", "irradiance_cal_cert_id",
+                 "irradiance_cal_date")
+
+
+def irradiance_traceability(acq: dict,
+                            flight_date: "str | None" = None) -> tuple:
+    """``(provenance_str_or_None, gaps)`` for the irradiance measurement.
+
+    🔴 A NUMBER IS NOT A MEASUREMENT WITHOUT AN INSTRUMENT. The platform
+    has recorded the irradiance VALUE since the beginning and never the device
+    that produced it -- no model, no calibration certificate, no calibration
+    date, anywhere in `site.toml`, the intake or the report. The camera has all
+    three (`sensor_calibration_id`, `calibration_date_utc`); the pyranometer has
+    none.
+
+    That is survivable while the report merely states a condition. It stops
+    being survivable the moment anyone signs a conformance statement on it,
+    because a signed claim of "measured to IEC TS 62446-3 +/-5%" resting on an
+    instrument with no recorded traceability is the #590 / #591 / #608 / #612
+    pattern -- a value carrying the authority of MEASURED with nothing behind it
+    -- with a signature attached and money changing hands.
+
+    ⚠️ Returns ``None`` for the provenance when ANY field is missing, not
+    a partial string. "Apogee MP-100, calibration unknown" reads as more
+    traceable than "instrument not recorded" while being worth exactly the same,
+    and the whole point of this function is to stop that.
+    """
+    gaps = [f for f in _TRACE_FIELDS if not (acq.get(f) or "").strip()
+            if isinstance(acq.get(f), (str, type(None)))]
+    gaps += [f for f in _TRACE_FIELDS
+             if f not in gaps and not str(acq.get(f) or "").strip()]
+    gaps = sorted(set(gaps))
+    if gaps:
+        return None, gaps
+
+    inst = str(acq["irradiance_instrument"]).strip()
+    cert = str(acq["irradiance_cal_cert_id"]).strip()
+    cal = str(acq["irradiance_cal_date"]).strip()
+    prov = f"{inst}, cert {cert}, calibrated {cal}"
+
+    stale = _cal_is_stale(cal, flight_date)
+    if stale is None:
+        return prov + " (calibration age UNKNOWN - date unparseable)", []
+    if stale:
+        # ASCII deliberately: this string flows into XLSX, CSV and PDF exports
+        # as well as HTML, and an emoji that renders in one and mojibakes in
+        # another is worse than caps. The emphasis is in the words.
+        return prov + (f" (CALIBRATION OVER "
+                       f"{IRRADIANCE_CAL_INTERVAL_DAYS // 365} YEARS OLD)"), []
+    return prov, []
+
+
+def _cal_is_stale(cal_date: str, flight_date: "str | None"):
+    """True/False, or None when either date cannot be read.
+
+    ⚠️ None is NOT False. An unparseable calibration date is not a fresh
+    one, and the caller must say so rather than omit the qualifier.
+    """
+    from datetime import date
+
+    def _d(v):
+        try:
+            return date.fromisoformat(str(v)[:10])
+        except Exception:
+            return None
+
+    c = _d(cal_date)
+    f = _d(flight_date) if flight_date else date.today()
+    if c is None or f is None:
+        return None
+    return (f - c).days > IRRADIANCE_CAL_INTERVAL_DAYS

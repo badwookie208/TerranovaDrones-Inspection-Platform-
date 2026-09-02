@@ -364,6 +364,9 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
     # in fact been measured. See tnv/irradiance.py. The `or 0` preserves the
     # nothing-recorded rendering exactly as it was: 0, and a failed row.
     irr = resolve_irradiance_w_per_m2(acq)[0] or 0
+    from tnv.irradiance import irradiance_traceability
+    _irr_prov, _irr_gaps = irradiance_traceability(
+        acq, (site_cfg.get("flight", {}) or {}).get("date"))
     # NB: no `wind_* = acq.get(..., 0)` here any more — `.get(key, 0)` is what
     # made an absent reading indistinguishable from a measured dead calm, and
     # then passed it. `_wind_row` reads the key itself. See its docstring.
@@ -378,7 +381,17 @@ def _build_conditions_table(site_cfg: dict, repo_root: Path) -> list:
         {
             "parameter": "Irradiance (plane of array)",
             "required": f">= {irr_min} W/m^2",
-            "measured": f"{irr} W/m^2",
+            # 🔑 STATES THE INSTRUMENT, NOT ONLY THE NUMBER -- the same rule
+            # the reflected-temperature row below already follows. A reading
+            # with no recorded device is not traceable, and a conditions table
+            # that prints it identically to a traceable one is the difference
+            # between a condition and a CLAIM. IEC TS 62446-3 requires the
+            # irradiance sensor calibrated to +/-5%; we cannot assert that
+            # about an instrument we never recorded.
+            "measured": (
+                f"{irr} W/m^2 ({_irr_prov})" if _irr_prov
+                else f"{irr} W/m^2 (instrument not recorded)"
+            ),
             "passed": irr >= irr_min,
         },
         _wind_row("Wind speed (average)", acq, "wind_avg_m_per_s", wind_avg_max),

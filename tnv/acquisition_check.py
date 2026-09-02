@@ -242,6 +242,22 @@ def check_acquisition(
             return None
 
     # --- 1. Impossible zeros: the unfilled-form tell -----------------------
+    # 🔴 An irradiance number with no instrument behind it. Not an
+    # impossible value -- a value with no provenance, which the report must not
+    # print with the authority of a measurement and nobody may sign a
+    # conformance statement on. See `tnv.irradiance.irradiance_traceability`.
+    from tnv.irradiance import irradiance_traceability
+    _prov, _gaps = irradiance_traceability(acq)
+    if _gaps and (acq.get("irradiance_w_per_m2") or acq.get("irradiance_readings")):
+        findings.append(AcquisitionFinding(
+            field="irradiance_traceability", severity="warning",
+            message=("an irradiance reading is recorded but the instrument is "
+                     "not: missing " + ", ".join(_gaps) + ". The value is "
+                     "usable as a condition; it cannot support an IEC "
+                     "TS 62446-3 conformance claim, which requires the sensor "
+                     "calibrated to +/-5%."),
+            observed=None))
+
     for key, why in _IMPOSSIBLE_ZERO.items():
         value = num(key)
         if value is not None and value == 0.0:

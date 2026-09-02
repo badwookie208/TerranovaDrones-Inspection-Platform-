@@ -32,6 +32,14 @@ def _healthy() -> dict:
         irradiance_w_per_m2=1012.0,
         sun_elevation_deg=67.0,
         distance_to_target_m=22.9,
+        # A healthy config now RECORDS THE INSTRUMENT, not only the reading.
+        # An irradiance number with no device behind it cannot support the IEC
+        # TS 62446-3 +/-5% claim, so `check_acquisition` flags it -- and a
+        # fixture called "healthy" that omits it would be asserting the gap is
+        # acceptable. Added 2026-09-01 with the traceability fields.
+        irradiance_instrument="Apogee MP-100",
+        irradiance_cal_cert_id="MP100-A-1234",
+        irradiance_cal_date="2026-01-15",
     )
 
 

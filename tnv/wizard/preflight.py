@@ -89,6 +89,14 @@ class WizardAnswers:
     emissivity: float | None = None
     reflected_temp_c: float | None = None
     irradiance_w_per_m2: float | None = None
+    #: 🔴 WHAT MEASURED THE IRRADIANCE. The value alone is a condition;
+    #: the value plus the instrument is a MEASUREMENT, and only the second can
+    #: carry an IEC TS 62446-3 conformance claim (the standard requires the
+    #: sensor calibrated to +/-5%). The camera has recorded all three of these
+    #: since the beginning; the pyranometer recorded none until 2026-09-01.
+    irradiance_instrument: str = ""
+    irradiance_cal_cert_id: str = ""
+    irradiance_cal_date: str = ""
     wind_avg_m_per_s: float | None = None
     wind_gust_m_per_s: float | None = None
     sun_elevation_deg: float | None = None
@@ -455,6 +463,21 @@ def _collect_answers(
         default=resolve_irradiance_w_per_m2(existing_acq)[0],
         min_value=0.0, max_value=1500.0,
     )
+    # Asked right here, beside the reading, because that is when the operator
+    # has the device in hand. Blank is allowed -- these do not gate the flight
+    # and never should; an unrecorded instrument is a documentation gap, not an
+    # unsafe condition. `tnv.acquisition_check` reports the gap and the report
+    # prints "instrument not recorded" rather than implying traceability.
+    irr_instrument = _ask_string(
+        prompt, "  irradiance sensor model (blank if not recorded)",
+        default=str(existing_acq.get("irradiance_instrument") or ""))
+    irr_cert = _ask_string(
+        prompt, "  its calibration certificate id",
+        default=str(existing_acq.get("irradiance_cal_cert_id") or ""))
+    irr_cal_date = _ask_string(
+        prompt, "  its calibration date [YYYY-MM-DD]",
+        default=str(existing_acq.get("irradiance_cal_date") or ""))
+
     wind_avg = _ask_float(
         prompt, f"B Wind average [m/s; ≤{IEC_WIND_AVG_MAX_M_S:.1f}]",
         default=_coerce_float(existing_acq.get("wind_avg_m_per_s")),
@@ -499,6 +522,9 @@ def _collect_answers(
         emissivity=emissivity,
         reflected_temp_c=reflected,
         irradiance_w_per_m2=irradiance,
+        irradiance_instrument=irr_instrument,
+        irradiance_cal_cert_id=irr_cert,
+        irradiance_cal_date=irr_cal_date,
         wind_avg_m_per_s=wind_avg,
         wind_gust_m_per_s=wind_gust,
         sun_elevation_deg=sun_elevation,
@@ -1052,6 +1078,14 @@ def _project_to_toml(
             acq_block.pop("reflected_temp_from_ambient", None)
     if answers.irradiance_w_per_m2 is not None:
         acq_block["irradiance_w_per_m2"] = float(answers.irradiance_w_per_m2)
+    # Written only when non-empty: an absent key and an empty string mean the
+    # same thing to `irradiance_traceability`, and a key present-but-blank
+    # reads to a human like a field that was considered and cleared.
+    for _k in ("irradiance_instrument", "irradiance_cal_cert_id",
+               "irradiance_cal_date"):
+        _v = str(getattr(answers, _k, "") or "").strip()
+        if _v:
+            acq_block[_k] = _v
     if answers.wind_avg_m_per_s is not None:
         acq_block["wind_avg_m_per_s"] = float(answers.wind_avg_m_per_s)
     if answers.wind_gust_m_per_s is not None:
