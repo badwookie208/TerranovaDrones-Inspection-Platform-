@@ -106,6 +106,34 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # current, a hot connector or J-box. That is the fire-risk end of the fault
 # space, not the revenue end, and it is the one region with no meter on it.
 #
+# 🔴 THE +5.38/+5.31 K FIGURES CANNOT BE USED AS A PHYSICAL ANCHOR.
+# Settled 2026-09-01 by pulling the ASOS archive -- free, no field trip:
+#
+#     source                              wind    expected dT   pair vs ceiling
+#     site.toml (operator recall)         3.10      3.78 K         1.42x
+#     ASOS KE11 Andrews, 22 km N          4.50      3.13 K         1.72x
+#     ASOS KMAF Midland 13:53, 37 km SE   7.20      2.35 K         2.29x
+#
+# The benign explanation was that the recalled wind was too HIGH, which would
+# have raised the ceiling to meet the readings. It is REFUTED: two independent
+# stations both say the wind was HIGHER than recalled, so the ceiling is LOWER
+# and the discrepancy is worse, not better. The confirmed pair sits 1.7-2.3x
+# above what a 100% conversion loss can produce.
+#
+# ⇒ The clamp confirms the CIRCUITS ARE OPEN. The delta-T MAGNITUDES are not
+# physically reconcilable and must not be quoted as a measured signature. The
+# likeliest reason is that +5.38/+5.31 K are CROSS-FRAME statistics against a
+# 2,274-module control, so they carry the instrument drift measured on a static
+# hover at 8-11 K (see DEFAULT_BASELINE_WINDOW). The drift-immune same-frame
+# numbers for the marked regions are 3.78-7.66 K -- closer, still above 3.13.
+#
+# ⭐ ALSO MEASURED, and it corrects three inputs on this flight:
+#     wind    3.1 m/s recalled  ->  4.5 m/s measured (gusts 7.2-8.2)
+#     ambient 33.9 C recorded   ->  35.6-36.8 C measured
+#     RH      0.0 placeholder   ->  21-27% measured
+# The RH one matters most: a literal 0.0 reaches the radiometry (see
+# `tnv/acquisition_check.py`), and this is the first real number for it.
+#
 # 🟢 ELECTRICALLY CONFIRMED 2026-09-01, FOR TWO OF THE FOUR. A clamp meter
 # read 0 A at the combiner box on the TWO DEAD LBDs. Those are open circuits,
 # verified with an instrument -- not inferred from thermography, not an
