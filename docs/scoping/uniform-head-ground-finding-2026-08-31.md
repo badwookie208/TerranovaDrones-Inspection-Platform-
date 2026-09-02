@@ -268,15 +268,21 @@ findings (+0.3 to +2.8 K) including the four the crew confirmed**, and called
 that an unresolved blocker. ⛔ **That is false.** Re-measured with the shipped
 code:
 
-    block 072, findings in operator-marked regions (7)   3.78 .. 8.47 K   PASS
-    block 072, all reported findings          (11)       3.78 .. 8.47 K   PASS
-    block 087, the three delivered artifacts   (3)      -1.05 .. +1.64 K  REJECT
-                                                 gap:    1.64 -> 3.78 K
+    block 072, in an operator-marked region  (7)   3.78 .. 7.66 K   PASS
+    block 072, NOT in a marked region        (4)   6.47 .. 8.47 K   PASS
+    block 087, the three delivered artifacts (3)  -1.05 .. +1.64 K  REJECT
+                                           gap:    1.64 -> 3.78 K
 
-**The 3.0 K gate keeps 11 of 11, including 7 of 7 in the four regions the crew
-marked before any analysis, and rejects 3 of 3 artifacts.** It sits inside a
-real gap with 1.36 K of margin on each side — the first two-sided validation
-this head has had.
+**The 3.0 K gate keeps 11 of 11, including 7 of 7 in the four marked regions,
+and rejects 3 of 3 artifacts.**
+
+⚠️ **But it separates block 087 from block 072 — not marked from unmarked
+within block 072.** An earlier version of this table gave both block-072 rows as
+`3.78 .. 8.47`; the 8.47 is an UNMARKED finding, and the unmarked group runs
+*hotter* (mean 7.61 vs 5.60). So the "two-sided validation" is
+artifact-vs-finding, which is what a false-positive filter should do. It is
+**not** evidence that the marked regions are separable from the unmarked ones —
+the 4 unmarked are simply unadjudicated, not negatives.
 
 The +0.3 to +2.8 K figure was measured against the FIRST cut of the reference
 population, which excluded only the candidate's own members. The shipped code

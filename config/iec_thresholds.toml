@@ -115,9 +115,17 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 #
 # ⚠️ SCOPE, THREE WAYS, because each one is a way to over-quote this:
 #
-#   n = 2, NOT 4. The two PARTIAL string outages were not clamped and remain
-#   thermally-inferred. A partial should read reduced-but-nonzero current, so
-#   0 A would not even be the expected result for them.
+#   n = 2 CLAMPS, BUT POSSIBLY N = 1 EVENT. The two partials were not clamped
+#   and remain thermally inferred (0 A would not even be their expected reading).
+#   And the two LBDs were clamped AT THE SAME COMBINER BOX -- two readings, but
+#   nothing records that they are independent failures rather than one upstream
+#   cause. The regions are ~87 m apart, side by side, which makes a shared
+#   feeder more likely than two coincident failures on one afternoon.
+#
+#   ⛔ SO NO RATE, RATIO OR PERCENTAGE MAY BE QUOTED FROM THIS. Wilson 95% on
+#   2-of-2 is [0.34, 1.00]; on 1-of-1 it is [0.21, 1.00]. The rule of three gives
+#   NO upper bound at this n. Every interval available here is compatible with
+#   the head being right one third of the time.
 #
 #   MEASURED AT THE COMBINER BOX. That confirms the string/LBD is open. It does
 #   NOT localise the fault to particular modules, so it does not validate the
@@ -150,6 +158,13 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # report -- while a routine single-cell hotspot scored 0.95.
 label             = "String / combiner outage"
 delta_t_c_min     = 3.0
+# ⚠️ 25.0 HAS NO MEASUREMENT BEHIND IT. Nothing observed on this platform
+# exceeds 8.85 K, and 25 K would need U ~ 9 W/m2K -- far below the 25.0 still-air
+# floor in the Faiman model this class is derived from, i.e. unreachable. It is
+# an upper rail chosen to not-exclude, the same shape as the bypass-diode 15.0 K
+# band refuted in `docs/scoping/bypass-diode-band-2026-08-25.md`. Left in place
+# because tightening it is a detection change needing its own evidence, but do
+# not cite it as a physical bound.
 delta_t_c_max     = 25.0
 severity          = "High"
 default_action    = "Inverter / combiner electrical check; trace open circuit"
@@ -158,6 +173,28 @@ production_derate = 1.0     # 100% string loss
 [anomaly_classes.module_outage]
 # SIGN CORRECTED 2026-07-31 — same reasoning as string_outage above. An
 # open-circuit module is HOTTER than its working neighbours, not cooler.
+#
+# 🟢 THE ELECTRICAL GROUND TRUTH IS ABOUT *THIS* CLASS. It is written up
+# under `string_outage` above, and that was the wrong home for it: measured
+# across every delivered finding on blocks 072 and 087, `module_outage` = 28 and
+# `string_outage` = 0. The uniform head returns `full_module` unconditionally
+# (`uniform_anomaly.py:599`, deliberately — it does not claim topology it cannot
+# see), and `tnv/classify.py` maps that here. `string_outage` is emitted by
+# nothing today.
+#
+# So: on 2026-09-01 a clamp meter read 0 A at the combiner on the two dead LBDs
+# at block 072 — regions 1 (+5.38 K, ~632 modules) and 2 (+5.31 K, ~990
+# modules), paired in `uniform_anomaly.py:22-28`. Those two circuits are
+# confirmed open with an instrument. Read the full scope limits under
+# `string_outage` above before quoting it: n=2, combiner-level so it does not
+# localise to modules, no control reading, and the conductor is unrecorded.
+#
+# ⚠️ AND NOTE WHAT THE CLASS NAME PROMISES. An LBD at this site is a
+# combiner-level open affecting 632-990 modules, and it ships as "Module
+# outage". A dead combiner usually means the MODULES ARE FINE and the repair is
+# a switch, a fuse or a termination inside the box. `default_action` below sends
+# a tech to the MC4 connectors and junction boxes — the wrong end of the circuit
+# for a contiguous run this size.
 label             = "Module outage"
 delta_t_c_min     = 3.0
 delta_t_c_max     = 25.0

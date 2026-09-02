@@ -170,14 +170,24 @@ DEFAULT_BASELINE_WINDOW: int = 20
 #: ⭐⭐ TWO-SIDED VALIDATION, measured 2026-09-01. This is the only gate on
 #: the head with confirmed positives AND confirmed negatives on the same scale:
 #:
-#:     block 072, findings in operator-marked regions (7)   3.78 .. 8.47 K
-#:     block 087, the three delivered artifacts (3)        -1.05 .. +1.64 K
-#:                                                  gap:    1.64 -> 3.78 K
+#:     block 072, in an operator-marked region  (7)   3.78 .. 7.66 K
+#:     block 072, NOT in a marked region        (4)   6.47 .. 8.47 K
+#:     block 087, the three delivered artifacts (3)  -1.05 .. +1.64 K
+#:                                            gap:    1.64 -> 3.78 K
 #:
-#: 3.0 K sits INSIDE that gap with margin both ways (1.36 K below the tightest
-#: true positive, 1.36 K above the loosest artifact). All 11 block-072 findings
-#: pass, including 7 of 7 falling in the four regions a crew marked from a
-#: ground/air recon on 2026-07-30, BEFORE any analysis.
+#: 3.0 K sits INSIDE that gap with margin both ways (0.78 K below the lowest
+#: block-072 finding, 1.36 K above the loosest artifact). All 11 block-072
+#: findings pass, including 7 of 7 in the regions a crew marked BEFORE any
+#: analysis on 2026-07-30.
+#:
+#: ⚠️ READ THE MIDDLE ROW. An earlier version of this table gave BOTH block-072
+#: rows as "3.78 .. 8.47" -- the marked range with the whole set's maximum. The 8.47
+#: belongs to an UNMARKED finding, and the unmarked group runs HOTTER than the
+#: marked one (means 7.61 vs 5.60). So this quantity SEPARATES BLOCK 087's
+#: ARTIFACTS FROM BLOCK 072's FINDINGS, and does NOT separate marked from
+#: unmarked within block 072. It is a false-positive filter, which is all it
+#: claims to be -- but do not read the 7 as a validated positive class against
+#: the 4 as negatives. The 4 are simply unadjudicated.
 #:
 #: ⚠️ AN EARLIER VERSION OF THIS COMMENT SAID THE OPPOSITE -- that the 11
 #: block-072 findings "measured +0.3 to +2.8 K, so this gate rejects every one of
