@@ -85,8 +85,26 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # finds outages as warm anomalies at all.
 #
 # Measured on block-072 against four faults the operator located BEFORE any
-# analysis (two dead LBDs, two partial string outages), against a 2,274-module
-# control: +5.38, +5.31, +5.39 and +8.74 K. Not one was cooler.
+# analysis, against a 2,274-module control. The pairing IS recorded -- in
+# `ml/inference/solar/thermal/uniform_anomaly.py:22-28` and independently in
+# `tests/test_uniform_anomaly.py:465`:
+#
+#     region 1  dead LBD         632 modules   +5.38 K   <- ELECTRICALLY CONFIRMED
+#     region 2  dead LBD         990 modules   +5.31 K   <- ELECTRICALLY CONFIRMED
+#     region 3  partial string    53 modules   +5.39 K
+#     region 4  partial string    66 modules   +8.74 K
+#
+# Not one was cooler. 🟢 THE ANCHOR IS +5.31 to +5.38 K -- the two the meter
+# confirmed, 0.07 K apart across two independent faults. Use that, not the
+# spread of four.
+#
+# 🔴 +8.74 K (region 4) IS PHYSICALLY IMPOSSIBLE AS AN OPEN CIRCUIT and it
+# is UNCLAMPED. At block 072's G=1012 the zero-wind ceiling -- the absolute
+# maximum a 100% conversion loss can produce, at no cooling at all -- is 6.98 K
+# derated / 8.05 K at STC. A pure open circuit cannot reach 8.74 K at any wind
+# speed. Something is DISSIPATING there: reverse-biased cells carrying string
+# current, a hot connector or J-box. That is the fire-risk end of the fault
+# space, not the revenue end, and it is the one region with no meter on it.
 #
 # 🟢 ELECTRICALLY CONFIRMED 2026-09-01, FOR TWO OF THE FOUR. A clamp meter
 # read 0 A at the combiner box on the TWO DEAD LBDs. Those are open circuits,
@@ -106,10 +124,21 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 #   per-module extent, count or geolocation of any finding -- only that an open
 #   circuit exists on that circuit.
 #
-#   WHICH of the four thermal readings below belong to the two confirmed LBDs is
-#   NOT RECORDED. So "a real one reads about +5 K" is supported by the SET, not
-#   pinned to the confirmed pair. Pairing them is a five-minute records job and
-#   would make this anchor exact.
+#   NO CONTROL READING. 0 A is also what a clamp in AC mode on a DC conductor
+#   returns, what a clamp around BOTH poles of a two-conductor cable returns,
+#   and what any healthy string returns while the inverter is offline, curtailed
+#   or locked out. None of those is excluded by anything recorded: no meter
+#   model, no mode, no irradiance at the clamp, no conductor identified, and no
+#   healthy string clamped alongside. The memo's own prescription asked for
+#   "two adjacent healthy strings on the same combiner" -- the control is what
+#   makes 0 A mean something. Treat this the way `wind_avg_m_per_s = 3.1` is
+#   treated in block 072's site.toml: real, and recorded as uncontrolled.
+#
+#   WHICH CONDUCTOR IS NOT RECORDED, and it changes the scope by ~30x. Around
+#   the LBD OUTPUT, 0 A means the open is anywhere from the strings through the
+#   switch and fuse -- most often ZERO defective modules, a repair inside the
+#   box. Around ONE STRING INPUT, it means that string is open and says nothing
+#   about the other 19-34.
 #
 # What it does NOT establish at all: a false-alarm rate. Two confirmed true
 # positives say nothing about how often this class fires on something that is

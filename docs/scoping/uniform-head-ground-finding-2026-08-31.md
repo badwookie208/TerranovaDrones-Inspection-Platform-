@@ -91,10 +91,27 @@ adjudication script did not use it.
 ⇒ At the true bar, +1.17 K is ~34% of the required signal and −1.05 K is the
 wrong sign entirely. An open circuit cannot be **cooler** than its neighbours.
 
-**3. 🔑 The delivered ΔT values are too LARGE to be outages.** 5.66 / 5.30 /
-7.53 K against a 4.50 K physical ceiling. 7.53 K is 1.7× what an open circuit can
-produce at 981 W/m² and 3.58 m/s. **Taken at face value the numbers refute the
-class — in the opposite direction from the original reasoning.**
+**3. ⚠️ The delivered ΔT values exceed the ceiling — but this leg is
+CONDITIONAL, not independent.** 5.66 / 5.30 / 7.53 K against a ~4.50 K ceiling
+at 981 W/m² and 3.58 m/s.
+
+⛔ **Applied evenly, this argument refutes the two faults a meter has now
+confirmed are open circuits.** Block 072's electrically confirmed LBDs read
+**+5.38 and +5.31 K against that block's own 3.78 K derated ceiling — 1.43×
+over it.** An argument that would reject proven-real faults cannot be used to
+reject suspected-false ones.
+
+The reconciliation is almost certainly wind. `sites/permian-block072-2026-07-31/
+site.toml` records `wind_avg_m_per_s = 3.1` and states in its own comment that
+it came from **operator recall ("around 7 mph"), not an instrument log**. The
+ceiling is inversely proportional to `U = 25.0 + 6.84*v`, so a recalled wind
+speed moves it substantially. Block 087's wind was likewise measured 79 minutes
+before capture and deliberately not extrapolated.
+
+⇒ This leg is **supporting, conditional on an unmeasured input**. Legs 1 (one
+finding is COLDER than its neighbours, which no open circuit produces) and 2
+(the same-frame excess is a third of what is required) carry the conclusion
+without it.
 
 ---
 
@@ -199,10 +216,33 @@ false-alarm rate remains unmeasured, because that needs the negative side and
 the platform still has none. n=4, one site, one aircraft. It is not a
 validation of the detector, and must not be quoted as one.
 
-⚠️ **Which of the four thermal readings belongs to the two confirmed LBDs is
-not recorded.** So "a real one reads about +5 K" is supported by the SET of four,
-not pinned to the electrically confirmed pair. Pairing them is a records job, not
-a field trip, and it would make this anchor exact.
+✅ **The pairing IS recorded** — in `uniform_anomaly.py:22-28` and
+independently in `tests/test_uniform_anomaly.py:465`. I twice wrote that it was
+not, while editing the very file that holds it:
+
+    region 1  dead LBD        632 modules  +5.38 K   ← CONFIRMED 0 A
+    region 2  dead LBD        990 modules  +5.31 K   ← CONFIRMED 0 A
+    region 3  partial string   53 modules  +5.39 K
+    region 4  partial string   66 modules  +8.74 K
+
+⭐ **The anchor is +5.31 to +5.38 K** — 0.07 K apart across two independent
+faults, which is itself corroborating. The geometry agrees independently: the
+two LBDs span 99.6 × 37.5 m and 107.2 × 45.7 m — blocks of six to eight complete
+rows, the footprint of a trunk bus. Regions 3 and 4 are 39.0 × 7.0 m and
+34.1 × 7.9 m — one row each. Two-dimensional versus one-dimensional.
+
+🔴 **+8.74 K is unclamped AND physically impossible as an open circuit.** The
+zero-wind ceiling at block 072 — no cooling at all — is 6.98 K derated. Nothing
+purely open-circuit reaches 8.74 K at any wind speed, so something is
+*dissipating* there. That is the fire-risk end of the fault space, and it is the
+one region with no meter on it.
+
+⚠️ **The clamp has no control.** 0 A is also what an AC-mode meter on a DC
+conductor returns, what a clamp around both poles returns, and what a healthy
+string returns while the inverter is offline or locked out. No meter model,
+mode, irradiance, conductor or healthy-string comparison is recorded. And WHICH
+CONDUCTOR changes the scope by ~30×: the LBD output implies the open is in the
+box, often with zero defective modules; a single string input implies one string.
 
 ## ⛔ What this does NOT overturn — and one correction
 
