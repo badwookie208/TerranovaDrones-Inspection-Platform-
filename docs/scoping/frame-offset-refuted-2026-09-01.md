@@ -75,11 +75,32 @@ carries per-module addressing and a legend note reading *"Every 5th row has an
 orange module border"* — a row-counting aid, on a deliverable with no
 coordinates in it.
 
-⇒ **Competitors do not have better absolute positions. They never leave the
-array's own frame.** The address is relative to the array — count rows from a
-known edge, count modules along the row — so GPS error is irrelevant to it. We
-projected detections to lat/lon and inherited an error the address form never
-carries.
+⇒ **Competitors do not have better absolute positions.** The address is relative
+to the array — count rows from a known edge, count modules along the row — so
+GPS error is irrelevant to it.
+
+⚠️ **NARROWED 2026-09-01, same day, by research into Raptor Maps.** The quoted
+"no GPS coordinates at all" is true of **Zeitview's PDF specifically**, and does
+NOT generalise. Raptor Maps carries `latitude`, `longitude` and `geom` on every
+anomaly *alongside* an electrical address — two addressing systems in parallel,
+both published
+([Field Glossary](https://docs.raptormaps.com/reference/raptor-maps-field-glossary)).
+The conclusion survives (a crew navigates by address, and the address does not
+inherit GPS error) but "the market leader ships no coordinates" is a claim about
+one vendor's report, not about the market. Do not repeat the general form.
+
+🔑 **AND THE REAL MECHANISM IS PRODUCT SEQUENCING, NOT POSITIONING.** Raptor
+Maps' published PV-thermography data requirements contain **zero** occurrences of
+"accuracy", "RTK", "GCP", "ground control" or "position" — the inspection flight
+has no positional requirement at all. The module-level address comes from a
+**digitised site model sold as a separate order type** (Site Digitization,
+As-built Verification), onto which findings are hung afterwards.
+
+⇒ They do not solve the positioning problem. **They sell the site model first
+and never have the problem.** That is a cheaper gap to close than a hardware one
+— and `sites/permian-block072-*/lbd_zones.json`, built here on 2026-09-01 from
+the as-built DC schedule and validated 15/15 against it, IS a site model. It was
+built without knowing that is what the market calls it.
 
 ## ⏭️ What this changes
 
