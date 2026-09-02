@@ -115,6 +115,40 @@ headroom."""
 #: warm module. NOT a claim about strings — see ``UniformAnomaly.pattern_hint``.
 MULTI_MODULE_RUN: int = 15
 
+#: Half-width of the rolling baseline, in frames. 🔴 THIS WINDOW IS THE
+#: DRIFT CORRECTION. There is no separate subtraction stage and there should not
+#: be one -- measured 2026-09-01 on two STATIC HOVERS at block 087, where the
+#: aircraft held station over an unchanging scene so every kelvin of frame-median
+#: movement is the instrument by construction:
+#:
+#:                          007 (574 fr, 7m06s)   005 (143 fr, 1m39s)
+#:     frame-median span         10.76 K               8.44 K
+#:     sd of frame median         2.24 K               2.52 K
+#:     steps > 5 K                     2                    2
+#:     step amplitude         6.03 / 6.66 K        7.19 / 8.36 K
+#:     frame-to-frame p50         0.01 K               0.01 K
+#:
+#: ⛔ A step+ramp MODEL WAS TRIED AND REFUTED. The steps are not pure offsets
+#: (p25..p90 spread 3.13 K and 2.52 K -- a gain change, cooler pixels moving
+#: further), and the within-segment wander is not linear (linear fit R2 = 0.009
+#: and 0.010, residual sd 2.06 K and 1.13 K). Nothing there can be subtracted.
+#:
+#: What CAN be done is what this constant does: the wander is SLOW (0.01 K
+#: frame-to-frame), so a local median tracks it. The window must therefore be
+#: short enough to follow a non-linear wander, and #765's segmentation keeps it
+#: from spanning a step.
+#:
+#: ⚠️ THE NUC INTERVAL IS NOT A STABLE CAMERA PROPERTY. 314 frames on 007
+#: and 48 on 005, flown six minutes apart, same camera, same site; ~32 on the
+#: block-087 sortie. An earlier reading of this -- that 314 was normal and 087's
+#: 32 was an unusual state -- is RETRACTED; it was one capture. Do not derive a
+#: window from an assumed interval; segment on the steps actually present.
+#:
+#: 🔑 FOR THE PRODUCT: a real outage at Permian produces ~3.5 K and this
+#: camera moves 8-11 K looking at the same thing. The signal is a third of the
+#: instrument's own range. That is the measured reason a cross-frame census is
+#: not yet sellable, and it is why the same-frame comparison -- drift-immune by
+#: construction -- is the one that carries weight.
 DEFAULT_BASELINE_WINDOW: int = 20
 
 #: A candidate must ALSO stand above the other modules in ITS OWN FRAME by this

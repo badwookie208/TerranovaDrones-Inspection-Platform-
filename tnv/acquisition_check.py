@@ -56,6 +56,22 @@ from tnv.irradiance import resolve_irradiance_w_per_m2
 
 #: Fields where an exact 0.0 is physically impossible rather than merely unusual —
 #: a vacuum and a bone-dry atmosphere. These are unfilled-form tells, not readings.
+#: ⚠️ BOTH ARE PLACEHOLDERS AND BOTH ARE REPORTED, BUT ONLY ONE IS LIVE.
+#: Measured 2026-09-01:
+#:
+#:   `rh_percent = 0.0` REACHES THE RADIOMETRY. The fallback at
+#:   `thermography/extract/solar/rjpeg.py:622` is
+#:   `ambient.rh_percent if ... is not None else 50.0` -- a literal 0.0 is not
+#:   None, so it passes straight through as 0% humidity (the DJI SDK then clamps
+#:   it to 1.0 and says so once per frame).
+#:
+#:   `pressure_hpa = 0.0` DOES NOT. `_invert_dji_radiometric` guards
+#:   `pressure_hpa is not None and pressure_hpa > 0`, so a literal 0.0 is
+#:   ignored and behaves as absent.
+#:
+#: Both stay in this dict: a placeholder is worth reporting whether or not it
+#: currently changes a number, because the guard that saves it is one refactor
+#: from being removed. But when triaging, RH is the one that moves temperatures.
 _IMPOSSIBLE_ZERO = {
     "rh_percent": "0% relative humidity is not a measurement",
     "pressure_hpa": "0 hPa means no atmosphere",
