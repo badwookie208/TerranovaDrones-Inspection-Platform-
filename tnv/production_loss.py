@@ -242,6 +242,8 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         f"(below the IEC single-cell threshold; no action required)."
         if monitor else ""
     )
+    total_annual_usd_max = total_annual_usd
+    has_loss_range = False
     if not reportable:
         # 🔴 A CLEAN BILL OF HEALTH REQUIRES POSITIVE EVIDENCE THAT WE LOOKED.
         #
@@ -333,10 +335,42 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
                 "not examined." + monitor_clause
             )
     else:
+        total_kw_max = round(sum(
+            (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
+        total_annual_usd_max = round(annual_usd(total_kw_max, model), 0)
+        # Belt and braces: a range can never run backwards, whatever the
+        # arithmetic.
+        total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
+        has_loss_range = any(
+            getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
+
+        # 🔴 WHEN A RANGE EXISTS, THE HEADLINE MUST STATE IT. Until
+        # 2026-09-01 this sentence quoted `total_annual_usd` alone -- and that
+        # figure is built from `affected_module_count`, which
+        # `UniformAnomaly.n_distinct_modules` documents as "a LOWER BOUND,
+        # deliberately": a fault larger than one frame footprint (~21 x 17 m)
+        # cannot fit in a single frame, so its count FLOORS OUT.
+        #
+        # Measured on block 072, the site where two circuits are now confirmed
+        # open with a clamp meter: seg2 reported "Estimated annual revenue loss
+        # $9,555" while `annual_revenue_loss_usd_max` sat in the same dict at
+        # $87,040 with `has_loss_range = True`. A 9x range, computed, stored,
+        # and not said. The two confirmed LBDs alone cover ~1,622 modules
+        # against 712 delivered across seventeen findings.
+        #
+        # The floor is the right number to COMPUTE -- understating is the safe
+        # direction and the count is exact per frame. It is the wrong number to
+        # QUOTE alone, because a reader takes a single figure as the estimate
+        # rather than as the bottom of one.
+        span = ''
+        if has_loss_range and total_annual_usd_max > total_annual_usd:
+            span = (f" to ${total_annual_usd_max:,.0f}; the lower figure counts "
+                    "only modules resolvable in a single frame and is a FLOOR "
+                    "for any fault wider than one frame footprint")
         headline = (
             f"{len(reportable)} anomalies identified, {high_sev_count} requiring "
             f"near-term intervention. Estimated annual revenue loss "
-            f"${total_annual_usd:,.0f} at the modeled tariff of "
+            f"${total_annual_usd:,.0f}{span}, at the modeled tariff of "
             f"${model.tariff_usd_per_kwh:.3f}/kWh." + monitor_clause
         )
 
@@ -377,13 +411,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
     # accumulated rounding — and on a run with no large fault the "max" landed
     # BELOW the headline. Same arithmetic, same inputs, or the comparison is
     # meaningless.
-    total_kw_max = round(sum(
-        (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
-    total_annual_usd_max = round(annual_usd(total_kw_max, model), 0)
-    # Belt and braces: a range can never run backwards, whatever the arithmetic.
-    total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
-    has_loss_range = any(
-        getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
+    # Computed ABOVE the headline since 2026-09-01 -- see the headline for why.
 
     return {
         # REPORTABLE anomalies only — see the split above. Comparable with every
