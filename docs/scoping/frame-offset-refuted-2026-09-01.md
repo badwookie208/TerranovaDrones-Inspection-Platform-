@@ -61,7 +61,7 @@ the first one also applied. It does, more strongly.
 
 Having refuted all three fits I concluded that RTK is the single unlock for
 module-resolution work. That is one solution. **It is not how the industry
-solves it**, and `competitor-deliverable-benchmark-2026-08-12.md` already
+solves it**, and [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) already
 records the real answer:
 
 > *"**No GPS coordinates at all.** Location is electrical: Inverter ID /

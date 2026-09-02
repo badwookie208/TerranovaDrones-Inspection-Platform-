@@ -206,3 +206,78 @@ def circuit_module_ceiling(lat: float, lon: float,
     if not contenders:
         contenders = [a.zone]
     return max(z.modules for z in contenders), a.basis
+
+
+#: Measured tracker (row) pitch inside a block-072 zone: 33.1-38.5 m of zone
+#: width over 7-8 trackers. Recorded because it is what RULES OUT a finer
+#: address, not because anything uses it.
+TRACKER_PITCH_M: float = 4.77
+
+
+@dataclass(frozen=True)
+class AssetAddress:
+    """Where a finding is, in the array's own terms rather than the earth's.
+
+    🔑 THE DELIVERABLE DOES NOT NEED A COORDINATE. Measured from the market
+    leader's own report for this site (`competitor-deliverable-benchmark-
+    2026-08-12.md`): it carries NO GPS at all. Location is electrical --
+    inverter, combiner, row, module offset -- and "a crew navigates by asset
+    address". The customer's 2021 Heliolytics book says the same thing in its
+    legend: "Every 5th row has an orange module border", a row-counting aid on
+    a deliverable with no coordinates in it.
+
+    Competitors do not have better absolute positions than we do. They never
+    leave the array's frame, so GPS error is irrelevant to their address. We
+    projected to lat/lon and inherited an error the address form never carries.
+
+    ⛔ RESOLUTION STOPS AT THE CIRCUIT, AND THAT IS NOT A PLACEHOLDER. Going
+    finer would need the tracker index, and the ~12 m frame bias
+    (`KNOWN_EAST_BIAS_M`) is 2.5x the 4.77 m tracker pitch -- an address of
+    "tracker 3" would be systematically wrong by two or three rows while
+    reading as precise. A crew sent to the wrong row with a confident number is
+    worse off than one sent to the right box. Row-level addressing needs the
+    index derived in the IMAGE frame, where the bias does not exist; the
+    per-frame `module_key` (r{row}m{index}) is the seed for that and the
+    frame-to-frame matching arc is the link. Not built here.
+    """
+    block: str
+    circuit: str
+    strings: int
+    modules: int
+    landing: int
+    trench: str
+    #: ``"circuit"`` when a zone was assigned confidently, ``"circuit?"`` when
+    #: the neighbouring zone is not excluded. Never finer.
+    resolution: str
+    note: str = ""
+
+    def format(self) -> str:
+        """The line that goes on a punch list."""
+        q = "" if self.resolution == "circuit" else " (or an adjacent circuit)"
+        return (f"{self.block} / {self.circuit}{q} - {self.strings} strings, "
+                f"{self.modules} modules, landing {self.landing}, "
+                f"trench {self.trench}")
+
+
+def asset_address(lat: float, lon: float, zones: "list[LbdZone]",
+                  block: str = "") -> "Optional[AssetAddress]":
+    """A locatable address for a finding, or ``None`` when one cannot be given.
+
+    ⚠️ ``None`` means NO ADDRESS, never "unaddressed hardware". A site
+    with no as-built topology gets None for every finding, and a caller that
+    renders that as an empty field is telling the truth; one that renders it as
+    "unknown circuit" is inventing a circuit.
+    """
+    if not zones:
+        return None
+    a = assign(lat, lon, zones)
+    if a.zone is None:
+        return None
+    name = a.zone.name
+    blk = block or (name.split("_")[0] if "_" in name else "")
+    circuit = name.split("_")[-1]
+    return AssetAddress(
+        block=blk, circuit=circuit, strings=a.zone.strings,
+        modules=a.zone.modules, landing=a.zone.landing, trench=a.zone.trench,
+        resolution="circuit" if a.basis == "inside" else "circuit?",
+        note=a.reason)
