@@ -177,11 +177,29 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 #   used to offer. Operator, 2026-09-01: the LBD box was ENERGIZED, the switch
 #   CLOSED, and he clamped BOTH SIDES OF THE SWITCH -- 0 A on each.
 #
-#   That REFUTES the line that stood here ("most often ZERO defective modules, a
-#   repair inside the box"). Zero current on both sides of a closed switch
-#   eliminates the switch and its contacts as the fault. The open is UPSTREAM,
-#   in the array -- which is what the thermal shows, so the two instruments
-#   AGREE rather than merely coexisting.
+#   🔴 AND MY FIRST READING OF THAT WAS WRONG. I wrote that 0 A on both
+#   sides of a CLOSED switch "eliminates the switch and its contacts". It does
+#   not. IN A SERIES CIRCUIT AN OPEN ANYWHERE MEANS 0 A EVERYWHERE -- clamping
+#   either side of any point in the loop reads zero. The reading is equally
+#   consistent with failed switch contacts, blown bus fuses, open strings, or an
+#   open DOWNSTREAM at the feeder, recombiner or inverter input. Current alone
+#   cannot localise an open in a series path; that is the whole property that
+#   makes it uninformative about WHERE.
+#
+#   ✅ WHAT DOES SUPPORT "THE LBD IS THE FAULTY COMPONENT" is the clamp
+#   COMBINED WITH the thermal, and it is a stronger argument than either alone:
+#   the modules are running HOT, which is the open-circuit signature, so they
+#   are illuminated, absorbing, and intact. That signature covers ~632 modules,
+#   about 22 strings, AT ONCE. Twenty-two strings do not fail independently on
+#   one afternoon. A single common open, downstream of the modules and upstream
+#   of the load, is the only economical explanation -- and that is the LBD's
+#   internals.
+#
+#   ⚠️ Residual, stated honestly: an open DOWNSTREAM of the box -- feeder,
+#   recombiner, inverter input -- looks IDENTICAL on both instruments and would
+#   also take 22 strings open at once. One VOLTAGE reading separates them, not
+#   another clamp: full Voc at the bus means the open is at or after the switch;
+#   ~0 V means it is upstream in the strings.
 #
 #   ⇒ For the claim the product actually makes -- "this circuit is producing
 #   nothing, over approximately this extent, send an electrician" -- clamp plus
