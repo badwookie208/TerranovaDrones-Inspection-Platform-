@@ -103,6 +103,47 @@ def _load_raw_anomalies(path: Path) -> list[RawAnomaly]:
     return out
 
 
+def _apply_circuit_ceiling(raws: list, site_dir: Path) -> None:
+    """Bound `affected_module_count_max` by the circuit the finding sits on.
+
+    🔴 A CEILING FROM HARDWARE, NOT FROM AREA. The existing max comes from
+    the finding's bounding-box area, which is bounded by nothing physical.
+    Measured on block 072: four findings on the SAME two circuits carry maxima
+    of 212 / 1620 / 1081 / 181, and two of those exceed the entire module count
+    of the circuit they are on. The as-built says 12A072_LBD06 has 588 modules;
+    a fault on it cannot affect 1620, because there is no more hardware there.
+
+    ⚠️ ONLY EVER LOWERS. `min(existing, ceiling)`. A circuit ceiling
+    cannot RAISE a bracket -- that would be inventing modules the imagery never
+    saw -- and a fault genuinely spanning two circuits keeps whatever geometric
+    max it had. Silently no-ops when the site has no as-built topology, which is
+    most of them.
+    """
+    try:
+        from tnv.lbd_zones import circuit_module_ceiling, load_zones
+        zones = load_zones(site_dir)
+    except Exception:
+        logger.exception("circuit ceiling unavailable; leaving the bracket alone")
+        return
+    if not zones:
+        return
+    n = 0
+    for r in raws:
+        cur = getattr(r, "affected_module_count_max", None)
+        if not cur:
+            continue
+        ceiling, basis = circuit_module_ceiling(r.lat, r.lon, zones)
+        if ceiling and ceiling < cur:
+            r.affected_module_count_max = int(ceiling)
+            n += 1
+    if n:
+        logger.warning(
+            "circuit ceiling lowered %d of %d bracket maxima: the as-built "
+            "circuit at that position holds fewer modules than the "
+            "bounding-box area implied. The area estimate is not bounded by "
+            "hardware; the circuit is.", n, len(raws))
+
+
 def _coverage_statement(delivered: list, withheld: list, *,
                         class_config: "dict | None" = None,
                         suppressed_count: int = 0,
@@ -247,6 +288,7 @@ def run(site_dir: Path) -> dict:
             "raw_anomalies.json here for testing."
         )
     raws = _load_raw_anomalies(raw_path)
+    _apply_circuit_ceiling(raws, site_dir)
 
     # 1. Classify
     classified = classify(raws)

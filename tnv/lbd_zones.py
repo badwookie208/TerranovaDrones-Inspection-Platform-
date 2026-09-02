@@ -167,3 +167,42 @@ def assign(lat: float, lon: float, zones: "list[LbdZone]") -> Assignment:
                                   f"{gap:.1f} m away"))
     return Assignment(None, "outside", near.margin_m(lat, lon),
                       reason=f"{gap:.1f} m outside the nearest circuit -- off-plan")
+
+
+def circuit_module_ceiling(lat: float, lon: float,
+                           zones: "list[LbdZone]") -> "tuple[Optional[int], str]":
+    """The most modules a fault at this position can possibly affect.
+
+    Returns ``(ceiling, basis)``; ``(None, ...)`` when no circuit is in reach.
+
+    🔴 THIS IS A CEILING, NOT A COUNT. A detection ON a circuit does not
+    mean the whole circuit is out. What the as-built establishes is that the
+    fault CANNOT exceed the circuit it sits on -- 588 modules for
+    12A072_LBD06 -- because there is no more hardware on that circuit to lose.
+
+    That bound is worth having because the geometric one is not bounded by
+    anything physical. Measured on block 072, `affected_module_count_max` from
+    the bounding-box area gives 212 / 1620 / 1081 / 181 for four findings on
+    the SAME two circuits. Two of those exceed the circuit's entire module
+    count. An area estimate can say anything; a circuit cannot hold more
+    modules than it has.
+
+    ⚠️ WHEN THE ASSIGNMENT IS NOT CONFIDENT the ceiling is taken as the
+    MAXIMUM over every zone still in contention, not the nearest one. A ceiling
+    must err HIGH: picking the nearest zone when a neighbour is not excluded
+    could understate, and understating a bound is how a bound stops being one.
+    """
+    if not zones:
+        return None, "no_data"
+    a = assign(lat, lon, zones)
+    if a.zone is None:
+        return None, a.basis
+    if a.basis == "inside":
+        return a.zone.modules, "inside"
+    # Not confident: every zone whose boundary is within the ambiguity band is
+    # still a candidate, and the ceiling is the largest of them.
+    band = AMBIGUITY_BAND_M
+    contenders = [z for z in zones if z.margin_m(lat, lon) >= -band]
+    if not contenders:
+        contenders = [a.zone]
+    return max(z.modules for z in contenders), a.basis
