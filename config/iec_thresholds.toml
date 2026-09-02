@@ -155,10 +155,13 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 #   NO upper bound at this n. Every interval available here is compatible with
 #   the head being right one third of the time.
 #
-#   MEASURED AT THE COMBINER BOX. That confirms the string/LBD is open. It does
-#   NOT localise the fault to particular modules, so it does not validate the
-#   per-module extent, count or geolocation of any finding -- only that an open
-#   circuit exists on that circuit.
+#   THE COUNT IS STILL UNVERIFIED -- and that is a PLATFORM defect, not a gap
+#   in the measurement. Thermal and clamp agree these circuits are dead over
+#   ~632 and ~990 modules. What the platform DELIVERS for those two circuits is
+#   FIVE separate findings of 49-62 modules each, ~$6,880/yr against a real
+#   exposure near $34,000/yr, with three of the five count brackets not
+#   containing the truth. The weak link is `affected_module_count` (~10x low),
+#   not the clamp.
 #
 #   NO CONTROL READING. 0 A is also what a clamp in AC mode on a DC conductor
 #   returns, what a clamp around BOTH poles of a two-conductor cable returns,
@@ -170,11 +173,21 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 #   makes 0 A mean something. Treat this the way `wind_avg_m_per_s = 3.1` is
 #   treated in block 072's site.toml: real, and recorded as uncontrolled.
 #
-#   WHICH CONDUCTOR IS NOT RECORDED, and it changes the scope by ~30x. Around
-#   the LBD OUTPUT, 0 A means the open is anywhere from the strings through the
-#   switch and fuse -- most often ZERO defective modules, a repair inside the
-#   box. Around ONE STRING INPUT, it means that string is open and says nothing
-#   about the other 19-34.
+#   ✅ THE CONDUCTOR IS KNOWN, and it is better than either option this comment
+#   used to offer. Operator, 2026-09-01: the LBD box was ENERGIZED, the switch
+#   CLOSED, and he clamped BOTH SIDES OF THE SWITCH -- 0 A on each.
+#
+#   That REFUTES the line that stood here ("most often ZERO defective modules, a
+#   repair inside the box"). Zero current on both sides of a closed switch
+#   eliminates the switch and its contacts as the fault. The open is UPSTREAM,
+#   in the array -- which is what the thermal shows, so the two instruments
+#   AGREE rather than merely coexisting.
+#
+#   ⇒ For the claim the product actually makes -- "this circuit is producing
+#   nothing, over approximately this extent, send an electrician" -- clamp plus
+#   imagery is sufficient. Localising to an individual module is the repair
+#   crew's job on the truck roll, not the pilot's, and demanding it here was
+#   scope the measurement never needed to carry.
 #
 # What it does NOT establish at all: a false-alarm rate. Two confirmed true
 # positives say nothing about how often this class fires on something that is
