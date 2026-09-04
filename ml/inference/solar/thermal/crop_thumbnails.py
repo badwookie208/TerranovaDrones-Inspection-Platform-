@@ -382,6 +382,65 @@ def _bright_lobe_thickness_frac(
     return (float(areas[big]) / float(long_side)) / crop_side
 
 
+#: Excess above the crop's own in-frame baseline beyond which the radiometry is
+#: not describing a PV module.
+#:
+#: 🔑 This is the RELATIVE form `is_specular_reflection`'s docstring asks
+#: for, below: *"148-241 C at dT 77-173 K against a ~50 C panel baseline is not
+#: a module. A frame-relative form of that would be a legitimate, drift-free
+#: discriminator -- it just is not this gate."* dT is peak minus the crop's own
+#: baseline in the SAME frame, so the NUC sawtooth and the +/-6.5 K weather
+#: swing that killed the absolute 85 C rail both cancel. It needs no RGB, so it
+#: is immune to the crop-registration defect that makes the spectral gate
+#: sample the wrong patch (dy up to ~136 px of a 256 px crop).
+#:
+#: 🔴 WHY IT CAME BACK. The absolute rail was removed 2026-08-25 on a
+#: cost calculation done against the OLD crop grid: *"the 55 detections above
+#: the rail had median |dT| 7.09 K"*. On the current grid there are **237
+#: reportable crossings of 85 C with median dT 48.0 K**, max peak **235.9 C** --
+#: not 55 at 7.09 K. The removal's justifying measurement expired when the
+#: quantity it measured changed, and nothing re-ran it.
+#:
+#: ⚠️ 35.0 K IS NOT FREE, and the number that was first reported for it
+#: was wrong. Measured against the 396 operator-CONFIRMED defects in the
+#: block-087 reportable population (not the 385/31.9 K figure quoted in review;
+#: the real ceiling is 63.0 K and 113.5 C):
+#:
+#:     rail   withheld   % pop   confirmed lost   rejected caught
+#:     30 K        218    4.8%                6                10
+#:     35 K        169    3.8%                3                 9
+#:     40 K        147    3.3%                3                 8
+#:     50 K        113    2.5%                1                 5
+#:
+#: Confirmed dT runs p50 11.1 / p95 22.9 / **p99 34.1** / max 63.0, so 35.0
+#: sits just above the 99th percentile of things a human called real. The three
+#: it costs are 40.5, 45.7 and 63.0 K.
+#:
+#: ⛔ SO IT ROUTES TO REVIEW, IT DOES NOT DELETE. A reverse-biased cell
+#: CAN exceed this (IEA PVPS T13-10 2.2.4, smouldering), and those three may be
+#: exactly that. A finding above the ceiling is either a fire risk or a glint;
+#: both need a human, and neither belongs silently inside a counted population.
+#: Nothing may branch on it for severity, price, publishability or delivery.
+RADIOMETRIC_CEILING_EXCESS_K: float = 35.0
+
+
+def exceeds_radiometric_ceiling(
+    delta_t_c: "Optional[float]",
+    ceiling_k: float = RADIOMETRIC_CEILING_EXCESS_K,
+) -> bool:
+    """Is this excess beyond what a PV module can produce at this site?
+
+    ⚠️ ``None`` returns ``False``. An unmeasured excess is not a
+    ceiling crossing, and answering ``True`` would withhold every finding whose
+    dT failed to compute -- the failure path producing the value that means
+    "suspicious". The caller that needs to know dT was absent must ask
+    separately.
+    """
+    if delta_t_c is None:
+        return False
+    return float(delta_t_c) >= float(ceiling_k)
+
+
 def is_specular_reflection(
     thermal_crop_c: np.ndarray,
     visible_crop_bgr: Optional[np.ndarray],

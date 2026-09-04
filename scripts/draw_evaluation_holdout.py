@@ -76,6 +76,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+# The repo root, so `ml.` and `tnv.` import when this is run as a bare script.
+# Same idiom as the other scripts/ entry points.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ml.inference.solar.thermal.crop_thumbnails import (  # noqa: E402
+    RADIOMETRIC_CEILING_EXCESS_K as _CEILING_K,
+)
+
 #: The deliverable's own definition of "an anomaly found", mirrored from
 #: :func:`tnv.count_stability.reportable_anomalies` so the sample describes the
 #: population the customer-facing count is drawn from rather than everything the
@@ -85,7 +93,79 @@ from pathlib import Path
 MONITOR_CLASS_SLUG = "warm_cell_monitor"
 
 
+def _sha256_ids(rows: list) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    for r in rows:
+        h.update(str(r["id"]).encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def population(rows: list, detections: dict) -> tuple:
+    """``(sampled, excluded_by_reason)`` — the frame the estimate is about.
+
+    Starts from ``reportable_anomalies``' rule and then removes two populations
+    that are in the file but are not detector output. Both were found by review
+    on 2026-09-04, both are MEASURED, and each on its own would have made a
+    quoted number wrong.
+
+    **1. Rows an OPERATOR created.** 294 of the 4,497 reportable rows on block
+    087 carry ``class_source: "inspector"`` — they are in the reportable tier
+    because a human reclassified them OUT of ``warm_cell_monitor``; the model
+    called 137 of them monitor and never emitted them here at all. They
+    adjudicate "real" because being adjudicated real is how they got in. In the
+    first 600-member draw, **39 were inspector-sourced and 38 already carried a
+    verdict**, and they account for the entire apparent enrichment:
+
+        the 112 pre-labelled members     n=112   real 50.9%
+          class_source == inspector      n= 38   real 100.0%
+          class_source == model          n= 74   real  25.7%
+
+    ⇒ 25.7% is indistinguishable from the 29.6% the 2026-08-19 memo measured;
+    50.9% was an artifact of counting the operator's own promotions.
+
+    🔴 AND IT BREAKS THE COMPARISON THIS SAMPLE EXISTS TO MAKE. The
+    1,551-row population the 29.6% was measured on
+    (``analysis/_pre_regrid_snapshot/anomalies.json``) carries
+    ``class_source: None`` and ``verdict: None`` on EVERY row — it was pure
+    model output. Measuring precision on model-plus-operator and comparing it
+    to model-only compares a detector to a detector with a human in it.
+
+    **2. Rows above the radiometric ceiling.** 237 of the 4,497 peak above
+    85 °C, to a maximum of **235.9 °C**, while the 396 operator-confirmed
+    defects top out at 113.5 °C. Median ΔT of the crossings is 48.0 K and 97.9%
+    carry ``artifact_score >= 0.9``. See
+    :data:`~ml.inference.solar.thermal.crop_thumbnails.RADIOMETRIC_CEILING_EXCESS_K`
+    for the sizing and for why the absolute 85 °C rail was removed against a
+    population that no longer exists.
+
+    ⛔ EXCLUDED FROM THE ESTIMATOR, NOT FROM THE FILE OR THE QUEUE.
+    They are named in ``excluded`` so they are routed to a human rather than
+    disappearing: a finding above the ceiling is either a fire risk or a glint.
+    """
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        exceeds_radiometric_ceiling)
+
+    kept, excluded = [], {"monitor_or_reject": 0, "inspector_created": [],
+                          "above_radiometric_ceiling": []}
+    for r in rows:
+        if r.get("severity") == "Reject" or r.get("class_slug") == MONITOR_CLASS_SLUG:
+            excluded["monitor_or_reject"] += 1
+            continue
+        if r.get("class_source") == "inspector":
+            excluded["inspector_created"].append(r["id"])
+            continue
+        if exceeds_radiometric_ceiling(r.get("delta_t_c")):
+            excluded["above_radiometric_ceiling"].append(r["id"])
+            continue
+        kept.append(r)
+    return kept, excluded
+
+
 def reportable(rows: list) -> list:
+    """The unfiltered reportable tier — kept for callers that want the raw
+    ``reportable_anomalies`` mirror. :func:`population` is what the draw uses."""
     return [r for r in rows
             if r.get("severity") != "Reject"
             and r.get("class_slug") != MONITOR_CLASS_SLUG]
@@ -127,7 +207,7 @@ def draw(site_dir: Path, n: int, seed: int) -> dict:
            if adj_path.is_file() else {})
     by_id, by_mod = _verdict_index(adj)
 
-    pop = reportable(rows)
+    pop, excluded = population(rows, det_by_id)
     if not pop:
         raise SystemExit("the reportable population is empty; nothing to sample")
     if n > len(pop):
@@ -174,13 +254,39 @@ def draw(site_dir: Path, n: int, seed: int) -> dict:
         "population": {
             "definition": "anomalies.json, severity != Reject and class_slug != "
                           f"{MONITOR_CLASS_SLUG} (mirrors "
-                          "tnv.count_stability.reportable_anomalies)",
+                          "tnv.count_stability.reportable_anomalies), MINUS "
+                          "class_source == 'inspector' (rows an operator "
+                          "created, which adjudicate real by construction) and "
+                          "MINUS delta_t_c >= "
+                          f"{_CEILING_K} K (above what a module produces; "
+                          "routed to review, see `excluded`)",
             "n": len(pop),
             "n_all_detections": len(rows),
+            # ⛔ NAMED, NOT DROPPED. An excluded row is a row a human
+            # still has to look at -- one of them is a fire risk or a glint and
+            # nothing here can say which.
+            "excluded": {
+                "monitor_or_reject": excluded["monitor_or_reject"],
+                "inspector_created": len(excluded["inspector_created"]),
+                "above_radiometric_ceiling":
+                    len(excluded["above_radiometric_ceiling"]),
+                "above_radiometric_ceiling_ids":
+                    excluded["above_radiometric_ceiling"],
+                "inspector_created_ids": excluded["inspector_created"],
+            },
             # 🔴 THE FINGERPRINT THAT MAKES DRIFT DETECTABLE. The old
             # holdout was a bare list of uuids, so when the population changed
             # underneath it there was nothing to compare against and the loss
             # was found only by a trainer reporting n=0.
+            # ⭐ THE HASH IS WHAT MAKES "re-run it to check" TRUE.
+            # `random.Random(seed).sample` depends on the population's ORDER,
+            # and the fingerprint above records the run but not the row list.
+            # Two detect runs with identical stamps and a different order draw
+            # a different sample, and `sample`'s algorithm is not an API
+            # guarantee across Python versions either. One line, and the claim
+            # in this docstring stops being unverifiable.
+            "ordered_population_sha256": _sha256_ids(pop),
+            "python": sys.version.split()[0],
             "detect_completed_at_utc": detect_summary.get("completed_at_utc"),
             "model_version": (dets[0].get("model_version") if dets else None),
             "crop_grid_version": (dets[0].get("crop_grid_version") if dets else None),
@@ -211,8 +317,14 @@ def main(argv=None) -> int:
 
     doc = draw(a.site_dir.resolve(), a.n, a.seed)
     pop = doc["population"]
-    print(f"population      {pop['n']} reportable of {pop['n_all_detections']} detections")
-    print(f"                {pop['definition']}")
+    ex = pop["excluded"]
+    print(f"population      {pop['n']} of {pop['n_all_detections']} detections")
+    print(f"  excluded      {ex['monitor_or_reject']} monitor/Reject")
+    print(f"                {ex['inspector_created']} operator-created "
+          "(class_source == inspector)")
+    print(f"                {ex['above_radiometric_ceiling']} above the "
+          f"{_CEILING_K} K radiometric ceiling -> ROUTE TO REVIEW, "
+          "listed in the file")
     print(f"drawn           {doc['n']}  (seed {doc['seed']})")
     print(f"  already adjudicated  {doc['n_already_adjudicated_at_draw']}")
     print(f"  TO ADJUDICATE        {doc['n_to_adjudicate']}")
