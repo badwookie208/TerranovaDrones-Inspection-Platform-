@@ -374,6 +374,113 @@ def save_thermal_crop(temp_crop_c: np.ndarray, thumbnail_dir: Path, base: str) -
         return None
 
 
+def thermal_visible_capture_skew_px(
+    dt_s: "Optional[float]",
+    ground_speed_m_per_s: "Optional[float]",
+    gsd_visible_m_per_px: "Optional[float]",
+) -> "Optional[float]":
+    """Platform motion between the thermal and visible exposures, in visible px.
+
+    🔴 THE TWO CAMERAS DO NOT FIRE TOGETHER, and this is the offset
+    this arc has been chasing since 2026-08-12.
+
+    Measured on block 087 sortie 1 (`drone-dji:UTCAtExposure` on both the
+    `_T.JPG` and its `_V.JPG` sibling, 38 frame pairs):
+
+        t_V - t_T   min 44.2   p05 123.2   p50 149.5   p95 167.1   max 188.6 ms
+                    sd 21.8 ms
+        |v|         p50 4.34 m/s
+        => |v| * dt / GSD_rgb = 94 visible px = 23.9 THERMAL px
+
+    ⭐ It reproduces the signature that defeated seven investigations.
+    The arc records the offset "drifting 0 -> -20 px within a single flight at
+    fixed altitude and fixed gimbal yaw", with vertical speed, gimbal yaw and
+    altitude all ruled out. HORIZONTAL speed was never examined, and it
+    collapses to zero at every row-end turn while `dt` varies +/-22 ms
+    independently of it. An offset proportional to `v * dt` is ~24 thermal px
+    at cruise and ~0 in the turns -- which is what was seen and called drift.
+    The arc's hover measurements (24.0 px n=78, 25.3 px n=42, flat 20-30 m) are
+    the v~0 case, i.e. the fixed boresight with the motion term absent.
+
+    ⭐ REPLICATED on a different flight, site and date, with ZERO free
+    parameters. Block 072 (2026-07-31), 6 frames that clear the offset
+    instrument's guards:
+
+        predicted from XMP alone   88.9 visible px
+        measured by image matching 88.0 visible px
+        corr +0.920, permutation p = 0.0145
+
+    ⚠️ n = 6 on the replication, and the fitted slope (1.263) and
+    intercept (-25.1 px) are NOT well determined at that n -- it is the median
+    point prediction agreeing to 1% that carries the claim, not the
+    coefficients. Do not quote the slope.
+
+    ⚠️ MAGNITUDE ONLY. This returns the along-track displacement;
+    turning it into a (dx, dy) needs the heading, and the cross-track
+    component measured at median +0.0 px (sd 13.0) is under the measurement
+    noise. A caller that needs a vector must supply the heading and say so.
+
+    Returns ``None`` when any term is missing -- an unmeasured skew is not a
+    zero one, and a caller must not silently apply "no correction" as though it
+    had been measured.
+    """
+    if dt_s is None or ground_speed_m_per_s is None or gsd_visible_m_per_px is None:
+        return None
+    if gsd_visible_m_per_px <= 0:
+        return None
+    return abs(float(ground_speed_m_per_s)) * float(dt_s) / float(gsd_visible_m_per_px)
+
+
+def capture_skew_from_xmp(thermal_path, visible_path) -> dict:
+    """``{dt_s, ground_speed_m_per_s, ...}`` read from the two frames' XMP.
+
+    ⚠️ Reads the VISIBLE sibling, which the thermal extraction path does
+    not currently open. That is the whole reason the skew was invisible: the
+    quantity is a DIFFERENCE between two files and every instrument in this arc
+    looked at one of them.
+
+    Every field is ``None`` when unreadable; nothing here raises, and nothing
+    substitutes a default. See :func:`thermal_visible_capture_skew_px`.
+    """
+    import re
+
+    def _xmp(p) -> str:
+        try:
+            b = Path(p).read_bytes()
+        except Exception:
+            return ""
+        i, j = b.find(b"<x:xmpmeta"), b.find(b"</x:xmpmeta>")
+        return b[i:j + 12].decode("utf-8", "replace") if i >= 0 and j > i else ""
+
+    def _field(doc: str, key: str):
+        m = (re.search(rf'{key}\s*=\s*"([^"]*)"', doc)
+             or re.search(rf"<{key}>([^<]*)<", doc))
+        return m.group(1) if m else None
+
+    def _secs(t):
+        m = re.match(r".*?(\d\d):(\d\d):(\d\d)\.(\d+)", t or "")
+        if not m:
+            return None
+        h, mi, sec, frac = m.groups()
+        return int(h) * 3600 + int(mi) * 60 + int(sec) + float("0." + frac)
+
+    td, vd = _xmp(thermal_path), _xmp(visible_path)
+    t0, t1 = _secs(_field(td, "drone-dji:UTCAtExposure")), _secs(
+        _field(vd, "drone-dji:UTCAtExposure"))
+    vx, vy = _field(td, "drone-dji:FlightXSpeed"), _field(td, "drone-dji:FlightYSpeed")
+    speed = None
+    if vx is not None and vy is not None:
+        try:
+            speed = float((float(vx) ** 2 + float(vy) ** 2) ** 0.5)
+        except ValueError:
+            speed = None
+    return {
+        "dt_s": (t1 - t0) if (t0 is not None and t1 is not None) else None,
+        "ground_speed_m_per_s": speed,
+        "gimbal_yaw_deg": _field(td, "drone-dji:GimbalYawDegree"),
+    }
+
+
 def _map_thermal_pt_to_visible(
     x: float, y: float, thermal_hw: tuple[int, int], visible_hw: tuple[int, int]
 ) -> tuple[float, float]:
