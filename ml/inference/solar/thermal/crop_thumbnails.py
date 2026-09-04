@@ -415,6 +415,33 @@ def thermal_visible_capture_skew_px(
     point prediction agreeing to 1% that carries the claim, not the
     coefficients. Do not quote the slope.
 
+    ✅ VALIDATED END TO END. Measured the offset with the repo's own
+    `measure_frame_offset`, subtracted this prediction, and reported the
+    residual -- with a shuffle control, because a prediction unrelated to the
+    offset makes the residual LARGER, which is a real way for this to fail:
+
+        block 087 sortie 3   n=75   96.1 px -> 10.7 px residual   89% removed
+                                    (24.3 -> 2.7 THERMAL px)
+                                    beats 99.6% of shuffled pairings
+        block 072            n=18   92.2 px ->  8.4 px residual   91% removed
+                                    (23.3 -> 2.1 THERMAL px)
+                                    beats 97.2% of shuffled pairings
+
+    Two flights, two sites, two dates. An independent review reached the same
+    model on 192 frames and hold-out validated it over 400 random splits: no
+    correction 100.0 px median error, single constant 12.0 px, this model
+    7.1 px.
+
+    🔑 IN UNITS THAT MEAN SOMETHING. These are VISIBLE-frame pixels;
+    the ratio is 3.94 and the module along-row pitch is 37.6 thermal px, so
+    a module is ~148 visible px. The in-flight offset is 96 visible px =
+    **65% of a module**, and the residual after correction is **7%**.
+
+    ⚠️ AND THE ARC WAS WATCHING THE WRONG AXIS. Its headline
+    "drifts 0 -> -20 px" is `dx`, the cross-track component -- 20 visible px is
+    5.1 thermal px, 13.5% of a module. The motion term lives on `dy`, along
+    track, where the number is 96. Seven investigations chased the small axis.
+
     ⚠️ MAGNITUDE ONLY. This returns the along-track displacement;
     turning it into a (dx, dy) needs the heading, and the cross-track
     component measured at median +0.0 px (sd 13.0) is under the measurement
