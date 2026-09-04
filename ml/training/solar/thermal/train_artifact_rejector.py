@@ -174,7 +174,12 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
         # 🔑 The crop is keyed by the DETECTION we resolved to, not by the
         # adjudication key -- after a re-detect those are different strings and
         # only the former names a crop that exists.
-        cf = crop_dir / f"{d['detection_id']}.npy"
+        # ⚠️ FALLS BACK TO THE ADJUDICATION KEY. A SUPPLEMENT record has
+        # no `detection_id` by design -- it labels a crop the old gate DELETED
+        # before it could become a `SolarDetection`, which is the entire
+        # population this retrain exists to learn from. Requiring the field here
+        # KeyErrors on exactly those labels.
+        cf = crop_dir / f"{d.get('detection_id', did)}.npy"
         if not cf.is_file():
             skipped["no_celsius_crop"] += 1; continue
         vis = None
