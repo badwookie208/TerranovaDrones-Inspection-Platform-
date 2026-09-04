@@ -146,14 +146,64 @@ def test_row_vectors_returns_none_when_there_is_only_one_row():
 def test_map_vector_tracks_the_production_mapping():
     """Taken as a difference of two MAPPED points, so it follows
     _map_thermal_pt_to_visible rather than re-deriving a scale that could drift
-    away from it."""
-    from ml.inference.solar.thermal.crop_thumbnails import (
-        _THERMAL_VFOV, _WIDE_VFOV)
+    away from it.
 
-    v = map_vector((0.0, 100.0), (320.0, 256.0), (512, 640), (3000, 4000))
-    expected_y = 100.0 * (_THERMAL_VFOV / 512) / (_WIDE_VFOV / 3000)
-    assert v[0] == pytest.approx(0.0, abs=1e-6)
-    assert v[1] == pytest.approx(expected_y, rel=1e-6)
+    ⚠️ This assertion used to RE-DERIVE the scale from the FOV constants
+    — the exact thing the docstring says it exists not to do — so it pinned the
+    helper to one implementation of the mapping rather than to the mapping. It
+    failed when the mapping was corrected, which is a test that had drifted
+    into asserting the formula instead of the contract.
+    """
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        _map_thermal_pt_to_visible)
+
+    origin, thw, vhw = (320.0, 256.0), (512, 640), (3000, 4000)
+    v = map_vector((0.0, 100.0), origin, thw, vhw)
+    a = _map_thermal_pt_to_visible(origin[0], origin[1], thw, vhw)
+    b = _map_thermal_pt_to_visible(origin[0] + 0.0, origin[1] + 100.0, thw, vhw)
+    assert v[0] == pytest.approx(b[0] - a[0], abs=1e-6)
+    assert v[1] == pytest.approx(b[1] - a[1], rel=1e-9)
+
+
+def test_the_thermal_to_visible_mapping_is_ISOTROPIC():
+    """🔴 It was 4.11% anisotropic — x 4.0776 against y 3.9168 — and it
+    cannot be.
+
+    Both cameras look down the same optical axis with square pixels, so the
+    thermal→visible pixel ratio is ONE number. A 4% aspect distortion between
+    the axes is not a property of the optics; it is two hand-derived FOV pairs
+    being mutually inconsistent. Nothing measured it, and it shipped.
+
+    The measured ratio is 3.932 (module-seam period, n=40 frames, reproduced
+    2026-09-04) and 3.948 ± 0.029 (panel-mask registration, n=30). The old y
+    scale sat inside that; the old x scale sat outside it.
+    """
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        _map_thermal_pt_to_visible)
+
+    thw, vhw = (512, 640), (3000, 4000)
+    cx, cy = _map_thermal_pt_to_visible(320.0, 256.0, thw, vhw)
+    assert (cx, cy) == pytest.approx((2000.0, 1500.0)), "centre must map to centre"
+
+    sx = _map_thermal_pt_to_visible(420.0, 256.0, thw, vhw)[0] - cx
+    sy = _map_thermal_pt_to_visible(320.0, 356.0, thw, vhw)[1] - cy
+    assert sx == pytest.approx(sy, rel=1e-9), (
+        f"anisotropic mapping: x {sx / 100:.4f} vs y {sy / 100:.4f} per thermal px")
+    assert sx / 100.0 == pytest.approx(3.94, abs=0.05), (
+        "the scale drifted away from the measured seam-period ratio")
+
+
+def test_the_mapping_rescales_with_the_visible_frame_size():
+    """The ratio was measured at thermal 640×512 → visible 4000×3000. A
+    different visible resolution must rescale it, not silently inherit a
+    constant that belonged to another sensor mode."""
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        _map_thermal_pt_to_visible)
+
+    thw = (512, 640)
+    a = _map_thermal_pt_to_visible(420.0, 256.0, thw, (3000, 4000))[0] - 2000.0
+    b = _map_thermal_pt_to_visible(420.0, 256.0, thw, (6048, 8064))[0] - 4032.0
+    assert b == pytest.approx(a * (8064 / 4000), rel=1e-9)
 
 
 # --------------------------------------------------------------------------

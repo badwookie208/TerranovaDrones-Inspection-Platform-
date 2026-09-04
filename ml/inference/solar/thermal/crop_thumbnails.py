@@ -30,8 +30,95 @@ logger = logging.getLogger(__name__)
 
 #: DJI M3T camera fields of view (degrees), derived from sensor/focal geometry:
 #: thermal 7.68×6.14 mm @ 9.1 mm ⇒ ~45.8°×37.3°; wide 4/3 @ ~12.3 mm ⇒ ~70.2°×55.8°.
+#:
+#: ⚠️ RETAINED FOR REFERENCE ONLY — the mapping no longer uses them.
+#: See :data:`_THERMAL_TO_VISIBLE_RATIO`.
 _THERMAL_HFOV, _THERMAL_VFOV = 45.8, 37.3
 _WIDE_HFOV, _WIDE_VFOV = 70.2, 55.8
+
+#: Thermal→visible pixel ratio at native resolutions (thermal 640×512, wide
+#: 4000×3000). MEASURED, because every derivation of it disagrees with the
+#: image and with the others.
+#:
+#: 🔴 THE OLD MAPPING USED THE WRONG OPTICAL MODEL, and that is where
+#: its 4.11% anisotropy came from.
+#:
+#: It converted a pixel offset to an angle LINEARLY (`deg = px * FOV/npx`) and
+#: back again. That is the EQUIDISTANT (fisheye) projection. These are
+#: rectilinear lenses, where image position is `f_px * tan(theta)` — and for two
+#: cameras sharing an optical axis the tangents CANCEL exactly:
+#:
+#:     x_v = f_v * tan(atan(x_t / f_t)) = x_t * (f_v / f_t)
+#:
+#: ⇒ **the exact mapping is a single scale, with no trigonometry in it at
+#: all.** The old form was an approximation to a relationship that is already
+#: linear, and because `tan` is nonlinear the approximation error differs
+#: between axes with different FOVs: it produced **x 4.0776 against y 3.9168**,
+#: a 4% aspect distortion that no pair of coaxial square-pixel cameras can have.
+#:
+#: ⚠️ The FOV constants themselves are NOT the fault, and each pair is
+#: internally consistent — thermal implies a focal length of 757.5 px on x and
+#: 758.5 on y (square pixels, as required), wide 2845.7 and 2833.0. The model
+#: around them was wrong. Nothing measured the result, and it shipped.
+#:
+#: Three independent determinations, none needing altitude or absolute GSD:
+#:
+#:     module-seam period ratio   3.9321  IQR [3.907, 4.001]  n=40 frames
+#:     panel-mask registration    3.948   +/- 0.029           n=30
+#:     exact rectilinear f_v/f_t  3.7565  from the FOVs above
+#:     camera intrinsics (EXIF)   3.6573                      <- REJECTED
+#:     this file, before          4.0776 (x) / 3.9168 (y)     <- REJECTED
+#:
+#: ⚠️ Note the exact model on the stated FOVs gives 3.7565, still 4.5%
+#: below what the image shows. So the FORM is now right and one constant behind
+#: it is still off: the measurement implies a wide HFOV of **67.8 deg, not
+#: 70.2**. Rather than back-solve a FOV nobody measured, the scale is taken
+#: from the image directly.
+#:
+#: The first is the RATIO OF THE SAME PHYSICAL FEATURE'S PERIOD in the two
+#: images, so it needs neither camera's GSD and cancels altitude — it is exactly
+#: the quantity this mapping wants, measured without the intrinsics chain that
+#: disagrees with it. Reproduced 2026-09-04 (`terranova-workbench/scripts/
+#: pitch_pair.py 40`): p50 3.9321. 3.94 is the pooled value of the two
+#: measurements, which agree to 0.4%.
+#:
+#: ⚠️ THE INTRINSICS DISAGREEMENT IS UNRESOLVED and is not this
+#: constant's problem. Both EXIF chains are internally self-consistent and
+#: predict 3.657; the image says 3.93. `docs/scoping/crop-registration-
+#: 2026-08-12.md` records the same gap on absolute GSD, and a ground tape
+#: measure on one module settles it. What is NOT in doubt is that the thermal
+#: dips and the RGB seams are the same physical feature — the table-joint test
+#: put both modalities at 1.00 pitch from a joint (thermal 1.004 n=207, RGB
+#: 1.046 n=269), where a half-module error would sit at 0.50.
+#:
+#: ⛔⛔ THIS DOES NOT FIX THE REGISTRATION, and must not be described
+#: as having done so. It corrects the SCALE and the projection MODEL. The
+#: dominant term in this arc is the OFFSET — measured drifting 0 → −20 px
+#: within a single flight, cause unknown after seven investigations — and
+#: nothing here touches it.
+#:
+#: Checked by eye on the six most edge-of-frame detections in the corpus, where
+#: the correction is largest (`terranova-workbench/out/mapping_visual.png`):
+#: old and new RGB crops differ by a visible but modest shift, and in most
+#: pairs the thermal crop and BOTH RGB crops still show different scene
+#: content. An 11 px scale correction does not close a 20+ px offset.
+#:
+#: ⚠️ TWO END-TO-END VERIFICATIONS WERE ATTEMPTED AND NEITHER
+#: SUCCEEDED. (1) Cross-correlating thermal and warped-RGB edge profiles
+#: returned median |lag| 20.0 px out of a ±40 px search, which is exactly what
+#: a uniform random lag gives — that is refuted approach #1 in this arc, and it
+#: was re-run by mistake. (2) `ml/eval/solar/thermal/crop_registration.py`, the
+#: instrument that DOES carry a control, yields zero `ModuleCrop`s on these
+#: frames, so it could not be pointed at the change. The axis it validates
+#: (across-row, k = 0.998) is in any case the one that was already right; the
+#: axis corrected here is the one its own docstring marks UNCONTROLLED.
+#:
+#: ⇒ The justification is the optical argument above plus the measured ratio,
+#: NOT a demonstrated improvement. A scale error is also a position-dependent
+#: offset growing from the frame centre, so it is a plausible contributor to
+#: the "drift" — but that remains a hypothesis and this change does not test it.
+_THERMAL_TO_VISIBLE_RATIO = 3.94
+_RATIO_AT_THERMAL_W, _RATIO_AT_VISIBLE_W = 640, 4000
 
 #: Where thumbnails are written (relative to the site's ``analysis/`` dir) and the
 #: prefix the stored ``thermal_thumbnail`` / ``rgb_thumbnail`` paths carry, so the
@@ -265,12 +352,18 @@ def _map_thermal_pt_to_visible(
 ) -> tuple[float, float]:
     th, tw = thermal_hw
     vh, vw = visible_hw
-    # Angle off the optical axis (thermal), then back to visible pixels — both
-    # cameras share the axis, so centre maps to centre.
-    ax = (x - tw / 2.0) * (_THERMAL_HFOV / tw)
-    ay = (y - th / 2.0) * (_THERMAL_VFOV / th)
-    vx = vw / 2.0 + ax / (_WIDE_HFOV / vw)
-    vy = vh / 2.0 + ay / (_WIDE_VFOV / vh)
+    # Both cameras share the optical axis, so centre maps to centre and the
+    # only free parameter is the scale. ONE scale, applied to both axes: see
+    # `_THERMAL_TO_VISIBLE_RATIO` for why the previous per-axis form was
+    # 4.11% anisotropic and why that is impossible.
+    #
+    # Rescaled from the resolutions the ratio was measured at, so a different
+    # thermal or visible frame size stays correct rather than silently
+    # inheriting a constant that belonged to 640x512 -> 4000x3000.
+    s = (_THERMAL_TO_VISIBLE_RATIO
+         * (vw / _RATIO_AT_VISIBLE_W) / (tw / _RATIO_AT_THERMAL_W))
+    vx = vw / 2.0 + (x - tw / 2.0) * s
+    vy = vh / 2.0 + (y - th / 2.0) * s
     return vx, vy
 
 
