@@ -74,6 +74,31 @@ def load(path: "Path | str") -> dict:
     return raw
 
 
+def training_label(rec: dict):
+    """``1`` artifact / ``0`` real defect / ``None`` unusable.
+
+    ⭐ THE ONE DEFINITION. ``train_artifact_rejector._label``
+    delegates here rather than keeping its own copy, because this is now
+    also what decides whether two verdicts on a module CONTRADICT each
+    other -- and two copies of that rule would let a module read as
+    attributable to the trainer and ambiguous to the holdout, or the
+    reverse, which is the direction that trains on a row the holdout
+    believes it is withholding.
+
+    ``reflection_artifact`` is a CONFIRMED verdict whose config entry
+    reads "(FALSE POSITIVE)" with ``severity = "Reject"``, so it is an
+    artifact for training whatever the verdict field says.
+    """
+    v = rec.get("verdict")
+    if v == "unsure":
+        return None
+    if v == "confirmed" and rec.get("verdict_class") != "reflection_artifact":
+        return 0
+    if v in ("confirmed", "rejected"):
+        return 1
+    return None
+
+
 def verdict_index(adjudications: dict) -> tuple:
     """``(by_adjudication_key, by_module_id)``.
 
@@ -88,7 +113,34 @@ def verdict_index(adjudications: dict) -> tuple:
         m = rec.get("module_id")
         if m:
             by_mod.setdefault(m, []).append(rec)
-    return adjudications, {m: v[0] for m, v in by_mod.items() if len(v) == 1}
+    return adjudications, {m: v[0] for m, v in by_mod.items()
+                           if not _label_conflict(v)}
+
+
+def _label_conflict(recs: list) -> bool:
+    """Do these records on one module disagree about the TRAINING LABEL?
+
+    🔴 NOT "is there more than one record". Dropping every
+    duplicated module treats agreement as a contradiction, and on block
+    087 that is the common case: of 14 modules carrying two usable
+    verdicts, **11 agree outright**, and a 12th is
+    `confirmed/reflection_artifact` versus `rejected` -- different verdict
+    STRINGS that :func:`training_label` maps to the same label. Only **2**
+    are genuine disagreements.
+
+    That distinction is not cosmetic. An ambiguous module inside the
+    holdout prefix makes the trainer refuse, and re-adjudicating could not
+    clear it. Treating 12 concordant modules as contradictions would have
+    blocked the holdout on nothing, with no route forward.
+
+    ⚠️ A real disagreement stays ambiguous and stays BLOCKING.
+    Two humans -- or the same human twice -- reaching opposite conclusions
+    about one piece of glass is a fact about the corpus, and resolving it
+    by arithmetic is exactly what this module has no standing to do.
+    """
+    labels = {training_label(r) for r in recs}
+    labels.discard(None)      # `unsure` carries no label and cannot conflict
+    return len(labels) > 1
 
 
 def verdict_for(member: dict, by_id: dict, by_mod: dict):
@@ -199,11 +251,13 @@ def adjudicated_prefix(doc: dict, by_id: dict, by_mod: dict,
 
 
 def ambiguous_modules(adjudications: dict) -> set:
-    """Modules carrying more than one USABLE verdict.
+    """Modules whose verdicts CONTRADICT each other on the training label.
 
     Separated from :func:`verdict_index`, which merely drops them, because a
     caller has to be able to tell "dropped" from "never there". Measured on
-    block 087: 14 modules, 2 with contradictory labels -- and
+    block 087: 14 modules carry two usable verdicts, **11 agree outright**,
+    a 12th disagrees only on the verdict STRING (the same training label),
+    and **2 genuinely contradict**. ⚠️
     ``tnv/review_queue.py`` never overwrites an existing record, so
     re-adjudicating one mints a THIRD record rather than clearing the block.
     """
@@ -211,5 +265,5 @@ def ambiguous_modules(adjudications: dict) -> set:
     for rec in adjudications.values():
         m = rec.get("module_id")
         if m and rec.get("verdict") in USABLE_VERDICTS:
-            seen[m] = seen.get(m, 0) + 1
-    return {m for m, n in seen.items() if n > 1}
+            seen.setdefault(m, []).append(rec)
+    return {m for m, recs in seen.items() if _label_conflict(recs)}

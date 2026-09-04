@@ -277,3 +277,79 @@ def test_an_unsure_still_ADVANCES_the_prefix_in_the_panel(tmp_path, qtbot):
                       "cur1": {"verdict": "unsure"},
                       "cur2": {"verdict": "rejected"}}
     assert panel._adjudicated_prefix_len() == 3
+
+
+# --------------------------------------------------------------------------- #
+# the duplicate-verdict trap the holdout queue would otherwise have armed      #
+# --------------------------------------------------------------------------- #
+
+def test_the_panel_SEES_a_verdict_recorded_before_the_re_detect(tmp_path, qtbot):
+    """🔴🔴 Measured on the real block-087 holdout queue: **30 of the
+    first 200 already carried a verdict and the panel showed 0 of them.**
+
+    A verdict is keyed by the `detection_id` current when it was recorded, and
+    `detection_id` survives 0 of 102 re-detects. So `saved.get(detection_id)`
+    misses on every previously judged item and it renders as UNANSWERED — the
+    operator re-judges work already done, and each save used to mint a SECOND
+    record on the same module, which is the state the trainer refuses on.
+    """
+    from terranova_operator.screens.pipeline_panels.review_adjudication import (
+        ReviewAdjudicationPanel,
+    )
+
+    repo = tmp_path / "repo"
+    (repo / "sites").mkdir(parents=True)
+    site = _site(repo / "sites", 5)          # -> repo/sites/site
+    capture_holdout_queue(site, _draw(tmp_path, range(5)))
+    # A verdict recorded under an id that no longer exists, carrying module_id.
+    (site / "review_queue" / "adjudications.json").write_text(json.dumps(
+        {"adjudications": {"OLD-xyz": {"verdict": "rejected",
+                                       "rejection_reason": "ground",
+                                       "module_id": "m2"}}}), encoding="utf-8")
+
+    panel = ReviewAdjudicationPanel(repo)
+    qtbot.addWidget(panel)
+    panel.set_site("site", "solar")
+    assert panel._pending.get("cur2", {}).get("verdict") == "rejected", (
+        "the panel did not find the existing verdict, so the operator would "
+        "re-judge it and mint a duplicate")
+
+
+def test_saving_MERGES_onto_the_existing_record_for_a_module(tmp_path):
+    """⛔ The corruption the line above prevents, guarded at the write.
+
+    Without this, judging an item whose module already carries a verdict under
+    an older id leaves BOTH records. The module can then be attributed to
+    neither, `tnv.holdout` blocks it, the trainer refuses — and re-adjudicating
+    could not clear it, because a further look minted a further record.
+    """
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    site = _site(tmp_path, 3)
+    (site / "review_queue" / "adjudications.json").write_text(json.dumps(
+        {"adjudications": {"OLD-xyz": {"verdict": "rejected",
+                                       "module_id": "m1"}}}), encoding="utf-8")
+
+    save_adjudications(site, {"cur1": {"verdict": "confirmed",
+                                       "verdict_class": "single_cell_hotspot",
+                                       "module_id": "m1"}})
+    out = load_adjudications(site)
+    mods = [r.get("module_id") for r in out.values()]
+    assert mods.count("m1") == 1, f"a duplicate was minted: {out}"
+    # Merged onto the EXISTING key: the 1,275 pre-existing verdicts are keyed
+    # by it, and re-keying them as a side effect of one save would be a bulk
+    # rewrite of human judgement.
+    assert "OLD-xyz" in out and out["OLD-xyz"]["verdict"] == "confirmed"
+    assert out["OLD-xyz"]["superseded_verdict"] == "rejected", (
+        "a changed verdict is a fact about the corpus and must not vanish")
+
+
+def test_a_module_with_no_prior_record_is_saved_under_its_own_key(tmp_path):
+    """The merge must not fire when there is nothing to merge with."""
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    site = _site(tmp_path, 3)
+    save_adjudications(site, {"cur1": {"verdict": "rejected",
+                                       "module_id": "m1"}})
+    out = load_adjudications(site)
+    assert list(out) == ["cur1"]

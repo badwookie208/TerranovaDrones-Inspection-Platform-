@@ -373,8 +373,13 @@ def test_the_trainer_REFUSES_on_an_ambiguous_member_rather_than_skipping_it(
                      "defect_bbox_crop_px": None, "rgb_thumbnail": None})
         medians[frame] = base - 2.0
         members.append({"detection_id": did, "module_id": mod})
-    # the duplicate, inside what would be the prefix
-    adj["dup"] = {"module_id": "M:r1m5", "verdict": "confirmed"}
+    # 🔴 A REAL label CONTRADICTION inside what would be the prefix.
+    # m5 is odd, so its existing verdict is confirmed/single_cell_hotspot
+    # (label 0 = real). This one is rejected (label 1 = artifact). Concordant
+    # duplicates no longer block -- 11 of block 087's 14 agree -- so the
+    # fixture has to disagree for the refusal to be exercised.
+    adj["dup"] = {"module_id": "M:r1m5", "verdict": "rejected",
+                  "rejection_reason": "ground"}
 
     (site / "analysis" / "solar_detections.json").write_text(
         json.dumps(dets), encoding="utf-8")
@@ -393,3 +398,64 @@ def test_the_trainer_REFUSES_on_an_ambiguous_member_rather_than_skipping_it(
     assert rc == 1, out
     assert "REFUSING TO TRAIN" in out
     assert "M:r1m5" in out, "the refusal must NAME the module so it can be fixed"
+
+
+# --------------------------------------------------------------------------- #
+# agreement is not a contradiction                                             #
+# --------------------------------------------------------------------------- #
+
+def test_two_verdicts_that_AGREE_do_not_block_the_module():
+    """🔴 Dropping every duplicated module treats agreement as a
+    contradiction, and on block 087 that is the common case: of 14 modules
+    carrying two usable verdicts, **11 agree outright** and only 2 genuinely
+    conflict. An ambiguous module inside the prefix makes the trainer refuse
+    and could not be cleared by re-adjudicating, so blocking on 12 concordant
+    modules would have stopped the holdout on nothing.
+    """
+    from tnv.holdout import ambiguous_modules
+
+    adj = {"k1": {"module_id": "m0", "verdict": "rejected"},
+           "k2": {"module_id": "m0", "verdict": "rejected"}}
+    assert ambiguous_modules(adj) == set()
+    _, by_mod = verdict_index(adj)
+    assert "m0" in by_mod, "a concordant module must stay attributable"
+
+
+def test_agreement_is_judged_on_the_TRAINING_LABEL_not_the_verdict_string():
+    """`confirmed`/`reflection_artifact` and `rejected` are different verdict
+    strings that `training_label` maps to the SAME label — the config entry for
+    reflection_artifact reads "(FALSE POSITIVE)" with severity Reject. One of
+    block 087's three apparent contradictions is exactly this shape."""
+    from tnv.holdout import ambiguous_modules
+
+    adj = {"k1": {"module_id": "m0", "verdict": "confirmed",
+                  "verdict_class": "reflection_artifact"},
+           "k2": {"module_id": "m0", "verdict": "rejected"}}
+    assert ambiguous_modules(adj) == set()
+
+
+def test_a_REAL_disagreement_still_blocks():
+    """⚠️ The half that must not be relaxed. Two humans reaching opposite
+    conclusions about one piece of glass is a fact about the corpus; resolving
+    it by arithmetic is what this module has no standing to do."""
+    from tnv.holdout import ambiguous_modules
+
+    adj = {"k1": {"module_id": "m0", "verdict": "rejected"},
+           "k2": {"module_id": "m0", "verdict": "confirmed",
+                  "verdict_class": "multi_cell_hotspot"}}
+    assert ambiguous_modules(adj) == {"m0"}
+
+
+def test_the_trainer_and_the_holdout_share_ONE_label_definition():
+    """Two copies would let a module read as attributable to the trainer and
+    ambiguous to the holdout — or the reverse, which trains on a row the
+    holdout believes it is withholding."""
+    from ml.training.solar.thermal.train_artifact_rejector import _label
+    from tnv.holdout import training_label
+
+    for rec in ({"verdict": "unsure"},
+                {"verdict": "rejected"},
+                {"verdict": "confirmed", "verdict_class": "multi_cell_hotspot"},
+                {"verdict": "confirmed", "verdict_class": "reflection_artifact"},
+                {}):
+        assert _label(rec) == training_label(rec), rec

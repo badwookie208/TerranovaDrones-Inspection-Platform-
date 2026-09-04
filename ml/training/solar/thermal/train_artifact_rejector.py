@@ -59,13 +59,14 @@ def _label(rec: dict):
     "(FALSE POSITIVE)" with ``severity = "Reject"`` — so it is an artifact for
     training, whatever the verdict field says.
     """
-    if rec.get("verdict") == "unsure":
-        return None
-    if rec.get("verdict") == "confirmed" and rec.get("verdict_class") != "reflection_artifact":
-        return 0
-    if rec.get("verdict") in ("confirmed", "rejected"):
-        return 1
-    return None
+    # ⭐ ONE DEFINITION, in `tnv.holdout`. It also decides whether two
+    # verdicts on a module contradict each other, and a second copy here
+    # would let a module read as attributable to the trainer and ambiguous
+    # to the holdout -- or the reverse, which is the direction that trains
+    # on a row the holdout believes it is withholding.
+    from tnv.holdout import training_label
+
+    return training_label(rec)
 
 
 #: Below this many held-out REAL defects the cost quantile is a cutoff on noise.

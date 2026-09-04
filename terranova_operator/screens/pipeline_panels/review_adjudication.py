@@ -336,12 +336,37 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return
 
         saved = load_adjudications(site_dir)
+        # 🔴 A SECOND INDEX, BY module_id. A verdict is keyed by the
+        # `detection_id` current when it was recorded, and `detection_id` is
+        # uuid4 -- it survives 0 of 102 re-detects. So after a re-run
+        # `saved.get(it.detection_id)` misses on every previously judged item
+        # and the panel renders it as UNANSWERED.
+        #
+        # Measured 2026-09-04 on the block-087 holdout queue: **30 of the first
+        # 200 already carried a verdict and the panel showed 0 of them.** The
+        # operator would have re-judged all 30 -- wasted work, and each save
+        # minted a SECOND record on the same module, which is the state the
+        # trainer refuses on. One module already carried two.
+        #
+        # ⚠️ Ambiguous modules are skipped, not picked: two verdicts on
+        # one module cannot be attributed, and choosing one would put a human's
+        # judgement on glass they did not look at. Those stay unanswered and
+        # visible, which is the honest rendering of a contradiction.
+        _by_mod: dict = {}
+        for _k, _r in saved.items():
+            _m = _r.get("module_id") if isinstance(_r, dict) else None
+            if _m:
+                _by_mod.setdefault(_m, []).append(_r)
+        _by_mod = {_m: _v[0] for _m, _v in _by_mod.items() if len(_v) == 1}
+
         self._items = list(queue.items)
         self._total_flagged = queue.total_flagged
         self._queue_kind = getattr(queue, "queue_kind", "active_learning")
         self._prefix_target = getattr(queue, "holdout_prefix_target", None)
         for it in self._items:
             rec = saved.get(it.detection_id)
+            if rec is None and getattr(it, "module_id", None):
+                rec = _by_mod.get(it.module_id)
             verdict = rec.get("verdict") if isinstance(rec, dict) else None
             verdict_class = rec.get("verdict_class") if isinstance(rec, dict) else None
             # Only overlay a VALID verdict — a malformed/wrong-typed one (schema drift

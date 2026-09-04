@@ -239,6 +239,18 @@ class ReviewItem:
     #: ``None`` = not measured (Terra / hand-crafted path, or a record written
     #: before this shipped) — NOT 0.0.
     crop_fabricated_fraction: Optional[float] = None
+    #: ``{frame_key}:r{row}m{index}`` — the position in the crop grid, and the
+    #: ONLY key that survives a re-detect (`detection_id` is uuid4 and survives
+    #: 0 of 102; this survives 101 of 101).
+    #:
+    #: 🔴 The panel needs it to find a verdict that already exists. It
+    #: looks a verdict up by `detection_id`, and after a re-detect the saved
+    #: record is keyed by the OLD one -- so an already-judged item renders as
+    #: UNANSWERED. Measured 2026-09-04 on the block-087 holdout queue: **30 of
+    #: the first 200 already carried a verdict and the panel showed 0 of them**.
+    #: The operator would have re-judged all 30, each save minting a SECOND
+    #: record on the same module, and the trainer refuses on exactly that.
+    module_id: Optional[str] = None
     #: Position in the evaluation holdout's DRAW ORDER, 0-based. Set only on a
     #: holdout queue. It is the ordering key there, and the reason the queue
     #: exists: the holdout is the fully-adjudicated PREFIX of the draw, so a
@@ -501,6 +513,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
     sd = enrich.get(did, {})
     return ReviewItem(
         detection_id=did,
+        module_id=anom.get("module_id"),
         delivered=not bool(anom.get("withheld_from_deliverable")),
         delta_t_c=_to_float(anom.get("delta_t_c")) or 0.0,
         lat=_to_float(anom.get("lat")),
@@ -1138,6 +1151,68 @@ def stamp_module_ids(adjudications: dict, index: dict) -> dict:
     return out
 
 
+def _merge_onto_existing_module_records(
+    prior: dict[str, dict], adjudications: dict[str, dict],
+) -> dict[str, dict]:
+    """Never mint a SECOND verdict record on a module that already has one.
+
+    🔴 THE FAILURE THIS PREVENTS, measured 2026-09-04. A verdict is
+    keyed by the `detection_id` current when it was recorded. `detection_id` is
+    uuid4 and survives 0 of 102 re-detects, so after a re-run the same physical
+    module is addressed by a NEW id -- and saving a verdict under it leaves the
+    old record in place. The module then carries two verdicts, cannot be
+    attributed to either, and `tnv.holdout` blocks it: the trainer refuses, and
+    the holdout prefix it sits in cannot be completed.
+
+    30 of the first 200 members of the block-087 holdout queue were in exactly
+    this state, and one module already carried TWO. Re-adjudicating does not
+    clear it -- without this, every attempt deepened it.
+
+    ⚠️ MERGES ONTO THE EXISTING KEY rather than replacing it. The old
+    key is what the 1,275 pre-existing verdicts are keyed by and what any
+    already-written analysis refers to; re-keying them here would be a bulk
+    rewrite of human judgement as a side effect of one save. The VERDICT is
+    updated in place, so the operator's newest look wins, and
+    ``superseded_verdict`` records what it replaced -- a changed verdict is a
+    fact about the corpus and must not vanish silently.
+
+    Existing duplicates are left ALONE. They are a real data problem that
+    `holdout_is_random` reports and the trainer names; quietly collapsing them
+    here would resolve a contradiction between two human judgements by
+    arithmetic, which nothing in this module has standing to do.
+    """
+    by_mod: dict = {}
+    for key, rec in prior.items():
+        mod = rec.get("module_id")
+        if mod:
+            by_mod.setdefault(mod, []).append(key)
+
+    out: dict = {}
+    for key, rec in adjudications.items():
+        mod = rec.get("module_id")
+        existing = by_mod.get(mod) if mod else None
+        # Only when the module has exactly ONE prior record under a DIFFERENT
+        # key. Zero means nothing to merge; more than one is the pre-existing
+        # ambiguity above, and picking a target there would be a guess.
+        if existing and len(existing) == 1 and existing[0] != key:
+            target = existing[0]
+            merged = dict(prior[target])
+            was = merged.get("verdict")
+            merged.update(rec)
+            if was and was != rec.get("verdict"):
+                merged["superseded_verdict"] = was
+            out[target] = merged
+        else:
+            out[key] = rec
+
+    # ⛔ NO CARRY-FORWARD. `save_adjudications` has REPLACE semantics --
+    # it writes exactly what it is given -- and the panel CLEARS a verdict by
+    # omitting it. Restoring unmentioned prior records here would make deleting
+    # a verdict impossible, which two operator tests caught immediately. The
+    # caller owns completeness; this function owns not creating duplicates.
+    return out
+
+
 def save_adjudications(
     site_dir: str | Path,
     adjudications: dict[str, dict],
@@ -1188,6 +1263,8 @@ def save_adjudications(
     except Exception:  # noqa: BLE001
         logger.warning("could not stamp module ids onto adjudications for %s",
                        site_dir, exc_info=True)
+    adjudications = _merge_onto_existing_module_records(
+        load_adjudications(site_dir), adjudications)
 
     payload = {
         "schema_version": REVIEW_QUEUE_SCHEMA_VERSION,
