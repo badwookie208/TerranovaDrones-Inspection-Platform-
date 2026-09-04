@@ -118,8 +118,25 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
 
     from ml.inference.solar.thermal.models.artifact_rejector import extract_features
 
-    dets = {d["detection_id"]: d for d in
-            json.loads((site_dir / "analysis/solar_detections.json").read_text(encoding="utf-8"))}
+    _raw = json.loads((site_dir / "analysis/solar_detections.json")
+                      .read_text(encoding="utf-8"))
+    dets = {d["detection_id"]: d for d in _raw}
+    # 🔴 SECOND INDEX, BY `module_id`. `detection_id` is a uuid4 minted
+    # fresh by every detect run -- 0 of 102 survive a re-run against 101 of 101
+    # for `module_id`, which is why the review queue and `tnv.verdicts` join on
+    # the latter. This loader joined on `detection_id` alone, so the FIRST
+    # re-detect after any adjudication silently zeroed the corpus: measured
+    # 2026-09-04, `no_detection_record: 1255` of 1277 and `n=0`.
+    #
+    # ⚠️ AMBIGUOUS KEYS ARE DROPPED, NOT GUESSED. A module carrying more
+    # than one detection cannot be attributed to the label the operator wrote,
+    # and picking one would put a human verdict on glass they did not judge.
+    by_module: dict = {}
+    for d in _raw:
+        m = d.get("module_id")
+        if m:
+            by_module.setdefault(m, []).append(d)
+    dets_by_module = {m: v[0] for m, v in by_module.items() if len(v) == 1}
     adj = json.loads((site_dir / "review_queue/adjudications.json").read_text(encoding="utf-8"))["adjudications"]
 
     # 🔴 NOT derived from the detections here. See the module docstring: the
@@ -140,8 +157,24 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
         # in a counter nobody reads.
         d = dets.get(did) or (supplement or {}).get(did)
         if d is None:
+            # Carry the verdict across a re-detect by POSITION, the same way
+            # `tnv.verdicts` does. `crop_grid_version` is checked so a label
+            # recorded against a moved grid is refused rather than mis-joined.
+            m = rec.get("module_id")
+            cand = dets_by_module.get(m) if m else None
+            if cand is not None:
+                rg, cg = rec.get("crop_grid_version"), cand.get("crop_grid_version")
+                if rg and cg and rg != cg:
+                    skipped["stale_crop_grid"] += 1; continue
+                d = cand
+            elif m and m in by_module:
+                skipped["ambiguous_module_id"] += 1; continue
+        if d is None:
             skipped["no_detection_record"] += 1; continue
-        cf = crop_dir / f"{did}.npy"
+        # 🔑 The crop is keyed by the DETECTION we resolved to, not by the
+        # adjudication key -- after a re-detect those are different strings and
+        # only the former names a crop that exists.
+        cf = crop_dir / f"{d['detection_id']}.npy"
         if not cf.is_file():
             skipped["no_celsius_crop"] += 1; continue
         vis = None
