@@ -224,6 +224,52 @@ def main(argv):
         raw = json.loads(opts["--holdout-ids"].read_text(encoding="utf-8"))
         holdout_ids = set(raw.get("ids", raw) if isinstance(raw, dict) else raw)
         print(f"holdout: {len(holdout_ids)} id(s) EXCLUDED from training")
+    # 🔴 THE HARD GATE, AND IT IS HARD HERE AND NOWHERE ELSE.
+    # `tnv detect` and `tnv analyze` warn on a refuted claim, because a flight
+    # has already been flown and a deliverable is still owed. This process owes
+    # nothing: a corpus that does not join is not a smaller training set, it is
+    # a DIFFERENT one, and the failure is invisible in the output.
+    #
+    # Measured 2026-09-04, both of them, on the same afternoon:
+    #
+    #   crop_cache_joins    the cache joined 0 of 9,131 live detections after a
+    #                       re-detect while still matching 1,275 of the corpus
+    #                       it was built from. `detection_id` is uuid4 and
+    #                       survives 0 of 102 re-runs. The trainer reported
+    #                       `n=0` -- a clean exit meaning "nothing to learn
+    #                       from" -- and that was how it was found.
+    #   holdout_is_random   the uniform-random 400 retained 90.0% of confirmed
+    #                       against 72.4% of rejected. A surviving sample is
+    #                       not a random one, so every threshold measured on it
+    #                       was measured on the wrong population.
+    #
+    # Both were reachable from disk before a single feature was computed. This
+    # is the only caller with the crop dir AND the holdout, so it is the only
+    # one that can ask.
+    from tnv.claims import check_all as _check_claims
+    _gated = ("crop_cache_joins", "holdout_is_random")
+    _claims = [c for c in _check_claims(
+        site_dir, crop_dir=crop_dir,
+        holdout=opts.get("--holdout-ids")) if c.name in _gated]
+    _seen = {c.name for c in _claims}
+    if _seen != set(_gated):
+        # A claim that vanished from the registry cannot fail, and a shorter
+        # report is not a better one.
+        print(f"claims missing from the check: {sorted(set(_gated) - _seen)}")
+        return 1
+    for _c in _claims:
+        print(f"claim {_c.status.upper():8s} {_c.name}: {_c.detail}")
+    _refuted = [c for c in _claims if c.status == "refuted"]
+    if _refuted:
+        print("\nREFUSING TO TRAIN. A refuted claim above means the corpus "
+              "this run would learn from is not the corpus it appears to be, "
+              "and the resulting model would carry that silently.")
+        return 1
+    # ⚠️ `unknown` does NOT stop the run here, and that is a deliberate
+    # narrowing rather than an oversight: `holdout_is_random` is unknown when
+    # no `--holdout-ids` was given, which is a legitimate way to train, and
+    # refusing it would make the gate unusable and therefore removed. It is
+    # PRINTED, so a run without a holdout says so in its own log.
     frame_panel_median = {
         k: float(v) for k, v in
         json.loads(medians_path.read_text(encoding="utf-8")).items() if v is not None

@@ -246,9 +246,17 @@ def check_acquisition(
     # impossible value -- a value with no provenance, which the report must not
     # print with the authority of a measurement and nobody may sign a
     # conformance statement on. See `tnv.irradiance.irradiance_traceability`.
-    from tnv.irradiance import irradiance_traceability
-    _prov, _gaps = irradiance_traceability(acq)
-    if _gaps and (acq.get("irradiance_w_per_m2") or acq.get("irradiance_readings")):
+    from tnv.irradiance import (irradiance_cal_staleness,
+                                irradiance_traceability)
+    # Same isinstance guard `acq` gets above, and for the same reason: this
+    # module is called on hand-edited and half-written configs, and a
+    # checker that raises on garbage input reports nothing at all about it.
+    _fl = (site_cfg.get("flight") or {}) if isinstance(site_cfg, dict) else {}
+    _flight_date = _fl.get("date") if isinstance(_fl, dict) else None
+    _prov, _gaps = irradiance_traceability(acq, _flight_date)
+    _has_reading = bool(acq.get("irradiance_w_per_m2")
+                        or acq.get("irradiance_readings"))
+    if _gaps and _has_reading:
         findings.append(AcquisitionFinding(
             field="irradiance_traceability", severity="warning",
             message=("an irradiance reading is recorded but the instrument is "
@@ -257,6 +265,37 @@ def check_acquisition(
                      "TS 62446-3 conformance claim, which requires the sensor "
                      "calibrated to +/-5%."),
             observed=None))
+    elif _has_reading:
+        # 🔴 FULLY RECORDED IS NOT IN DATE, and `irradiance_traceability`
+        # cannot tell you apart: it returns `gaps == []` for a stale AND for an
+        # unparseable calibration date, encoding both in the provenance STRING
+        # because its consumers print that string. So a caller branching on
+        # `gaps` -- this one, and `tnv.claims` until 2026-09-04 -- reads an
+        # instrument years past its 730-day interval as fully traceable.
+        #
+        # It matters HERE specifically because this is the check the intake
+        # wizard runs. Catching an expired certificate before the flight is
+        # worth more than catching it afterwards, and afterwards is the only
+        # thing `tnv.claims` can do.
+        _stale = irradiance_cal_staleness(acq, _flight_date)
+        if _stale:
+            findings.append(AcquisitionFinding(
+                field="irradiance_cal_date", severity="warning",
+                message=("the pyranometer's calibration is past its interval. "
+                         "The reading is usable as a condition; it cannot "
+                         "support an IEC TS 62446-3 conformance claim, which "
+                         "requires a sensor calibrated to +/-5%. Recalibrate, "
+                         "or record the current certificate."),
+                observed=acq.get("irradiance_cal_date")))
+        elif _stale is None:
+            # None is not False. An unreadable date is not a fresh one, and the
+            # caller must say so rather than omit the qualifier.
+            findings.append(AcquisitionFinding(
+                field="irradiance_cal_date", severity="warning",
+                message=("the calibration date cannot be read, so the "
+                         "instrument's age is UNKNOWN -- which is not the same "
+                         "as in date. Use ISO YYYY-MM-DD."),
+                observed=acq.get("irradiance_cal_date")))
 
     for key, why in _IMPOSSIBLE_ZERO.items():
         value = num(key)

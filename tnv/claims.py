@@ -159,6 +159,20 @@ def _holdout_is_random(site: Path, holdout: "Path | None") -> ClaimResult:
         if m:
             by_mod.setdefault(m, []).append(d)
     uniq = {m: v[0] for m, v in by_mod.items() if len(v) == 1}
+    # ⚠️ NOTHING TO JOIN ON IS NOT A WIPEOUT. `module_id` came from the
+    # crop-to-module arc; a hotspot-only corpus legitimately has none, and then
+    # every verdict fails to join for a reason that has nothing to do with the
+    # holdout. Reporting that as REFUTED ("the holdout describes detections
+    # that no longer exist") names the wrong cause and sends the owner to
+    # re-draw a sample that is fine -- and the fix for #794's real wipeout,
+    # written a few lines below, would have done exactly that. Found by
+    # `tests/test_rejector_trainer_split.py`, whose synthetic corpus carries no
+    # module_id at all, refusing to train.
+    if not by_mod:
+        return ClaimResult(
+            "holdout_is_random", UNKNOWN,
+            "no detection in this corpus carries a module_id, so there is no "
+            "re-run-survivable key to test retention against")
     kept = {"confirmed": 0, "rejected": 0}
     orig = {"confirmed": 0, "rejected": 0}
     for i in ids:

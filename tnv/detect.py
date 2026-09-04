@@ -1507,9 +1507,71 @@ def run(site_dir: Path, *, force: bool = False,
                      "findings": acquisition_findings},
         )
 
+    # 🔴 AND THE RECORDED CLAIMS, HERE, BEFORE THE WORK. `tnv.claims`
+    # (#795/#798) makes a written-down constraint able to FAIL. It shipped as
+    # `python -m tnv.claims` and nothing else -- no CI job, no pipeline stage --
+    # which is the shape it was built to end: a check wired only where nobody
+    # runs it is a check that cannot fail. Two of its five claims need only
+    # `site.toml`, so they belong on the detect path; the other three need a
+    # crop cache or a holdout that live outside the repo (ADR-0032) and are
+    # checked by the trainer, which has those paths.
+    #
+    # ⚠️ WARN, DO NOT BLOCK -- the same contract as the acquisition check
+    # above. `gate_below_physics` REFUTED means the flat same-frame constant
+    # exceeds what a real outage produces at this site's wind, so real faults
+    # are being rejected; that is a reason to say so loudly on every run, not a
+    # reason to refuse to process a flight that has already been flown.
+    claim_findings: list = []
+    try:
+        from tnv.claims import check_all as _check_claims
+        claim_findings = [
+            {"claim": c.name, "status": c.status, "detail": c.detail,
+             "ok": c.ok, "evidence": c.evidence}
+            for c in _check_claims(site_dir)
+            # The three that need evidence this caller cannot supply would
+            # report `unknown` on EVERY run. Recording a permanent unknown
+            # teaches a reader to skip the block, which costs more than the
+            # completeness is worth -- and their real check lives in the
+            # trainer. `_CLAIMS_ON_THE_DETECT_PATH` names them so dropping one
+            # is a decision rather than an omission.
+            if c.name in _CLAIMS_ON_THE_DETECT_PATH
+        ]
+    except Exception:
+        logger.exception("recorded-claims check failed; continuing")
+        claim_findings = [{"claim": "_checker", "status": "unknown",
+                           "ok": False, "evidence": {},
+                           "detail": "the claims check itself raised; the "
+                                     "claims are UNKNOWN, not established"}]
+    for _c in claim_findings:
+        if _c["status"] == "refuted":
+            logger.warning("claim REFUTED -- %s: %s", _c["claim"], _c["detail"])
+        elif not _c["ok"]:
+            # ⚠️ At info, not silence. "We could not check" and "we checked
+            # and it is fine" are the same sentence to a reader and opposite
+            # facts -- that is the whole of `tnv.claims`' one rule.
+            logger.info("claim not established -- %s: %s",
+                        _c["claim"], _c["detail"])
+    _unestablished = [c for c in claim_findings if not c["ok"]]
+    if _unestablished:
+        # Reuses the event type the operator app already reads (the calibration
+        # narrator, suggested actions and the assistant panel all consume
+        # `calibration.iec_validity_warning`). Both claims on this path ARE
+        # calibration claims -- one is the pyranometer's traceability, the
+        # other the physics the same-frame gate rests on -- so this is the
+        # right channel rather than a convenient one. A new event type would
+        # have no consumer, which is how the finding this wiring came from got
+        # made in the first place.
+        _audit_emit(
+            **_audit_common,
+            event_type="calibration.iec_validity_warning",
+            severity="warning",
+            details={"field": "recorded_claims", "findings": _unestablished},
+        )
+
     try:
         result = _run_detect_body(
             acquisition_findings=acquisition_findings,
+            claim_findings=claim_findings,
             on_progress=on_progress,
             site_dir=site_dir,
             cfg=cfg,
@@ -1544,6 +1606,29 @@ def run(site_dir: Path, *, force: bool = False,
     return result
 
 
+#: The recorded claims `tnv detect` evaluates on the run. Deliberately a
+#: SUBSET, and each exclusion is a decision rather than an omission:
+#:
+#: * ``crop_cache_joins`` / ``holdout_is_random`` need a celsius crop cache or
+#:   an evaluation holdout, and both live OUTSIDE the repo (ADR-0032:
+#:   confidential customer imagery). A caller without those paths gets
+#:   ``unknown`` from them on every run forever, and a block of permanent
+#:   unknowns is read once and skipped thereafter. They are HARD-GATED in
+#:   ``ml/training/solar/thermal/train_artifact_rejector.py``, which has both
+#:   paths and for which a wrong answer is a silently mistrained model.
+#: * ``labels_carry_their_grid`` belongs to the verdict corpus, which `detect`
+#:   does not read. It runs in ``tnv.analyze``.
+#: * ``irradiance_is_traceable`` is covered one layer up: ``check_acquisition``
+#:   above reports the same gaps AND the stale/unparseable calibration, and it
+#:   runs at INTAKE as well, where an expired certificate can still be fixed
+#:   before the flight. Running both would print the same fact twice on every
+#:   run, and duplicate warnings are how a real one becomes scrollback -- the
+#:   exact failure the per-finding loop above was written to avoid.
+#:   ``tests/test_claims_are_wired.py`` pins that coverage so the two cannot
+#:   drift apart silently.
+_CLAIMS_ON_THE_DETECT_PATH = ("gate_below_physics",)
+
+
 def _run_detect_body(
     *,
     on_progress: Optional[ProgressCallback] = None,
@@ -1556,6 +1641,7 @@ def _run_detect_body(
     mission_id: str,
     _audit_common: dict,
     acquisition_findings: "Optional[list]" = None,
+    claim_findings: "Optional[list]" = None,
 ) -> dict:
 
     ambient = _build_ambient(cfg, dcfg)
@@ -2426,6 +2512,12 @@ def _run_detect_body(
         # run that never checked. They are not the same and must not read the
         # same -- see `tnv.acquisition_check`.
         "acquisition_findings": list(acquisition_findings or []),
+        # 🔴 Recorded so a later reader can see WHICH claims were
+        # established when this run was produced -- not just that the run
+        # finished. A finding measured while `gate_below_physics` was refuted
+        # was measured with a gate that rejects real outages, and the run
+        # artifact is the only place that fact survives.
+        "claim_findings": list(claim_findings or []),
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
         "total_extractions": total_extractions,

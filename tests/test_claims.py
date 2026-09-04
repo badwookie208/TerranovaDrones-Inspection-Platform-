@@ -194,9 +194,18 @@ def test_stamped_labels_with_no_resolvable_grid_are_UNKNOWN_not_HOLDS(tmp_path):
     assert r.status == UNKNOWN, r.detail
 
 
-def _holdout_site(tmp_path, n_conf_kept, n_conf, n_rej_kept, n_rej):
-    """A holdout where a stated number of each class still joins a detection."""
+def _holdout_site(tmp_path, n_conf_kept, n_conf, n_rej_kept, n_rej,
+                  n_decoys=25):
+    """A holdout where a stated number of each class still joins a detection.
+
+    ``n_decoys`` are detections carrying module_ids NO verdict points at. They
+    are what makes a wipeout distinguishable from a corpus with no join key at
+    all: without them, "nothing survived" and "nothing to survive on" are the
+    same fixture, and the claim must call those two different things.
+    """
     dets, adj = [], {}
+    for i in range(n_decoys):
+        dets.append({"detection_id": "dx%d" % i, "module_id": "xm%d" % i})
     for i in range(n_conf):
         mod = "cm%d" % i
         adj["c%d" % i] = {"verdict": "confirmed", "module_id": mod}
@@ -238,6 +247,24 @@ def test_a_TOTALLY_orphaned_holdout_is_REFUTED_not_HOLDS(tmp_path):
     r = {x.name: x for x in check_all(site, holdout=h)}["holdout_is_random"]
     assert r.status == REFUTED, r.detail
     assert "NOTHING survived" in r.detail
+
+
+def test_a_corpus_with_NO_module_id_AT_ALL_is_UNKNOWN_not_a_wipeout(tmp_path):
+    """⚠️ The refinement the wipeout branch needed, and the fix above would
+    have got wrong on its own.
+
+    `module_id` came from the crop-to-module arc; a hotspot-only corpus
+    legitimately carries none, and then every verdict fails to join for a
+    reason that has nothing to do with the holdout. Calling that "the holdout
+    describes detections that no longer exist" names the wrong cause and sends
+    the owner to re-draw a sample that is fine. Found by
+    `tests/test_rejector_trainer_split.py` refusing to train on a synthetic
+    corpus that carries no module_id.
+    """
+    site, h = _holdout_site(tmp_path, 0, 278, 0, 122, n_decoys=0)
+    r = {x.name: x for x in check_all(site, holdout=h)}["holdout_is_random"]
+    assert r.status == UNKNOWN, r.detail
+    assert "no re-run-survivable key" in r.detail or "module_id" in r.detail
 
 
 def test_a_holdout_too_small_to_resolve_anything_is_UNKNOWN(tmp_path):

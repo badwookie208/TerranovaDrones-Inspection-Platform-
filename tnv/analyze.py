@@ -466,6 +466,47 @@ def run(site_dir: Path) -> dict:
     # stability, and a fabricated "0% variation" would read as perfectly stable.
     if tolerance_basis.get("count_stability") is not None:
         summary["count_stability"] = tolerance_basis["count_stability"]
+
+    # 🔴 THE RECORDED CLAIM THE ADJUDICATION CORPUS RESTS ON. `analyze`
+    # is where operator verdicts are read, and a verdict's `module_id` is a
+    # POSITION IN A GRID that means nothing without the grid it belongs to.
+    # `labels_carry_their_grid` (`tnv.claims`, #795/#798) checks both halves --
+    # that the stamp is there, and that it still matches the grid this site
+    # resolves today, which is what the trainer compares against before it
+    # SKIPS a verdict. Measured 2026-09-01: 622 of 1,277 were unstamped, so the
+    # guard could not run, and "no verdicts refused" read as "the grids agree"
+    # when it meant "nobody asked".
+    #
+    # ⚠️ WARN, DO NOT BLOCK. The verdicts still describe real modules; what
+    # is unsafe is TRAINING on them unexamined, and that is gated in the
+    # trainer. Refusing to analyse a flight over a label-hygiene problem would
+    # strand a deliverable for a fault in a different pipeline.
+    try:
+        from tnv.claims import check_all as _check_claims
+        _label_claims = [c for c in _check_claims(site_dir)
+                         if c.name == "labels_carry_their_grid"]
+    except Exception:
+        # A crashed checker is not a clean one. Recording nothing here would
+        # leave `claim_findings: []` -- indistinguishable from "checked, fine".
+        logger.exception("recorded-claims check failed; continuing")
+        _label_claims = []
+        summary["claim_findings"] = [{
+            "claim": "labels_carry_their_grid", "status": "unknown",
+            "ok": False, "evidence": {},
+            "detail": "the claims check itself raised; the claim is UNKNOWN, "
+                      "not established"}]
+    if _label_claims:
+        summary["claim_findings"] = [
+            {"claim": c.name, "status": c.status, "detail": c.detail,
+             "ok": c.ok, "evidence": c.evidence}
+            for c in _label_claims
+        ]
+    for _c in _label_claims:
+        if _c.status == "refuted":
+            logger.warning("claim REFUTED -- %s: %s", _c.name, _c.detail)
+        elif not _c.ok:
+            # "We could not check" is not "we checked and it is fine".
+            logger.info("claim not established -- %s: %s", _c.name, _c.detail)
     summary_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     # 4. Publishability gate (Phase 0, train-detectors arc). The in-house
