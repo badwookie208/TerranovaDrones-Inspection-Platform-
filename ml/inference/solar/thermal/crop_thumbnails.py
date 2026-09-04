@@ -103,8 +103,26 @@ _WIDE_HFOV, _WIDE_VFOV = 70.2, 55.8
 #: pairs the thermal crop and BOTH RGB crops still show different scene
 #: content. An 11 px scale correction does not close a 20+ px offset.
 #:
-#: ⚠️ TWO END-TO-END VERIFICATIONS WERE ATTEMPTED AND NEITHER
-#: SUCCEEDED. (1) Cross-correlating thermal and warped-RGB edge profiles
+#: ✅ VERIFIED END TO END, 2026-09-05 — this supersedes the
+#: "not demonstrated" caveat this comment carried on the day it shipped.
+#: Paired within-frame comparison at MATCHED template size (the old and new
+#: mappings produce different patch extents, so unmatched peaks are not
+#: comparable), scored by `crop_registration.thermal_in_visible_grid` +
+#: `matchTemplate`, with a null arm (the new template against a DIFFERENT
+#: frame's visible image):
+#:
+#:     dataset        peak delta (new-old)   95% CI              better on
+#:     087 sortie 3   +0.0419               [+0.0355, +0.0482]   54 of 55
+#:     block 072      +0.0225               [+0.0162, +0.0288]   57 of 58
+#:     087 sortie 1   +0.0125               [+0.0097, +0.0153]   50 of 56
+#:
+#: 161 of 169 frames improve, three flights, two sites, two dates, every CI
+#: excluding zero (sign-test p < 1e-9 each). The null arm's peak sits at
+#: 0.18-0.38 against 0.43-0.51 for both real arms, so the match is real rather
+#: than an artifact of the estimator.
+#:
+#: ⚠️ TWO EARLIER VERIFICATION ATTEMPTS FAILED, and the reasons are
+#: worth keeping. (1) Cross-correlating thermal and warped-RGB edge profiles
 #: returned median |lag| 20.0 px out of a ±40 px search, which is exactly what
 #: a uniform random lag gives — that is refuted approach #1 in this arc, and it
 #: was re-run by mistake. (2) `ml/eval/solar/thermal/crop_registration.py`, the
@@ -113,10 +131,19 @@ _WIDE_HFOV, _WIDE_VFOV = 70.2, 55.8
 #: (across-row, k = 0.998) is in any case the one that was already right; the
 #: axis corrected here is the one its own docstring marks UNCONTROLLED.
 #:
-#: ⇒ The justification is the optical argument above plus the measured ratio,
-#: NOT a demonstrated improvement. A scale error is also a position-dependent
-#: offset growing from the frame centre, so it is a plausible contributor to
-#: the "drift" — but that remains a hypothesis and this change does not test it.
+#: ⇒ What made the third attempt work: comparing the two mappings WITHIN each
+#: frame at matched template size, instead of trying to measure an absolute
+#: offset. Scene difficulty varies far more than the mapping does, so pairing
+#: cancels the term that had been swamping the signal — and the question
+#: "which mapping matches better" is answerable on data where "what is the
+#: offset" is not.
+#:
+#: ⛔ The OFFSET is still unmeasured and unfixed. On 087 sortie 1 the
+#: match ratio (1.022) is indistinguishable from the null (1.025), so that
+#: scene does not determine a translation at all; 0 of 142 frames clear the
+#: anti-aliasing guard. A scale error is also a position-dependent offset, so
+#: this may have removed part of the "0 → −20 px drift" — but the drift itself
+#: remains unmeasurable on this data with this instrument.
 _THERMAL_TO_VISIBLE_RATIO = 3.94
 _RATIO_AT_THERMAL_W, _RATIO_AT_VISIBLE_W = 640, 4000
 
