@@ -400,7 +400,24 @@ def rank_confirmed(
 
     out = []
     for rank, (_unscored, _score, did, verdict, det) in enumerate(eligible[:top_n], 1):
-        anom = anomalies.get(did, {})
+        # 🔴 JOIN ON THE RESOLVED DETECTION, NOT ON THE VERDICT KEY.
+        # `did` is an ADJUDICATION KEY -- the `detection_id` frozen when a human
+        # judged -- while `anomalies` is keyed by the CURRENT id. `detection_id`
+        # is uuid4 and survives 0 of 102 re-runs, so after any re-detect this
+        # matched nothing: measured 2026-09-04, 0 of 488 confirmed keys.
+        #
+        # Every entry therefore got `{}`, and the CUSTOMER-FACING report
+        # rendered "Location: not located" on 100% of findings, dropped the
+        # plant address, and fell back to "Suggested action: inspect" in place
+        # of the class's real recommended_action -- a plausible default
+        # substituted for a real value, in the one artifact that reaches a
+        # paying customer. The thumbnails come off `det`, so the document
+        # rendered complete and confident with the geometry silently stripped.
+        #
+        # `rank_confirmed` was already fixed end-to-end for the module_id
+        # fallback; this line at the bottom of the same function was not, which
+        # is why it survived. The line below it already reads from `det`.
+        anom = anomalies.get(det.get("detection_id") or did, {})
         out.append(ScreeningEntry(
             rank=rank,
             detection_id=did,
