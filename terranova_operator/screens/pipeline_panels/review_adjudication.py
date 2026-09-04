@@ -102,6 +102,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._repo_root = Path(repo_root)
         self._items: list = []                      # list[ReviewItem]
         self._total_flagged: int = 0                 # full count before the top-N cap
+        #: "active_learning" or "holdout". The two queues are ordered by
+        #: different things and mean different things, and the stats line said
+        #: "ranked by ΔT" unconditionally -- which is FALSE for a holdout queue
+        #: and, worse, false in the direction that hides the one property the
+        #: operator has to preserve: work it FROM THE TOP, in order.
+        self._queue_kind: str = "active_learning"
+        self._prefix_target = None
         self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
         #: True when `_pending` holds verdicts not yet on disk. Drives the flush
         #: on navigation / rebind / close — see `_flush_unsaved`. Overlaying a
@@ -303,6 +310,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         site_dir = self._resolved_site_dir()
         self._items = []
         self._total_flagged = 0
+        self._queue_kind = "active_learning"
+        self._prefix_target = None
         # Anything the flush could not write stays in the panel and stays dirty,
         # so the reload never becomes the thing that loses it.
         self._pending = dict(carried)
@@ -329,6 +338,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         saved = load_adjudications(site_dir)
         self._items = list(queue.items)
         self._total_flagged = queue.total_flagged
+        self._queue_kind = getattr(queue, "queue_kind", "active_learning")
+        self._prefix_target = getattr(queue, "holdout_prefix_target", None)
         for it in self._items:
             rec = saved.get(it.detection_id)
             verdict = rec.get("verdict") if isinstance(rec, dict) else None
@@ -485,9 +496,43 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return
         self._stats_label.setText(self._stats_text())
 
+    def _adjudicated_prefix_len(self) -> int:
+        """How far the UNBROKEN run of answered items reaches from the top.
+
+        ⚠️ NOT the count of answered items. That is the whole distinction
+        `tnv.holdout` exists for: 112 scattered labels gave a prefix of 0, and
+        a progress figure that counted them would tell the operator they were
+        19% done when the holdout was empty. `unsure` counts -- the adjudicator
+        looked, which is coverage.
+        """
+        n = 0
+        for it in self._items:
+            rec = self._pending.get(it.detection_id)
+            verdict = rec.get("verdict") if isinstance(rec, dict) else None
+            if not verdict:
+                break
+            n += 1
+        return n
+
     def _stats_text(self) -> str:
         s = summarize_verdicts(self._pending, len(self._items))
-        if self._total_flagged > len(self._items):
+        if self._queue_kind == "holdout":
+            # 🔴 A DIFFERENT SENTENCE, because it is a different job.
+            # The holdout is whatever PREFIX of this list ends up fully
+            # adjudicated, so "work it in order" is not a preference -- items
+            # answered out of order do not join the sample at all, and the
+            # operator has no way to know that from a queue that looks like
+            # every other queue.
+            done = self._adjudicated_prefix_len()
+            head = (f"EVALUATION HOLDOUT — {len(self._items)} in DRAW ORDER. "
+                    f"Work from the top: the sample is the first {done} "
+                    "answered in order")
+            if self._prefix_target:
+                head += f" (target {self._prefix_target})"
+            if self._total_flagged > len(self._items):
+                head += (f" — {self._total_flagged - len(self._items)} drawn "
+                         "member(s) could NOT be resolved and are missing")
+        elif self._total_flagged > len(self._items):
             # Capped queue — make "top N of M" explicit so it never reads as "M total".
             head = f"top {len(self._items)} of {self._total_flagged} flagged (by ΔT)"
         else:
