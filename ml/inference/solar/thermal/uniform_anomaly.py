@@ -705,6 +705,40 @@ def expected_outage_excess_k(
     return float(module_efficiency) * float(irradiance_w_per_m2) / u
 
 
+#: Cell temperature the derated efficiency is quoted at, and the module power
+#: coefficient. Both from the block-087 arithmetic in
+#: `docs/scoping/uniform-head-ground-finding-2026-08-31.md`:
+#:
+#:     eta_STC = 405 W / (2.008 x 1.002 m2) / 1000        = 0.2013
+#:     eta @ 62.8 C, gamma -0.35%/K                       = 0.1747
+#:
+#: 🔴 THE DIRECTION MATTERS. STC eta is ~13% HIGHER, so passing it to
+#: `expected_outage_excess_k` overstates the signal a real outage produces --
+#: which makes the flat gate look SAFELY BELOW physics when it is not. At
+#: G=982 the two disagree about whether the 3.0 K constant is safe across the
+#: whole 5.0-5.9 m/s wind band: STC says 3.34-3.02 K (gate below physics),
+#: derated says 2.90-2.62 K (gate ABOVE physics, real outages rejected). An
+#: unstated eta is how two wrong figures got into circulation before.
+DERATE_CELL_TEMP_C: float = 62.8
+DERATE_GAMMA_PER_K: float = -0.0035
+
+
+def derated_efficiency(
+    eta_stc: float,
+    cell_temp_c: float = DERATE_CELL_TEMP_C,
+    gamma_per_k: float = DERATE_GAMMA_PER_K,
+) -> float:
+    """Nameplate efficiency corrected to operating cell temperature.
+
+    ``eta_stc * (1 + gamma * (T_cell - 25))``. The default ``T_cell`` is an
+    ASSUMPTION, not a measurement -- 62.8 C is what block 087 ran at, and a
+    site running cooler has a larger real signal than this returns. Erring that
+    way is deliberate: it makes :func:`same_frame_gate_for` warn sooner rather
+    than later.
+    """
+    return float(eta_stc) * (1.0 + float(gamma_per_k) * (float(cell_temp_c) - 25.0))
+
+
 def same_frame_gate_for(
     irradiance_w_per_m2: "Optional[float]" = None,
     wind_avg_m_per_s: "Optional[float]" = None,

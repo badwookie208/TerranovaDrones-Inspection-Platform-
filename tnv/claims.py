@@ -99,17 +99,40 @@ def _crop_cache_joins(site: Path, crop_dir: "Path | None") -> ClaimResult:
     ev = {"live": len(live), "crops": len(crops), "joined": hit}
     if not crops:
         return ClaimResult("crop_cache_joins", UNKNOWN, "crop dir is empty", ev)
+    # ⚠️ The mirror of the line above, and it was missing: with NO
+    # detections the intersection is empty and the check read REFUTED --
+    # "0 of 0 live detections have a crop". Nothing to check is not
+    # checked-and-wrong, in either direction.
+    if not live:
+        return ClaimResult("crop_cache_joins", UNKNOWN,
+                           "no detections on this site yet", ev)
     if hit == 0:
         return ClaimResult(
             "crop_cache_joins", REFUTED,
             f"0 of {len(live)} live detections have a crop. Regenerate: "
             "scripts/build_celsius_crop_cache.py", ev)
     frac = hit / len(live)
-    if frac < 0.5:
-        return ClaimResult("crop_cache_joins", REFUTED,
-                           f"only {frac:.0%} of live detections have a crop", ev)
+    ev["joined_fraction"] = round(frac, 4)
+    # ⚠️ 0.95, not 0.5, and the number is not a taste call. The first cut
+    # passed at half coverage, which is the exact state a MULTI-SORTIE site
+    # lands in: block 087 exists as `2026-08-11`, `-seg2` and `-seg3`, so a
+    # cache built before a re-detect that adds a sortie sits at 50-67% and read
+    # `holds -- the crop cache describes the CURRENT detections`. The trainer
+    # then learns from whichever half survived, and NOTHING checks whether the
+    # missing half is correlated with the label -- which is precisely the
+    # question `holdout_is_random` exists to ask, asked about the same corpus.
+    #
+    # Printed to 1 dp for a second reason: at `{:.0%}` the refusal at 49.6% and
+    # the pass at 50.0% printed the SAME NUMBER, so a quoted percentage could
+    # not be traced back to which branch produced it.
+    if frac < 0.95:
+        return ClaimResult(
+            "crop_cache_joins", REFUTED,
+            f"only {frac:.1%} ({hit} of {len(live)}) of live detections have a "
+            "crop. Regenerate: scripts/build_celsius_crop_cache.py", ev)
     return ClaimResult("crop_cache_joins", HOLDS,
-                       f"{hit} of {len(live)} live detections have a crop", ev)
+                       f"{hit} of {len(live)} live detections have a crop "
+                       f"({frac:.1%})", ev)
 
 
 @claim("holdout_is_random",
@@ -153,19 +176,60 @@ def _holdout_is_random(site: Path, holdout: "Path | None") -> ClaimResult:
     if any(v is None for v in ret.values()):
         return ClaimResult("holdout_is_random", UNKNOWN,
                            "a class is absent from the holdout", ev)
-    # ⚠️ 5 points is not a tuned number: it is well inside the +/-5% band the
-    # card's own 95% CI on population precision (25.1-34.1) already spans, so a
-    # gap larger than this cannot be dismissed as sampling noise.
+    # 🔴 THE WIPEOUT BRANCH, AND IT WAS MISSING. With no survivors at all
+    # retention is 0.0 in BOTH classes, the gap is 0.0, and the first cut of
+    # this check returned `holds -- retention within 0.0 points across classes`
+    # on a holdout that had been 100% destroyed. That is #794's exact shape --
+    # total orphaning by a re-detect -- and a total wipeout is PERFECTLY
+    # uncorrelated with the label, so the class-balance test it is built on
+    # cannot see it. The audit module reproducing, in its own arithmetic, the
+    # generator it was written to break.
+    if not sum(kept.values()):
+        return ClaimResult(
+            "holdout_is_random", REFUTED,
+            f"NOTHING survived: 0 of {sum(orig.values())} holdout verdicts "
+            "still join a uniquely-keyed detection. The holdout does not "
+            "sample the current corpus at all -- it describes detections that "
+            "no longer exist. Re-draw it from the current detections.", ev)
     gap = abs(ret["confirmed"] - ret["rejected"]) * 100
-    if gap > 5.0:
+    # The sampling noise of a DIFFERENCE OF TWO RETENTION PROPORTIONS, at the
+    # n this holdout actually has. The first cut used a flat 5.0 points and
+    # justified it by the model card's 25.1-34.1 CI -- a non-sequitur: that CI
+    # is on population PRECISION, a different quantity at a different n, and
+    # says nothing about this difference. On the real holdout (278/122, ~80%
+    # retention) the SE is 4.34 points, so a flat 5.0 is 1.15 sigma and a
+    # genuinely random dropout exceeds it about a quarter of the time. The
+    # measured incident was 17.6 points -- 4.1 sigma -- and any threshold from
+    # 2 to 13 would have caught it. The constant was load-bearing only for the
+    # NEXT, smaller case, which is the one it was not calibrated for.
+    se = 100.0 * (sum(ret[k] * (1 - ret[k]) / orig[k] for k in orig)) ** 0.5
+    z = gap / se if se > 0 else 0.0
+    ev.update({"gap_points": round(gap, 2), "se_points": round(se, 2),
+               "z": round(z, 2), "detectable_at_2sigma_points": round(2 * se, 2)})
+    # No power at small n: 2 verdicts per class would otherwise ESTABLISH the
+    # claim. Below the floor the honest answer is that the test cannot see a
+    # correlation, which is unknown -- and unknown is not holds.
+    _MIN_PER_CLASS = 30
+    if min(orig.values()) < _MIN_PER_CLASS:
+        return ClaimResult(
+            "holdout_is_random", UNKNOWN,
+            f"only {min(orig.values())} verdicts in the smaller class "
+            f"(floor {_MIN_PER_CLASS}); the class-balance test has no power "
+            "here, so a correlated dropout would not show up", ev)
+    if z > 2.0:
         return ClaimResult(
             "holdout_is_random", REFUTED,
             f"retention differs by {gap:.1f} points between classes "
-            f"(confirmed {ret['confirmed']:.1%}, rejected {ret['rejected']:.1%}) "
-            "-- dropout is correlated with the label, so this is no longer a "
-            "random sample. Re-draw it from the current detections.", ev)
-    return ClaimResult("holdout_is_random", HOLDS,
-                       f"retention within {gap:.1f} points across classes", ev)
+            f"(confirmed {ret['confirmed']:.1%}, rejected {ret['rejected']:.1%}; "
+            f"{z:.1f} sigma) -- dropout is correlated with the label, so this "
+            "is no longer a random sample. Re-draw it from the current "
+            "detections.", ev)
+    # ⚠️ The pass states WHAT IT COVERS. "within 0.4 points" alone reads as a
+    # tight result even when the sample could not have resolved 12.
+    return ClaimResult(
+        "holdout_is_random", HOLDS,
+        f"retention differs by {gap:.1f} points ({z:.1f} sigma); this sample "
+        f"could have detected a {2 * se:.1f}-point difference", ev)
 
 
 @claim("gate_below_physics",
@@ -179,33 +243,86 @@ def _gate_below_physics(site: Path) -> ClaimResult:
     supplies what that needs."""
     import tomllib
     from ml.inference.solar.thermal.uniform_anomaly import (
-        expected_outage_excess_k, same_frame_gate_for)
+        DEFAULT_SAME_FRAME_EXCESS_K, derated_efficiency,
+        expected_outage_excess_k)
     p = site / "site.toml"
     if not p.is_file():
         return ClaimResult("gate_below_physics", UNKNOWN, "no site.toml")
     cfg = tomllib.load(open(p, "rb"))
-    acq, arr = cfg.get("acquisition", {}) or {}, cfg.get("array", {}) or {}
+    acq = cfg.get("acquisition", {}) or {}
     from tnv.irradiance import resolve_irradiance_w_per_m2
     G = resolve_irradiance_w_per_m2(acq)[0]
     v = acq.get("wind_avg_m_per_s")
-    w, L, S = (arr.get("module_w_dc"), arr.get("module_long_m"),
-               arr.get("module_short_m"))
-    if None in (G, v) or not (w and L and S):
+    # 🔴 THROUGH THE SAME RESOLVERS DETECT USES. The first cut of this
+    # check read `[array].module_w_dc`, `module_long_m` and `module_short_m` --
+    # names that appear in ZERO of 26 site.toml files. The real keys are
+    # `[loss_model].module_w_dc` and `[array].module_width_m` /
+    # `module_length_m`, and dims resolve through a module DATASHEET when
+    # `module_model` is declared.
+    #
+    # So the claim could never return anything but `unknown`, while printing
+    # "site does not supply irradiance, wind and module geometry" about block
+    # 087 -- the best-documented site here, which supplies all three. A check
+    # that cannot PASS reads exactly like a site with missing data, which is
+    # this platform's own failure generator running in the one module written
+    # to end it. Found by review, not by the check.
+    from tnv.detect import _module_dims_from_cfg
+    dims = _module_dims_from_cfg(cfg, site)
+    w = ((cfg.get("loss_model", {}) or {}).get("module_w_dc")
+         or (cfg.get("array", {}) or {}).get("module_w_dc"))
+    # 🔴 A WIND OF EXACTLY 0.0 IS THE UNFILLED DEFAULT, NOT A MEASUREMENT.
+    # `0.0 is not None`, so it sailed through the guard below -- and it is the
+    # single most FAVOURABLE input this arithmetic takes, because U = 25 + 6.84v
+    # is minimised at v=0 and the expected excess is therefore maximised. Six
+    # site.toml files carry it under a comment reading "FILL THESE AT THE SITE".
+    # Rebuilding #612 (`0 m/s -- PASS` printed for a measurement IEC REQUIRES)
+    # inside the module written to prevent #612 is not a risk worth carrying for
+    # the rare genuinely dead-calm flight; that flight can say so by recording
+    # any nonzero value, and until it does the honest status is unknown.
+    if v is not None and float(v) == 0.0:
+        v = None
+    if None in (G, v) or not dims or not w:
         return ClaimResult(
             "gate_below_physics", UNKNOWN,
-            "site does not supply irradiance, wind and module geometry, so the "
-            "gate falls back to the flat constant derived at another site",
-            {"G": G, "wind": v, "module_w_dc": w})
-    eta = float(w) / (float(L) * float(S) * 1000.0)
+            "site does not supply irradiance, a nonzero measured wind and "
+            "module geometry, so the gate falls back to the flat constant "
+            "derived at another site",
+            {"G": G, "wind": v, "module_w_dc": w, "module_dims": dims})
+    S, L = dims                      # (width_m, length_m)
+    # ⚠️ DERATED, and the choice is stated because it decides the answer.
+    # nameplate/area is the STC efficiency, ~13% high; at G=982 it says the
+    # 3.0 K constant sits below physics right across the 5.0-5.9 m/s band while
+    # the derated figure says it sits ABOVE. Erring high here would print
+    # `holds` at exactly the wind `uniform_anomaly`'s own docstring names as
+    # the point where a real outage starts falling under the constant.
+    eta_stc = float(w) / (float(L) * float(S) * 1000.0)
+    eta = derated_efficiency(eta_stc)
     exp = expected_outage_excess_k(float(G), float(v), eta)
-    gate, warn = same_frame_gate_for(float(G), float(v), eta)
-    ev = {"expected_outage_k": round(exp, 2), "gate_k": round(gate, 2),
+    # 🔴 THE GATE THE PIPELINE ACTUALLY APPLIES, not the one it could derive.
+    # `same_frame_gate_for` has NO production caller at HEAD -- `tnv/detect.py`
+    # calls `find_uniform_anomalies` without a `same_frame_excess`, so the flat
+    # constant is what runs. Reporting the derived value here would assert a
+    # mitigation that never executes, and its "Gate lowered to 2.66 K" wording
+    # would assert it in so many words: the #590/#608/#612 fabrication pattern,
+    # in the audit tool. It would also be unfalsifiable -- the derived gate is
+    # below `expected` BY CONSTRUCTION, so the sentence could never fail.
+    gate = DEFAULT_SAME_FRAME_EXCESS_K
+    ev = {"expected_outage_k": round(exp, 2), "gate_k": gate,
+          "gate_source": "DEFAULT_SAME_FRAME_EXCESS_K (flat; "
+                         "same_frame_gate_for has no production caller)",
+          "eta_stc": round(eta_stc, 4), "eta_derated": round(eta, 4),
           "wind_m_s": v, "irradiance": G}
-    if warn:
-        return ClaimResult("gate_below_physics", REFUTED, warn, ev)
+    if gate > exp:
+        return ClaimResult(
+            "gate_below_physics", REFUTED,
+            f"the flat {gate} K gate EXCEEDS the {exp:.2f} K a full outage "
+            f"produces here (G={float(G):.0f} W/m2, wind={float(v):.2f} m/s, "
+            f"eta {eta:.4f} derated). A real outage is rejected by the "
+            "constant. `same_frame_gate_for` computes the site's own gate but "
+            "nothing calls it -- wire it into `find_uniform_anomalies`.", ev)
     return ClaimResult("gate_below_physics", HOLDS,
-                       f"gate {gate:.2f} K below the {exp:.2f} K a full outage "
-                       "produces here", ev)
+                       f"the flat {gate} K gate is below the {exp:.2f} K a "
+                       "full outage produces here", ev)
 
 
 @claim("labels_carry_their_grid",
@@ -215,6 +332,7 @@ def _labels_carry_grid(site: Path) -> ClaimResult:
     unstamped verdict is admitted UNGATED — the guard cannot run, and "no
     verdicts refused" reads as "the grids agree" when it means "nobody asked".
     Measured 2026-09-01: 622 of 1,277 in exactly that state."""
+    import tomllib
     p = site / "review_queue" / "adjudications.json"
     if not p.is_file():
         return ClaimResult("labels_carry_their_grid", UNKNOWN,
@@ -222,8 +340,35 @@ def _labels_carry_grid(site: Path) -> ClaimResult:
     adj = json.loads(p.read_text(encoding="utf-8"))["adjudications"]
     with_mod = [v for v in adj.values() if v.get("module_id")]
     bare = [v for v in with_mod if not v.get("crop_grid_version")]
+    # 🔴 STAMPED IS NOT AGREED, AND THE CONSUMER CHECKS AGREEMENT. The first
+    # cut asserted only that the field was PRESENT. But
+    # `train_artifact_rejector.py` skips a verdict whose stamp does not equal
+    # the CURRENT grid (`skipped["stale_crop_grid"]`), so a site whose 1,274
+    # verdicts all carry the pre-correction `dims:1.130x2.280` while the site
+    # now resolves `dims:1.002x2.008+gsd:...` reported `holds -- all 1274
+    # stamped` while the trainer skipped 1,274 of 1,274 and returned `n=0`.
+    # The stamp exists so the guard can RUN; a claim that never checks the
+    # guard PASSES is the same check-that-cannot-fail this module exists for.
+    # The current grid is computable from the same site.toml already open.
+    current = None
+    cfgp = site / "site.toml"
+    if cfgp.is_file():
+        try:
+            from tnv.detect import (_gsd_calibration_from_cfg,
+                                    _module_dims_from_cfg, _module_gap_from_cfg)
+            from ml.inference.solar.thermal.module_crops import crop_grid_version
+            cfg = tomllib.load(open(cfgp, "rb"))
+            current = crop_grid_version(_module_dims_from_cfg(cfg, site),
+                                        _gsd_calibration_from_cfg(cfg),
+                                        _module_gap_from_cfg(cfg))
+        except Exception:
+            current = None
+    stale = ([v for v in with_mod
+              if v.get("crop_grid_version")
+              and v["crop_grid_version"] != current] if current else [])
     ev = {"total": len(adj), "with_module_id": len(with_mod),
-          "unstamped": len(bare)}
+          "unstamped": len(bare), "current_grid": current,
+          "stamped_stale": len(stale)}
     if not with_mod:
         return ClaimResult("labels_carry_their_grid", UNKNOWN,
                            "no verdict carries a module_id", ev)
@@ -233,8 +378,22 @@ def _labels_carry_grid(site: Path) -> ClaimResult:
             f"{len(bare)} of {len(with_mod)} verdicts carry a module_id with no "
             "crop_grid_version -- those joins are admitted UNGATED. Run "
             "scripts/rekey_adjudications_to_new_grid.py --apply", ev)
+    if current is None:
+        return ClaimResult(
+            "labels_carry_their_grid", UNKNOWN,
+            f"all {len(with_mod)} carry a stamp, but the site's CURRENT grid "
+            "could not be resolved, so whether those stamps still match it is "
+            "unchecked -- and a stamp nobody compares is not a guard", ev)
+    if stale:
+        return ClaimResult(
+            "labels_carry_their_grid", REFUTED,
+            f"{len(stale)} of {len(with_mod)} verdicts are stamped with a grid "
+            f"the site no longer uses (current {current}). The trainer SKIPS "
+            "every one of them, reporting a clean run over a corpus it never "
+            "read. Run scripts/rekey_adjudications_to_new_grid.py --apply", ev)
     return ClaimResult("labels_carry_their_grid", HOLDS,
-                       f"all {len(with_mod)} stamped", ev)
+                       f"all {len(with_mod)} stamped, and all on the current "
+                       f"grid ({current})", ev)
 
 
 @claim("irradiance_is_traceable",
@@ -249,33 +408,106 @@ def _irradiance_traceable(site: Path) -> ClaimResult:
     p = site / "site.toml"
     if not p.is_file():
         return ClaimResult("irradiance_is_traceable", UNKNOWN, "no site.toml")
+    from tnv.irradiance import irradiance_cal_staleness
     cfg = tomllib.load(open(p, "rb"))
     acq = cfg.get("acquisition", {}) or {}
-    if resolve_irradiance_w_per_m2(acq)[0] is None:
+    G = resolve_irradiance_w_per_m2(acq)[0]
+    # ⚠️ `is None` was the whole guard, so the unfilled 0.0 that four
+    # acme-energy sites carry counted as "irradiance recorded" and this check
+    # would certify the traceability of a 0 W/m2 reading.
+    if G is None or float(G) <= 0.0:
         return ClaimResult("irradiance_is_traceable", UNKNOWN,
-                           "no irradiance recorded at all")
-    prov, gaps = irradiance_traceability(
-        acq, (cfg.get("flight", {}) or {}).get("date"))
+                           "no usable irradiance recorded at all",
+                           {"irradiance_w_per_m2": G})
+    flight_date = (cfg.get("flight", {}) or {}).get("date")
+    prov, gaps = irradiance_traceability(acq, flight_date)
     if gaps:
         return ClaimResult("irradiance_is_traceable", REFUTED,
                            "missing " + ", ".join(gaps), {"gaps": gaps})
-    return ClaimResult("irradiance_is_traceable", HOLDS, prov)
+    # 🔴 `irradiance_traceability` returns `gaps == []` for a STALE and for an
+    # UNPARSEABLE calibration date -- it encodes both in the provenance STRING,
+    # because its consumers print that string. Branching on `gaps` alone
+    # therefore reported `holds` on an instrument eight years past its 730-day
+    # interval, and on a date reading "soon". This claim exists for the moment
+    # someone signs an IEC TS 62446-3 conformance statement; `holds` there is a
+    # signature on an uncalibrated measurement.
+    stale = irradiance_cal_staleness(acq, flight_date)
+    ev = {"provenance": prov, "calibration_stale": stale,
+          "flight_date": flight_date}
+    if stale is None:
+        return ClaimResult(
+            "irradiance_is_traceable", UNKNOWN,
+            f"{prov} -- the calibration date cannot be read, so its age is "
+            "unknown, and an unreadable date is not a fresh one", ev)
+    if stale:
+        return ClaimResult(
+            "irradiance_is_traceable", REFUTED,
+            f"{prov} -- past the calibration interval. The reading is not "
+            "traceable to an in-date instrument and must not carry an IEC "
+            "conformance claim.", ev)
+    return ClaimResult("irradiance_is_traceable", HOLDS, prov, ev)
 
 
 # --------------------------------------------------------------------------- #
 
+#: Every claim this module is supposed to run. Asserted, not documented.
+#:
+#: 🔴 Without it a SHRINKING audit is silent. `check_all` iterates a registry
+#: built by import-time decorators, so a refactor that splits the claims across
+#: modules and fails to import one of them drops that claim, reports on the
+#: rest, and exits 0 -- zero-of-zero reading as all-clear, in the module whose
+#: one rule is that "we could not check" must never read as "we checked".
+_EXPECTED_CLAIMS = frozenset({
+    "crop_cache_joins", "holdout_is_random", "gate_below_physics",
+    "labels_carry_their_grid", "irradiance_is_traceable",
+})
+
+
 def check_all(site: Path, crop_dir: "Path | None" = None,
               holdout: "Path | None" = None) -> "list[ClaimResult]":
-    extra = {"crop_cache_joins": (crop_dir,), "holdout_is_random": (holdout,)}
+    registered = {name for name, _, _ in _REGISTRY}
+    missing = _EXPECTED_CLAIMS - registered
+    if missing:
+        raise RuntimeError(
+            f"claims missing from the registry: {sorted(missing)}. A claim that "
+            "does not run cannot fail, and a shorter report is not a better one.")
+    # ⚠️ BOUND BY PARAMETER NAME, NOT BY CLAIM NAME. The first cut kept a
+    # `{claim_name: (positional args)}` table, so renaming a claim dropped its
+    # argument silently: `extra.get(name, ())` yields `()`, the check runs with
+    # the default, and a user who passed `--holdout` is told "no --holdout
+    # given" -- a real input discarded, reported as a missing one. Binding on
+    # the signature makes the table impossible to desynchronise, and the
+    # assertion below turns the remaining case (a claim asking for something
+    # `main()` cannot supply, which would otherwise run at its default forever)
+    # into an import-time-loud failure instead of a permanent quiet `unknown`.
+    import inspect
+    supplied = {"crop_dir": crop_dir, "holdout": holdout}
     out = []
     for name, says, fn in _REGISTRY:
+        params = [p.name for p in inspect.signature(fn).parameters.values()
+                  if p.name != "site"
+                  and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+        unknown_params = [p for p in params if p not in supplied]
+        if unknown_params:
+            raise RuntimeError(
+                f"claim {name!r} asks for {unknown_params}, which check_all "
+                "cannot supply -- it would run at its default and report a "
+                "missing input that was never asked for.")
         try:
-            out.append(fn(site, *extra.get(name, ())))
+            out.append(fn(site, **{k: v for k, v in supplied.items()
+                                   if k in params}))
         except Exception as exc:      # a broken check is UNKNOWN, never HOLDS
             out.append(ClaimResult(name, UNKNOWN,
                                    f"the check itself raised: {exc!r}"))
         out[-1].evidence.setdefault("says", says)
     return out
+
+
+def as_dicts(res: "list[ClaimResult]") -> list:
+    """JSON-safe rows. ``ok`` is INCLUDED: `r.__dict__` omits it because it is a
+    property, and a consumer left to re-derive it writes `status != "refuted"`
+    -- the exact inversion this module exists to prevent."""
+    return [{**r.__dict__, "ok": r.ok} for r in res]
 
 
 def main() -> int:
@@ -286,17 +518,21 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     res = check_all(a.site_dir.resolve(), a.crop_dir, a.holdout)
-    if a.json:
-        print(json.dumps([r.__dict__ for r in res], indent=2, default=str))
-    else:
-        mark = {HOLDS: "  holds ", REFUTED: "REFUTED ", UNKNOWN: "unknown "}
-        for r in res:
-            print(f"{mark[r.status]} {r.name}")
-            print(f"          {r.evidence.get('says','')}")
-            print(f"          -> {r.detail}")
     bad = [r for r in res if not r.ok]
+    if a.json:
+        # ⚠️ NOTHING ELSE ON STDOUT. The summary line used to print outside this
+        # branch, so `json.load(stdout)` raised "Extra data" and the
+        # machine-readable path -- the one CI would take -- was unusable.
+        print(json.dumps(as_dicts(res), indent=2, default=str))
+        return 1 if bad else 0
+    mark = {HOLDS: "  holds ", REFUTED: "REFUTED ", UNKNOWN: "unknown "}
+    for r in res:
+        print(f"{mark[r.status]} {r.name}")
+        print(f"          {r.evidence.get('says','')}")
+        print(f"          -> {r.detail}")
     if bad:
-        print(f"\n{len(bad)} of {len(res)} claim(s) not established "
+        print()
+        print(f"{len(bad)} of {len(res)} claim(s) not established "
               "(unknown counts -- see the module docstring).")
     return 1 if bad else 0
 

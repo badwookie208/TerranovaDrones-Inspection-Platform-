@@ -155,6 +155,25 @@ def irradiance_traceability(acq: dict,
     return prov, []
 
 
+def irradiance_cal_staleness(acq: dict, flight_date: "str | None" = None):
+    """``True`` stale / ``False`` in date / ``None`` unknown -- as a VALUE.
+
+    🔴 :func:`irradiance_traceability` encodes staleness in its provenance
+    STRING and returns ``gaps == []`` either way, because its consumers print
+    the string. A caller that branches on ``gaps`` therefore reads an
+    eight-year-expired calibration as fully traceable -- the failure path
+    producing the value that means fine. This is the same fact as a value, so
+    a check can refuse on it.
+
+    ``None`` is not ``False``: an unparseable calibration date is not a fresh
+    one, and a caller must say so rather than omit the qualifier.
+    """
+    cal = str(acq.get("irradiance_cal_date") or "").strip()
+    if not cal:
+        return None
+    return _cal_is_stale(cal, flight_date)
+
+
 def _cal_is_stale(cal_date: str, flight_date: "str | None"):
     """True/False, or None when either date cannot be read.
 

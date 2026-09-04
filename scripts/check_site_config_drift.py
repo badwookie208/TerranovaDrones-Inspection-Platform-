@@ -40,8 +40,14 @@ from pathlib import Path
 
 #: Fields that describe PHYSICAL HARDWARE, so segments of one block must agree
 #: and different blocks generally should not.
-_HARDWARE_FIELDS = ("module_w_dc", "capacity_mw", "module_long_m",
-                    "module_short_m", "module_gap_m", "gsd_calibration")
+#: 🔴 THESE NAMES MUST MATCH THE FILES. The first cut listed
+#: `module_long_m` / `module_short_m`, which appear in ZERO of 26 site.toml
+#: files -- the real keys are `module_width_m` / `module_length_m`. So the
+#: checker whose own headline example is "module_w_dc = 400 in thirteen files"
+#: COULD NOT SEE THAT FIELD, and shipped inert against the exact drift it was
+#: built for. Found by review 2026-09-04, not by the checker.
+_HARDWARE_FIELDS = ("module_w_dc", "capacity_mw", "module_length_m",
+                    "module_width_m", "module_gap_m", "gsd_calibration")
 
 #: A block key from a site directory name: `permian-block072-seg2-2026-07-31`
 #: and `permian-block072-2026-07-31` are the same hardware.
@@ -54,7 +60,8 @@ def block_key(site_dir: Path) -> "str | None":
 
 
 def _get(cfg: dict, field: str):
-    for table in ("array", "site", "acquisition", "detect"):
+    # `loss_model` included: `module_w_dc` lives there, not in `[array]`.
+    for table in ("array", "site", "acquisition", "detect", "loss_model"):
         v = (cfg.get(table) or {}).get(field)
         if v is not None:
             return v
