@@ -72,13 +72,26 @@ own RTK article is scoped to engineering/volumetric work and states non-RTK is
 requirements contain zero occurrences of "accuracy", "RTK", "GCP" or "position".
 See [`frame-offset-refuted-2026-09-01.md`](frame-offset-refuted-2026-09-01.md).
 
-**2. Our IEC irradiance gate is a SALEABLE ADD-ON, not a cost.** SiteMark
-publishes its own IEC non-compliance — 35 m flights at 4.5 cm/px where IEC wants
-3 cm/px — and uses **Solargis satellite data** for irradiance, temperature and
-wind rather than measuring on site. Measured irradiance is sold as a paid
-"Irradiance product add-on: assurance that the data is acquired at 600 W/m²,
-verified using a handheld device." Our pyranometer-gated path is not table
-stakes; the market charges extra for it. ⇒ `pricing` should look at this.
+**2. Our IEC irradiance gate is a SALEABLE ADD-ON, not a cost** — and the
+market precedent is STRONGER than first written. SiteMark sells the measurement
+as a paid add-on: *"Irradiance product add-on: assurance that the data is
+acquired at 600 W/m², verified using a handheld device"*
+([Thermography vs Pro](https://support.sitemark.com/en/articles/4315821-solar-thermography-vs-solar-thermography-pro)).
+
+⚠️ **CORRECTED same day.** This section first said SiteMark "publishes its own
+IEC non-compliance". They do better than that: they **sell IEC conformance as an
+upgrade tier**, pricing thermal GSD at *"5.5cm per pixel at panel level, 3cm if
+doing an IEC or Commissioning inspection, or 15cm when doing Thermography
+Lite"*, and their blog offers *"fly at 23 meters to comply with the 3cm/pix
+resolution"*. **They name IEC and Commissioning in the same breath** — which
+validates the wedge rather than merely leaving room for it.
+
+⛔ **AND DO NOT BUILD A SALES LINE ON "they use satellite, we measure".** Their
+own two pages contradict each other: the blog says *"Sitemark uses satellite data
+from Solargis or onsite pyranometer data"*, the weather article says *"Weather
+data from satellite sources is not supported yet."* Build on the uncontested
+fact instead: **they charge extra for the handheld measurement; we take it on
+every flight.**
 
 **3. The money column is an ORDINAL, and the market says so out loud.** SiteMark
 on its own loss figures: they "should not be used to predict accurate energy
