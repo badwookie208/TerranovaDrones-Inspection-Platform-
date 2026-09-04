@@ -441,6 +441,25 @@ class AcquisitionPanel(IntakePanelBase):
         self._nuc_date_edit.setPlaceholderText("YYYY-MM-DD")
         self._nuc_date_edit.textChanged.connect(self._field_changed)
 
+        # 🔴 The PYRANOMETER's traceability, beside the camera's. The
+        # irradiance READING has been captured since the beginning and the
+        # instrument behind it never was -- so `check_acquisition` warned on
+        # every GUI-created site about fields the GUI had no box for.
+        self._irr_instrument_edit = QLineEdit(cal_card)
+        self._irr_instrument_edit.setObjectName("intakeIrrInstrumentEdit")
+        self._irr_instrument_edit.setPlaceholderText("Apogee MP-100")
+        self._irr_instrument_edit.textChanged.connect(self._field_changed)
+
+        self._irr_cert_edit = QLineEdit(cal_card)
+        self._irr_cert_edit.setObjectName("intakeIrrCertEdit")
+        self._irr_cert_edit.setPlaceholderText("MP100-88213")
+        self._irr_cert_edit.textChanged.connect(self._field_changed)
+
+        self._irr_cal_date_edit = QLineEdit(cal_card)
+        self._irr_cal_date_edit.setObjectName("intakeIrrCalDateEdit")
+        self._irr_cal_date_edit.setPlaceholderText("YYYY-MM-DD")
+        self._irr_cal_date_edit.textChanged.connect(self._field_changed)
+
         cal_form.addRow("Emissivity", self._emissivity_spin)
         cal_form.addRow("Relative humidity", self._rh_spin)
         cal_form.addRow("Atmospheric pressure", self._pressure_spin)
@@ -448,6 +467,9 @@ class AcquisitionPanel(IntakePanelBase):
         cal_form.addRow("Sensor calibration ID", self._sensor_cal_id_edit)
         cal_form.addRow("Sensor calibration date", self._cal_date_edit)
         cal_form.addRow("Last NUC (UTC date)", self._nuc_date_edit)
+        cal_form.addRow("Pyranometer", self._irr_instrument_edit)
+        cal_form.addRow("Pyranometer cal. certificate", self._irr_cert_edit)
+        cal_form.addRow("Pyranometer cal. date", self._irr_cal_date_edit)
         cal_card_layout.addLayout(cal_form)
 
         self._cal_warning_label = QLabel("", cal_card)
@@ -713,6 +735,9 @@ class AcquisitionPanel(IntakePanelBase):
         self._distance_spin.setValue(float(draft.distance_to_target_m))
         self._sensor_cal_id_edit.setText(draft.sensor_calibration_id)
         self._cal_date_edit.setText(draft.calibration_date_utc)
+        self._irr_instrument_edit.setText(draft.irradiance_instrument)
+        self._irr_cert_edit.setText(draft.irradiance_cal_cert_id)
+        self._irr_cal_date_edit.setText(draft.irradiance_cal_date)
         self._nuc_date_edit.setText(draft.nuc_last_done_utc)
         self._refresh_chart()
         self._refresh_calibration_warning()
@@ -908,6 +933,9 @@ class AcquisitionPanel(IntakePanelBase):
         draft.distance_to_target_m = float(self._distance_spin.value())
         draft.sensor_calibration_id = self._sensor_cal_id_edit.text().strip()
         draft.calibration_date_utc = self._cal_date_edit.text().strip()
+        draft.irradiance_instrument = self._irr_instrument_edit.text().strip()
+        draft.irradiance_cal_cert_id = self._irr_cert_edit.text().strip()
+        draft.irradiance_cal_date = self._irr_cal_date_edit.text().strip()
         draft.nuc_last_done_utc = self._nuc_date_edit.text().strip()
 
     # ------------------------------------------------------------------
