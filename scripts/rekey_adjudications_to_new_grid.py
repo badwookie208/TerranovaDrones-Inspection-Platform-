@@ -185,6 +185,10 @@ def rekey(site_dir: Path, frames_dir: Path, apply: bool,
             "ambiguous": 0, "outside": 0, "frame_unreadable": 0,
             "no_frame_id": 0, "applied": False}
     new_keys: dict = {}
+    #: Every verdict whose position was successfully re-derived on the new
+    #: grid, whether or not its key CHANGED. Both get the stamp; only the
+    #: changed ones get a new `module_id`.
+    on_grid: set = set()
 
     for n, (name, dids) in enumerate(sorted(by_frame.items()), 1):
         path = frames_dir / name
@@ -215,6 +219,18 @@ def rekey(site_dir: Path, frames_dir: Path, apply: bool,
                 stat["no_frame_id"] += 1
                 continue
             key = f"{frame_id}:{hits[0].module_key}"
+            # 🔴 BOTH BRANCHES ARE ON THE NEW GRID. A verdict whose position
+            # re-derives to the SAME key is not a skip -- it is a POSITIVE
+            # result: the module did not move, so the old key is already
+            # correct. It still needs the grid STAMP, because without one
+            # `grid_join_decision` reads it as UNGATED and admits it with no
+            # check, which is the state this whole script exists to leave.
+            #
+            # Measured 2026-09-04: the first apply stamped 713 of 1251 and left
+            # the 538 "unchanged" ones bare -- a partial migration that reported
+            # success. Found by diffing the written file rather than trusting
+            # the script's own summary.
+            on_grid.add(did)
             if key == adj[did].get("module_id"):
                 stat["unchanged"] += 1
             else:
@@ -224,7 +240,9 @@ def rekey(site_dir: Path, frames_dir: Path, apply: bool,
             print(f"  [{n}/{len(by_frame)}] rekeyed={stat['rekeyed']} "
                   f"unchanged={stat['unchanged']}", flush=True)
 
-    if not apply or not new_keys:
+    # `on_grid`, not `new_keys`: a run where every key happened to be unchanged
+    # still has stamping to do.
+    if not apply or not on_grid:
         return stat
     # 🔴 A partial run is the dangerous outcome, not the safe one. If 30% of
     # frames are unreadable — an unmounted card is enough — this would re-key the
@@ -245,8 +263,7 @@ def rekey(site_dir: Path, frames_dir: Path, apply: bool,
 
     snapshot = copy.deepcopy(adj)
     updated = {k: dict(v) for k, v in adj.items()}
-    for did, key in new_keys.items():
-        updated[did]["module_id"] = key
+    for did in on_grid:
         # 🔴 STAMP THE GRID THE NEW KEY BELONGS TO. Without it a perfectly
         # re-keyed verdict still reads STALE -- the position moved and nothing
         # recorded where it moved TO, so `grid_join_decision` refuses it exactly
@@ -254,6 +271,8 @@ def rekey(site_dir: Path, frames_dir: Path, apply: bool,
         # the script could migrate every key correctly and change nothing about
         # whether the verdicts could be used.
         updated[did]["crop_grid_version"] = new_grid
+        if did in new_keys:
+            updated[did]["module_id"] = new_keys[did]
 
     # ⛔ VERIFY IN MEMORY, BEFORE ANYTHING IS WRITTEN. An earlier version of this
     # script saved first and checked afterwards, while its own docstring claimed
