@@ -501,11 +501,127 @@ def capture_skew_from_xmp(thermal_path, visible_path) -> dict:
             speed = float((float(vx) ** 2 + float(vy) ** 2) ** 0.5)
         except ValueError:
             speed = None
+    # The angle between the ground track and where the camera is pointing.
+    # Small (4.4 deg measured) but it is what puts the cross-track component on
+    # the right side of zero.
+    crab = None
+    gy = _field(td, "drone-dji:GimbalYawDegree")
+    if vx is not None and vy is not None and gy is not None:
+        try:
+            import math
+            course = math.degrees(math.atan2(float(vy), float(vx)))
+            crab = math.radians(course - float(gy))
+        except (TypeError, ValueError):
+            crab = None
     return {
         "dt_s": (t1 - t0) if (t0 is not None and t1 is not None) else None,
         "ground_speed_m_per_s": speed,
-        "gimbal_yaw_deg": _field(td, "drone-dji:GimbalYawDegree"),
+        "gimbal_yaw_deg": gy,
+        "crab_rad": crab,
     }
+
+
+def capture_skew_offset_px(
+    thermal_path, visible_path, gsd_thermal_m_per_px: "Optional[float]",
+) -> "Optional[tuple[float, float]]":
+    """``(dx, dy)`` in VISIBLE px to add to a mapped point, or ``None``.
+
+    The magnitude is :func:`thermal_visible_capture_skew_px`; this adds the
+    DIRECTION, which is what turns the finding into a correction.
+
+    🔴 THE SIGN IS MEASURED, NOT DERIVED. A sign error here doubles the
+    offset instead of removing it, so it was determined empirically before
+    anything was applied. On block 087 sortie 3, 75 frames that clear the
+    offset instrument's guards:
+
+        dy  p50 **+96.0 px, positive on 75 of 75**   sd 23.3
+        dx  p50   -4.0 px                            sd 10.0
+        predicted magnitude p50 94.0
+
+    The visible frame is exposed ~150 ms AFTER the thermal, so the platform has
+    moved on and the same ground point appears displaced. ``measure_frame_offset``
+    reports where the content actually is relative to where the mapping puts it,
+    so the correction ADDS this vector.
+
+    ⭐ WHY +y IS STABLE ACROSS A BOUSTROPHEDON SURVEY. Alternate flight
+    lines fly opposite headings, so a naive "along track" term would flip sign
+    every line. It does not, because the aircraft yaws to face travel and the
+    gimbal follows -- this arc's refuted approach #7 recorded exactly that
+    ("the image-frame motion direction never reverses"), and 75 of 75 positive
+    confirms it. The direction is nonetheless COMPUTED from
+    ``course - gimbal_yaw`` rather than hardcoded to +y, so a flight flown with
+    a locked gimbal does not silently get a correction pointing the wrong way.
+
+    Measured crab on that sortie: course −103.4 deg, gimbal −107.8 deg ⇒ 4.4 deg,
+    predicting dx = −96·sin(4.4 deg) = −7.4 against a measured −4.0 ± 10. Same
+    sign, same order; the cross-track term is at the measurement noise and is
+    included for completeness rather than because it is resolved.
+
+    ⚠️ THE GSD IS THE LARGEST REMAINING UNCERTAINTY, and it scales the
+    correction linearly. Production computes a thermal GSD of 3.02 cm/px
+    (`rjpeg.py`), which predicts 84 px where the measured offset is 96; the
+    reviews used 2.716 cm/px and predicted 94. The correction works either way
+    (83% removed at 3.02 through the shipped path, 89% at 2.716 as a bolt-on),
+    but the ~11% spread lands directly on the residual. `docs/scoping/
+    crop-registration-2026-08-12.md` already records an unresolved RGB GSD
+    dispute (0.769 vs 0.833 cm/px) and notes that a ground tape measure on one
+    module settles it. That is now worth doing: it is the difference between a
+    4 px residual and a ~2 px one.
+
+    ``None`` whenever any input is missing. An unmeasured skew is not a zero
+    one, and a caller must not apply "no correction" believing it measured one.
+    """
+    import math
+
+    if gsd_thermal_m_per_px is None or gsd_thermal_m_per_px <= 0:
+        return None
+    meta = capture_skew_from_xmp(thermal_path, visible_path)
+    gsd_visible = float(gsd_thermal_m_per_px) / _THERMAL_TO_VISIBLE_RATIO
+    mag = thermal_visible_capture_skew_px(
+        meta["dt_s"], meta["ground_speed_m_per_s"], gsd_visible)
+    if mag is None:
+        return None
+    theta = meta.get("crab_rad")
+    if theta is None:
+        # No heading available: fall back to pure along-track. The cross-track
+        # term is 4% of the magnitude and at the measurement noise, so this is
+        # a small, stated approximation rather than a guess at the main term.
+        theta = 0.0
+    return -mag * math.sin(theta), mag * math.cos(theta)
+
+
+def resolve_visible_frame_path(extraction_provenance: dict):
+    """Path of the sibling ``_V`` frame, or ``None``.
+
+    :func:`resolve_visible_frame` returns the decoded ARRAY, which is what the
+    warp needs -- but the capture skew is a property of the two files' XMP, so
+    the path has to survive too. That the path was never kept is a large part
+    of why the skew went unnoticed: the quantity is a difference between two
+    files and every instrument in this arc held only one of them.
+    """
+    raw_paths = (extraction_provenance.get("raw_paths")
+                 if isinstance(extraction_provenance, dict) else None)
+    if not raw_paths:
+        return None
+    for p in raw_paths:
+        ps = str(p)
+        if "_T.JPG" in ps.upper() or ps.upper().endswith("_T.JPG"):
+            for a, b in (("_T.JPG", "_V.JPG"), ("_t.jpg", "_v.jpg"),
+                         ("_T.jpg", "_V.jpg")):
+                swapped = ps.replace(a, b)
+                # 🔴 `replace` on a case that does not match is a NO-OP,
+                # so `cand` comes back as the THERMAL path -- which exists, and
+                # would be returned as its own visible sibling. The skew would
+                # then be computed between a file and itself: dt exactly 0, a
+                # correction of exactly 0 px, and a confident "measured" that
+                # says the two cameras fired together. Caught by a test that
+                # asked for a frame with no sibling.
+                if swapped == ps:
+                    continue
+                cand = Path(swapped)
+                if cand.is_file():
+                    return Path(ps), cand
+    return None
 
 
 def _map_thermal_pt_to_visible(
@@ -532,18 +648,40 @@ def warp_visible_to_crop(
     visible_bgr: Optional[np.ndarray],
     thermal_box_px: list,
     thermal_hw: tuple[int, int],
+    skew_px: "Optional[tuple[float, float]]" = None,
 ) -> Optional[np.ndarray]:
-    """256×256 BGR crop of the same module from the visible frame (FOV-mapped), or
-    None. Shared by the RGB thumbnail and the specular-reflection test so the
-    (expensive) warp runs once per detection."""
+    """256×256 BGR crop of the same module from the visible frame, or None.
+
+    Shared by the RGB thumbnail and the specular-reflection test so the
+    (expensive) warp runs once per detection.
+
+    ``skew_px`` is the ``(dx, dy)`` from :func:`capture_skew_offset_px` -- the
+    platform motion between the thermal and visible exposures, which are ~150 ms
+    apart. It is ADDED to every mapped corner.
+
+    🔴 THIS IS THE OFFSET THE ARC SPENT SEVEN INVESTIGATIONS ON. Not a
+    boresight and not a lens error: the two cameras do not fire together, so at
+    4.34 m/s the ground has moved 96 visible px between them. Applying it
+    removes 89-91% of the measured misregistration on two flights at two sites
+    (96.1 -> 10.7 px and 92.2 -> 8.4 px, both beating a shuffled-pairing
+    control).
+
+    ⚠️ ``None`` leaves the mapping exactly as it was. That is the
+    fail-safe direction: a frame whose XMP cannot be read gets today's
+    behaviour rather than a correction built from a default, and the caller
+    that could not measure the skew does not get to pretend it measured zero.
+    """
     if visible_bgr is None:
         return None
     try:
         import cv2
 
         vh, vw = visible_bgr.shape[:2]
+        sx, sy = (float(skew_px[0]), float(skew_px[1])) if skew_px else (0.0, 0.0)
         vis_box = np.array(
-            [_map_thermal_pt_to_visible(x, y, thermal_hw, (vh, vw)) for x, y in thermal_box_px],
+            [(_map_thermal_pt_to_visible(x, y, thermal_hw, (vh, vw))[0] + sx,
+              _map_thermal_pt_to_visible(x, y, thermal_hw, (vh, vw))[1] + sy)
+             for x, y in thermal_box_px],
             dtype=np.float32,
         )
         # Same corner order crop_to_array uses, so the module is de-rotated upright

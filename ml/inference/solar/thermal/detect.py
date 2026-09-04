@@ -972,7 +972,9 @@ def _detect_per_module(
         module_crops_from_mask,
     )
     from ml.inference.solar.thermal.crop_thumbnails import (
+        capture_skew_offset_px,
         resolve_visible_frame,
+        resolve_visible_frame_path,
         save_bgr_crop,
         save_thermal_crop,
         warp_visible_to_crop,
@@ -1015,6 +1017,21 @@ def _detect_per_module(
     # the RGB thumbnail AND the reflection gate, so load it whenever the crop path
     # runs (best-effort: None when no _V sibling / not an rjpeg frame).
     visible = resolve_visible_frame(extraction_provenance)
+    # 🔴 THE CAPTURE-TIME SKEW, once per FRAME (it is a property of the
+    # two exposures, not of a module). The thermal and visible cameras do not
+    # fire together -- `drone-dji:UTCAtExposure` differs by a median 150 ms --
+    # so at survey speed the ground has moved ~96 visible px between them.
+    # That is the offset this arc chased through seven investigations, and it
+    # is why it looked like "drift": ground speed collapses at every row-end
+    # turn while the delay varies independently.
+    #
+    # ⚠️ None when the XMP cannot be read, which leaves the mapping
+    # exactly as it was. A frame that cannot be measured gets today's
+    # behaviour rather than a correction assembled from defaults.
+    _skew_px = None
+    _vpair = resolve_visible_frame_path(extraction_provenance)
+    if _vpair is not None:
+        _skew_px = capture_skew_offset_px(_vpair[0], _vpair[1], gsd)
     if not crops:
         # No panels in frame. On this flight that is the honest answer for a
         # large share of frames (21 of 61 hand-labelled ones are bare desert),
@@ -1064,7 +1081,7 @@ def _detect_per_module(
         # Warp the visible crop once (reused by the gates AND the RGB thumbnail).
         # `box` is in FRAME pixels and needs no geometry projection, so this is
         # available before the WGS84 projection below.
-        vis_crop = warp_visible_to_crop(visible, box, (h, w))
+        vis_crop = warp_visible_to_crop(visible, box, (h, w), skew_px=_skew_px)
         # Which pixels of this crop the warp INVENTED. Computed once and shared by
         # every gate below, none of which may vote on made-up content.
         fabricated = fabricated_mask(box, (h, w))

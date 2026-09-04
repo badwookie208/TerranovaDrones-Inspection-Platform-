@@ -95,3 +95,102 @@ def test_unreadable_files_yield_None_rather_than_raising(tmp_path):
     a.write_bytes(b"not a jpeg")
     got = capture_skew_from_xmp(a, tmp_path / "missing.jpg")
     assert got["dt_s"] is None and got["ground_speed_m_per_s"] is None
+
+
+# --------------------------------------------------------------------------- #
+# the correction, wired into the warp                                          #
+# --------------------------------------------------------------------------- #
+
+import numpy as np  # noqa: E402
+
+from ml.inference.solar.thermal.crop_thumbnails import (  # noqa: E402
+    capture_skew_offset_px,
+    resolve_visible_frame_path,
+    warp_visible_to_crop,
+)
+
+_BOX = [[300, 240], [300, 270], [340, 270], [340, 240]]
+
+
+def _frame():
+    v = np.zeros((3000, 4000, 3), np.uint8)
+    v[1400:1600, 1900:2100] = 255      # a bright patch to move off
+    return v
+
+
+def test_the_warp_MOVES_when_a_skew_is_supplied():
+    """The correction has to reach the pixels. A parameter that is accepted and
+    ignored looks exactly like one that is applied."""
+    a = warp_visible_to_crop(_frame(), _BOX, (512, 640))
+    b = warp_visible_to_crop(_frame(), _BOX, (512, 640), skew_px=(-4.0, 96.0))
+    assert a is not None and b is not None
+    assert float(a.mean()) != float(b.mean())
+
+
+def test_NO_skew_leaves_the_mapping_exactly_as_it_was():
+    """⚠️ The fail-safe direction. A frame whose XMP cannot be read must
+    get today's behaviour, not a correction assembled from defaults — and a
+    caller that could not measure the skew must not get to act as though it
+    measured zero."""
+    a = warp_visible_to_crop(_frame(), _BOX, (512, 640))
+    b = warp_visible_to_crop(_frame(), _BOX, (512, 640), skew_px=None)
+    assert np.array_equal(a, b)
+
+
+def test_the_offset_vector_points_ALONG_TRACK_with_dy_POSITIVE():
+    """🔴 THE SIGN, WHICH WAS MEASURED RATHER THAN DERIVED. A sign error
+    here doubles the offset instead of removing it.
+
+    Measured on block 087 sortie 3, 75 frames clearing the offset instrument's
+    guards: dy p50 **+96.0 px, positive on 75 of 75**; dx p50 −4.0 (sd 10.0)
+    against a 4.4° crab between course and gimbal yaw.
+    """
+    import math
+
+    import ml.inference.solar.thermal.crop_thumbnails as CT
+
+    def fake(_t, _v):
+        return {"dt_s": 0.1495, "ground_speed_m_per_s": 4.34,
+                "gimbal_yaw_deg": "-107.8", "crab_rad": math.radians(4.4)}
+
+    real = CT.capture_skew_from_xmp
+    CT.capture_skew_from_xmp = fake
+    try:
+        dx, dy = CT.capture_skew_offset_px("t", "v", 0.0302)
+    finally:
+        CT.capture_skew_from_xmp = real
+    assert dy > 0, "dy must be POSITIVE — 75 of 75 measured frames were"
+    # ⚠️ 84 px at the PRODUCTION thermal GSD (3.02 cm/px, what
+    # `rjpeg.py` computes), against a measured offset of 96. The reviews used
+    # 2.716 cm/px and got 94, which fits better. That ~11% GSD uncertainty
+    # propagates straight into the correction's magnitude and is the largest
+    # remaining term — see the note on `capture_skew_offset_px`.
+    assert dy == pytest.approx(84.4, rel=0.05)
+    assert -20 < dx < 0, "cross-track is small and negative at a +4.4 deg crab"
+    assert abs(dx) < 0.2 * dy, "the cross-track term must not dominate"
+
+
+@pytest.mark.parametrize("gsd", [None, 0.0, -1.0])
+def test_a_missing_or_absurd_gsd_yields_no_correction(gsd):
+    assert capture_skew_offset_px("t", "v", gsd) is None
+
+
+def test_the_visible_SIBLING_PATH_survives_alongside_the_array(tmp_path):
+    """🔑 Why the skew went unnoticed for weeks: it is a DIFFERENCE
+    BETWEEN TWO FILES, and `resolve_visible_frame` returned only the decoded
+    array — the path of the second file was dropped on the floor, so no
+    instrument in this arc ever held both."""
+    t = tmp_path / "DJI_0001_T.JPG"
+    v = tmp_path / "DJI_0001_V.JPG"
+    t.write_bytes(b"x")
+    v.write_bytes(b"y")
+    got = resolve_visible_frame_path({"raw_paths": [str(t)]})
+    assert got is not None
+    assert got[0] == t and got[1] == v
+
+
+def test_no_visible_sibling_yields_None_not_a_guess(tmp_path):
+    t = tmp_path / "DJI_0002_T.JPG"
+    t.write_bytes(b"x")
+    assert resolve_visible_frame_path({"raw_paths": [str(t)]}) is None
+    assert resolve_visible_frame_path({}) is None
