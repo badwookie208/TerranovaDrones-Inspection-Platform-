@@ -152,7 +152,37 @@ def _holdout_is_random(site: Path, holdout: "Path | None") -> ClaimResult:
         return ClaimResult("holdout_is_random", UNKNOWN, "inputs not readable")
     raw = json.loads(holdout.read_text(encoding="utf-8"))
     ids = set(raw.get("ids", raw) if isinstance(raw, dict) else raw)
+    # 🔴 THE MEMBERSHIP KEY IS `module_id`, NOT `detection_id`.
+    # `detection_id` is uuid4 and survives 0 of 102 re-runs, so a holdout keyed
+    # on it is guaranteed to stop matching -- which is the fault this claim
+    # exists to catch, and the claim was committing it in its own join.
+    # Measured 2026-09-04 on the redraw: `adj.get(i)` matched 0 of 600 members
+    # while 114 of them carried a verdict reachable by `module_id`, and the
+    # claim reported "no usable verdicts in the holdout".
+    #
+    # ⚠️ NOT tautological once the holdout is drawn in module_id space.
+    # The question stays falsifiable: a member is RETAINED only if a uniquely
+    # keyed detection exists at its module_id TODAY. Immediately after a draw
+    # that is every member, because the sample was drawn from this corpus -- as
+    # it should be. It starts failing the moment a re-detect stops firing at
+    # those positions, which is exactly the event that killed the last one.
     adj = json.loads(adjp.read_text(encoding="utf-8"))["adjudications"]
+    # 🔴 THE PREFIX, and the check that it IS one. A drawn holdout is
+    # only a random sample while membership is decided by the DRAW. Taking
+    # every member that happens to carry a verdict lets "already labelled"
+    # decide instead -- and on this corpus that is the top-500 by |dT| plus the
+    # top-400 by the model's own score. See `tnv/holdout.py` for the measured
+    # instance: 112 scattered members at a 50.9% real rate against a population
+    # measured at 29.6%.
+    import tnv.holdout as _H
+    _pre = _H.adjudicated_prefix(
+        raw if isinstance(raw, dict) else {"ids": list(raw)},
+        *_H.verdict_index(adj), ambiguous_mods=_H.ambiguous_modules(adj))
+    hold_mods = set(_pre["module_ids"])
+    if not _pre["legacy"]:
+        # Only the prefix counts as the holdout, so the id join below must not
+        # re-admit the scattered remainder through the other key.
+        ids = set(_pre["ids"])
     by_mod: dict = {}
     for d in json.loads(detp.read_text(encoding="utf-8")):
         m = d.get("module_id")
@@ -173,20 +203,72 @@ def _holdout_is_random(site: Path, holdout: "Path | None") -> ClaimResult:
             "holdout_is_random", UNKNOWN,
             "no detection in this corpus carries a module_id, so there is no "
             "re-run-survivable key to test retention against")
-    kept = {"confirmed": 0, "rejected": 0}
-    orig = {"confirmed": 0, "rejected": 0}
+    # The verdict for a member, reached from EITHER key. A pre-2026-09-04
+    # holdout is a bare list of the ids that were current when it was
+    # adjudicated, so `adj` is keyed by them; a drawn holdout carries
+    # module_ids. Both are read, and neither format needs converting.
+    adj_by_mod: dict = {}
+    for _rec in adj.values():
+        _m = _rec.get("module_id")
+        if _m:
+            adj_by_mod.setdefault(_m, []).append(_rec)
+    # ⚠️ AMBIGUOUS VERDICTS ARE DROPPED, NOT PICKED. Two verdicts on one
+    # module cannot be attributed, and choosing one would put a human's
+    # judgement on glass they did not look at -- the same rule the trainer's
+    # loader applies, and it has to be the same rule or the two disagree about
+    # what the holdout contains.
+    adj_by_mod = {m: v[0] for m, v in adj_by_mod.items() if len(v) == 1}
+
+    members: list = []
+    for m in hold_mods:
+        r = adj_by_mod.get(m)
+        if r:
+            members.append((m, r))
     for i in ids:
         r = adj.get(i)
-        if not r or r.get("verdict") not in orig:
+        # Skip one already reached by module_id, so a holdout carrying both
+        # keys does not count a member twice.
+        if r and r.get("module_id") in hold_mods:
+            continue
+        if r:
+            members.append((r.get("module_id"), r))
+
+    kept = {"confirmed": 0, "rejected": 0}
+    orig = {"confirmed": 0, "rejected": 0}
+    for mod, r in members:
+        if r.get("verdict") not in orig:
             continue
         orig[r["verdict"]] += 1
-        if uniq.get(r.get("module_id")) is not None:
+        if mod is not None and uniq.get(mod) is not None:
             kept[r["verdict"]] += 1
+    ev0 = {k: v for k, v in _pre.items() if k not in ("members", "ids",
+                                                     "module_ids")}
+    # ⛔ A member that cannot be keyed or cannot be attributed is not a
+    # holdout member, and reporting on the rest as though it were would be a
+    # smaller audit passing for a complete one.
+    _blocked = (_pre["n_ambiguous_in_prefix"] or 0) + (
+        _pre["n_unkeyable_in_prefix"] or 0)
+    if _blocked:
+        return ClaimResult(
+            "holdout_is_random", REFUTED,
+            f"{_blocked} member(s) inside the prefix cannot be held out -- "
+            f"{_pre['n_ambiguous_in_prefix']} carry more than one verdict on "
+            f"the same module, {_pre['n_unkeyable_in_prefix']} carry no "
+            "module_id. Those would be TRAINED ON while a run reported them "
+            "excluded: " + ", ".join(str(m) for m in _pre["blocked_modules"][:5]),
+            ev0)
     if not sum(orig.values()):
-        return ClaimResult("holdout_is_random", UNKNOWN,
-                           "no usable verdicts in the holdout")
+        n_out = _pre["n_outside_prefix"] or 0
+        return ClaimResult(
+            "holdout_is_random", UNKNOWN,
+            "no usable verdicts at the TOP of the draw yet"
+            + (f" ({n_out} adjudicated member(s) sit further down; those are "
+               "training data, not holdout -- adjudicate from the top)"
+               if n_out else "")
+            + ". A freshly drawn holdout reads this way until it is worked; it "
+              "is not evidence about randomness either way.", ev0)
     ret = {k: (kept[k] / orig[k] if orig[k] else None) for k in orig}
-    ev = {"original": orig, "retained": kept, "retention": ret}
+    ev = {"original": orig, "retained": kept, "retention": ret, **ev0}
     if any(v is None for v in ret.values()):
         return ClaimResult("holdout_is_random", UNKNOWN,
                            "a class is absent from the holdout", ev)
@@ -238,6 +320,19 @@ def _holdout_is_random(site: Path, holdout: "Path | None") -> ClaimResult:
             f"{z:.1f} sigma) -- dropout is correlated with the label, so this "
             "is no longer a random sample. Re-draw it from the current "
             "detections.", ev)
+    # ⚠️ FULL RETENTION IS ITS OWN SENTENCE. At 100% in both classes the
+    # binomial variance is zero, so the line below would report "could have
+    # detected a 0.0-point difference" -- literally true (nothing has dropped
+    # out, so any dropout would be visible) and unreadable as anything but a
+    # bug. A message a reader distrusts is a message that stops being read, and
+    # this is the expected state right after a draw.
+    if kept == orig:
+        return ClaimResult(
+            "holdout_is_random", HOLDS,
+            f"all {sum(orig.values())} adjudicated members still join a "
+            f"uniquely keyed detection ({orig['confirmed']} confirmed, "
+            f"{orig['rejected']} rejected) -- nothing has dropped out, so "
+            "there is no dropout to be correlated with anything", ev)
     # ⚠️ The pass states WHAT IT COVERS. "within 0.4 points" alone reads as a
     # tight result even when the sample could not have resolved 12.
     return ClaimResult(

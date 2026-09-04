@@ -100,10 +100,14 @@ def test_a_label_with_NO_detection_record_is_used_when_supplemented(tmp_path):
                             "delta_t_c": 9.0, "confidence": 0.8,
                             "defect_bbox_crop_px": None, "rgb_thumbnail": None}}
 
-    X, Y, G, ids, skipped = build_dataset(
+    X, Y, G, ids, mods, skipped = build_dataset(
         site, crops, {"F.JPG": 37.0}, supplement)
 
     assert ids == ["ghost"], f"the supplemented label was dropped: {dict(skipped)}"
+    # A supplement record labels a crop the old gate DELETED, so it has no
+    # detection and no module_id. `None` must match no holdout module rather
+    # than matching an empty set by accident -- see `partition_by_holdout`.
+    assert mods == [None]
     assert Y.tolist() == [1], "rejected/ground is an ARTIFACT label"
     assert G.tolist() == ["F.JPG"], (
         "must group by SOURCE FRAME — grouping by detection id would let the "
@@ -120,7 +124,7 @@ def test_without_the_supplement_that_same_label_is_dropped(tmp_path):
     site = _site(tmp_path, {"ghost": {"verdict": "rejected",
                                       "rejection_reason": "ground"}}, [])
 
-    X, Y, G, ids, skipped = build_dataset(site, crops, {"F.JPG": 37.0}, None)
+    X, Y, G, ids, mods, skipped = build_dataset(site, crops, {"F.JPG": 37.0}, None)
 
     assert ids == []
     assert skipped["no_detection_record"] == 1
@@ -265,7 +269,7 @@ def test_main_actually_EXCLUDES_the_holdout_from_the_fitted_model(tmp_path, monk
     # WHOLE corpus — measured: that mutation survived all ten metadata assertions.
     import json as _json
 
-    X, Y, G, ids, _sk = build_dataset(
+    X, Y, G, ids, _mods, _sk = build_dataset(
         site, crops, _json.loads(medians.read_text(encoding="utf-8")))
     idx = [i for i, d in enumerate(ids) if d in set(poison)]
     assert len(idx) == len(poison), "poison rows missing from the rebuilt dataset"

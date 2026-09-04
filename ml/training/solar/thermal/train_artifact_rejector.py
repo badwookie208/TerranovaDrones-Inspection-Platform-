@@ -98,17 +98,45 @@ def derive_suppression_threshold(scores, labels, cost: float) -> float:
     return float(_np.quantile(real, 1.0 - cost))
 
 
-def partition_by_holdout(ids, holdout_ids):
-    """Indices of (train, holdout), given the ids to withhold.
+def partition_by_holdout(ids, holdout_ids, mods=None, holdout_mods=None):
+    """Indices of (train, holdout), given the ids/modules to withhold.
 
     Returns INDICES rather than ids so the caller masks X/Y with them and cannot
     accidentally reorder. The two are disjoint and cover every row - the property
     the threshold's meaning rests on, asserted in
     `tests/test_rejector_trainer_split.py`.
+
+    🔴 TWO KEYS, OR-ed, AND THE DIRECTION OF THE OR IS THE POINT.
+    `ids` are ADJUDICATION KEYS - the `detection_id` frozen at the moment a
+    human judged. `mods` are the `module_id` of the detection each row RESOLVED
+    to. They are different namespaces and after any re-detect they disagree:
+    measured 2026-09-04 on a freshly drawn holdout, the detection_id join
+    matched **0 of 600** members while 114 of them carried a verdict reachable
+    by module_id. Those 114 would have been TRAINED ON, and the run would have
+    printed a normal-looking held-out AUC over a set the model had seen.
+
+    ⚠️ A membership test has two failure directions and they are not
+    symmetric. Failing to recognise a member means it is trained on - silent,
+    and it corrupts the one number the holdout exists to produce. Wrongly
+    withholding a non-member only shrinks the training set, which shows up as a
+    smaller `n` in the run's own output. So this widens: a row is held out if
+    EITHER key matches, never only if both do.
     """
     hold = set(holdout_ids or ())
-    train_idx = [i for i, d in enumerate(ids) if d not in hold]
-    hold_idx = [i for i, d in enumerate(ids) if d in hold]
+    hold_m = set(holdout_mods or ())
+    mods = list(mods or [])
+
+    def _held(i, d):
+        if d in hold:
+            return True
+        # `None` is not a key. A row whose detection carries no module_id can
+        # only be matched by its adjudication key, and an empty `hold_m` must
+        # never match it by accident.
+        m = mods[i] if i < len(mods) else None
+        return m is not None and m in hold_m
+
+    train_idx = [i for i, d in enumerate(ids) if not _held(i, d)]
+    hold_idx = [i for i, d in enumerate(ids) if _held(i, d)]
     return train_idx, hold_idx
 
 
@@ -144,7 +172,12 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
     # median production uses, and substituting it reintroduces the skew silently.
     frame_median = frame_panel_median
 
-    X, Y, G, ids, skipped = [], [], [], [], collections.Counter()
+    # 🔴 `mods` rides beside `ids` because they are DIFFERENT NAMESPACES.
+    # `ids` is the adjudication key; `mods` is the module_id of the detection
+    # the row resolved to. The holdout is defined in the second, because the
+    # first does not survive a re-detect. Returning only `ids` is what let a
+    # holdout leak into training.
+    X, Y, G, ids, mods, skipped = [], [], [], [], [], collections.Counter()
     for did, rec in adj.items():
         y = _label(rec)
         if y is None:
@@ -197,7 +230,13 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
             confidence=d.get("confidence"),
         ))
         Y.append(y); G.append(fn or did); ids.append(did)
-    return np.array(X), np.array(Y), np.array(G), ids, skipped
+        # From the RESOLVED detection, not from the verdict: the verdict's
+        # module_id is what the operator saw, the detection's is where this
+        # row's features actually came from, and the holdout was drawn over the
+        # latter. A supplement record has neither, and `None` correctly matches
+        # no holdout module.
+        mods.append(d.get("module_id"))
+    return np.array(X), np.array(Y), np.array(G), ids, mods, skipped
 
 
 def main(argv):
@@ -219,11 +258,70 @@ def main(argv):
     if supplement is not None:
         supplement = supplement.get("records", supplement)
         print(f"supplement: {len(supplement)} label(s) carrying no detection record")
-    holdout_ids = set()
+        _n_supplement_asked = len(supplement)
+    else:
+        _n_supplement_asked = 0
+    holdout_ids, holdout_mods = set(), set()
     if "--holdout-ids" in opts:
-        raw = json.loads(opts["--holdout-ids"].read_text(encoding="utf-8"))
-        holdout_ids = set(raw.get("ids", raw) if isinstance(raw, dict) else raw)
-        print(f"holdout: {len(holdout_ids)} id(s) EXCLUDED from training")
+        # 🔴 THE FULLY-ADJUDICATED PREFIX, NOT EVERY LABELLED MEMBER.
+        # Taking every drawn member that happens to carry a verdict makes
+        # holdout membership depend on WHETHER A LABEL ALREADY EXISTED -- and
+        # this corpus was built from the top-500 by |dT| and the top-400 by the
+        # model's own score, so that is a selected set. Measured 2026-09-04 on
+        # the first run of this very redraw: 112 scattered labelled members,
+        # real rate 50.9% against a population measured at 29.6%, scored as a
+        # clean `held-out n=114 AUC 0.855` with a threshold derived from it.
+        # See `tnv/holdout.py`.
+        import tnv.holdout as _H
+        _doc = _H.load(opts["--holdout-ids"])
+        _adj_all = json.loads(
+            (site_dir / "review_queue/adjudications.json").read_text(
+                encoding="utf-8"))["adjudications"]
+        _pre = _H.adjudicated_prefix(_doc, *_H.verdict_index(_adj_all),
+                                     ambiguous_mods=_H.ambiguous_modules(_adj_all))
+        if _pre["legacy"]:
+            holdout_ids = set(_doc.get("ids") or ())
+            print(f"holdout: {len(holdout_ids)} id(s) (legacy bare list; no "
+                  "draw order, so no prefix to take) EXCLUDED from training")
+        else:
+            holdout_ids = set(_pre["ids"])
+            holdout_mods = set(_pre["module_ids"])
+            print(f"holdout: fully-adjudicated prefix {_pre['prefix_len']} of "
+                  f"{len(_doc.get('members') or ())} drawn -> "
+                  f"{len(holdout_ids)} usable member(s) EXCLUDED from training")
+            if _pre["n_outside_prefix"]:
+                # ⚠️ Loud, and it does NOT stop the run: those members are
+                # legitimately training data. What must never happen silently
+                # is them being counted as holdout.
+                print(f"  note: {_pre['n_outside_prefix']} adjudicated "
+                      "member(s) lie BEYOND the prefix. They are training "
+                      "data, not holdout -- including them would let 'already "
+                      "labelled' decide membership.")
+            # ⛔ THE TWO STATES THAT MUST STOP THE RUN. Both mean "this
+            # member cannot be held out", and both are indistinguishable from
+            # ordinary partial progress in the prefix length alone.
+            if _pre["n_ambiguous_in_prefix"]:
+                print(f"\nREFUSING TO TRAIN. {_pre['n_ambiguous_in_prefix']} "
+                      "holdout member(s) inside the prefix carry MORE THAN ONE "
+                      "verdict on the same module, so they cannot be attributed "
+                      "to a label: " + ", ".join(
+                          m for m in _pre["blocked_modules"] if m)
+                      + ". Resolve the duplicate adjudications; re-adjudicating "
+                        "does NOT clear it (tnv/review_queue.py never "
+                        "overwrites, so a third record is minted instead).")
+                return 1
+            if _pre["n_unkeyable_in_prefix"]:
+                print(f"\nREFUSING TO TRAIN. {_pre['n_unkeyable_in_prefix']} "
+                      "holdout member(s) inside the prefix carry NO module_id. "
+                      "The holdout is withheld by module_id, so those members "
+                      "would be trained on while this run reported them "
+                      "excluded. A member the holdout cannot key is not a "
+                      "member.")
+                return 1
+            if not holdout_ids:
+                print("  the holdout is EMPTY: nothing has been adjudicated "
+                      "from the top of the draw yet. Training will proceed "
+                      "with no held-out evaluation and no threshold.")
     # 🔴 THE HARD GATE, AND IT IS HARD HERE AND NOWHERE ELSE.
     # `tnv detect` and `tnv analyze` warn on a refuted claim, because a flight
     # has already been flown and a deliverable is still owed. This process owes
@@ -282,11 +380,25 @@ def main(argv):
 
     from ml.inference.solar.thermal.models.artifact_rejector import FEATURE_NAMES
 
-    X, Y, G, ids, skipped = build_dataset(site_dir, crop_dir, frame_panel_median,
-                                          supplement)
+    X, Y, G, ids, mods, skipped = build_dataset(
+        site_dir, crop_dir, frame_panel_median, supplement)
     if len(Y) < 50 or len(set(Y)) < 2:
         print(f"not enough usable labels: n={len(Y)}  skipped={dict(skipped)}")
         return 1
+    # ⛔ A SUPPLEMENT THAT REACHED NOTHING. Measured 2026-09-04: the run
+    # printed "supplement: 150 label(s)" and then "supplemented 0" twenty lines
+    # later, because all 150 ids had been quarantined out of
+    # `adjudications.json` and `build_dataset`'s loop never reaches an id that
+    # is not an adjudication key. Two contradictory numbers, nothing comparing
+    # them -- and this is the population the retrain exists to learn from.
+    _n_supplement_used = sum(1 for i in ids if supplement and i in supplement)
+    if _n_supplement_asked and not _n_supplement_used:
+        raise SystemExit(
+            f"--supplement named {_n_supplement_asked} label(s) and NONE of "
+            "them entered the dataset. `build_dataset` only reaches ids that "
+            "are adjudication keys, so a supplement whose ids were quarantined "
+            "out of adjudications.json is silently inert -- which is the "
+            "opposite of what the printed count says.")
     print(f"n={len(Y)}  artifacts={int(Y.sum())}  real={int((Y == 0).sum())}  "
           f"frames={len(set(G))}  features={X.shape[1]}  skipped={dict(skipped)}")
 
@@ -325,7 +437,22 @@ def main(argv):
     # no threshold at all — so the 0.3.0 checkpoint's `suppression_threshold` /
     # `holdout_n` came from a process that is not in this repo, and it recorded
     # only COUNTS, so nothing committed could verify the split.
-    train_idx, hold_idx = partition_by_holdout(ids, holdout_ids)
+    train_idx, hold_idx = partition_by_holdout(
+        ids, holdout_ids, mods, holdout_mods)
+    # ⛔ THE LAST LINE OF DEFENCE, and it is deliberately blunt. Every
+    # catastrophic path found on 2026-09-04 had the same end state -- a holdout
+    # was supplied, something upstream emptied the set it resolved to, and the
+    # run trained on everything while printing that it had excluded members.
+    # Rather than enumerate the causes, this asserts the OUTCOME: if a holdout
+    # was named and nothing was withheld, stop. The training set is not the
+    # thing at risk here; the one number the holdout exists to produce is.
+    if (holdout_ids or holdout_mods) and not hold_idx:
+        raise SystemExit(
+            f"a holdout was supplied ({len(holdout_ids)} id(s), "
+            f"{len(holdout_mods)} module_id(s)) but NOTHING was withheld from "
+            "training. The holdout does not resolve against this corpus -- "
+            "check the crop grid, the module_ids, and whether this is the site "
+            "the holdout was drawn from.")
     mask_hold = np.zeros(len(ids), dtype=bool)
     mask_hold[hold_idx] = True
     model = make().fit(X[~mask_hold], Y[~mask_hold])
@@ -339,6 +466,13 @@ def main(argv):
                # checkpoint could not be.
                "train_ids": [ids[i] for i in train_idx],
                "holdout_ids": [ids[i] for i in hold_idx],
+               # ⚠️ AND THE SURVIVABLE KEY. `train_ids`/`holdout_ids` are
+               # ADJUDICATION KEYS, which resolve to 0 of 1000 live detections
+               # after a re-detect -- so "persisted so the split can be
+               # REPRODUCED" was already void for the checkpoint that claimed
+               # it. module_ids survive 101 of 101.
+               "train_module_ids": [mods[i] for i in train_idx if mods[i]],
+               "holdout_module_ids": [mods[i] for i in hold_idx if mods[i]],
                "n_supplement": int(sum(1 for i in ids if supplement and i in supplement))}
 
     if hold_idx:
@@ -367,8 +501,18 @@ def main(argv):
         # ⛔ No holdout -> no threshold, and say so. `tnv.suppression` runs a
         # checkpoint without one INERT, which is the correct behaviour when
         # nobody has measured a cutoff for that model.
-        print("\n[!] no --holdout-ids given -> NO suppression_threshold persisted; "
-              "tnv.suppression will run this checkpoint INERT.")
+        # ⚠️ WHY there is no holdout, not just that there is none. A file
+        # WAS supplied whose adjudicated prefix is empty, and saying "no
+        # --holdout-ids given" about it reports a real input as a missing one --
+        # the #612 shape, in one print statement.
+        if "--holdout-ids" in opts:
+            print("\n[!] the holdout's adjudicated prefix is EMPTY -> NO "
+                  "suppression_threshold persisted; tnv.suppression will run "
+                  "this checkpoint INERT. Adjudicate from the TOP of "
+                  f"{opts['--holdout-ids']} to earn one.")
+        else:
+            print("\n[!] no --holdout-ids given -> NO suppression_threshold "
+                  "persisted; tnv.suppression will run this checkpoint INERT.")
 
     out = REPO_ROOT / "ml/training/solar/thermal/checkpoints" / f"{MODEL_VERSION}.joblib"
     out.parent.mkdir(parents=True, exist_ok=True)
