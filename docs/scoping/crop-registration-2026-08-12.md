@@ -9,6 +9,15 @@
 > [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md)
 > for the measured ordering of fixes and the label-safety prerequisite.
 >
+> ⛔ **SUPERSEDED 2026-09-05.** The mechanism below was measured and is only a
+> minor term: #808 corrected the projection model (the mapping used the
+> equidistant/fisheye form for rectilinear lenses) and #815 settled the ratio at
+> 3.956, together worth ~11 px. The DOMINANT term is that the two cameras do not
+> fire together — `UTCAtExposure` differs ~150 ms = ~96 visible px at cruise
+> (#810-#812), which also explains the "drift" (ground speed collapses at
+> row-end turns). Left below as written because the reasoning was sound and the
+> shape it predicted was real.
+>
 > ⭐ **A candidate mechanism for THIS memo's offset drift:**
 > `crop_thumbnails.py` L33-34 implies a thermal→RGB scale of 4.0776 against a
 > measured 3.93–3.95. At ±320 thermal px from centre that 3.5% is ~10 px of
@@ -36,6 +45,41 @@ and `_map_thermal_pt_to_visible`; consumers `is_ground_crop`,
 `is_specular_reflection`, and the review panel.
 **Found by** the sub-string shape pass, which surfaced a known-rejected artifact
 as its top candidate and would not explain why.
+
+## ⛔ RETRACTED 2026-09-05 — this section's conclusion is the opposite of the truth
+
+**Everything from here to the end of the next section is superseded by
+[`rgb-dirt-signal-was-registration-2026-09-05.md`](rgb-dirt-signal-was-registration-2026-09-05.md).** Kept in place, not
+deleted, because three weeks of work cite it and a reader needs to find the
+retraction where they find the claim.
+
+Three things went wrong and each is worth carrying:
+
+1. **The `>= 70 °C` thermal ground proxy is degenerate.** It is ~10 K above the
+   real panel/ground boundary (measured optimum 59.3 °C, drifting 51.5-68.3 °C
+   across one flight). A crop that is 100% ground reads **0.199**, not 1.0, and
+   on sortie 087a the statistic is **flat at zero from 0% ground to 50% ground**
+   — so 0.002 is consistent with anywhere in that range. Ground here is 7-9 K
+   *hotter* than glass, so the sign was right; the rail was placed above the
+   population it was meant to select. **That is the third absolute-°C rail in
+   this codebase to fail that way** (see #719).
+2. **The `-0.082` correlation licenses nothing.** Its dependent variable's
+   ceiling against a *perfect* ground label is r = +0.119, its partner was
+   measured at AUC 0.441, and the effective 95% CI at 72 crops from 6 frames
+   (ICC 0.231, ~20 independent observations) is **[-0.51, +0.37]**. A perfectly
+   registered simulation returns r <= -0.082 in 10.3% of runs.
+3. **"16 of 72 modules >20% ground" does not reproduce** — 8/415, 3/448 and
+   22/1275 on three separate re-measurements, Wilson intervals disjoint from
+   22.2%. And that tail is mostly *reflections on modules*, not ground.
+
+⇒ The defect was **a translation after all** — the two cameras do not fire
+together, ~96 visible px at cruise (#810-#812). The memo's own PR-1 refutes the
+"scale" half (k = 0.998 against a control at 1.013) and its own PR-2 refutes the
+"not a translation" half. Correcting it drops the RGB crop's dirt fraction from
+0.2985 to 0.0314, and lifts the ground gate's own feature from AUC 0.441 to
+0.775 against operator labels.
+
+---
 
 ## The claim, and the measurement that contradicts it
 

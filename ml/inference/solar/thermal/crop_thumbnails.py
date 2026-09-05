@@ -1075,7 +1075,19 @@ def resolve_visible_frame(extraction_provenance: dict) -> Optional[np.ndarray]:
             if "_T.JPG" in ps.upper() or ps.upper().endswith("_T.JPG"):
                 # Preserve the original case of the _T token where possible.
                 for a, b in (("_T.JPG", "_V.JPG"), ("_t.jpg", "_v.jpg"), ("_T.jpg", "_V.jpg")):
-                    cand = Path(ps.replace(a, b))
+                    swapped = ps.replace(a, b)
+                    # 🔴 THE SAME NO-OP `replace` GUARD AS
+                    # `resolve_visible_frame_path`, which was never back-ported
+                    # here. The entry test above matches on `.upper()`, so a
+                    # path ending `_T.jpg` reaches this loop, misses every
+                    # case-sensitive pattern, and `swapped` comes back as the
+                    # THERMAL path -- which exists. This function would then
+                    # hand the THERMAL JPEG back as the visible frame, and
+                    # every RGB gate would vote on a false-colour render of the
+                    # image it is supposed to be independent of.
+                    if swapped == ps:
+                        continue
+                    cand = Path(swapped)
                     if cand.is_file():
                         img = cv2.imread(str(cand))
                         if img is not None:
@@ -1102,13 +1114,49 @@ def is_ground_crop(
     **The evidence that the predicate cannot carry a delete decision, strongest
     first — none of it depends on the artifact rejector:**
 
-    1. The FEATURE has no signal. `docs/scoping/ground-gate-ceiling-2026-08-13.md`
-       measured RGB dirt independently over 500 labels: crop centre **AUC 0.431 —
-       below chance**, border ring 0.444, whole crop 0.441, exact footprint 0.624.
+    1. ⛔ **THIS POINT WAS ALSO WRONG AND IS RETRACTED (2026-09-05).** It read:
+       *"The FEATURE has no signal. `ground-gate-ceiling-2026-08-13.md` measured
+       RGB dirt independently over 500 labels: crop centre AUC 0.431 — below
+       chance, border ring 0.444, whole crop 0.441, exact footprint 0.624."*
+
+       The feature was never the problem. Every one of those numbers was
+       computed on an RGB crop indexed by the thermal footprint while the two
+       cameras were ~96 visible px apart, so what was being scored was the dirt
+       content of glass a quarter of a module away. Re-scored against the same
+       operator labels through the shipped path, with #812 applied and one
+       boolean (`skew_px`) as the only difference between arms:
+
+           region        published   legacy arm   CORRECTED   wrong-sign   perp
+           centre          0.431        0.465       0.629       0.405      0.528
+           border ring     0.444        0.451       0.776       0.441      0.444
+           whole crop      0.441        0.441       0.775       0.425      0.449
+           footprint       0.624        0.618       0.813       0.457      0.471
+
+       n=168 (71 ground / 97 confirmed) over 117 frames; frame-grouped 95% CI
+       [0.694, 0.849] whole and [0.730, 0.894] footprint.
+
+       ⭐ **The legacy arm reproduces the published table**, which is what
+       licenses the rest — the instrument returns the old answer when run in the
+       old condition. Both decoys (same magnitude, wrong direction) sit at
+       chance, and scaling the correction traces a dose-response that peaks
+       exactly at the XMP prediction (whole crop: 0.441 / 0.475 / 0.573 / 0.686
+       / **0.775** / 0.765 / 0.734 / 0.650 at x0.00-x2.00) with no free
+       parameter anywhere in it.
+
+       See `docs/scoping/rgb-dirt-signal-was-registration-2026-09-05.md`.
     2. No threshold rescues it. An 841-point sweep of both constants
        (0.30-1.00 x 0.30-1.00, step 0.025) over four populations found **no
        operating point meeting this arc's 0.5% wrongly-rejected bar at all** — not
        even the degenerate one. There is no narrower gate; there is no gate.
+
+       ⭐ **This is now the ONLY surviving reason, and it is enough.** Points 1
+       and 3 are both retracted below. An AUC of 0.81 makes this a usable
+       FEATURE; it does not make it a licence to drop a module, and the sweep
+       that found no acceptable operating point was run on the labels, not on
+       the feature's separability. ⚠️ It was however run on misregistered crops
+       like everything else, so its NUMBERS are stale even though its conclusion
+       is the one this docstring still rests on. Re-run it before anyone argues
+       from the sweep itself.
     3. ⛔ **THIS POINT WAS FALSE AND IS RETRACTED.** It read:
        *"`_GROUND_FOOTPRINT_FRAC` is 0.5 against a median observed signal of
        0.019 — 26x the signal — so mode 2 barely fires by construction."*
@@ -1141,13 +1189,18 @@ def is_ground_crop(
        can no longer be used to argue the registration-dependent path does not
        matter. It does 65% of the work.
 
-       ⚠️ AND EVERY NUMBER IN THIS SECTION WAS MEASURED ON A
-       MISREGISTERED CROP. Mode 2 indexes the RGB by the THERMAL footprint, and
-       until #812 the two were ~24 thermal px apart (the cameras do not fire
-       together; 88% of that is now corrected). So "RGB dirt has no signal" and
-       "the RGB was pointing at the wrong glass" are CONFOUNDED in points 1-3,
-       and separating them needs a re-measurement on post-#812 crops that has
-       not been done.
+       ✅ **THE CONFOUND THIS PARAGRAPH NAMED HAS NOW BEEN RESOLVED, AGAINST
+       THE GATE.** It said "RGB dirt has no signal" and "the RGB was pointing at
+       the wrong glass" were indistinguishable in points 1-3 and needed a
+       re-measurement on post-#812 crops. That was done on 2026-09-05 and the
+       answer is the second one — see point 1 above.
+
+       Mode 2's own quantity moves with it: dirt coverage at the thermal
+       footprint has median **0.2489 under the legacy mapping and 0.0011 under
+       the corrected one** over 415 random module crops, and the whole-crop dirt
+       fraction goes 0.2985 → 0.0314. The founding memo's "the RGB crop pulls in
+       ~19% surroundings" reproduces under the legacy mapping and collapses to
+       3% when the capture skew is removed. The 19% WAS the misregistration.
 
     On model-unseen data, tier-weighted to the site, the gate's incremental cost
     is **~20x the rejector's** (95% bootstrap [6.9, 74.3]).
