@@ -1109,8 +1109,45 @@ def is_ground_crop(
        (0.30-1.00 x 0.30-1.00, step 0.025) over four populations found **no
        operating point meeting this arc's 0.5% wrongly-rejected bar at all** — not
        even the degenerate one. There is no narrower gate; there is no gate.
-    3. `_GROUND_FOOTPRINT_FRAC` is 0.5 against a median observed signal of
-       **0.019** — 26x the signal — so mode 2 barely fires by construction.
+    3. ⛔ **THIS POINT WAS FALSE AND IS RETRACTED.** It read:
+       *"`_GROUND_FOOTPRINT_FRAC` is 0.5 against a median observed signal of
+       0.019 — 26x the signal — so mode 2 barely fires by construction."*
+
+       Measured 2026-09-05 by recomputing MODE 1 from the saved RGB crops
+       (`save_bgr_crop` writes the exact array the gate saw, and mode 1 reads
+       only the crop's own centre, so it is reproducible from disk) and
+       comparing against the recorded `rgb_gate_hint` over 2,000 detections of
+       block 087:
+
+           rgb_gate_hint == "ground"              1117   (55.9%)
+           mode 1 fires (registration-FREE)        385
+           ground-flagged, mode 1 does NOT fire    732
+
+       ⇒ **mode 2 accounts for 65.5% of all firings.** It is the DOMINANT path,
+       not a negligible one. An independent review reached 67.4% on a different
+       sample.
+
+       ⚠️ The 0.019 figure itself is not reproducible here -- recomputing
+       `dirt[foot].mean()` needs real-°C crops aligned to the 256x256 RGB, and
+       the °C cache is native-resolution. So what is established is that the
+       CONCLUSION is wrong; whether 0.019 was mis-derived or has simply gone
+       stale is not settled. It predates #728 (inset 0.12->0.06), #740/#741
+       (dims + GSD, ~13%/11%) and #808, each of which moved the crop.
+
+       🔑 **This is the pattern this file keeps recording, applied to
+       itself**: a justifying measurement outliving the quantity it measured.
+       Points 1 and 2 above are untouched -- the feature still has no signal,
+       and no threshold rescues it. What changes is that "mode 2 barely fires"
+       can no longer be used to argue the registration-dependent path does not
+       matter. It does 65% of the work.
+
+       ⚠️ AND EVERY NUMBER IN THIS SECTION WAS MEASURED ON A
+       MISREGISTERED CROP. Mode 2 indexes the RGB by the THERMAL footprint, and
+       until #812 the two were ~24 thermal px apart (the cameras do not fire
+       together; 88% of that is now corrected). So "RGB dirt has no signal" and
+       "the RGB was pointing at the wrong glass" are CONFOUNDED in points 1-3,
+       and separating them needs a re-measurement on post-#812 crops that has
+       not been done.
 
     On model-unseen data, tier-weighted to the site, the gate's incremental cost
     is **~20x the rejector's** (95% bootstrap [6.9, 74.3]).
