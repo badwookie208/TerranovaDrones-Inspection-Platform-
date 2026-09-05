@@ -34,7 +34,13 @@ from ml.inference.solar.thermal.crop_thumbnails import (
     thermal_visible_capture_skew_px,
 )
 
-GSD_RGB = 0.02716 / 3.94
+from ml.inference.solar.thermal.crop_thumbnails import (  # noqa: E402
+    _THERMAL_TO_VISIBLE_RATIO,
+)
+
+#: Derived from the module's own ratio rather than a literal copy, so these
+#: figures track the constant instead of going stale beside it.
+GSD_RGB = 0.02716 / _THERMAL_TO_VISIBLE_RATIO
 
 
 def test_the_measured_block_087_case_reproduces():
@@ -42,7 +48,7 @@ def test_the_measured_block_087_case_reproduces():
     visible px, i.e. ~24 thermal px — the size of the offset."""
     px = thermal_visible_capture_skew_px(0.1495, 4.34, GSD_RGB)
     assert px == pytest.approx(94.0, abs=1.5)
-    assert px / 3.94 == pytest.approx(23.9, abs=0.5)
+    assert px / _THERMAL_TO_VISIBLE_RATIO == pytest.approx(23.9, abs=0.5)
 
 
 def test_it_goes_to_ZERO_in_the_turns():
