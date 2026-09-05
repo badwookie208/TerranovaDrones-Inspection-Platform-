@@ -367,6 +367,24 @@ class SolarDetection:
     #: from one scored by another. `tnv.suppression` compares scores to a
     #: threshold that is only valid for the model that produced them.
     artifact_rejector_version: Optional[str] = None
+    #: Identity of the THERMAL->VISIBLE mapping that produced this record's RGB
+    #: crop -- `crop_thumbnails.visible_mapping_version`.
+    #:
+    #: 🔴 SEPARATE FROM `crop_grid_version` ON PURPOSE. That one answers "is
+    #: this `module_key` still valid?" and the RGB mapping moves no key: #808,
+    #: #812 and #815 never touched `module_crops.py`. But they moved the warped
+    #: RGB crop ~85 visible px, and that crop decides 13 of the rejector's 54
+    #: features, whether `is_specular_reflection` DELETES the record, and what
+    #: the operator saw when they adjudicated it. Without this field those are
+    #: all invisible: `usable_scores` compares only the rejector version, so a
+    #: score computed on a crop the pipeline no longer produces is admitted as
+    #: current.
+    #:
+    #: ⚠️ It carries `skew:xmp` or `skew:none` because the two states occur
+    #: WITHIN one run -- `capture_skew_offset_px` returns None on an unreadable
+    #: XMP, measured at 4.5% of frames on block 087 -- so a run-level answer
+    #: would claim a uniformity that does not exist.
+    visible_mapping_version: Optional[str] = None
 
     #: How many PHYSICAL modules this record covers. ``None`` means "the record
     #: describes one module" — true of every per-frame head, since each detection
@@ -812,6 +830,7 @@ class SolarDetection:
             "artifact_score": self.artifact_score,
             "same_frame_excess_k": self.same_frame_excess_k,
             "artifact_rejector_version": self.artifact_rejector_version,
+            "visible_mapping_version": self.visible_mapping_version,
             "submodule_band": self.submodule_band,
             # 🔴 Omitting this destroyed the annotation at the process boundary.
             # `tnv.detect` writes `solar_detections.json` from this dict, so a

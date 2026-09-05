@@ -60,6 +60,14 @@ FEATURE_NAMES: tuple[str, ...] = (
 )
 
 
+def _visible_mapping_identity():
+    """Imported lazily: `crop_thumbnails` pulls in cv2 at call time."""
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        PRE_STAMP_VISIBLE_MAPPING, visible_mapping_code_version,
+    )
+    return PRE_STAMP_VISIBLE_MAPPING, visible_mapping_code_version
+
+
 def _thermal_features(t: np.ndarray) -> dict:
     """Physical features from a real-°C crop. No per-crop normalisation."""
     import cv2
@@ -239,6 +247,68 @@ class ArtifactRejector:
                 "artifact_rejector version drift: %s contains a model stamped %r. "
                 "Refusing to score.", path.name, stamped)
             return None
+        # 🔴 THE THIRD REFUSAL, and the same defect class as the two above:
+        # the column is in the right slot and MEANS something else. 13 of the
+        # 54 features are read off the warped RGB crop, and #808/#812/#815
+        # moved that crop ~85 visible px -- whole-crop dirt 0.2985 -> 0.0314,
+        # dirt at the footprint 0.2489 -> 0.0011, measured on 415 crops. Every
+        # existing guard is blind to it: `crop_grid_version` is thermal-only
+        # and byte-identical across the change, so the trainer's
+        # `stale_crop_grid` check passes, and `usable_scores` compares only the
+        # MODEL version, so pre-#812 scores are admitted as current.
+        #
+        # ⚠️ A checkpoint with NO stamp is treated as pre-#812, never as
+        # "matches whatever is running" -- the rule `tnv/verdicts.py` applies
+        # to a missing `crop_grid_version`. That is not a technicality: every
+        # checkpoint that exists today is unstamped and was in fact trained on
+        # the old mapping, so absence is not ambiguity, it is the answer.
+        PRE_STAMP_VISIBLE_MAPPING, visible_mapping_code_version = (
+            _visible_mapping_identity())
+        trained_map = str(blob.get("visible_mapping_code_version")
+                          or PRE_STAMP_VISIBLE_MAPPING)
+        running_map = visible_mapping_code_version()
+        stale_map = trained_map != running_map
+        if stale_map:
+            # ⚠️ WARNS AND SCORES ANYWAY -- and that is a MEASURED decision,
+            # taken 2026-09-05 after the first cut of this guard refused.
+            #
+            # Refusing is the safe DIRECTION, and it is what the two guards
+            # above do. What changed the call is the magnitude. Measured over
+            # 1,336 detections on 189 frames, both mappings, identical thermal
+            # crops and record fields:
+            #
+            #   dropping ALL 13 RGB features costs   0.004-0.009 AUC
+            #        (0.9637 -> 0.9548; the 41 thermal+record features already
+            #         carry the information)
+            #   decisions that flip at the threshold  4.4%  (33 up, 26 down)
+            #   net change in suppressed rate        +0.5 pp, 95% CI [-0.7, +1.7]
+            #   discrimination on labelled rows      0.9679 -> 0.9649
+            #
+            # Flips concentrate 0.02-0.05 from the threshold and net to zero.
+            # Against that, refusing removes a gate that suppresses ~68% of
+            # detections AND reverts the review queue to |dT| order, which the
+            # 500 block-087 adjudications measured as ANTI-predictive (AUC
+            # 0.337). And the replacement cannot exist yet: a retrained
+            # checkpoint gets no `suppression_threshold` until the evaluation
+            # holdout has a non-empty adjudicated prefix, which is owner time,
+            # not compute. "Inert" would not have been a short state.
+            #
+            # 🔑 So the guard reports instead of refusing, and the report is
+            # not only a log line: `visible_mapping_stale` is on the instance
+            # and every record carries its own `visible_mapping_version`, so
+            # which mapping produced any given score stays recoverable. ⛔ The
+            # TRAINER keeps its hard gate -- a corpus that MIXES two mappings
+            # is a different thing from a model served one it did not train
+            # on, and it is genuinely untrainable.
+            logger.error(
+                "artifact_rejector visible-mapping STALE: checkpoint trained "
+                "under %s, this code produces %s. Scoring anyway (measured: "
+                "the 13 RGB features carry 0.004-0.009 AUC and threshold "
+                "decisions move 4.4%%, netting zero), but every score from "
+                "this model is on a distribution it did not see. Retrain to "
+                "0.4.0 on post-#812 crops -- blocked on a non-empty holdout "
+                "prefix, not on compute.",
+                trained_map, running_map)
         if names != FEATURE_NAMES:
             # 🔴 A silent column mismatch would feed every tree the wrong feature
             # and still return confident scores.
@@ -246,8 +316,14 @@ class ArtifactRejector:
                 "artifact_rejector feature mismatch: checkpoint has %d features, code "
                 "expects %d. Refusing to score.", len(names), len(FEATURE_NAMES))
             return None
-        return cls(blob["model"], names, blob.get("suppression_threshold"),
-                   stamped or None)
+        out = cls(blob["model"], names, blob.get("suppression_threshold"),
+                  stamped or None)
+        #: True when this model was trained under a different thermal->visible
+        #: mapping than the running code. Exposed rather than only logged: a
+        #: caller that wants to state the caveat in a coverage line needs to be
+        #: able to ASK, and a log line is not askable.
+        out.visible_mapping_stale = stale_map
+        return out
 
     def score(self, features: np.ndarray) -> Optional[float]:
         """P(artifact). ``None`` on a wrong-width row or any inference error —

@@ -408,6 +408,14 @@ def _with_refined_hint(
         # would read the missing version as pre-versioning v1 and join a verdict
         # recorded on a DIFFERENT grid onto different glass, silently.
         crop_grid_version=det.crop_grid_version,
+        # 🔴 AND THE MAPPING THAT PRODUCED THE RGB CROP. Same argument as the
+        # grid above, one axis over: dropping it makes a refined detection read
+        # as pre-#812 to `ArtifactRejector.from_pretrained` and to
+        # `usable_scores`, so a record produced under the CURRENT mapping would
+        # have its score discarded -- or, if the default ever flipped the other
+        # way, silently trusted. This rebuild is field-by-field, so a new field
+        # that is not named here is dropped in silence.
+        visible_mapping_version=det.visible_mapping_version,
         # Which RGB gate flagged the crop. Describes the CROP, not the
         # classification, so refinement carries it unchanged.
         rgb_gate_hint=det.rgb_gate_hint,

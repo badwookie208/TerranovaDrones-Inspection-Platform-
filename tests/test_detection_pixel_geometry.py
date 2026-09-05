@@ -280,6 +280,13 @@ _REFINE_PRESERVES = {
     # `artifact_score` forward while losing this would silently make the finding
     # unsuppressible - it would look scored and behave unscored.
     "artifact_rejector_version",
+    # 🔴 AND THE MAPPING THAT PRODUCED THE RGB CROP THE SCORE WAS READ OFF.
+    # Same argument as the rejector version one line up, one axis over: 13 of
+    # the 54 features come from the warped visible crop, and a refinement that
+    # carried the score while losing this would leave the record reading as
+    # pre-#812 — so its score would be discarded by a checkpoint that in fact
+    # produced it. Refinement relabels the pattern; it does not re-warp.
+    "visible_mapping_version",
     # Which sub-string band the geometry rule measured. Refinement relabels the
     # pattern; it does not re-measure the crop.
     "submodule_band",

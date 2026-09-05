@@ -170,6 +170,83 @@ _WIDE_HFOV, _WIDE_VFOV = 70.2, 55.8
 #:
 #: Worth ~10 visible px = 2.6 thermal px at the frame corner, zero at centre.
 _THERMAL_TO_VISIBLE_RATIO = 3.956
+
+#: Identity of the THERMAL->VISIBLE mapping that produced a warped RGB crop.
+#: Hand-bumped for any change to `_map_thermal_pt_to_visible`, the skew
+#: correction, or the crop's visible extent.
+#:
+#: 🔴 WHY THIS EXISTS, AND WHY IT IS NOT PART OF `crop_grid_version`.
+#: `crop_grid_version` answers exactly one question -- *is this `module_key`
+#: still valid?* -- and all three of its components (semver, dims, gsd) move
+#: `index_in_row`. #808 (projection model), #815 (ratio 3.94 -> 3.956) and #812
+#: (capture skew, ~96 visible px) moved the warped RGB crop by ~85 visible px
+#: and did not touch `module_crops.py` at all, so the grid string is correctly
+#: byte-identical across them.
+#:
+#: But 13 of the artifact rejector's 54 features are read off that crop,
+#: `is_specular_reflection` DELETES a record on it, and `save_bgr_crop` writes
+#: the PNG an operator adjudicates against. Measured across the change on 415
+#: crops: whole-crop dirt 0.2985 -> 0.0314, dirt at the footprint 0.2489 ->
+#: 0.0011. Nothing in the pipeline could see any of it.
+#:
+#: ⛔ Folding this into `crop_grid_version` was considered and REJECTED: it
+#: would refuse 1,251 of 1,277 block-087 adjudications for a change that
+#: re-keys zero modules, and it is not even available -- `verdicts
+#: .may_carry_across_grid` requires an identical `_grid_tail`, and the tail is
+#: defined as the identity half. See
+#: `docs/scoping/rgb-dirt-signal-was-registration-2026-09-05.md`.
+VISIBLE_MAPPING_VERSION = "1.0.0"
+
+
+def visible_mapping_version(skew_applied: bool) -> str:
+    """Identity of the mapping that produced a warped RGB crop.
+
+    ``viscrop-<semver>+ratio:<r>+skew:<xmp|none>``.
+
+    ⚠️ **`skew:none` is WRITTEN, not omitted** -- the opposite of
+    `crop_grid_version`'s `+gsd:` rule, and deliberately. There, an omitted
+    component keeps an uncalibrated site's string byte-identical to what it was
+    before the component existed, so adding it invalidates nothing. Here the two
+    states are not "same as before" and "extra information": they are two
+    DIFFERENT mappings ~96 visible px apart, and a run mixes them frame by frame
+    because `capture_skew_offset_px` returns ``None`` on an unreadable XMP.
+    Measured on this flight: 165 of 3,638 frames (4.5%) resolve no ``_V``
+    sibling at all. Omitting the component would make an uncorrected crop
+    indistinguishable from a corrected one, which is the whole defect this
+    stamp exists to close.
+
+    `warp_visible_to_crop` already states the principle for the value; this
+    states it for the record.
+    """
+    return "%s+skew:%s" % (visible_mapping_code_version(),
+                           "xmp" if skew_applied else "none")
+
+
+def visible_mapping_code_version() -> str:
+    """The half of the mapping identity the CODE fixes, with no per-frame part.
+
+    ``viscrop-<semver>+ratio:<r>``. Split out because the two halves answer
+    different questions and are checked in different places:
+
+    * this half is identical for every frame in a run, so it is what a trained
+      checkpoint can be compared against at LOAD time;
+    * the ``+skew:`` half varies frame by frame (4.5% of block-087 frames have
+      no readable ``_V`` sibling), so it can only be checked per RECORD.
+
+    Comparing the whole string at load time would make every checkpoint refuse,
+    since no single run has one value.
+    """
+    return "viscrop-%s+ratio:%.4f" % (VISIBLE_MAPPING_VERSION,
+                                      _THERMAL_TO_VISIBLE_RATIO)
+
+
+#: What a record or checkpoint that carries no mapping stamp is TAKEN to mean.
+#: ⚠️ Never "matches whatever is running" -- the same rule
+#: `tnv/verdicts.py` applies to a missing `crop_grid_version`. Everything
+#: written before this stamp existed was produced by the pre-#812 mapping, and
+#: reading absence as agreement is exactly the check that cannot fail.
+PRE_STAMP_VISIBLE_MAPPING = "viscrop-0.0.0+pre-skew"
+
 _RATIO_AT_THERMAL_W, _RATIO_AT_VISIBLE_W = 640, 4000
 
 #: Where thumbnails are written (relative to the site's ``analysis/`` dir) and the
