@@ -62,8 +62,10 @@ passed.**
 ## Decision
 
 Add `visible_mapping_version: Optional[str]` to `SolarDetection`, stamped
-**per detection**, and put the refusal at the boundary the change actually
-crosses.
+**per detection**, and put the CHECK at the boundary the change actually
+crosses — a checkpoint's features against the pixels it is served, not the join
+key. (What the check then DOES differs per consumer; see the table and the
+revision below.)
 
     viscrop-<semver>+ratio:<r:.4f>+skew:<xmp|none>
     e.g.  viscrop-1.0.0+ratio:3.9560+skew:xmp
@@ -91,7 +93,7 @@ Three deliberate properties:
 
 | consumer | on mismatch | why |
 |---|---|---|
-| `ArtifactRejector.from_pretrained` | **refuse to load → `None`** | Joins the two refusals it already carries (model-version drift; feature-name mismatch). Consequence is already designed: `suppression_threshold()` → None → `is_suppressed` → False ⇒ **gate inert, every finding delivered**, queue reverts to \|ΔT\| order. |
+| `ArtifactRejector.from_pretrained` | **report and score anyway**, `visible_mapping_stale=True` | See the revision below — refusing was the first cut and the magnitude did not justify it. |
 | `train_artifact_rejector.build_dataset` | **`raise SystemExit`** | A corpus mixing two mappings gives the 13 RGB columns two meanings at once and nothing downstream could detect it. |
 | `tnv/verdicts`, `tnv/screening`, the rekey script | **nothing** | Not an identity change. Refusing these would burn labels to protect a key the mapping never moved. |
 
@@ -100,20 +102,56 @@ because the `+skew:` half varies frame by frame and comparing the full string
 would make every checkpoint refuse — a guard that always fires is as useless as
 one that never does.
 
+## Revision, same day: the rejector REPORTS instead of refusing
+
+The first cut of this ADR had `from_pretrained` refuse on a mismatch, and the
+owner approved it on the argument that suppression going inert costs zero
+deliveries today. **Then the drift was measured, and it does not justify the
+remedy.** Over 1,336 detections across 189 frames, both mappings, identical
+thermal crops and record fields:
+
+| quantity | measured |
+|---|---|
+| AUC cost of dropping ALL 13 RGB features | **0.004-0.009** (0.9637 → 0.9548) |
+| threshold decisions that flip | **4.4%** — 33 up, 26 down |
+| net change in suppressed rate | **+0.5 pp, 95% CI [-0.7, +1.7]** |
+| discrimination on labelled rows | 0.9679 → 0.9649 |
+
+The flips concentrate 0.02-0.05 from the threshold and net to zero. The 41
+thermal and record features already carry what the RGB block contributes.
+
+Against that, refusing removes a gate that suppresses ~68% of detections **and**
+reverts the review queue to |ΔT| order, which the 500 block-087 adjudications
+measured as *anti*-predictive (AUC 0.337). And the replacement cannot exist yet:
+a retrained checkpoint gets no `suppression_threshold` until the evaluation
+holdout has a non-empty adjudicated prefix, which is owner time rather than
+compute. "Inert" would not have been a short state.
+
+⇒ **The guard reports.** `visible_mapping_stale` is exposed on the instance and
+logged at ERROR with the numbers and the exit condition, and every record
+carries its own `visible_mapping_version`, so which mapping produced any given
+score stays recoverable after the fact.
+
+⛔ **The TRAINER keeps its hard gate.** A corpus that MIXES two mappings is a
+different thing from a model served one it did not train on: the 13 columns
+would mean two things at once within a single fit, and no downstream check
+could see it.
+
+🔑 **What did not soften is the READING.** A missing stamp still resolves to
+the pre-#812 mapping, never to "matches whatever is running". Softening the
+consequence while also softening the detection would have produced a guard that
+quietly stops noticing — the check that cannot fail, wearing a different hat.
+
 ## Consequences
 
-**Immediate and intended: suppression goes inert.** `artifact_rejector-0.3.0-candidate`
-carries no stamp, so it refuses to load the moment this ships. Every finding is
-delivered and the review queue reverts to |ΔT| order until a checkpoint trained
-on the current mapping exists.
+**Suppression keeps running, with its staleness stated.** `artifact_rejector-0.3.0-candidate`
+carries no stamp, so it loads flagged `visible_mapping_stale=True` from the
+moment this ships.
 
-**Measured cost of that today: zero deliveries.** Only one site on disk carries
-any `artifact_score` at all — `permian-block087-2026-08-11`, 9,131 of 9,131 —
-and it delivers **0** anomalies, because the hotspot head is `-candidate` and
-everything is withheld by publishability. So the gate is currently withholding
-nothing from any customer, and this is the cheapest moment it will ever be to
-take the correct posture. Taking it after a site becomes publishable would not
-be free.
+**Context on the blast radius either way: zero deliveries today.** Only one site
+on disk carries any `artifact_score` at all — `permian-block087-2026-08-11`,
+9,131 of 9,131 — and it delivers **0** anomalies, because the hotspot head is
+`-candidate` and everything is withheld by publishability.
 
 **No re-key, no migration, no frames drive, and none of the 1,251 stamped
 adjudications invalidated.**
@@ -149,11 +187,16 @@ only a stamp on the record can say which mapping wrote them.
 **(d) Extend `artifact_rejector_version`.** Rejected. It names the model; the
 mapping is an input, and three non-rejector consumers depend on it.
 
-**(e) Warn and continue.** Rejected by the owner on 2026-09-05. A live
-suppression gate scoring 13 out-of-distribution features fails invisibly —
-`tnv/suppression.py` states the reason in its own docstring: *"suppressed
-findings are not shown to anyone, so a gate that is too aggressive looks exactly
-like a clean site."*
+**(e) Warn and continue.** Rejected on the first pass, then **ADOPTED** the
+same day once the drift was measured — see the revision above. The objection
+that carried it initially is `tnv/suppression.py`'s own: *"suppressed findings
+are not shown to anyone, so a gate that is too aggressive looks exactly like a
+clean site."* That remains true; what the measurement changed is that the drift
+is 4.4% of decisions netting to zero, so the invisible failure being guarded
+against is smaller than the visible capability the guard removed. ⚠️ Warn-and-
+continue is the pattern this project has been bitten by, so it is adopted here
+ONLY with a number attached, an exit condition in the message, and the state
+exposed as a field rather than left in a log.
 
 ## Forward work, not in this ADR
 

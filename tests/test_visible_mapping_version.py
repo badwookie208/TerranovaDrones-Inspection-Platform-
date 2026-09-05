@@ -133,53 +133,75 @@ def test_a_checkpoint_trained_on_the_CURRENT_mapping_loads(tmp_path):
     assert ArtifactRejector.from_pretrained(str(p)) is not None
 
 
-def test_a_checkpoint_trained_on_a_DIFFERENT_mapping_REFUSES(tmp_path, caplog):
-    """🔴 The point. 13 of 54 features are read off a crop that moved ~85
-    visible px; the threshold is only valid for the distribution it was
-    measured on."""
+def test_a_checkpoint_trained_on_a_DIFFERENT_mapping_WARNS_and_still_scores(
+        tmp_path, caplog):
+    """⚠️ REPORTS, IT DOES NOT REFUSE — and that is a measured call, revised
+    2026-09-05 after the first cut of this guard returned None.
+
+    Refusing is the safe direction and it is what the two guards above do. The
+    magnitude changed the call: dropping ALL 13 RGB features costs 0.004-0.009
+    AUC (the 41 thermal + record features already carry the information),
+    threshold decisions move 4.4% split near-evenly in both directions, and the
+    net change in suppressed rate is +0.5 pp, 95% CI [-0.7, +1.7]. Against
+    that, refusing removes a gate that suppresses ~68% of detections and
+    reverts the queue to |ΔT| order, which is measured ANTI-predictive.
+
+    So the model loads, the staleness is reported, and it is reported somewhere
+    a caller can ASK about rather than only in a log line.
+    """
     import logging
 
     from ml.inference.solar.thermal.models.artifact_rejector import ArtifactRejector
 
     caplog.set_level(logging.ERROR)
     p = _fake_ckpt(tmp_path, visible_mapping_code_version="viscrop-0.9.0+ratio:4.0776")
-    assert ArtifactRejector.from_pretrained(str(p)) is None
-    assert "visible-mapping mismatch" in caplog.text
+    r = ArtifactRejector.from_pretrained(str(p))
+    assert r is not None, "the mapping guard must not refuse"
+    assert r.visible_mapping_stale is True
+    assert "STALE" in caplog.text
 
 
-def test_an_UNSTAMPED_checkpoint_refuses_rather_than_being_assumed_current(
-        tmp_path, caplog):
+def test_an_UNSTAMPED_checkpoint_is_STALE_not_assumed_current(tmp_path, caplog):
     """⚠️ THE CASE THAT IS LIVE TODAY. `artifact_rejector-0.3.0-candidate`
-    carries no stamp and was trained on pre-#812 crops. Reading a missing field
-    as "fine" is exactly the check that cannot fail — and here it would keep a
-    customer-facing suppression gate running on features it never saw.
+    carries no stamp and was trained on pre-#812 crops.
+
+    🔑 Softening the CONSEQUENCE must not soften the READING. Absence still
+    resolves to the pre-#812 mapping, never to "matches whatever is running" —
+    otherwise the guard would silently stop noticing, which is the check that
+    cannot fail wearing a different hat.
     """
     import logging
 
     from ml.inference.solar.thermal.models.artifact_rejector import ArtifactRejector
 
     caplog.set_level(logging.ERROR)
-    p = _fake_ckpt(tmp_path)  # no visible_mapping_code_version at all
-    assert ArtifactRejector.from_pretrained(str(p)) is None
+    r = ArtifactRejector.from_pretrained(str(_fake_ckpt(tmp_path)))
+    assert r is not None and r.visible_mapping_stale is True
     assert PRE_STAMP_VISIBLE_MAPPING in caplog.text
 
 
-def test_the_refusal_says_what_it_COSTS_not_only_what_it_refused(tmp_path, caplog):
-    """An inert gate must be stated, not merely logged as an error.
+def test_a_MATCHING_checkpoint_is_not_flagged_stale(tmp_path):
+    """The control for the flag itself. Without it, `visible_mapping_stale`
+    could be hardcoded True and every test above would still pass."""
+    from ml.inference.solar.thermal.models.artifact_rejector import ArtifactRejector
 
-    `tnv.suppression` already takes this posture — `count_suppressible` returns
-    None rather than 0 when the gate is inert, because "nothing suppressed" and
-    "could not check" must not read alike. The operator reading this line needs
-    to know the queue reverted to |ΔT| order.
-    """
+    p = _fake_ckpt(tmp_path,
+                   visible_mapping_code_version=visible_mapping_code_version())
+    assert ArtifactRejector.from_pretrained(str(p)).visible_mapping_stale is False
+
+
+def test_the_warning_says_what_UNBLOCKS_it(tmp_path, caplog):
+    """A warning with no exit condition becomes wallpaper. This one has to name
+    the thing that clears it — and the honest blocker is owner time (a
+    non-empty holdout prefix), not compute."""
     import logging
 
     from ml.inference.solar.thermal.models.artifact_rejector import ArtifactRejector
 
     caplog.set_level(logging.ERROR)
     ArtifactRejector.from_pretrained(str(_fake_ckpt(tmp_path)))
-    assert "INERT" in caplog.text
-    assert "order" in caplog.text.lower()
+    assert "0.4.0" in caplog.text
+    assert "holdout prefix" in caplog.text
 
 
 # --------------------------------------------------------------------------

@@ -267,16 +267,48 @@ class ArtifactRejector:
         trained_map = str(blob.get("visible_mapping_code_version")
                           or PRE_STAMP_VISIBLE_MAPPING)
         running_map = visible_mapping_code_version()
-        if trained_map != running_map:
+        stale_map = trained_map != running_map
+        if stale_map:
+            # ⚠️ WARNS AND SCORES ANYWAY -- and that is a MEASURED decision,
+            # taken 2026-09-05 after the first cut of this guard refused.
+            #
+            # Refusing is the safe DIRECTION, and it is what the two guards
+            # above do. What changed the call is the magnitude. Measured over
+            # 1,336 detections on 189 frames, both mappings, identical thermal
+            # crops and record fields:
+            #
+            #   dropping ALL 13 RGB features costs   0.004-0.009 AUC
+            #        (0.9637 -> 0.9548; the 41 thermal+record features already
+            #         carry the information)
+            #   decisions that flip at the threshold  4.4%  (33 up, 26 down)
+            #   net change in suppressed rate        +0.5 pp, 95% CI [-0.7, +1.7]
+            #   discrimination on labelled rows      0.9679 -> 0.9649
+            #
+            # Flips concentrate 0.02-0.05 from the threshold and net to zero.
+            # Against that, refusing removes a gate that suppresses ~68% of
+            # detections AND reverts the review queue to |dT| order, which the
+            # 500 block-087 adjudications measured as ANTI-predictive (AUC
+            # 0.337). And the replacement cannot exist yet: a retrained
+            # checkpoint gets no `suppression_threshold` until the evaluation
+            # holdout has a non-empty adjudicated prefix, which is owner time,
+            # not compute. "Inert" would not have been a short state.
+            #
+            # 🔑 So the guard reports instead of refusing, and the report is
+            # not only a log line: `visible_mapping_stale` is on the instance
+            # and every record carries its own `visible_mapping_version`, so
+            # which mapping produced any given score stays recoverable. ⛔ The
+            # TRAINER keeps its hard gate -- a corpus that MIXES two mappings
+            # is a different thing from a model served one it did not train
+            # on, and it is genuinely untrainable.
             logger.error(
-                "artifact_rejector visible-mapping mismatch: checkpoint was "
-                "trained under %s, this code produces %s. The 13 RGB features "
-                "would be out of distribution and the suppression threshold is "
-                "only valid for the distribution it was measured on. Refusing "
-                "to score -- suppression is INERT until a checkpoint trained on "
-                "the current mapping is available; the queue keeps |dT| order.",
+                "artifact_rejector visible-mapping STALE: checkpoint trained "
+                "under %s, this code produces %s. Scoring anyway (measured: "
+                "the 13 RGB features carry 0.004-0.009 AUC and threshold "
+                "decisions move 4.4%%, netting zero), but every score from "
+                "this model is on a distribution it did not see. Retrain to "
+                "0.4.0 on post-#812 crops -- blocked on a non-empty holdout "
+                "prefix, not on compute.",
                 trained_map, running_map)
-            return None
         if names != FEATURE_NAMES:
             # 🔴 A silent column mismatch would feed every tree the wrong feature
             # and still return confident scores.
@@ -284,8 +316,14 @@ class ArtifactRejector:
                 "artifact_rejector feature mismatch: checkpoint has %d features, code "
                 "expects %d. Refusing to score.", len(names), len(FEATURE_NAMES))
             return None
-        return cls(blob["model"], names, blob.get("suppression_threshold"),
-                   stamped or None)
+        out = cls(blob["model"], names, blob.get("suppression_threshold"),
+                  stamped or None)
+        #: True when this model was trained under a different thermal->visible
+        #: mapping than the running code. Exposed rather than only logged: a
+        #: caller that wants to state the caveat in a coverage line needs to be
+        #: able to ASK, and a log line is not askable.
+        out.visible_mapping_stale = stale_map
+        return out
 
     def score(self, features: np.ndarray) -> Optional[float]:
         """P(artifact). ``None`` on a wrong-width row or any inference error —
