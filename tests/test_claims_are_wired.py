@@ -145,6 +145,13 @@ def test_detect_WARNS_on_a_refuted_claim_and_still_produces_the_run(
     """
     import logging
     caplog.set_level(logging.WARNING)
+    # ⚠️ Forced, because after #814 nothing in a well-formed site
+    # refutes this claim: the pipeline derives a gate that is below the physics
+    # by construction. What CAN refute it is the derivation regressing, so that
+    # is what is simulated. Before #814 a 5 m/s site refuted naturally -- the
+    # fix removed the natural failure and this test had to follow it.
+    monkeypatch.setattr("tnv.detect._same_frame_gate_from_cfg",
+                        lambda cfg, site: (99.0, None))
     summary = _run_detect(monkeypatch, _detect_site(tmp_path, wind=5.0))
     gate = {c["claim"]: c for c in summary["claim_findings"]}["gate_below_physics"]
     assert gate["status"] == "refuted", gate
@@ -168,6 +175,8 @@ def test_a_refuted_claim_reaches_a_surface_an_operator_actually_reads(
     pyranometer's traceability, the other the physics the same-frame gate rests
     on — so this is the right channel rather than a convenient one.
     """
+    monkeypatch.setattr("tnv.detect._same_frame_gate_from_cfg",
+                        lambda cfg, site: (99.0, None))
     site = _detect_site(tmp_path, wind=5.0)
     _run_detect(monkeypatch, site)
     events = [e for e in _audit_events(site)
