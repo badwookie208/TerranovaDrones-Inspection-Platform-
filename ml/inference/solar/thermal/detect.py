@@ -953,6 +953,7 @@ def _detect_per_module(
     gsd_calibration: "Optional[float]" = None,
     module_gap_m: "Optional[float]" = None,
     lattice_sink: "Optional[list]" = None,
+    gate_counts_sink: "Optional[dict]" = None,
 ) -> list[SolarDetection]:
     """Segment panel rows -> subdivide into modules -> classify each module.
 
@@ -1242,6 +1243,32 @@ def _detect_per_module(
             extra={"tenant_id": tenant_id, "mission_id": mission_id,
                    "site_id": site_id},
         )
+    # 🔴 THE COUNTS SURVIVE THE FRAME. Until now every one of these
+    # went to the log line below and nowhere else -- and one of them is the
+    # firing count of `is_specular_reflection`, the ONLY gate on this path that
+    # still DELETES a crop.
+    #
+    # A deleted crop never becomes a `SolarDetection`: no id, no queue entry,
+    # no adjudication. So it cannot appear in `adjudications.json`, and every
+    # number anyone has ever quoted about that gate describes the crops it let
+    # THROUGH. "How many findings has the reflection gate removed from this
+    # flight?" had no answer on disk, only in scrollback that a re-run
+    # overwrites.
+    #
+    # ⚠️ This is the same shape the ground-gate docstring already names
+    # ("the whole corpus is post-filter") without noticing it applies to the
+    # gate next to it -- and the one time it WAS measured on the pre-filter
+    # population, lifting a drop changed record volume by +154%.
+    if gate_counts_sink is not None:
+        for _k, _v in (("modules_examined", len(crops)),
+                       ("records_emitted", len(out)),
+                       ("below_monitor_floor", n_below_floor),
+                       ("reflection_deleted", n_reflection),
+                       ("inter_row_shadow_deleted", n_shadow),
+                       ("flagged_ground_kept", n_ground),
+                       ("monitor", n_monitor),
+                       ("submodule_candidate", n_submodule)):
+            gate_counts_sink[_k] = gate_counts_sink.get(_k, 0) + _v
     logger.info(
         "solar crop-to-module: %d module(s) examined, %d record(s) emitted "
         "(%d non-monitor + %d sub-floor MONITOR + %d SUB-STRING candidate) "
@@ -1320,6 +1347,7 @@ def detect(
     gsd_calibration: "Optional[float]" = None,
     module_gap_m: "Optional[float]" = None,
     lattice_sink: "Optional[list]" = None,
+    gate_counts_sink: "Optional[dict]" = None,
 ) -> list[SolarDetection]:
     """Run solar PV thermal inference on a single ``SolarThermalExtraction``.
 
@@ -1474,6 +1502,7 @@ def detect(
                 gsd_calibration=gsd_calibration,
                 module_gap_m=module_gap_m,
                 lattice_sink=lattice_sink,
+                gate_counts_sink=gate_counts_sink,
             )
         elif source_type == _RJPEG_SOURCE_TYPE:
             # rjpeg frame with no usable segmenter. We do NOT fall back to the

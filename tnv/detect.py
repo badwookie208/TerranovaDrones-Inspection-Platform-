@@ -353,6 +353,69 @@ def _gsd_calibration_from_cfg(cfg: dict) -> "float | None":
     return normalised_gsd_calibration(arr.get("gsd_calibration"))
 
 
+def _same_frame_gate_from_cfg(cfg: dict, site_dir) -> tuple:
+    """``(gate_k, warning_or_None)`` -- the same-frame gate for THIS site.
+
+    🔴 `same_frame_gate_for` was written in #769 so the gate would
+    travel with the site's physics, and then nothing called it. `tnv.detect`
+    invoked `find_uniform_anomalies` without `same_frame_excess`, so the flat
+    `DEFAULT_SAME_FRAME_EXCESS_K` ran everywhere -- a constant derived at block
+    072 (wind 3.10 m/s) applied to every site regardless of conditions.
+    `tnv/claims.py` recorded the fact in a comment for a day. This is the
+    caller.
+
+    ⭐ ONE DEFINITION, shared with `claims._gate_below_physics`. The
+    claim checks that the gate sits below what a real outage produces here; if
+    the claim and the pipeline computed the gate separately they could disagree,
+    and the claim would be certifying a number the detector does not use --
+    which is the exact failure the claims module exists to prevent.
+
+    A real outage's excess is `eta * G / U` with Faiman `U = 25 + 6.84v`, so the
+    signal SHRINKS as wind rises. Above roughly 5 m/s the flat constant EXCEEDS
+    what a full outage produces and rejects the faults it exists to protect.
+
+    ⚠️ eta is DERATED. Nameplate-over-area is the STC value, ~13% high,
+    and erring high makes the flat gate look safely below physics when it is
+    not.
+
+    ⚠️ A wind of exactly 0.0 is treated as ABSENT. It is the unfilled
+    default six site.toml files carry under "FILL THESE AT THE SITE", and it is
+    the single most favourable input this arithmetic takes (U is minimised at
+    v=0, so the expected excess is maximised).
+
+    Returns the flat default plus a reason whenever the site cannot supply the
+    inputs -- never a silently-substituted constant.
+    """
+    from ml.inference.solar.thermal.uniform_anomaly import (
+        DEFAULT_SAME_FRAME_EXCESS_K, derated_efficiency, same_frame_gate_for)
+
+    acq = (cfg.get("acquisition") or {}) if isinstance(cfg, dict) else {}
+    from tnv.irradiance import resolve_irradiance_w_per_m2
+
+    g = resolve_irradiance_w_per_m2(acq)[0]
+    v = acq.get("wind_avg_m_per_s")
+    if v is not None and float(v) == 0.0:
+        v = None
+    dims = _module_dims_from_cfg(cfg, site_dir)
+    w = ((cfg.get("loss_model", {}) or {}).get("module_w_dc")
+         or (cfg.get("array", {}) or {}).get("module_w_dc"))
+    if None in (g, v) or not dims or not w:
+        return DEFAULT_SAME_FRAME_EXCESS_K, (
+            "same-frame gate: site does not supply irradiance, a nonzero "
+            "measured wind and module geometry, so the flat "
+            f"{DEFAULT_SAME_FRAME_EXCESS_K} K derived at another site is used")
+    short_m, long_m = dims
+    eta = derated_efficiency(float(w) / (float(long_m) * float(short_m) * 1000.0))
+    # ⚠️ ONLY the missing-inputs case is a fallback. `same_frame_gate_for`
+    # also returns a warning when the inputs ARE present and the flat constant
+    # would have exceeded the physics -- i.e. when the derivation just SAVED a
+    # finding. Returning that as "fallback" would report the success case as
+    # the failure case, and it did: a 5 m/s site read as "the site's physics
+    # could not be resolved" while the message it carried said the gate had
+    # been lowered from 3.0 to 2.23.
+    return same_frame_gate_for(float(g), float(v), eta)[0], None
+
+
 def _module_dims_from_cfg(cfg: dict,
                           site_dir: "Path | None" = None,
                           ) -> "tuple[float, float] | None":
@@ -1899,6 +1962,9 @@ def _run_detect_body(
     #: self-check. Costs one autocorrelation per row on a mask and an
     #: array the frame already holds.
     lattice_samples: list[tuple[float, float]] = []
+    #: Per-gate crop counts, accumulated across frames. Carries the firing
+    #: count of the one gate on the crop path that still DELETES.
+    gate_counts: dict = {}
     #: Provenance of the first frame that yielded modules — the post-pass emits
     #: mission-level records, so it borrows a real extraction's provenance rather
     #: than inventing one, keeping extractor_version/params in the audit trail.
@@ -2113,6 +2179,7 @@ def _run_detect_body(
                 module_sink=_frame_modules,
                 coverage_sink=coverage_frames,
                 lattice_sink=lattice_samples,
+                gate_counts_sink=gate_counts,
                 module_dims=_module_dims_from_cfg(cfg, site_dir),
                 gsd_calibration=_gsd_calibration_from_cfg(cfg),
                 module_gap_m=_module_gap_from_cfg(cfg),
@@ -2265,10 +2332,23 @@ def _run_detect_body(
                 str(MODEL_VERSION_REGISTRY["uniform"]),
                 segmenting=str(MODEL_VERSION_REGISTRY["segment"]),
             )
+            # 🔴 THE GATE NOW TRAVELS WITH THE SITE. It never did:
+            # this call omitted `same_frame_excess`, so the flat constant
+            # derived at block 072 ran at every site. See
+            # `_same_frame_gate_from_cfg`.
+            _sf_gate, _sf_warn = _same_frame_gate_from_cfg(cfg, site_dir)
+            if _sf_warn:
+                logger.warning("%s", _sf_warn)
             anomalies, u_summary = find_uniform_anomalies(
-                uniform_observations, uniform_frame_medians
+                uniform_observations, uniform_frame_medians,
+                same_frame_excess=_sf_gate,
             )
             uniform_summary = u_summary.to_dict()
+            # Recorded, because a finding measured under a 2.66 K gate and one
+            # measured under 3.0 K are not the same observation, and the run
+            # artifact is the only place that survives.
+            uniform_summary["same_frame_gate_k"] = _sf_gate
+            uniform_summary["same_frame_gate_fallback"] = _sf_warn
             from ml.inference.solar.thermal.module_crops import (
                 crop_grid_version as _crop_grid_version,
             )
@@ -2518,6 +2598,11 @@ def _run_detect_body(
         # was measured with a gate that rejects real outages, and the run
         # artifact is the only place that fact survives.
         "claim_findings": list(claim_findings or []),
+        # 🔴 So "how many findings did the reflection gate delete?" has an
+        # answer on disk. It had none: the count went to a log line, and a
+        # deleted crop has no id, no queue entry and no adjudication, so it
+        # cannot be recovered from any other artifact afterwards.
+        "gate_counts": dict(gate_counts or {}),
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
         "total_extractions": total_extractions,

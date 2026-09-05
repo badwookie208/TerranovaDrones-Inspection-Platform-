@@ -348,8 +348,9 @@ def _gate_below_physics(site: Path) -> ClaimResult:
     and applied globally. A real outage is `eta*G/U` with Faiman
     `U = 25.0 + 6.84*v`, so the signal SHRINKS as wind rises: above roughly
     5 m/s the flat constant EXCEEDS it and the gate rejects the faults it exists
-    to protect. #769 made it derive from the site; this checks the site actually
-    supplies what that needs."""
+    to protect. #769 made it derivable from the site and #814 made the pipeline
+    actually use it; this checks the site supplies what that needs, and that the
+    derivation still returns a gate below the physics."""
     import tomllib
     from ml.inference.solar.thermal.uniform_anomaly import (
         DEFAULT_SAME_FRAME_EXCESS_K, derated_efficiency,
@@ -398,6 +399,9 @@ def _gate_below_physics(site: Path) -> ClaimResult:
             "derived at another site",
             {"G": G, "wind": v, "module_w_dc": w, "module_dims": dims})
     S, L = dims                      # (width_m, length_m)
+    # ⭐ The gate itself comes from the SAME helper the pipeline uses.
+    # A claim that computed it separately could certify a number the detector
+    # does not apply -- precisely what this module exists to prevent.
     # ⚠️ DERATED, and the choice is stated because it decides the answer.
     # nameplate/area is the STC efficiency, ~13% high; at G=982 it says the
     # 3.0 K constant sits below physics right across the 5.0-5.9 m/s band while
@@ -407,31 +411,61 @@ def _gate_below_physics(site: Path) -> ClaimResult:
     eta_stc = float(w) / (float(L) * float(S) * 1000.0)
     eta = derated_efficiency(eta_stc)
     exp = expected_outage_excess_k(float(G), float(v), eta)
-    # 🔴 THE GATE THE PIPELINE ACTUALLY APPLIES, not the one it could derive.
-    # `same_frame_gate_for` has NO production caller at HEAD -- `tnv/detect.py`
-    # calls `find_uniform_anomalies` without a `same_frame_excess`, so the flat
-    # constant is what runs. Reporting the derived value here would assert a
-    # mitigation that never executes, and its "Gate lowered to 2.66 K" wording
-    # would assert it in so many words: the #590/#608/#612 fabrication pattern,
-    # in the audit tool. It would also be unfalsifiable -- the derived gate is
-    # below `expected` BY CONSTRUCTION, so the sentence could never fail.
-    gate = DEFAULT_SAME_FRAME_EXCESS_K
-    ev = {"expected_outage_k": round(exp, 2), "gate_k": gate,
-          "gate_source": "DEFAULT_SAME_FRAME_EXCESS_K (flat; "
-                         "same_frame_gate_for has no production caller)",
+    # 🔴 THIS CLAIM'S QUESTION CHANGED WHEN #814 WIRED THE GATE, and
+    # leaving it as it was would have made it UNFALSIFIABLE.
+    #
+    # Before, the pipeline applied the flat constant and this asked "does that
+    # constant sit below what a real outage produces here" -- a question that
+    # could fail, and did at 5 m/s. Now the pipeline derives the gate as
+    # `min(flat, 0.77 * expected)`, which is below `expected` BY CONSTRUCTION,
+    # so that sentence can no longer be false. The previous version of this
+    # comment predicted exactly that and refused to report the derived value
+    # for the reason; the fix removed the hazard it was guarding and created
+    # this one.
+    #
+    # ⇒ The question moves to what CAN still be wrong:
+    #
+    #   * the site cannot supply its physics -> the flat constant is in force
+    #     and NOTHING here can tell whether it exceeds a real outage at this
+    #     site. That is UNKNOWN, it is non-ok, and it is the state most sites
+    #     are in.
+    #   * the site can -> the derived gate must actually come out below
+    #     `expected`. It will, unless `same_frame_gate_for` or the eta/derate
+    #     path regresses -- which is a real defect this can catch.
+    from tnv.detect import _same_frame_gate_from_cfg
+    gate, fallback = _same_frame_gate_from_cfg(cfg, site)
+    ev = {"expected_outage_k": round(exp, 2), "gate_k": round(gate, 3),
+          "gate_source": ("flat DEFAULT_SAME_FRAME_EXCESS_K (site physics "
+                          "unavailable)" if fallback
+                          else "derived from this site's irradiance, wind and "
+                               "derated eta"),
           "eta_stc": round(eta_stc, 4), "eta_derated": round(eta, 4),
           "wind_m_s": v, "irradiance": G}
+    # ⚠️ NO `if fallback:` BRANCH HERE, and its absence is deliberate.
+    # An earlier cut had one, and mutation testing showed it was UNREACHABLE:
+    # the guard above already returns UNKNOWN whenever the site cannot supply
+    # irradiance, a nonzero wind and module geometry, which is exactly when the
+    # helper would report a fallback. Dead code in an audit module is worse than
+    # dead code elsewhere -- it reads as a handled case that has never run.
     if gate > exp:
         return ClaimResult(
             "gate_below_physics", REFUTED,
-            f"the flat {gate} K gate EXCEEDS the {exp:.2f} K a full outage "
-            f"produces here (G={float(G):.0f} W/m2, wind={float(v):.2f} m/s, "
-            f"eta {eta:.4f} derated). A real outage is rejected by the "
-            "constant. `same_frame_gate_for` computes the site's own gate but "
-            "nothing calls it -- wire it into `find_uniform_anomalies`.", ev)
-    return ClaimResult("gate_below_physics", HOLDS,
-                       f"the flat {gate} K gate is below the {exp:.2f} K a "
-                       "full outage produces here", ev)
+            f"the derived gate {gate:.2f} K EXCEEDS the {exp:.2f} K a full "
+            f"outage produces here (G={float(G):.0f} W/m2, "
+            f"wind={float(v):.2f} m/s, eta {eta:.4f} derated). A real outage "
+            "is rejected. The derivation in `_same_frame_gate_from_cfg` has "
+            "regressed -- it is supposed to return min(flat, 0.77*expected).",
+            ev)
+    from ml.inference.solar.thermal.uniform_anomaly import (
+        DEFAULT_SAME_FRAME_EXCESS_K as _FLAT)
+    would_have = _FLAT > exp
+    return ClaimResult(
+        "gate_below_physics", HOLDS,
+        f"the derived gate {gate:.2f} K is below the {exp:.2f} K a full outage "
+        "produces here"
+        + (f" -- and the derivation is LOAD-BEARING at this site: the flat "
+           f"{_FLAT} K would have EXCEEDED it" if would_have
+           else f" (the flat {_FLAT} K would also have been below it)"), ev)
 
 
 @claim("labels_carry_their_grid",

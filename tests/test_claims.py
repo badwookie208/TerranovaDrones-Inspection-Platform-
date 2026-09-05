@@ -418,6 +418,12 @@ def test_a_zero_irradiance_reading_is_UNKNOWN_not_traceable(tmp_path):
 # eta_STC = 0.2013 / eta@62.8C = 0.1747 pair the memo derives. Getting this
 # pair CONSISTENT matters -- 405 W over 2.28 x 1.13 m is a 15.7%-efficient
 # module that does not exist, and it flips this claim's verdict.
+def _read_cfg(tmp_path):
+    """The (cfg, site_dir) pair `_same_frame_gate_from_cfg` takes."""
+    import tomllib
+    return tomllib.load(open(tmp_path / "site.toml", "rb")), tmp_path
+
+
 def _physics_site(tmp_path, wind, short_m=1.002, long_m=2.008):
     (tmp_path / "site.toml").write_text(
         "[array]\n"
@@ -445,33 +451,73 @@ def test_an_UNFILLED_zero_wind_is_UNKNOWN_not_the_most_favourable_input(tmp_path
     assert r.evidence["wind"] is None
 
 
-def test_the_physics_claim_REFUTES_at_the_wind_its_own_docstring_names(tmp_path):
-    """🔴 `uniform_anomaly` states "above roughly 5 m/s a genuine 100% outage
-    falls UNDER this constant and is rejected". At the STC efficiency the first
-    cut computed, this check returned `holds` at exactly 5.0 m/s — the claim
-    contradicting its own docstring at the wind its own docstring names. The
-    derated eta is ~13% lower and is what every anchor on this platform uses.
-    """
-    r = _physics_site(tmp_path, 5.0)
-    assert r.status == REFUTED, r.detail
-    assert r.evidence["eta_derated"] < r.evidence["eta_stc"]
-    assert r.evidence["expected_outage_k"] < r.evidence["gate_k"]
+def test_at_5_m_s_the_DERIVATION_is_what_saves_the_finding(tmp_path):
+    """🔴 `uniform_anomaly` states "above roughly 5 m/s a genuine 100%
+    outage falls UNDER this constant and is rejected". This test used to assert
+    the claim REFUTES there -- and that was right while the pipeline applied the
+    flat constant.
 
-
-def test_the_physics_claim_reports_the_gate_the_PIPELINE_APPLIES(tmp_path):
-    """🔴 `same_frame_gate_for` has NO production caller: `tnv/detect.py` calls
-    `find_uniform_anomalies` without a `same_frame_excess`, so the flat
-    constant is what runs. Reporting the derived gate here asserted a
-    mitigation that never executes — and its "Gate lowered to 2.66 K" wording
-    asserted it in so many words. It was also unfalsifiable: the derived gate
-    is below `expected` BY CONSTRUCTION, so only the warning could ever decide.
+    #814 wired the derived gate, so at 5 m/s the pipeline now applies
+    0.77 x 2.90 = 2.23 K and the finding survives. The claim correctly HOLDS.
+    What is worth pinning is no longer the refusal but the fact that the
+    derivation is LOAD-BEARING here: the flat 3.0 K would have exceeded the
+    2.90 K a real outage produces, and did, until it was wired.
     """
     from ml.inference.solar.thermal.uniform_anomaly import (
         DEFAULT_SAME_FRAME_EXCESS_K)
-    r = _physics_site(tmp_path, 3.58)
+
+    r = _physics_site(tmp_path, 5.0)
     assert r.status == HOLDS, r.detail
-    assert r.evidence["gate_k"] == DEFAULT_SAME_FRAME_EXCESS_K
-    assert "no production caller" in r.evidence["gate_source"]
+    assert r.evidence["expected_outage_k"] < DEFAULT_SAME_FRAME_EXCESS_K, (
+        "at 5 m/s the flat constant must exceed the physics, or this test has "
+        "stopped exercising the case it names")
+    assert r.evidence["gate_k"] < r.evidence["expected_outage_k"]
+    assert "LOAD-BEARING" in r.detail
+
+
+def test_the_physics_claim_reports_the_gate_the_PIPELINE_APPLIES(tmp_path):
+    """⭐ Still the point, with the answer inverted by #814.
+
+    It used to assert the claim reports the FLAT constant, because
+    `same_frame_gate_for` had no production caller and reporting the derived
+    value would have asserted a mitigation that never ran. The mitigation now
+    runs, so reporting the flat value would be the same lie in the other
+    direction. The claim and the pipeline take the gate from ONE helper.
+    """
+    from tnv.detect import _same_frame_gate_from_cfg
+
+    r = _physics_site(tmp_path, 3.58)
+    gate, _ = _same_frame_gate_from_cfg(*_read_cfg(tmp_path))
+    # evidence rounds to 3 dp; compare at that precision, not tighter
+    assert r.evidence["gate_k"] == pytest.approx(gate, abs=1e-3)
+    assert "derived from this site" in r.evidence["gate_source"]
+
+
+def test_a_site_with_no_physics_is_UNKNOWN_not_a_pass(tmp_path):
+    """⚠️ The state most sites are in, and the one this claim is
+    now FOR. The flat constant is in force and nothing here can tell whether it
+    exceeds a real outage at that site -- which is "we could not check", not
+    "we checked and it is fine".
+    """
+    (tmp_path / "site.toml").write_text("[array]\n", encoding="utf-8")
+    r = {x.name: x for x in check_all(tmp_path)}["gate_below_physics"]
+    assert r.status == UNKNOWN and not r.ok
+    assert "flat constant" in r.detail
+
+
+def test_a_REGRESSED_derivation_is_REFUTED(tmp_path, monkeypatch):
+    """☠️ What this claim can still catch. The derived gate is
+    below `expected` by construction, so a claim that only asserted that would
+    be unfalsifiable -- the trap the previous version of this code named and
+    that #814 walked into. It fails when the DERIVATION regresses.
+    """
+    import tnv.claims as C
+
+    monkeypatch.setattr("tnv.detect._same_frame_gate_from_cfg",
+                        lambda cfg, site: (99.0, None))
+    r = _physics_site(tmp_path, 3.58)
+    assert r.status == REFUTED, r.detail
+    assert "regressed" in r.detail
 
 
 # --------------------------------------------------------------------------- #
