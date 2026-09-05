@@ -21,6 +21,8 @@ a visual cross-reference, the thermal crop as the measurement.
 """
 
 import logging
+import re
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -559,7 +561,32 @@ def thermal_visible_capture_skew_px(
         return None
     if gsd_visible_m_per_px <= 0:
         return None
-    return abs(float(ground_speed_m_per_s)) * float(dt_s) / float(gsd_visible_m_per_px)
+    # 🔴 A PLAUSIBILITY RAIL ON dt_s, because `abs()` is applied to the SPEED
+    # and was never applied here -- and the direction logic in
+    # `capture_skew_offset_px` assumes the visible fires AFTER the thermal, so a
+    # negative dt does not merely shrink the correction, it points it backwards
+    # and DOUBLES the offset it exists to remove. That function's own docstring
+    # says "a sign error here doubles the offset instead of removing it"; there
+    # was no assertion of the sign anywhere.
+    #
+    # And the magnitude was unbounded. `capture_skew_from_xmp._secs` parses
+    # SECONDS-WITHIN-DAY, so a pair straddling UTC midnight yields dt ~ -86400
+    # and a magnitude of ~5.5e7 px. That does not fail loudly: the warp is
+    # BORDER_REPLICATE, so the crop comes back 100% invented and uniform, and a
+    # uniform bright crop reads as a specular reflection.
+    #
+    # Measured on every real pair inspected: 0.137-0.155 s. The rail is
+    # deliberately an order of magnitude looser than that -- it is here to
+    # reject the nonsense, not to re-derive the physics.
+    dt = float(dt_s)
+    if not (0.0 < dt <= _MAX_PLAUSIBLE_CAPTURE_DT_S):
+        logger.warning(
+            "capture skew dt_s=%.4gs is outside (0, %g]; refusing to derive a "
+            "correction from it. A negative dt would point the correction "
+            "BACKWARDS and a midnight-straddling one is a parsing artifact, "
+            "not a measurement.", dt, _MAX_PLAUSIBLE_CAPTURE_DT_S)
+        return None
+    return abs(float(ground_speed_m_per_s)) * dt / float(gsd_visible_m_per_px)
 
 
 def capture_skew_from_xmp(thermal_path, visible_path) -> dict:
@@ -740,7 +767,149 @@ def resolve_visible_frame_path(extraction_provenance: dict):
                 cand = Path(swapped)
                 if cand.is_file():
                     return Path(ps), cand
+            # 🔴 THE EXACT NAME MISSES ON 4.5% OF FRAMES, and until 2026-09-05
+            # that meant NO RGB CROP AT ALL for them -- both RGB gates failing
+            # open, 13 of the rejector's 54 features NaN, and no thumbnail for
+            # the operator to adjudicate against. Silently, per frame.
+            #
+            # The cameras do not fire together (~150 ms), so a pair whose
+            # filename stamps land either side of a clock tick differs in the
+            # TIMESTAMP field while the 4-digit index still matches:
+            #
+            #     DJI_20260811141936_0009_T.JPG
+            #     DJI_20260811141935_0009_V.JPG   <- same index, 1 s earlier
+            #
+            # Measured over 3,638 frames on three sorties: 165 (4.54%) miss the
+            # exact name, EVERY one has exactly one index candidate, and the
+            # true deltas are -1 s on 163 and +1 s on 2.
+            #
+            # ⭐ The pairing is confirmed by a source the filenames cannot
+            # reach: `capture_skew_from_xmp` on these fallback pairs reports
+            # dt_s = 0.137 and 0.155 s, indistinguishable from the 0.141 s of
+            # an exact-name control. They are genuinely the right partners.
+            #
+            # ⚠️ And the filename order is OPPOSITE to the exposure order --
+            # the visible file is stamped a second EARLIER while its XMP
+            # `UTCAtExposure` is ~150 ms LATER. So the filename timestamp is
+            # not the capture time and must never be used as one; that is why
+            # the rail below is a loose plausibility bound and not a model of
+            # the offset.
+            got = _sibling_by_frame_index(Path(ps))
+            if got is not None:
+                return Path(ps), got
     return None
+
+
+#: How far apart the two filename timestamps may be before an index match is
+#: refused. The real separation is one clock tick; 2 s is deliberately loose,
+#: because the filename stamp is NOT the exposure time (see above) and a tight
+#: rail would be a false precision. Its job is only to reject a pairing from a
+#: different pass over the array, which would be seconds to minutes away.
+#: Upper bound on the thermal->visible capture separation. The M3T's measured
+#: value is 0.137-0.155 s; this is ~7x looser on purpose. Its job is to reject a
+#: dt that is not a measurement at all -- a negative one (which would point the
+#: correction backwards) or a ~86400 s one from `_secs` parsing
+#: seconds-within-day across UTC midnight.
+_MAX_PLAUSIBLE_CAPTURE_DT_S = 1.0
+
+_MAX_SIBLING_FILENAME_SKEW_S = 2
+
+_DJI_FRAME_RE = re.compile(
+    r"^(?P<prefix>.*?)(?P<ts>\d{14})_(?P<idx>\d+)_(?P<kind>[TV])\.(?P<ext>JPG)$",
+    re.IGNORECASE)
+
+#: (dir, dir mtime_ns) -> {index: [visible paths]}.
+#: ⚠️ Every hit is re-checked with `is_file()` before it is returned, so a
+#: stale entry can only cause a MISS -- today's behaviour -- never a pairing
+#: with a file that is no longer there.
+_VISIBLE_INDEX_CACHE: "dict[str, dict[str, list]]" = {}
+
+
+def _list_visible_by_index(folder: "Path"):
+    """``{frame index: [visible paths]}`` for one directory, or None on error.
+
+    ⛔ ``None`` and ``{}`` are different answers and the caller must keep them
+    apart: an empty map is "this directory holds no visible frames", which is a
+    MEASUREMENT, while None is "the listing failed", which is not. Caching the
+    second as the first would turn a pulled card into a measured absence for
+    every remaining frame of the run.
+    """
+    out: "dict[str, list]" = {}
+    try:
+        for entry in folder.iterdir():
+            em = _DJI_FRAME_RE.match(entry.name)
+            if em is not None and em.group("kind").upper() == "V":
+                out.setdefault(em.group("idx"), []).append(entry)
+    except OSError as exc:
+        # SAY so. This and a frame that genuinely has no sibling both end in
+        # None at the call site, and only one of them is a reason to stop.
+        logger.error(
+            "cannot list %s while resolving a visible sibling (%s). Every "
+            "frame under it will now be processed with NO RGB crop -- both RGB "
+            "gates fail open and 13 of the rejector's features go NaN. Check "
+            "the card is still mounted.", folder, exc)
+        return None
+    return out
+
+
+def _sibling_by_frame_index(thermal: "Path"):
+    """The ``_V`` frame with the same DJI frame INDEX, or None.
+
+    Two rails, and both must hold:
+
+    * **exactly one candidate.** Ambiguity is refused rather than resolved by a
+      tie-break, because a wrong pairing is worse than a missing one: it yields
+      a confidently incorrect RGB crop that both gates vote on and an operator
+      adjudicates against, where a missing one merely fails open. Measured on
+      block 087: 0 of 165 fallbacks were ambiguous, and no sortie contains a
+      duplicate ``_V`` index.
+    * **filename timestamps within** ``_MAX_SIBLING_FILENAME_SKEW_S``.
+    """
+    m = _DJI_FRAME_RE.match(thermal.name)
+    if m is None or m.group("kind").upper() != "T":
+        return None
+    folder = thermal.parent
+    key = str(folder)
+    index = _VISIBLE_INDEX_CACHE.get(key)
+    if index is None:
+        index = _list_visible_by_index(folder)
+        if index is None:
+            return None
+        _VISIBLE_INDEX_CACHE[key] = index
+    cands = index.get(m.group("idx")) or []
+    if not cands:
+        # 🔴 A MISS IS NEVER SERVED FROM CACHE. `is_file()` below already makes
+        # a stale PRESENCE safe -- a deleted file yields a miss -- but a stale
+        # ABSENCE is the dangerous direction and that guard cannot see it.
+        # `tnv.detect.run` runs IN-PROCESS in the operator app's worker, so an
+        # operator who runs detect against a half-copied card, finishes the
+        # copy and re-runs without restarting the app would otherwise get the
+        # first run's empty answer for the whole second run, silently.
+        #
+        # ⚠️ Directory mtime is NOT a usable invalidation key here: measured on
+        # this machine, creating a file leaves the parent's `st_mtime_ns`
+        # byte-identical, so an mtime check would have looked like a fix and
+        # changed nothing. Re-listing on a miss is the version that works, and
+        # it is cheap because a miss is rare once the index fallback exists.
+        index = _list_visible_by_index(folder)
+        if index is None:
+            return None
+        _VISIBLE_INDEX_CACHE[key] = index
+        cands = index.get(m.group("idx")) or []
+    if len(cands) != 1:
+        return None
+    cand = cands[0]
+    cm = _DJI_FRAME_RE.match(cand.name)
+    if cm is None:
+        return None
+    try:
+        t0 = datetime.strptime(m.group("ts"), "%Y%m%d%H%M%S")
+        t1 = datetime.strptime(cm.group("ts"), "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+    if abs((t1 - t0).total_seconds()) > _MAX_SIBLING_FILENAME_SKEW_S:
+        return None
+    return cand if cand.is_file() else None
 
 
 def _map_thermal_pt_to_visible(
@@ -1138,38 +1307,29 @@ def is_specular_reflection(
 def resolve_visible_frame(extraction_provenance: dict) -> Optional[np.ndarray]:
     """Load the sibling ``_V`` visible frame for a thermal extraction, or None.
 
-    Derives ``…_V.JPG`` from the ``_T.JPG`` path in ``provenance.raw_paths`` (the
-    DJI M3T writes the pair side by side). Best-effort: missing key / file / decode
-    all yield None (⇒ thermal-only card)."""
-    raw_paths = extraction_provenance.get("raw_paths") if isinstance(extraction_provenance, dict) else None
-    if not raw_paths:
+    🔑 DELEGATES to :func:`resolve_visible_frame_path` rather than repeating
+    the filename surgery, and that is the whole point of the function now.
+
+    The two used to resolve the sibling independently, and they drifted: the
+    `swapped == ps` guard (a no-op `str.replace` returns the THERMAL path,
+    which exists) was earned in the path resolver and never back-ported here,
+    so a `_T.jpg` path would have handed the thermal JPEG to every RGB gate as
+    its own visible frame. That was fixed on 2026-09-05 by copying the guard --
+    and copying it was the wrong shape of fix, because it left two
+    implementations to drift again. The index fallback that followed would have
+    had to be written twice for the same reason.
+
+    Best-effort by contract: a missing key, a missing sibling or an
+    undecodable file all yield None (⇒ thermal-only card), and the caller
+    must treat that as "no measurement", never as "no dirt".
+    """
+    got = resolve_visible_frame_path(extraction_provenance)
+    if got is None:
         return None
     try:
         import cv2
 
-        for p in raw_paths:
-            ps = str(p)
-            if "_T.JPG" in ps.upper() or ps.upper().endswith("_T.JPG"):
-                # Preserve the original case of the _T token where possible.
-                for a, b in (("_T.JPG", "_V.JPG"), ("_t.jpg", "_v.jpg"), ("_T.jpg", "_V.jpg")):
-                    swapped = ps.replace(a, b)
-                    # 🔴 THE SAME NO-OP `replace` GUARD AS
-                    # `resolve_visible_frame_path`, which was never back-ported
-                    # here. The entry test above matches on `.upper()`, so a
-                    # path ending `_T.jpg` reaches this loop, misses every
-                    # case-sensitive pattern, and `swapped` comes back as the
-                    # THERMAL path -- which exists. This function would then
-                    # hand the THERMAL JPEG back as the visible frame, and
-                    # every RGB gate would vote on a false-colour render of the
-                    # image it is supposed to be independent of.
-                    if swapped == ps:
-                        continue
-                    cand = Path(swapped)
-                    if cand.is_file():
-                        img = cv2.imread(str(cand))
-                        if img is not None:
-                            return img
-        return None
+        return cv2.imread(str(got[1]))
     except Exception as exc:  # pragma: no cover — best-effort
         logger.warning("visible frame resolve failed: %s", exc)
         return None

@@ -1090,6 +1090,39 @@ def _detect_per_module(
     # byte-indistinguishable downstream, in the RGB features, in the glint
     # gate's delete decision, and in the thumbnail an operator adjudicates.
     _vis_map = visible_mapping_version(skew_applied=_skew_px is not None)
+    # 🔴 FRAME-level counters are sunk HERE, above the `if not crops` return.
+    # Below it they could only ever count frames that produced modules -- and
+    # the frames that take that branch are the bare-desert ones, roughly a
+    # third of this flight. That is not a uniform undercount: the clock-second
+    # straddle is a timing artifact while bare-desert frames concentrate at
+    # row-end turns, so the two populations are correlated and the resulting
+    # rate would not be comparable to the 4.54% measured over ALL frames.
+    #
+    # `frames_examined` rides along as the denominator, because `gate_counts`
+    # carries no frame count of its own and the ones in the run summary are
+    # computed on a different population.
+    if gate_counts_sink is not None:
+        for _k, _v in (
+                ("frames_examined", 1),
+                # ⚠️ Two DIFFERENT failures, deliberately not merged. No
+                # sibling is a naming or copy problem; a sibling that exists
+                # but will not decode is a corrupt file on the card, which is
+                # operationally actionable in a way the first is not.
+                ("frames_without_visible_sibling", 1 if _vpair is None else 0),
+                ("frames_with_unreadable_visible",
+                 1 if (_vpair is not None and visible is None) else 0),
+                # The pairing was INFERRED from the frame index rather than
+                # asserted by the camera's own naming. Same mapping either way,
+                # so it is not a `visible_mapping_version` component -- but a
+                # reader must be able to tell how many of a run's crops rest on
+                # an inference.
+                ("frames_visible_resolved_by_index",
+                 1 if (_vpair is not None
+                       and _vpair[1].name != _vpair[0].name.replace(
+                           "_T.JPG", "_V.JPG")) else 0),
+                ("frames_without_capture_skew",
+                 1 if (_vpair is not None and _skew_px is None) else 0)):
+            gate_counts_sink[_k] = gate_counts_sink.get(_k, 0) + _v
     if not crops:
         # No panels in frame. On this flight that is the honest answer for a
         # large share of frames (21 of 61 hand-labelled ones are bare desert),
@@ -1327,7 +1360,7 @@ def _detect_per_module(
         for _k, _v in (("modules_examined", len(crops)),
                        ("records_emitted", len(out)),
                        ("below_monitor_floor", n_below_floor),
-                       ("reflection_deleted", n_reflection),
+                       ("flagged_reflection_kept", n_reflection),
                        ("inter_row_shadow_deleted", n_shadow),
                        ("flagged_ground_kept", n_ground),
                        ("monitor", n_monitor),
