@@ -63,8 +63,10 @@ _WIDE_HFOV, _WIDE_VFOV = 70.2, 55.8
 #:
 #: Three independent determinations, none needing altitude or absolute GSD:
 #:
-#:     module-seam period ratio   3.9321  IQR [3.907, 4.001]  n=40 frames
-#:     panel-mask registration    3.948   +/- 0.029           n=30
+#:     local-offset 3x3 sub-blocks   3.956   16 frames / 85 cells  <- USED
+#:     pitch ratio at frame centre   3.957
+#:     panel-mask registration      3.948   +/- 0.029   n=30
+#:     module-seam period ratio     3.9321  IQR [3.907, 4.001]  n=40
 #:     exact rectilinear f_v/f_t  3.7565  from the FOVs above
 #:     camera intrinsics (EXIF)   3.6573                      <- REJECTED
 #:     this file, before          4.0776 (x) / 3.9168 (y)     <- REJECTED
@@ -144,7 +146,30 @@ _WIDE_HFOV, _WIDE_VFOV = 70.2, 55.8
 #: anti-aliasing guard. A scale error is also a position-dependent offset, so
 #: this may have removed part of the "0 → −20 px drift" — but the drift itself
 #: remains unmeasurable on this data with this instrument.
-_THERMAL_TO_VISIBLE_RATIO = 3.94
+#: ⭐ 3.956 RATHER THAN 3.94, and the reason is CONVERGENCE, not any
+#: single measurement. Three independent methods land at 3.948-3.957, and a
+#: sweep of the ratio through the production code path -- paired within-frame,
+#: matched template size, capture-skew corrected, site GSD applied, 45 frames --
+#: peaks at 3.956 with both neighbours below it:
+#:
+#:     3.900  0.47718      3.948  0.48888
+#:     3.920  0.48433      3.956  0.48898   <- peak, interior
+#:     3.932  0.48697      3.970  0.48794
+#:     3.940  0.48819      4.020  0.47168
+#:
+#: ⚠️ THE SWEEP CANNOT SEPARATE 3.956 FROM 3.94 ON ITS OWN: the
+#: winner beats the incumbent on 26 of 45 frames, sign-test **p = 0.186**. The
+#: curve rules out 3.90 and 4.02 decisively and is FLAT across 3.94-3.97. So
+#: this change is justified by three methods agreeing plus a peak that is never
+#: worse -- not by a demonstrated improvement, and it should not be quoted as
+#: one.
+#:
+#: 🔑 The module-seam period ratio (3.9321) is the OUTLIER of the four,
+#: and the sweep ranks it BELOW the incumbent. It was the value this constant
+#: was originally set from. Its own IQR [3.907, 4.001] contains 3.956.
+#:
+#: Worth ~10 visible px = 2.6 thermal px at the frame corner, zero at centre.
+_THERMAL_TO_VISIBLE_RATIO = 3.956
 _RATIO_AT_THERMAL_W, _RATIO_AT_VISIBLE_W = 640, 4000
 
 #: Where thumbnails are written (relative to the site's ``analysis/`` dir) and the

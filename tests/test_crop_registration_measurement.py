@@ -189,8 +189,20 @@ def test_the_thermal_to_visible_mapping_is_ISOTROPIC():
     sy = _map_thermal_pt_to_visible(320.0, 356.0, thw, vhw)[1] - cy
     assert sx == pytest.approx(sy, rel=1e-9), (
         f"anisotropic mapping: x {sx / 100:.4f} vs y {sy / 100:.4f} per thermal px")
-    assert sx / 100.0 == pytest.approx(3.94, abs=0.05), (
-        "the scale drifted away from the measured seam-period ratio")
+    # ⚠️ Reads the CONSTANT, not a literal copy of it. A duplicated
+    # 3.94 here silently became stale when the ratio moved to 3.956, and a
+    # test that pins a stale copy of a production value with enough slack to
+    # keep passing is worse than no test: it reads as a guard on the number.
+    # The band below is a SANITY range -- it catches an absurd value (the
+    # rejected EXIF 3.657, or the old anisotropic 4.078) without pretending to
+    # adjudicate between the four determinations, which the sweep could not do
+    # either (3.956 vs 3.94, p = 0.186).
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        _THERMAL_TO_VISIBLE_RATIO)
+
+    assert sx / 100.0 == pytest.approx(_THERMAL_TO_VISIBLE_RATIO, rel=1e-9)
+    assert 3.90 < _THERMAL_TO_VISIBLE_RATIO < 4.00, (
+        "the ratio left the range every measurement of it agrees on")
 
 
 def test_the_mapping_rescales_with_the_visible_frame_size():
