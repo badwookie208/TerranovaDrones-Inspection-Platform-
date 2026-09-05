@@ -655,9 +655,15 @@ def test_monitor_is_not_counted_as_a_kept_detection_by_the_eval_scorer():
 
 
 def test_gated_verdict_reflection(monkeypatch):
+    """🔴 Changed 2026-09-05: `reflection` returns the VERDICT, not None.
+
+    The record is built, scored, queued and adjudicable, with the flag on it.
+    """
     monkeypatch.setattr(_REFL, lambda *a, **k: True)
     verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
-    assert reason == "reflection" and verdict is None
+    assert verdict is not None, "the reflection gate must no longer delete"
+    assert verdict.rgb_gate_hint == "reflection"
+    assert reason != "reflection", "`reason` is flow control; the flag is the record"
 
 
 def test_the_ground_gate_ANNOTATES_and_does_not_delete(monkeypatch):
@@ -689,12 +695,40 @@ def test_the_ground_gate_ANNOTATES_and_does_not_delete(monkeypatch):
     assert verdict.confidence == 0.9, "the verdict must be the head's, unaltered"
 
 
-def test_the_reflection_gate_still_DROPS(monkeypatch):
-    """The counterpart, so the two cannot be changed together by accident: the
-    ground gate was measured net-negative and the reflection gate was not."""
+def test_NEITHER_rgb_gate_deletes_and_the_hints_do_not_collide(monkeypatch):
+    """⛔ REPLACES `test_the_reflection_gate_still_DROPS` (2026-09-05).
+
+    That test existed so the two gates "cannot be changed together by
+    accident", on the stated grounds that the ground gate was measured
+    net-negative and the reflection gate was not. The second half stopped being
+    true: the reflection gate has never been measured at all in the sense that
+    matters, because it DELETED its own evidence.
+
+    Two independent findings retired it:
+
+    * its constants were fitted on the gate's own FALSE NEGATIVES — the 156
+      operator-labelled reflections are crops that SURVIVED it, so the sample
+      is the complement of its acceptance region, and the "41% have a footprint
+      over 0.35" argument for widening the ceiling is the old ceiling's own
+      value read back out of the sample it created;
+    * #812 moved its firing rate 5.77% -> 9.07% over 3,065 pre-filter verdicts
+      with one boolean changed, so its constants were compensating for a
+      displacement that no longer exists.
+
+    What still must not happen is the two flags colliding, so that is what this
+    pins instead: each gate sets ITS OWN hint, and neither deletes.
+    """
     monkeypatch.setattr(_REFL, lambda *a, **k: True)
-    verdict, reason = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
-    assert reason == "reflection" and verdict is None
+    monkeypatch.setattr(_GROUND, lambda *a, **k: False)
+    v_refl, _ = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: True)
+    v_ground, _ = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+
+    assert v_refl is not None and v_ground is not None
+    assert v_refl.rgb_gate_hint == "reflection"
+    assert v_ground.rgb_gate_hint == "ground"
 
 
 def test_gated_verdict_kept():
@@ -875,13 +909,34 @@ def _sub_floor_head():
     return _FakeHead(delta_t_c=7.5, pattern_hint="single_cell")
 
 
-def test_a_sub_floor_GLINT_is_reported_as_reflection_not_monitor(monkeypatch):
+def test_a_sub_floor_GLINT_becomes_a_FLAGGED_monitor_finding(monkeypatch):
+    """⚠️ THE COST OF THE 2026-09-05 DEMOTION, PINNED SO IT IS NOT A SURPRISE.
+
+    This test used to assert `reason == "reflection"`, with the reasoning "a
+    sun glint that happens to be sub-floor is an artifact, not a monitor
+    finding — and monitor findings reach the customer". That reasoning is still
+    correct; what changed is what the project is willing to pay to act on it.
+
+    Deleting the crop bought that protection at the price of destroying the
+    only evidence that could ever say whether the gate was right — and the gate
+    turned out to be fitted on its own false negatives. So the finding is now
+    EMITTED and FLAGGED, exactly as #732 chose for `ground`, which is the
+    larger population (80% of this site's false positives are ground against
+    reflection's 19%). A posture accepted for the larger one is not refusable
+    for the smaller.
+
+    🔑 The protection that remains is the flag: `rgb_gate_hint == "reflection"`
+    travels on the record, into the queue and into the rejector's training
+    data. What must never happen is the finding arriving UNMARKED.
+    """
     monkeypatch.setattr(_REFL, lambda *a, **k: True)
-    _v, reason = _gate(_sub_floor_head(), vis_crop=object())
-    assert reason == "reflection", (
-        "a sun glint that happens to be sub-floor is an artifact, not a "
-        "monitor finding — and monitor findings reach the customer"
+    verdict, reason = _gate(_sub_floor_head(), vis_crop=object())
+    assert verdict is not None, "the glint must survive as an adjudicable record"
+    assert verdict.rgb_gate_hint == "reflection", (
+        "an emitted glint that carries no flag is worse than a deleted one: it "
+        "reaches the monitor tier looking exactly like an unremarkable finding"
     )
+    assert reason == "monitor"
 
 
 def test_a_ground_flag_does_not_PROMOTE_a_sub_floor_finding(monkeypatch):

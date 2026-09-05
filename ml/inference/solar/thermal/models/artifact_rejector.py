@@ -60,6 +60,14 @@ FEATURE_NAMES: tuple[str, ...] = (
 )
 
 
+def _visible_mapping_identity():
+    """Imported lazily: `crop_thumbnails` pulls in cv2 at call time."""
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        PRE_STAMP_VISIBLE_MAPPING, visible_mapping_code_version,
+    )
+    return PRE_STAMP_VISIBLE_MAPPING, visible_mapping_code_version
+
+
 def _thermal_features(t: np.ndarray) -> dict:
     """Physical features from a real-°C crop. No per-crop normalisation."""
     import cv2
@@ -238,6 +246,36 @@ class ArtifactRejector:
             logger.error(
                 "artifact_rejector version drift: %s contains a model stamped %r. "
                 "Refusing to score.", path.name, stamped)
+            return None
+        # 🔴 THE THIRD REFUSAL, and the same defect class as the two above:
+        # the column is in the right slot and MEANS something else. 13 of the
+        # 54 features are read off the warped RGB crop, and #808/#812/#815
+        # moved that crop ~85 visible px -- whole-crop dirt 0.2985 -> 0.0314,
+        # dirt at the footprint 0.2489 -> 0.0011, measured on 415 crops. Every
+        # existing guard is blind to it: `crop_grid_version` is thermal-only
+        # and byte-identical across the change, so the trainer's
+        # `stale_crop_grid` check passes, and `usable_scores` compares only the
+        # MODEL version, so pre-#812 scores are admitted as current.
+        #
+        # ⚠️ A checkpoint with NO stamp is treated as pre-#812, never as
+        # "matches whatever is running" -- the rule `tnv/verdicts.py` applies
+        # to a missing `crop_grid_version`. That is not a technicality: every
+        # checkpoint that exists today is unstamped and was in fact trained on
+        # the old mapping, so absence is not ambiguity, it is the answer.
+        PRE_STAMP_VISIBLE_MAPPING, visible_mapping_code_version = (
+            _visible_mapping_identity())
+        trained_map = str(blob.get("visible_mapping_code_version")
+                          or PRE_STAMP_VISIBLE_MAPPING)
+        running_map = visible_mapping_code_version()
+        if trained_map != running_map:
+            logger.error(
+                "artifact_rejector visible-mapping mismatch: checkpoint was "
+                "trained under %s, this code produces %s. The 13 RGB features "
+                "would be out of distribution and the suppression threshold is "
+                "only valid for the distribution it was measured on. Refusing "
+                "to score -- suppression is INERT until a checkpoint trained on "
+                "the current mapping is available; the queue keeps |dT| order.",
+                trained_map, running_map)
             return None
         if names != FEATURE_NAMES:
             # 🔴 A silent column mismatch would feed every tree the wrong feature

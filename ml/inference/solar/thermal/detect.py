@@ -296,7 +296,7 @@ def _emit_submodule_candidate(
     geotransform, crs, gsd, capture_pose, image_hw,
     extraction_provenance, tenant_id, mission_id, site_id, source_type,
     frame_key, crop, frame_panel_median_c, capture_timestamp_utc, thumbnail_dir,
-    segmenting, grid_version,
+    segmenting, grid_version, visible_mapping,
 ):
     """One sub-string candidate, or None when its box will not project.
 
@@ -386,6 +386,13 @@ def _emit_submodule_candidate(
         source_frame_name=source_frame_name_from_provenance(extraction_provenance),
         artifact_score=None,
         artifact_rejector_version=None,
+        # Stamped even though this path scores nothing: the record still
+        # carries an RGB crop, and an unstamped record reads as pre-#812.
+        # PASSED IN, not recomputed -- `predict()` measures the skew once per
+        # frame and this emitter cannot see module globals (see the import
+        # note above), so recomputing here would either raise or, worse,
+        # quietly answer for a frame whose skew it never measured.
+        visible_mapping_version=visible_mapping,
         frame_id=frame_key,
         frame_timestamp_utc=capture_timestamp_utc,
         pixel_polygon=box,
@@ -749,9 +756,52 @@ def _gated_module_verdict(
         return None, "below_floor"
     # Reflection gate: a specular sun glint reads as a hotspot but co-locates with
     # a near-white patch in the RGB crop (or peaks non-physically hot).
+    #
+    # 🔴 IT ANNOTATES, IT NO LONGER DROPS (2026-09-05) — the same move #732
+    # made for `is_ground_crop`, for two reasons that are independent of each
+    # other and neither of which is about what happens downstream.
+    #
+    # **1. Its constants were fitted on its own FALSE NEGATIVES.** The "156
+    # operator-labelled reflections" both thresholds were tuned against are
+    # `SolarDetection` records — crops that SURVIVED this gate and were then
+    # called reflections by an operator. Every reflection the gate CAUGHT
+    # returned None here, never became a detection, and cannot appear in
+    # `adjudications.json`. So the fitting sample is the complement of the
+    # gate's own acceptance region, and the justification recorded for widening
+    # `_GLINT_MAX_FOOTPRINT_FRAC_OF_CROP` from 0.35 to 0.75 — *"41% of the 156
+    # have a footprint over 0.35"* — is the OLD CEILING'S OWN VALUE read back
+    # out of the sample it created: under a 0.35 ceiling every reflection above
+    # 0.35 was vetoed and therefore survived to be labelled. ⚠️ The
+    # cross-fit this file asks for elsewhere cannot repair that. Cross-
+    # validation corrects optimism from re-using data; it cannot correct a
+    # sample whose membership was decided by the parameter being fitted. Every
+    # fold inherits the same censoring, and the bias has a fixed direction —
+    # the only reflections you can ever see are the ones you currently miss, so
+    # re-fitting on survivors always argues for widening.
+    #
+    # **2. #812 moved its firing rate 57% and nothing measured it.** Over 3,065
+    # pre-filter verdicts from 300 frames, same crops, same verdicts, one
+    # boolean changed:
+    #
+    #       legacy mapping (pre-#812)      177 / 3065   5.77%
+    #       corrected mapping (shipped)    278 / 3065   9.07%
+    #
+    # The 116 crops the corrected mapping newly deletes have median ΔT 16.87 K
+    # and range to 192 K. A capture-skew correction with zero free parameters
+    # is not supposed to change what a gate deletes by half again, and the fact
+    # that it did means the constants were compensating for a displacement that
+    # no longer exists.
+    #
+    # ⛔ Do not read the demotion as "the gate is wrong". It may well be right;
+    # the point is that nothing here has ever been able to tell, because the
+    # gate destroyed the evidence that would say. Annotating makes the
+    # population observable for the first time — `rgb_gate_hint="reflection"`
+    # is scored, queued and adjudicable — and `gate_counts` still records how
+    # often it fires. Re-derive the constants against labels drawn with the
+    # gate NOT in the loop, then decide.
     if is_specular_reflection(thermal_crop, vis_crop, verdict.peak_temp_c,
                               fabricated=fabricated):
-        return None, "reflection"
+        verdict = replace(verdict, rgb_gate_hint="reflection")
     # Ground gate: the -candidate segmenter sometimes masks hot desert as a "panel
     # row" (or draws a box loose enough to swallow inter-row dirt). Dirt reads
     # tan/brown in the RGB crop where glass stays dark.
@@ -978,6 +1028,7 @@ def _detect_per_module(
         resolve_visible_frame_path,
         save_bgr_crop,
         save_thermal_crop,
+        visible_mapping_version,
         warp_visible_to_crop,
     )
 
@@ -1033,6 +1084,12 @@ def _detect_per_module(
     _vpair = resolve_visible_frame_path(extraction_provenance)
     if _vpair is not None:
         _skew_px = capture_skew_offset_px(_vpair[0], _vpair[1], gsd)
+    # 🔑 And RECORD which of the two mappings this frame actually got. Both
+    # occur inside one run -- 4.5% of block-087 frames resolve no `_V` sibling
+    # and silently keep the uncorrected mapping -- and without this the two are
+    # byte-indistinguishable downstream, in the RGB features, in the glint
+    # gate's delete decision, and in the thumbnail an operator adjudicates.
+    _vis_map = visible_mapping_version(skew_applied=_skew_px is not None)
     if not crops:
         # No panels in frame. On this flight that is the honest answer for a
         # large share of frames (21 of 61 hand-labelled ones are bare desert),
@@ -1129,6 +1186,7 @@ def _detect_per_module(
                         if segmenter is not None else None
                     ),
                     grid_version=grid_version,
+                    visible_mapping=_vis_map,
                 )
                 if cand is not None:
                     n_submodule += 1
@@ -1137,16 +1195,19 @@ def _detect_per_module(
         if reason == "below_floor":
             n_below_floor += 1
             continue
-        if reason == "reflection":
-            n_reflection += 1
-            continue
-        # 🔴 `reason` is never "ground" any more: since 2026-08-27 the ground gate
-        # ANNOTATES and falls through, so a flagged crop is emitted (or dropped by
-        # a LATER gate) like any other. The flag is counted off the verdict below,
-        # once we know the record actually survived.
+        # 🔴 `reason` is never "ground" OR "reflection" any more: the ground
+        # gate has annotated since 2026-08-27 and the reflection gate since
+        # 2026-09-05, so a flagged crop is emitted (or dropped by a LATER gate)
+        # like any other. Both flags are counted off the verdict below, once we
+        # know the record actually survived.
         if reason == "shadow":
             n_shadow += 1
             continue
+        if verdict is not None and verdict.rgb_gate_hint == "reflection":
+            # Same caveat as `ground` below: FLAGGED AND SURVIVING, not
+            # firings. Before the demotion this counter WAS firings, so a
+            # cross-version comparison of it is not like-for-like.
+            n_reflection += 1
         if verdict is not None and verdict.rgb_gate_hint == "ground":
             # ⚠️ This counts crops FLAGGED **AND SURVIVING**, not gate firings —
             # a ground-flagged crop that `shadow` or the monitor floor drops is
@@ -1191,6 +1252,9 @@ def _detect_per_module(
             ),
             # See `crop_grid_version`: module_id is an index into THIS grid.
             crop_grid_version=grid_version,
+            # The mapping that produced this record's RGB crop. Separate from
+            # the grid above because it moves no `module_key`; see the field.
+            visible_mapping_version=_vis_map,
             # Where in the crop the head fired, for the review UI's marker. CROP
             # pixels, matching the thumbnails — NOT frame pixels like
             # `pixel_polygon` below, and not geography like `geometry` above.

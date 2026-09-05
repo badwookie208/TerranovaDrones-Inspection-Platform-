@@ -500,6 +500,10 @@ _SEGMENTER_MV = "module_segmenter-0.2.0-prod"
 _GRID_V = "cropgrid-1.0.0+dims:1.130x2.280"
 
 
+#: What `predict()` measures once per frame and hands to the emitter.
+_VIS_MAP = "viscrop-1.0.0+ratio:3.9560+skew:xmp"
+
+
 def _emit(thumbnail_dir=None, band="one_third"):
     import importlib
 
@@ -517,6 +521,9 @@ def _emit(thumbnail_dir=None, band="one_third"):
         # emitted `module_id` is an INDEX INTO A GRID and is meaningless without
         # the grid that produced it.
         grid_version=_GRID_V,
+        # Keyword-only with no default, like `grid_version` and
+        # `segmenting` above and for the same stated reason.
+        visible_mapping=_VIS_MAP,
     )
 
 

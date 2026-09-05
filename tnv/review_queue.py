@@ -77,8 +77,12 @@ VERDICTS: tuple[str, ...] = ("confirmed", "rejected", "unsure")
 #: field, or it will silently blend the two populations — and it is exactly the
 #: instrument the 1,167-crop measurement behind that change was taken with.
 #:
-#: `reflection` and `shadow` are unaffected: both of those gates still DROP, so
-#: for them the original reading holds.
+#: ⚠️ `reflection` JOINED IT ON 2026-09-05 (see `_gated_module_verdict`): that
+#: gate now annotates too, so an operator `reflection` rejection is no longer a
+#: gate MISS either. Condition on `rgb_gate_hint` for both — `None` means the
+#: gate stayed silent and the operator caught something it did not.
+#:
+#: `shadow` is the last one the original reading still holds for: it drops.
 #:
 #: ``edge`` has no gate behind it: the 2026-08-12 markers showed the top
 #: detections are bands spanning a whole crop edge, a shape nothing currently

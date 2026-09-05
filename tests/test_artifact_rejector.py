@@ -234,11 +234,23 @@ def test_a_checkpoint_stamped_with_a_DIFFERENT_version_is_refused(tmp_path):
 
 
 def test_a_checkpoint_stamped_with_the_MATCHING_version_loads(tmp_path):
-    """The complement — the guard must refuse DRIFT, not refuse everything."""
+    """The complement — the guard must refuse DRIFT, not refuse everything.
+
+    ⚠️ 2026-09-05: this fixture now has to stamp the VISIBLE MAPPING too.
+    `from_pretrained` gained a third refusal (ADR-0034) and an unstamped
+    checkpoint resolves to the pre-#812 mapping by design, so without this the
+    test would fail for a reason that has nothing to do with what it asserts —
+    and a positive control that fails for the wrong reason is worse than none.
+    """
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        visible_mapping_code_version,
+    )
+
     joblib = pytest.importorskip("joblib")
     p = tmp_path / "artifact_rejector-0.2.0-candidate.joblib"
     joblib.dump({"model": _FixedScore(), "feature_names": list(FEATURE_NAMES),
-                 "model_version": "artifact_rejector-0.2.0-candidate"}, p)
+                 "model_version": "artifact_rejector-0.2.0-candidate",
+                 "visible_mapping_code_version": visible_mapping_code_version()}, p)
     r = ArtifactRejector.from_pretrained(str(p))
     assert r is not None
     assert r.score(np.zeros(len(FEATURE_NAMES))) == pytest.approx(0.6)

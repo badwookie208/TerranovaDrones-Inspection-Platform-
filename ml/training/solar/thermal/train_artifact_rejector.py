@@ -141,9 +141,24 @@ def partition_by_holdout(ids, holdout_ids, mods=None, holdout_mods=None):
     return train_idx, hold_idx
 
 
+def _visible_mapping_code_version() -> str:
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        visible_mapping_code_version,
+    )
+    return visible_mapping_code_version()
+
+
 def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
                   supplement: Optional[dict] = None):
     import cv2
+
+    from ml.inference.solar.thermal.crop_thumbnails import (
+        PRE_STAMP_VISIBLE_MAPPING,
+    )
+
+    #: Every distinct visible mapping the training rows were cut under. A
+    #: corpus that mixes two is not trainable: see the hard gate below.
+    visible_mappings: set = set()
 
     from ml.inference.solar.thermal.models.artifact_rejector import extract_features
 
@@ -200,6 +215,15 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
                 rg, cg = rec.get("crop_grid_version"), cand.get("crop_grid_version")
                 if rg and cg and rg != cg:
                     skipped["stale_crop_grid"] += 1; continue
+                # 🔴 And the OTHER grid, the one `crop_grid_version` is
+                # silent about. `stale_crop_grid` compares a thermal-only
+                # string, so it passes across #808/#812/#815 while the RGB crop
+                # moved ~85 visible px. A row whose detection was cut under a
+                # different visible mapping than the rest of the corpus gives
+                # the 13 RGB columns two meanings in one training set, and
+                # nothing downstream could detect it.
+                vm = cand.get("visible_mapping_version")
+                visible_mappings.add(vm or PRE_STAMP_VISIBLE_MAPPING)
                 d = cand
             elif m and m in by_module:
                 skipped["ambiguous_module_id"] += 1; continue
@@ -237,7 +261,21 @@ def build_dataset(site_dir: Path, crop_dir: Path, frame_panel_median: dict,
         # latter. A supplement record has neither, and `None` correctly matches
         # no holdout module.
         mods.append(d.get("module_id"))
-    return np.array(X), np.array(Y), np.array(G), ids, mods, skipped
+    # ⛔ HARD GATE, not a warning. A corpus cut under two different
+    # thermal->visible mappings gives `r_dirt_*`, `r_tex`, `r_V_med` and the
+    # other RGB columns two meanings at once, and the resulting checkpoint
+    # would carry a `suppression_threshold` derived from a distribution that
+    # exists nowhere. Nothing downstream can see it -- `crop_grid_version` is
+    # thermal-only and identical across the change -- so this is the only place
+    # it can be caught. Refuse, and name both mappings so the fix is obvious.
+    if len(visible_mappings) > 1:
+        raise SystemExit(
+            "training rows were cut under %d DIFFERENT visible mappings: %s. "
+            "The 13 RGB features would mean two things in one training set. "
+            "Re-run detect so the whole corpus shares one mapping, or restrict "
+            "the corpus to a single one."
+            % (len(visible_mappings), sorted(visible_mappings)))
+    return (np.array(X), np.array(Y), np.array(G), ids, mods, skipped)
 
 
 def main(argv):
@@ -460,6 +498,12 @@ def main(argv):
 
     payload = {"model": model, "feature_names": list(FEATURE_NAMES),
                "model_version": MODEL_VERSION,
+               # ⭐ The mapping the 13 RGB features were READ OFF. Without it a
+               # checkpoint cannot say which crops it saw, and
+               # `from_pretrained` has nothing to compare -- which is how the
+               # 0.3.0 checkpoint came to be served post-#812 crops with every
+               # existing guard reporting "same grid".
+               "visible_mapping_code_version": _visible_mapping_code_version(),
                "n_train": int((~mask_hold).sum()),
                "cv_auc_mean": float(np.mean(aucs)), "cv_auc_sd": float(np.std(aucs)),
                "permuted_auc": float(np.mean(perm)),
