@@ -415,7 +415,9 @@ def thermal_visible_capture_skew_px(
     point prediction agreeing to 1% that carries the claim, not the
     coefficients. Do not quote the slope.
 
-    ✅ VALIDATED END TO END. Measured the offset with the repo's own
+    ✅ VALIDATED END TO END (the figures below use the RAW GSD and so
+    understate the result; with the site calibration it is 96.1 -> 11.3 px,
+    88%). Measured the offset with the repo's own
     `measure_frame_offset`, subtracted this prediction, and reported the
     residual -- with a shuffle control, because a prediction unrelated to the
     offset makes the residual LARGER, which is a real way for this to fail:
@@ -557,16 +559,31 @@ def capture_skew_offset_px(
     sign, same order; the cross-track term is at the measurement noise and is
     included for completeness rather than because it is resolved.
 
-    ⚠️ THE GSD IS THE LARGEST REMAINING UNCERTAINTY, and it scales the
-    correction linearly. Production computes a thermal GSD of 3.02 cm/px
-    (`rjpeg.py`), which predicts 84 px where the measured offset is 96; the
-    reviews used 2.716 cm/px and predicted 94. The correction works either way
-    (83% removed at 3.02 through the shipped path, 89% at 2.716 as a bolt-on),
-    but the ~11% spread lands directly on the residual. `docs/scoping/
-    crop-registration-2026-08-12.md` already records an unresolved RGB GSD
-    dispute (0.769 vs 0.833 cm/px) and notes that a ground tape measure on one
-    module settles it. That is now worth doing: it is the difference between a
-    4 px residual and a ~2 px one.
+    ✅ THE GSD IS ALREADY SETTLED, and an earlier version of this
+    comment said otherwise. It claimed an "~11% unresolved spread" between
+    3.02 and 2.716 cm/px and called for a ground tape measure. Both halves were
+    wrong:
+
+    * The owner measured the module on 2026-08-30 -- nameplate photo (Jinko
+      JKM405M-72HL-V, "2008x1002x40 mm") plus a tape frame-to-frame reading
+      39 7/16" x 79" = 1001.7 x 2006.6 mm, agreeing with the datasheet to
+      0.3 and 1.4 mm. `sites/.../site.toml` carries `gsd_calibration = 0.894`
+      derived from it.
+    * 3.02 cm/px is the RAW, uncalibrated GSD. `rjpeg.py` applies the
+      calibration at the single point the GSD is produced, so every production
+      consumer already sees **2.696 cm/px** -- which is the 2.716 the reviews
+      used, to 0.6%.
+
+    🔑 The "discrepancy" was an artifact of a measurement harness that
+    called `extract_frame` with a bare `RJPEGExtractionParams()`, omitting the
+    site's calibration, and then compared its number against production's. A
+    scratch script that bypasses the site config does not reproduce the
+    pipeline; it reproduces the pipeline minus whatever the config supplies.
+
+    Measured end to end through the shipped path with the calibration applied:
+
+        |offset| before  96.1 visible px = 24.4 thermal px
+        |offset| after   11.3 visible px =  2.9 thermal px   88% removed
 
     ``None`` whenever any input is missing. An unmeasured skew is not a zero
     one, and a caller must not apply "no correction" believing it measured one.

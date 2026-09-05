@@ -160,14 +160,43 @@ def test_the_offset_vector_points_ALONG_TRACK_with_dy_POSITIVE():
     finally:
         CT.capture_skew_from_xmp = real
     assert dy > 0, "dy must be POSITIVE — 75 of 75 measured frames were"
-    # ⚠️ 84 px at the PRODUCTION thermal GSD (3.02 cm/px, what
-    # `rjpeg.py` computes), against a measured offset of 96. The reviews used
-    # 2.716 cm/px and got 94, which fits better. That ~11% GSD uncertainty
-    # propagates straight into the correction's magnitude and is the largest
-    # remaining term — see the note on `capture_skew_offset_px`.
+    # 84 px at the RAW GSD (3.02 cm/px). Production applies the site's
+    # `gsd_calibration = 0.894` inside `rjpeg.py`, so the value that actually
+    # reaches this function is 2.696 cm/px and the prediction is 94 px against
+    # a measured 96. Both are asserted, because confusing the two is exactly
+    # the mistake that produced a false "the GSD is unresolved" caveat.
     assert dy == pytest.approx(84.4, rel=0.05)
     assert -20 < dx < 0, "cross-track is small and negative at a +4.4 deg crab"
     assert abs(dx) < 0.2 * dy, "the cross-track term must not dominate"
+
+
+def test_the_CALIBRATED_gsd_is_what_production_passes_and_it_predicts_96():
+    """✅ The GSD was settled by the owner's tape measure on 2026-08-30
+    (nameplate 2008x1002 mm, tape 1001.7x2006.6 mm, agreeing to 1.4 mm), and
+    `rjpeg.py` applies `gsd_calibration` at the single point the GSD is
+    produced. 3.02 cm/px is the RAW value; production sees 2.696.
+
+    A scratch harness that calls `extract_frame` with a bare
+    `RJPEGExtractionParams()` gets the raw number and silently understates the
+    correction -- which is how a false "~11% unresolved GSD" caveat got written
+    into this module.
+    """
+    import math
+
+    import ml.inference.solar.thermal.crop_thumbnails as CT
+
+    def fake(_t, _v):
+        return {"dt_s": 0.1495, "ground_speed_m_per_s": 4.34,
+                "gimbal_yaw_deg": "-107.8", "crab_rad": math.radians(4.4)}
+
+    real = CT.capture_skew_from_xmp
+    CT.capture_skew_from_xmp = fake
+    try:
+        _, dy = CT.capture_skew_offset_px("t", "v", 0.0302 * 0.894)
+    finally:
+        CT.capture_skew_from_xmp = real
+    assert dy == pytest.approx(94.0, rel=0.05), (
+        "the calibrated GSD must predict ~94 px against a measured 96")
 
 
 @pytest.mark.parametrize("gsd", [None, 0.0, -1.0])
