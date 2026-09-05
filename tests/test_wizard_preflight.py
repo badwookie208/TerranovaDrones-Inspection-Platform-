@@ -168,6 +168,19 @@ def _scripted_prompt(*lines: str):
     return _prompt
 
 
+#: Position of the sun-elevation answer inside `_clean_pass_script()`.
+#: ⚠️ LOOKED UP, NOT HARD-CODED. Two tests indexed it as `[8]` and broke the day
+#: three prompts were inserted above it (2026-09-01, irradiance traceability).
+#: A magic index into a prompt script is a silent dependency on the wizard's
+#: question ORDER; this fails loudly instead if the answer ever moves or
+#: duplicates.
+def _sun_elevation_index() -> int:
+    script = _clean_pass_script()
+    hits = [i for i, v in enumerate(script) if v == "45"]
+    assert len(hits) == 1, f"sun-elevation answer is not unique: {hits}"
+    return hits[0]
+
+
 def _clean_pass_script() -> tuple[str, ...]:
     """Standard happy-path responses: all IEC thresholds satisfied.
 
@@ -180,6 +193,14 @@ def _clean_pass_script() -> tuple[str, ...]:
         "0.88",                       # A.4 emissivity
         "10.0",                       # A.4 reflected_temp_c
         "750",                        # B irradiance
+        # The three irradiance-traceability answers, added 2026-09-01. A
+        # "clean pass" now RECORDS THE INSTRUMENT: an irradiance value with no
+        # device behind it cannot support the IEC TS 62446-3 +/-5% claim, so
+        # `acquisition_check` flags it and a script that omitted them would be
+        # asserting that gap is what a healthy intake looks like.
+        "Apogee MP-100",              # B irradiance instrument
+        "MP100-A-1234",               # B its calibration certificate
+        "2026-01-15",                 # B its calibration date
         "3.0",                        # B wind_avg
         "6.0",                        # B wind_gust
         "45",                         # B sun_elevation
@@ -286,6 +307,9 @@ def _stop_script() -> tuple[str, ...]:
         "",
         "0.88", "10.0",
         "400",       # irradiance below 600
+        # traceability answers are asked BEFORE the gate is evaluated, so the
+        # stop path consumes them too -- the wizard collects, then judges.
+        "Apogee MP-100", "MP100-A-1234", "2026-01-15",
         "3.0", "6.0", "45",
         "",
     )
@@ -377,7 +401,8 @@ def test_wizard_captures_kmz_path_when_file_missing(site_dir) -> None:
         "J. Martinez", "2026-06-06T14:00:00Z",
         "logs/mission.kmz",      # path supplied but file doesn't exist
         "0.88", "10.0",
-        "750", "3.0", "6.0", "45",
+        "750", "Apogee MP-100", "MP100-A-1234", "2026-01-15",
+        "3.0", "6.0", "45",
         "",
         "y",                     # confirm-before-write
     )
@@ -512,7 +537,8 @@ def test_wizard_auto_populates_flight_block_from_parseable_kmz(site_dir) -> None
         "",                           # side overlap default
         "",                           # front overlap default
         "0.88", "10.0",
-        "750", "3.0", "6.0", "45",
+        "750", "Apogee MP-100", "MP100-A-1234", "2026-01-15",
+        "3.0", "6.0", "45",
         "",
         "y",                          # confirm-before-write
     )
@@ -572,7 +598,8 @@ def test_wizard_operator_overrides_kmz_altitude(site_dir) -> None:
         "45",                         # override altitude (KMZ says 42)
         "", "", "", "", "", "",       # accept remaining KMZ defaults
         "0.88", "10.0",
-        "750", "3.0", "6.0", "45",
+        "750", "Apogee MP-100", "MP100-A-1234", "2026-01-15",
+        "3.0", "6.0", "45",
         "",
         "y",
     )
@@ -600,7 +627,8 @@ def test_wizard_operator_declines_kmz_block(site_dir) -> None:
         relpath,
         "n",                          # decline KMZ values
         "0.88", "10.0",
-        "750", "3.0", "6.0", "45",
+        "750", "Apogee MP-100", "MP100-A-1234", "2026-01-15",
+        "3.0", "6.0", "45",
         "",
         "y",
     )
@@ -631,7 +659,8 @@ def test_wizard_confirm_declined_writes_nothing(site_dir) -> None:
         "J. Martinez", "2026-06-06T14:00:00Z",
         "",
         "0.88", "10.0",
-        "750", "3.0", "6.0", "45",
+        "750", "Apogee MP-100", "MP100-A-1234", "2026-01-15",
+        "3.0", "6.0", "45",
         "",
         "n",                          # decline write
     )
@@ -717,7 +746,7 @@ def _fake_derivation(min_deg=67.0, median_deg=69.2, max_deg=71.0):
 def _script_accepting_derived_sun() -> tuple[str, ...]:
     """Clean-pass script, but pressing Enter at the sun prompt to accept."""
     lines = list(_clean_pass_script())
-    lines[8] = ""   # B sun_elevation -> accept the offered default
+    lines[_sun_elevation_index()] = ""   # accept the offered default
     return tuple(lines)
 
 
@@ -758,7 +787,7 @@ def test_typed_sun_elevation_is_not_marked_as_derived(site_dir, monkeypatch) -> 
     monkeypatch.setattr(sp, "derive_flight_sun_elevation", lambda *a, **k: _fake_derivation())
 
     script = list(_clean_pass_script())
-    script[8] = "67.0"    # types the SAME number the derivation offered
+    script[_sun_elevation_index()] = "67.0"  # the SAME number offered
     result = run_wizard(
         site_dir, prompt=_scripted_prompt(*script), audit_emit=audit_emit)
 

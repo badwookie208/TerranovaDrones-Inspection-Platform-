@@ -185,6 +185,28 @@ PROD_VALIDATED_LOCATION_PREFIXES: tuple[str, ...] = ("2w-permian-",)
 PUBLISHABLE_EXTRACTOR_SUFFIXES = ("-prod",)
 
 
+class FramesNotFoundError(RuntimeError):
+    """`frames_dir` does not exist, or holds no readable frames.
+
+    🔴 THIS MUST RAISE, NEVER WARN. A detect run that reads zero frames
+    writes `raw_anomalies.json` = [] and `solar_detections.json` = [], reports
+    `detection_count: 0`, and exits 0. That output is INDISTINGUISHABLE from a
+    genuinely clean site -- the failure path produces the value that means
+    "fine", which is this platform's most expensive recurring bug shape.
+
+    Measured, 2026-09-01: block 087's `frames_dir` pointed at `D:/DCIM/...`,
+    the drive letter the SD card had at flight time. The archive had since
+    moved to `G:`. Re-running detect silently overwrote a live 5,837-detection
+    analysis with empty files and printed only its usual "detect run is
+    UNPUBLISHABLE" line, which is a NORMAL outcome for that site. The single
+    tell was that 1,372 frames finished in seconds. Had that zero been
+    believed, it would have been read as a detector fix working.
+
+    ⚠️ Raised BEFORE any output file is opened, so a bad path cannot
+    destroy the previous run's analysis on its way to failing.
+    """
+
+
 # ---------------------------------------------------------------------------
 # Configuration loading and validation
 # ---------------------------------------------------------------------------
@@ -1436,8 +1458,120 @@ def run(site_dir: Path, *, force: bool = False,
         details={"source_type": source_type, "force": force},
     )
 
+    # 🔴 The acquisition plausibility check runs HERE, on the run, not only
+    # at intake. `tnv.acquisition_check` was built (#515) to catch placeholder
+    # values being fed to the radiometry as measurements -- but it was wired only
+    # into the intake wizard and the operator GUI's review-submit screen. A site
+    # created before it existed, or edited by hand afterwards, was never checked
+    # by anything, and `tnv detect` would consume the placeholder in silence.
+    #
+    # Measured 2026-09-01: 12 site.toml files on this machine still carry
+    # `rh_percent = 0.0` and/or `pressure_hpa = 0.0`, including all three
+    # block-087 sorties and all three block-085 sorties. The module's own
+    # docstring records what that costs: correcting block 072's zeros on
+    # 2026-08-03 moved that flight's median scene temperature by +2.6 to +4.9 C.
+    #
+    # ⚠️ WARN, DO NOT BLOCK. That is `acquisition_check`'s stated
+    # contract ("returns findings; the caller decides", and the pre-flight gate
+    # is the thing that refuses to fly). Blocking here would strand every
+    # existing site. What it must NOT do is stay silent, which is what it did.
+    acquisition_findings: list = []
+    try:
+        from tnv.acquisition_check import check_acquisition
+        acquisition_findings = [
+            {"field": f.field, "severity": f.severity, "message": f.message,
+             "observed": f.observed}
+            for f in check_acquisition(cfg, frames_dir=None)
+        ]
+    except Exception:
+        # Never let a plausibility check take down a detect run. But do not let
+        # the failure read as "nothing wrong" either -- an empty list and a
+        # crashed checker are different things, so record which happened.
+        logger.exception("acquisition plausibility check failed; continuing")
+        acquisition_findings = [{"field": "_checker", "severity": "error",
+                                 "message": "the acquisition check itself "
+                                            "raised; findings are UNKNOWN, "
+                                            "not absent", "observed": None}]
+    for _f in acquisition_findings:
+        # Once per finding, not once per frame. The SDK already logs its own
+        # clamp per image (1372 identical lines on block 087), which is exactly
+        # how a real problem becomes scrollback.
+        logger.warning("acquisition.%s: %s (observed: %r)",
+                       _f["field"], _f["message"], _f["observed"])
+    if acquisition_findings:
+        _audit_emit(
+            **_audit_common,
+            event_type="calibration.iec_validity_warning",
+            severity="warning",
+            details={"field": "acquisition_block",
+                     "findings": acquisition_findings},
+        )
+
+    # 🔴 AND THE RECORDED CLAIMS, HERE, BEFORE THE WORK. `tnv.claims`
+    # (#795/#798) makes a written-down constraint able to FAIL. It shipped as
+    # `python -m tnv.claims` and nothing else -- no CI job, no pipeline stage --
+    # which is the shape it was built to end: a check wired only where nobody
+    # runs it is a check that cannot fail. Two of its five claims need only
+    # `site.toml`, so they belong on the detect path; the other three need a
+    # crop cache or a holdout that live outside the repo (ADR-0032) and are
+    # checked by the trainer, which has those paths.
+    #
+    # ⚠️ WARN, DO NOT BLOCK -- the same contract as the acquisition check
+    # above. `gate_below_physics` REFUTED means the flat same-frame constant
+    # exceeds what a real outage produces at this site's wind, so real faults
+    # are being rejected; that is a reason to say so loudly on every run, not a
+    # reason to refuse to process a flight that has already been flown.
+    claim_findings: list = []
+    try:
+        from tnv.claims import check_all as _check_claims
+        claim_findings = [
+            {"claim": c.name, "status": c.status, "detail": c.detail,
+             "ok": c.ok, "evidence": c.evidence}
+            for c in _check_claims(site_dir)
+            # The three that need evidence this caller cannot supply would
+            # report `unknown` on EVERY run. Recording a permanent unknown
+            # teaches a reader to skip the block, which costs more than the
+            # completeness is worth -- and their real check lives in the
+            # trainer. `_CLAIMS_ON_THE_DETECT_PATH` names them so dropping one
+            # is a decision rather than an omission.
+            if c.name in _CLAIMS_ON_THE_DETECT_PATH
+        ]
+    except Exception:
+        logger.exception("recorded-claims check failed; continuing")
+        claim_findings = [{"claim": "_checker", "status": "unknown",
+                           "ok": False, "evidence": {},
+                           "detail": "the claims check itself raised; the "
+                                     "claims are UNKNOWN, not established"}]
+    for _c in claim_findings:
+        if _c["status"] == "refuted":
+            logger.warning("claim REFUTED -- %s: %s", _c["claim"], _c["detail"])
+        elif not _c["ok"]:
+            # ⚠️ At info, not silence. "We could not check" and "we checked
+            # and it is fine" are the same sentence to a reader and opposite
+            # facts -- that is the whole of `tnv.claims`' one rule.
+            logger.info("claim not established -- %s: %s",
+                        _c["claim"], _c["detail"])
+    _unestablished = [c for c in claim_findings if not c["ok"]]
+    if _unestablished:
+        # Reuses the event type the operator app already reads (the calibration
+        # narrator, suggested actions and the assistant panel all consume
+        # `calibration.iec_validity_warning`). Both claims on this path ARE
+        # calibration claims -- one is the pyranometer's traceability, the
+        # other the physics the same-frame gate rests on -- so this is the
+        # right channel rather than a convenient one. A new event type would
+        # have no consumer, which is how the finding this wiring came from got
+        # made in the first place.
+        _audit_emit(
+            **_audit_common,
+            event_type="calibration.iec_validity_warning",
+            severity="warning",
+            details={"field": "recorded_claims", "findings": _unestablished},
+        )
+
     try:
         result = _run_detect_body(
+            acquisition_findings=acquisition_findings,
+            claim_findings=claim_findings,
             on_progress=on_progress,
             site_dir=site_dir,
             cfg=cfg,
@@ -1472,6 +1606,29 @@ def run(site_dir: Path, *, force: bool = False,
     return result
 
 
+#: The recorded claims `tnv detect` evaluates on the run. Deliberately a
+#: SUBSET, and each exclusion is a decision rather than an omission:
+#:
+#: * ``crop_cache_joins`` / ``holdout_is_random`` need a celsius crop cache or
+#:   an evaluation holdout, and both live OUTSIDE the repo (ADR-0032:
+#:   confidential customer imagery). A caller without those paths gets
+#:   ``unknown`` from them on every run forever, and a block of permanent
+#:   unknowns is read once and skipped thereafter. They are HARD-GATED in
+#:   ``ml/training/solar/thermal/train_artifact_rejector.py``, which has both
+#:   paths and for which a wrong answer is a silently mistrained model.
+#: * ``labels_carry_their_grid`` belongs to the verdict corpus, which `detect`
+#:   does not read. It runs in ``tnv.analyze``.
+#: * ``irradiance_is_traceable`` is covered one layer up: ``check_acquisition``
+#:   above reports the same gaps AND the stale/unparseable calibration, and it
+#:   runs at INTAKE as well, where an expired certificate can still be fixed
+#:   before the flight. Running both would print the same fact twice on every
+#:   run, and duplicate warnings are how a real one becomes scrollback -- the
+#:   exact failure the per-finding loop above was written to avoid.
+#:   ``tests/test_claims_are_wired.py`` pins that coverage so the two cannot
+#:   drift apart silently.
+_CLAIMS_ON_THE_DETECT_PATH = ("gate_below_physics",)
+
+
 def _run_detect_body(
     *,
     on_progress: Optional[ProgressCallback] = None,
@@ -1483,6 +1640,8 @@ def _run_detect_body(
     site_id: str,
     mission_id: str,
     _audit_common: dict,
+    acquisition_findings: "Optional[list]" = None,
+    claim_findings: "Optional[list]" = None,
 ) -> dict:
 
     ambient = _build_ambient(cfg, dcfg)
@@ -1665,9 +1824,25 @@ def _run_detect_body(
         # Collect R-JPEG paths.  DJI thermal frames are *_T.JPG by convention;
         # fall back to all .JPG/.jpg if none match (operator may use a flat
         # naming scheme).
+        if not frames_dir.is_dir():
+            raise FramesNotFoundError(
+                f"[detect.rjpeg_frame].frames_dir does not exist: {frames_dir}\n"
+                "Nothing was read and nothing was written. This is usually a "
+                "stale drive letter -- an SD card mounts as D: in the field "
+                "and the archive lives somewhere else. Fix frames_dir in "
+                f"{site_dir / 'site.toml'} and re-run."
+            )
+
         rjpeg_paths = sorted(frames_dir.glob("*_T.JPG"))
         if not rjpeg_paths:
             rjpeg_paths = sorted(frames_dir.glob("*.[Jj][Pp][Gg]"))
+        if not rjpeg_paths:
+            raise FramesNotFoundError(
+                f"No frames in [detect.rjpeg_frame].frames_dir: {frames_dir}\n"
+                "The directory exists but holds no *_T.JPG and no *.JPG. "
+                "Nothing was read and nothing was written. Check that the "
+                "thermal frames were copied, not just the visible ones."
+            )
 
         # PR γ — plumb [acquisition].distance_to_target_m through to the
         # extractor so the SDK consumes the operator's nominal AGL. Note the
@@ -1728,6 +1903,10 @@ def _run_detect_body(
     #: mission-level records, so it borrows a real extraction's provenance rather
     #: than inventing one, keeping extractor_version/params in the audit trail.
     uniform_provenance: dict = {}
+    #: frame_id -> that frame's extraction provenance. 🔴 The uniform head
+    #: emits one detection per CLUSTER, anchored to its primary module's frame,
+    #: so its provenance must be that frame's -- not the run's first.
+    uniform_provenance_by_frame: dict = {}
     raw_anomalies = []
     seen_extractor_versions: set[str] = set()
     seen_quality_flags: set[str] = set()
@@ -1940,7 +2119,29 @@ def _run_detect_body(
             )
             if _frame_modules:
                 if not uniform_provenance:
+                    # Retained ONLY as the fallback for a cluster whose primary
+                    # frame is somehow absent from the per-frame map.
                     uniform_provenance = copy.deepcopy(extraction.provenance)
+                # 🔴 Per FRAME. This assignment used to happen once, on the
+                # first frame with modules, and that one dict was then stamped on
+                # every uniform detection in the run -- so a finding's
+                # `extraction_provenance.raw_paths` named a frame it had nothing
+                # to do with, while its `frame_id` (a sha256 of the real frame)
+                # named the right one. Two fields disagreeing, with the wrong one
+                # the more readable.
+                #
+                # Measured 2026-09-01 on block 087: all 3 uniform detections
+                # carried `..._0006_T.JPG` while their frame_ids resolved to
+                # `..._0046_T` and `..._0047_T`, 41 frames and ~28 s away, with
+                # panel medians 51.02 vs 57.76 C -- a different patch of array.
+                # `docs/scoping/uniform-head-ground-finding-2026-08-31.md` (#760)
+                # trusted the readable field and measured the wrong images; so
+                # did the workbench crop cache. The hotspot path was never
+                # affected (1253 distinct provenances over 5834 records).
+                _fid = getattr(_frame_modules[0], "frame_id", None)
+                if _fid and _fid not in uniform_provenance_by_frame:
+                    uniform_provenance_by_frame[_fid] = copy.deepcopy(
+                        extraction.provenance)
                 _order = len(uniform_frame_medians)
                 for _m in _frame_modules:
                     _m.frame_order = _order
@@ -2078,6 +2279,7 @@ def _run_detect_body(
                 source_type=source_type, model_version=uniform_mv,
                 extraction_provenance={**uniform_provenance,
                                        "model_version": uniform_mv},
+                provenance_by_frame=uniform_provenance_by_frame,
                 # The uniform head now emits a module_id, so it must emit the
                 # grid that gives it meaning -- same components the hotspot path
                 # stamps, resolved from the same site config.
@@ -2305,6 +2507,17 @@ def _run_detect_body(
     )
 
     detect_summary = {
+        # ⚠️ Placeholder values found in [acquisition]. An EMPTY LIST here
+        # means the check ran and found nothing; a MISSING key means an older
+        # run that never checked. They are not the same and must not read the
+        # same -- see `tnv.acquisition_check`.
+        "acquisition_findings": list(acquisition_findings or []),
+        # 🔴 Recorded so a later reader can see WHICH claims were
+        # established when this run was produced -- not just that the run
+        # finished. A finding measured while `gate_below_physics` was refuted
+        # was measured with a gate that rejects real outages, and the run
+        # artifact is the only place that fact survives.
+        "claim_findings": list(claim_findings or []),
         "detection_count": len(rich_records),
         "raw_anomaly_count": len(raw_anomalies),
         "total_extractions": total_extractions,

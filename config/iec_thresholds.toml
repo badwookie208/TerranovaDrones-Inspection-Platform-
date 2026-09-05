@@ -85,14 +85,145 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # finds outages as warm anomalies at all.
 #
 # Measured on block-072 against four faults the operator located BEFORE any
-# analysis (two dead LBDs, two partial string outages), against a 2,274-module
-# control: +5.38, +5.31, +5.39 and +8.74 K. Not one was cooler.
+# analysis, against a 2,274-module control. The pairing IS recorded -- in
+# `ml/inference/solar/thermal/uniform_anomaly.py:22-28` and independently in
+# `tests/test_uniform_anomaly.py:465`:
+#
+#     region 1  dead LBD         632 modules   +5.38 K   <- ELECTRICALLY CONFIRMED
+#     region 2  dead LBD         990 modules   +5.31 K   <- ELECTRICALLY CONFIRMED
+#     region 3  partial string    53 modules   +5.39 K
+#     region 4  partial string    66 modules   +8.74 K
+#
+# Not one was cooler. 🟢 THE ANCHOR IS +5.31 to +5.38 K -- the two the meter
+# confirmed, 0.07 K apart across two independent faults. Use that, not the
+# spread of four.
+#
+# 🔴 +8.74 K (region 4) IS PHYSICALLY IMPOSSIBLE AS AN OPEN CIRCUIT and it
+# is UNCLAMPED. At block 072's G=1012 the zero-wind ceiling -- the absolute
+# maximum a 100% conversion loss can produce, at no cooling at all -- is 6.98 K
+# derated / 8.05 K at STC. A pure open circuit cannot reach 8.74 K at any wind
+# speed. Something is DISSIPATING there: reverse-biased cells carrying string
+# current, a hot connector or J-box. That is the fire-risk end of the fault
+# space, not the revenue end, and it is the one region with no meter on it.
+#
+# 🔴 THE +5.38/+5.31 K FIGURES CANNOT BE USED AS A PHYSICAL ANCHOR.
+# Settled 2026-09-01 by pulling the ASOS archive -- free, no field trip:
+#
+#     source                              wind    expected dT   pair vs ceiling
+#     site.toml (operator recall)         3.10      3.78 K         1.42x
+#     ASOS KE11 Andrews, 22 km N          4.50      3.13 K         1.72x
+#     ASOS KMAF Midland 13:53, 37 km SE   7.20      2.35 K         2.29x
+#
+# The benign explanation was that the recalled wind was too HIGH, which would
+# have raised the ceiling to meet the readings. It is REFUTED: two independent
+# stations both say the wind was HIGHER than recalled, so the ceiling is LOWER
+# and the discrepancy is worse, not better. The confirmed pair sits 1.7-2.3x
+# above what a 100% conversion loss can produce.
+#
+# ⇒ The clamp confirms the CIRCUITS ARE OPEN. The delta-T MAGNITUDES are not
+# physically reconcilable and must not be quoted as a measured signature. The
+# likeliest reason is that +5.38/+5.31 K are CROSS-FRAME statistics against a
+# 2,274-module control, so they carry the instrument drift measured on a static
+# hover at 8-11 K (see DEFAULT_BASELINE_WINDOW). The drift-immune same-frame
+# numbers for the marked regions are 3.78-7.66 K -- closer, still above 3.13.
+#
+# ⭐ ALSO MEASURED, and it corrects three inputs on this flight:
+#     wind    3.1 m/s recalled  ->  4.5 m/s measured (gusts 7.2-8.2)
+#     ambient 33.9 C recorded   ->  35.6-36.8 C measured
+#     RH      0.0 placeholder   ->  21-27% measured
+# The RH one matters most: a literal 0.0 reaches the radiometry (see
+# `tnv/acquisition_check.py`), and this is the first real number for it.
+#
+# 🟢 ELECTRICALLY CONFIRMED 2026-09-01, FOR TWO OF THE FOUR. A clamp meter
+# read 0 A at the combiner box on the TWO DEAD LBDs. Those are open circuits,
+# verified with an instrument -- not inferred from thermography, not an
+# operator's visual mark. First electrical ground truth on this platform:
+# before it, every fault this system has ever reported rested on thermal
+# inference alone.
+#
+# ⚠️ SCOPE, THREE WAYS, because each one is a way to over-quote this:
+#
+#   n = 2 CLAMPS, BUT POSSIBLY N = 1 EVENT. The two partials were not clamped
+#   and remain thermally inferred (0 A would not even be their expected reading).
+#   And the two LBDs were clamped AT THE SAME COMBINER BOX -- two readings, but
+#   nothing records that they are independent failures rather than one upstream
+#   cause. The regions are ~87 m apart, side by side, which makes a shared
+#   feeder more likely than two coincident failures on one afternoon.
+#
+#   ⛔ SO NO RATE, RATIO OR PERCENTAGE MAY BE QUOTED FROM THIS. Wilson 95% on
+#   2-of-2 is [0.34, 1.00]; on 1-of-1 it is [0.21, 1.00]. The rule of three gives
+#   NO upper bound at this n. Every interval available here is compatible with
+#   the head being right one third of the time.
+#
+#   THE COUNT IS STILL UNVERIFIED -- and that is a PLATFORM defect, not a gap
+#   in the measurement. Thermal and clamp agree these circuits are dead over
+#   ~632 and ~990 modules. What the platform DELIVERS for those two circuits is
+#   FIVE separate findings of 49-62 modules each, ~$6,880/yr against a real
+#   exposure near $34,000/yr, with three of the five count brackets not
+#   containing the truth. The weak link is `affected_module_count` (~10x low),
+#   not the clamp.
+#
+#   NO CONTROL READING. 0 A is also what a clamp in AC mode on a DC conductor
+#   returns, what a clamp around BOTH poles of a two-conductor cable returns,
+#   and what any healthy string returns while the inverter is offline, curtailed
+#   or locked out. None of those is excluded by anything recorded: no meter
+#   model, no mode, no irradiance at the clamp, no conductor identified, and no
+#   healthy string clamped alongside. The memo's own prescription asked for
+#   "two adjacent healthy strings on the same combiner" -- the control is what
+#   makes 0 A mean something. Treat this the way `wind_avg_m_per_s = 3.1` is
+#   treated in block 072's site.toml: real, and recorded as uncontrolled.
+#
+#   ✅ THE CONDUCTOR IS KNOWN, and it is better than either option this comment
+#   used to offer. Operator, 2026-09-01: the LBD box was ENERGIZED, the switch
+#   CLOSED, and he clamped BOTH SIDES OF THE SWITCH -- 0 A on each.
+#
+#   🔴 AND MY FIRST READING OF THAT WAS WRONG. I wrote that 0 A on both
+#   sides of a CLOSED switch "eliminates the switch and its contacts". It does
+#   not. IN A SERIES CIRCUIT AN OPEN ANYWHERE MEANS 0 A EVERYWHERE -- clamping
+#   either side of any point in the loop reads zero. The reading is equally
+#   consistent with failed switch contacts, blown bus fuses, open strings, or an
+#   open DOWNSTREAM at the feeder, recombiner or inverter input. Current alone
+#   cannot localise an open in a series path; that is the whole property that
+#   makes it uninformative about WHERE.
+#
+#   ✅ WHAT DOES SUPPORT "THE LBD IS THE FAULTY COMPONENT" is the clamp
+#   COMBINED WITH the thermal, and it is a stronger argument than either alone:
+#   the modules are running HOT, which is the open-circuit signature, so they
+#   are illuminated, absorbing, and intact. That signature covers ~632 modules,
+#   about 22 strings, AT ONCE. Twenty-two strings do not fail independently on
+#   one afternoon. A single common open, downstream of the modules and upstream
+#   of the load, is the only economical explanation -- and that is the LBD's
+#   internals.
+#
+#   ⚠️ Residual, stated honestly: an open DOWNSTREAM of the box -- feeder,
+#   recombiner, inverter input -- looks IDENTICAL on both instruments and would
+#   also take 22 strings open at once. One VOLTAGE reading separates them, not
+#   another clamp: full Voc at the bus means the open is at or after the switch;
+#   ~0 V means it is upstream in the strings.
+#
+#   ⇒ For the claim the product actually makes -- "this circuit is producing
+#   nothing, over approximately this extent, send an electrician" -- clamp plus
+#   imagery is sufficient. Localising to an individual module is the repair
+#   crew's job on the truck roll, not the pilot's, and demanding it here was
+#   scope the measurement never needed to carry.
+#
+# What it does NOT establish at all: a false-alarm rate. Two confirmed true
+# positives say nothing about how often this class fires on something that is
+# not a fault -- that needs the negative side, and the platform has none. One
+# site, one aircraft. Do not quote it as a validation of the detector.
 #
 # Consequence of the old sign: every real outage fell outside its own class
 # range, so `_confidence_for` scored it 0.4 -- the LOWEST confidence in the
 # report -- while a routine single-cell hotspot scored 0.95.
 label             = "String / combiner outage"
 delta_t_c_min     = 3.0
+# ⚠️ 25.0 HAS NO MEASUREMENT BEHIND IT. Nothing observed on this platform
+# exceeds 8.85 K, and 25 K would need U ~ 9 W/m2K -- far below the 25.0 still-air
+# floor in the Faiman model this class is derived from, i.e. unreachable. It is
+# an upper rail chosen to not-exclude, the same shape as the bypass-diode 15.0 K
+# band refuted in `docs/scoping/bypass-diode-band-2026-08-25.md`. Left in place
+# because tightening it is a detection change needing its own evidence, but do
+# not cite it as a physical bound.
 delta_t_c_max     = 25.0
 severity          = "High"
 default_action    = "Inverter / combiner electrical check; trace open circuit"
@@ -101,6 +232,28 @@ production_derate = 1.0     # 100% string loss
 [anomaly_classes.module_outage]
 # SIGN CORRECTED 2026-07-31 — same reasoning as string_outage above. An
 # open-circuit module is HOTTER than its working neighbours, not cooler.
+#
+# 🟢 THE ELECTRICAL GROUND TRUTH IS ABOUT *THIS* CLASS. It is written up
+# under `string_outage` above, and that was the wrong home for it: measured
+# across every delivered finding on blocks 072 and 087, `module_outage` = 28 and
+# `string_outage` = 0. The uniform head returns `full_module` unconditionally
+# (`uniform_anomaly.py:599`, deliberately — it does not claim topology it cannot
+# see), and `tnv/classify.py` maps that here. `string_outage` is emitted by
+# nothing today.
+#
+# So: on 2026-09-01 a clamp meter read 0 A at the combiner on the two dead LBDs
+# at block 072 — regions 1 (+5.38 K, ~632 modules) and 2 (+5.31 K, ~990
+# modules), paired in `uniform_anomaly.py:22-28`. Those two circuits are
+# confirmed open with an instrument. Read the full scope limits under
+# `string_outage` above before quoting it: n=2, combiner-level so it does not
+# localise to modules, no control reading, and the conductor is unrecorded.
+#
+# ⚠️ AND NOTE WHAT THE CLASS NAME PROMISES. An LBD at this site is a
+# combiner-level open affecting 632-990 modules, and it ships as "Module
+# outage". A dead combiner usually means the MODULES ARE FINE and the repair is
+# a switch, a fuse or a termination inside the box. `default_action` below sends
+# a tech to the MC4 connectors and junction boxes — the wrong end of the circuit
+# for a contiguous run this size.
 label             = "Module outage"
 delta_t_c_min     = 3.0
 delta_t_c_max     = 25.0

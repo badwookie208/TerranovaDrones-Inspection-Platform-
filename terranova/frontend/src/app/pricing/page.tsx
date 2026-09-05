@@ -124,6 +124,28 @@ export default function PricingPage() {
                 multi-tenant isolation, daily backups, and support included.
                 No setup fee. No demo gate.
               </p>
+              {/* Named on the page for the first time 2026-09-01. We have
+                  measured plane-of-array irradiance on every flight since the
+                  beginning and the page never said so, while a competitor sells
+                  the same measurement as a paid add-on. A differentiator the
+                  customer cannot see is not a differentiator. */}
+              <p>
+                <strong>Plane-of-array irradiance is measured on site</strong>{" "}
+                with a calibrated handheld pyranometer on every flight — not
+                modelled, not pulled from satellite — and a flight that misses
+                the IEC TS 62446-3 §6.2 conditions floor does not become a
+                report. Included at no charge.
+              </p>
+              <p>
+                <strong>Commissioning &amp; acceptance inspections</strong> are
+                flown to IEC-grade ground sample distance and carry a signed
+                conditions and conformance statement: the instrument and its
+                calibration certificate, readings taken during the capture
+                window, and an explicit disclosure of anything not conforming.
+                Priced at the rates above with a 21% uplift on the per-MW
+                component — the measured flight-time cost of the tighter
+                capture — plus $450 for the conformance package.
+              </p>
               <div className="rounded-md border bg-background p-4">
                 <p className="text-xs uppercase tracking-wider text-primary">
                   Example

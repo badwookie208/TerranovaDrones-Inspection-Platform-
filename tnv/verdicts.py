@@ -134,6 +134,17 @@ class VerdictOverlay:
     #: this is 100% of the corpus — the guard has never once been exercised on
     #: real data, and "no verdicts were refused" was reading as "the grids
     #: agree" when it meant "nobody asked".
+    #:
+    #: ⚠️ THE 2026-08-30 DIAGNOSIS WAS WRONG, AND THE WRONG DIAGNOSIS KEPT IT
+    #: ALIVE. This was blamed on detections predating the 2026-08-28 stamp, with
+    #: the remedy "re-running detect will stamp them". Detect re-ran on
+    #: 2026-08-31, after the stamp shipped, and `raw_anomalies.json` and
+    #: `anomalies.json` were STILL all-`None` on 9,131 records while
+    #: `solar_detections.json` carried the stamp on every one. The real loss was
+    #: `SolarDetection.to_raw_anomaly()` never passing the field — one layer
+    #: above the code that writes the file, and above where anyone was looking.
+    #: Fixed 2026-09-01. 🔑 A plausible cause that predicts a remedy is the most
+    #: expensive kind of wrong: it stops the search.
     ungated_grid: int = 0
     #: True when EVERY loaded verdict was refused for a grid mismatch. Not a
     #: nicety: `matched = 0` is what a site with no adjudications looks like, so
@@ -636,9 +647,12 @@ def _log(overlay: VerdictOverlay) -> None:
             "neither the adjudication nor the anomaly records a "
             "crop_grid_version, so the guard had nothing to compare. This is "
             "not the guard passing - it is the guard being unable to run. "
-            "Detections produced before grid stamping shipped (2026-08-28) are "
-            "all in this state; re-running detect will stamp them, and every "
-            "unstamped verdict will then be REFUSED.",
+            "Re-running detect alone does NOT fix this: until 2026-09-01 the "
+            "stamp was lost projecting SolarDetection -> RawAnomaly, so "
+            "solar_detections.json carried it while raw_anomalies.json and "
+            "anomalies.json did not. Detections written before that fix stay "
+            "unstamped on the ADJUDICATION side too, and those verdicts will "
+            "be REFUSED once both sides carry a grid.",
             overlay.ungated_grid, overlay.loaded,
         )
     if overlay.unknown_verdict_classes:

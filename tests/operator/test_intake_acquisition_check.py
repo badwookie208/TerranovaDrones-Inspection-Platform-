@@ -215,6 +215,17 @@ def test_a_fully_filled_draft_including_sun_elevation_is_silent(
         rh_percent=25.0, pressure_hpa=1010.0, distance_to_target_m=22.9,
         irradiance_readings=[IrradianceReading(time="13:05", w_per_m2=1012)],
         sun_elevation_deg=67.0, sun_elevation_from_frames=True,
+        # 🔴 "FULLY FILLED" MOVED, and this fixture kept the old definition.
+        # #791 taught `check_acquisition` to report an irradiance reading with
+        # no instrument behind it -- correctly, because a signed IEC TS 62446-3
+        # conformance claim rests on a calibrated instrument, not on a number.
+        # So this test asserted that an INCOMPLETE draft is silent and had been
+        # red ever since, in a suite run separately from the main one. The GUI
+        # had no box for these three until now, which is why it stayed red:
+        # nobody could make the draft complete.
+        irradiance_instrument="Apogee MP-100",
+        irradiance_cal_cert_id="MP100-88213",
+        irradiance_cal_date="2025-06-01",
     )
     _panel(qtbot, tmp_path, good)._on_submit()
 

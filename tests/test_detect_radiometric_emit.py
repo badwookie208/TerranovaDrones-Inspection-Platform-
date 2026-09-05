@@ -130,11 +130,19 @@ def _extraction(
 
 
 def _write_site_toml(site_dir: Path) -> None:
-    """Minimal site.toml for the rjpeg_frame path. The frames_dir is
-    referenced by _peek_exif_nuc but the extractor itself is monkey-
-    patched, so the directory just needs to exist."""
+    """Minimal site.toml for the rjpeg_frame path.
+
+    The extractor itself is monkey-patched, but #766 made ``detect.run()``
+    raise ``FramesNotFoundError`` when ``frames_dir`` holds no R-JPEG at all --
+    an empty directory now means "the SD card was never copied", not "the
+    extractor will supply the frames". So the fixture writes placeholder
+    frames: their CONTENT is never read (the extractor is stubbed), their
+    EXISTENCE is what the guard checks.
+    """
     frames_dir = site_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
+    for i in range(8):
+        (frames_dir / f"DJI_{i:04d}_T.JPG").write_bytes(b"placeholder")
     (site_dir / "site.toml").write_text(
         """
 [detect]

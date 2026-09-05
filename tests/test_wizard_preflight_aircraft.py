@@ -412,6 +412,9 @@ def test_run_wizard_end_to_end_with_aircraft_pick(
         "",                            # emissivity (Enter → 0.92 from profile)
         "22",                          # reflected_temp_c
         "820",                         # irradiance
+        "Apogee MP-100",               # irradiance instrument
+        "MP100-A-1234",                # its calibration certificate
+        "2026-01-15",                  # its calibration date
         "2.4",                         # wind avg
         "4.1",                         # wind gust
         "47",                          # sun elevation
@@ -464,6 +467,7 @@ def test_run_wizard_end_to_end_with_none_picked(
         "0.88",
         "22",
         "820",
+        "Apogee MP-100", "MP100-A-1234", "2026-01-15",   # irradiance traceability
         "2.4",
         "4.1",
         "47",

@@ -155,7 +155,8 @@ def compute_per_anomaly_loss(
 
 def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
               inspection_complete: "Optional[bool]" = None,
-              heads_not_run: "Sequence[str]" = ()) -> dict:
+              heads_not_run: "Sequence[str]" = (),
+              coverage: "Optional[dict]" = None) -> dict:
     """
     Aggregate per-class totals for the executive summary table.
 
@@ -241,6 +242,8 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         f"(below the IEC single-cell threshold; no action required)."
         if monitor else ""
     )
+    total_annual_usd_max = total_annual_usd
+    has_loss_range = False
     if not reportable:
         # 🔴 A CLEAN BILL OF HEALTH REQUIRES POSITIVE EVIDENCE THAT WE LOOKED.
         #
@@ -256,11 +259,69 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         # bill. Only an explicit True does. Absence of evidence is not evidence
         # that every head ran -- the same rule `lattice_check` follows when it
         # returns None rather than "agrees".
-        if inspection_complete is True:
+        # 🔴 AND NOTHING MAY HAVE BEEN WITHHELD. "The heads ran" is not
+        # "nothing was found" -- a head can run, find thousands of things, and
+        # have every one of them held back because its model is `-candidate`.
+        # `inspection_complete` cannot see that: it asks whether the detector
+        # EXECUTED, not whether its output reached the reader.
+        #
+        # Measured 2026-09-01 on block 087, and this is not hypothetical -- the
+        # artifact was generated: 9,131 findings withheld, 244 of them CONFIRMED
+        # REAL BY A HUMAN INSPECTOR, and the summary read "No anomalies found...
+        # Array is performing within expected thermal signature" with
+        # `inspection_complete: true`. Every individual guard behaved as
+        # designed. The sentence was still false.
+        #
+        # A withheld finding is a finding. The honest statement when the census
+        # is empty only because everything was held back is "we found things we
+        # cannot report yet", never "the array is healthy".
+        # 🔴 AND NOTHING MAY HAVE BEEN HELD BACK. "The heads ran" is not
+        # "nothing was found" -- a head can run, find thousands of things, and
+        # have every one of them held back. `inspection_complete` cannot see
+        # that: it asks whether the detector EXECUTED, not whether its output
+        # reached the reader.
+        #
+        # Measured 2026-09-01, and the artifact was GENERATED, not imagined:
+        # `sites/permian-block087-seg3-2026-08-11/analysis/summary.json` still
+        # carries "Array is performing within expected thermal signature" beside
+        # `withheld_count: 946` and an eight-entry `not_screened_classes`. Every
+        # guard behaved as designed. The sentence was false.
+        #
+        # ⚠️ `coverage=None` REFUSES, exactly as `inspection_complete=None`
+        # does. "We could not establish what was held back" is not "nothing was
+        # held back" -- and an int defaulting to 0 would have made the failure
+        # path produce the value that means fine.
+        held = None if coverage is None else int(
+            coverage.get("withheld_count") or 0)
+        unscreened = () if coverage is None else tuple(
+            coverage.get("not_screened_classes") or ())
+        if inspection_complete is True and held == 0 and not unscreened:
             headline = (
                 "No anomalies found within IEC TS 62446-3 classification "
                 "thresholds. Array is performing within expected thermal "
                 "signature." + monitor_clause
+            )
+        elif inspection_complete is True and coverage is not None:
+            # ⚠️ REASON-NEUTRAL. `withheld_count` mixes at least three
+            # populations: held for model stage, suppressed as artifact, and
+            # REJECTED BY A HUMAN INSPECTOR. `tnv/analyze.py` already warns that
+            # calling a human rejection "held for validation" is "a false
+            # statement in the one section written to prevent false statements".
+            # Asserting a single reason here would reintroduce that one layer
+            # up, where more people read it. The Scope section carries the split.
+            bits = []
+            if held:
+                bits.append(f"{held:,} finding(s) were detected but are not "
+                            "reported here")
+            if unscreened:
+                bits.append(f"{len(unscreened)} fault class(es) had no "
+                            "producer in this run")
+            headline = (
+                "No anomalies are REPORTABLE in this run. THIS IS NOT A CLEAN "
+                "BILL OF HEALTH: " + "; ".join(bits) +
+                ". An empty report here means findings could not be published, "
+                "not that the array is free of defects. See Scope for what was "
+                "held back and why." + monitor_clause
             )
         else:
             missing = ", ".join(str(h) for h in heads_not_run)
@@ -274,10 +335,42 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
                 "not examined." + monitor_clause
             )
     else:
+        total_kw_max = round(sum(
+            (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
+        total_annual_usd_max = round(annual_usd(total_kw_max, model), 0)
+        # Belt and braces: a range can never run backwards, whatever the
+        # arithmetic.
+        total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
+        has_loss_range = any(
+            getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
+
+        # 🔴 WHEN A RANGE EXISTS, THE HEADLINE MUST STATE IT. Until
+        # 2026-09-01 this sentence quoted `total_annual_usd` alone -- and that
+        # figure is built from `affected_module_count`, which
+        # `UniformAnomaly.n_distinct_modules` documents as "a LOWER BOUND,
+        # deliberately": a fault larger than one frame footprint (~21 x 17 m)
+        # cannot fit in a single frame, so its count FLOORS OUT.
+        #
+        # Measured on block 072, the site where two circuits are now confirmed
+        # open with a clamp meter: seg2 reported "Estimated annual revenue loss
+        # $9,555" while `annual_revenue_loss_usd_max` sat in the same dict at
+        # $87,040 with `has_loss_range = True`. A 9x range, computed, stored,
+        # and not said. The two confirmed LBDs alone cover ~1,622 modules
+        # against 712 delivered across seventeen findings.
+        #
+        # The floor is the right number to COMPUTE -- understating is the safe
+        # direction and the count is exact per frame. It is the wrong number to
+        # QUOTE alone, because a reader takes a single figure as the estimate
+        # rather than as the bottom of one.
+        span = ''
+        if has_loss_range and total_annual_usd_max > total_annual_usd:
+            span = (f" to ${total_annual_usd_max:,.0f}; the lower figure counts "
+                    "only modules resolvable in a single frame and is a FLOOR "
+                    "for any fault wider than one frame footprint")
         headline = (
             f"{len(reportable)} anomalies identified, {high_sev_count} requiring "
             f"near-term intervention. Estimated annual revenue loss "
-            f"${total_annual_usd:,.0f} at the modeled tariff of "
+            f"${total_annual_usd:,.0f}{span}, at the modeled tariff of "
             f"${model.tariff_usd_per_kwh:.3f}/kWh." + monitor_clause
         )
 
@@ -318,13 +411,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
     # accumulated rounding — and on a run with no large fault the "max" landed
     # BELOW the headline. Same arithmetic, same inputs, or the comparison is
     # meaningless.
-    total_kw_max = round(sum(
-        (a.kw_affected_max or a.kw_affected) for a in reportable), 2)
-    total_annual_usd_max = round(annual_usd(total_kw_max, model), 0)
-    # Belt and braces: a range can never run backwards, whatever the arithmetic.
-    total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
-    has_loss_range = any(
-        getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
+    # Computed ABOVE the headline since 2026-09-01 -- see the headline for why.
 
     return {
         # REPORTABLE anomalies only — see the split above. Comparable with every

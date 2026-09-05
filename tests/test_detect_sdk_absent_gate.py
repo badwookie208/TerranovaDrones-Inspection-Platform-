@@ -102,6 +102,13 @@ def _write_site_toml(site_dir: Path, *, source_type: str) -> None:
     the matching sub-table."""
     frames_dir = site_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
+    # A placeholder R-JPEG so the run has real INPUT. These tests inject
+    # extractions via monkeypatch, so the file's CONTENT is never read --
+    # but detect refuses a frames_dir with no frames in it, and rightly:
+    # without this, a test asserting "an empty result is fine" would be
+    # asserting "a missing input is fine", which is how a stale drive
+    # letter silently emptied a live analysis on 2026-09-01.
+    (frames_dir / "DJI_00000000000000_0001_T.JPG").write_bytes(b"")
     if source_type == "validated_ortho":
         ortho_block = '[detect.validated_ortho]\northo_path = "ortho.tif"\n'
         sub_block = ""

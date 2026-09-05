@@ -102,6 +102,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._repo_root = Path(repo_root)
         self._items: list = []                      # list[ReviewItem]
         self._total_flagged: int = 0                 # full count before the top-N cap
+        #: "active_learning" or "holdout". The two queues are ordered by
+        #: different things and mean different things, and the stats line said
+        #: "ranked by ΔT" unconditionally -- which is FALSE for a holdout queue
+        #: and, worse, false in the direction that hides the one property the
+        #: operator has to preserve: work it FROM THE TOP, in order.
+        self._queue_kind: str = "active_learning"
+        self._prefix_target = None
         self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
         #: True when `_pending` holds verdicts not yet on disk. Drives the flush
         #: on navigation / rebind / close — see `_flush_unsaved`. Overlaying a
@@ -303,6 +310,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         site_dir = self._resolved_site_dir()
         self._items = []
         self._total_flagged = 0
+        self._queue_kind = "active_learning"
+        self._prefix_target = None
         # Anything the flush could not write stays in the panel and stays dirty,
         # so the reload never becomes the thing that loses it.
         self._pending = dict(carried)
@@ -327,10 +336,37 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return
 
         saved = load_adjudications(site_dir)
+        # 🔴 A SECOND INDEX, BY module_id. A verdict is keyed by the
+        # `detection_id` current when it was recorded, and `detection_id` is
+        # uuid4 -- it survives 0 of 102 re-detects. So after a re-run
+        # `saved.get(it.detection_id)` misses on every previously judged item
+        # and the panel renders it as UNANSWERED.
+        #
+        # Measured 2026-09-04 on the block-087 holdout queue: **30 of the first
+        # 200 already carried a verdict and the panel showed 0 of them.** The
+        # operator would have re-judged all 30 -- wasted work, and each save
+        # minted a SECOND record on the same module, which is the state the
+        # trainer refuses on. One module already carried two.
+        #
+        # ⚠️ Ambiguous modules are skipped, not picked: two verdicts on
+        # one module cannot be attributed, and choosing one would put a human's
+        # judgement on glass they did not look at. Those stay unanswered and
+        # visible, which is the honest rendering of a contradiction.
+        _by_mod: dict = {}
+        for _k, _r in saved.items():
+            _m = _r.get("module_id") if isinstance(_r, dict) else None
+            if _m:
+                _by_mod.setdefault(_m, []).append(_r)
+        _by_mod = {_m: _v[0] for _m, _v in _by_mod.items() if len(_v) == 1}
+
         self._items = list(queue.items)
         self._total_flagged = queue.total_flagged
+        self._queue_kind = getattr(queue, "queue_kind", "active_learning")
+        self._prefix_target = getattr(queue, "holdout_prefix_target", None)
         for it in self._items:
             rec = saved.get(it.detection_id)
+            if rec is None and getattr(it, "module_id", None):
+                rec = _by_mod.get(it.module_id)
             verdict = rec.get("verdict") if isinstance(rec, dict) else None
             verdict_class = rec.get("verdict_class") if isinstance(rec, dict) else None
             # Only overlay a VALID verdict — a malformed/wrong-typed one (schema drift
@@ -485,9 +521,43 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return
         self._stats_label.setText(self._stats_text())
 
+    def _adjudicated_prefix_len(self) -> int:
+        """How far the UNBROKEN run of answered items reaches from the top.
+
+        ⚠️ NOT the count of answered items. That is the whole distinction
+        `tnv.holdout` exists for: 112 scattered labels gave a prefix of 0, and
+        a progress figure that counted them would tell the operator they were
+        19% done when the holdout was empty. `unsure` counts -- the adjudicator
+        looked, which is coverage.
+        """
+        n = 0
+        for it in self._items:
+            rec = self._pending.get(it.detection_id)
+            verdict = rec.get("verdict") if isinstance(rec, dict) else None
+            if not verdict:
+                break
+            n += 1
+        return n
+
     def _stats_text(self) -> str:
         s = summarize_verdicts(self._pending, len(self._items))
-        if self._total_flagged > len(self._items):
+        if self._queue_kind == "holdout":
+            # 🔴 A DIFFERENT SENTENCE, because it is a different job.
+            # The holdout is whatever PREFIX of this list ends up fully
+            # adjudicated, so "work it in order" is not a preference -- items
+            # answered out of order do not join the sample at all, and the
+            # operator has no way to know that from a queue that looks like
+            # every other queue.
+            done = self._adjudicated_prefix_len()
+            head = (f"EVALUATION HOLDOUT — {len(self._items)} in DRAW ORDER. "
+                    f"Work from the top: the sample is the first {done} "
+                    "answered in order")
+            if self._prefix_target:
+                head += f" (target {self._prefix_target})"
+            if self._total_flagged > len(self._items):
+                head += (f" — {self._total_flagged - len(self._items)} drawn "
+                         "member(s) could NOT be resolved and are missing")
+        elif self._total_flagged > len(self._items):
             # Capped queue — make "top N of M" explicit so it never reads as "M total".
             head = f"top {len(self._items)} of {self._total_flagged} flagged (by ΔT)"
         else:

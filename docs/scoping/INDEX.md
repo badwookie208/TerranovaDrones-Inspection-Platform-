@@ -8,10 +8,14 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-108 memos · 20 closed · 1 superseded by a later memo
+110 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
+- [`frame-offset-refuted-2026-09-01.md`](frame-offset-refuted-2026-09-01.md) — **The drone-to-as-built frame offset cannot be fitted, and does not need to be**
+  - 🔴 REFUTED, three ways, all the same cause. Plus a correction to the conclusion I drew from it.
+- [`market-tier-lite-2026-09-01.md`](market-tier-lite-2026-09-01.md) — **The tier we can actually sell already exists, and it has a name**
+  - 🟢 RESEARCHED, cited. Two claims in a prior memo REFUTED.
 - [`cross-frame-phase-pooling-2026-08-30.md`](cross-frame-phase-pooling-2026-08-30.md) — **Cross-frame phase pooling — the last route to a registered crop grid**
   - ⛔ DO NOT BUILD. The §2 experiment ran on 2026-08-30 and the kill criterion FIRED. See §7 — and it redirected the arc to a different axis.
 - [`ground-gate-ceiling-2026-08-13.md`](ground-gate-ceiling-2026-08-13.md) — **The ground problem cannot be fixed by a hand-tuned gate — but a LEARNED one gets most of the way**
@@ -188,8 +192,8 @@ here had already refuted two weeks earlier.
 
 ## 📐 MEASURED — a finding, not a plan
 
-- [`uniform-head-ground-finding-2026-08-31.md`](uniform-head-ground-finding-2026-08-31.md) — **All six block-087 module-outage findings are hot ground**
-  - 🔴 MEASURED. Both controls passed. No code changed yet.
+- [`uniform-head-ground-finding-2026-08-31.md`](uniform-head-ground-finding-2026-08-31.md) — **The block-087 module-outage findings are instrument drift, not outages**
+  - 🔴 MEASURED, then CORRECTED 2026-09-01. The conclusion holds and is now supported by stronger evidence. The mechanism this memo originally gave was wrong, and so was the table it rested on.…
 - [`taxonomy-producer-gap-2026-08-20.md`](taxonomy-producer-gap-2026-08-20.md) — **The taxonomy promises 15 classes. Real flights produce 4.**
   - MEASURED 2026-08-20, across every analysis/anomalies.json on disk.
 - [`unbiased-rejector-validation-2026-08-19.md`](unbiased-rejector-validation-2026-08-19.md) — **The rejector, measured on a uniform random sample**

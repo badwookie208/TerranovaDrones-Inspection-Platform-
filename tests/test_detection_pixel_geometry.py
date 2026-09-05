@@ -287,6 +287,9 @@ _REFINE_PRESERVES = {
     # pattern; it does not re-run the gate, and the flag describes the CROP not
     # the classification. PRESERVED.
     "rgb_gate_hint",
+    # The same-frame excess the uniform gate measured. Refinement relabels the
+    # pattern; it does not re-measure the frame. PRESERVED.
+    "same_frame_excess_k",
 }
 
 
@@ -336,6 +339,11 @@ def _fully_populated() -> SolarDetection:
         # Non-default for the same reason as the two above: left at None this
         # would compare None to None and pin nothing.
         rgb_gate_hint="ground",
+        # Non-default for the same reason, and with a sharper edge: None is a
+        # MEANINGFUL value for this field ("no in-frame reference"), so a
+        # fixture that left it at None would compare the dropped value to the
+        # value that means something else entirely.
+        same_frame_excess_k=4.62,
         crs="EPSG:4326",
         detection_id=uuid4(),
         created_at_utc=datetime(2026, 7, 29, 18, 30, tzinfo=timezone.utc),

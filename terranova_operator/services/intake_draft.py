@@ -88,6 +88,20 @@ class IntakeDraft:
 
     # Acquisition conditions
     irradiance_readings: list[IrradianceReading] = field(default_factory=list)
+    # 🔴 THE PYRANOMETER'S IDENTITY. The camera has carried a
+    # `sensor_calibration_id` + `calibration_date_utc` pair since the beginning;
+    # the instrument that measures irradiance had NONE, anywhere, and a number
+    # without an instrument is not a measurement. #791 added the three fields to
+    # `site.toml` and taught `check_acquisition` to report their absence -- but
+    # only the CLI wizard could write them, so every GUI intake produced a
+    # warning the operator had no field to answer. A check nobody can satisfy is
+    # a check that gets clicked through, which is worse than no check.
+    #
+    # Strings, not floats: there is no sentinel problem here, "" IS "not
+    # recorded", and `irradiance_traceability` refuses on any blank.
+    irradiance_instrument: str = ""
+    irradiance_cal_cert_id: str = ""
+    irradiance_cal_date: str = ""
     ambient_c_takeoff: float = 0.0
     ambient_c_landing: float = 0.0
     wind_avg_m_per_s: float = 0.0
@@ -290,6 +304,9 @@ def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
             "pressure_hpa": float(draft.pressure_hpa),
             "sensor_calibration_id": draft.sensor_calibration_id,
             "calibration_date_utc": draft.calibration_date_utc,
+            "irradiance_instrument": draft.irradiance_instrument,
+            "irradiance_cal_cert_id": draft.irradiance_cal_cert_id,
+            "irradiance_cal_date": draft.irradiance_cal_date,
             "nuc_last_done_utc": draft.nuc_last_done_utc,
             "distance_to_target_m": float(draft.distance_to_target_m),
             # Optional: omitted when not captured, so a saved-and-reloaded draft
@@ -456,6 +473,9 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
         pressure_hpa=_float(acq, "pressure_hpa"),
         sensor_calibration_id=_str(acq, "sensor_calibration_id"),
         calibration_date_utc=_str(acq, "calibration_date_utc"),
+        irradiance_instrument=_str(acq, "irradiance_instrument"),
+        irradiance_cal_cert_id=_str(acq, "irradiance_cal_cert_id"),
+        irradiance_cal_date=_str(acq, "irradiance_cal_date"),
         nuc_last_done_utc=_str(acq, "nuc_last_done_utc"),
         distance_to_target_m=_float(acq, "distance_to_target_m"),
         last_saved_utc=_str(meta, "last_saved_utc"),
@@ -837,6 +857,18 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         out["acquisition"]["sensor_calibration_id"] = draft.sensor_calibration_id
     if draft.calibration_date_utc:
         out["acquisition"]["calibration_date_utc"] = draft.calibration_date_utc
+    # The pyranometer's three, written on the same terms as the camera's above:
+    # present only when recorded, so an unfilled field stays visibly unfilled
+    # rather than becoming an empty string that `irradiance_traceability` has to
+    # re-detect. It refuses on both, but a key that is absent reads as "never
+    # asked" and an empty one reads as "asked and skipped" -- and those are
+    # different conversations to have with an operator.
+    if draft.irradiance_instrument:
+        out["acquisition"]["irradiance_instrument"] = draft.irradiance_instrument
+    if draft.irradiance_cal_cert_id:
+        out["acquisition"]["irradiance_cal_cert_id"] = draft.irradiance_cal_cert_id
+    if draft.irradiance_cal_date:
+        out["acquisition"]["irradiance_cal_date"] = draft.irradiance_cal_date
     if draft.nuc_last_done_utc:
         out["acquisition"]["nuc_last_done_utc"] = draft.nuc_last_done_utc
     _keep("distance_to_target_m", draft.distance_to_target_m)

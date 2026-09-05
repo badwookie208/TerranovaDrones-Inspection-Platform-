@@ -561,3 +561,50 @@ def test_a_crop_that_cannot_be_copied_is_WARNED_not_swallowed(tmp_path, caplog):
             site_name="S", flight_date="2026-08-11",
             not_looked_for=_NLF, present_but_not_screened=(), reviewed_count=10)
     assert "could not be found" in caplog.text
+
+
+def test_the_LOCATION_survives_a_re_detect(monkeypatch):
+    """🔴🔴 THE CUSTOMER-FACING ONE. `anomalies` was joined on the
+    ADJUDICATION KEY — the `detection_id` frozen when a human judged — while it
+    is keyed by the CURRENT id. `detection_id` is uuid4 and survives 0 of 102
+    re-runs, so after any re-detect the lookup matched nothing.
+
+    Measured 2026-09-04 on block 087: **0 of 488** confirmed keys were present,
+    so every entry got `{}` and the delivered report rendered
+    "Location: not located" on 100% of findings, dropped the plant address, and
+    fell back to "Suggested action: inspect" in place of the class's real
+    recommended_action. The thumbnails come off `det`, so the document rendered
+    complete and confident with the geometry silently stripped.
+
+    The fixture reproduces exactly that: the verdict is keyed `old-key`, the
+    detection carries a NEW `detection_id`, and `anomalies` is keyed by the new
+    one — which is the state of every site after a re-run.
+    """
+    adj = {"old-key": {"verdict": "confirmed",
+                       "verdict_class": "single_cell_hotspot",
+                       "module_id": "f:r1m1"}}
+    dets = {"old-key": {"detection_id": "new-id", "module_id": "f:r1m1",
+                        "artifact_score": 0.05, "delta_t_c": 15.0,
+                        "model_version": _CANDIDATE_MV}}
+    anom = {"new-id": {"lat": 32.1, "lon": -102.0, "address": "12A072 / LBD06",
+                       "recommended_action": "Dispatch: replace module"}}
+
+    out = rank_confirmed(adj, dets, anom, top_n=10)
+    assert len(out) == 1
+    e = out[0]
+    assert e.lat == 32.1 and e.lon == -102.0, (
+        "the location was dropped — this renders as 'Location: not located' "
+        "to a paying customer")
+    assert e.address == "12A072 / LBD06"
+
+
+def test_a_finding_with_NO_resolved_detection_id_still_joins_by_its_own_key():
+    """The fallback must stay. A detection record predating the
+    `detection_id` field, or a supplement row, has none — and joining on
+    `None` would drop a location that IS reachable by the verdict key."""
+    adj = {"k": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"}}
+    dets = {"k": {"artifact_score": 0.05, "delta_t_c": 15.0,
+                  "model_version": _CANDIDATE_MV}}
+    anom = {"k": {"lat": 1.0, "lon": 2.0}}
+    out = rank_confirmed(adj, dets, anom, top_n=10)
+    assert out[0].lat == 1.0

@@ -329,6 +329,20 @@ class SolarDetection:
     #: reading "it does not reject anything"; both are corrected together, since
     #: a reader who believes either will under-weight a change to this field.
     artifact_score: Optional[float] = None
+    #: How far this UNIFORM finding stood above the other modules in its own
+    #: frames (leave-all-flagged-out). ``None`` = there was no in-frame
+    #: reference, which is NOT zero and NOT a failure -- see
+    #: `uniform_anomaly.same_frame_excess_k`.
+    #:
+    #: 🔴 Serialised because without it a uniform finding CANNOT BE
+    #: INTERPRETED after the fact. `delta_t_c` carries the excess over the
+    #: rolling baseline, which is a cross-frame quantity and therefore moves
+    #: with the frame's radiometric state -- the whole failure #763/#765
+    #: addressed. This field is the same-frame quantity, and the only thing on
+    #: disk that says whether a finding cleared the gate on its own merits or
+    #: fell through with no reference. Diagnostic ONLY: nothing branches on it
+    #: for severity, price, publishability or delivery.
+    same_frame_excess_k: Optional[float] = None
     #: Which detect-layer RGB gate flagged this crop, if any - currently only
     #: ``"ground"``. An ANNOTATION, never a decision. Nothing may branch on it for
     #: severity, price, publishability or delivery.
@@ -680,6 +694,11 @@ class SolarDetection:
           - ``thermal_thumbnail`` <- 1:1
           - ``affected_module_count`` <- 1:1 (``None`` = one module; the loss
                                     model multiplies by it)
+          - ``crop_grid_version`` <- 1:1. REQUIRED whenever ``module_id`` is
+                                    set: the id is a position in a grid, and
+                                    the pair is what lets ``tnv.verdicts``
+                                    refuse a stale join rather than make a
+                                    wrong one.
 
         Note that several rich fields of ``SolarDetection`` are intentionally
         **not** carried over — ``peak_temp_c``, ``baseline_temp_c``,
@@ -696,6 +715,28 @@ class SolarDetection:
             lon=self.centroid_lon,
             delta_t_c=float(self.delta_t_c),
             module_id=self.module_id,
+            # 🔴 WITHOUT THIS THE GRID GUARD CAN NEVER RUN. `module_id` is a
+            # POSITION IN A GRID and means nothing without the grid that
+            # produced it; `RawAnomaly.crop_grid_version` exists solely so
+            # `tnv.verdicts` can refuse a verdict recorded against a different
+            # grid instead of mis-joining it onto different glass.
+            #
+            # It was omitted here until 2026-09-01, so `solar_detections.json`
+            # carried the stamp and `raw_anomalies.json` / `anomalies.json`
+            # carried `None` -- and `grid_join_decision` fell to UNGATED, which
+            # is not the guard passing, it is the guard being unable to run.
+            # Measured on block 087: 622 of 1277 operator verdicts were carried
+            # across a grid that had moved 13.5% (module dims -13%, GSD x0.894)
+            # with the check disabled, and the summary reported
+            # `orphaned: false` -- it looked like the join had worked.
+            #
+            # ⚠️ `tnv/verdicts.py` blamed this on detections predating the
+            # 2026-08-28 stamp and predicted "re-running detect will stamp
+            # them". Detect DID re-run, on 2026-08-31, and they were still
+            # None -- because the loss was here, one layer above the code that
+            # writes the file. A wrong diagnosis of a real symptom kept it
+            # alive for four days.
+            crop_grid_version=self.crop_grid_version,
             inverter_id=self.inverter_id,
             string_id=self.string_id,
             pattern_hints=[translated] if translated is not None else [],
@@ -769,6 +810,7 @@ class SolarDetection:
             ),
             "source_frame_name": self.source_frame_name,
             "artifact_score": self.artifact_score,
+            "same_frame_excess_k": self.same_frame_excess_k,
             "artifact_rejector_version": self.artifact_rejector_version,
             "submodule_band": self.submodule_band,
             # 🔴 Omitting this destroyed the annotation at the process boundary.

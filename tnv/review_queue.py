@@ -239,6 +239,23 @@ class ReviewItem:
     #: ``None`` = not measured (Terra / hand-crafted path, or a record written
     #: before this shipped) — NOT 0.0.
     crop_fabricated_fraction: Optional[float] = None
+    #: ``{frame_key}:r{row}m{index}`` — the position in the crop grid, and the
+    #: ONLY key that survives a re-detect (`detection_id` is uuid4 and survives
+    #: 0 of 102; this survives 101 of 101).
+    #:
+    #: 🔴 The panel needs it to find a verdict that already exists. It
+    #: looks a verdict up by `detection_id`, and after a re-detect the saved
+    #: record is keyed by the OLD one -- so an already-judged item renders as
+    #: UNANSWERED. Measured 2026-09-04 on the block-087 holdout queue: **30 of
+    #: the first 200 already carried a verdict and the panel showed 0 of them**.
+    #: The operator would have re-judged all 30, each save minting a SECOND
+    #: record on the same module, and the trainer refuses on exactly that.
+    module_id: Optional[str] = None
+    #: Position in the evaluation holdout's DRAW ORDER, 0-based. Set only on a
+    #: holdout queue. It is the ordering key there, and the reason the queue
+    #: exists: the holdout is the fully-adjudicated PREFIX of the draw, so a
+    #: queue that presents the members in any other order cannot advance it.
+    draw_position: Optional[int] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
     verdict_class: Optional[str] = None    # adjudicated defect class (B2 vocabulary)
@@ -274,6 +291,23 @@ class ReviewQueue:
     #: without it, "excluded 0" cannot be told apart from "measured nothing".
     fabricated_excluded: int = 0
     fabricated_unknown: int = 0
+    #: ``"active_learning"`` (the default queue) or ``"holdout"``.
+    #:
+    #: 🔴 They are DIFFERENT ARTIFACTS wearing the same filename, and
+    #: confusing them destroys the more expensive one. The active-learning queue
+    #: is re-captured by every `tnv run` and is meant to be; a holdout queue is
+    #: a fixed sample whose membership and ORDER are the measurement. Capturing
+    #: over it silently discards an evaluation sample and replaces it with a
+    #: model-score-ordered list -- which is the exact selection the holdout
+    #: exists to escape.
+    queue_kind: str = "active_learning"
+    #: Path of the draw this queue presents, on a holdout queue.
+    holdout_source: Optional[str] = None
+    #: How far down the draw the owner intends to work. Advisory: the holdout is
+    #: whatever PREFIX ends up fully adjudicated, and stopping early or going
+    #: further are both valid. Recorded so the panel can show progress against
+    #: an intention rather than against the whole draw.
+    holdout_prefix_target: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)  # recurses into items
@@ -479,6 +513,7 @@ def _item_from_anomaly(anom: dict, enrich: dict[str, dict]) -> ReviewItem:
     sd = enrich.get(did, {})
     return ReviewItem(
         detection_id=did,
+        module_id=anom.get("module_id"),
         delivered=not bool(anom.get("withheld_from_deliverable")),
         delta_t_c=_to_float(anom.get("delta_t_c")) or 0.0,
         lat=_to_float(anom.get("lat")),
@@ -607,6 +642,7 @@ def capture_review_queue(
     *,
     captured_at_utc: Optional[str] = None,
     max_items: Optional[int] = DEFAULT_MAX_REVIEW_ITEMS,
+    force: bool = False,
 ) -> Optional[Path]:
     """Capture an unpublishable run's detections into ``review_queue/queue.json``.
 
@@ -626,6 +662,25 @@ def capture_review_queue(
     """
     site_dir = Path(site_dir)
     analysis_dir = site_dir / "analysis"
+
+    # ⛔ NEVER CLOBBER A HOLDOUT QUEUE. This function is called by every
+    # `tnv run`, and overwriting is correct for the active-learning queue --
+    # the analysis it reflects is itself overwritten. A holdout queue is the
+    # opposite: a fixed sample whose membership and order ARE the measurement,
+    # representing hours of irreplaceable human judgement in progress. Silently
+    # replacing it with a model-score-ordered list would destroy the sample and
+    # reinstate the exact selection it exists to escape, and the operator would
+    # see a queue that looked normal.
+    existing = _read_json(site_dir / "review_queue" / "queue.json")
+    if (isinstance(existing, dict)
+            and existing.get("queue_kind") == "holdout"
+            and not force):
+        logger.warning(
+            "review_queue/queue.json holds a HOLDOUT queue (%s); refusing to "
+            "overwrite it with an active-learning capture. Re-run with "
+            "force=True only if you mean to discard the evaluation sample.",
+            existing.get("holdout_source"))
+        return None
 
     unpublishable, reasons = _read_publishability(analysis_dir)
 
@@ -731,6 +786,147 @@ def capture_review_queue(
     return out_path
 
 
+#: Fields blinded on a holdout queue, and why each one.
+#:
+#: 🔴 THE ORDERING LEAKS THE SCORE EVEN WHEN THE NUMBER IS HIDDEN, which
+#: is why draw order is the primary defence and this is the second. 73.2% of
+#: the first draw scored >= 0.9; presenting members in score order would hand
+#: the operator the model's opinion as a prior on every single item, and the
+#: entire value of these labels is that they are INDEPENDENT of the model.
+#:
+#: ``class_slug`` / ``class_name`` go too, and that one is less obvious: on
+#: block 087, 246 of the reportable multi-cell rows carry an *inspector*
+#: class_slug -- a previous verdict by the same person. Showing it re-anchors
+#: the operator on their own earlier call, which is not independent evidence,
+#: it is the same evidence twice.
+_HOLDOUT_BLINDED_FIELDS = (
+    "artifact_score", "class_slug", "class_name", "severity", "priority",
+)
+
+TRIGGER_HOLDOUT_DRAW_ORDER = "evaluation_holdout_draw_order"
+
+
+def capture_holdout_queue(
+    site_dir: str | Path,
+    holdout_path: str | Path,
+    *,
+    prefix_target: Optional[int] = None,
+    captured_at_utc: Optional[str] = None,
+) -> Optional[Path]:
+    """Present an evaluation holdout for adjudication, IN DRAW ORDER.
+
+    🔴 WHY THIS EXISTS AND THE NORMAL QUEUE WILL NOT DO.
+    `queue_sort_key` orders by ``artifact_score`` -- the model's own opinion --
+    and caps at :data:`DEFAULT_MAX_REVIEW_ITEMS`. Both are right for the
+    active-learning queue and both destroy a holdout:
+
+    * **The order.** ``tnv.holdout`` defines the holdout as the fully
+      adjudicated PREFIX of the draw, because a prefix of a randomly ordered
+      sample is itself a random sample. Labels that land in score order are
+      scattered through the draw, so ``prefix_len`` stays 0 no matter how many
+      evenings are spent -- and the trainer keeps reporting no holdout. Measured
+      2026-09-04: 112 labels already existed, scattered from position 13 to 595,
+      and the prefix was 0.
+    * **The score.** Selecting or ordering by the model's score is the exact
+      bias ``docs/scoping/unbiased-rejector-validation-2026-08-19.md`` was
+      written to correct.
+    * **The cap.** 500 < the draw, so the tail would simply never be shown.
+
+    ⚠️ NO ADJUDICABILITY FILTER, deliberately, and it is the one place
+    this function departs from `capture_review_queue`. That one drops crops
+    whose fabricated fraction exceeds
+    :data:`MAX_ADJUDICABLE_FABRICATED_FRACTION` -- correct there, fatal here:
+    69 of the first 600 exceed it, and a member the queue never shows can never
+    be adjudicated, so the prefix would stop dead at the first one with no way
+    for the owner past it. They are SHOWN, with the fabricated fraction on the
+    record, and the operator marks them ``unsure`` -- which
+    ``tnv.holdout.REVIEWED_BUT_UNUSABLE`` counts as coverage precisely so a hard
+    crop cannot truncate the sample.
+
+    Returns the path written, or ``None`` if the draw resolves to nothing.
+    """
+    from tnv.holdout import load as _load_holdout
+
+    site_dir = Path(site_dir)
+    analysis_dir = site_dir / "analysis"
+    doc = _load_holdout(holdout_path)
+    members = doc.get("members") or []
+    if not members:
+        logger.warning(
+            "holdout %s carries no ordered members (a legacy bare list has no "
+            "draw order, so there is no prefix to present)", holdout_path)
+        return None
+
+    anomalies = _read_json(analysis_dir / "anomalies.json")
+    if not isinstance(anomalies, list):
+        return None
+    by_id = {a["id"]: a for a in anomalies
+             if isinstance(a, dict) and a.get("id")}
+    # The re-run-survivable join, same as everywhere else: `detection_id` is
+    # uuid4 and survives 0 of 102 re-runs, `module_id` survives 101 of 101.
+    by_mod: dict = {}
+    for a in anomalies:
+        if isinstance(a, dict) and a.get("module_id"):
+            by_mod.setdefault(a["module_id"], []).append(a)
+    by_mod = {m: v[0] for m, v in by_mod.items() if len(v) == 1}
+
+    enrich = _index_solar_detections(analysis_dir)
+    items: list[ReviewItem] = []
+    unresolved = 0
+    for pos, mem in enumerate(members):
+        anom = by_mod.get(mem.get("module_id")) or by_id.get(mem.get("detection_id"))
+        if anom is None:
+            # 🔴 A GAP, NOT A SKIP. A member that cannot be resolved is a
+            # member the owner can never adjudicate, so the prefix stops here
+            # forever. Counted and reported rather than quietly compacted --
+            # compacting would renumber every position after it and make the
+            # queue disagree with the draw about what "position 40" means.
+            unresolved += 1
+            continue
+        item = _item_from_anomaly(anom, enrich)
+        item.draw_position = pos
+        for field_name in _HOLDOUT_BLINDED_FIELDS:
+            setattr(item, field_name, None)
+        items.append(item)
+
+    if not items:
+        return None
+    if unresolved:
+        logger.warning(
+            "%d of %d holdout members do not resolve against this site's "
+            "anomalies and cannot be adjudicated; the prefix will stop at the "
+            "first one", unresolved, len(members))
+
+    if captured_at_utc is None:
+        from datetime import datetime, timezone
+
+        captured_at_utc = datetime.now(timezone.utc).isoformat()
+
+    queue = ReviewQueue(
+        schema_version=REVIEW_QUEUE_SCHEMA_VERSION,
+        site_short_id=_read_short_id(site_dir),
+        captured_at_utc=captured_at_utc,
+        trigger=TRIGGER_HOLDOUT_DRAW_ORDER,
+        unpublishable_reasons=[],
+        items=items,
+        total_flagged=len(members),
+        # ⚠️ Uncapped, and the field says so rather than carrying the
+        # module default. `ReviewQueue.capped` compares total_flagged to the
+        # item count, so an unresolved member correctly reads as "capped" --
+        # which is true: those members are not being shown.
+        max_items=None,
+        queue_kind="holdout",
+        holdout_source=str(holdout_path),
+        holdout_prefix_target=prefix_target,
+    )
+
+    out_dir = site_dir / REVIEW_QUEUE_DIRNAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / REVIEW_QUEUE_FILENAME
+    out_path.write_text(json.dumps(queue.to_dict(), indent=2), encoding="utf-8")
+    return out_path
+
+
 _ITEM_FIELDS = {f.name for f in dataclasses.fields(ReviewItem)}
 
 
@@ -777,6 +973,17 @@ def load_review_queue(site_dir: str | Path) -> Optional[ReviewQueue]:
         scaffold_shown=int(data.get("scaffold_shown", 0) or 0),
         fabricated_excluded=int(data.get("fabricated_excluded", 0) or 0),
         fabricated_unknown=int(data.get("fabricated_unknown", 0) or 0),
+        # 🔴 Reconstructed, not defaulted. `capture_review_queue`'s
+        # refusal to clobber a holdout queue reads this back off disk, and a
+        # loader that quietly returned "active_learning" would hand every
+        # caller the wrong artifact kind while looking like it had read the
+        # file.
+        queue_kind=str(data.get("queue_kind") or "active_learning"),
+        holdout_source=(str(data["holdout_source"])
+                        if data.get("holdout_source") else None),
+        holdout_prefix_target=(int(data["holdout_prefix_target"])
+                               if isinstance(data.get("holdout_prefix_target"), int)
+                               else None),
     )
 
 
@@ -944,6 +1151,68 @@ def stamp_module_ids(adjudications: dict, index: dict) -> dict:
     return out
 
 
+def _merge_onto_existing_module_records(
+    prior: dict[str, dict], adjudications: dict[str, dict],
+) -> dict[str, dict]:
+    """Never mint a SECOND verdict record on a module that already has one.
+
+    🔴 THE FAILURE THIS PREVENTS, measured 2026-09-04. A verdict is
+    keyed by the `detection_id` current when it was recorded. `detection_id` is
+    uuid4 and survives 0 of 102 re-detects, so after a re-run the same physical
+    module is addressed by a NEW id -- and saving a verdict under it leaves the
+    old record in place. The module then carries two verdicts, cannot be
+    attributed to either, and `tnv.holdout` blocks it: the trainer refuses, and
+    the holdout prefix it sits in cannot be completed.
+
+    30 of the first 200 members of the block-087 holdout queue were in exactly
+    this state, and one module already carried TWO. Re-adjudicating does not
+    clear it -- without this, every attempt deepened it.
+
+    ⚠️ MERGES ONTO THE EXISTING KEY rather than replacing it. The old
+    key is what the 1,275 pre-existing verdicts are keyed by and what any
+    already-written analysis refers to; re-keying them here would be a bulk
+    rewrite of human judgement as a side effect of one save. The VERDICT is
+    updated in place, so the operator's newest look wins, and
+    ``superseded_verdict`` records what it replaced -- a changed verdict is a
+    fact about the corpus and must not vanish silently.
+
+    Existing duplicates are left ALONE. They are a real data problem that
+    `holdout_is_random` reports and the trainer names; quietly collapsing them
+    here would resolve a contradiction between two human judgements by
+    arithmetic, which nothing in this module has standing to do.
+    """
+    by_mod: dict = {}
+    for key, rec in prior.items():
+        mod = rec.get("module_id")
+        if mod:
+            by_mod.setdefault(mod, []).append(key)
+
+    out: dict = {}
+    for key, rec in adjudications.items():
+        mod = rec.get("module_id")
+        existing = by_mod.get(mod) if mod else None
+        # Only when the module has exactly ONE prior record under a DIFFERENT
+        # key. Zero means nothing to merge; more than one is the pre-existing
+        # ambiguity above, and picking a target there would be a guess.
+        if existing and len(existing) == 1 and existing[0] != key:
+            target = existing[0]
+            merged = dict(prior[target])
+            was = merged.get("verdict")
+            merged.update(rec)
+            if was and was != rec.get("verdict"):
+                merged["superseded_verdict"] = was
+            out[target] = merged
+        else:
+            out[key] = rec
+
+    # ⛔ NO CARRY-FORWARD. `save_adjudications` has REPLACE semantics --
+    # it writes exactly what it is given -- and the panel CLEARS a verdict by
+    # omitting it. Restoring unmentioned prior records here would make deleting
+    # a verdict impossible, which two operator tests caught immediately. The
+    # caller owns completeness; this function owns not creating duplicates.
+    return out
+
+
 def save_adjudications(
     site_dir: str | Path,
     adjudications: dict[str, dict],
@@ -994,6 +1263,8 @@ def save_adjudications(
     except Exception:  # noqa: BLE001
         logger.warning("could not stamp module ids onto adjudications for %s",
                        site_dir, exc_info=True)
+    adjudications = _merge_onto_existing_module_records(
+        load_adjudications(site_dir), adjudications)
 
     payload = {
         "schema_version": REVIEW_QUEUE_SCHEMA_VERSION,
@@ -1072,8 +1343,80 @@ __all__ = [
     "load_review_queue",
     "load_adjudications",
     "module_ids_by_detection",
+    "capture_holdout_queue",
     "stamp_module_ids",
     "save_adjudications",
     "summarize_verdicts",
     "summarize_adjudications",
 ]
+
+
+def main(argv=None) -> int:
+    """``python -m tnv.review_queue <site_dir> --holdout <draw.json>``
+
+    Presents an evaluation holdout for adjudication IN DRAW ORDER, replacing
+    whatever queue.json holds. The operator app then opens it with no changes:
+    it reads `review_queue/queue.json` and the panel already knows what a
+    holdout queue is.
+
+    ⚠️ It REPLACES the active-learning queue, and that is the intended
+    trade rather than an oversight. Two queues would need a picker in the GUI,
+    a second file, and a way to be sure which one a verdict belonged to -- and
+    verdicts are keyed by detection_id in ONE adjudications file either way, so
+    a verdict recorded here is not lost when the active-learning queue comes
+    back. `capture_review_queue` now refuses to overwrite a holdout queue, so
+    the reverse direction cannot happen by accident.
+    """
+    import argparse
+
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.add_argument("site_dir", type=Path)
+    ap.add_argument("--holdout", type=Path, required=True,
+                    help="a draw written by scripts/draw_evaluation_holdout.py")
+    ap.add_argument("--prefix-target", type=int, default=None,
+                    help="how far down the draw you intend to work; advisory, "
+                         "shown as progress in the operator panel")
+    ap.add_argument("--restore-active-learning", action="store_true",
+                    help="put the ordinary active-learning queue back, "
+                         "discarding the holdout PRESENTATION (verdicts already "
+                         "recorded are in adjudications.json and are untouched)")
+    a = ap.parse_args(argv)
+
+    if a.restore_active_learning:
+        path = capture_review_queue(a.site_dir, force=True)
+        print(f"active-learning queue restored: {path}")
+        return 0 if path else 1
+
+    path = capture_holdout_queue(a.site_dir, a.holdout,
+                                 prefix_target=a.prefix_target)
+    if path is None:
+        print("nothing written -- the draw resolved to no adjudicable members")
+        return 1
+
+    q = load_review_queue(a.site_dir)
+    adj = load_adjudications(a.site_dir)
+    # The prefix, computed by the SAME code the trainer and the claim use, so
+    # the number the operator is told matches the number that decides whether
+    # a holdout exists.
+    from tnv.holdout import (adjudicated_prefix, ambiguous_modules, load,
+                             verdict_index)
+    pre = adjudicated_prefix(load(a.holdout), *verdict_index(adj),
+                             ambiguous_mods=ambiguous_modules(adj))
+
+    print(f"wrote {path}")
+    print(f"  members shown      {len(q.items)} of {q.total_flagged} drawn")
+    if q.total_flagged > len(q.items):
+        print(f"  UNRESOLVED         {q.total_flagged - len(q.items)} -- the "
+              "prefix stops at the first one")
+    print(f"  adjudicated prefix {pre['prefix_len']}"
+          + (f" of a {a.prefix_target} target" if a.prefix_target else ""))
+    print(f"  answered elsewhere {pre['n_outside_prefix']} (below the prefix; "
+          "training data, not holdout)")
+    print("  ordering           DRAW ORDER -- work it from the top")
+    print("  blinded            artifact_score, class_slug, class_name, "
+          "severity, priority")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

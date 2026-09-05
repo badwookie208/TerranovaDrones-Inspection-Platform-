@@ -32,7 +32,9 @@ _NOT_CLEAN = "THIS IS NOT A CLEAN BILL OF HEALTH"
 # --------------------------------------------------------------------------- #
 
 def test_a_clean_bill_is_issued_when_every_head_provably_ran():
-    h = summarize([], _LM, inspection_complete=True)["headline"]
+    h = summarize([], _LM, inspection_complete=True,
+        # explicit: this fixture asserts nothing was held back
+        coverage={"withheld_count": 0, "not_screened_classes": []})["headline"]
     assert _CLEAN in h
     assert _NOT_CLEAN not in h
 
@@ -130,5 +132,11 @@ def test_the_headline_follows_the_artifact(tmp_path, summary, expect_clean):
     (tmp_path / "analysis" / "detect_summary.json").write_text(
         json.dumps(summary), encoding="utf-8")
     complete, missing = inspection_completeness(_read_detect_summary(tmp_path))
-    h = summarize([], _LM, inspection_complete=complete, heads_not_run=missing)["headline"]
+    # ⚠️ An explicit empty coverage block: this parametrisation varies the
+    # DETECT summary only, so it must hold the withheld/unscreened dimension
+    # fixed. Passing nothing would route every case to the refusal branch and
+    # the test would pass for the wrong reason.
+    h = summarize([], _LM, inspection_complete=complete, heads_not_run=missing,
+                  coverage={"withheld_count": 0,
+                            "not_screened_classes": []})["headline"]
     assert (_CLEAN in h) is expect_clean

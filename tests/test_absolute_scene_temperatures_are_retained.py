@@ -168,7 +168,14 @@ def _run_detect(monkeypatch, site_dir: Path, temps: list[float]):
     )
 
     t0 = datetime(2026, 8, 8, 18, 40, tzinfo=timezone.utc)
-    (site_dir / "frames").mkdir(parents=True, exist_ok=True)
+    frames_dir = site_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    # #766: an empty frames_dir now aborts the run before any write. The
+    # extractor is stubbed, so these placeholders are never READ -- but one
+    # must EXIST, including in the yields-nothing case below, where the point
+    # is that the EXTRACTION produced no frames, not that the card was empty.
+    for i in range(max(len(temps), 1)):
+        (frames_dir / f"DJI_{i:04d}_T.JPG").write_bytes(b"placeholder")
     (site_dir / "site.toml").write_text(
         '[detect]\nsource_type = "rjpeg_frame"\ntenant_id = "tnt"\n'
         'site_id = "ste"\nmission_id = "msn"\ncamera_model = "M3T"\n'

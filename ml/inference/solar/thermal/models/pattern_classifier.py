@@ -394,6 +394,13 @@ def _with_refined_hint(
         # Which sub-string band the rule measured. Refinement relabels the
         # pattern; it does not re-measure the geometry.
         submodule_band=det.submodule_band,
+        # How far the finding stood above the other modules in its OWN frames.
+        # Refinement relabels the pattern; it does not re-measure the frame. And
+        # None does not mean zero here -- it means there was no in-frame
+        # reference -- so dropping it turns "cleared the gate on its own merits"
+        # into "fell through with no reference", which is the one question this
+        # field exists to answer after the fact.
+        same_frame_excess_k=det.same_frame_excess_k,
         # 🔴 AND THE GRID THAT GAVE `module_id` ITS MEANING. `module_id` is
         # r{row}m{index_in_row} — a POSITION IN A GRID — and it is carried above.
         # Carrying the position while losing the grid leaves a refined detection
