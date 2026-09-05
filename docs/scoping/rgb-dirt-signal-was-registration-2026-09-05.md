@@ -447,12 +447,24 @@ the pixels** — which is a nice confirmation and an unnecessary loss. Matching 
 the frame INDEX rather than the full timestamp recovers all of them. Scoped, not
 built: it is a separate piece of value from this memo.
 
-⚠️ Downstream of it: **82 of 1,274 adjudicated crops (6.4%) have an `_rgb.png`
-that is a blurred false-colour teal image, not RGB at all** — median H 84.5,
-S 179, V 135 — and every one of them comes from a frame in that unmatched set.
-Their dirt fraction is exactly **0.000**, which reads as confident "no ground"
-when it means "no measurement". The writer of those PNGs has not been traced;
-the co-occurrence is 82/82.
+⚠️ Downstream of it: **adjudicated crops that are a blurred false-colour teal
+image, not RGB at all**, every one from a frame in that unmatched set.
+
+✅ **TRACED, same day — and it is item 6 of this list, not a separate bug.**
+The pre-fix resolver's second case variant (`"_t.jpg" -> "_v.jpg"`) is a NO-OP
+on an uppercase path, so `swapped == ps` — the THERMAL file — which exists, and
+`cv2.imread` returned the DJI palette render. **The no-op could only ever fire
+on exactly the frames where the exact name missed**, so items 5 and 6 of this
+list are one event, and I wrote them as two. Measured: 435 of 9,131 detections
+come from those 165 frames, **all 435 carry an `rgb_thumbnail`**, HSV median
+H 57.0 / S 177.0 against H 115.0 / S 44.0 for every other crop.
+
+🔴 So the damage model in item 5 above is wrong in the direction that matters:
+the gates did not fail open and the 13 RGB features were not NaN. **They voted
+on a false-colour rendering of the thermal image they exist to be independent
+of** — and 101 operator adjudications were recorded against those crops, at a
+29.7% confirmed rate against 40.5% for the rest. See
+[`visible-sibling-index-fallback-2026-09-05.md`](visible-sibling-index-fallback-2026-09-05.md).
 
 ### 6. ✅ FIXED IN THIS CHANGE — `resolve_visible_frame` could return the thermal as its own sibling
 

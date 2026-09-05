@@ -807,11 +807,31 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         base = _resolve_path(str(frames_dir), site_dir)
         candidates = []
         if prefer_visible:
-            for a, b in (("_T.JPG", "_V.JPG"), ("_t.jpg", "_v.jpg"),
-                         ("_T.jpg", "_V.jpg")):
-                if name.endswith(a):
-                    candidates.append(base / (name[: -len(a)] + b))
-                    break
+            # 🔑 DELEGATE to the inference layer's resolver rather than
+            # keeping a fourth copy of the same string surgery.
+            #
+            # That duplication has already cost twice. The no-op-`replace`
+            # guard was earned in one resolver and missing from another, so a
+            # `_T.jpg` path resolved to the THERMAL file as its own visible
+            # sibling. And on 2026-09-05 the inference resolver gained an
+            # INDEX fallback for the 4.5% of frames whose `_V` sibling straddles
+            # a clock second -- without this, the RGB pane would show the real
+            # colour frame while THIS button opened a palette render of the
+            # thermal, on exactly the 165 frames the fix repaired.
+            try:
+                from ml.inference.solar.thermal.crop_thumbnails import (
+                    resolve_visible_frame_path,
+                )
+                got = resolve_visible_frame_path(
+                    {"raw_paths": [str(base / name)]})
+                if got is not None:
+                    candidates.append(got[1])
+            except Exception:   # pragma: no cover - the GUI must still open
+                pass
+        # ⚠️ The thermal file itself, as a last resort. It is a DJI palette
+        # render, not a photograph, and it is offered only because seeing the
+        # frame the detection came from beats seeing nothing. The button's
+        # tooltip prints the filename, so `_T` is visible to the reader.
         candidates.append(base / name)
         for c in candidates:
             try:

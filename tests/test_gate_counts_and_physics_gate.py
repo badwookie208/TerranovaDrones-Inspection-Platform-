@@ -154,7 +154,15 @@ def test_the_gate_counts_sink_is_FILLED_not_merely_accepted():
     assert "if gate_counts_sink is not None:" in src, (
         "the guard is gone, so the fill below it never runs")
     assert "gate_counts_sink[_k] = gate_counts_sink.get(_k, 0) + _v" in src
-    assert '"reflection_deleted", n_reflection' in src
+    # ⚠️ RENAMED 2026-09-05: the reflection gate no longer deletes (#771), so
+    # a key called `reflection_deleted` would be a false statement about what
+    # the number counts. It is now FLAGGED-AND-SURVIVING, like `ground`.
+    assert '"flagged_reflection_kept", n_reflection' in src
+    assert '"reflection_deleted"' not in src, (
+        "the old key name asserts a deletion that no longer happens")
+    # And the two ways a frame silently loses its RGB, which nobody counted.
+    assert '"frames_without_visible_sibling"' in src
+    assert '"frames_without_capture_skew"' in src
 
 
 def test_the_count_reaches_the_run_artifact():
@@ -171,9 +179,10 @@ def test_the_counts_ACCUMULATE_across_frames():
     per-frame count would report the last frame and read as the total."""
     gate_counts: dict = {}
     for _ in range(3):
-        for k, v in (("reflection_deleted", 2), ("modules_examined", 40)):
+        for k, v in (("flagged_reflection_kept", 2), ("modules_examined", 40)):
             gate_counts[k] = gate_counts.get(k, 0) + v
-    assert gate_counts == {"reflection_deleted": 6, "modules_examined": 120}
+    assert gate_counts == {"flagged_reflection_kept": 6,
+                           "modules_examined": 120}
 
 
 @pytest.mark.skipif(not _SITE.is_file() and not (_SITE / "site.toml").is_file(),
