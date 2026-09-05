@@ -70,17 +70,97 @@ from it.
 | adjudicated on a TEAL crop | **101** | **29.7%** |
 | adjudicated on a real RGB crop | 1,055 | **40.5%** |
 
-**8.7% of the resolvable labels**, shifted hard toward rejection — the direction
-you would predict for a reviewer who cannot see the colour photo but is shown
-something that looks like one. Those labels are the artifact rejector's training
-data and the basis of `suppression_threshold`. ⛔ Nothing in the trainer can
-identify them: `visible_mapping_version` is `None` on these records exactly as
-it is on the clean ones. They are identifiable only by joining
-`source_frame_name` against the card, which is what the table above does.
+⛔⛔ **THAT TABLE IS REFUTED. The gap is queue mix, and it reverses under
+adjustment.** A re-adjudication queue with a matched control arm was designed,
+built, verified — and then deleted without being worked, because the
+measurement that should have preceded it arrived and killed it.
 
-⏭️ **Owner decision, not a code change:** whether to re-adjudicate those 101.
-They are now recoverable — the crops can be re-cut correctly with this fix, and
-the detections carry `source_frame_name`.
+**1. The join was wrong.** All **1,277** adjudication keys are *pre-rerun*
+`detection_id`s: they resolve 1,277/1,277 in `analysis.prererun-20260901T023104Z`
+and **0 of 9,131** in `analysis/`. The table above was computed through the
+current generation, and its exact figures are not re-derivable. On the correct
+generation it is 106 / 1,171 at 30.2% vs 38.9% — same direction, different
+numbers.
+
+**2. It is Simpson's paradox on QUEUE.** Confirmation rate is overwhelmingly a
+property of which queue an item came from, and teal share varies 3x across them:
+
+    queue          n     confirms    teal share
+    ranked-500    500      79.0%        4.60%
+    batch2        166       5.4%       11.45%
+    random-150    101       5.0%       15.84%
+    other         510      15.3%        9.41%
+
+Teal is depleted from the queue that confirms at 79% and enriched in the ones
+that confirm at 5%. Direct standardisation:
+
+    standardised on          difference
+    nothing (crude)            -8.8 pp
+    pattern_hint              -10.5 pp
+    ΔT band                    -5.3 pp
+    **queue**                  **+4.9 pp**
+    queue + hint + ΔT          +4.9 pp
+
+Matched exactly on queue x hint x ΔT band, 104/104: **+4.2 pp, 95% CI
+[-4.7, +12.9]**. ⚠️ **Both confounders I thought to check do nothing. The one I
+did not look at does all of it** — and my "the confound runs the wrong way"
+argument (teal detections are *stronger* yet confirm less) was the trap: looking
+stronger is a SYMPTOM of the selection, because the same thing routed them out
+of the ranked queue.
+
+**3. The causal mechanism does not exist in the pixels.** A teal crop reads
+`r_dirt_all` **0.025 against 0.258** for a normal one — measured on 500 crops. A
+thermal palette render shows essentially NO ground. So if the operator were
+reading ground off the RGB pane, teal items would be rejected as ground **less**,
+not more. The story required the opposite of what the images contain.
+
+**4. It was never significant anyway.** 106 teal labels sit on 45 frames; ICC
+0.174 ⇒ effective n ≈ **86** against an MDE of ±15 pp. The crude gap is
+frame-clustered CI [-19.7, +2.1], permutation **p = 0.090**. And there is no
+test-retest baseline anywhere in the corpus, so a flip rate would have been
+uninterpretable regardless of design.
+
+⇒ **No label damage to repair.** At the very edge of the interval the fake pane
+cost at most ~5 confirmations out of 104.
+
+## ✅ What it DID cost, measured: the scores and the ranking
+
+The bug is downstream of the pixels, not of the operator. 13 of the artifact
+rejector's 54 features are read off that crop, and the teal population's median
+`artifact_score` is **0.9824 against 0.8656**.
+
+Re-scored with the shipped checkpoint, **the same re-cut thermal crop in both
+arms so only the RGB pane differs**, against a control arm of unaffected
+detections that isolates "re-cutting moves every crop" (#808/#812) from "the
+pane was fake":
+
+    arm         n    old med   new med   median |Δ|   decision flips
+    exposed   299     0.9526    0.9013     0.0436      28  (9.4%)
+    control   324     0.6528    0.5430     0.0113      25  (7.7%)
+
+    exposed:  newly suppressed  4    newly delivered 24
+    control:  newly suppressed  6    newly delivered 19
+
+⇒ **The exposed arm's scores move ~4x as much** (0.0436 vs 0.0113) — that part
+is specifically the fake pane. But the DECISION barely notices: 9.4% vs 7.7%, a
+1.7-point excess, so about **5 findings** in 299 had a wrong suppression state,
+running 24 newly-delivered against 4 newly-suppressed. The corrupted pane was
+mostly making crops look MORE artifact-like and withholding them.
+
+🔑 **The ranking is the effect that mattered, and it closes the loop.** Over the
+pooled 623 scored detections, exposed items move a median of **+21 places** down
+an artifact-score-descending list — toward the low-score tail that `ranked-500`
+selected from. They were ranked AWAY from the highest-yield review queue by a
+score computed from an image of the wrong thing. That is exactly the queue
+depletion in §2, and it means the apparent verdict "bias" was this selection
+showing through rather than the operator being misled.
+
+**Chain: corrupted pixels → corrupted score → rank → queue composition → an
+apparent confirmation gap that is not about judgement at all.**
+
+⏭️ No separate repair. The scores are stale for a larger reason already —
+the checkpoint was trained pre-#812 and now reports `visible_mapping_stale=True`
+— so this folds into the 0.4.0 retrain, which is blocked on the holdout prefix.
 
 ## The confirmation the filenames cannot give
 
