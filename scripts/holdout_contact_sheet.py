@@ -65,23 +65,34 @@ LABEL_H = 30
 BANNER_H = 34
 
 #: Printed on every sheet, because the RGB pane is the one thing here a
-#: reader will over-trust.
+#: reader will over-trust -- or, since 2026-09-05, wrongly DISCOUNT.
 #:
-#: 🔴 The RGB crop is cut at the SAME pixel box as the thermal
-#: one, and the two sensors are not registered. `docs/scoping/
-#: crop-registration-2026-08-12.md` is still open, with the offset
-#: measured at dy = 28 px hovering and up to ~136 px at 5.5 m/s -- over
-#: half a module on a 256 px crop, and it DRIFTS within a flight. So the
-#: RGB pane can be showing glass half a module away from the thermal
-#: feature, and it is evidence about the neighbourhood rather than about
-#: the crop.
+#: ⛔ THE OLD BANNER IS RETIRED AND ITS CLAIM NO LONGER HOLDS. It read
+#: *"RGB pane is UNREGISTERED (up to ~half a module off) - judge on the
+#: thermal, use RGB for context only"*, resting on an offset measured at
+#: dy = 28 px hovering and up to ~136 px at 5.5 m/s. That was true and it is
+#: not any more: #812 found the cause (the two cameras do not fire together,
+#: ~150 ms = ~96 visible px at cruise) and correcting it from XMP alone leaves
+#: ~11 visible px = **~3 thermal px**. #772 separately recovered the 4.5% of
+#: frames that were being shown the DJI palette RENDER of the thermal instead
+#: of a photograph.
 #:
-#: It is on the image and not only in this docstring because the sheet is
-#: what gets looked at. A caveat that lives in a file nobody opens while
-#: working is not a caveat.
-BANNER = ("DRAW ORDER - work top-left to bottom-right.  RGB pane is "
-          "UNREGISTERED (up to ~half a module off) - judge on the "
-          "thermal, use RGB for context only.")
+#: 🔑 An overstated caveat is not the safe default. "Use RGB for context
+#: only" teaches the reader to discount evidence that is now good, and a
+#: label recorded that way is as much a product of a wrong banner as of a
+#: wrong crop.
+#:
+#: ⚠️ THE BANNER DESCRIBES THE CROPS, NOT THE CODE. A sheet rendered from
+#: thumbnails written before #808/#812/#772 still shows the old geometry
+#: whatever this string says -- artifacts are not repaired by code. Re-cut the
+#: crops before rendering, or say which vintage they are.
+#:
+#: It is on the image and not only in this docstring because the sheet is what
+#: gets looked at. A caveat that lives in a file nobody opens while working is
+#: not a caveat.
+BANNER = ("DRAW ORDER - work top-left to bottom-right.  RGB is registered to "
+          "~3 thermal px (#812) and is real imagery (#772) - it is usable "
+          "evidence, not just context.")
 
 
 def _tiles(site: Path, doc: dict, limit: int) -> list:

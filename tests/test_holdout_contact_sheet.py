@@ -117,16 +117,31 @@ def test_the_sheet_carries_NO_model_score_and_NO_class(tmp_path):
     assert "score" not in sheet_mod.BANNER.lower()
 
 
-def test_the_banner_warns_that_the_RGB_pane_is_UNREGISTERED(tmp_path):
-    """🔴 The RGB crop is cut at the SAME pixel box as the thermal one and
-    the sensors are not registered — measured at up to ~136 px of a 256 px
-    crop, drifting within a flight. So it can show glass half a module away.
+def test_the_banner_states_the_CURRENT_registration_not_the_old_one(tmp_path):
+    """🔴 Changed 2026-09-05, and the DIRECTION of the change is the point.
 
-    On the image, not only in the docstring: the sheet is what gets looked at,
-    and a caveat in a file nobody opens while working is not a caveat.
+    This used to assert the banner says "UNREGISTERED", resting on an offset
+    measured at up to ~136 px of a 256 px crop. #812 found the cause — the two
+    cameras do not fire together, ~150 ms = ~96 visible px at cruise — and
+    correcting it from XMP alone leaves ~11 visible px, about **3 thermal px**.
+    #772 separately recovered the 4.5% of frames that were being shown a DJI
+    palette RENDER of the thermal instead of a photograph.
+
+    ⚠️ An overstated caveat is not the safe default here. "Use RGB for context
+    only" teaches the reader to discount evidence that is now good, and a label
+    recorded that way is as much a product of a wrong banner as of a wrong
+    crop. The banner has to track the crops in BOTH directions.
+
+    ⚠️ And it describes the CROPS, not the code: a sheet rendered from
+    thumbnails written before #808/#812/#772 still shows the old geometry
+    whatever this string says. Re-cut before rendering.
     """
-    assert "UNREGISTERED" in sheet_mod.BANNER
-    assert "thermal" in sheet_mod.BANNER
+    assert "UNREGISTERED" not in sheet_mod.BANNER, (
+        "the retired claim is back, and it overstates the offset ~40x")
+    assert "context only" not in sheet_mod.BANNER
+    assert "3 thermal px" in sheet_mod.BANNER
+    # Still ON THE IMAGE, which was the original point and is unchanged.
+    assert "DRAW ORDER" in sheet_mod.BANNER
 
 
 def test_a_MISSING_crop_is_drawn_not_skipped(tmp_path):
