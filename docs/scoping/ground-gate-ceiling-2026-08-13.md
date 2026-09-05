@@ -40,6 +40,22 @@ wrongly-rejected panels, and every row above exceeds it.
 
 ## Every route tested, and what it scored
 
+🔴 **THE FOUR RGB-DIRT ROWS ARE REGISTRATION-CONFOUNDED AND ARE RETRACTED
+(2026-09-05).** Every one was computed on an RGB crop indexed by the thermal
+footprint while the two cameras were ~96 visible px apart. Re-scored on the same
+labels through the shipped path with #812 applied, changing one boolean and
+nothing else, they read **centre 0.629, border 0.776, whole 0.775, footprint
+0.813** — and the arm with the correction switched off reproduces this table
+(0.465 / 0.451 / 0.441 / 0.618), which is what licenses the comparison. Both
+wrong-direction decoys sit at chance and the dose-response peaks exactly at the
+zero-free-parameter prediction. See
+[`rgb-dirt-signal-was-registration-2026-09-05.md`](rgb-dirt-signal-was-registration-2026-09-05.md).
+
+✅ **The RESCOPE below is unaffected and was right for a reason this does not
+touch**: no hand-tuned threshold on this feature met the 0.5% wrongly-rejected
+bar, and a learned rejector over rich crop features is the way. A better feature
+makes that conclusion stronger, not weaker.
+
 AUC is ground-vs-real; 0.5 is no signal.
 
 | candidate | AUC | verdict |
@@ -63,6 +79,13 @@ real defects** — because real hotspots sit at module edges as often as ground
 does. There is no geometric margin that separates them.
 
 ## 🔑 Why the RGB gates were never going to work
+
+⛔ **THIS WHOLE SUBSECTION IS RETRACTED — both of its claims (2026-09-05).**
+"Mode 2 barely fires" was measured at **65.5% of all firings** (#816), and
+"independent of registration" is refuted: mode 2's own quantity, dirt at the
+thermal footprint, has median **0.2489 under the legacy mapping and 0.0011
+under the corrected one**. It was as registration-dependent as it is possible
+for a statistic to be. Left as written:
 
 **Mode 2's threshold is 26× the observed signal.** Median footprint dirt on a
 `ground` crop is **0.019**; `_GROUND_FOOTPRINT_FRAC` is **0.5**. Only 30 of 317

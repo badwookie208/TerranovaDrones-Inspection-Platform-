@@ -111,6 +111,7 @@ import numpy as np  # noqa: E402
 
 from ml.inference.solar.thermal.crop_thumbnails import (  # noqa: E402
     capture_skew_offset_px,
+    resolve_visible_frame,
     resolve_visible_frame_path,
     warp_visible_to_crop,
 )
@@ -222,6 +223,31 @@ def test_the_visible_SIBLING_PATH_survives_alongside_the_array(tmp_path):
     got = resolve_visible_frame_path({"raw_paths": [str(t)]})
     assert got is not None
     assert got[0] == t and got[1] == v
+
+
+@pytest.mark.parametrize("name", ["DJI_0003_T.jpg", "DJI_0004_t.JPG"])
+def test_the_ARRAY_resolver_never_returns_the_THERMAL_as_its_own_sibling(
+        tmp_path, name):
+    """🔴 The guard above lived in `resolve_visible_frame_path` and was
+    never back-ported to `resolve_visible_frame`, which is the one `detect`
+    actually calls for the RGB crop.
+
+    `str.replace` on a case that does not match is a NO-OP, and the entry test
+    matches on `.upper()` — so a `_T.jpg` path fell through every pattern and
+    the candidate came back as the thermal file itself. It exists, so it was
+    opened and returned. Every RGB gate would then run on a false-colour render
+    of the thermal image it is meant to be independent of, and `is_ground_crop`
+    would be asked whether a thermal palette looks like tan desert.
+
+    Parametrised over both mixed cases because the entry test admits both.
+    """
+    import cv2
+    import numpy as np
+
+    t = tmp_path / name
+    cv2.imwrite(str(t), np.full((8, 8, 3), 40, np.uint8))
+    assert t.is_file(), "the thermal file must exist, or this cannot fail"
+    assert resolve_visible_frame({"raw_paths": [str(t)]}) is None
 
 
 def test_no_visible_sibling_yields_None_not_a_guess(tmp_path):

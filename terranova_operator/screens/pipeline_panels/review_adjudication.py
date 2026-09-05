@@ -607,12 +607,28 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         item = self._items[row]
         # 🔴 THERMAL ONLY. The marker was drawn on BOTH crops until 2026-08-12, on
         # the strength of warp_visible_to_crop's claim that its output is
-        # "pixel-aligned to the thermal crop". MEASURED, that claim does not hold:
-        # over 72 modules through the production crop path with real °C, the
-        # thermal crops are 0.2% ground (median) while the RGB crops are 19.3%
-        # dirt, and the correlation between the two is -0.08. Of the modules whose
-        # THERMAL is >20% ground, the RGB called 38% of them under 5% dirt. The
-        # crops do not frame the same patch.
+        # "pixel-aligned to the thermal crop". MEASURED, that claim does not hold
+        # — though the numbers that first showed it were themselves wrong, and
+        # the reason it does not hold is not the one recorded here until
+        # 2026-09-05.
+        #
+        # ⛔ RETRACTED: "the thermal crops are 0.2% ground while the RGB crops
+        # are 19.3% dirt, correlation -0.08; of the modules whose THERMAL is
+        # >20% ground the RGB called 38% of them under 5% dirt". The 0.2% came
+        # from a >=70 °C rail sitting ~10 K above the panel/ground boundary, so
+        # it reads ~0 on a crop that is half ground; the correlation's ceiling
+        # was +0.119 against a perfect label; and the 16-of-72 tail does not
+        # reproduce (8/415, 3/448, 22/1275).
+        #
+        # ✅ WHAT IS TRUE: the two cameras do not fire together (~150 ms,
+        # ~96 visible px at cruise), so the crops really do frame different
+        # patches — a TRANSLATION, not the extent discrepancy that sentence
+        # claimed. Corrected in #812. See
+        # docs/scoping/rgb-dirt-signal-was-registration-2026-09-05.md.
+        #
+        # ⚠️ The pane below still shows no box, and must keep showing none
+        # until this site is RE-RUN: the correction is in the code, but every
+        # thumbnail on disk was written before it.
         #
         # ``defect_bbox_crop_px`` is in THERMAL crop pixels, so on the RGB pane it
         # pointed somewhere the head never fired — in a labelling tool, which
