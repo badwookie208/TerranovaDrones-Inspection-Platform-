@@ -511,6 +511,78 @@ class UnreadableSiteToml(Exception):
     """
 
 
+#: The four values `tnv.analyze` needs, and where each lives in customer.toml.
+#: Mirrors the CLI cascade in `tnv/wizard/site.py` rather than inventing a
+#: second mapping — two readers of the same file that disagree about what it
+#: means is how one of them ends up wrong.
+_LOSS_MODEL_SOURCES = (
+    ("module_w_dc", "technical_defaults", 550.0),
+    ("specific_yield_kwh_per_kw", "economics_defaults", 1800.0),
+    ("tariff_usd_per_kwh", "economics_defaults", 0.05),
+    ("performance_ratio", "economics_defaults", 0.83),
+)
+
+
+def _customer_loss_model(repo_root: "Path | None", slug: str) -> dict:
+    """Build a `[loss_model]` block from `customers/<slug>/customer.toml`.
+
+    🔴 WHY THIS EXISTS. `tnv.analyze` reads `cfg["loss_model"]["module_w_dc"]`
+    by DIRECT SUBSCRIPT — no `.get`, no default. The GUI intake never wrote a
+    `[loss_model]` block at all (0 occurrences of `loss_model`, `tariff` or
+    `performance_ratio` in this file before 2026-09-06), so a site created
+    entirely in the app ran Detect for ~an hour on ~1,455 frames and then died
+    at Analyze with `KeyError: 'loss_model'`.
+
+    ⛔ And the operator could not tell why: the worker discarded `str(exc)`, so
+    it surfaced as "This step didn't finish. Try again." They retry. It dies
+    again, an hour later.
+
+    The CLI wizard has always cascaded these (`tnv/wizard/site.py`), and
+    `docs/operator/daily-workflow.md` Phase 2 asserts the form "cascades
+    [technical_defaults] and [economics_defaults] out of customer.toml
+    automatically" — TRUE of the CLI, FALSE of the GUI, which is the surface
+    the sentence describes. Fourth instance of the named GUI/CLI parity gap.
+
+    ⚠️ Returns ``{}`` when the customer file is missing or unreadable, so the
+    caller can tell "no customer defaults" from "defaults that happen to equal
+    the fallbacks". The values are only defaulted when the file EXISTS and
+    omits a key -- an absent file is not a set of zeros.
+    """
+    import tomllib
+
+    if repo_root is None or not slug:
+        return {}
+    path = Path(repo_root) / "customers" / str(slug).strip() / "customer.toml"
+    try:
+        with open(path, "rb") as fh:
+            cfg = tomllib.load(fh)
+    except (OSError, ValueError):
+        # A missing or unparseable customer file is not an error here -- the
+        # operator may not have onboarded them yet. Returning {} lets Submit
+        # proceed and leaves the gap visible rather than inventing economics.
+        return {}
+
+    out: dict = {}
+    for key, block, fallback in _LOSS_MODEL_SOURCES:
+        raw = (cfg.get(block) or {}).get(key)
+        try:
+            out[key] = float(raw) if raw is not None else float(fallback)
+        except (TypeError, ValueError):
+            out[key] = float(fallback)
+    # ⚠️ Provenance, because #601 was a pricing error nobody could trace: every
+    # dollar figure in every delivered report was ~17% low from a
+    # double-applied performance ratio. A later dispute has to be able to tell
+    # an inherited portfolio tariff from a site-negotiated one.
+    out["source"] = "customer_defaults"
+    out["source_customer_slug"] = str(slug).strip()
+    return out
+
+
+#: Set by :func:`load_submitted_site` so the cascade can find
+#: `customers/` without threading a root through every caller.
+_REPO_ROOT_FOR_DRAFT: "Path | None" = None
+
+
 def _resolved_vertical(site_cfg: dict) -> "str | None":
     """The vertical a site.toml declares, or the one its STRUCTURE implies.
 
@@ -547,6 +619,9 @@ def load_submitted_site(repo_root: Path, short_id: str) -> IntakeDraft | None:
     Raises :class:`UnreadableSiteToml` when the file is there but unparseable,
     so the caller can say which of the two happened.
     """
+    global _REPO_ROOT_FOR_DRAFT
+    _REPO_ROOT_FOR_DRAFT = Path(repo_root)
+
     site_toml = draft_path(repo_root, short_id).parent / "site.toml"
     if not site_toml.is_file():
         return None
@@ -765,6 +840,22 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     _chosen = (draft.vertical or "").strip().lower()
     _structural = _resolved_vertical(out)
     out["identity"]["vertical"] = _chosen or _structural or "solar"
+
+    # 🔴 CASCADE THE CUSTOMER'S LOSS MODEL. Without it Analyze raises
+    # `KeyError: 'loss_model'` after a full Detect -- see
+    # `_customer_loss_model`.
+    #
+    # ⛔ NEVER OVERWRITE AN EXISTING BLOCK. A site may have negotiated its own
+    # tariff, and silently replacing it with the portfolio default would move
+    # every dollar figure in its report with nothing on screen to show it
+    # happened. Inheritance fills a gap; it does not win an argument.
+    if not out.get("loss_model"):
+        inherited = _customer_loss_model(
+            getattr(draft, "repo_root", None) or _REPO_ROOT_FOR_DRAFT,
+            (out.get("customer") or {}).get("slug") or draft.customer_slug,
+        )
+        if inherited:
+            out["loss_model"] = inherited
 
     if draft.short_id:
         out["site"]["short_id"] = draft.short_id
