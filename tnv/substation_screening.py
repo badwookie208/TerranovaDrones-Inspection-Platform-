@@ -35,6 +35,7 @@ building entries by hand.
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -249,9 +250,71 @@ def write_substation_screening_export(
     return report
 
 
+def cli(argv: Optional[Sequence[str]] = None) -> int:
+    """``python -m tnv substation-screening <site-dir>``.
+
+    Captures the review queue, joins the human verdicts, and writes the
+    deliverable.
+
+    ⛔ RETURNS 1 AND WRITES NOTHING when no eligible confirmed finding exists.
+    That is not an error and it is NOT a clean bill: it says the review queue
+    has not produced confirmations yet, which is a statement about how much
+    review has happened, not about the equipment. Solar's screening CLI makes
+    the same distinction and for the same reason.
+    """
+    import argparse
+
+    from tnv.substation_review import (
+        capture_substation_review_queue, load_substation_adjudications,
+    )
+
+    ap = argparse.ArgumentParser(
+        prog="python -m tnv substation-screening",
+        description="Write a human-confirmed substation screening deliverable.")
+    ap.add_argument("site_dir")
+    ap.add_argument("--site-name", default=None,
+                    help="Customer-facing name; defaults to the site dir name.")
+    ap.add_argument("--flight-date", default="unrecorded")
+    ap.add_argument(
+        "--not-looked-for", action="append", default=None, metavar="CLASS",
+        help="A class this inspection did NOT screen for. Repeatable, and "
+             "REQUIRED: without it the reader infers the list is everything.")
+    ap.add_argument("--max-items", type=int, default=None)
+    args = ap.parse_args(argv)
+
+    site = Path(args.site_dir)
+    if not args.not_looked_for:
+        print("tnv substation-screening: --not-looked-for is required. A "
+              "screening deliverable must state what it did NOT screen for; "
+              "without that disclosure the reader reasonably infers the list "
+              "is everything.", file=sys.stderr)
+        return 2
+
+    queue = capture_substation_review_queue(site, max_items=args.max_items)
+    entries = rank_confirmed(queue.items, load_substation_adjudications(site))
+    if not entries:
+        print("tnv substation-screening: no eligible confirmed findings — "
+              "nothing written. This says the review queue has not produced "
+              "confirmations; it does not say the equipment is healthy. "
+              "(%d item(s) are queued for adjudication.)" % len(queue.items),
+              file=sys.stderr)
+        return 1
+
+    out = write_substation_screening_export(
+        site, entries,
+        site_name=args.site_name or site.name,
+        flight_date=args.flight_date,
+        not_looked_for=args.not_looked_for,
+        examined=queue.total_flagged,
+    )
+    print(out)
+    return 0
+
+
 __all__ = [
     "DELIVERABLE_CIP_CLASSIFICATION",
     "SubstationScreeningEntry",
+    "cli",
     "assert_cip_public",
     "rank_confirmed",
     "render_report",
