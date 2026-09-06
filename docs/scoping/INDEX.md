@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-113 memos · 22 closed · 1 superseded by a later memo
+114 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -219,6 +219,7 @@ here had already refuted two weeks earlier.
 
 ## ❔ No parsed status
 
+- [`substation-is-data-blocked-2026-09-06.md`](substation-is-data-blocked-2026-09-06.md) — **Substation is DATA-blocked, not code-blocked (2026-09-06)**
 - [`flight-capture-checklist-2026-08-25.md`](flight-capture-checklist-2026-08-25.md) — **Capture checklist — Permian block 087, Tuesday 2026-08-25**
   - planned. Every clause below is quoted from thermography/extract/solar/rjpeg.py, which is the authority — if this disagrees with it, that file wins.
 - [`submodule-emitter-dead-path-2026-08-25.md`](submodule-emitter-dead-path-2026-08-25.md) — **The sub-string emitter has never constructed a record**
