@@ -119,8 +119,18 @@ def test_require_substation_cfg_happy_path(modality: str) -> None:
 
 
 def test_require_substation_cfg_missing_block() -> None:
-    with pytest.raises(KeyError, match=r"\[substation\] section is missing"):
+    # OperatorFacingError since 2026-09-06: this is the FIRST failure a
+    # substation operator meets, because no GUI panel writes the [substation]
+    # block. As a KeyError it read as "This step didn't finish. Try again."
+    from tnv.errors import OperatorFacingError
+
+    with pytest.raises(OperatorFacingError) as ei:
         _require_substation_cfg({})
+    text = str(ei.value)
+    # The technical detail is kept, below a sentence the operator can act on.
+    assert "[substation] section is missing" in text
+    assert "bootstrap" in text or "wizard" in text, (
+        "the message must point somewhere the operator can actually go")
 
 
 @pytest.mark.parametrize(

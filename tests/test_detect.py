@@ -436,8 +436,16 @@ def test_require_detect_cfg_missing_detect_block() -> None:
 def test_require_detect_cfg_missing_required_key(missing_key: str) -> None:
     cfg = {"detect": _valid_detect_cfg()}
     del cfg["detect"][missing_key]
-    with pytest.raises(KeyError, match=missing_key):
+    # OperatorFacingError since 2026-09-06, not KeyError: this is the most
+    # common failure in the product (every GUI-created site hits it) and as a
+    # KeyError the operator app could only say "This step didn't finish. Try
+    # again." -- advice to retry something that can never succeed.
+    from tnv.errors import OperatorFacingError
+
+    with pytest.raises(OperatorFacingError, match=missing_key) as ei:
         _require_detect_cfg(cfg)
+    assert "Submit" in str(ei.value) or "Flight data" in str(ei.value), (
+        "the message must name the next action, not just the missing key")
 
 
 def test_require_detect_cfg_rejects_unknown_source_type() -> None:

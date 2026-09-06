@@ -511,6 +511,29 @@ class UnreadableSiteToml(Exception):
     """
 
 
+def _resolved_vertical(site_cfg: dict) -> "str | None":
+    """The vertical a site.toml declares, or the one its STRUCTURE implies.
+
+    Explicit `[identity].vertical` wins; otherwise the presence of a
+    vertical-specific block decides. Returns None when neither is available, so
+    the caller can tell "unknown" from "solar" — they are not the same, and
+    conflating them is what made a substation site cloud-eligible.
+    """
+    identity = site_cfg.get("identity")
+    if isinstance(identity, dict):
+        v = identity.get("vertical")
+        if isinstance(v, str) and v.strip():
+            return v.strip().lower()
+    try:
+        from tnv.delivery.sensitivity import infer_vertical_from_structure
+    except Exception:
+        # The GUI must still open a site if the tnv import fails; returning
+        # None keeps the caller's existing default rather than guessing.
+        return None
+    inferred = infer_vertical_from_structure(site_cfg)
+    return inferred.strip().lower() if isinstance(inferred, str) else None
+
+
 def load_submitted_site(repo_root: Path, short_id: str) -> IntakeDraft | None:
     """Rehydrate a SUBMITTED inspection from ``sites/<short_id>/site.toml``.
 
@@ -567,8 +590,26 @@ def _site_shape_to_draft_shape(data: dict, short_id: str) -> dict:
         # anyway: when that is settled this path needs no change, and until
         # then the caller's "solar" default is the same assumption the rest of
         # the app already makes for a site.toml with no vertical.
-        **({"vertical": _block("identity")["vertical"]}
-           if isinstance(_block("identity").get("vertical"), str) else {}),
+        # 🔴 INFER FROM STRUCTURE BEFORE DEFAULTING. `[identity].vertical` is
+        # absent from EVERY site.toml on disk (checked: 0 of them have it, and
+        # `tnv.wizard.substation._project_to_toml` does not write one either),
+        # so falling back to the caller's "solar" default meant loading a
+        # substation site as solar and then STAMPING that on Submit.
+        #
+        # ⛔ Measured consequence: a site with a `[substation]` block resolves
+        # to sensitivity BCSI; the same site with `identity.vertical = "solar"`
+        # resolves to `farmer_confidential`, which is in
+        # `tnv.ai.client._CLOUD_ALLOWED_CLASSES`. Opening a substation site and
+        # pressing Submit — with no other edit — made BCSI imagery
+        # cloud-eligible, silently.
+        #
+        # This is the #610 hole re-opened from the other side: that fix added
+        # structural inference as the safety net, and `[identity].vertical`
+        # takes PRECEDENCE over it, so writing the wrong value disables the net.
+        # The inferrer is reused rather than reimplemented — a second copy of
+        # "what makes a site a substation" would drift from the first.
+        **({"vertical": _resolved_vertical(data)}
+           if _resolved_vertical(data) else {}),
     }
     out["operator"] = {
         "pilot": flight.get("pilot", ""),
@@ -716,7 +757,14 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     # is "solar", so a falsy guard could not distinguish "operator chose solar"
     # from "nothing set" — and the absent case is exactly the hole being closed.
     out.setdefault("identity", {})
-    out["identity"]["vertical"] = (draft.vertical or "solar").strip().lower()
+    # ⛔ DO NOT STAMP A VERTICAL THE OPERATOR DID NOT CHOOSE. Writing
+    # `draft.vertical or "solar"` unconditionally is what converted a
+    # substation site to solar on any Submit — including a Submit that only
+    # corrected a pilot name. When the draft carries no explicit vertical, fall
+    # back to what the file's own structure says rather than to "solar".
+    _chosen = (draft.vertical or "").strip().lower()
+    _structural = _resolved_vertical(out)
+    out["identity"]["vertical"] = _chosen or _structural or "solar"
 
     if draft.short_id:
         out["site"]["short_id"] = draft.short_id

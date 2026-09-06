@@ -53,7 +53,7 @@ def test_failing_worker_emits_failed_with_type_and_traceback(qtbot):
     worker = _FailingWorker()
     with qtbot.waitSignal(worker.failed, timeout=2000) as blocker:
         worker.start()
-    exc_type, traceback_text = blocker.args
+    exc_type, message, traceback_text = blocker.args
     assert exc_type == "RuntimeError"
     assert "boom" in traceback_text
 
@@ -134,7 +134,7 @@ def test_validate_worker_emits_failed_on_underlying_exception(qtbot, tmp_path, m
     worker = ValidateWorker(tmp_path / "thermal.tif")
     with qtbot.waitSignal(worker.failed, timeout=5000) as blocker:
         worker.start()
-    exc_type, _tb = blocker.args
+    exc_type, _msg, _tb = blocker.args
     assert exc_type == "ValueError"
 
 

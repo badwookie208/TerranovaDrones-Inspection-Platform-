@@ -127,7 +127,7 @@ def test_unknown_vertical_emits_failed_value_error(qtbot, tmp_path):
     worker = ProcessWorker(tmp_path, "not-a-vertical")
     with qtbot.waitSignal(worker.failed, timeout=5000) as blocker:
         worker.start()
-    exc_type, traceback_text = blocker.args
+    exc_type, message, traceback_text = blocker.args
     assert exc_type == "ValueError"
     assert "not-a-vertical" in traceback_text
 
@@ -198,7 +198,7 @@ def test_non_solar_failure_in_domain_stage_propagates(
     worker = ProcessWorker(tmp_path, vertical)
     with qtbot.waitSignal(worker.failed, timeout=5000) as blocker:
         worker.start()
-    exc_type, traceback_text = blocker.args
+    exc_type, message, traceback_text = blocker.args
     assert exc_type == "RuntimeError"
     assert vertical in traceback_text
 
@@ -216,7 +216,7 @@ def test_worker_propagates_stage_exception_as_failed(qtbot, tmp_path, monkeypatc
     worker = ProcessWorker(tmp_path, "solar")
     with qtbot.waitSignal(worker.failed, timeout=5000) as blocker:
         worker.start()
-    exc_type, _tb = blocker.args
+    exc_type, _msg, _tb = blocker.args
     assert exc_type == "RuntimeError"
 
 

@@ -592,6 +592,11 @@ def test_ship_failed_surfaces_plain_language_not_traceback(
     panel.set_site("acme-fail-2026-05-31", "solar")
     panel._on_ship_failed(
         "PermissionError",
+        # str(exc) — carried on the signal since 2026-09-06, but deliberately
+        # NOT shown verbatim: only OperatorFacingError is. This case proves the
+        # allowlist holds for an ordinary exception, so `Errno 13` below still
+        # must not reach the operator.
+        "[Errno 13] Permission denied: 'out.pdf'",
         'Traceback (most recent call last):\n'
         '  File "ship.py", line 1, in ship\n'
         "PermissionError: [Errno 13] Permission denied: 'out.pdf'",

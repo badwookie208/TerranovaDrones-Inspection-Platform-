@@ -919,9 +919,6 @@ def cli() -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(cli())
-
 
 def _emissivity_display(acq: dict, iec: dict) -> str:
     """The equipment table's emissivity cell.
@@ -936,3 +933,20 @@ def _emissivity_display(acq: dict, iec: dict) -> str:
     if is_reference:
         return f"{value} (PV glass reference; camera setting not recorded)"
     return f"{value} (PV glass)"
+
+
+# 🔴 THE `__main__` GUARD BELONGS AT THE END OF THE FILE, NOT THE MIDDLE.
+# It used to sit above `_emissivity_display`, which `render_html` calls at
+# module line ~714. Running `python -m tnv.report <site>` therefore executed
+# `cli()` BEFORE the interpreter reached the def, and every site failed with
+# `NameError: name '_emissivity_display' is not defined`.
+#
+# ⚠️ IT WORKED WHEN IMPORTED, WHICH IS WHY NOTHING CAUGHT IT. `tnv run`
+# imports this module, so the whole body executes before anything is called
+# and the name exists. `tests/test_report_emissivity_row.py` does
+# `from tnv.report import _emissivity_display` — an import — so the test
+# suite could never fail on it either. Found by a new-employee dry run
+# following the per-site README, which is the only path that runs it as
+# `__main__`.
+if __name__ == "__main__":
+    raise SystemExit(cli())

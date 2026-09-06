@@ -53,7 +53,19 @@ class PipelineWorker(QThread):
     progress = Signal(int)
     log = Signal(str)
     finished_work = Signal(object)
-    failed = Signal(str, str)
+    #: ``(exc_type, message, traceback_text)``.
+    #:
+    #: 🔴 `message` IS `str(exc)` AND IT USED TO BE THROWN AWAY. Only the
+    #: type name and the traceback were emitted, so the presenter could
+    #: only match a four-entry table and everything else became
+    #: "This step didn't finish. Try again." -- advice to retry an
+    #: operation that could never succeed, while the raise site had
+    #: already written the actionable sentence.
+    #:
+    #: ⛔ The presenter still shows the message VERBATIM only for
+    #: `tnv.errors.OperatorFacingError`. Carrying it is not the same as
+    #: displaying it, and the no-traceback rule is unchanged.
+    failed = Signal(str, str, str)
     cancelled = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -86,6 +98,8 @@ class PipelineWorker(QThread):
             self.cancelled.emit()
             return
         except Exception as exc:
-            self.failed.emit(type(exc).__name__, traceback.format_exc())
+            self.failed.emit(
+                type(exc).__name__, str(exc), traceback.format_exc()
+            )
             return
         self.finished_work.emit(result)

@@ -283,7 +283,9 @@ class ProcessPipelinePanel(PipelinePanelBase):
         if site_dir is not None:
             self._ai_panel.set_site(site_dir, repo_root=self._repo_root)
 
-    def _on_failed(self, exc_type: str, traceback_text: str) -> None:
+    def _on_failed(
+        self, exc_type: str, message: str, traceback_text: str
+    ) -> None:
         self._busy = False
         self._cancel_btn.setEnabled(False)
         self._run_btn.setEnabled(True)
@@ -293,7 +295,9 @@ class ProcessPipelinePanel(PipelinePanelBase):
                 self._refresh_stage_row(name)
         # No traceback in the visible log (GUI-first mandate): plain-language
         # headline + next action; the full trace goes to the error log file.
-        headline, action = present_failure(exc_type, traceback_text, stage="pipeline")
+        headline, action = present_failure(
+            exc_type, traceback_text, stage="pipeline", message=message
+        )
         self._status_label.setText(f"Failed — {headline}")
         self._append_log(f"{headline} {action}")
 

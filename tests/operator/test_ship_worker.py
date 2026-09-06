@@ -137,6 +137,6 @@ def test_worker_emits_failed_on_ship_exception(
     )
     with qtbot.waitSignal(worker.failed, timeout=2000) as blocker:
         worker.start()
-    exc_type, traceback_text = blocker.args
+    exc_type, message, traceback_text = blocker.args
     assert exc_type == "ValueError"
     assert "simulated config gap" in traceback_text
