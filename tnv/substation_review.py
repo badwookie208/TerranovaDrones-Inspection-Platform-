@@ -27,10 +27,11 @@ looks exactly like a site with fewer problems.
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from tnv.substation_identity import asset_key
 
@@ -261,6 +262,232 @@ def load_substation_adjudications(site_dir: str | Path) -> dict:
     return adj if isinstance(adj, dict) else {}
 
 
+VALID_VERDICTS = ("confirmed", "rejected", "unsure")
+
+
+def save_substation_adjudications(
+    site_dir: "str | Path",
+    adjudications: dict,
+    *,
+    site_short_id: str = "",
+    updated_at_utc: "Optional[str]" = None,
+) -> Path:
+    """Write the durable human verdicts, keyed by ``asset_key``.
+
+    🔴 ATOMIC — temp file in the same directory, then :func:`os.replace`. This
+    file is the whole reason verdicts live apart from the queue: it is the
+    record of irreplaceable human judgement, and a plain ``write_text``
+    truncates the target before writing, so a failure mid-write would destroy
+    every PREVIOUSLY saved verdict rather than merely failing to add the new
+    one. Same discipline as :func:`tnv.review_queue.save_adjudications`.
+
+    ⛔ RAISES on failure. Unlike the read path, a save that did not happen must
+    never look like one that did — the operator's labels are otherwise silently
+    gone and nothing downstream can tell.
+
+    Verdicts already on disk are preserved unless this call supersedes them,
+    and each keeps its original ``decided_at_utc`` so the field measures when a
+    decision was MADE rather than when the file was last written.
+    """
+    import json as _json
+    import os
+    import tempfile
+    from datetime import datetime, timezone
+
+    site = Path(site_dir)
+    out_dir = site / REVIEW_QUEUE_DIRNAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if updated_at_utc is None:
+        updated_at_utc = datetime.now(timezone.utc).isoformat()
+
+    prior = load_substation_adjudications(site)
+    merged: dict = {}
+    for key, verdict in {**prior, **(adjudications or {})}.items():
+        if not isinstance(verdict, dict):
+            continue
+        row = dict(verdict)
+        was = prior.get(key)
+        # Keep the original stamp when the decision itself has not changed;
+        # otherwise every timestamp collapses to the last save and the field
+        # measures nothing.
+        if (isinstance(was, dict)
+                and was.get("verdict") == row.get("verdict")
+                and was.get("decided_at_utc")):
+            row["decided_at_utc"] = was["decided_at_utc"]
+        else:
+            row.setdefault("decided_at_utc", updated_at_utc)
+        merged[key] = row
+
+    doc = {
+        "schema_version": SUBSTATION_QUEUE_SCHEMA_VERSION,
+        "site_short_id": site_short_id or site.name,
+        "updated_at_utc": updated_at_utc,
+        "adjudications": merged,
+    }
+    target = out_dir / SUBSTATION_ADJUDICATIONS_FILENAME
+    fd, tmp = tempfile.mkstemp(dir=str(out_dir), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            _json.dump(doc, fh, indent=2)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def record_verdict(
+    site_dir: "str | Path",
+    asset_key: str,
+    verdict: str,
+    *,
+    reviewer: "Optional[str]" = None,
+    note: "Optional[str]" = None,
+) -> Path:
+    """Record ONE human verdict against a queued substation finding.
+
+    ⛔ Refuses an ``asset_key`` that is not in the current queue. A verdict
+    filed against a key nobody is reviewing is invisible: it never reaches a
+    deliverable, and it looks exactly like a verdict that was never made.
+    """
+    site = Path(site_dir)
+    if verdict not in VALID_VERDICTS:
+        raise ValueError(
+            "verdict must be one of %s, got %r" % (", ".join(VALID_VERDICTS),
+                                                   verdict))
+    queue = load_substation_queue(site)
+    keys = {i.get("asset_key") for i in (queue or {}).get("items", [])}
+    if not keys:
+        raise ValueError(
+            "no substation review queue at %s. Run `tnv substation-screening "
+            "<site>` once to capture one, or `tnv substation <site>` first if "
+            "there are no detections yet." % (site / REVIEW_QUEUE_DIRNAME))
+    if asset_key not in keys:
+        raise ValueError(
+            "%r is not in the current review queue, so a verdict on it would "
+            "never reach a deliverable. Run with --list to see the keys."
+            % asset_key)
+
+    row: dict = {"verdict": verdict}
+    if reviewer:
+        row["reviewer"] = reviewer
+    if note:
+        row["note"] = note
+    return save_substation_adjudications(
+        site, {asset_key: row},
+        site_short_id=str((queue or {}).get("site_short_id") or ""))
+
+
+def load_substation_queue(site_dir: "str | Path") -> dict:
+    """The captured queue as a plain dict, or ``{}`` when none exists."""
+    doc = _read_json(Path(site_dir) / REVIEW_QUEUE_DIRNAME
+                     / SUBSTATION_QUEUE_FILENAME)
+    return doc if isinstance(doc, dict) else {}
+
+
+def cli(argv: "Optional[Sequence[str]]" = None) -> int:
+    """``python -m tnv substation-adjudicate <site_dir>``.
+
+    The missing half of the substation review loop. Before this existed the
+    queue had a reader and no writer: `tnv substation-screening` captured items
+    and then reported "no eligible confirmed findings" forever, because nothing
+    on the platform could record a verdict against them. The operator GUI's
+    adjudication panel reads solar's `review_queue/queue.json` and constructs
+    `ReviewItem`, which requires a `delta_t_c` these items do not have — so it
+    would have skipped every substation item silently.
+
+    ``--list`` prints the queue with its keys; ``--key ... --verdict ...``
+    records one decision.
+    """
+    import argparse
+
+    ap = argparse.ArgumentParser(
+        prog="python -m tnv substation-adjudicate",
+        description="List a substation review queue and record human verdicts.")
+    ap.add_argument("site_dir")
+    ap.add_argument("--list", action="store_true",
+                    help="Print the queue, most-likely-to-matter first.")
+    ap.add_argument("--key", help="asset_key of the finding being decided.")
+    ap.add_argument("--verdict", choices=list(VALID_VERDICTS))
+    ap.add_argument("--reviewer", default=None)
+    ap.add_argument("--note", default=None)
+    args = ap.parse_args(argv)
+
+    site = Path(args.site_dir)
+    queue = load_substation_queue(site)
+    items = queue.get("items", []) if queue else []
+
+    if args.list or not (args.key or args.verdict):
+        if not queue:
+            print("no substation review queue at %s. Run `tnv "
+                  "substation-screening <site>` once to capture one."
+                  % (site / REVIEW_QUEUE_DIRNAME), file=sys.stderr)
+            return 1
+        if not items:
+            # 🔴 A CAPTURED-BUT-EMPTY QUEUE IS NOT AN ABSENT ONE. If every
+            # detection was excluded, saying "no review queue" sends the
+            # operator to re-run a capture that will exclude them again. The
+            # counts are the only record of what happened to them.
+            print("the review queue for %s is EMPTY: %d detection(s) were "
+                  "captured and none reached it."
+                  % (queue.get("site_short_id") or site.name,
+                     int(queue.get("unkeyable_excluded", 0))
+                     + int(queue.get("duplicate_key_excluded", 0))),
+                  file=sys.stderr)
+            for label, n in (
+                    ("could not form a stable key",
+                     queue.get("unkeyable_excluded", 0)),
+                    ("shared an asset_key with another detection, so BOTH "
+                     "were dropped", queue.get("duplicate_key_excluded", 0))):
+                if n:
+                    print("  %d detection(s) %s" % (n, label), file=sys.stderr)
+            print("This says nothing about whether the equipment is healthy.",
+                  file=sys.stderr)
+            return 1
+        decided = load_substation_adjudications(site)
+        print("%d queued finding(s) for %s"
+              % (len(items), queue.get("site_short_id") or site.name))
+        # ⚠️ Surfaced because the queue's own counts are the only place these
+        # appear; the screening CLI prints neither, so detections dropped for
+        # want of a stable key would otherwise be invisible.
+        for label, n in (("unkeyable, NOT queued", queue.get("unkeyable_excluded", 0)),
+                         ("duplicate key, BOTH dropped",
+                          queue.get("duplicate_key_excluded", 0))):
+            if n:
+                print("  ⚠️  %d detection(s) %s" % (n, label))
+        for i, it in enumerate(items, start=1):
+            key = it.get("asset_key", "")
+            v = (decided.get(key) or {}).get("verdict")
+            dt = it.get("delta_t_phase_c")
+            if dt is None:
+                dt = it.get("delta_t_ambient_c")
+            print("  %2d. [%-9s] %-14s %s  %s\n      key: %s"
+                  % (i, v or "undecided",
+                     it.get("component_class") or "unclassified",
+                     ("%+.1f K" % dt) if isinstance(dt, (int, float))
+                     and not isinstance(dt, bool) else "not measured",
+                     it.get("severity_tier") or "no tier",
+                     key))
+        return 0
+
+    if not (args.key and args.verdict):
+        print("both --key and --verdict are required to record a decision; "
+              "use --list to see the keys.", file=sys.stderr)
+        return 2
+    try:
+        out = record_verdict(site, args.key, args.verdict,
+                             reviewer=args.reviewer, note=args.note)
+    except ValueError as exc:
+        print("tnv substation-adjudicate: %s" % exc, file=sys.stderr)
+        return 2
+    print(out)
+    return 0
+
+
 class _AttrView:
     """Adapt a detection dict to the attribute access ``asset_key`` expects."""
 
@@ -295,6 +522,8 @@ def _plain(v: Any) -> Optional[str]:
 
 __all__ = [
     "REVIEW_QUEUE_DIRNAME",
+    "cli",
+    "VALID_VERDICTS",
     "SUBSTATION_ADJUDICATIONS_FILENAME",
     "SUBSTATION_QUEUE_FILENAME",
     "SUBSTATION_QUEUE_SCHEMA_VERSION",
@@ -303,5 +532,8 @@ __all__ = [
     "build_queue",
     "capture_substation_review_queue",
     "load_substation_adjudications",
+    "load_substation_queue",
     "queue_sort_key",
+    "record_verdict",
+    "save_substation_adjudications",
 ]

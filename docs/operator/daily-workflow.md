@@ -41,6 +41,7 @@ tool; this page is the map across all of them.
 | 5. Deliver + audit | New Inspection → Deliver; Audit log tab for queries | `tnv customer-pdf <site_dir>` then `tnv delivery <site_dir>`; query via `tnv audit-dashboard` or `tnv dashboard` | [audit-dashboard.md](audit-dashboard.md) |
 | 5b. Screening export *(when the run is not publishable)* | — CLI only | `tnv screening <site_dir>` | [screening-product-2026-08-22.md](../scoping/screening-product-2026-08-22.md) |
 | 5c. Substation screening export *(when the run is not publishable)* | — CLI only | `tnv substation-screening <site_dir> --not-looked-for '<class>'` | [substation-path-to-deliverable-2026-09-06.md](../scoping/substation-path-to-deliverable-2026-09-06.md) |
+| 5d. Substation adjudication *(before 5c can produce anything)* | — CLI only | `tnv substation-adjudicate <site_dir> --list`, then `--key '<asset_key>' --verdict confirmed` | [substation-path-to-deliverable-2026-09-06.md](../scoping/substation-path-to-deliverable-2026-09-06.md) |
 
 > **GUI panel column** names each phase's sub-panel in the operator
 > GUI's left-rail navigation. The GUI bundles intake panels behind
@@ -461,6 +462,36 @@ Writes `deliverable_unpublishable/screening/`. Every entry was confirmed by an
 inspector; the document states **no count and no dollar figure**, and lists the
 fault classes that were not screened for. It is deliberately kept out of
 `deliverable/` and out of the customer portal.
+
+### Adjudicating a substation queue
+
+`tnv substation-screening` ships only findings a human confirmed, so on a
+substation the review step comes first. The queue is captured by running the
+export once — it will exit 1 and write nothing, which is expected:
+
+```powershell
+tnv substation-screening sites\<site-id> --not-looked-for "Partial discharge / corona"
+tnv substation-adjudicate sites\<site-id> --list
+```
+
+`--list` prints each finding with its `asset_key`, its current verdict, and the
+counts of any detections that were excluded from the queue. Record a decision
+with:
+
+```powershell
+tnv substation-adjudicate sites\<site-id> --key "<asset_key>" --verdict confirmed --reviewer "<name>"
+```
+
+Verdicts are `confirmed`, `rejected` or `unsure`; only `confirmed` reaches the
+deliverable. A key that is not in the current queue is refused — a verdict
+filed against one would never reach a document and would look exactly like a
+verdict nobody made.
+
+⚠️ **What the reviewer can see today.** The queue carries the component class,
+temperature rise, tier and coordinates — **but no image**. Substation
+detections are not yet traceable to the frame they came from, so a reviewer
+cannot look at the thermal crop while deciding. Until that is fixed, treat a
+`confirmed` verdict as a review of the *numbers*, not of the picture.
 
 ### The substation form
 
