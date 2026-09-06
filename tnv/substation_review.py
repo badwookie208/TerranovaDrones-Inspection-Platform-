@@ -66,6 +66,16 @@ class SubstationReviewItem:
     confidence: Optional[float] = None
     model_version: Optional[str] = None
     head_key: Optional[str] = None
+    #: 🔴 CARRIED ON THE RECORD, never re-derived from site.toml at export
+    #: time. Substation imagery is BCSI / CEII-sensitive under NERC CIP-011-3,
+    #: and only ``"public"`` may reach a customer. The classification that
+    #: applied when the detection was MADE is the one that governs it; reading
+    #: the config again later would let an edit to site.toml retroactively
+    #: declassify records captured under a stricter setting.
+    #:
+    #: ⛔ ``None`` here means UNKNOWN, which is not permission. The screening
+    #: gate refuses anything that is not exactly ``"public"``.
+    nerc_cip_classification: Optional[str] = None
     #: Filled by adjudication; None means not yet reviewed.
     verdict: Optional[str] = None
 
@@ -152,6 +162,7 @@ def _item_from_detection(det: dict) -> Optional[SubstationReviewItem]:
         confidence=_num(det.get("confidence")),
         model_version=det.get("model_version"),
         head_key=_plain(det.get("head_key")),
+        nerc_cip_classification=_plain(det.get("nerc_cip_classification")),
     )
 
 

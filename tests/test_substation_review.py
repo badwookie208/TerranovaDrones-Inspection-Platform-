@@ -227,3 +227,26 @@ def test_a_corrupt_adjudications_file_reads_as_empty_not_as_a_crash(tmp_path):
     (d / "substation_adjudications.json").write_text("{not json",
                                                      encoding="utf-8")
     assert load_substation_adjudications(tmp_path) == {}
+
+
+# --------------------------------------------------------------------------
+# NERC CIP travels with the record
+# --------------------------------------------------------------------------
+
+def test_the_nerc_cip_classification_is_carried_on_the_item():
+    """It must travel WITH the detection, not be re-read at export time.
+
+    The classification that applied when the detection was MADE governs it.
+    Re-reading site.toml later would let an edit retroactively declassify
+    records captured under a stricter setting.
+    """
+    d = det()
+    d["nerc_cip_classification"] = "BCSI"
+    q = build_queue([d], site_short_id="s")
+    assert q.items[0].nerc_cip_classification == "BCSI"
+
+
+def test_a_missing_classification_is_None_not_public():
+    """None means UNKNOWN, and unknown is not permission."""
+    q = build_queue([det()], site_short_id="s")
+    assert q.items[0].nerc_cip_classification is None
