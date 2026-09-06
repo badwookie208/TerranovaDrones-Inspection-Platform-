@@ -174,7 +174,29 @@ def extract_thermal_frame(
         str(telemetry_path): _sha256(telemetry_path),
     }
 
+    # site.toml hands this through as a STRING; `_nuc_age_seconds` subtracts it
+    # from a datetime. Unparsed, that is a TypeError on the first frame of every
+    # real flight -- the run died before yielding a single extraction.
+    #
+    # Parsed HERE, once, rather than at the subtraction: the failure then names
+    # the offending config value at the start of the run instead of surfacing
+    # per frame from inside the loop.
+    #
+    # It must RAISE and not fall back to None. `nuc_last is None` means "no NUC
+    # time was recorded" and skips the age check entirely, so swallowing a parse
+    # error would silently disable `nuc_stale` -- a BLOCKING flag -- on exactly
+    # the runs whose calibration record is malformed.
     nuc_last = calibration.get("nuc_last_done_utc")
+    if nuc_last is not None:
+        try:
+            nuc_last = _parse_utc(nuc_last)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "calibration.nuc_last_done_utc=%r is not an ISO-8601 UTC "
+                "timestamp (%s). It gates the nuc_stale quality flag, so it "
+                "cannot be ignored; fix it in site.toml, or remove the key if "
+                "no NUC time was recorded." % (nuc_last, exc)
+            ) from exc
     assumed_em_table_id = params.assumed_emissivity_table_id
     if assumed_em_table_id not in DEFAULT_UNIFORM_EMISSIVITY:
         # M4 audit lesson: warn + propagate a flag; never silently substitute.
@@ -229,8 +251,11 @@ def extract_thermal_frame(
         pose = _pose_at(telemetry_path, capture_t_utc)
 
         # --- NUC age ---
+        # `capture_t_utc` is normalised too: a vendor decoder that returns a
+        # naive datetime would otherwise raise "can't subtract offset-naive and
+        # offset-aware" here, which is the same class of bug one layer down.
         nuc_age = (
-            _nuc_age_seconds(nuc_last, capture_t_utc)
+            _nuc_age_seconds(nuc_last, _parse_utc(capture_t_utc))
             if nuc_last is not None else None
         )
         cal = dict(calibration)
@@ -1310,16 +1335,165 @@ def _capture_time_from_image_exif(image_file: Path) -> datetime:
         return datetime.now(timezone.utc)
 
 
+def _opt_float(v) -> Optional[float]:
+    """``None`` for absent/blank, float otherwise. Blank is NOT zero."""
+    if v is None or not str(v).strip():
+        return None
+    return float(v)
+
+
+def _parse_utc(value) -> datetime:
+    """ISO-8601 to a tz-aware UTC datetime, accepting a trailing ``Z``.
+
+    A naive timestamp is ASSUMED UTC, matching the ``t_utc`` column name.
+    """
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+def _read_telemetry(telemetry_path: Path) -> list:
+    """Parse a telemetry CSV into time-sorted rows.
+
+    Schema (per :func:`extract_thermal_frame`): ``t_utc, lat, lon,
+    alt_m_wgs84, yaw, pitch, roll, rtk_fix``, with optional ``bay_name``,
+    ``horizontal_accuracy_m`` and ``vertical_accuracy_m``.
+
+    RAISES rather than skipping a malformed row. A dropped row silently
+    widens the gap either side of it, and :func:`_pose_at` interpolates across
+    gaps -- so a bad row would not fail, it would quietly produce a pose
+    invented from samples further away. That is the failure path producing a
+    plausible value, which for a substation means attributing a fault to the
+    wrong bay.
+    """
+    import csv
+
+    rows = []
+    with open(telemetry_path, newline="", encoding="utf-8") as fh:
+        for lineno, raw in enumerate(csv.DictReader(fh), start=2):
+            if not any((v or "").strip() for v in raw.values()):
+                continue  # a wholly blank line is padding, not a sample
+            try:
+                rows.append({
+                    "t": _parse_utc(raw["t_utc"]),
+                    "lat": float(raw["lat"]),
+                    "lon": float(raw["lon"]),
+                    "alt": float(raw["alt_m_wgs84"]),
+                    "yaw": float(raw["yaw"]),
+                    "pitch": float(raw["pitch"]),
+                    "roll": float(raw["roll"]),
+                    # "1"/"true"/"yes" are all in the wild; anything else is
+                    # NOT a fix. Defaulting an unrecognised token to False is
+                    # deliberate -- see the rtk_fix note in _pose_at.
+                    "rtk": (raw.get("rtk_fix") or "").strip().lower()
+                           in ("1", "true", "yes", "fixed", "rtk_fixed"),
+                    "bay": (raw.get("bay_name") or "").strip() or None,
+                    "hacc": _opt_float(raw.get("horizontal_accuracy_m")),
+                    "vacc": _opt_float(raw.get("vertical_accuracy_m")),
+                })
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(
+                    "%s line %d is not a valid telemetry row (%s). Required "
+                    "columns: t_utc, lat, lon, alt_m_wgs84, yaw, pitch, roll, "
+                    "rtk_fix." % (telemetry_path, lineno, exc)
+                ) from exc
+    if not rows:
+        raise ValueError(
+            "%s contains no telemetry rows, so no frame can be given a pose. "
+            "An empty log is not an inspection with no movement -- it is a "
+            "missing measurement." % telemetry_path
+        )
+    rows.sort(key=lambda r: r["t"])
+    return rows
+
+
+def _lerp(a: float, b: float, f: float) -> float:
+    return a + (b - a) * f
+
+
+def _lerp_angle_deg(a: float, b: float, f: float) -> float:
+    """Interpolate a heading the SHORT way around the circle.
+
+    Yaw wraps. Plain linear interpolation from 359 deg to 1 deg sweeps
+    BACKWARDS through 180 -- the drone appears to spin nearly full circle
+    between two samples 2 deg apart, and the pose handed downstream points the
+    opposite way. Normalising the delta into (-180, 180] takes the short arc.
+    """
+    delta = (b - a + 180.0) % 360.0 - 180.0
+    return (a + delta * f) % 360.0
+
+
 def _pose_at(telemetry_path: Path, t_utc: datetime) -> SubstationCapturePose:
     """Interpolate telemetry to ``t_utc`` and return a SubstationCapturePose.
 
     For substation work the operator's mobile app keys in the bay name as
     the inspection progresses; ``bay_name`` is sourced from the telemetry
     row nearest in time (forward-fill within the leg).
+
+    Linear interpolation is used for position. At the speeds a drone flies a
+    substation, and at telemetry rates of 1 Hz or better, the great-circle and
+    straight-line paths differ by far less than the GPS error already present
+    -- reach for geographiclib only if a leg ever exceeds ~30 m of horizontal
+    travel between samples.
+
+    THIS FUNCTION REFUSES TO EXTRAPOLATE. A frame captured outside the
+    telemetry window raises instead of clamping to the nearest end. Clamping
+    would return a well-formed pose that is simply wrong, and substation
+    severity is reported against a named bay / breaker / phase -- a confidently
+    wrong position misattributes a fault to equipment that is fine, which is
+    worse than a run that stops and says why.
+
+    ``rtk_fix`` IS NEVER INTERPOLATED. It is the logical AND of the two
+    bracketing samples: if either end of the interval lacked a fix, the pose
+    inside that interval is not RTK-fixed. ``rtk_lost`` is a BLOCKING quality
+    flag, so a value invented here decides whether the run is gated at all --
+    and the unsafe direction is the one that looks clean.
     """
-    # TODO: implement (mirror methane.ogi._make_pose_interpolator).
-    raise NotImplementedError(
-        "Pose interpolation binding required (pandas + great-circle interp)."
+    rows = _read_telemetry(Path(telemetry_path))
+    t = _parse_utc(t_utc)
+
+    first, last = rows[0]["t"], rows[-1]["t"]
+    if not (first <= t <= last):
+        raise ValueError(
+            "frame captured at %s falls outside the telemetry window "
+            "%s .. %s in %s, so its pose is unknown. This function does not "
+            "extrapolate: a clamped pose would be well-formed and wrong, and "
+            "substation findings are reported against a named bay."
+            % (t.isoformat(), first.isoformat(), last.isoformat(),
+               telemetry_path)
+        )
+
+    # The last row at or before t, and the first at or after it.
+    lo = max((r for r in rows if r["t"] <= t), key=lambda r: r["t"])
+    hi = min((r for r in rows if r["t"] >= t), key=lambda r: r["t"])
+
+    span = (hi["t"] - lo["t"]).total_seconds()
+    f = 0.0 if span == 0 else (t - lo["t"]).total_seconds() / span
+
+    # bay_name forward-fills: the operator keys a bay and it stands until they
+    # key the next one, so the value in force is the last one SET at or before
+    # this frame -- not the nearer of the two neighbours.
+    bay = next((r["bay"] for r in reversed(rows)
+                if r["t"] <= t and r["bay"]), None)
+
+    def _worse(a, b):
+        """The pessimistic accuracy of the pair; None means unreported."""
+        vals = [v for v in (a, b) if v is not None]
+        return max(vals) if vals else None
+
+    return SubstationCapturePose(
+        lat_deg=_lerp(lo["lat"], hi["lat"], f),
+        lon_deg=_lerp(lo["lon"], hi["lon"], f),
+        alt_m_wgs84=_lerp(lo["alt"], hi["alt"], f),
+        yaw_deg=_lerp_angle_deg(lo["yaw"], hi["yaw"], f),
+        pitch_deg=_lerp(lo["pitch"], hi["pitch"], f),
+        roll_deg=_lerp(lo["roll"], hi["roll"], f),
+        rtk_fix=bool(lo["rtk"] and hi["rtk"]),
+        horizontal_accuracy_m=_worse(lo["hacc"], hi["hacc"]),
+        vertical_accuracy_m=_worse(lo["vacc"], hi["vacc"]),
+        bay_name=bay,
     )
 
 
