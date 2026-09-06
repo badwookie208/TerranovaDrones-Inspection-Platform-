@@ -437,8 +437,52 @@ def _split_current_vs_prior(
                 break
         except Exception:  # pragma: no cover — Path equality is total
             continue
-    priors = [r for r in runs if r is not current]
+    # 🔴 A PRIOR INSPECTION MUST BE EARLIER. This was `[r for r in runs if r
+    # is not current]` -- every OTHER run in the location group, with no date
+    # test at all -- and `compute_yoy` then takes `prior_runs[-1]`.
+    #
+    # Measured on block 087's audit log before this fix:
+    #
+    #     current_short_id  permian-block087-2026-08-11
+    #     prior_short_id    permian-block087-seg3-2026-08-11
+    #     prior_flight_date 2026-08-11
+    #
+    # The "previous inspection" was ANOTHER SEGMENT OF THE SAME SORTIE, flown
+    # the same afternoon. Its location group holds five runs, four of them
+    # dated 2026-08-11, so a sort on date alone leaves same-day ties resolving
+    # on directory-walk order. The one genuine earlier visit -- 2026-07-29, 13
+    # days back -- was never selected.
+    #
+    # ⚠️ WHAT THE CUSTOMER READS. The pilot script sells year-over-year
+    # tracking as a headline feature of the platform fee. A panel comparing a
+    # flight to itself reports near-zero change and near-total "repeat"
+    # matching, which reads as a stable site rather than as a broken
+    # comparison. Nothing about the output looks wrong.
+    #
+    # Strictly-earlier also correctly excludes the same-day segments: they are
+    # the SAME inspection split across sorties, not a previous one.
+    priors = [r for r in runs
+              if r is not current and _is_strictly_earlier(r, current)]
     return current, priors
+
+
+def _is_strictly_earlier(run, current) -> bool:
+    """True when ``run`` flew before ``current``.
+
+    ⛔ UNKNOWN DATES ARE EXCLUDED, not admitted. A run whose `flight_date`
+    cannot be read is a run that cannot be shown to be earlier, and admitting
+    it would put an unordered comparison in front of a customer -- the exact
+    state this guard exists to stop. Losing a prior costs a "first inspection"
+    placeholder; admitting a wrong one costs a false trend.
+    """
+    a = getattr(run, "flight_date", None)
+    b = getattr(current, "flight_date", None) if current is not None else None
+    if a is None or b is None:
+        return False
+    try:
+        return a < b
+    except TypeError:      # pragma: no cover - mismatched date types
+        return False
 
 
 def _synthesize_current_run(
