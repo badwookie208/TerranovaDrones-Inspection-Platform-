@@ -682,6 +682,43 @@ def write_screening_export(
             "render a broken image in the report.", missing, site_dir)
     logger.info("screening export: copied %d crop image(s) into %s",
                 copied, img_dir)
+
+    # 🔴 AND REMOVE WHAT THIS EXPORT DID NOT WRITE. The copy above is
+    # additive, so re-exporting after a re-detect left every previous run's
+    # crops behind. Measured on block 087 on 2026-09-06: 596 PNGs in a folder
+    # whose report references 296 -- half the images a customer would receive
+    # belonged to a superseded export, showing findings that are not in the
+    # document they arrived with.
+    #
+    # ⚠️ This is a CUSTOMER-FACING folder that gets zipped and sent, so the
+    # stale files are not merely clutter: they are imagery of findings the
+    # report does not stand behind, delivered alongside findings it does. A
+    # reader cannot tell which is which, and neither can the sender.
+    #
+    # ⛔ SCOPED, so this can never be a general delete. It removes only files
+    # DIRECTLY IN the export's own image subdirectory, only those this run did
+    # not just write, and it never recurses. Anything a human put there
+    # deliberately is at risk, so it is logged by name-count rather than
+    # removed in silence.
+    stale = 0
+    try:
+        keep = {(img_dir / Path(str(src)).name)
+                for e in entries
+                for src in (e.thermal_thumbnail, e.rgb_thumbnail) if src}
+        for existing in img_dir.iterdir():
+            if existing.is_file() and existing not in keep:
+                existing.unlink()
+                stale += 1
+    except OSError as exc:
+        # A folder that cannot be tidied is still a correct deliverable -- the
+        # report and its own images are already written. Say so and continue.
+        logger.warning("could not remove superseded crops from %s: %s",
+                       img_dir, exc)
+    if stale:
+        logger.info(
+            "screening export: removed %d superseded crop image(s) left by an "
+            "earlier export, so the folder holds only this report's imagery.",
+            stale)
     (out / "screening-report.md").write_text(
         render_screening_report(
             entries, site_name=site_name, flight_date=flight_date,

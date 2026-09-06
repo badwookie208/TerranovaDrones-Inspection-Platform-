@@ -734,3 +734,75 @@ def test_a_MALFORMED_zone_file_costs_the_address_not_the_deliverable():
             raise RuntimeError("corrupt zone file")
 
     assert _asset_address_for(32.11425, -102.55639, _Exploding()) is None
+
+
+def test_the_export_folder_holds_ONLY_this_reports_imagery(tmp_path):
+    """🔴 A CUSTOMER-FACING FOLDER THAT ACCUMULATED SUPERSEDED FINDINGS.
+
+    The crop copy is additive, so re-exporting after a re-detect left every
+    previous run's images behind. Measured on block 087 on 2026-09-06: 596 PNGs
+    in a folder whose report referenced 296. Half the imagery a customer would
+    receive belonged to a superseded export — pictures of findings the document
+    does not stand behind, arriving alongside findings it does, with nothing to
+    tell them apart.
+    """
+    from tnv.screening import IMAGE_SUBDIR, SCREENING_SUBDIR, write_screening_export
+
+    site = tmp_path / "site"
+    (site / "analysis" / "thumbnails").mkdir(parents=True)
+    for name in ("a_thermal.png", "a_rgb.png"):
+        (site / "analysis" / "thumbnails" / name).write_bytes(b"\x89PNG\r\n")
+
+    img_dir = site / "deliverable_unpublishable" / SCREENING_SUBDIR / IMAGE_SUBDIR
+    img_dir.mkdir(parents=True)
+    orphan = img_dir / "from_a_previous_export_rgb.png"
+    orphan.write_bytes(b"\x89PNG\r\n")
+
+    entry = ScreeningEntry(
+        rank=1, detection_id="d1", model_version="uniform_anomaly-0.1.0-prod",
+        verdict_class="multi_cell_hotspot", delta_t_c=12.0, lat=1.0, lon=2.0,
+        address=None, recommended_action="Replace",
+        thermal_thumbnail="thumbnails/a_thermal.png",
+        rgb_thumbnail="thumbnails/a_rgb.png")
+
+    write_screening_export(
+        site, [entry], site_name="S", flight_date="2026-07-31",
+        not_looked_for=["Soiling"], present_but_not_screened=[],
+        reviewed_count=1)
+
+    names = sorted(p.name for p in img_dir.iterdir() if p.is_file())
+    assert names == ["a_rgb.png", "a_thermal.png"]
+    assert not orphan.exists(), (
+        "a superseded crop survived into the folder a customer receives")
+
+
+def test_the_sweep_never_touches_anything_outside_the_image_dir(tmp_path):
+    """⛔ Scoped, so this can never become a general delete. It removes only
+    files DIRECTLY IN the export's own image subdirectory — not the report
+    beside it, and never recursively."""
+    from tnv.screening import IMAGE_SUBDIR, SCREENING_SUBDIR, write_screening_export
+
+    site = tmp_path / "site"
+    (site / "analysis" / "thumbnails").mkdir(parents=True)
+    (site / "analysis" / "thumbnails" / "a_rgb.png").write_bytes(b"\x89PNG\r\n")
+
+    root = site / "deliverable_unpublishable" / SCREENING_SUBDIR
+    (root / IMAGE_SUBDIR).mkdir(parents=True)
+    sibling = root / "operator-notes.txt"
+    sibling.write_text("keep me", encoding="utf-8")
+    nested = root / IMAGE_SUBDIR / "sub"
+    nested.mkdir()
+    (nested / "deep.png").write_bytes(b"\x89PNG\r\n")
+
+    entry = ScreeningEntry(
+        rank=1, detection_id="d1", model_version="uniform_anomaly-0.1.0-prod",
+        verdict_class="multi_cell_hotspot", delta_t_c=12.0, lat=1.0, lon=2.0,
+        address=None, recommended_action="Replace", thermal_thumbnail=None,
+        rgb_thumbnail="thumbnails/a_rgb.png")
+    write_screening_export(
+        site, [entry], site_name="S", flight_date="d",
+        not_looked_for=["Soiling"], present_but_not_screened=[],
+        reviewed_count=1)
+
+    assert sibling.read_text(encoding="utf-8") == "keep me"
+    assert (nested / "deep.png").exists(), "the sweep recursed"
