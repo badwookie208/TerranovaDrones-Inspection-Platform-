@@ -298,3 +298,76 @@ def test_main_persists_NO_threshold_when_nothing_is_held_out(tmp_path, monkeypat
     assert "suppression_threshold" not in ck
     assert ck["holdout_ids"] == []
     assert ck["n_train"] == 140, "with no holdout every label (120 + 20 poison) should train"
+
+
+# ---------------------------------------------------------------------------
+# A holdout too small for a threshold must not destroy the training run
+# ---------------------------------------------------------------------------
+
+def test_a_small_holdout_DEGRADES_to_a_ranker_rather_than_exiting():
+    """🔴 THE TRAP THIS REMOVES HAD EXACTLY ONE WAY OUT, AND IT WAS THE WRONG
+    ONE.
+
+    `derive_suppression_threshold` refuses below
+    `MIN_HELDOUT_REAL_FOR_THRESHOLD` real defects. The trainer turned that
+    refusal into `raise SystemExit` — so passing a small but HONEST holdout
+    hard-failed, while passing NO holdout succeeded. The only route to a
+    checkpoint was to train on the holdout and destroy it.
+
+    An untracked `artifact_rejector-0.4.0-candidate.joblib` dated 2026-09-04
+    carries `holdout_ids` of length 0. Someone took that route — and the guard
+    that exists to PROTECT the evaluation sample is what pushed them into it.
+
+    A checkpoint with no threshold is already a well-defined state:
+    `tnv.suppression` runs it INERT and says so. That is a ranker, which is
+    most of the model's value — the review queue is ordered by this score, and
+    |ΔT| ordering was measured ANTI-predictive at AUC 0.337.
+    """
+    import inspect
+
+    import ml.training.solar.thermal.train_artifact_rejector as T
+
+    src = inspect.getsource(T)
+    # ⚠️ Scoped to the threshold block, and to CODE rather than prose. The
+    # module legitimately ends in `raise SystemExit(main(sys.argv))` -- the CLI
+    # entry point -- and the block itself now explains the removed exit in a
+    # comment. A naive substring search over the whole file matches both and
+    # fails for the wrong reason.
+    threshold_block = src[src.index("if hold_idx:"):src.index("    out = REPO_ROOT")]
+    code = "\n".join(l for l in threshold_block.splitlines()
+                     if not l.lstrip().startswith("#"))
+    assert "raise SystemExit" not in code, (
+        "a holdout too small for a threshold still kills the training run, "
+        "and the only way past it is to destroy the holdout")
+    assert "suppression_threshold_refused_reason" in threshold_block, (
+        "the payload must record WHY no threshold was derived, or 'not enough "
+        "real defects yet' and 'never attempted' look identical")
+
+
+def test_the_refusal_still_persists_the_HOLDOUT_AUC():
+    """The model and its held-out AUC are both still valid when the threshold
+    is not. Throwing them away was the expensive part of the old behaviour —
+    the AUC is the number that says whether the retrain was worth shipping."""
+    import inspect
+
+    import ml.training.solar.thermal.train_artifact_rejector as T
+
+    src = inspect.getsource(T)
+    block = src[src.index("except ValueError as exc:"):]
+    block = block[:block.index("if thr is not None:")]
+    for key in ("holdout_auc", "holdout_n", "holdout_base_rate"):
+        assert key in block, (
+            "%s is lost when the threshold cannot be derived" % key)
+
+
+def test_a_derived_threshold_is_STILL_persisted_when_it_can_be():
+    """The control. A change that simply stopped deriving thresholds would
+    satisfy both tests above and silently disable suppression forever."""
+    import inspect
+
+    import ml.training.solar.thermal.train_artifact_rejector as T
+
+    src = inspect.getsource(T)
+    assert '"suppression_threshold": thr,' in src
+    assert "holdout_artifacts_caught" in src
+    assert "holdout_real_lost_fraction" in src
