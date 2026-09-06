@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -25,6 +25,9 @@ from app.db.models import (
     Site,
 )
 from app.services.correlation_service import build_correlation
+# The NERC CIP predicate lives in ONE place; this surface must not
+# grow a second copy of the rule.
+from app.services.defect_service import classified_visibility_clause
 
 
 _OPEN_STATUSES = (
@@ -91,6 +94,13 @@ class _DefectViewRow:
     lat: float | None
     lng: float | None
     string_underperformance_pct: float | None
+
+
+#: The role the report is rendered FOR. A PDF is handed to a customer, so it
+#: is built to a customer's visibility regardless of who generated it. Named
+#: rather than inlined as ``None`` so the intent survives a future refactor
+#: that starts threading the requester's real role through.
+_REPORT_AUDIENCE_ROLE: str | None = None
 
 
 async def _batch_asset_paths(
@@ -164,17 +174,68 @@ async def build_report_view_model(
     ).scalar_one()
 
     # 2. All defects for this inspection
+    #
+    # 🔴 THE NERC CIP GATE BELONGS HERE TOO, AND WAS MISSING.
+    # `classified_visibility_clause` exists because the gate was originally
+    # applied only in `defect_service.list`/`get`, while three other surfaces
+    # read the same Defect rows with no CIP filter — each marked by the same
+    # "Customer-visibility gate (PR 5)" comment that sits two lines below this
+    # one. THIS FILE WAS A FOURTH SUCH SURFACE and was missed when the other
+    # three were fixed.
+    #
+    # ⛔ The consequence was concrete: a `viewer` refused a BCSI/CEII defect
+    # with a 404 on `GET /defects/{id}` could obtain the same defect — with
+    # coordinates, and with thermal/RGB imagery inlined as data URIs for
+    # severity >= 4 — by generating this PDF. `/reports` is gated only by
+    # `get_current_user`, with no role restriction.
+    #
+    # 🔑 The clause is applied AS FOR A CUSTOMER, not as for the requester,
+    # and deliberately so. The PDF is the artifact that physically leaves the
+    # building; its audience is the customer whatever the generator's role.
+    # That is the same rule `tnv.substation_screening.assert_cip_public`
+    # applies to the other customer-facing document, and it means the answer
+    # does not depend on who happened to click the button.
+    #
+    # ⚠️ It is dormant on solar: `site_service._validate_nerc_cip_field`
+    # rejects the field with a 422 on any non-substation site, so every solar
+    # defect is NULL and NULL is only "classified" on substation verticals.
+    # It arms with the first substation inspection.
+    vertical = await session.scalar(
+        select(Site.vertical).where(Site.id == insp.site_id)
+    )
+    cip = classified_visibility_clause(_REPORT_AUDIENCE_ROLE, vertical)
+
+    base_where = [
+        Defect.inspection_id == insp.id,
+        # Customer-visibility gate (PR 5): the report is the customer's
+        # deliverable — staff-hidden defects are never rendered into it.
+        Defect.visible_to_customer.is_(True),
+    ]
+    stmt = (
+        select(Defect, DefectType)
+        .join(DefectType, Defect.defect_type_id == DefectType.id)
+        .where(*base_where)
+    )
+    if cip is not None:
+        stmt = stmt.where(cip)
     defect_rows = (
         await session.execute(
-            select(Defect, DefectType)
-            .join(DefectType, Defect.defect_type_id == DefectType.id)
-            .where(Defect.inspection_id == insp.id)
-            # Customer-visibility gate (PR 5): the report is the customer's
-            # deliverable — staff-hidden defects are never rendered into it.
-            .where(Defect.visible_to_customer.is_(True))
-            .order_by(Defect.severity.desc(), Defect.created_at.desc())
+            stmt.order_by(Defect.severity.desc(), Defect.created_at.desc())
         )
     ).all()
+
+    # ⚠️ COUNT WHAT WAS WITHHELD. A report that is quietly shorter looks
+    # complete, and the reader has no way to know findings were removed. The
+    # count reaches the template so the omission can be stated rather than
+    # inferred.
+    withheld_classified = 0
+    if cip is not None:
+        total_visible = await session.scalar(
+            select(func.count())
+            .select_from(Defect)
+            .where(*base_where)
+        )
+        withheld_classified = int(total_visible or 0) - len(defect_rows)
 
     leaf_ids = [d.asset_id for (d, _t) in defect_rows if d.asset_id is not None]
     path_map = await _batch_asset_paths(session, leaf_ids)
