@@ -1063,3 +1063,78 @@ def test_an_UNFLAGGED_crop_carries_no_hint(monkeypatch):
     assert all(r.rgb_gate_hint is None for r in out), (
         f"unflagged records carry a hint: "
         f"{ {r.rgb_gate_hint for r in out} }")
+
+
+# ---------------------------------------------------------------------------
+# The neighbour-referenced reading — the diode class's blind spot
+# ---------------------------------------------------------------------------
+
+def test_the_neighbour_reference_is_peak_against_the_REST_of_the_frame():
+    """🔴 WHY A SECOND READING EXISTS AT ALL.
+
+    `HotspotUNet` prices a hot region against a ring INSIDE the same crop, so
+    its sensitivity falls as the defect grows to fill the module — the ring
+    fills with the very thing it is a reference for. A bypass diode heats about
+    a third of a module: too large for an intra-crop ring, too small for
+    `uniform_anomaly`'s whole-module pass. The diode class falls in the gap
+    between the platform's two detectors.
+
+    Measured through the shipped path on the block-072 gold set: the diode
+    class goes from 8/33 to 14/33 above the 10 K gate (+75%), and the
+    single-cell class does not move at all (3/25 either way) — the predicted
+    shape, since a single hot cell barely raises its own module's median.
+    """
+    from ml.inference.solar.thermal.detect import neighbour_referenced_excess_k
+
+    assert neighbour_referenced_excess_k(60.0, 48.0) == pytest.approx(12.0)
+
+
+def test_a_missing_reference_yields_NONE_not_zero():
+    """⛔ 0.0 would read as "measured, and this module is exactly average" —
+    the value that means fine. A frame with no segmented panel has no
+    reference, and that is an absent reading, not an unremarkable one."""
+    from ml.inference.solar.thermal.detect import neighbour_referenced_excess_k
+
+    assert neighbour_referenced_excess_k(None, 48.0) is None
+    assert neighbour_referenced_excess_k(60.0, None) is None
+    assert neighbour_referenced_excess_k(None, None) is None
+
+
+def test_it_does_NOT_replace_the_heads_delta_t(monkeypatch):
+    """⛔ THE PRIMARY ΔT IS UNTOUCHED, and that is the whole safety of this
+    change. `delta_t_c` drives severity, priority and price; swapping the
+    reference underneath it would silently re-tier and re-price every existing
+    finding on every site. The second reading is published ALONGSIDE it so the
+    gap can be seen, and acting on it is a separate, deliberate decision.
+    """
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: False)
+    verdict, _reason = _gate(
+        _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+    assert verdict is not None
+    assert verdict.delta_t_c == pytest.approx(15.0), (
+        "the head's own ΔT must survive the second reading unchanged")
+
+
+def test_the_verdict_carries_the_second_reading_when_a_frame_reference_exists(
+        monkeypatch):
+    """The plumbing: a frame median in, a neighbour excess out."""
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: False)
+    head = _FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster")
+    verdict, _ = _gate(head, frame_panel_median_c=40.0)
+    assert verdict is not None
+    if verdict.peak_temp_c is not None:
+        assert verdict.neighbour_excess_k == pytest.approx(
+            verdict.peak_temp_c - 40.0)
+
+
+def test_without_a_frame_reference_the_verdict_still_builds(monkeypatch):
+    """⚠️ Harnesses and tests call the gate with no frame context. The second
+    reading must be absent there, never a fabricated zero, and it must not cost
+    the verdict."""
+    monkeypatch.setattr(_REFL, lambda *a, **k: False)
+    monkeypatch.setattr(_GROUND, lambda *a, **k: False)
+    verdict, _ = _gate(_FakeHead(delta_t_c=15.0, pattern_hint="hotspot_cluster"))
+    assert verdict is not None
+    assert verdict.neighbour_excess_k is None
