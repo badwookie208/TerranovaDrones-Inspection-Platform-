@@ -608,3 +608,201 @@ def test_a_finding_with_NO_resolved_detection_id_still_joins_by_its_own_key():
     anom = {"k": {"lat": 1.0, "lon": 2.0}}
     out = rank_confirmed(adj, dets, anom, top_n=10)
     assert out[0].lat == 1.0
+
+
+# ---------------------------------------------------------------------------
+# The as-built circuit — what turns a coordinate into a work order
+# ---------------------------------------------------------------------------
+
+def _zone():
+    from tnv.lbd_zones import LbdZone
+
+    return LbdZone(
+        name="12A072_LBD01", strings=21, modules=588, trackers=7, landing=13,
+        trench="12A072T1", lat_c=32.11425, lon_c=-102.55639,
+        lat_south=32.11380, lat_north=32.11470,
+        lon_west=-102.55657, lon_east=-102.55622,
+    )
+
+
+def _addr_entry(**over):
+    from tnv.screening import ScreeningEntry
+
+    kw = dict(rank=1, detection_id="d1", model_version="uniform_anomaly-0.1.0-prod",
+              verdict_class="multi_cell_hotspot", delta_t_c=12.9,
+              lat=32.11425, lon=-102.55639, address=None,
+              recommended_action="Replace module", thermal_thumbnail=None)
+    kw.update(over)
+    return ScreeningEntry(**kw)
+
+
+def test_a_finding_inside_a_known_circuit_gets_a_NAVIGABLE_address():
+    """🔴 THE FIELD THAT MAKES THE DOCUMENT ACTIONABLE.
+
+    `asset_address()` was fully built and tested — and nothing in the pipeline
+    called it. The customer report printed a bare lat/lon, which on these
+    flights is metre-grade (no RTK) against a 4.77 m tracker pitch: it locates
+    an area, not a module. The market-leader deliverable this was benchmarked
+    against carries no GPS at all, because a crew navigates by asset address.
+    """
+    from tnv.screening import _asset_address_for
+
+    got = _asset_address_for(32.11425, -102.55639, [_zone()])
+    assert got is not None
+    assert "12A072" in got and "LBD01" in got
+    assert "588 modules" in got and "trench 12A072T1" in got
+
+
+def test_the_circuit_is_printed_ABOVE_the_coordinate():
+    """The ordering is the point: the circuit is what a crew acts on, the
+    coordinate is what a pilot re-flies to."""
+    from tnv.screening import render_screening_report
+
+    md = render_screening_report(
+        [_addr_entry(asset_address="12A072 / LBD01 - 21 strings, 588 modules, "
+                              "landing 13, trench 12A072T1")],
+        site_name="S", flight_date="2026-07-31",
+        # ⚠️ Non-empty on purpose: the renderer REFUSES an empty
+        # `not_looked_for`, because a list of real findings with no stated
+        # scope reads as a complete list of findings. That guard is the point
+        # of the document and the fixture must not route around it.
+        not_looked_for=["Soiling"],
+        present_but_not_screened=[], reviewed_count=1)
+    assert "* Circuit: 12A072 / LBD01" in md
+    assert md.index("* Circuit:") < md.index("* Location:"), (
+        "the navigable field must come first")
+
+
+def test_a_site_with_NO_asbuilt_topology_prints_no_circuit_line_at_all():
+    """⛔ None means the platform has no address, and the renderer must print
+    NOTHING. Most sites have no DC schedule; 'unknown circuit' would invent a
+    circuit a crew could be sent to."""
+    from tnv.screening import _asset_address_for, render_screening_report
+
+    assert _asset_address_for(32.11425, -102.55639, []) is None
+    assert _asset_address_for(32.11425, -102.55639, None) is None
+    md = render_screening_report(
+        [_addr_entry(asset_address=None)], site_name="S", flight_date="d",
+        not_looked_for=["Soiling"], present_but_not_screened=[],
+        reviewed_count=1)
+    assert "Circuit" not in md
+    assert "* Location:" in md, "the coordinate must survive as the fallback"
+
+
+def test_a_finding_OUTSIDE_every_known_circuit_gets_none():
+    """A coordinate that lands in no zone is not 'the nearest circuit'. The
+    same reasoning as an absent schedule: guessing sends a crew to the wrong
+    box with a confident number."""
+    from tnv.screening import _asset_address_for
+
+    assert _asset_address_for(33.0, -103.0, [_zone()]) is None
+
+
+def test_a_finding_with_NO_COORDINATE_gets_none_QUIETLY(caplog):
+    """⚠️ None CLEANLY, not None via a logged traceback.
+
+    Mutation testing caught this: deleting the early return still returned
+    None, because `float(None)` raises and the exception handler swallows it.
+    Same answer, very different behaviour — the handler logs a full traceback,
+    and on a site with ~9,900 detections a finding without a coordinate would
+    flood the operator's log with stack traces for a condition that is
+    ordinary. The guard exists to keep an expected absence quiet.
+    """
+    import logging
+
+    from tnv.screening import _asset_address_for
+
+    with caplog.at_level(logging.ERROR):
+        assert _asset_address_for(None, None, [_zone()]) is None
+        assert _asset_address_for(32.11425, None, [_zone()]) is None
+        assert _asset_address_for(32.11425, -102.55639, []) is None
+    assert not caplog.records, (
+        "an absent coordinate or an absent schedule is an ORDINARY state and "
+        "must not be logged as an error: %r" % [r.message for r in caplog.records])
+
+
+def test_a_MALFORMED_zone_file_costs_the_address_not_the_deliverable():
+    """⚠️ The screening export is the one artifact that reaches a paying
+    customer. A bad zone file must degrade the finding to 'no circuit', never
+    take down the document."""
+    from tnv.screening import _asset_address_for
+
+    class _Exploding:
+        def __len__(self):
+            return 1
+        def __iter__(self):
+            raise RuntimeError("corrupt zone file")
+
+    assert _asset_address_for(32.11425, -102.55639, _Exploding()) is None
+
+
+def test_the_export_folder_holds_ONLY_this_reports_imagery(tmp_path):
+    """🔴 A CUSTOMER-FACING FOLDER THAT ACCUMULATED SUPERSEDED FINDINGS.
+
+    The crop copy is additive, so re-exporting after a re-detect left every
+    previous run's images behind. Measured on block 087 on 2026-09-06: 596 PNGs
+    in a folder whose report referenced 296. Half the imagery a customer would
+    receive belonged to a superseded export — pictures of findings the document
+    does not stand behind, arriving alongside findings it does, with nothing to
+    tell them apart.
+    """
+    from tnv.screening import IMAGE_SUBDIR, SCREENING_SUBDIR, write_screening_export
+
+    site = tmp_path / "site"
+    (site / "analysis" / "thumbnails").mkdir(parents=True)
+    for name in ("a_thermal.png", "a_rgb.png"):
+        (site / "analysis" / "thumbnails" / name).write_bytes(b"\x89PNG\r\n")
+
+    img_dir = site / "deliverable_unpublishable" / SCREENING_SUBDIR / IMAGE_SUBDIR
+    img_dir.mkdir(parents=True)
+    orphan = img_dir / "from_a_previous_export_rgb.png"
+    orphan.write_bytes(b"\x89PNG\r\n")
+
+    entry = ScreeningEntry(
+        rank=1, detection_id="d1", model_version="uniform_anomaly-0.1.0-prod",
+        verdict_class="multi_cell_hotspot", delta_t_c=12.0, lat=1.0, lon=2.0,
+        address=None, recommended_action="Replace",
+        thermal_thumbnail="thumbnails/a_thermal.png",
+        rgb_thumbnail="thumbnails/a_rgb.png")
+
+    write_screening_export(
+        site, [entry], site_name="S", flight_date="2026-07-31",
+        not_looked_for=["Soiling"], present_but_not_screened=[],
+        reviewed_count=1)
+
+    names = sorted(p.name for p in img_dir.iterdir() if p.is_file())
+    assert names == ["a_rgb.png", "a_thermal.png"]
+    assert not orphan.exists(), (
+        "a superseded crop survived into the folder a customer receives")
+
+
+def test_the_sweep_never_touches_anything_outside_the_image_dir(tmp_path):
+    """⛔ Scoped, so this can never become a general delete. It removes only
+    files DIRECTLY IN the export's own image subdirectory — not the report
+    beside it, and never recursively."""
+    from tnv.screening import IMAGE_SUBDIR, SCREENING_SUBDIR, write_screening_export
+
+    site = tmp_path / "site"
+    (site / "analysis" / "thumbnails").mkdir(parents=True)
+    (site / "analysis" / "thumbnails" / "a_rgb.png").write_bytes(b"\x89PNG\r\n")
+
+    root = site / "deliverable_unpublishable" / SCREENING_SUBDIR
+    (root / IMAGE_SUBDIR).mkdir(parents=True)
+    sibling = root / "operator-notes.txt"
+    sibling.write_text("keep me", encoding="utf-8")
+    nested = root / IMAGE_SUBDIR / "sub"
+    nested.mkdir()
+    (nested / "deep.png").write_bytes(b"\x89PNG\r\n")
+
+    entry = ScreeningEntry(
+        rank=1, detection_id="d1", model_version="uniform_anomaly-0.1.0-prod",
+        verdict_class="multi_cell_hotspot", delta_t_c=12.0, lat=1.0, lon=2.0,
+        address=None, recommended_action="Replace", thermal_thumbnail=None,
+        rgb_thumbnail="thumbnails/a_rgb.png")
+    write_screening_export(
+        site, [entry], site_name="S", flight_date="d",
+        not_looked_for=["Soiling"], present_but_not_screened=[],
+        reviewed_count=1)
+
+    assert sibling.read_text(encoding="utf-8") == "keep me"
+    assert (nested / "deep.png").exists(), "the sweep recursed"

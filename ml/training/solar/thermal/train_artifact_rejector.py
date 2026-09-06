@@ -524,24 +524,63 @@ def main(argv):
         from tnv.suppression import SUPPRESSION_REAL_DEFECT_COST as COST
         hs = model.predict_proba(X[mask_hold])[:, 1]
         hy = Y[mask_hold]
+        # ⛔ A HOLDOUT TOO SMALL FOR A THRESHOLD IS NOT A FAILED TRAINING RUN.
+        # This used to `raise SystemExit`, which threw away three things that
+        # were all still valid -- the fitted model, the held-out AUC, and the
+        # holdout itself -- because ONE derived number could not be computed.
+        #
+        # 🔴 AND IT CREATED A TRAP WITH EXACTLY ONE WAY OUT, THE WRONG ONE.
+        # `derive_suppression_threshold` refuses below
+        # `MIN_HELDOUT_REAL_FOR_THRESHOLD` real defects, so passing a small but
+        # honest holdout hard-failed, while passing NO holdout succeeded. The
+        # only route to a checkpoint was therefore to train on the holdout and
+        # destroy it. An untracked `artifact_rejector-0.4.0-candidate.joblib`
+        # dated 2026-09-04 carries `holdout_ids` of length 0 -- someone took
+        # that route, and the guard that exists to protect the evaluation
+        # sample is what pushed them into it.
+        #
+        # A checkpoint with no threshold is a WELL-DEFINED, ALREADY-HANDLED
+        # state: `tnv.suppression.suppression_threshold` returns None and the
+        # gate runs INERT, loudly. That is a ranker -- which is most of the
+        # model's value, since the review queue is ordered by this score and
+        # |dT| ordering was measured ANTI-predictive (AUC 0.337).
+        #
+        # So: withhold the rows, report the AUC, persist no threshold, and say
+        # why. The holdout stays clean and can earn a threshold later.
+        thr = None
         try:
             thr = derive_suppression_threshold(hs, hy, COST)
         except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-        payload.update({
-            "suppression_threshold": thr,
-            "suppression_real_defect_cost": float(COST),
-            "holdout_n": int(mask_hold.sum()),
-            "holdout_auc": float(roc_auc_score(hy, hs)),
-            "holdout_base_rate": float((hy == 1).mean()),
-            "holdout_artifacts_caught": float((hs[hy == 1] >= thr).mean()),
-            "holdout_real_lost_fraction": float((hs[hy == 0] >= thr).mean()),
-        })
-        print(f"\nheld-out n={int(mask_hold.sum())}  AUC {payload['holdout_auc']:.3f}  "
-              f"artifact base rate {payload['holdout_base_rate']:.1%}")
-        print(f"threshold {thr:.6f} at the owner's {COST:.0%} cost -> "
-              f"{payload['holdout_artifacts_caught']:.1%} of artifacts caught, "
-              f"{payload['holdout_real_lost_fraction']:.1%} of real defects lost")
+            payload.update({
+                "holdout_n": int(mask_hold.sum()),
+                "holdout_auc": float(roc_auc_score(hy, hs)),
+                "holdout_base_rate": float((hy == 1).mean()),
+                # ⚠️ Recorded so the next run can tell "not enough real
+                # defects yet" from "never attempted". Absent, the two look
+                # identical in the payload.
+                "suppression_threshold_refused_reason": str(exc),
+            })
+            print("\n[!] the holdout could not support a threshold: %s" % exc)
+            print("    -> the model and its held-out AUC are KEPT; NO "
+                  "suppression_threshold is persisted, so tnv.suppression "
+                  "will run this checkpoint INERT (a ranker, not a gate).")
+            print("    -> the holdout is UNTOUCHED and can earn a threshold "
+                  "once more of its prefix is adjudicated.")
+        if thr is not None:
+            payload.update({
+                "suppression_threshold": thr,
+                "suppression_real_defect_cost": float(COST),
+                "holdout_n": int(mask_hold.sum()),
+                "holdout_auc": float(roc_auc_score(hy, hs)),
+                "holdout_base_rate": float((hy == 1).mean()),
+                "holdout_artifacts_caught": float((hs[hy == 1] >= thr).mean()),
+                "holdout_real_lost_fraction": float((hs[hy == 0] >= thr).mean()),
+            })
+            print(f"\nheld-out n={int(mask_hold.sum())}  AUC {payload['holdout_auc']:.3f}  "
+                  f"artifact base rate {payload['holdout_base_rate']:.1%}")
+            print(f"threshold {thr:.6f} at the owner's {COST:.0%} cost -> "
+                  f"{payload['holdout_artifacts_caught']:.1%} of artifacts caught, "
+                  f"{payload['holdout_real_lost_fraction']:.1%} of real defects lost")
     else:
         # ⛔ No holdout -> no threshold, and say so. `tnv.suppression` runs a
         # checkpoint without one INERT, which is the correct behaviour when

@@ -144,6 +144,22 @@ class ScreeningEntry:
     #: a REAL plant address from a bare `module_id` by exact comparison rather
     #: than by pattern-matching a format that may change.
     module_id: Optional[str] = None
+    #: The AS-BUILT circuit this finding sits in, already formatted
+    #: (`tnv.lbd_zones.AssetAddress.format`), or None when the site has no
+    #: as-built topology.
+    #:
+    #: 🔴 THIS IS WHAT MAKES THE DOCUMENT ACTIONABLE. Everything else on a
+    #: finding tells the customer WHAT is wrong; this tells them WHERE to send
+    #: someone. A lat/lon does not: these flights carry no RTK, so the
+    #: coordinate is metre-grade against a 4.77 m tracker pitch, and the
+    #: market-leader deliverable this was benchmarked against carries **no GPS
+    #: at all** -- a crew navigates by asset address.
+    #:
+    #: ⚠️ `None` means the platform HAS no address for this finding, and the
+    #: renderer must then print nothing rather than a placeholder. A site with
+    #: no as-built DC schedule gets None on every row, and that is the honest
+    #: output -- "unknown circuit" would be inventing a circuit.
+    asset_address: Optional[str] = None
 
 
 def assert_no_money_or_count(rows: Sequence[dict]) -> None:
@@ -214,6 +230,7 @@ def rank_confirmed(
     top_n: int,
     max_fabricated_fraction: Optional[float] = None,
     class_config: Optional[dict] = None,
+    zones: "Optional[Sequence]" = None,
 ) -> list:
     """The top ``top_n`` CONFIRMED findings, most-likely-real first.
 
@@ -431,8 +448,34 @@ def rank_confirmed(
             thermal_thumbnail=det.get("thermal_thumbnail"),
             rgb_thumbnail=det.get("rgb_thumbnail"),
             module_id=det.get("module_id"),
+            asset_address=_asset_address_for(anom.get("lat"), anom.get("lon"),
+                                             zones),
         ))
     return out
+
+
+def _asset_address_for(lat, lon, zones) -> "Optional[str]":
+    """The as-built circuit line for a finding, or None.
+
+    ⛔ Every failure returns None, and None renders as NOTHING rather than as
+    a placeholder. The three ways this can have no answer -- the site has no
+    as-built DC schedule, the finding has no coordinate, or the coordinate
+    falls outside every known circuit -- are all "the platform does not know
+    where this is", and printing "unknown circuit" for any of them would be
+    inventing a circuit the customer would then send a crew to.
+    """
+    if not zones or lat is None or lon is None:
+        return None
+    try:
+        from tnv.lbd_zones import asset_address
+        a = asset_address(float(lat), float(lon), zones)
+    except Exception:
+        # A malformed zone file must not take down the one document that
+        # reaches a customer. No address is a correct answer; a crash is not.
+        logger.exception("as-built address lookup failed; the finding will "
+                         "carry no circuit rather than a wrong one")
+        return None
+    return a.format() if a is not None else None
 
 
 #: Subdirectory of the screening export holding the crops, so the folder a
@@ -541,10 +584,22 @@ def render_screening_report(
         lines += [
             f"### {e.rank}. {e.verdict_class or 'thermal anomaly'}",
             "",
-            f"* Location: {loc}",
         ]
-        # 🔴 Only print an address when there IS one. See `plant_address`: the
-        # bare `module_id` this used to print is a frame hash and a grid index.
+        # 🔴 THE AS-BUILT CIRCUIT FIRST, when there is one. It is the only
+        # field on this finding a crew can navigate by: the coordinate is
+        # metre-grade (no RTK on these flights) against a 4.77 m tracker pitch,
+        # so it locates the general area and not the module. The circuit is
+        # exact because it comes from the customer's own DC schedule.
+        if e.asset_address:
+            lines.append(f"* Circuit: {e.asset_address}")
+        # The coordinate still goes in -- it is what a pilot re-flies to, and
+        # dropping it would remove the only field that ties the finding to the
+        # earth -- but it is no longer the primary locator when a circuit
+        # exists.
+        lines.append(f"* Location: {loc}")
+        # 🔴 Only print a plant address when there IS one. See `plant_address`:
+        # the bare `module_id` this used to print is a frame hash and a grid
+        # index.
         addr = plant_address(e)
         if addr:
             lines.append(f"* Plant address: {addr}")
@@ -627,6 +682,43 @@ def write_screening_export(
             "render a broken image in the report.", missing, site_dir)
     logger.info("screening export: copied %d crop image(s) into %s",
                 copied, img_dir)
+
+    # 🔴 AND REMOVE WHAT THIS EXPORT DID NOT WRITE. The copy above is
+    # additive, so re-exporting after a re-detect left every previous run's
+    # crops behind. Measured on block 087 on 2026-09-06: 596 PNGs in a folder
+    # whose report references 296 -- half the images a customer would receive
+    # belonged to a superseded export, showing findings that are not in the
+    # document they arrived with.
+    #
+    # ⚠️ This is a CUSTOMER-FACING folder that gets zipped and sent, so the
+    # stale files are not merely clutter: they are imagery of findings the
+    # report does not stand behind, delivered alongside findings it does. A
+    # reader cannot tell which is which, and neither can the sender.
+    #
+    # ⛔ SCOPED, so this can never be a general delete. It removes only files
+    # DIRECTLY IN the export's own image subdirectory, only those this run did
+    # not just write, and it never recurses. Anything a human put there
+    # deliberately is at risk, so it is logged by name-count rather than
+    # removed in silence.
+    stale = 0
+    try:
+        keep = {(img_dir / Path(str(src)).name)
+                for e in entries
+                for src in (e.thermal_thumbnail, e.rgb_thumbnail) if src}
+        for existing in img_dir.iterdir():
+            if existing.is_file() and existing not in keep:
+                existing.unlink()
+                stale += 1
+    except OSError as exc:
+        # A folder that cannot be tidied is still a correct deliverable -- the
+        # report and its own images are already written. Say so and continue.
+        logger.warning("could not remove superseded crops from %s: %s",
+                       img_dir, exc)
+    if stale:
+        logger.info(
+            "screening export: removed %d superseded crop image(s) left by an "
+            "earlier export, so the folder holds only this report's imagery.",
+            stale)
     (out / "screening-report.md").write_text(
         render_screening_report(
             entries, site_name=site_name, flight_date=flight_date,
@@ -788,11 +880,32 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         return 2
 
     classes = _load_class_config()
+    # 🔴 The as-built circuit map, when the site has one. This is what turns a
+    # coordinate into a work order: these flights carry no RTK, so a finding's
+    # lat/lon is metre-grade against a 4.77 m tracker pitch and locates an area,
+    # not a module. The circuit comes from the customer's own DC schedule and is
+    # exact.
+    #
+    # ⚠️ A site with no `lbd_zones.json` gets an empty list, every finding gets
+    # `asset_address=None`, and the report simply omits the line. That is the
+    # honest output for a site whose topology nobody has supplied -- most of
+    # them -- and it must never degrade into a placeholder.
+    try:
+        from tnv.lbd_zones import load_zones
+        zones = load_zones(site_dir)
+    except Exception:
+        logger.exception("as-built zones unavailable; findings will carry no "
+                         "circuit rather than a wrong one")
+        zones = []
+    if zones:
+        logger.info("as-built topology loaded: %d circuit(s); findings will "
+                    "carry a navigable circuit address", len(zones))
     entries = rank_confirmed(
         adjudications, detections, anomalies,
         top_n=args.top_n,
         max_fabricated_fraction=args.max_fabricated_fraction,
         class_config=classes,
+        zones=zones,
     )
     if not entries:
         # ⚠️ NOT an error, and NOT rendered as a clean bill. Nothing was

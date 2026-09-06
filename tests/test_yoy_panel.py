@@ -675,3 +675,65 @@ def test_analysis_yoy_panel_rendered_in_known_event_types():
     this guard catches a stale audit log surface."""
     from tnv.audit_log import KNOWN_EVENT_TYPES
     assert "analysis.yoy_panel_rendered" in KNOWN_EVENT_TYPES
+
+
+def test_the_panel_layer_filters_priors_ITSELF(tmp_path):
+    """⚠️ BOTH layers, pinned separately.
+
+    `compute_yoy` has a backstop that drops non-earlier priors, so removing
+    this filter still produces the right ANSWER — which means a test that only
+    checks the output cannot see this layer disappear. Mutation testing showed
+    exactly that: deleting the filter here left the whole suite green.
+
+    Defence in depth is only depth if each layer is held. `_split_current_vs_prior`
+    is what the panel and the audit event read, and `emit_panel_rendered` stamps
+    `prior_short_id` from it — so a same-day segment surviving here lands in the
+    audit log as a real previous inspection even when the delta maths declines
+    it. That is how block 087's log came to record
+    `prior_short_id: permian-block087-seg3-2026-08-11`.
+    """
+    from datetime import date
+
+    from tnv.site_history import SiteRun
+    from tnv.yoy.panel import _split_current_vs_prior
+
+    def _run(short_id, d):
+        p = tmp_path / "sites" / short_id
+        p.mkdir(parents=True, exist_ok=True)
+        return SiteRun(location_id="loc", short_id=short_id, site_dir=p,
+                       flight_date=d, customer_slug="acme", site_name="S")
+
+    cur = _run("blk-2026-08-11", date(2026, 8, 11))
+    runs = [cur,
+            _run("blk-seg3-2026-08-11", date(2026, 8, 11)),   # same sortie
+            _run("blk-2026-09-01", date(2026, 9, 1)),         # later
+            _run("blk-2026-07-29", date(2026, 7, 29))]        # the real prior
+
+    got_cur, priors = _split_current_vs_prior(
+        runs, "blk-2026-08-11", cur.site_dir)
+    assert got_cur is cur
+    assert [p.short_id for p in priors] == ["blk-2026-07-29"], (
+        "the panel layer admitted a same-day segment or a later run")
+
+
+def test_a_prior_with_NO_DATE_is_excluded_not_admitted(tmp_path):
+    """⛔ A run whose flight_date cannot be read cannot be SHOWN to be
+    earlier. Admitting it would put an unordered comparison in front of a
+    customer — the state this guard exists to stop. Losing a prior costs a
+    'first inspection' placeholder; admitting a wrong one costs a false trend.
+    """
+    from datetime import date
+
+    from tnv.site_history import SiteRun
+    from tnv.yoy.panel import _split_current_vs_prior
+
+    def _run(short_id, d):
+        p = tmp_path / "sites" / short_id
+        p.mkdir(parents=True, exist_ok=True)
+        return SiteRun(location_id="loc", short_id=short_id, site_dir=p,
+                       flight_date=d, customer_slug="acme", site_name="S")
+
+    cur = _run("blk-2026-08-11", date(2026, 8, 11))
+    _, priors = _split_current_vs_prior(
+        [cur, _run("blk-undated", None)], "blk-2026-08-11", cur.site_dir)
+    assert priors == []

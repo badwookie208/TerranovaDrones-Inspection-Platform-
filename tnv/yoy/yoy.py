@@ -143,6 +143,40 @@ def compute_yoy(
     current_summary = load_run_summary(current_run.site_dir)
     current_anomalies = load_run_anomalies(current_run.site_dir)
 
+    # 🔴 A PRIOR MUST PRECEDE THE CURRENT FLIGHT. Defence in depth: this
+    # function is PUBLIC and compares `prior_runs[-1]`, so it cannot rely on
+    # every caller having filtered. Measured on block 087 before this landed,
+    # the selected "previous inspection" was `permian-block087-seg3-2026-08-11`
+    # -- another segment of the SAME sortie, the same afternoon.
+    #
+    # ⚠️ The failure is silent and flatters the site: comparing a flight to
+    # itself yields near-zero deltas and near-total repeat matching, which
+    # reads as a stable array rather than as a broken comparison.
+    #
+    # Dropped rather than raised, and the filter sits ABOVE the
+    # first-inspection branch on purpose: a location whose only candidates are
+    # same-day segments has genuinely not been inspected twice, and
+    # "first inspection of this location" is the honest rendering of that.
+    _cur_date = getattr(current_run, "flight_date", None)
+    if _cur_date is not None and prior_runs:
+        _earlier = []
+        for _r in prior_runs:
+            _rd = getattr(_r, "flight_date", None)
+            try:
+                if _rd is not None and _rd < _cur_date:
+                    _earlier.append(_r)
+            except TypeError:   # pragma: no cover - mismatched date types
+                continue
+        if len(_earlier) != len(prior_runs):
+            logger.warning(
+                "%d of %d candidate prior run(s) for %s are not EARLIER than "
+                "this inspection (%s) and were dropped. A prior must precede "
+                "the current flight; a same-day segment is the same "
+                "inspection, not a previous one.",
+                len(prior_runs) - len(_earlier), len(prior_runs),
+                getattr(current_run, "short_id", "?"), _cur_date)
+        prior_runs = _earlier
+
     if not prior_runs:
         zero = DeltaMetric.from_pair(
             _float_or_zero(current_summary.get("anomaly_count")), 0.0

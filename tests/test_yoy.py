@@ -634,3 +634,85 @@ def test_yoy_report_worsening_repeat_count_property(tmp_path):
     report = compute_yoy(current, [prior])
     assert report.worsening_repeat_count == 1
     assert report.improving_repeat_count == 1
+
+
+# --------------------------------------------------------------------------- #
+# A prior inspection must PRECEDE the current one                              #
+# --------------------------------------------------------------------------- #
+
+
+def test_a_SAME_DAY_segment_is_not_a_prior_inspection(tmp_path):
+    """🔴 MEASURED ON REAL DATA: block 087's panel compared a flight to itself.
+
+    From its own audit log before this fix::
+
+        current_short_id   permian-block087-2026-08-11
+        prior_short_id     permian-block087-seg3-2026-08-11
+        prior_flight_date  2026-08-11
+
+    The "previous inspection" was another SEGMENT OF THE SAME SORTIE, flown
+    that afternoon. `panel._split_current_vs_prior` built priors as "every
+    other run in the location group" with no date test, and `compute_yoy`
+    takes `prior_runs[-1]`; the group holds five runs, four dated 2026-08-11,
+    so same-day ties resolved on directory-walk order. The one genuine earlier
+    visit — 2026-07-29, thirteen days back — was never selected.
+
+    ⚠️ The failure FLATTERS the site and looks like a healthy result:
+    comparing a flight to itself yields near-zero deltas and near-total repeat
+    matching. Nothing in the output looks wrong, and the pilot script sells
+    year-over-year tracking as a headline feature of the platform fee.
+    """
+    current = _site_run(tmp_path, "blk-2026-08-11", date(2026, 8, 11))
+    same_day = _site_run(tmp_path, "blk-seg3-2026-08-11", date(2026, 8, 11))
+
+    report = compute_yoy(current, [same_day])
+    assert report.is_first_inspection is True, (
+        "a same-day segment was accepted as a previous inspection")
+    assert report.prior_short_id is None
+
+
+def test_a_LATER_run_is_not_a_prior_inspection(tmp_path):
+    """The same guard in the other direction. Nothing ordered the list, so a
+    later run could sit at `prior_runs[-1]` and be compared against as if it
+    came first."""
+    current = _site_run(tmp_path, "blk-2026-08-11", date(2026, 8, 11))
+    later = _site_run(tmp_path, "blk-2026-09-01", date(2026, 9, 1))
+
+    assert compute_yoy(current, [later]).is_first_inspection is True
+
+
+def test_a_GENUINELY_EARLIER_run_is_still_selected(tmp_path):
+    """The control. A guard that rejected everything would satisfy both tests
+    above and silently disable year-over-year entirely."""
+    current = _site_run(tmp_path, "blk-2026-08-11", date(2026, 8, 11))
+    earlier = _site_run(tmp_path, "blk-2026-07-29", date(2026, 7, 29))
+
+    report = compute_yoy(current, [earlier])
+    assert report.is_first_inspection is False
+    assert report.prior_short_id == "blk-2026-07-29"
+
+
+def test_the_EARLIER_run_is_chosen_from_a_mixed_group(tmp_path):
+    """Block 087's real shape: one true prior buried among same-day segments.
+    The genuine visit must win, not the last one walked."""
+    current = _site_run(tmp_path, "blk-2026-08-11", date(2026, 8, 11))
+    group = [
+        _site_run(tmp_path, "blk-2026-07-29", date(2026, 7, 29)),
+        _site_run(tmp_path, "blk-seg2-2026-08-11", date(2026, 8, 11)),
+        _site_run(tmp_path, "blk-seg3-2026-08-11", date(2026, 8, 11)),
+    ]
+    report = compute_yoy(current, group)
+    assert report.prior_short_id == "blk-2026-07-29"
+
+
+def test_dropping_a_candidate_prior_is_LOGGED(tmp_path, caplog):
+    """⚠️ Silently narrowing the comparison set would replace one invisible
+    problem with another: the panel would flip to "first inspection" with no
+    trace of the runs it declined."""
+    import logging
+
+    current = _site_run(tmp_path, "blk-2026-08-11", date(2026, 8, 11))
+    same_day = _site_run(tmp_path, "blk-seg3-2026-08-11", date(2026, 8, 11))
+    with caplog.at_level(logging.WARNING):
+        compute_yoy(current, [same_day])
+    assert any("EARLIER" in r.message for r in caplog.records)

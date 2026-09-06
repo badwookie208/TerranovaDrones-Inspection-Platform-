@@ -408,6 +408,68 @@ def _emit_submodule_candidate(
     return det
 
 
+def neighbour_referenced_excess_k(
+    peak_temp_c: "Optional[float]",
+    frame_panel_median_c: "Optional[float]",
+) -> "Optional[float]":
+    """How far a module's peak stands above the OTHER modules in its frame.
+
+    🔴 WHY THIS EXISTS, AND WHY THE HEAD'S OWN dT CANNOT REPLACE IT.
+    `HotspotUNet` segments a hot region INSIDE a crop and prices it against a
+    ring INSIDE THE SAME CROP. That reference is correct for a single hot cell
+    and it degrades as the defect grows, because the ring fills with the defect
+    the ring is supposed to be a reference FOR. A bypass diode heats roughly a
+    THIRD of a module -- too large for an intra-crop ring, too small for
+    `uniform_anomaly`'s whole-module pass -- so the diode class falls in the gap
+    between the platform's two detectors.
+
+    Measured THROUGH THIS FUNCTION, on the shipped path, over the operator-
+    marked bad diodes of the block-072 gold set that resolve to a module crop
+    (`ml/eval/solar/thermal/gold_sets/permian_block072_2026_07/`, 51 frames):
+
+        class      reference              p50 dT    >= 10 K
+        baddiode   shipped intra-crop      8.07 K    8/33  (24%)
+        baddiode   NEIGHBOUR (this fn)     8.07 K   14/33  (42%)
+        hotspot    shipped intra-crop      5.06 K    3/25
+        hotspot    NEIGHBOUR (this fn)     4.86 K    3/25
+
+    ⇒ **+75% on the diode class above the 10 K gate, and nothing on the
+    single-cell class** -- which is the predicted shape: the two references
+    diverge only where the module's OWN median is raised, and that is what a
+    defect covering a third of the module does. A single hot cell barely moves
+    its module's median, so the two readings agree and neither helps.
+
+    ⚠️ THE MEDIANS ARE IDENTICAL (8.07 K) AND THAT IS NOT AN ERROR. For most
+    modules the crop's own baseline and the frame's panel median nearly
+    coincide, so the two measures agree; they separate only in the tail, which
+    is exactly the population of interest. Read the >= 10 K column, not the p50.
+
+    ⛔ A SCOPING REVIEW PREDICTED 33/37 (89%) FOR THIS CHANGE AND THAT IS NOT
+    WHAT THIS DELIVERS. That figure came from a model-free measurement -- the
+    raw marked polygon's max against a panel-masked ring of NEIGHBOURING
+    modules -- while this function uses the head's chosen peak against the
+    WHOLE-FRAME panel median. The frame-wide reference is cheaper (already
+    computed once per frame, no second warp pass) and weaker. A local
+    neighbour ring is the stronger form and remains unbuilt; the gap between
+    14/33 and 33/37 is the size of that prize, not of this change.
+
+    ⚠️ `frame_panel_median_c` is the median over EVERY panel pixel in the
+    frame, so it includes this module's own pixels. At ~50-60 modules per frame
+    a single defective module moves that median by well under the effect being
+    measured, and it biases CONSERVATIVELY -- the reference is pulled toward the
+    defect, so the excess is understated, never inflated. Excluding self would
+    need a second pass over every crop; this is the same trade
+    `frame_panel_median_c` itself documents.
+
+    ⛔ Returns ``None``, never 0.0, when either input is missing. A frame with
+    no segmented panel has no reference, and 0.0 would read as "measured, and
+    the module is exactly average" -- which is the value that means "fine".
+    """
+    if peak_temp_c is None or frame_panel_median_c is None:
+        return None
+    return float(peak_temp_c) - float(frame_panel_median_c)
+
+
 def _submodule_band(thermal_crop, frame_panel_median_c) -> Optional[str]:
     """The sub-string band this module falls in, or None.
 
@@ -542,6 +604,17 @@ class _ModuleVerdict:
     #: says what they are: this is the one piece of the head's geometry that is
     #: safe to keep, because it never claims to be a place.
     defect_bbox_crop_px: Optional[tuple[int, int, int, int]] = None
+    #: The module's peak against the OTHER modules in its frame, from
+    #: :func:`neighbour_referenced_excess_k`. Recorded on every verdict,
+    #: alongside -- never instead of -- the head's intra-crop ``delta_t_c``.
+    #:
+    #: ⛔ IT DOES NOT MOVE severity, priority or price. Those stay on the
+    #: quantity the camera measured through the head, and swapping the
+    #: reference underneath them would silently re-tier and re-price every
+    #: existing finding. This is a second reading of the same module, published
+    #: so the gap between the two can be seen; acting on it is a separate,
+    #: deliberate decision.
+    neighbour_excess_k: Optional[float] = None
     #: Which detect-layer RGB gate flagged this crop, if any - currently only
     #: ``"ground"``. An ANNOTATION carried alongside the verdict; it is NOT the
     #: keep/drop decision, which is the returned ``reason``.
@@ -582,6 +655,11 @@ def _classify_module(
     site_id: str,
     model_version: str,
     source_type: str,
+    # ⚠️ Defaulted, unlike the keyword-only args above, because
+    # `_classify_module` is called from harnesses and tests that have no frame
+    # context. `None` means NO REFERENCE and yields `neighbour_excess_k=None`
+    # -- an absent second reading, never a zero one.
+    frame_panel_median_c: "Optional[float]" = None,
 ) -> Optional[_ModuleVerdict]:
     """Run the hotspot head over ONE module crop. ``None`` = module is fine.
 
@@ -646,6 +724,12 @@ def _classify_module(
         peak_temp_c=best.peak_temp_c,
         baseline_temp_c=best.baseline_temp_c,
         defect_bbox_crop_px=bbox,
+        # The second reading of the same module, against the rest of its frame
+        # rather than against its own interior. Measured +75% on the diode
+        # class above the 10 K gate; see the function for why, and for what it
+        # does NOT deliver.
+        neighbour_excess_k=neighbour_referenced_excess_k(
+            best.peak_temp_c, frame_panel_median_c),
     )
 
 
@@ -716,6 +800,10 @@ def _gated_module_verdict(
         site_id=site_id,
         model_version=model_version,
         source_type=source_type,
+        # Already in scope: this gate takes the frame reference for the
+        # sub-module band test. Passing it on costs nothing and is what lets
+        # every verdict carry its neighbour-referenced reading.
+        frame_panel_median_c=frame_panel_median_c,
     )
     if verdict is None:
         return None, "no_detection"
