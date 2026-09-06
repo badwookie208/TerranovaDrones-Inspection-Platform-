@@ -29,15 +29,37 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "terranova" / "backend"
+# This file lives in the BACKEND shard, not the tnv one, because it imports the
+# real pricing engine -- and `app.schemas.quote` types `customer_email` as a
+# pydantic `EmailStr`, which needs `email-validator`. The tnv shard installs a
+# deliberately narrower dependency set and does not have it, so the four tests
+# here failed there with `ImportError: email-validator is not installed` while
+# passing locally, where the backend deps happen to be present.
+BACKEND = Path(__file__).resolve().parents[1]
+ROOT = BACKEND.parents[1]
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 SCRIPT = ROOT / "docs" / "pilot-420mw" / "conversion-ask-script.md"
 
-pytestmark = pytest.mark.skipif(
-    not SCRIPT.is_file(), reason="pilot script not present")
+
+def test_the_script_this_file_guards_is_actually_present():
+    """The other tests are worthless if they cannot find the document.
+
+    🔴 THIS REPLACED A MODULE-LEVEL `skipif(not SCRIPT.is_file())`. The doc is
+    tracked in git, so the skip protected against nothing real -- but it DID
+    mean a wrong path silently skipped all four guards and reported green. That
+    is the failure path producing the value that means "fine", and it was a live
+    risk the moment this file moved between shards and every `parents[N]` index
+    in it shifted.
+
+    A missing script is now a RED test, which is the only way the absence of the
+    thing being checked can be told apart from the thing being correct.
+    """
+    assert SCRIPT.is_file(), (
+        "%s does not exist, so the pricing guards below verified NOTHING. If "
+        "the document was deliberately removed, delete this file too -- do not "
+        "let it pass vacuously." % SCRIPT)
 
 
 def _rate(mw):
@@ -138,6 +160,14 @@ def test_the_script_says_where_the_numbers_come_from():
     """A table with no cited source is how the last two copies drifted."""
     body = SCRIPT.read_text(encoding="utf-8")
     assert "pricing.py" in body
-    assert "test_pilot_script_pricing" in body, (
-        "the script must name the test that pins it, or the next editor will "
-        "not know one exists")
+    # 🔴 THE REPO-RELATIVE PATH, NOT JUST THE BARE NAME. This asserted only the
+    # substring "test_pilot_script_pricing", which the OLD path
+    # `tests/test_pilot_script_pricing.py` also contains -- so when this file
+    # moved to the backend shard, the document went on pointing at a path that
+    # no longer existed and every test here still passed. A pointer that cannot
+    # go stale-detectably is not a pointer.
+    rel = Path(__file__).resolve().relative_to(ROOT).as_posix()
+    assert rel in body.replace("\\", "/"), (
+        "the script must name the test that pins it BY ITS CURRENT PATH (%s), "
+        "or the next editor follows a dead reference. If this file moved, "
+        "update the pointer in %s." % (rel, SCRIPT.name))
