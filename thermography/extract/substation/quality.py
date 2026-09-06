@@ -42,7 +42,9 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
     "bay_id_missing",                # load_context.bay_id is empty
 
     # --- Environment ---
-    "wind_too_high",                 # > ISO_18434_MAX_WIND_M_S
+    "wind_too_high",                 # SUSTAINED wind > ISO_18434_MAX_WIND_M_S
+    "wind_gusts_above_ceiling",      # gust over the ceiling; soft, annotates
+    "wind_not_measured",             # absent reading -- NOT the same as calm
     "ambient_too_cold",              # < 0 °C — equipment may be sub-operating-temp
     "ambient_too_hot",               # > 40 °C — derate regime, severity changes
     "humidity_too_high",             # > 80% — corona detection unreliable
@@ -74,7 +76,24 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
 # severity classification may de-rate or annotate instead.
 BLOCKING_FLAGS: frozenset[str] = frozenset({
     "wind_too_high",
-    "nuc_stale",
+    # ⛔ `nuc_stale` WAS HERE AND IS DELIBERATELY NOT ANY MORE (2026-09-06,
+    # owner decision before the first real substation flight).
+    #
+    # Its age is computed from ONE mission-wide `nuc_last_done_utc` in
+    # site.toml, so it grows monotonically across the flight: everything past
+    # minute 5 of a 20-40 minute survey blocked, i.e. 75-88% of frames, or
+    # 100% if the operator recorded the pre-flight NUC time -- which is what
+    # the field name invites.
+    #
+    # The THRESHOLD was never the problem; the MODEL was. An uncooled
+    # microbolometer shutter-NUCs autonomously many times per flight and DJI
+    # does not expose per-frame NUC state, so a mission constant cannot
+    # describe it. Blocking on a quantity we cannot actually observe discarded
+    # good data and told the operator nothing true.
+    #
+    # ⚠️ It still FIRES as a soft flag: it reaches the finding and the run
+    # summary, and a run whose NUC record is genuinely stale stays visible.
+    # Re-blocking it requires a per-frame NUC signal, not a smaller number.
     "saturated",
     "rtk_lost",
     "target_emissivity_unreliable",   # cannot trust °C — block; reshoot
@@ -135,15 +154,44 @@ def check_load(load_context: Any) -> list[str]:
     return flags
 
 
-def check_wind(ambient: Any) -> Optional[str]:
-    """Return 'wind_too_high' if mean OR gust exceeds the ISO ceiling."""
+def check_wind(ambient: Any) -> "list[str]":
+    """Wind flags: the ISO ceiling on SUSTAINED wind, gusts annotated.
+
+    🔴 THE CEILING APPLIES TO SUSTAINED WIND, NOT TO GUSTS. ISO 18434-1's
+    5 m/s is a sustained-wind criterion; a gust is a transient that the
+    surface's thermal mass rides out. This function used to compare BOTH
+    against it and return the same BLOCKING flag either way.
+
+    ⛔ Measured against the shipped gates before this change: a 3.0 m/s mean
+    with a 6.0 m/s gust -- a calm day -- raised `wind_too_high`, which is in
+    :data:`BLOCKING_FLAGS`, so detect() was skipped and the run produced ZERO
+    detections. Four of five realistic Ohio-winter scenarios zeroed out this
+    way. An Ohio winter day rarely has gusts under 5 m/s, so the flight would
+    have been wasted on arrival.
+
+    ⚠️ The gust is NOT discarded. It raises `wind_gusts_above_ceiling`, which
+    is a soft flag: it propagates onto the finding and into the run summary so
+    a reviewer can see the conditions, and severity may be de-rated
+    downstream. Dropping the reading entirely would be the failure path
+    producing the value that means "fine".
+
+    ⛔ Neither reading is defaulted. An ABSENT wind measurement raises
+    `wind_not_measured` rather than passing: IEC and ISO both require wind to
+    be measured, and solar shipped a report printing "0 m/s - PASS" for
+    exactly this (#612). Zero is a calm day; absent is an unmeasured one.
+    """
+    flags: "list[str]" = []
     avg = getattr(ambient, "wind_avg_m_per_s", None)
     gust = getattr(ambient, "wind_gust_m_per_s", None)
-    if avg is not None and avg > ISO_18434_MAX_WIND_M_S:
-        return "wind_too_high"
+
+    if avg is None:
+        flags.append("wind_not_measured")
+    elif avg > ISO_18434_MAX_WIND_M_S:
+        flags.append("wind_too_high")
+
     if gust is not None and gust > ISO_18434_MAX_WIND_M_S:
-        return "wind_too_high"
-    return None
+        flags.append("wind_gusts_above_ceiling")
+    return flags
 
 
 def check_ambient_temp(ambient: Any) -> list[str]:
@@ -323,9 +371,9 @@ def collect_frame_flags(
         flags.append(rtk)
 
     # Environment
-    wind_flag = check_wind(ambient)
-    if wind_flag:
-        flags.append(wind_flag)
+    # check_wind returns a LIST now: the sustained-wind ceiling is blocking,
+    # the gust annotation and the not-measured flag are soft.
+    flags.extend(check_wind(ambient))
     flags.extend(check_ambient_temp(ambient))
     humid = check_humidity(ambient)
     if humid:
