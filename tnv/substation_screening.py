@@ -1,0 +1,259 @@
+"""A substation screening deliverable: human-confirmed triage, not a census.
+
+Third bite of the substation screening path, after
+:mod:`tnv.substation_identity` and :mod:`tnv.substation_review`.
+
+Why this exists
+---------------
+Substation's only existing deliverable is the version-gated XLSX/KML/GeoJSON
+export in :mod:`tnv.substation`, which stays in ``deliverable_unpublishable/``
+until the models are ``-prod``. That needs real data, a held-out evaluation and
+a promotion decision — so nothing reaches a customer until all three land.
+
+Solar hit the same wall and solved it with a second, narrower product: a ranked
+list every entry of which a human confirmed, carrying **no count and no dollar
+figure**. It is honest before ``-prod`` because it never claims completeness.
+This is that product for substation.
+
+⛔ THE ONE GATE THIS MUST NOT BORROW FROM SOLAR
+-----------------------------------------------
+Solar's screening deliberately BYPASSES the publishability gate — that is the
+entire point, and :mod:`tnv.screening` says so: gating on publishability would
+empty the list SILENTLY.
+
+**Substation must not bypass all of it.** The scaffold / model-stage reasons
+are claim-strength questions and screening's narrower claims answer them. The
+``nerc_cip_blocks_publish`` reason is not a claim-strength question. Shipping
+BES topology to a party not on the CIP-004-7 authorised list is a regulatory
+violation regardless of how carefully the document is worded, and no amount of
+hedging in the prose makes it lawful.
+
+So :func:`assert_cip_public` RAISES on anything that is not exactly
+``"public"``, and it runs at the write boundary where it cannot be skipped by
+building entries by hand.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional, Sequence
+
+# Reused rather than re-derived: these gates and their reasoning are already
+# argued out in tnv.screening, and a second copy would drift from the first.
+from tnv.screening import ScreeningClaimError, assert_no_money_or_count
+from tnv.substation_review import SubstationReviewItem
+
+#: The only classification that may reach a customer. "BCSI" and "CEII" block
+#: delivery by design; "unknown" is not permission, it is the absence of a
+#: decision.
+DELIVERABLE_CIP_CLASSIFICATION = "public"
+
+
+@dataclass
+class SubstationScreeningEntry:
+    """One human-confirmed finding, ready to render."""
+
+    asset_key: str
+    bay_name: Optional[str] = None
+    component_class: Optional[str] = None
+    peak_temp_c: Optional[float] = None
+    delta_t_phase_c: Optional[float] = None
+    delta_t_ambient_c: Optional[float] = None
+    severity_tier: Optional[str] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    nerc_cip_classification: Optional[str] = None
+
+    def to_row(self) -> dict:
+        return dict(self.__dict__)
+
+
+def assert_cip_public(entries: Sequence[SubstationScreeningEntry]) -> None:
+    """Raise unless EVERY entry is classified exactly ``"public"``.
+
+    ⛔ Checks for the exact string, not for "not BCSI". ``None``, ``""``,
+    ``"unknown"``, and any future classification are all refused, because the
+    safe direction here is to withhold. A gate written as a denylist would
+    silently pass every classification nobody has thought of yet.
+
+    ⚠️ Raises rather than filtering. Filtering would produce a shorter document
+    that looks complete — the operator would have no way to see that records
+    were withheld, and a substation deliverable missing its restricted findings
+    without saying so is worse than one that refuses to build.
+    """
+    for i, e in enumerate(entries):
+        cip = getattr(e, "nerc_cip_classification", None)
+        if cip != DELIVERABLE_CIP_CLASSIFICATION:
+            raise ScreeningClaimError(
+                "entry %d (%s) is classified %r, not %r. Substation imagery is "
+                "BCSI / CEII-sensitive under NERC CIP-011-3 and 18 CFR "
+                "§ 388.113; only 'public' may be delivered. This is not a "
+                "claim-strength question that a narrower document can answer — "
+                "fix the classification on the run, or do not deliver."
+                % (i, e.asset_key, cip, DELIVERABLE_CIP_CLASSIFICATION)
+            )
+
+
+def rank_confirmed(
+    items: Sequence[SubstationReviewItem],
+    adjudications: dict,
+) -> list:
+    """Keep only the findings a human confirmed, in queue order.
+
+    🔴 Only ``verdict == "confirmed"`` is eligible. An unadjudicated detection
+    has not been verified by anyone, and the entire claim of this deliverable is
+    that a human stood behind every line.
+
+    The join is on ``asset_key``, which survives a re-run;
+    :attr:`SubstationReviewItem.detection_id` deliberately is not used, because
+    it is a fresh uuid4 each run and solar measured 0 of 102 surviving.
+    """
+    out = []
+    for it in items:
+        verdict = adjudications.get(it.asset_key)
+        if not isinstance(verdict, dict):
+            continue
+        if verdict.get("verdict") != "confirmed":
+            continue
+        out.append(SubstationScreeningEntry(
+            asset_key=it.asset_key,
+            bay_name=it.bay_name,
+            component_class=it.component_class,
+            peak_temp_c=it.peak_temp_c,
+            delta_t_phase_c=it.delta_t_phase_c,
+            delta_t_ambient_c=it.delta_t_ambient_c,
+            severity_tier=it.severity_tier,
+            lat=it.lat,
+            lon=it.lon,
+            nerc_cip_classification=it.nerc_cip_classification,
+        ))
+    return out
+
+
+def render_report(
+    entries: Sequence[SubstationScreeningEntry],
+    *,
+    site_name: str,
+    flight_date: str,
+    not_looked_for: Sequence[str],
+    examined: int,
+) -> str:
+    """Render the markdown document.
+
+    ``not_looked_for`` has NO DEFAULT on purpose: a caller cannot omit the
+    disclosure by forgetting it, which is how the omission would happen.
+    """
+    if not not_looked_for:
+        raise ScreeningClaimError(
+            "not_looked_for is empty. A screening deliverable must state what "
+            "it did NOT screen for; without that the reader reasonably infers "
+            "the list is everything."
+        )
+
+    lines = [
+        "# Substation thermal screening — %s" % site_name,
+        "",
+        "Inspection date: %s" % flight_date,
+        "",
+        "## What this is",
+        "",
+        "A **prioritised triage list**. Every entry below was reviewed and",
+        "confirmed by an inspector — these are not model predictions. The list",
+        "is ordered so the entries most likely to need attention come first.",
+        "",
+        "## What this is NOT",
+        "",
+        "This is **not a complete list of the defects in this substation**, and",
+        "no total is stated anywhere in this document. It reports what was found",
+        "and verified, not everything that exists. It carries no estimate of",
+        "energy or revenue loss.",
+        "",
+        "Entries below: %d (a review depth chosen for this inspection, from %d"
+        % (len(entries), examined),
+        "candidates examined).",
+        "",
+        "## What was not looked for",
+        "",
+    ]
+    lines += ["* %s" % c for c in not_looked_for]
+    lines += ["", "## Findings", ""]
+
+    if not entries:
+        # Never rendered as a clean bill. This says how much review has
+        # happened, not that the substation is healthy.
+        lines.append("_No findings were confirmed in this review. This states "
+                     "how much review has happened; it does not state that the "
+                     "equipment is healthy._")
+        return "\n".join(lines) + "\n"
+
+    for i, e in enumerate(entries, start=1):
+        lines.append("### %d. %s" % (i, e.component_class or "unclassified"))
+        lines.append("")
+        if e.bay_name:
+            lines.append("* Bay: %s" % e.bay_name)
+        if e.severity_tier:
+            # NETA tier, stated as the tier it is -- not translated into a
+            # deadline or a dollar figure.
+            lines.append("* NETA severity tier: %s" % e.severity_tier)
+        for label, val in (("Rise over the reference phase", e.delta_t_phase_c),
+                           ("Rise over ambient", e.delta_t_ambient_c)):
+            # An absent reading is stated as absent. Printing "0.0 K" for an
+            # unmeasured rise is the failure path producing the value that
+            # means "fine" -- solar shipped that exact bug in its wind rows.
+            lines.append("* %s: %s" % (
+                label, "%.1f K" % val if isinstance(val, (int, float))
+                and not isinstance(val, bool) else "not measured"))
+        if isinstance(e.lat, (int, float)) and isinstance(e.lon, (int, float)):
+            lines.append("* Location: %.6f, %.6f" % (e.lat, e.lon))
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def write_substation_screening_export(
+    site_dir: str | Path,
+    entries: Sequence[SubstationScreeningEntry],
+    *,
+    site_name: str,
+    flight_date: str,
+    not_looked_for: Sequence[str],
+    examined: int,
+) -> Path:
+    """Write the deliverable, refusing anything it must not claim.
+
+    Three gates run here, at the write boundary, because a filter applied at
+    only one of several entry points is not a gate:
+
+    1. :func:`assert_cip_public` — regulatory, and never bypassable.
+    2. :func:`tnv.screening.assert_no_money_or_count` — no dollar figure and no
+       count reaches a row.
+    3. ``not_looked_for`` non-empty, enforced in :func:`render_report`.
+    """
+    assert_cip_public(entries)
+    assert_no_money_or_count([e.to_row() for e in entries])
+
+    site = Path(site_dir)
+    out_dir = site / "deliverable_unpublishable" / "substation_screening"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report = out_dir / "substation-screening-report.md"
+    report.write_text(
+        render_report(entries, site_name=site_name, flight_date=flight_date,
+                      not_looked_for=not_looked_for, examined=examined),
+        encoding="utf-8")
+    (out_dir / "entries.json").write_text(
+        json.dumps({
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "entries": [e.to_row() for e in entries],
+        }, indent=2), encoding="utf-8")
+    return report
+
+
+__all__ = [
+    "DELIVERABLE_CIP_CLASSIFICATION",
+    "SubstationScreeningEntry",
+    "assert_cip_public",
+    "rank_confirmed",
+    "render_report",
+    "write_substation_screening_export",
+]
