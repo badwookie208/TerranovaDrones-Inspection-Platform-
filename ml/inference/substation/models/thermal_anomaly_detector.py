@@ -100,9 +100,13 @@ def _bucket_delta_t_phase(delta_t_phase_c: float) -> Optional[str]:
 
     Returns ``"none"`` for sub-monitor magnitudes (< 1.0 °C), ``"monitor"``
     / ``"minor"`` / ``"major"`` / ``"critical"`` for the four documented
-    bins, or ``None`` only if the input is non-finite (programming error;
-    real values must always be finite by the time they reach this
-    function).
+    bins, or ``None`` when no grade can be derived -- a non-finite input, or
+    (unreachable while the table is contiguous) a value matching no bin.
+
+    ⚠️ ``None`` means UNGRADED and every caller must render it as absent.
+    It must never be widened into a default tier: this function used to fall
+    through to ``"critical"``, which turned three gaps in the table into false
+    "repair immediately" grades on the mildest real readings.
 
     The NETA table is keyed on ΔT magnitude — a negative ΔT (cooler than
     phase reference) is not in NETA's purview as a heating-defect tier,
@@ -115,11 +119,25 @@ def _bucket_delta_t_phase(delta_t_phase_c: float) -> Optional[str]:
     dt = float(abs(delta_t_phase_c))
     if dt < 1.0:
         return "none"
+    # 🔴 HALF-OPEN [lo, hi), so the bins TILE the line with no gaps. The
+    # previous form was `lo <= dt <= hi` over inclusive-inclusive bounds, which
+    # left 3.0-4.0, 14.0-15.0 and 39.0-40.0 matching nothing -- and the
+    # fall-through below returned "critical" for all of them. Measured before
+    # the fix: 3.1 K, the mildest NETA band, graded "repair immediately".
     for tier, (lo, hi) in NETA_SEVERITY_TIERS.items():
-        if lo <= dt <= hi:
+        if lo <= dt < hi:
             return tier
-    # Above critical's lo (>=40) the upper bound is +inf — but defensive.
-    return "critical"
+    # ⛔ UNREACHABLE BY CONSTRUCTION, and it must stay that way. `critical`'s
+    # upper bound is +inf and the bins are contiguous from 1.0, so every finite
+    # dt >= 1.0 matches above. Reaching here means the table has developed a
+    # gap again -- so this returns the SAFE answer (no grade) and says so,
+    # rather than silently promoting an ungraded finding to the most alarming
+    # tier. A severity nobody can derive must read as absent, not as urgent.
+    logger.error(
+        "NETA_SEVERITY_TIERS has a gap: dT_phase=%.3f K matched no tier. "
+        "Refusing to grade it rather than defaulting to 'critical' -- a "
+        "false 'repair immediately' costs more than a missing grade.", dt)
+    return None
 
 
 # --------------------------------------------------------------------------- #

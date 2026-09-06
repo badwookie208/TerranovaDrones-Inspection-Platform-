@@ -361,3 +361,91 @@ def test_cli_returns_2_when_arg_not_directory(monkeypatch, capsys, tmp_path) -> 
     not_a_dir.write_text("x")
     monkeypatch.setattr("sys.argv", ["prog", str(not_a_dir)])
     assert cli() == 2
+
+
+# ---------------------------------------------------------------------------
+# NETA tier bucketing — the gaps that graded a mild finding "repair immediately"
+# ---------------------------------------------------------------------------
+
+def test_the_NETA_bins_TILE_the_line_with_no_gaps():
+    """🔴 A LIVE FALSE-EMERGENCY BUG, latent only because the bbox above it
+    is a stub.
+
+    The bins were inclusive-inclusive with integer-looking edges — (1,3),
+    (4,14), (15,39) — leaving 3.0–4.0, 14.0–15.0 and 39.0–40.0 matching
+    nothing, and the bucketing loop's defensive fall-through returned
+    ``"critical"``. Measured on the shipped code before the fix:
+
+        ΔT_phase  3.1 K -> "critical"
+        ΔT_phase 14.5 K -> "critical"
+        ΔT_phase 39.5 K -> "critical"
+
+    3.1 K is NETA's mildest band — "possible deficiency, warrants
+    investigation". Reporting it to a utility as "repair immediately" is the
+    worst direction this table can fail in: the first false emergency burns
+    the crew's trust and every real one after it is discounted.
+    """
+    from ml.inference.substation.models.thermal_anomaly_detector import (
+        _bucket_delta_t_phase,
+    )
+
+    # The three former gaps, each now in the band a thermographer expects.
+    assert _bucket_delta_t_phase(3.1) == "monitor"
+    assert _bucket_delta_t_phase(3.9) == "monitor"
+    assert _bucket_delta_t_phase(14.5) == "minor"
+    assert _bucket_delta_t_phase(39.5) == "major"
+
+    # And nothing below the critical threshold may read as critical.
+    for dt in (1.0, 3.0, 3.1, 3.9, 4.0, 14.0, 14.9, 15.0, 39.0, 39.9):
+        assert _bucket_delta_t_phase(dt) != "critical", (
+            "%.1f K graded 'repair immediately'" % dt)
+
+
+def test_the_bin_EDGES_land_in_the_higher_band():
+    """Half-open [lo, hi): an edge belongs to the band it opens, so the bins
+    tile without overlapping. A value cannot be in two tiers at once."""
+    from ml.inference.substation.models.thermal_anomaly_detector import (
+        _bucket_delta_t_phase,
+    )
+
+    assert _bucket_delta_t_phase(1.0) == "monitor"
+    assert _bucket_delta_t_phase(4.0) == "minor"
+    assert _bucket_delta_t_phase(15.0) == "major"
+    assert _bucket_delta_t_phase(40.0) == "critical"
+    assert _bucket_delta_t_phase(0.999) == "none"
+
+
+def test_a_TABLE_GAP_yields_NO_grade_rather_than_the_worst_one(monkeypatch, caplog):
+    """⛔ THE FALL-THROUGH'S DIRECTION IS THE WHOLE POINT.
+
+    If the table ever develops a gap again, an ungradeable reading must read
+    as ABSENT, not as the most alarming tier. `None` is a severity nobody
+    could derive; `"critical"` is a claim the data does not support — and this
+    function is one bbox fix away from feeding a customer document.
+    """
+    import logging
+
+    from ml.inference.substation.models import thermal_anomaly_detector as m
+
+    monkeypatch.setattr(m, "NETA_SEVERITY_TIERS",
+                        {"monitor": (1.0, 3.0), "critical": (40.0, float("inf"))})
+    with caplog.at_level(logging.ERROR):
+        got = m._bucket_delta_t_phase(20.0)   # falls in the injected gap
+    assert got is None, "an ungradeable reading must not default to critical"
+    assert any("gap" in r.message.lower() for r in caplog.records), (
+        "a table gap must be reported, not absorbed")
+
+
+def test_the_tiers_stay_ORDERED_and_contiguous():
+    """The config is the contract. A future edit that reintroduces a gap, an
+    overlap or an out-of-order band fails here rather than in a deliverable."""
+    from ml.inference.substation.config import NETA_SEVERITY_TIERS
+
+    bounds = list(NETA_SEVERITY_TIERS.values())
+    for (lo, hi) in bounds:
+        assert lo < hi, "a band must open below it closes"
+    for (_, hi), (lo2, _) in zip(bounds, bounds[1:]):
+        assert hi == lo2, (
+            "bands must be contiguous: %.3f -> %.3f leaves a gap or overlap"
+            % (hi, lo2))
+    assert bounds[-1][1] == float("inf"), "the top band must be unbounded"

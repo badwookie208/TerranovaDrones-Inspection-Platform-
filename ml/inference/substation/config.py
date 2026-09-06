@@ -87,10 +87,31 @@ photogrammetry from ``geo/`` — out of scope for the scaffold.
 #     - whether NETA permits the cross-frame fusion at all (some utility
 #       MSAs require strict phase-only or strict ambient-only reporting).
 NETA_SEVERITY_TIERS: dict[str, tuple[float, float]] = {
-    # tier         (min_delta_t_c, max_delta_t_c)  -- see fusion note above
-    "monitor":     (1.0, 3.0),
-    "minor":       (4.0, 14.0),
-    "major":       (15.0, 39.0),
+    # tier         [min_delta_t_c, max_delta_t_c)  -- see fusion note above
+    #
+    # 🔴 HALF-OPEN AND CONTIGUOUS, and that is a CORRECTNESS FIX, not a
+    # tidy-up. These bounds used to be inclusive-inclusive with integer-looking
+    # edges -- (1.0, 3.0), (4.0, 14.0), (15.0, 39.0) -- which left real gaps at
+    # 3.0-4.0, 14.0-15.0 and 39.0-40.0. A ΔT landing in a gap matched no tier
+    # and fell through the bucketing loop to its defensive `return "critical"`.
+    #
+    # Measured on the shipped code before this fix:
+    #
+    #     ΔT_phase 3.1 K  -> "critical"      (NETA's mildest band)
+    #     ΔT_phase 14.5 K -> "critical"
+    #     ΔT_phase 39.5 K -> "critical"
+    #
+    # 3.1 K is "possible deficiency, warrants investigation". Reporting it as
+    # "repair immediately" to a utility is the worst direction this table can
+    # fail in: it burns a crew's trust on the first false emergency, and every
+    # subsequent real one is discounted.
+    #
+    # ⚠️ It is LATENT today only because `_polygon_pixel_bbox` is a stub, so
+    # `severity_tier` is never reached. It ARMS the moment that is fixed --
+    # which is exactly when someone will be looking at the bbox, not here.
+    "monitor":     (1.0, 4.0),
+    "minor":       (4.0, 15.0),
+    "major":       (15.0, 40.0),
     "critical":    (40.0, float("inf")),
 }
 """Cross-frame fused thermal severity bins. NOT a direct quote of NETA
