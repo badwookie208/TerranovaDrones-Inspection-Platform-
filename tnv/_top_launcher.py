@@ -161,6 +161,14 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv screening <site-dir>",
         walkthrough="docs/scoping/screening-product-2026-08-22.md",
     ),
+    _Entry(
+        name="substation-screening",
+        category="Deliver",
+        summary="Substation human-confirmed triage export (NERC CIP gated)",
+        next_cmd=("python -m tnv substation-screening <site-dir> "
+                  "--not-looked-for '<class>'"),
+        walkthrough="docs/scoping/substation-path-to-deliverable-2026-09-06.md",
+    ),
 )
 
 
@@ -185,6 +193,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "shadow":          ("tnv.shadow_runner",       "cli"),
     "run":             ("tnv.run_pipeline",        "cli"),
     "pair-check":      ("tnv.pair_check",          "cli"),
+    "substation-screening": ("tnv.substation_screening", "cli"),
 }
 
 

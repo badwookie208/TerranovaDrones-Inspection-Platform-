@@ -40,6 +40,7 @@ tool; this page is the map across all of them.
 | 4. Run pipeline | New Inspection → Process (gated until Submit) | `tnv detect <site_dir>` *(solar)* / `tnv substation <site_dir>`; or `tnv run <site_dir>` *(one-command: ingest audit → detect → analyze → report)* | [how-to-run.md](how-to-run.md) |
 | 5. Deliver + audit | New Inspection → Deliver; Audit log tab for queries | `tnv customer-pdf <site_dir>` then `tnv delivery <site_dir>`; query via `tnv audit-dashboard` or `tnv dashboard` | [audit-dashboard.md](audit-dashboard.md) |
 | 5b. Screening export *(when the run is not publishable)* | — CLI only | `tnv screening <site_dir>` | [screening-product-2026-08-22.md](../scoping/screening-product-2026-08-22.md) |
+| 5c. Substation screening export *(when the run is not publishable)* | — CLI only | `tnv substation-screening <site_dir> --not-looked-for '<class>'` | [substation-path-to-deliverable-2026-09-06.md](../scoping/substation-path-to-deliverable-2026-09-06.md) |
 
 > **GUI panel column** names each phase's sub-panel in the operator
 > GUI's left-rail navigation. The GUI bundles intake panels behind
@@ -460,6 +461,31 @@ Writes `deliverable_unpublishable/screening/`. Every entry was confirmed by an
 inspector; the document states **no count and no dollar figure**, and lists the
 fault classes that were not screened for. It is deliberately kept out of
 `deliverable/` and out of the customer portal.
+
+### The substation form
+
+Substation runs have their own review queue and export, because a substation
+finding is keyed to a physical component rather than a module grid:
+
+```powershell
+tnv substation-screening sites\<site-id> --not-looked-for "Partial discharge / corona"
+```
+
+Writes `deliverable_unpublishable/substation_screening/`. It captures the
+review queue, joins your verdicts, and renders the report in one step.
+
+Three things it will refuse to do, each on purpose:
+
+* **`--not-looked-for` is required** (exit 2). Without the disclosure a reader
+  reasonably infers the list is everything.
+* **Nothing is written when no finding has been confirmed** (exit 1). That
+  states how much review has happened — it does **not** say the equipment is
+  healthy, and no file is produced that could be mistaken for a clean bill.
+* **Anything not classified exactly `public` is refused outright.** Substation
+  imagery is BCSI / CEII-sensitive under NERC CIP-011-3; `BCSI`, `CEII` and
+  `unknown` all block, and the export raises rather than quietly dropping the
+  restricted rows — a short document that looks complete is worse than one that
+  will not build. Set `nerc_cip_classification` deliberately in `site.toml`.
 
 Status + audit (operator JSONL — per-site files under
 `<site_dir>/analysis/audit_log.jsonl`):

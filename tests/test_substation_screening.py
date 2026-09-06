@@ -219,3 +219,67 @@ def test_the_export_lands_under_deliverable_unpublishable(tmp_path):
         not_looked_for=NOT_LOOKED_FOR, examined=1)
     rel = out.relative_to(tmp_path).as_posix()
     assert rel.startswith("deliverable_unpublishable/substation_screening/")
+
+
+# --------------------------------------------------------------------------
+# The CLI -- because a module an operator cannot invoke is not delivered
+# --------------------------------------------------------------------------
+
+def _seed(site, verdicts=True):
+    (site / "analysis").mkdir(parents=True, exist_ok=True)
+    d = {
+        "detection_id": "u1", "bay_id": "Bay 4", "bay_name": "Bay 4",
+        "component_class": "breaker", "component_material": "painted_steel",
+        "centroid_lat": 32.1199, "centroid_lon": -102.5346,
+        "peak_temp_c": 82.9, "delta_t_phase_c": 57.9, "delta_t_ambient_c": 57.9,
+        "severity_tier": "critical", "confidence": 0.94,
+        "model_version": "component_classifier-0.2.0-candidate",
+        "head_key": "thermal_anomaly", "nerc_cip_classification": "public",
+    }
+    (site / "analysis" / "substation_detections.json").write_text(
+        json.dumps([d]), encoding="utf-8")
+    (site / "analysis" / "substation_summary.json").write_text(
+        json.dumps({"site_id": "sub-1", "unpublishable_reasons": []}),
+        encoding="utf-8")
+    if verdicts:
+        from tnv.substation_review import (
+            REVIEW_QUEUE_DIRNAME, capture_substation_review_queue)
+        q = capture_substation_review_queue(site)
+        rq = site / REVIEW_QUEUE_DIRNAME
+        rq.mkdir(parents=True, exist_ok=True)
+        (rq / "substation_adjudications.json").write_text(
+            json.dumps({"adjudications": {
+                q.items[0].asset_key: {"verdict": "confirmed"}}}),
+            encoding="utf-8")
+
+
+def test_cli_writes_a_deliverable(tmp_path):
+    from tnv.substation_screening import cli
+    _seed(tmp_path)
+    assert cli([str(tmp_path), "--not-looked-for", "corona"]) == 0
+    assert (tmp_path / "deliverable_unpublishable" / "substation_screening"
+            / "substation-screening-report.md").is_file()
+
+
+def test_cli_REFUSES_without_the_not_looked_for_disclosure(tmp_path):
+    """Exit 2, and nothing written."""
+    from tnv.substation_screening import cli
+    _seed(tmp_path)
+    assert cli([str(tmp_path)]) == 2
+    assert not (tmp_path / "deliverable_unpublishable").exists()
+
+
+def test_cli_with_no_confirmations_writes_NOTHING_and_exits_1(tmp_path):
+    """Not an error, and emphatically not a clean bill."""
+    from tnv.substation_screening import cli
+    _seed(tmp_path, verdicts=False)
+    assert cli([str(tmp_path), "--not-looked-for", "corona"]) == 1
+    assert not (tmp_path / "deliverable_unpublishable").exists()
+
+
+def test_the_command_is_reachable_from_the_top_level_launcher():
+    """A module an operator cannot invoke has not been delivered."""
+    from tnv._top_launcher import _DELEGATIONS, _TOP_TABLE
+    assert _DELEGATIONS["substation-screening"] == (
+        "tnv.substation_screening", "cli")
+    assert any(e.name == "substation-screening" for e in _TOP_TABLE)
