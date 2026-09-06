@@ -593,3 +593,43 @@ def test_json_output_is_JSON_and_carries_ok(tmp_path, capsys, monkeypatch):
     assert {r["name"] for r in rows} == set(C._EXPECTED_CLAIMS)
     for r in rows:
         assert r["ok"] is (r["status"] == HOLDS)
+
+
+def test_the_unstamped_claim_says_WHICH_failure_it_is(tmp_path):
+    """🔴 The two fates of an unstamped verdict are OPPOSITES, and this
+    message used to assert the wrong one.
+
+    `grid_join_decision` returns UNGATED only when NEITHER side carries a
+    version. Once the run is stamped, an unstamped verdict is STALE and
+    REFUSED. The claim said "admitted UNGATED" unconditionally — naming the
+    DANGEROUS failure (a silent join onto glass nobody checked) while the SAFE
+    one (the label is simply absent) was what actually happened.
+
+    Opposite consequence, opposite remedy: an ungated join needs the run
+    stamped; a refused one needs the verdict re-keyed by position. A reader
+    following the wrong branch fixes a problem they do not have.
+    """
+    site = tmp_path / "s"
+    (site / "review_queue").mkdir(parents=True)
+    (site / "review_queue" / "adjudications.json").write_text(json.dumps(
+        {"adjudications": {"k": {"verdict": "confirmed", "module_id": "f:r0m0"}}}),
+        encoding="utf-8")
+
+    # No site.toml ⇒ the current grid cannot be resolved ⇒ UNGATED, admitted.
+    r = {x.name: x for x in check_all(site)}["labels_carry_their_grid"]
+    assert r.status == REFUTED
+    assert r.evidence["unstamped_consequence"] == "ungated_admitted"
+    assert "UNGATED" in r.detail
+
+    # A resolvable current grid ⇒ the join is REFUSED, not admitted.
+    (site / "site.toml").write_text(
+        "[array]\nmodule_width_m = 1.002\nmodule_length_m = 2.008\n",
+        encoding="utf-8")
+    r2 = {x.name: x for x in check_all(site)}["labels_carry_their_grid"]
+    assert r2.status == REFUTED
+    assert r2.evidence["unstamped_consequence"] == "refused", (
+        "a stamped run REFUSES an unstamped verdict; it does not admit it")
+    assert "REFUSED" in r2.detail
+    assert "UNGATED" not in r2.detail, (
+        "naming the dangerous failure while the safe one is happening sends "
+        "the reader to fix the wrong thing")

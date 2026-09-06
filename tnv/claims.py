@@ -471,10 +471,22 @@ def _gate_below_physics(site: Path) -> ClaimResult:
 @claim("labels_carry_their_grid",
        "every adjudication records the crop grid its module_id belongs to")
 def _labels_carry_grid(site: Path) -> ClaimResult:
-    """🔴 `module_id` is a POSITION IN A GRID and means nothing without it. An
-    unstamped verdict is admitted UNGATED — the guard cannot run, and "no
-    verdicts refused" reads as "the grids agree" when it means "nobody asked".
-    Measured 2026-09-01: 622 of 1,277 in exactly that state."""
+    """🔴 `module_id` is a POSITION IN A GRID and means nothing without it.
+
+    An unstamped verdict has one of TWO fates and they are opposites:
+
+    * the current run is **also** unstamped ⇒ the join is admitted **UNGATED**,
+      the guard cannot run, and "no verdicts refused" reads as "the grids agree"
+      when it means "nobody asked". Measured 2026-09-01: 622 of 1,277.
+    * the current run **is** stamped ⇒ the join is **REFUSED**, and the label is
+      absent from the deliverable rather than silently wrong. Measured
+      2026-09-06 after a re-detect: 22 of 1,529, of which 5 resolve to a module
+      and are refused.
+
+    ⚠️ The detail this claim emits must say WHICH, because they have opposite
+    consequences and opposite remedies. Stating the dangerous one while the safe
+    one is happening sends the reader to fix a problem they do not have.
+    """
     import tomllib
     p = site / "review_queue" / "adjudications.json"
     if not p.is_file():
@@ -516,11 +528,35 @@ def _labels_carry_grid(site: Path) -> ClaimResult:
         return ClaimResult("labels_carry_their_grid", UNKNOWN,
                            "no verdict carries a module_id", ev)
     if bare:
+        # 🔴 WHICH FAILURE IT IS DEPENDS ON THE *CURRENT* RUN, and the two are
+        # opposites. `grid_join_decision` returns UNGATED only when NEITHER
+        # side carries a version; once the run is stamped, an unstamped verdict
+        # is STALE and REFUSED.
+        #
+        # ⛔ This message asserted "admitted UNGATED" unconditionally, and by
+        # 2026-09-06 that was false on the only real corpus: block 087's
+        # detections carry a stamp, so its 22 unstamped verdicts are REFUSED,
+        # not admitted. The claim was naming the DANGEROUS failure (silent
+        # wrong joins) while the SAFE one (lost labels) was happening --
+        # opposite consequence, opposite remedy, and the reader is sent to fix
+        # the wrong thing. Measured the same day: the grid those verdicts were
+        # recorded against really had moved (median 7.8 px, p95 64 px), so the
+        # refusal is correct and re-keying, not stamping, is the recovery.
+        ungated = current is None
+        ev["unstamped_consequence"] = "ungated_admitted" if ungated else "refused"
         return ClaimResult(
             "labels_carry_their_grid", REFUTED,
             f"{len(bare)} of {len(with_mod)} verdicts carry a module_id with no "
-            "crop_grid_version -- those joins are admitted UNGATED. Run "
-            "scripts/rekey_adjudications_to_new_grid.py --apply", ev)
+            "crop_grid_version, so the guard has nothing to compare. " + (
+                "This run is ALSO unstamped, so those joins are admitted "
+                "UNGATED -- silently, onto glass nobody checked. Re-run detect "
+                "to stamp the run, then "
+                if ungated else
+                "This run IS stamped, so those joins are REFUSED and those "
+                "labels are absent from the deliverable rather than wrong. "
+                "Recover them by POSITION -- their frame-space polygons did "
+                "not move even though the grid did: "
+            ) + "scripts/rekey_adjudications_to_new_grid.py --apply", ev)
     if current is None:
         return ClaimResult(
             "labels_carry_their_grid", UNKNOWN,

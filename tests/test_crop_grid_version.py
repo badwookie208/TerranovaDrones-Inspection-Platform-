@@ -463,5 +463,21 @@ def test_the_wholesale_refusal_does_not_dead_end_the_operator():
     from tnv import verdicts
 
     src = inspect.getsource(verdicts)
-    assert "helps ONLY" in src and "RE-ADJUDICATED" in src, (
-        "the refusal offers a remedy that cannot work on a version MISMATCH")
+    # ⚠️ Sharpened 2026-09-06. The message previously led with the backfill
+    # and left the reader to infer it would not fire. Measured on block 087
+    # after a re-detect: the common case is a verdict with NO recorded version
+    # AND a module_id already present, where the backfill is idempotent and
+    # reports 0 stamped. So the message now says that outright and names the
+    # remedy that DOES work — re-keying by position, because the frame-space
+    # polygon did not move even though the grid did.
+    assert "will NOT help" in src, (
+        "the message must say the backfill cannot fix the common case, not "
+        "leave the operator to discover it by running it")
+    assert "rekey_adjudications_to_new_grid.py" in src, (
+        "it must name a remedy that can actually fire")
+    assert "RE-ADJUDICATED" in src, (
+        "and the one case that genuinely needs re-adjudication must survive")
+    # 🔑 And it must say which DIRECTION the failure runs: a refused verdict is
+    # absent, not wrong. Reading "REFUSED" as data corruption is what sends an
+    # operator to re-adjudicate 1,500 labels that are fine.
+    assert "SAFE DIRECTION" in src

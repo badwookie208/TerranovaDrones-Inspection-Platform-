@@ -597,15 +597,19 @@ def apply_verdicts(
         )
         how = logger.error if overlay.stale_grid_wholesale else logger.warning
         how(
-            "%d of %d operator verdict(s) were REFUSED: recorded against a "
-            "different crop grid, and module_id is a position in a grid so the "
-            "same key names different modules across a re-key.%s "
-            "REMEDY: scripts/backfill_adjudication_module_ids.py helps ONLY "
-            "verdicts carrying no version yet - it is idempotent and will not "
-            "touch one already stamped. Where both versions are present and "
-            "DIFFER, the grid genuinely moved and the verdicts must be "
-            "RE-ADJUDICATED; running the backfill will report 0 stamped and "
-            "change nothing. They are NOT in this deliverable.",
+            "%d of %d operator verdict(s) were REFUSED: their recorded crop "
+            "grid is not this run's, and module_id is a position in a grid so "
+            "the same key names different modules across a re-key.%s "
+            "⚠️ REFUSED IS THE SAFE DIRECTION -- the label is ABSENT from the "
+            "deliverable, not attached to the wrong glass. "
+            "REMEDY depends on which case this is. A verdict recorded with NO "
+            "version is the common one and the backfill will NOT help it "
+            "(it only fills a MISSING module_id, so it reports 0 stamped and "
+            "changes nothing); recover those by POSITION with "
+            "scripts/rekey_adjudications_to_new_grid.py --apply, which re-maps "
+            "the frame-space polygon that did not move. Only where both "
+            "versions are present and DIFFER must the verdicts be "
+            "RE-ADJUDICATED.",
             overlay.skipped_stale_grid, overlay.loaded,
             " EVERY verdict was refused - this deliverable carries NO operator "
             "judgements at all." if overlay.stale_grid_wholesale else "",
