@@ -219,7 +219,7 @@ here had already refuted two weeks earlier.
 
 ## ❔ No parsed status
 
-- [`substation-is-data-blocked-2026-09-06.md`](substation-is-data-blocked-2026-09-06.md) — **Substation is DATA-blocked, not code-blocked (2026-09-06)**
+- [`substation-path-to-deliverable-2026-09-06.md`](substation-path-to-deliverable-2026-09-06.md) — **Substation: what actually stands between it and a deliverable (2026-09-06)**
 - [`flight-capture-checklist-2026-08-25.md`](flight-capture-checklist-2026-08-25.md) — **Capture checklist — Permian block 087, Tuesday 2026-08-25**
   - planned. Every clause below is quoted from thermography/extract/solar/rjpeg.py, which is the authority — if this disagrees with it, that file wins.
 - [`submodule-emitter-dead-path-2026-08-25.md`](submodule-emitter-dead-path-2026-08-25.md) — **The sub-string emitter has never constructed a record**
