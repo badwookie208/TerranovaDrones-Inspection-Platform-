@@ -262,6 +262,27 @@ def extract_thermal_frame(
         if nuc_age is not None:
             cal["nuc_age_seconds_at_capture"] = nuc_age
         cal["assumed_emissivity_table_id"] = assumed_em_table_id
+        # 🔴 STAMP THE VALUE ACTUALLY APPLIED, not the one the operator typed.
+        # `cal` starts as a copy of the site.toml calibration block, which
+        # carries an operator-facing `assumed_emissivity_value` that this
+        # extractor IGNORES -- inversion uses
+        # DEFAULT_UNIFORM_EMISSIVITY[assumed_em_table_id] (line ~208).
+        #
+        # `ml.inference.substation.detect._resolve_assumed_emissivity` reads
+        # `calibration["assumed_emissivity_value"]` FIRST and the provenance
+        # record second, so without this line it reversed the operator's
+        # number while the extractor had applied the table's. On the shipped
+        # fixture that is 0.85 reversed against 0.90 applied.
+        #
+        # ⛔ Measured error, painted_steel (eps 0.95), before this line:
+        #     apparent 30 C -> 21.69 vs 25.93 correct   (-4.24 K)
+        #     apparent 60 C -> 50.86 vs 55.53           (-4.66 K)
+        #     apparent 90 C -> 80.04 vs 85.12           (-5.08 K)
+        # Every absolute temperature and every delta_t_ambient_c read COOL --
+        # the direction that HIDES faults -- by more than the whole width of
+        # NETA's 1-3 K "possible deficiency" investigation band. It largely
+        # cancels on delta_t_phase_c, since both peaks shift together.
+        cal["assumed_emissivity_value"] = assumed_em_value
 
         # --- Quality flags ---
         flags = quality.collect_frame_flags(
