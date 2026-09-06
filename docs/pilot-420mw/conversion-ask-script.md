@@ -69,7 +69,7 @@ app/api/v1/quotes.py` already records the first: *"The quote form used to
 compute this in TypeScript from its own copy of [the rates] … displayed $1,200
 against a backend that bills $17,050."* That copy was deleted from the app and
 left standing in this human-facing document. **The numbers below are now pinned
-against the engine by `tests/test_pilot_script_pricing.py`** — a table here that
+against the engine by `terranova/backend/tests/test_pilot_script_pricing.py`** — a table here that
 drifts from `pricing.py` fails CI.
 
 | Component | Rate | 420 MW site |
