@@ -109,14 +109,28 @@ def _bucket_delta_t_phase(delta_t_phase_c: float) -> Optional[str]:
     "repair immediately" grades on the mildest real readings.
 
     The NETA table is keyed on ΔT magnitude — a negative ΔT (cooler than
-    phase reference) is not in NETA's purview as a heating-defect tier,
-    but a sign-flipped cooling defect (oil starvation, bypass damping)
-    can still be material; we tier on absolute value here and let the
-    review UI flag the sign downstream.
+    phase reference) is not in NETA's purview as a heating-defect tier.
+
+    ⛔ A NEGATIVE dT IS NOT GRADED. This used to tier on ``abs()``, with the
+    rationale that a sign-flipped cooling defect (oil starvation, bypass
+    damping) can still be material. That rationale does not survive contact
+    with the reference: every component except the hottest has a negative dT
+    under the old ``max(peers)`` reference, and every component except the
+    coolest would under a ``min(peers)`` one. Grading the magnitude therefore
+    turned the ordinary spread of a healthy bay into findings, and -- paired
+    with the old reference -- graded components sitting AT AMBIENT as
+    ``critical``.
+
+    A genuine cooling anomaly is a different measurement against a different
+    reference, and it needs its own path rather than a shared absolute value.
+    The signed ``delta_t_phase_c`` is still recorded on the detection, so
+    nothing is lost for a future cooling check.
     """
     if not np.isfinite(delta_t_phase_c):
         return None
-    dt = float(abs(delta_t_phase_c))
+    dt = float(delta_t_phase_c)
+    if dt < 0.0:
+        return "none"
     if dt < 1.0:
         return "none"
     # 🔴 HALF-OPEN [lo, hi), so the bins TILE the line with no gaps. The
@@ -177,6 +191,37 @@ def _two_pass_correct_temperature_c(
 # --------------------------------------------------------------------------- #
 
 
+def phase_reference_c(
+    peaks: "list[float]", index: int
+) -> "Optional[float]":
+    """The NETA phase reference for ``peaks[index]``: its COOLEST same-class peer.
+
+    ⛔ COOLEST, not hottest. NETA phase comparison prices a suspect against a
+    NORMAL sibling. Referencing the hottest peer inverts the whole grading —
+    measured at ambient 25 °C, phases of 25 / 88 / 90 °C graded the two
+    components running +63 K and +65 K over ambient as ``monitor`` (the mildest
+    band) and the healthy phase as ``critical``.
+
+    ⛔ SELF IS EXCLUDED BY INDEX, NEVER BY VALUE. Excluding with
+    ``p != peak`` deletes every peer that happens to share a temperature, and
+    when all components were priced off one shared pixel window that was ALL of
+    them — producing ``None`` here on 100% of detections and surfacing as "no
+    same-class peer in frame", a plausible and entirely false reason.
+
+    Returns ``None`` when there is no peer at all, which is the genuine
+    single-component case and must stay distinguishable from the above.
+
+    This lives outside :meth:`ThermalAnomalyDetector.predict` so it can be
+    tested directly. Mirroring it in a test helper instead would leave the
+    shipped choice of reference unverified — a mutation restoring
+    ``max(peers)`` passed a test suite that re-implemented the rule.
+    """
+    peers = [p for j, p in enumerate(peaks) if j != index]
+    if not peers:
+        return None
+    return float(min(peers))
+
+
 def _polygon_pixel_bbox(
     polygon: Any, image_hw: tuple[int, int]
 ) -> Optional[tuple[int, int, int, int]]:
@@ -190,31 +235,47 @@ def _polygon_pixel_bbox(
     the polygon's own bounds-in-degrees and the assumption that the
     pixel grid spans those bounds 1:1.
 
-    This is a HOLD until ``geo/`` provides the inverse projector. For the
-    scaffold's purposes it returns the central rectangle of the array
-    when geometry projection back is ambiguous, which is honest about
-    the scaffold's limits.
+    🔴 RETURNS ``None`` UNCONDITIONALLY. There is no inverse projector yet, so
+    there is no honest way to say which pixels belong to a component.
+
+    ⛔ WHAT THIS REPLACED, AND WHY IT WAS DANGEROUS. Until 2026-09-06 this
+    function ignored the polygon and returned a fixed rectangle centred on the
+    array (``cr = h // 2; cc = w // 2``, half-width ``min(h, w) // 8``). It
+    took ``polygon.bounds`` only to decide not to return ``None``. So every
+    component in a frame was priced off the SAME central window, and the
+    caller's ``bbox is None`` skip branch could never fire.
+
+    Measured on a 640x640 synthetic scene with one planted 65 K fault
+    (true peak 90.0 °C over 25.0 °C ambient):
+
+        fault position        reported peak_temp_c    delta_t_ambient_c
+        at the frame centre         82.9 °C                57.9 K
+        top-left corner             27.0 °C                 2.0 K
+        bottom-right corner         27.0 °C                 2.0 K
+
+    A real fault anywhere but the middle of the frame read as ambient, and
+    three wildly different polygons all returned the identical bbox
+    ``(240, 240, 400, 400)``.
+
+    ⚠️ It did not fail. It produced a WELL-FORMED, PLAUSIBLE temperature for
+    every component, which then flowed into ``peak_temp_c``,
+    ``delta_t_ambient_c`` and the NETA ``severity_tier`` — and, since
+    2026-09-06, into a human-confirmed customer deliverable whose whole claim
+    is that an inspector stood behind every line. An inspector looking at a
+    crop cannot see that the number came from the middle of the frame.
+
+    Returning ``None`` costs the temperature fields until ``geo/`` lands the
+    inverse projector. That is the correct trade: the caller already skips
+    cleanly, and the screening renderer already prints "not measured" rather
+    than a zero. An absent reading is honest; a fabricated one is not.
     """
-    h, w = image_hw
     if polygon is None:
         return None
-    try:
-        minx, miny, maxx, maxy = polygon.bounds
-    except Exception:
-        return None
-    # In the scaffold we don't have an inverse projector; centre the bbox
-    # at the image centre and let the downstream picker pull the global
-    # max from a slab around centre. Real implementation would invert the
-    # WGS84 bounds back to pixel coords via the affine geotransform OR the
-    # per-frame pose. Acknowledged-stub.
-    cr = h // 2
-    cc = w // 2
-    half = max(8, min(h, w) // 8)
-    r0 = max(cr - half, 0)
-    c0 = max(cc - half, 0)
-    r1 = min(cr + half, h)
-    c1 = min(cc + half, w)
-    return (int(r0), int(c0), int(r1), int(c1))
+    # ⛔ Do NOT restore a centre-of-frame fallback here. The value that made
+    # the old version dangerous was not its imprecision -- it was that it
+    # always returned something, so no downstream check could tell "we could
+    # not locate this component" from "we located it and it is cool".
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -379,20 +440,49 @@ class ThermalAnomalyDetector:
         # candidate component, the next-highest peak among OTHER components
         # of the SAME class in this extraction. If no same-class peer
         # exists, phase reference is None and the tier is None.
-        same_class_peaks: dict[str, list[float]] = {}
-        for comp_det, peak_corrected, _peak_assumed, _mat in per_component_peaks:
-            same_class_peaks.setdefault(comp_det.component_class, []).append(
-                peak_corrected
-            )
+        # 🔴 INDEXED, so a component can be excluded from its own peer set by
+        # POSITION rather than by value. The previous form filtered with
+        # `p != peak_corrected`, which removes every peer that happens to share
+        # a temperature -- and when all components were priced off one shared
+        # pixel window (the old `_polygon_pixel_bbox`), that was ALL of them.
+        # The result was `phase_ref = None` on 100% of detections, reported as
+        # "no same-class peer in frame": a plausible, entirely false reason.
+        same_class_idx: dict[str, list[int]] = {}
+        for i, (comp_det, _pc, _pa, _mat) in enumerate(per_component_peaks):
+            same_class_idx.setdefault(comp_det.component_class, []).append(i)
 
         detections: list[SubstationDetection] = []
 
-        for comp_det, peak_corrected, peak_assumed, material in per_component_peaks:
+        for i, (comp_det, peak_corrected, peak_assumed, material) in enumerate(
+                per_component_peaks):
             klass = comp_det.component_class
-            peers = [p for p in same_class_peaks.get(klass, []) if p != peak_corrected]
-            if peers:
-                # The single highest peer is the phase reference candidate.
-                phase_ref = float(max(peers))
+            cohort = same_class_idx.get(klass, [])
+            phase_ref = phase_reference_c(
+                [per_component_peaks[j][1] for j in cohort],
+                cohort.index(i),
+            )
+            if phase_ref is not None:
+                # 🔴 THE COOLEST SAME-CLASS PEER IS THE REFERENCE, NOT THE
+                # HOTTEST. NETA phase comparison prices a suspect against a
+                # NORMAL sibling; `max(peers)` prices it against the worst one.
+                #
+                # ⛔ Measured consequence of the old `max(peers)` + `abs(dT)`
+                # pairing, ambient 25 °C:
+                #
+                #   phases 25 / 26 / 90  -> THREE `critical` findings, two of
+                #       them on hardware sitting at ambient.
+                #   phases 25 / 88 / 90  -> the two components running +63 K
+                #       and +65 K over ambient graded `monitor`, the MILDEST
+                #       band, while the healthy phase graded `critical`.
+                #       A shared-bus fault and a load imbalance both look like
+                #       this, and both are common.
+                #   phases 25 / 26 / 27  -> three `monitor` findings on a
+                #       clean bay.
+                #
+                # With the coolest peer as reference all three read correctly:
+                # one fault -> one `critical` on the faulted phase; two faults
+                # -> two `critical`; a healthy bay -> nothing above `monitor`
+                # for a 2 K spread, which is where NETA puts it.
                 delta_t_phase = float(peak_corrected - phase_ref)
             else:
                 phase_ref = None

@@ -67,8 +67,43 @@ class SubstationScreeningEntry:
     lon: Optional[float] = None
     nerc_cip_classification: Optional[str] = None
 
-    def to_row(self) -> dict:
-        return dict(self.__dict__)
+    def to_row(self, *, salt: Optional[str] = None) -> dict:
+        """The row as it is written to ``entries.json``.
+
+        🔴 ``asset_key`` IS NOT EMITTED. It is
+        ``"{bay_id}|{component_class}|{lat:.6f}|{lon:.6f}"`` — the bay
+        designation and a ~0.11 m coordinate, concatenated into one string.
+        Emitting it put BES topology into the customer file **immediately below
+        the fields designed to redact it**: ``redact_metadata_keys`` removes
+        top-level keys by exact name and ``coordinate_precision_m`` rounds
+        ``lat``/``lon``, and neither can see inside a composite string. Masking
+        would have reported success while the same information shipped intact
+        two lines down.
+
+        ⚠️ Verified in a real export before this change: ``bay_name`` and
+        ``asset_key`` both carried ``"Bay 4 / 138kV / Breaker 4-3"``, and
+        ``asset_key`` also carried ``32.119900|-102.534600``.
+
+        In its place goes ``finding_ref`` — :func:`tnv.masking.pseudonymise` of
+        the asset key, a 12-hex-character handle. It is stable for a given
+        ``salt``, so a customer can quote a reference back and the operator can
+        resolve it against the queue, which keeps the real key. Rotating the
+        salt per delivery makes references unlinkable across exports, which is
+        what ``sites/example-substation-*/site.toml`` already prescribes for
+        this data.
+
+        ⛔ Without a salt the reference is omitted entirely rather than
+        defaulting to an unsalted hash. An unsalted hash of a low-entropy key
+        is reversible by anyone who can guess bay names and coordinates — a
+        few thousand guesses — so it would look like protection while providing
+        none.
+        """
+        from tnv.masking import pseudonymise
+
+        row = {k: v for k, v in self.__dict__.items() if k != "asset_key"}
+        if salt:
+            row["finding_ref"] = pseudonymise(self.asset_key, salt=salt)
+        return row
 
 
 def assert_cip_public(entries: Sequence[SubstationScreeningEntry]) -> None:
@@ -220,6 +255,7 @@ def write_substation_screening_export(
     flight_date: str,
     not_looked_for: Sequence[str],
     examined: int,
+    delivery_salt: Optional[str] = None,
 ) -> Path:
     """Write the deliverable, refusing anything it must not claim.
 
@@ -232,7 +268,10 @@ def write_substation_screening_export(
     3. ``not_looked_for`` non-empty, enforced in :func:`render_report`.
     """
     assert_cip_public(entries)
-    assert_no_money_or_count([e.to_row() for e in entries])
+    # ⚠️ The money/count gate runs over the FULL row, salt included, so a
+    # forbidden field cannot slip through by being present only in the
+    # un-pseudonymised form.
+    assert_no_money_or_count([e.to_row(salt=delivery_salt) for e in entries])
 
     site = Path(site_dir)
     out_dir = site / "deliverable_unpublishable" / "substation_screening"
@@ -245,7 +284,7 @@ def write_substation_screening_export(
     (out_dir / "entries.json").write_text(
         json.dumps({
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-            "entries": [e.to_row() for e in entries],
+            "entries": [e.to_row(salt=delivery_salt) for e in entries],
         }, indent=2), encoding="utf-8")
     return report
 
@@ -280,6 +319,12 @@ def cli(argv: Optional[Sequence[str]] = None) -> int:
         help="A class this inspection did NOT screen for. Repeatable, and "
              "REQUIRED: without it the reader infers the list is everything.")
     ap.add_argument("--max-items", type=int, default=None)
+    ap.add_argument(
+        "--delivery-salt", default=None, metavar="SALT",
+        help="Per-delivery salt for the opaque finding_ref. ROTATE IT PER "
+             "RECIPIENT: the same salt makes references linkable across "
+             "exports. Without it no reference is emitted at all, because an "
+             "unsalted hash of a bay name plus coordinates is guessable.")
     args = ap.parse_args(argv)
 
     site = Path(args.site_dir)
@@ -306,6 +351,7 @@ def cli(argv: Optional[Sequence[str]] = None) -> int:
         flight_date=args.flight_date,
         not_looked_for=args.not_looked_for,
         examined=queue.total_flagged,
+        delivery_salt=args.delivery_salt,
     )
     print(out)
     return 0

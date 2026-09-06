@@ -106,9 +106,19 @@ NETA_SEVERITY_TIERS: dict[str, tuple[float, float]] = {
     # fail in: it burns a crew's trust on the first false emergency, and every
     # subsequent real one is discounted.
     #
-    # ⚠️ It is LATENT today only because `_polygon_pixel_bbox` is a stub, so
-    # `severity_tier` is never reached. It ARMS the moment that is fixed --
-    # which is exactly when someone will be looking at the bbox, not here.
+    # ⚠️ I wrote here on 2026-09-06 that this was "LATENT today only because
+    # `_polygon_pixel_bbox` is a stub, so `severity_tier` is never reached".
+    # THAT REASON WAS FALSE: the stub always returned a bbox, so the tier code
+    # WAS reached on every component. The conclusion happened to hold for a
+    # different reason -- every component was priced off the same central
+    # window, so all same-class peaks were byte-identical, the peer filter
+    # removed them all, `delta_t_phase` came out None and the tier was
+    # suppressed there instead.
+    #
+    # `_polygon_pixel_bbox` now returns None unconditionally, so no
+    # temperature is emitted at all and the tier is genuinely unreachable.
+    # It ARMS when the inverse projector lands -- which is exactly when
+    # someone will be looking at the bbox, not here.
     "monitor":     (1.0, 4.0),
     "minor":       (4.0, 15.0),
     "major":       (15.0, 40.0),

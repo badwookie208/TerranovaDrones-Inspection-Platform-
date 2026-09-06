@@ -41,6 +41,7 @@ tool; this page is the map across all of them.
 | 5. Deliver + audit | New Inspection → Deliver; Audit log tab for queries | `tnv customer-pdf <site_dir>` then `tnv delivery <site_dir>`; query via `tnv audit-dashboard` or `tnv dashboard` | [audit-dashboard.md](audit-dashboard.md) |
 | 5b. Screening export *(when the run is not publishable)* | — CLI only | `tnv screening <site_dir>` | [screening-product-2026-08-22.md](../scoping/screening-product-2026-08-22.md) |
 | 5c. Substation screening export *(when the run is not publishable)* | — CLI only | `tnv substation-screening <site_dir> --not-looked-for '<class>'` | [substation-path-to-deliverable-2026-09-06.md](../scoping/substation-path-to-deliverable-2026-09-06.md) |
+| 5d. Substation adjudication *(before 5c can produce anything)* | — CLI only | `tnv substation-adjudicate <site_dir> --list`, then `--key '<asset_key>' --verdict confirmed` | [substation-path-to-deliverable-2026-09-06.md](../scoping/substation-path-to-deliverable-2026-09-06.md) |
 
 > **GUI panel column** names each phase's sub-panel in the operator
 > GUI's left-rail navigation. The GUI bundles intake panels behind
@@ -462,6 +463,39 @@ inspector; the document states **no count and no dollar figure**, and lists the
 fault classes that were not screened for. It is deliberately kept out of
 `deliverable/` and out of the customer portal.
 
+### Adjudicating a substation queue
+
+`tnv substation-screening` ships only findings a human confirmed, so on a
+substation the review step comes first. The queue is captured by running the
+export once — it will exit 1 and write nothing, which is expected:
+
+```powershell
+tnv substation-screening sites\<site-id> --not-looked-for "Partial discharge / corona"
+tnv substation-adjudicate sites\<site-id> --list
+```
+
+`--list` prints each finding with its `asset_key`, its current verdict, and the
+counts of any detections that were excluded from the queue. Record a decision
+with:
+
+```powershell
+tnv substation-adjudicate sites\<site-id> --key "<asset_key>" --verdict confirmed --reviewer "<name>"
+```
+
+Verdicts are `confirmed`, `rejected` or `unsure`; only `confirmed` reaches the
+deliverable. A key that is not in the current queue is refused — a verdict
+filed against one would never reach a document and would look exactly like a
+verdict nobody made.
+
+**What the reviewer sees.** Each entry lists the component class, temperature
+rise, tier, coordinates, and the **source frame** — the thermal image the
+detection came from. Open that file alongside the queue and adjudicate against
+the picture, not the row.
+
+⚠️ An entry whose frame reads `NOT RECORDED` cannot be reviewed against an
+image at all. Treat a `confirmed` verdict on one of those as a review of the
+*numbers* only, and prefer `unsure`.
+
 ### The substation form
 
 Substation runs have their own review queue and export, because a substation
@@ -473,6 +507,17 @@ tnv substation-screening sites\<site-id> --not-looked-for "Partial discharge / c
 
 Writes `deliverable_unpublishable/substation_screening/`. It captures the
 review queue, joins your verdicts, and renders the report in one step.
+
+Pass `--delivery-salt` with a value **rotated per recipient**. Findings are
+identified in the export by an opaque `finding_ref` (e.g. `px-68472638cd93`),
+not by their internal key — that key concatenates the bay designation with a
+~0.11 m coordinate, so exporting it would put BES topology in the customer file
+regardless of any redaction setting. The queue keeps the real key, so a
+customer can quote a reference back and you can resolve it.
+
+⚠️ Without `--delivery-salt` no reference is emitted at all. That is
+deliberate: an unsalted hash of a bay name plus coordinates is guessable in a
+few thousand tries, which would look like protection while providing none.
 
 Three things it will refuse to do, each on purpose:
 
