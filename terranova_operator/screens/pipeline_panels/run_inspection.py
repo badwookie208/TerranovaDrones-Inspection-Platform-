@@ -313,7 +313,9 @@ class RunInspectionPanel(PipelinePanelBase):
         else:
             self._status_label.setText("Complete.")
 
-    def _on_failed(self, exc_type: str, traceback_text: str) -> None:
+    def _on_failed(
+        self, exc_type: str, message: str, traceback_text: str
+    ) -> None:
         self._busy = False
         self._cancel_btn.setEnabled(False)
         self._run_btn.setEnabled(True)
@@ -324,7 +326,9 @@ class RunInspectionPanel(PipelinePanelBase):
         # No traceback in the visible log (this panel's docstring already promises
         # "no terminal, no traceback"): plain-language headline + next action; the
         # full trace goes to the error log file.
-        headline, action = present_failure(exc_type, traceback_text, stage="inspection")
+        headline, action = present_failure(
+            exc_type, traceback_text, stage="inspection", message=message
+        )
         self._status_label.setText(f"Failed — {headline}")
         self._append_log(f"{headline} {action}")
 

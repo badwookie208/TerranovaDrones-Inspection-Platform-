@@ -117,6 +117,9 @@ def _load_site_cfg(site_dir: Path) -> dict:
         return tomllib.load(f)
 
 
+from tnv.errors import OperatorFacingError
+
+
 def _require_substation_cfg(cfg: dict) -> dict:
     """Validate the [substation] block and the per-modality sub-block.
 
@@ -124,7 +127,17 @@ def _require_substation_cfg(cfg: dict) -> dict:
     on any missing required key.
     """
     if "substation" not in cfg:
-        raise KeyError(
+        # 🔴 OperatorFacingError: a GUI-created site never has this block (the
+        # intake has no substation fields at all), so this is THE failure a
+        # substation operator meets first. As a KeyError it read as
+        # "This step didn't finish. Try again."
+        raise OperatorFacingError(
+            "This site is not set up as a substation inspection yet. The "
+            "substation details (bay, voltage, camera and load settings) have "
+            "to be added before it can run — see "
+            "docs/operator/substation-bootstrap.md, or ask for the site to be "
+            "scaffolded with `tnv wizard substation`.\n\n"
+            "Technical detail: "
             "[substation] section is missing from site.toml. "
             "Required keys: modality, tenant_id, site_id, mission_id, "
             "voltage_level_kv, bay_id, nerc_cip_classification, "

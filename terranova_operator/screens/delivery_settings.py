@@ -357,7 +357,7 @@ class DeliverySettingsDialog(QDialog):
             lambda result: self._on_verify_finished(button, result)
         )
         self._verify_worker.failed.connect(
-            lambda exc_type, tb: self._on_verify_failed(button, exc_type)
+            lambda exc_type, message, tb: self._on_verify_failed(button, exc_type)
         )
         self._verify_worker.start()
 

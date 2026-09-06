@@ -396,7 +396,9 @@ class AIAssistantPanel(QWidget):
         self._render_assistant_result(result, ctx)
         self.askFinished.emit(result)
 
-    def _on_assistant_failed(self, exc_type: str, tb: str) -> None:
+    def _on_assistant_failed(
+        self, exc_type: str, message: str, tb: str
+    ) -> None:
         """A worker-side crash must reach the operator. Qt would otherwise drop
         it: the old inline call at least raised into a slot, and even that was
         swallowed to a stderr that is None under pythonw."""
@@ -436,7 +438,9 @@ class AIAssistantPanel(QWidget):
         worker.failed.connect(self._on_explain_failed)
         worker.start()
 
-    def _on_explain_failed(self, exc_type: str, tb: str) -> None:
+    def _on_explain_failed(
+        self, exc_type: str, message: str, tb: str
+    ) -> None:
         logger.warning("assistant explain failed: %s%s%s", exc_type, chr(10), tb)
         self._set_busy(False)
         self._status_label.setText(f"Assistant failed: {exc_type}")

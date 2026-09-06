@@ -217,6 +217,9 @@ def _load_site_cfg(site_dir: Path) -> dict:
         return tomllib.load(f)
 
 
+from tnv.errors import OperatorFacingError
+
+
 def _require_detect_cfg(cfg: dict) -> dict:
     """
     Validate the [detect] block from site.toml.  Raises KeyError with a
@@ -233,10 +236,27 @@ def _require_detect_cfg(cfg: dict) -> dict:
 
     dcfg = cfg["detect"]
 
+    # 🔴 OperatorFacingError, NOT KeyError. This is the most common failure in
+    # the product -- every GUI-created site hits it, because the intake writes
+    # none of these keys -- and as a KeyError the operator app showed only
+    # "This step didn't finish. Try again.", advice to retry something that can
+    # never succeed. The message below was always correct and never reached
+    # anyone. See tnv/errors.py.
+    _WHAT_TO_DO = {
+        "source_type": "Open the inspection, go to Flight data, and choose "
+                       "where this flight's photos came from.",
+        "tenant_id": "Open the inspection and press Submit once on the "
+                     "Review & Submit panel — that fills in the ID fields.",
+        "site_id": "Open the inspection and press Submit once on the "
+                   "Review & Submit panel — that fills in the ID fields.",
+        "mission_id": "Open the inspection and press Submit once on the "
+                      "Review & Submit panel — that fills in the ID fields.",
+    }
     for key in ("source_type", "tenant_id", "site_id", "mission_id"):
         if key not in dcfg:
-            raise KeyError(
-                f"[detect].{key} is missing from site.toml."
+            raise OperatorFacingError(
+                "This inspection is missing a setting the pipeline needs "
+                "(%s). %s" % (key, _WHAT_TO_DO[key])
             )
 
     source_type = dcfg["source_type"]

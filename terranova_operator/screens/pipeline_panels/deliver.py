@@ -440,10 +440,14 @@ class DeliverPanel(PipelinePanelBase):
         self._ship_status_label.setText("Shipped.")
         self._refresh_ship_state()
 
-    def _on_ship_failed(self, exc_type: str, traceback_text: str) -> None:
+    def _on_ship_failed(
+        self, exc_type: str, message: str, traceback_text: str
+    ) -> None:
         # No traceback to the operator (GUI-first mandate): map to a plain-language
         # headline + next action; the full trace goes to the error log file.
-        headline, action = present_failure(exc_type, traceback_text, stage="ship")
+        headline, action = present_failure(
+            exc_type, traceback_text, stage="ship", message=message
+        )
         self._ship_status_label.setText(f"Ship failed: {headline}")
         QMessageBox.critical(self, "Ship failed", f"{headline}\n\n{action}")
         self._refresh_ship_state()

@@ -74,8 +74,13 @@ def _write_trace(exc_type: str, traceback_text: str, stage: str) -> bool:
         return False
 
 
+#: The one exception type whose own message is shown to the operator verbatim.
+#: See :mod:`tnv.errors` for the contract that name is a promise about.
+_OPERATOR_FACING = "OperatorFacingError"
+
+
 def present_failure(
-    exc_type: str, traceback_text: str, *, stage: str
+    exc_type: str, traceback_text: str, *, stage: str, message: str = ""
 ) -> tuple[str, str]:
     """Map a worker failure to ``(headline, next_action)`` for the UI.
 
@@ -83,11 +88,36 @@ def present_failure(
     plain-language strings that are safe to display — they NEVER contain the
     traceback. ``stage`` is a short human label for what was running (e.g.
     ``"ship"``, ``"pipeline"``), used in the log header only.
+
+    🔴 ``message`` is ``str(exc)``, and it is shown VERBATIM only when the
+    exception is :class:`tnv.errors.OperatorFacingError` — a class whose
+    contract is that its text is written for a non-programmer and names the
+    next action. Every other type keeps the canned guidance.
+
+    ⛔ Deliberately an ALLOWLIST of one. An arbitrary exception message can
+    carry a filesystem path, a credential inside a connection string, or
+    wording that means nothing outside the codebase. Showing "whatever the
+    exception said" would trade an unhelpful message for an unsafe one; a
+    denylist would silently pass every new exception nobody has considered.
+
+    ⚠️ Before 2026-09-06 the message was not merely unshown, it was never
+    emitted — so this function could not have shown it even if it wanted to.
+    A new-employee dry run stalled on exactly that: `tnv.detect` raised
+    ``[detect].tenant_id is missing from site.toml.`` and the operator saw
+    "This step didn't finish. Try again."
     """
     wrote = _write_trace(exc_type, traceback_text, stage)
-    headline, action = _GUIDANCE.get(exc_type, _GENERIC)
+
+    text = (message or "").strip()
+    if exc_type == _OPERATOR_FACING and text:
+        # The raise site wrote this for the operator; do not paraphrase it.
+        headline, action = text, ""
+    else:
+        headline, action = _GUIDANCE.get(exc_type, _GENERIC)
+
     if wrote:
-        action = f"{action}\n(Technical details saved to {ERROR_LOG_PATH}.)"
+        note = f"(Technical details saved to {ERROR_LOG_PATH}.)"
+        action = f"{action}\n{note}" if action else note
     return headline, action
 
 
