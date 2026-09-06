@@ -77,6 +77,21 @@ class SubstationReviewItem:
     #: ⛔ ``None`` here means UNKNOWN, which is not permission. The screening
     #: gate refuses anything that is not exactly ``"public"``.
     nerc_cip_classification: Optional[str] = None
+    #: The thermal frame this detection came from, so a reviewer can OPEN the
+    #: image rather than adjudicate a row of numbers.
+    #:
+    #: ⚠️ I recorded this twice as a structural gap needing a contract change.
+    #: It was not. `thermography.extract.substation.thermal` already writes
+    #: `provenance["raw_paths"] = [str(image_file), str(telemetry_path)]`, and
+    #: `ml.inference.substation.detect` deep-copies the whole provenance onto
+    #: every detection, where `record.to_dict()` serialises it. The path was on
+    #: disk in `substation_detections.json` the entire time; nothing surfaced
+    #: it. Checking cost one grep.
+    #:
+    #: ⛔ None means the run genuinely recorded no source path — NOT that the
+    #: frame is unavailable. Callers must show the difference; a reviewer who
+    #: cannot see the image is reviewing the numbers only.
+    source_frame: Optional[str] = None
     #: Filled by adjudication; None means not yet reviewed.
     verdict: Optional[str] = None
 
@@ -164,6 +179,7 @@ def _item_from_detection(det: dict) -> Optional[SubstationReviewItem]:
         model_version=det.get("model_version"),
         head_key=_plain(det.get("head_key")),
         nerc_cip_classification=_plain(det.get("nerc_cip_classification")),
+        source_frame=_source_frame(det),
     )
 
 
@@ -465,13 +481,16 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
             dt = it.get("delta_t_phase_c")
             if dt is None:
                 dt = it.get("delta_t_ambient_c")
-            print("  %2d. [%-9s] %-14s %s  %s\n      key: %s"
+            frame = it.get("source_frame")
+            print("  %2d. [%-9s] %-14s %s  %s\n      key:   %s\n      frame: %s"
                   % (i, v or "undecided",
                      it.get("component_class") or "unclassified",
                      ("%+.1f K" % dt) if isinstance(dt, (int, float))
                      and not isinstance(dt, bool) else "not measured",
                      it.get("severity_tier") or "no tier",
-                     key))
+                     key,
+                     frame or "NOT RECORDED - this finding cannot be reviewed "
+                              "against an image"))
         return 0
 
     if not (args.key and args.verdict):
@@ -506,6 +525,25 @@ def _read_json(path: Path) -> Any:
         # distinguishes that from "nothing found" by the counts on the queue,
         # never by this returning empty.
         return None
+
+
+def _source_frame(det: dict) -> Optional[str]:
+    """The thermal frame path from the detection's extraction provenance.
+
+    ``raw_paths`` is ``[image_file, telemetry_path]`` — the FIRST entry only.
+    Returning the telemetry CSV as though it were an image would be worse than
+    returning nothing, because it looks like a working reference.
+    """
+    prov = det.get("extraction_provenance")
+    if not isinstance(prov, dict):
+        return None
+    raw = prov.get("raw_paths")
+    if isinstance(raw, str):
+        return raw or None
+    if isinstance(raw, (list, tuple)) and raw:
+        first = raw[0]
+        return str(first) if first else None
+    return None
 
 
 def _num(v: Any) -> Optional[float]:

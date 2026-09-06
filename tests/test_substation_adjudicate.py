@@ -213,3 +213,63 @@ def test_the_command_is_reachable_from_the_launcher():
     assert _DELEGATIONS["substation-adjudicate"] == (
         "tnv.substation_review", "cli")
     assert any(e.name == "substation-adjudicate" for e in _TOP_TABLE)
+
+
+# --------------------------------------------------------------------------
+# The reviewer must be able to reach the image
+# --------------------------------------------------------------------------
+
+def _det_with_frame(paths):
+    d = det()
+    d["extraction_provenance"] = {"raw_paths": paths}
+    return d
+
+
+def test_the_source_frame_reaches_the_review_item():
+    """It was on disk the whole time; nothing surfaced it.
+
+    `thermography.extract.substation.thermal` writes
+    `provenance["raw_paths"] = [image_file, telemetry_path]`, and
+    `ml.inference.substation.detect` deep-copies the provenance onto every
+    detection. I twice recorded this as a structural gap needing a contract
+    change without checking.
+    """
+    q = build_queue([_det_with_frame(["G:/f/DJI_0001_T.JPG", "G:/f/log.csv"])],
+                    site_short_id="s")
+    assert q.items[0].source_frame == "G:/f/DJI_0001_T.JPG"
+
+
+def test_the_TELEMETRY_path_is_never_returned_as_the_image():
+    """A CSV masquerading as a frame is worse than nothing — it looks like a
+    working reference."""
+    q = build_queue([_det_with_frame(["G:/f/DJI_0001_T.JPG", "G:/f/log.csv"])],
+                    site_short_id="s")
+    assert not str(q.items[0].source_frame).endswith(".csv")
+
+
+@pytest.mark.parametrize("prov", [None, {}, {"raw_paths": []},
+                                  {"raw_paths": None}, {"raw_paths": [""]}])
+def test_a_missing_frame_is_None_not_a_guess(prov):
+    d = det()
+    if prov is not None:
+        d["extraction_provenance"] = prov
+    q = build_queue([d], site_short_id="s")
+    assert q.items[0].source_frame is None
+
+
+def test_a_bare_string_raw_paths_is_accepted():
+    q = build_queue([_det_with_frame("G:/f/DJI_0001_T.JPG")], site_short_id="s")
+    assert q.items[0].source_frame == "G:/f/DJI_0001_T.JPG"
+
+
+def test_cli_list_shows_the_frame(tmp_path, capsys):
+    _site(tmp_path, [_det_with_frame(["G:/f/DJI_0001_T.JPG", "G:/f/log.csv"])])
+    cli([str(tmp_path), "--list"])
+    assert "DJI_0001_T.JPG" in capsys.readouterr().out
+
+
+def test_cli_list_says_LOUDLY_when_there_is_no_frame(tmp_path, capsys):
+    """Silence here would read as 'reviewed', when nobody could see anything."""
+    _site(tmp_path)                       # det() carries no provenance
+    cli([str(tmp_path), "--list"])
+    assert "NOT RECORDED" in capsys.readouterr().out

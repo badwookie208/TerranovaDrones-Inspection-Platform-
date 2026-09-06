@@ -487,11 +487,14 @@ deliverable. A key that is not in the current queue is refused — a verdict
 filed against one would never reach a document and would look exactly like a
 verdict nobody made.
 
-⚠️ **What the reviewer can see today.** The queue carries the component class,
-temperature rise, tier and coordinates — **but no image**. Substation
-detections are not yet traceable to the frame they came from, so a reviewer
-cannot look at the thermal crop while deciding. Until that is fixed, treat a
-`confirmed` verdict as a review of the *numbers*, not of the picture.
+**What the reviewer sees.** Each entry lists the component class, temperature
+rise, tier, coordinates, and the **source frame** — the thermal image the
+detection came from. Open that file alongside the queue and adjudicate against
+the picture, not the row.
+
+⚠️ An entry whose frame reads `NOT RECORDED` cannot be reviewed against an
+image at all. Treat a `confirmed` verdict on one of those as a review of the
+*numbers* only, and prefer `unsure`.
 
 ### The substation form
 
@@ -504,6 +507,17 @@ tnv substation-screening sites\<site-id> --not-looked-for "Partial discharge / c
 
 Writes `deliverable_unpublishable/substation_screening/`. It captures the
 review queue, joins your verdicts, and renders the report in one step.
+
+Pass `--delivery-salt` with a value **rotated per recipient**. Findings are
+identified in the export by an opaque `finding_ref` (e.g. `px-68472638cd93`),
+not by their internal key — that key concatenates the bay designation with a
+~0.11 m coordinate, so exporting it would put BES topology in the customer file
+regardless of any redaction setting. The queue keeps the real key, so a
+customer can quote a reference back and you can resolve it.
+
+⚠️ Without `--delivery-salt` no reference is emitted at all. That is
+deliberate: an unsalted hash of a bay name plus coordinates is guessable in a
+few thousand tries, which would look like protection while providing none.
 
 Three things it will refuse to do, each on purpose:
 

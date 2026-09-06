@@ -209,7 +209,12 @@ def test_the_export_writes_report_and_entries(tmp_path):
     assert "Example Substation" in body
     assert "from 42" in body
     rows = json.loads((out.parent / "entries.json").read_text(encoding="utf-8"))
-    assert rows["entries"][0]["asset_key"] == entry().asset_key
+    # ⛔ This used to assert `asset_key` was written, which is what LOCKED THE
+    # LEAK IN: the key concatenates the bay designation with a ~0.11 m
+    # coordinate, so the test was pinning BES topology into the customer file.
+    # A test can enforce a defect as firmly as it enforces a requirement.
+    assert "asset_key" not in rows["entries"][0]
+    assert rows["entries"][0]["component_class"] == "breaker"
 
 
 def test_the_export_lands_under_deliverable_unpublishable(tmp_path):
@@ -283,3 +288,72 @@ def test_the_command_is_reachable_from_the_top_level_launcher():
     assert _DELEGATIONS["substation-screening"] == (
         "tnv.substation_screening", "cli")
     assert any(e.name == "substation-screening" for e in _TOP_TABLE)
+
+
+# --------------------------------------------------------------------------
+# asset_key must not reach the customer file
+# --------------------------------------------------------------------------
+
+BAY = "Bay 4 / 138kV / Breaker 4-3"
+LEAKY_KEY = BAY + "|breaker|32.119900|-102.534600"
+
+
+def test_the_asset_key_is_NOT_written_to_the_export(tmp_path):
+    """It concatenates the bay designation with a ~0.11 m coordinate.
+
+    Emitting it put BES topology in the customer file immediately below the
+    fields designed to redact it: `redact_metadata_keys` removes top-level
+    keys by exact name and `coordinate_precision_m` rounds lat/lon, and
+    neither can see inside a composite string.
+    """
+    out = write_substation_screening_export(
+        tmp_path, [entry(key=LEAKY_KEY)], site_name="S", flight_date="d",
+        not_looked_for=NOT_LOOKED_FOR, examined=1,
+        delivery_salt="delivery-2026-09-06-acme")
+    body = (out.parent / "entries.json").read_text(encoding="utf-8")
+    assert "asset_key" not in body
+    assert "32.119900|-102.534600" not in body
+    assert BAY + "|breaker" not in body
+
+
+def test_a_salted_reference_is_emitted_instead(tmp_path):
+    out = write_substation_screening_export(
+        tmp_path, [entry(key=LEAKY_KEY)], site_name="S", flight_date="d",
+        not_looked_for=NOT_LOOKED_FOR, examined=1,
+        delivery_salt="delivery-2026-09-06-acme")
+    rows = json.loads((out.parent / "entries.json").read_text(encoding="utf-8"))
+    ref = rows["entries"][0]["finding_ref"]
+    assert ref and BAY not in ref and "32.1199" not in ref
+
+
+def test_rotating_the_salt_makes_references_unlinkable(tmp_path):
+    a = entry(key=LEAKY_KEY).to_row(salt="delivery-A")
+    b = entry(key=LEAKY_KEY).to_row(salt="delivery-B")
+    assert a["finding_ref"] != b["finding_ref"]
+
+
+def test_the_same_salt_gives_a_STABLE_reference(tmp_path):
+    """A customer must be able to quote a reference back."""
+    a = entry(key=LEAKY_KEY).to_row(salt="delivery-A")
+    b = entry(key=LEAKY_KEY).to_row(salt="delivery-A")
+    assert a["finding_ref"] == b["finding_ref"]
+
+
+def test_without_a_salt_NO_reference_is_emitted(tmp_path):
+    """An unsalted hash of a bay name plus coordinates is guessable in a few
+    thousand tries — that looks like protection while providing none."""
+    row = entry(key=LEAKY_KEY).to_row()
+    assert "finding_ref" not in row
+    assert "asset_key" not in row
+
+
+def test_the_money_gate_still_sees_the_full_row(tmp_path):
+    """A forbidden field must not slip through by being absent from the
+    pseudonymised form."""
+    e = entry(key=LEAKY_KEY)
+    e.annual_revenue_loss_usd = 1.0
+    with pytest.raises(ScreeningClaimError):
+        write_substation_screening_export(
+            tmp_path, [e], site_name="S", flight_date="d",
+            not_looked_for=NOT_LOOKED_FOR, examined=1,
+            delivery_salt="s")
