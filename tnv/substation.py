@@ -807,11 +807,25 @@ def _run_substation_body(
         export_dir = site_dir / "deliverable"
 
     export_dir.mkdir(parents=True, exist_ok=True)
+    # 🔴 `site_toml` and `site_dir` were NEVER PASSED, so
+    # `MaskingPolicy.from_site_toml({})` always returned the no-op policy and
+    # the `[masking]` block documented in every substation site.toml was inert
+    # config: uncommenting it changed nothing, and the `data.masked` audit
+    # event was unreachable. Solar wires this at `tnv/analyze.py`; substation,
+    # methane and agriculture all omitted it.
+    #
+    # ⚠️ This matters more here than anywhere else on the platform. Substation
+    # imagery is BCSI / CEII-sensitive, and `[masking]`'s stated purpose in the
+    # site.toml comment is deliveries to recipients NOT on the CIP-004-7
+    # authorised-personnel list — the exact case where believing masking is on
+    # while it is off is a disclosure.
     exports = substation_punchlist.export_all(
         detections,
         export_dir,
         short_id=short_id,
         site_name=site_name,
+        site_toml=cfg,
+        site_dir=site_dir,
     )
 
     # Emit deliverable.written for each exported file.
