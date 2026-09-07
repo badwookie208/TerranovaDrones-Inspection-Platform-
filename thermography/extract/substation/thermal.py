@@ -397,14 +397,47 @@ def extract_thermal_ortho(
 # ---- Internal helpers ----------------------------------------------------
 
 
+#: Thermal file extensions, lowercase. Matched case-insensitively against
+#: ``Path.suffix``, NOT by globbing each casing separately -- see
+#: :func:`_iter_thermal_files`.
+_THERMAL_SUFFIXES: frozenset[str] = frozenset({".jpg", ".jpeg", ".seq"})
+
+
 def _iter_thermal_files(path: Path) -> Iterator[Path]:
-    """Yield FLIR / DJI thermal files from a path (file or directory)."""
+    """Yield each FLIR / DJI thermal file from a path (file or directory) ONCE.
+
+    🔴 THIS USED TO YIELD EVERY FRAME TWICE ON WINDOWS.
+
+    It globbed the casings separately::
+
+        for ext in ("*.jpg", "*.JPG", "*.jpeg", "*.JPEG", "*.seq", "*.SEQ"):
+            yield from path.rglob(ext)
+
+    ``rglob`` is case-INSENSITIVE on Windows, so ``*.jpg`` and ``*.JPG`` both
+    matched every ``_T.JPG`` on the card. A six-frame directory yielded 12
+    files; a 1,400-frame substation flight would yield 2,800 -- double the
+    processing time, every extraction duplicated, and every detection emitted
+    twice into the punchlist a repair crew works from.
+
+    ⚠️ It was invisible for two reasons. `total_extractions` has no independent
+    count to disagree with, so "12" looked like a fact rather than twice a
+    fact. And on Linux the globs ARE case-sensitive, so CI's ubuntu shards saw
+    the correct count while the Windows operator machine did not.
+
+    Now walks once and filters on the lowercased suffix, so casing is
+    irrelevant on every platform. Sorted, so the yield order is deterministic
+    rather than filesystem-dependent -- a run should be reproducible frame for
+    frame.
+    """
     if path.is_file():
         yield path
         return
-    # Directory case: walk and yield by extension.
-    for ext in ("*.jpg", "*.JPG", "*.jpeg", "*.JPEG", "*.seq", "*.SEQ"):
-        yield from path.rglob(ext)
+    # One walk, one filter. The single walk IS the guarantee that each file
+    # appears once -- a `seen` set on top of it was dead code that no mutant
+    # could distinguish, which reads as protection while protecting nothing.
+    for candidate in sorted(path.rglob("*")):
+        if candidate.is_file() and candidate.suffix.lower() in _THERMAL_SUFFIXES:
+            yield candidate
 
 
 def _dispatch_vendor(image_file: Path) -> str:
