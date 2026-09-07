@@ -866,6 +866,75 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     _structural = _resolved_vertical(out)
     out["identity"]["vertical"] = _chosen or _structural or "solar"
 
+    # 🔴 WRITE THE [detect] IDENTITY KEYS. `tnv.detect._require_detect_cfg`
+    # demands source_type / tenant_id / site_id / mission_id, and the GUI wrote
+    # none of them -- so a GUI-created site raised
+    # `KeyError: '[detect] section is missing from site.toml'` before Detect
+    # even started. Fixing the [loss_model] gap moved the failure one stage
+    # EARLIER, from Analyze to Detect; it did not make the site runnable.
+    #
+    # ⛔ Every one of these is DERIVED from something the operator already
+    # typed -- customer slug, site short_id, flight date -- using the same
+    # rules as `tnv/wizard/site.py`. None of them is a decision a week-one
+    # operator could make, which is why the GUI must never show them.
+    #
+    # ⚠️ `source_type` is NOT guessed. It follows what the operator actually
+    # supplied: a Terra ortho path means `validated_ortho`, otherwise the
+    # frames path means `rjpeg_frame`. With neither, the block is written
+    # WITHOUT a source_type so the existing error still names the missing
+    # piece rather than this code inventing a path that does not exist.
+    _tenant = (out.get("customer") or {}).get("slug") or draft.customer_slug
+    _short = (out.get("site") or {}).get("short_id") or draft.short_id
+    _flight_date = (out.get("flight") or {}).get("date") or getattr(
+        draft, "flight_date", "") or ""
+    # ⛔ Only when a SOURCE exists. Identity keys on a site with no ortho and
+    # no frames serve no purpose -- it cannot run either way -- and writing a
+    # partial `[detect]` would make a source-less site look configured.
+    # `test_no_tif_leaves_the_detect_block_untouched` pins that, and it is
+    # right: absent is clearer than half-present.
+    _has_source = bool(
+        (out.get("detect") or {}).get("source_type")
+        or ((out.get("detect") or {}).get("validated_ortho") or {}).get("ortho_path")
+        or ((out.get("detect") or {}).get("rjpeg_frame") or {}).get("frames_dir")
+        or (draft.radiometric_tif_path or "").strip()
+    )
+    if _short and _has_source:
+        detect = dict(out.get("detect") or {})
+        detect.setdefault("tenant_id", str(_tenant or "_ad_hoc"))
+        detect.setdefault("site_id", str(_short))
+        if "mission_id" not in detect and _flight_date:
+            try:
+                from tnv.wizard._common import derive_mission_id
+                detect["mission_id"] = derive_mission_id(str(_flight_date))
+            except Exception:
+                # A mission id we cannot derive is left ABSENT, so the existing
+                # error names it. Inventing one would satisfy the check while
+                # mislabelling every audit record for the flight.
+                pass
+        # The Terra radiometric TIF is already mirrored to
+        # `[detect.validated_ortho].ortho_path` on promote (2026-08-03); read
+        # it from there or from the draft field it comes from.
+        ortho = ((detect.get("validated_ortho") or {}).get("ortho_path")
+                 or draft.radiometric_tif_path or "")
+        # ⛔ THERE IS NO PHOTO-FOLDER FIELD IN THE GUI AT ALL. `IntakeDraft`
+        # carries three Terra export paths and nothing for an SD card, so this
+        # only ever finds a frames_dir that was hand-written into site.toml.
+        # An SD-card inspection therefore still cannot be created in the app —
+        # the remaining half of this gap, and the reason `source_type` is left
+        # ABSENT rather than defaulted when neither source is present.
+        frames = (detect.get("rjpeg_frame") or {}).get("frames_dir") or ""
+        if "source_type" not in detect:
+            if str(ortho).strip():
+                detect["source_type"] = "validated_ortho"
+                detect.setdefault("validated_ortho",
+                                  {"ortho_path": str(ortho).strip()})
+            elif str(frames).strip():
+                detect["source_type"] = "rjpeg_frame"
+                detect.setdefault("rjpeg_frame",
+                                  {"frames_dir": str(frames).strip()})
+        if detect:
+            out["detect"] = detect
+
     # 🔴 CASCADE THE CUSTOMER'S LOSS MODEL. Without it Analyze raises
     # `KeyError: 'loss_model'` after a full Detect -- see
     # `_customer_loss_model`.
