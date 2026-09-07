@@ -57,7 +57,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal, Optional
@@ -250,6 +250,16 @@ def extract_thermal_frame(
         # --- Pose at capture time ---
         pose = _pose_at(telemetry_path, capture_t_utc)
 
+        # --- Scale at the target ---
+        # Attached to the pose because that is what the detection heads hand
+        # to the projector. Absent, the projector now REFUSES to place the
+        # detection rather than deriving a scale from the altitude field.
+        gsd_m_per_px = _gsd_from_standoff(
+            params.distance_to_target_m,
+            str(calibration.get("camera_model") or ""),
+        )
+        pose = replace(pose, gsd_m_per_px=gsd_m_per_px)
+
         # --- NUC age ---
         # `capture_t_utc` is normalised too: a vendor decoder that returns a
         # naive datetime would otherwise raise "can't subtract offset-naive and
@@ -296,6 +306,14 @@ def extract_thermal_frame(
             assumed_emissivity=assumed_em_value,
             solar_elevation_deg=_estimate_solar_elevation(pose, capture_t_utc),
         )
+        if gsd_m_per_px is None:
+            # Soft, not blocking: the frame is still a perfectly good
+            # radiometric measurement, and ΔT does not need a position. What
+            # it cannot support is a MAPPED finding, and the projector
+            # enforces that separately by refusing. The flag is here so the
+            # run says why its detections have no geometry instead of leaving
+            # a reader to infer it from an empty column.
+            flags = list(flags) + ["gsd_unknown"]
 
         yield SubstationExtraction(
             modality="thermal_radiometric",
@@ -1516,6 +1534,64 @@ def _pose_at(telemetry_path: Path, t_utc: datetime) -> SubstationCapturePose:
         vertical_accuracy_m=_worse(lo["vacc"], hi["vacc"]),
         bay_name=bay,
     )
+
+
+def _gsd_from_standoff(
+    distance_to_target_m: "float | None", camera_model: str
+) -> "float | None":
+    """Metres of ground per pixel at ``distance_to_target_m``.
+
+    ``GSD = distance_m * pixel_pitch_m / focal_length_m``, with the intrinsics
+    from :data:`thermography.extract.solar.rjpeg._DJI_IR_INTRINSICS_MM_UM` --
+    the same table the solar path uses, so the two verticals cannot drift onto
+    different numbers for the same camera.
+
+    ⛔ Returns ``None`` rather than a fallback when the standoff or the camera
+    is unknown. That refusal is the point. The geolocation path used to invent
+    a scale from an ellipsoidal altitude and a placeholder FOV, and a position
+    computed that way is well-formed, plots on a map, and is ~20x wrong with
+    nothing to announce it.
+
+    ⚠️ Uses the STANDOFF, not an altitude. Substation work is oblique and
+    close: the target is not below the aircraft, so AGL does not describe the
+    distance to it. The solar path can use ``RelativeAltitude`` because a
+    nadir PV pass genuinely looks straight down.
+    """
+    if distance_to_target_m is None:
+        return None
+    try:
+        distance = float(distance_to_target_m)
+    except (TypeError, ValueError):
+        return None
+    # 0.0 is this repo's unset sentinel for the field, not a real standoff,
+    # and a zero would collapse every pixel onto the pose.
+    if not distance > 0.0:
+        return None
+
+    from thermography.extract.solar.rjpeg import _DJI_IR_INTRINSICS_MM_UM
+
+    # ⚠️ The table is keyed "M3T", and every natural way to write it in
+    # site.toml is something else. The shipped example says "FLIR T-865"; the
+    # first rehearsal site.toml said "DJI M3T". An exact-match lookup means
+    # the operator writes a correct camera name, the GSD silently does not
+    # resolve, and the only symptom is detections with no position -- which
+    # looks exactly like a site where the standoff was never recorded.
+    raw = str(camera_model or "").strip()
+    candidates = [raw, raw.upper(), raw.replace("-", "").replace(" ", "").upper()]
+    if raw.upper().startswith("DJI "):
+        stripped = raw[4:].strip()
+        candidates += [stripped, stripped.upper()]
+    intrinsics = next(
+        (_DJI_IR_INTRINSICS_MM_UM[c] for c in candidates
+         if c in _DJI_IR_INTRINSICS_MM_UM),
+        None,
+    )
+    if intrinsics is None:
+        return None
+    focal_mm, pitch_um = intrinsics
+    if not (focal_mm > 0 and pitch_um > 0):
+        return None
+    return distance * float(pitch_um) / (float(focal_mm) * 1000.0)
 
 
 def _estimate_solar_elevation(

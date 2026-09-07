@@ -153,27 +153,34 @@ breaker is worse than no work order.**
 Until the schema carries per-bay context: **one site directory per bay.** Decide
 the directory names before you travel.
 
-### A8. Fix the geolocation scale, or plan to reconstruct it 🔴
+### A8. Record the standoff — it is now what positions the findings ✅ fixed
 
-✅ `geo/transform.py:314` computes `ground_m_per_pixel = alt_m_wgs84 *
-tan(ifov)`, and `alt_m_wgs84` is documented in the extraction contract as
-*height above the WGS84 ellipsoid* — an absolute altitude, used here as if it
-were height above ground. The classifier calls the projector with
-`gsd_m_per_px=None`, so this path is the one that runs.
+✅ **Fixed 2026-09-07.** The projector used to derive its scale by multiplying
+`alt_m_wgs84` — an *ellipsoidal* height — by a placeholder 60° FOV, as though
+the first were height above ground and the second were the camera. At Ohio
+elevations that was ~20× too large, so every polygon was inflated and every
+centroid landed tens of metres away, silently. It also poisoned
+`tnv/substation_identity.py`, which matches findings **by position**.
 
-At an Ohio substation — terrain ≈ 250 m MSL, geoid separation ≈ −34 m, drone
-10 m up — `alt_m_wgs84` ≈ 226 m against a true 10 m AGL. ⚠️ *Those terrain
-figures are typical values, not this site's.* The scale comes out **roughly 20×
-too large**: the 640-px frame maps to a footprint far wider than the whole yard,
-and a component at frame edge lands tens of metres from where it is.
+The scale now comes from the **recorded standoff** and the M3T's real
+intrinsics, and where there is no standoff the projector **refuses** rather
+than inventing one.
 
-Consequences: positions are unusable; `tnv/substation_identity.py` is
-**position-based**, so at that scale it merges the entire yard or nothing.
+🔴 **So the standoff is now load-bearing, and it is yours to record.** Put it
+in `[substation.calibration].distance_to_target_m`. Without it:
 
-**Best: fix it in code before the flight** — pass the real GSD from a recorded
-standoff and subtract a ground elevation. **If it is not fixed, the pilot must
-bring back the inputs to rebuild it:** ground elevation at the takeoff point,
-and standoff and gimbal pitch per bay (Part D, Part E).
+- every detection loses its position (they keep their bay, and their
+  temperatures are unaffected — ΔT does not need a map)
+- the run raises a `gsd_unknown` quality flag saying so
+
+⚠️ One standoff per site directory, so it is another reason for **one site
+directory per bay** (A7). If a bay is flown at materially different ranges,
+split it further or record the range you want the positions computed at.
+
+⚠️ `camera_model` in `[substation.calibration]` must be a camera the
+intrinsics table knows — `M3T`, `M30T`, `H20T`, `H30T`, `XT2`. Spellings like
+`DJI M3T` are handled; `FLIR T-865` is not, and an unknown camera refuses
+rather than borrowing another camera's optics.
 
 ---
 
@@ -238,15 +245,16 @@ unrecorded decision is the thing the audit trail exists to prevent.
 
 ⛔ Do **not** rely on reading parameters back from the files.
 `dirp_get_measurement_params` returns constant factory defaults (5.0 / 50.0 /
-0.95 / 25.0), identical across flights weeks apart. ✅ And because
-`tnv/substation.py` never constructs a `ThermalExtractionParams`,
-`distance_to_target_m` stays unset and the extractor falls back to that embedded
-5.0 m for **every** frame regardless of your actual standoff — while labelling
-the source `"embedded"`, which reads like it came from the camera.
+0.95 / 25.0), identical across flights weeks apart, so it cannot confirm what
+the operator set. A photograph of the screen is the only honest record.
 
-⚠️ At 5–15 m in LWIR the temperature consequence is a few tenths of a K, so this
-is physically minor. It matters because a photograph of the screen is the only
-honest record of what was set.
+✅ **Fixed 2026-09-07:** `tnv/substation.py` now builds a
+`ThermalExtractionParams` from `[substation.calibration]`, so the
+`distance_to_target_m` and `assumed_emissivity_table_id` you set actually
+reach the extractor. Before, both were silently replaced by module defaults —
+and the emissivity one was then *stamped back into the record*, so a
+transformer-bay operator selecting 0.95 got 0.90 applied and 0.90 written
+down. Self-consistent, and wrong.
 
 ### C3. Soak the camera; record what the shutter actually does
 
@@ -360,10 +368,14 @@ distance-cap problem.
 **Ohio rule: ≤10 m slant range on anything you intend to quote a temperature
 for; ≤5 m on bolted connections. Record the range flown per bay.**
 
-### D2. Record ground elevation at takeoff, and standoff + gimbal pitch per bay
+### D2. Record the standoff per bay, and the gimbal pitch
 
-The inputs to salvage A8. Without them the positions cannot be rebuilt at the
-desk.
+✅ The standoff is what positions every finding (A8) — it is no longer a
+salvage input, it is the input. Gimbal pitch is still worth recording: the
+projector assumes the frame looks straight down, so an oblique pass places
+findings along the line of sight rather than under the aircraft. ⚠️ At 10 m
+and 45° that is metres, which at 138 kV bay spacing is enough to name the
+wrong structure. Note it and treat oblique positions as approximate.
 
 ### D3. One deliberate close pass per bay
 
@@ -411,8 +423,7 @@ processing the card is not surprised.
 | what | consequence |
 |---|---|
 | `enforce_preflight_gate` is called only from `tnv/analyze.py` | the payload gate **does not cover substations** — C1 is manual, every sortie |
-| `geo/transform.py:314` uses `alt_m_wgs84` as AGL | positions ~20× off; bring back elevation, standoff and pitch (A8, D2) |
-| `distance_to_target_m` never populated → embedded 5.0 m default | photograph the settings screen (C2) |
+| oblique passes place a finding along the line of sight, not under the aircraft | record gimbal pitch; treat oblique positions as approximate (D2) |
 
 **Desk-side:**
 
@@ -425,7 +436,6 @@ processing the card is not surprised.
 | `check_saturation` is a stub whose `NotImplementedError` is caught and passed | `saturated` is **blocking** and **can never fire** — `any_blocking_gate_fired: false` is not evidence of clean frames |
 | no assignable material intersects `UNRELIABLE_MATERIALS` | `target_emissivity_unreliable`, also blocking, is dead code |
 | `conductor` → `copper_oxidized`, ε 0.85 | the repo's own table carries `aluminum_oxidized` 0.30 and `aluminum_polished` 0.05. HV bus, jumpers and compression connectors are aluminium — the highest-ε assumption on the lowest-ε hardware, in the direction that **hides** a loose connector. Treat `conductor` and `disconnect_switch` readings as ε-untrusted; rely on phase comparison there |
-| `tnv/substation.py` never builds a `ThermalExtractionParams` | the `assumed_emissivity_table_id` you set is overwritten by the default and stamped back, so the record looks self-consistent and is wrong |
 | `reflected_apparent_temp_c` defaults to air temp with no flag | C4 |
 
 **On NETA, corrected from an earlier draft:** ✅ the two severity scales are
@@ -482,8 +492,8 @@ without an escort waiting on you.
   The primary method is off the table for this trip and the deliverable must not
   imply otherwise.
 - **A commissioning baseline is a legitimate NFPA-70B artifact in its own
-  right** — but only if A8 is fixed first. A baseline with tens-of-metres
-  position errors is not a baseline.
+  right** — provided you record the standoff (A8). A baseline whose findings
+  have no positions is not a baseline.
 
 ---
 
@@ -501,9 +511,10 @@ Numbers the pilot must bring home for it:
 - `[substation.ambient]` — air temp, RH, pressure, sustained wind, gust
 - `[substation.load_context]` — load percent, three phase currents,
   `inspection_load_class`
-- `[substation.calibration]` — real calibration id and date,
-  **`reflected_apparent_temp_c`** (C4), `nuc_last_done_utc` **only if observed**
-  (C3)
+- `[substation.calibration]` — real calibration id and date, a
+  `camera_model` the intrinsics table knows, **`distance_to_target_m`** — the
+  standoff, which now positions every finding (A8) — **`reflected_apparent_temp_c`**
+  (C4), and `nuc_last_done_utc` **only if observed** (C3)
 - `[substation.thermal_radiometric]` — `image_paths` and **`telemetry_path`**
   (A0)
 

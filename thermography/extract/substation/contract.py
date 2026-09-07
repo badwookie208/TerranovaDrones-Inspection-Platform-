@@ -171,6 +171,20 @@ class SubstationCapturePose:
     horizontal_accuracy_m: Optional[float] = None
     vertical_accuracy_m: Optional[float] = None
     bay_name: Optional[str] = None
+    #: Ground sample distance in metres per pixel at the target, or None
+    #: when it could not be resolved.
+    #:
+    #: 🔴 Without this the geolocation path had to invent a scale, and did:
+    #: it multiplied ``alt_m_wgs84`` -- an ELLIPSOIDAL height -- by a
+    #: placeholder 60 deg diagonal FOV, as though the first were height above
+    #: ground and the second were the camera. At substation elevations that
+    #: came out ~20x too large, so every polygon was inflated and every
+    #: centroid landed tens of metres away, silently.
+    #:
+    #: Derived from the RECORDED STANDOFF, not from altitude: substation work
+    #: is oblique and close, so the target is not below the aircraft and an
+    #: AGL figure does not describe the distance to it.
+    gsd_m_per_px: "float | None" = None
 
 
 @dataclass(frozen=True)
