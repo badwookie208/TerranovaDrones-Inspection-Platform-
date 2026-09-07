@@ -145,6 +145,16 @@ class ScreeningEntry:
     #: than by pattern-matching a format that may change.
     module_id: Optional[str] = None
     class_source: Optional[str] = None
+    #: The crop-grid and thermal→visible mapping the images were built with.
+    #:
+    #: 🔴 The bundle used to carry NO provenance for the mapping. The
+    #: thermal↔visible alignment is the entire basis for "this is a real fault
+    #: and not hot ground" — it is what an inspector judged the pair on — and
+    #: the document recorded nothing about which mapping produced it. A
+    #: customer asking "how do you know these two crops show the same glass?"
+    #: could only be answered from reasoning about merge dates.
+    crop_grid_version: Optional[str] = None
+    visible_mapping_version: Optional[str] = None
     #: The AS-BUILT circuit this finding sits in, already formatted
     #: (`tnv.lbd_zones.AssetAddress.format`), or None when the site has no
     #: as-built topology.
@@ -450,6 +460,9 @@ def rank_confirmed(
             rgb_thumbnail=det.get("rgb_thumbnail"),
             module_id=det.get("module_id"),
             class_source=anom.get("class_source"),
+            crop_grid_version=(det.get("crop_grid_version")
+                               or anom.get("crop_grid_version")),
+            visible_mapping_version=det.get("visible_mapping_version"),
             asset_address=_asset_address_for(anom.get("lat"), anom.get("lon"),
                                              zones),
         ))
@@ -572,6 +585,56 @@ def plant_address(entry: "ScreeningEntry") -> "Optional[str]":
     return a
 
 
+def image_provenance_lines(entries) -> "list[str]":
+    """How the crop pairs in this document were built.
+
+    ⛔ Every finding here is a THERMAL crop beside a VISIBLE crop, and the
+    inspector confirmed it by judging the two together. If they do not show the
+    same glass, every verdict in the document rests on a comparison that was
+    never actually made — and until now the bundle recorded nothing about which
+    mapping produced the pair.
+
+    The versions are stated, not summarised, because the reader who needs them
+    is checking a specific claim. Where a bundle mixes versions that is said
+    outright: crops built by different mappings are not comparable to each
+    other, and a document that averaged over that difference would hide the one
+    thing worth knowing.
+    """
+    grids = sorted({e.crop_grid_version for e in entries if e.crop_grid_version})
+    maps = sorted({e.visible_mapping_version for e in entries
+                   if e.visible_mapping_version})
+    if not grids and not maps:
+        return []
+
+    out = ["", "## How the images in this document were produced", ""]
+    if maps:
+        out.append(
+            "Each finding shows a thermal crop and a visible crop of the same "
+            "module. The mapping that pairs them is recorded here so the "
+            "alignment can be checked rather than assumed:"
+        )
+        out.append("")
+        out += [f"* Thermal→visible mapping: `{m}`" for m in maps]
+        if len(maps) > 1:
+            out += [
+                "",
+                "⚠️ **This bundle mixes more than one mapping.** Crops built by "
+                "different mappings are not comparable to each other, and "
+                "findings from the older one should be re-reviewed before "
+                "they are acted on.",
+            ]
+    if grids:
+        out.append("")
+        out += [f"* Crop grid: `{g}`" for g in grids]
+        if len(grids) > 1:
+            out += [
+                "",
+                "⚠️ **This bundle mixes more than one crop grid.** A module "
+                "identifier means different glass under a different grid.",
+            ]
+    return out
+
+
 def render_screening_report(
     entries: Sequence[ScreeningEntry],
     *,
@@ -635,6 +698,7 @@ def render_screening_report(
             "",
         ]
         lines += [f"* {item}" for item in present_but_not_screened]
+    lines += image_provenance_lines(entries)
     lines += ["", "## Findings, in review order", ""]
     if not entries:
         lines.append("_No findings were confirmed in this review._")
