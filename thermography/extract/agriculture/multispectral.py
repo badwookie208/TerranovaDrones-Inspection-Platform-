@@ -192,6 +192,157 @@ class MultispectralExtractionParams:
 # ---- Public API -----------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Ortho window iteration
+#
+# ⛔ These six helpers did not exist. The extractor's TODO named them and the
+# body raised, so `tnv agriculture` died after ZERO extractions and no
+# agriculture run had ever completed. The stub pointed at
+# `solar.ortho.extract_tiles` as the reference pattern -- which is ITSELF a
+# stub that nothing calls, because solar ships through its per-frame R-JPEG
+# path. There was no working ortho-tile extractor anywhere in the repo, so
+# this is the first one rather than a copy of one.
+# ---------------------------------------------------------------------------
+
+
+def _iter_tile_windows(width: int, height: int, tile_px: int, overlap_px: int):
+    """Yield ``(col_off, row_off, w, h)`` tiles covering the raster.
+
+    Overlap is on the LEADING edge of each step so the final tile is clamped
+    to the raster rather than running past it -- a window that extends beyond
+    the image reads as a partial array and silently shrinks the denominator of
+    every mean computed from it.
+    """
+    if tile_px <= 0:
+        raise ValueError("tile_size_px must be positive, got %r" % tile_px)
+    step = max(1, tile_px - max(0, overlap_px))
+    for row_off in range(0, height, step):
+        for col_off in range(0, width, step):
+            w = min(tile_px, width - col_off)
+            h = min(tile_px, height - row_off)
+            if w <= 0 or h <= 0:
+                continue
+            yield (col_off, row_off, w, h)
+
+
+def _read_window_bands(src, window, band_order: "list[str]") -> dict:
+    """Read one window as ``{band_name: 2-D float32 array}``.
+
+    ``band_order`` maps the file's 1-based band indices to canonical names.
+    Bands the file does not carry are simply absent from the result -- the
+    caller decides whether their absence matters, because which indices are
+    computable depends on which bands exist (NDVI needs NIR; ExG does not).
+
+    Nodata is converted to NaN rather than left at its sentinel. A nodata
+    value of 0 read as reflectance 0 would drag every mean toward zero and
+    look like crop stress.
+    """
+    import numpy as _np
+    from rasterio.windows import Window
+
+    win = Window(window[0], window[1], window[2], window[3])
+    out: dict = {}
+    for idx, name in enumerate(band_order, start=1):
+        if idx > src.count:
+            break
+        arr = src.read(idx, window=win).astype("float32")
+        nodata = src.nodatavals[idx - 1] if idx - 1 < len(src.nodatavals) else None
+        if nodata is not None:
+            arr = _np.where(arr == _np.float32(nodata), _np.nan, arr)
+        out[name] = arr
+    return out
+
+
+def _apply_panel_reference(bands: dict, panel_reference_per_band: dict) -> dict:
+    """Scale raw DN to reflectance using the panel reference, per band.
+
+    Bands with no panel entry are returned UNCHANGED rather than scaled by a
+    borrowed factor -- mixing calibrated and uncalibrated bands inside one
+    index is worse than leaving the index uncalibrated, because the result
+    looks like a reflectance and is not one.
+    """
+    if not panel_reference_per_band:
+        return bands
+    out = dict(bands)
+    for name, arr in bands.items():
+        ref = panel_reference_per_band.get(name)
+        if ref:
+            out[name] = arr / float(ref)
+    return out
+
+
+def _window_bounds(transform, window) -> tuple:
+    """``(west, south, east, north)`` in the ortho's own CRS."""
+    from rasterio.windows import Window, bounds as _win_bounds
+
+    return tuple(
+        _win_bounds(Window(window[0], window[1], window[2], window[3]), transform)
+    )
+
+
+def _pose_at_tile_centre(
+    transform, window, crs, survey_rtk_fix: "bool | None" = None
+) -> AgCapturePose:
+    """A pose at the tile centre, in WGS84 lat/lon.
+
+    ⚠️ ``alt_m_wgs84`` is 0.0, deliberately. An ortho is a stitched product
+    with no single capture altitude, and inventing a plausible one would put a
+    number into the record that no instrument produced. Downstream reads scale
+    from ``gsd_m_per_px`` -- which IS real, being the ortho's own pixel size.
+
+    ``survey_rtk_fix`` is the operator's RECORDED statement about the survey
+    (``[agriculture.calibration].survey_rtk_fix``), not a per-tile
+    measurement, because a tile does not have one. ``None`` means unrecorded,
+    and the caller raises ``ortho_positional_accuracy_not_recorded`` rather
+    than guessing either way.
+    """
+    west, south, east, north = _window_bounds(transform, window)
+    cx, cy = (west + east) / 2.0, (south + north) / 2.0
+    lon, lat = cx, cy
+    try:
+        if crs is not None and crs.to_epsg() != 4326:
+            from pyproj import Transformer
+
+            lon, lat = Transformer.from_crs(
+                crs, "EPSG:4326", always_xy=True
+            ).transform(cx, cy)
+    except Exception:  # pragma: no cover - projection unavailable
+        logger.warning(
+            "could not reproject tile centre to WGS84 from %s; "
+            "emitting native coordinates", crs,
+        )
+    return AgCapturePose(
+        lat=float(lat), lon=float(lon),
+        alt_m_wgs84=0.0, yaw=0.0, pitch=-90.0, roll=0.0,
+        rtk_fix=bool(survey_rtk_fix),
+    )
+
+
+def _ortho_capture_midpoint(src):
+    """Survey midpoint from the ortho's own tags, or None.
+
+    ⛔ Returns None when the tag is absent rather than substituting "now".
+    The midpoint gates the panel-capture staleness check; a wrong-but-present
+    timestamp would make that check pass on exactly the surveys it exists to
+    catch.
+    """
+    from datetime import datetime, timezone
+
+    tags = src.tags() or {}
+    for key in ("SURVEY_MIDPOINT_UTC", "TIFFTAG_DATETIME", "ACQUISITIONDATETIME"):
+        raw = tags.get(key)
+        if not raw:
+            continue
+        for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%SZ",
+                    "%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+            try:
+                dt = datetime.strptime(str(raw).strip(), fmt)
+                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+    return None
+
+
 def extract_multispectral_ortho(
     *,
     ortho_path: str | Path,
@@ -297,56 +448,116 @@ def extract_multispectral_ortho(
             "install rasterio and re-invoke."
         )
 
-    # TODO: implement
-    #   with rasterio.open(ortho_path) as src:
-    #       crs = src.crs.to_string() if src.crs else None
-    #       transform = src.transform
-    #       gsd = float(abs(transform.a))
-    #       survey_midpoint = _ortho_capture_midpoint(src)
-    #       for win in _iter_tile_windows(
-    #           src.width, src.height,
-    #           params.tile_size_px, params.tile_overlap_px,
-    #       ):
-    #           bands = _read_window_bands(src, win, band_order)
-    #           if panel_reference_per_band:
-    #               bands = _apply_panel_reference(bands, panel_reference_per_band)
-    #           # mask water (NDVI < 0) etc.
-    #           ...
-    #           vis = vi_module.compute_standard_vis(
-    #               bands,
-    #               indices=params.compute_indices,
-    #               savi_L=params.savi_L,
-    #           )
-    #           data = {**bands, **vis}
-    #           units = _build_units_dict(bands, vis)
-    #           tile_bounds = _window_bounds(transform, win)
-    #           pose = _pose_at_tile_centre(transform, win, src.crs)
-    #           flags = quality.collect_frame_flags(
-    #               pose=pose,
-    #               ambient=ambient,
-    #               field_context=field_context,
-    #               calibration=calibration,
-    #               provenance={"data_classification": effective_dc},
-    #               modality="multispectral",
-    #               gsd_m_per_px=gsd,
-    #               panel_image_path=str(panel_path) if panel_path else None,
-    #               panel_capture_timestamp_utc=panel_capture_timestamp_utc,
-    #               survey_midpoint_utc=survey_midpoint,
-    #               data_classification_default_applied=dc_default_applied,
-    #           )
-    #           yield AgricultureExtraction(
-    #               modality="multispectral",
-    #               data=data,
-    #               units=units,
-    #               ...
-    #           )
+    with rasterio.open(ortho_path) as src:
+        crs = src.crs
+        transform = src.transform
+        # The ortho's own pixel size IS the GSD -- measured, not derived from
+        # an altitude. This is the quantity every downstream scale decision
+        # should use.
+        gsd = float(abs(transform.a))
+        survey_midpoint = _ortho_capture_midpoint(src)
+        crs_str = crs.to_string() if crs is not None else None
 
-    raise NotImplementedError(
-        "rasterio multi-band window read binding required for "
-        "multispectral ortho extractor. See solar.ortho.extract_tiles "
-        "for the reference window-iteration pattern."
-    )
-    yield  # pragma: no cover — keep this a generator for static analysis
+        # What the operator recorded about the survey's positioning. Absent
+        # is a distinct state from False and must not collapse into it.
+        survey_rtk_fix = calibration.get("survey_rtk_fix")
+
+        emitted = 0
+        for window in _iter_tile_windows(
+            src.width, src.height,
+            params.tile_size_px, params.tile_overlap_px,
+        ):
+            bands = _read_window_bands(src, window, list(band_order))
+            if not bands:
+                continue
+            if panel_reference_per_band:
+                bands = _apply_panel_reference(bands, panel_reference_per_band)
+
+            # Only indices whose inputs are present. Asking for NDVI on a
+            # camera with no NIR must yield NOTHING for NDVI, not a number
+            # computed from a substituted band.
+            vis = vi_module.compute_standard_vis(
+                bands, indices=params.compute_indices, savi_L=params.savi_L,
+            )
+
+            data = {**bands, **vis}
+            units = _build_units_dict(bands, vis)
+            pose = _pose_at_tile_centre(
+                transform, window, crs, survey_rtk_fix=survey_rtk_fix,
+            )
+            flags = quality.collect_frame_flags(
+                pose=pose,
+                ambient=ambient,
+                field_context=field_context,
+                calibration=calibration,
+                provenance={"data_classification": effective_dc},
+                modality="multispectral",
+                gsd_m_per_px=gsd,
+                panel_image_path=str(panel_path) if panel_path else None,
+                panel_capture_timestamp_utc=panel_capture_timestamp_utc,
+                survey_midpoint_utc=survey_midpoint,
+                data_classification_default_applied=dc_default_applied,
+            )
+            if survey_rtk_fix is None:
+                # Replaces the `rtk_lost` this path used to emit, which
+                # asserted a fix had been lost when none was ever reported.
+                flags = [f for f in flags if f != "rtk_lost"]
+                flags = list(flags) + ["ortho_positional_accuracy_not_recorded"]
+            if not panel_reference_per_band and not params.ortho_is_already_reflectance:
+                # The panel binding is unimplemented, so these are raw DN.
+                # Saying so is the difference between an uncalibrated index
+                # and an index that claims to be reflectance-derived.
+                flags = list(flags) + ["panel_reference_unavailable_raw_dn"]
+
+            emitted += 1
+            yield AgricultureExtraction(
+                modality="multispectral",
+                data=data,
+                units=units,
+                capture_timestamp_utc=survey_midpoint,
+                capture_pose=pose,
+                gsd_m_per_px=gsd,
+                ambient=ambient,
+                field_context=field_context,
+                calibration=dict(calibration),
+                crs=crs_str,
+                geotransform=tuple(transform)[:6],
+                tile_bounds=_window_bounds(transform, window),
+                quality_flags=sorted(set(flags)),
+                provenance={
+                    "raw_paths": [str(ortho_path)]
+                    + ([str(panel_path)] if panel_path else []),
+                    "raw_sha256": _sha256(ortho_path),
+                    "extractor_version": __version__,
+                    "extractor_params": {
+                        "tile_size_px": params.tile_size_px,
+                        "tile_overlap_px": params.tile_overlap_px,
+                        "compute_indices": list(params.compute_indices),
+                        "savi_L": params.savi_L,
+                        "ortho_is_already_reflectance":
+                            params.ortho_is_already_reflectance,
+                        "band_order": list(band_order),
+                        "panel_reference_applied": bool(panel_reference_per_band),
+                    },
+                    "model_version": None,
+                    "tenant_id": tenant_id,
+                    "site_id": site_id,
+                    "mission_id": mission_id,
+                    "data_classification": effective_dc,
+                },
+            )
+
+        if emitted == 0:
+            # An ortho that produced no tile is a broken input, not an empty
+            # field. Saying nothing here would let a zero-extraction run read
+            # as "we looked and there was nothing".
+            raise ValueError(
+                "multispectral ortho %s yielded no tiles (%dx%d, %d band(s), "
+                "tile_size_px=%d). Check the raster is not empty and that "
+                "band_order matches the file."
+                % (ortho_path, src.width, src.height, src.count,
+                   params.tile_size_px)
+            )
 
 
 def extract_multispectral_frame(

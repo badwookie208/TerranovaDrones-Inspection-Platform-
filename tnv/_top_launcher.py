@@ -183,6 +183,14 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv substation-telemetry-check <site_dir>",
         walkthrough="docs/operator/substation-first-flight-checklist.md",
     ),
+    _Entry(
+        name="agriculture-spectral",
+        category="Deliver",
+        summary="Spectral field report — ranked within-field index variation",
+        next_cmd="python -m tnv agriculture-spectral <site_dir>",
+        walkthrough="docs/operator/stewardship-mode.md",
+        stewardship=True,
+    ),
 )
 
 
@@ -210,6 +218,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "substation-screening": ("tnv.substation_screening", "cli"),
     "substation-adjudicate": ("tnv.substation_review", "cli"),
     "substation-telemetry-check": ("tnv.substation_telemetry_check", "cli"),
+    "agriculture-spectral": ("tnv.agriculture_spectral_report", "cli"),
 }
 
 

@@ -67,10 +67,13 @@ _EXPECTED_TOP_TABLE: tuple[str, ...] = (
     "substation-screening",  # 17 Deliver
     "substation-adjudicate", # 18 Deliver
     "substation-telemetry-check",  # 19 Run
+    "agriculture-spectral",        # 20 Deliver
 )
 
 #: Pipelines that must carry the ADR-0025 stewardship callout in the menu.
-_STEWARDSHIP_SUBCOMMANDS: frozenset[str] = frozenset({"methane", "agriculture"})
+_STEWARDSHIP_SUBCOMMANDS: frozenset[str] = frozenset(
+    {"methane", "agriculture", "agriculture-spectral"}
+)
 
 
 def test_top_table_matches_the_pinned_surface() -> None:
@@ -222,7 +225,7 @@ def test_resolve_top_pick_named_case_insensitive(
     # there; "20" is the new first-past-the-end. Keeping a just-past-the-end
     # value is the point of this case — an off-by-one in the picker shows up
     # here and nowhere else.
-    ["", "0", "20", "99", "garbage", "audit_dashboard", "   "],
+    ["", "0", "21", "99", "garbage", "audit_dashboard", "   "],
 )
 def test_resolve_top_pick_rejects_garbage(raw: str) -> None:
     assert launcher._resolve_top_pick(raw) is None

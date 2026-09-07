@@ -76,6 +76,23 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
 
     # --- Pose / nav ---
     "rtk_lost",
+    # 🔴 An ORTHO TILE HAS NO FIX STATE. `rtk_lost` says "we had RTK and lost
+    # it", which for a stitched product is simply false: georeferencing came
+    # from the stitching solution, and its accuracy is a property of the
+    # survey's GCP / RTK setup. Emitting `rtk_lost` there asserted something
+    # no instrument reported.
+    #
+    # ⛔ This is BLOCKING, deliberately. Downgrading it would have been the
+    # easy way to make the ortho path run, and it would be wrong: a
+    # mis-georeferenced ortho puts a zone on the wrong part of the field and
+    # sends a farmer to the wrong acre. The gate stays closed; only the
+    # REASON changes, from a false one to a true one.
+    #
+    # An operator clears it by recording what they actually did — see
+    # `[agriculture.calibration].survey_rtk_fix` — which is the same shape as
+    # substation's `distance_to_target_m`: make the recorded fact reach the
+    # extractor, and refuse honestly when it is absent.
+    "ortho_positional_accuracy_not_recorded",
     "gps_dropout",
     "imu_glitch",
 
@@ -98,6 +115,7 @@ BLOCKING_FLAGS: frozenset[str] = frozenset({
     "nuc_stale",
     "wavelength_cal_stale",
     "rtk_lost",
+    "ortho_positional_accuracy_not_recorded",
 })
 
 
