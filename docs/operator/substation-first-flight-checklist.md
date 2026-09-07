@@ -208,16 +208,31 @@ and standoff and gimbal pitch per bay (Part D, Part E).
 
 ### C1. Payload — both Wide AND Infrared ⛔ STOP IF NO
 
-🔴 **Correction to an earlier draft of this page, and it matters.** I previously
-wrote that the platform now refuses to start a run whose mission records no
-thermal component. ✅ **That gate exists but does not cover substations.**
-`enforce_preflight_gate` is called from `tnv/analyze.py` only — the solar
-pipeline. `tnv/substation.py` never calls it. The gate's own scoping function
-handles the substation case correctly; nothing invokes it on that path.
+✅ **The platform now refuses a substation run whose mission file records no
+thermal component.** That gate had existed since the payload work landed and was
+wired only into the solar pipeline — so the one vertical it was built for, the
+December 2025 substation sortie, was the one it did not cover. It covers this
+path as of 2026-09-07.
 
-**So on the substation path there is no automatic protection at all.** Verify
-the payload in DJI Pilot by eye, every sortie. This is the checkbox that costs a
-whole trip.
+⚠️ **But the gate fires at the desk, not in the field.** It reads the mission
+file when you process the card, hours or days after the sortie it would have
+saved. **Verify the payload in DJI Pilot by eye, every sortie.** This is still
+the checkbox that costs a whole trip; the gate is the second line, not the
+first.
+
+### C1b. The pre-flight form is now required to process the card
+
+✅ Also new on 2026-09-07: the substation path enforces the **whole** pre-flight
+gate, exactly as solar does. A site without
+`[pre_flight_gate].checklist_completed = true` is refused, and the refusal names
+both the GUI panel and the CLI command.
+
+**After the flight:** GUI **New Inspection → Acquisition conditions**, or
+`tnv wizard preflight <site_dir>`.
+
+**If there is genuinely no form** — a hand-flown sortie — set `bypass = true`
+*and* a non-empty `bypass_reason`. ✅ A bypass with no reason is refused: an
+unrecorded decision is the thing the audit trail exists to prevent.
 
 ### C2. Camera settings, photographed
 
@@ -412,7 +427,6 @@ processing the card is not surprised.
 | `conductor` → `copper_oxidized`, ε 0.85 | the repo's own table carries `aluminum_oxidized` 0.30 and `aluminum_polished` 0.05. HV bus, jumpers and compression connectors are aluminium — the highest-ε assumption on the lowest-ε hardware, in the direction that **hides** a loose connector. Treat `conductor` and `disconnect_switch` readings as ε-untrusted; rely on phase comparison there |
 | `tnv/substation.py` never builds a `ThermalExtractionParams` | the `assumed_emissivity_table_id` you set is overwritten by the default and stamped back, so the record looks self-consistent and is wrong |
 | `reflected_apparent_temp_c` defaults to air temp with no flag | C4 |
-| `[pre_flight_gate]` written by the wizard, not read by the substation orchestrator | fill it for the record; expect no gating |
 
 **On NETA, corrected from an earlier draft:** ✅ the two severity scales are
 *not* being mixed at runtime — `severity_tier` is assigned in exactly one place,

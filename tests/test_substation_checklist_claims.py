@@ -56,22 +56,24 @@ def test_polygon_bbox_still_returns_none_for_every_polygon():
 # "The payload gate does not cover substations"
 # --------------------------------------------------------------------------
 
-def test_the_payload_preflight_gate_still_does_not_run_on_the_substation_path():
-    """The December failure — a substation flown visible-only — is unguarded.
+def test_the_payload_preflight_gate_now_runs_on_the_substation_path():
+    """✅ FIXED 2026-09-07 — this claim inverted, and that is the mechanism working.
 
-    `_expects_thermal_capture` handles the substation case correctly. Nothing
-    on the substation path invokes it: `enforce_preflight_gate` is called from
-    `tnv/analyze.py` only, which is the solar pipeline.
+    The checklist first said the gate did not cover substations, and pinned
+    it here. Wiring the gate in made this test fail with a message naming the
+    document to update, which is exactly what it is for. The assertion is
+    inverted rather than deleted: the gate leaving this path again would be a
+    silent regression of the December 2025 failure.
     """
     import tnv.substation as sub
     src = inspect.getsource(sub)
-    assert "enforce_preflight_gate" not in src, (
-        "the substation pipeline now enforces the preflight gate, so C1 in the "
-        "checklist is no longer a manual-only check " + STALE
+    assert "enforce_preflight_gate" in src, (
+        "the substation pipeline no longer enforces the preflight gate — the "
+        "December visible-only failure is unguarded again " + STALE
     )
 
-    # ...and the scoping function it would use does still cover substations,
-    # so wiring it up remains the right fix rather than a rewrite.
+    # The scoping function must keep covering substations, or the wiring
+    # above is present and inert.
     from tnv.preflight import _expects_thermal_capture
     assert _expects_thermal_capture(
         {"substation": {"modality": "thermal_radiometric"}}
