@@ -395,13 +395,33 @@ def _build_unpublishable_reasons(
                 if o.get("head") == "thermal_anomaly"
                 and o.get("status") == "skipped"
             )
-            if ran == 0 and skipped > 0:
+            measured_nothing = sum(
+                1 for o in head_outcomes
+                if o.get("head") == "thermal_anomaly"
+                and o.get("status") == "measured_nothing"
+            )
+            if ran == 0 and skipped > 0 and measured_nothing == 0:
                 reasons.append(
                     "the thermal anomaly head never ran: skipped on all %d "
                     "extraction(s) because the component classifier "
                     "identified no apparatus. Zero findings here means "
                     "NOTHING WAS RECOGNISED, not that nothing is wrong."
                     % skipped
+                )
+            # The head DID run, on components it could not measure. This is
+            # today's structural state, not a hypothetical: the inverse
+            # projector does not exist, so `_polygon_pixel_bbox` returns None
+            # for every component and the head emits nothing on any input.
+            # "N components located, zero measured" is an inventory, not a
+            # survey, and must never be delivered as one.
+            if ran == 0 and measured_nothing > 0:
+                reasons.append(
+                    "the thermal anomaly head measured nothing on %d "
+                    "extraction(s): components were located but none could "
+                    "be measured. This run is an INVENTORY, not a thermal "
+                    "survey — it carries no peak temperature, no ΔT and no "
+                    "NETA severity for any component."
+                    % measured_nothing
                 )
 
     return reasons

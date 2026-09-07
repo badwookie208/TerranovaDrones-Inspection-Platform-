@@ -217,3 +217,91 @@ def test_skip_reason_distinguishes_a_crash_from_an_empty_result():
     comp_a = next(o for o in out_a if o["head"] == "component")
     comp_b = next(o for o in out_b if o["head"] == "component")
     assert comp_a["status"] == "failed" and comp_b["status"] == "ok"
+
+
+# --------------------------------------------------------------------------
+# Guard 3 — the head ran, on components it could not measure
+# --------------------------------------------------------------------------
+#
+# `_polygon_pixel_bbox` returns None unconditionally today (the inverse
+# projector does not exist), so every component takes the `bbox is None`
+# branch and the thermal head emits nothing on any input. Recording that as
+# "ok" would put "clean scan" into the record — the exact reading the head
+# outcome channel was added to prevent, one layer deeper.
+
+def test_measured_nothing_blocks():
+    outcomes = [{"head": "component", "status": "ok", "error": None, "detections": 40},
+                {"head": "thermal_anomaly", "status": "measured_nothing",
+                 "error": "RuntimeError: saw 40 component(s) and measured none",
+                 "detections": 0}]
+    reasons = _reasons(outcomes)
+    assert any("measured nothing" in r for r in reasons), reasons
+    assert any("INVENTORY, not a thermal survey" in r for r in reasons), reasons
+    # It is a distinct diagnosis from "never ran" — the head DID run.
+    assert not any(NEVER_RAN in r for r in reasons), reasons
+    # And nothing raised, so guard 1 stays out of it.
+    assert not any(NO_HEAD in r for r in reasons), reasons
+
+
+def test_a_head_that_measured_something_does_not_block():
+    """The negative control. A bay where components were measured and none
+    were hot is a healthy bay and must publish — otherwise the guard fires
+    on every good survey and gets switched off."""
+    outcomes = [{"head": "component", "status": "ok", "error": None, "detections": 40},
+                {"head": "thermal_anomaly", "status": "ok", "error": None, "detections": 0}]
+    reasons = _reasons(outcomes)
+    assert reasons == [], reasons
+
+
+def test_measured_nothing_suppresses_the_never_ran_reason():
+    """A mission with both dispositions gets the more specific diagnosis.
+
+    Reporting "never ran" alongside "measured nothing" would tell the reader
+    two contradictory things about the same head in the same document.
+    """
+    outcomes = ([{"head": "thermal_anomaly", "status": "skipped",
+                  "error": "RuntimeError: no components", "detections": 0}] * 6
+                + [{"head": "thermal_anomaly", "status": "measured_nothing",
+                    "error": "RuntimeError: measured none", "detections": 0}] * 6)
+    reasons = _reasons(outcomes)
+    assert any("measured nothing" in r for r in reasons), reasons
+    assert not any(NEVER_RAN in r for r in reasons), reasons
+
+
+def test_head_reports_measurement_counts():
+    """The counters must come from the head itself, not be inferred.
+
+    Asserting on the real head with a real component record is the only way
+    to catch the counters drifting away from the loop they count.
+    """
+    import numpy as np
+    from types import SimpleNamespace
+    from ml.inference.substation.models.thermal_anomaly_detector import (
+        ThermalAnomalyDetector,
+    )
+    det = ThermalAnomalyDetector.__new__(ThermalAnomalyDetector)
+    comp = SimpleNamespace(
+        component_material="porcelain_insulator",
+        component_class="insulator",
+        geometry=SimpleNamespace(bounds=(0.0, 0.0, 1.0, 1.0)),
+        detection_id="c1",
+    )
+    stats: dict = {}
+    out = det.predict(
+        np.zeros((16, 16), dtype="float32"),
+        SimpleNamespace(), {},
+        tenant_id="t", mission_id="m", site_id="s", model_version="v",
+        nerc_cip_classification="public", bay_id="b", bay_name=None,
+        voltage_level_kv=138.0,
+        load_context=SimpleNamespace(inspection_load_class="full_load",
+                                     load_percent=65.0),
+        ambient=SimpleNamespace(air_temp_c=25.0),
+        assumed_emissivity_value=0.9,
+        component_detections=[comp],
+        stats=stats,
+    )
+    assert out == []
+    assert stats["components_seen"] == 1
+    assert stats["components_measured"] == 0
+    # The reason it measured nothing is the missing inverse projector.
+    assert stats["components_skipped_no_bbox"] == 1

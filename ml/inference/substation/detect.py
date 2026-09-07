@@ -353,6 +353,7 @@ def detect(
             assumed_eps = _resolve_assumed_emissivity(extraction)
             try:
                 thermal_head = _get_head("thermal_anomaly")
+                thermal_stats: dict = {}
                 thermal_detections = thermal_head.predict(
                     extraction.data,
                     capture_pose,
@@ -369,9 +370,27 @@ def detect(
                     ambient=ambient,
                     assumed_emissivity_value=assumed_eps,
                     component_detections=component_detections,
+                    stats=thermal_stats,
                 )
-                _record(outcomes, "thermal_anomaly", "ok",
-                        detections=len(thermal_detections))
+                # "ok" is reserved for a head that actually MEASURED
+                # something. A head that saw components and measured none of
+                # them returns the same [] as a healthy bay, and recording
+                # that as "ok" writes the clean-scan reading into the very
+                # channel this change added to prevent it.
+                _seen = int(thermal_stats.get("components_seen", 0))
+                _measured = int(thermal_stats.get("components_measured", 0))
+                if _seen > 0 and _measured == 0:
+                    _record(
+                        outcomes, "thermal_anomaly", "measured_nothing",
+                        error=RuntimeError(
+                            "saw %d component(s) and measured none of them "
+                            "(%d skipped for want of a pixel bbox)"
+                            % (_seen, int(thermal_stats.get(
+                                "components_skipped_no_bbox", 0)))),
+                    )
+                else:
+                    _record(outcomes, "thermal_anomaly", "ok",
+                            detections=len(thermal_detections))
             except Exception as exc:
                 logger.exception(
                     "substation thermal_anomaly detector raised; continuing "

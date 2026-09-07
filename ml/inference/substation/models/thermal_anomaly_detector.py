@@ -328,6 +328,7 @@ class ThermalAnomalyDetector:
         ambient: Any,
         assumed_emissivity_value: Optional[float],
         component_detections: list[SubstationDetection],
+        stats: Optional[dict] = None,
     ) -> list[SubstationDetection]:
         """Emit thermal-anomaly records from component polygons + °C array.
 
@@ -338,6 +339,22 @@ class ThermalAnomalyDetector:
             ``SubstationExtraction.data`` for the thermal_radiometric
             modality. The thermal anomaly detector reads peak / per-
             component temperatures off this array.
+        stats : dict, optional
+            Out-param. When supplied, is updated with
+            ``components_seen`` / ``components_measured`` /
+            ``components_skipped_no_bbox``.
+
+            🔴 This exists because ``[]`` from this head is two different
+            answers and the caller cannot tell them apart. "Forty components
+            measured, none running hot" is a healthy bay. "Forty components
+            seen, none measurable" is a bay that was never surveyed. Both
+            return ``[]``.
+
+            The second is the CURRENT state, not a hypothetical:
+            :func:`_polygon_pixel_bbox` returns ``None`` unconditionally
+            (there is no inverse projector yet), so every component takes the
+            ``bbox is None`` branch and this head cannot emit a record on any
+            input. Without this counter that reads downstream as a clean scan.
         capture_pose, extraction_provenance :
             Carry through from the extraction; stamped on every emitted
             record.
@@ -370,6 +387,11 @@ class ThermalAnomalyDetector:
             short-circuits — the record still carries peak temperature
             and ΔT_ambient as audit evidence.
         """
+        if stats is not None:
+            stats["components_seen"] = len(component_detections)
+            stats["components_measured"] = 0
+            stats["components_skipped_no_bbox"] = 0
+
         if not component_detections:
             return []
 
@@ -406,6 +428,8 @@ class ThermalAnomalyDetector:
                     "skipping",
                     str(comp_det.detection_id),
                 )
+                if stats is not None:
+                    stats["components_skipped_no_bbox"] += 1
                 continue
             r0, c0, r1, c1 = bbox
             window = data[r0:r1, c0:c1]
@@ -434,6 +458,8 @@ class ThermalAnomalyDetector:
             per_component_peaks.append(
                 (comp_det, float(peak_corrected), float(peak_assumed), material)
             )
+            if stats is not None:
+                stats["components_measured"] += 1
 
         # --- Pass 2: derive phase reference (per component_class) and tier.
         # The "phase reference" heuristic for the scaffold: for each
