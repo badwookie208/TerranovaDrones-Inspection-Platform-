@@ -861,6 +861,23 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
 
 def html_to_pdf(html_path: Path) -> Path:
     edge = find_edge()
+    # 🔴 ABSOLUTE, OR EDGE SILENTLY WRITES NOTHING.
+    #
+    # Headless Edge resolves `--print-to-pdf` against ITS OWN working
+    # directory, not the caller's. Given a relative path it logs
+    # "Failed to write file ..." to stderr, EXITS 0, and produces no file —
+    # so the only symptom reaching the caller is the existence check below
+    # raising "Edge did not produce a PDF".
+    #
+    # It never bit the inspection report, whose caller happens to pass an
+    # absolute path. It bit the screening bundle on its first render.
+    #
+    # ⚠️ I first diagnosed this as image-load timing and added
+    # `--virtual-time-budget` / `--run-all-compositor-stages-before-draw`.
+    # Measured against the real 300-image report: absolute path with NO extra
+    # flags renders 30.3 MB in 3.9 s, and adding the flags changes nothing.
+    # They are not here because they were not needed.
+    html_path = Path(html_path).resolve()
     pdf_path = html_path.with_suffix(".pdf")
     if pdf_path.exists():
         pdf_path.unlink()
