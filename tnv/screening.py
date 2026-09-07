@@ -857,6 +857,23 @@ def write_screening_export(
         ),
         encoding="utf-8",
     )
+    # 🔴 A markdown file plus a 296-image folder is not something you email a
+    # utility: most recipients see raw `![...](images/...)` syntax and the
+    # crops -- the entire evidentiary basis of every finding -- do not render.
+    # The first bundle sent to a customer went out in exactly that form.
+    try:
+        from tnv.screening_pdf import write_screening_pdf
+
+        if write_screening_pdf(out, title=f"Thermal screening — {site_name}") is None:
+            logger.warning(
+                "screening export: no PDF was produced. The markdown bundle is "
+                "complete, but DO NOT SEND IT AS-IS — the crops will not "
+                "render for the recipient."
+            )
+    except Exception:  # pragma: no cover - never lose the bundle over a PDF
+        logger.warning("screening PDF render failed; markdown bundle intact",
+                       exc_info=True)
+
     (out / "README.txt").write_text(
         "SCREENING DELIVERABLE — this IS for the customer.\n\n"
         "It sits inside deliverable_unpublishable/ because the detector is not\n"
