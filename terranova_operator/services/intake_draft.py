@@ -117,6 +117,24 @@ class IntakeDraft:
     # than typed. Mirrors the CLI wizard's flag of the same name (#514): compliance
     # needs to tell a computed IEC gate value from an estimated one.
     sun_elevation_from_frames: bool = False
+    #: 🔴 THE OPERATOR ACCEPTED AMBIENT AS THE REFLECTED TEMPERATURE.
+    #:
+    #: `tnv/report.py` prints "(assumed = ambient; sky not measured)" beside
+    #: the value ONLY when this reaches `[acquisition]`, and until 2026-09-06
+    #: it was set exclusively by the CLI wizard -- 0 occurrences anywhere in
+    #: `terranova_operator/`. So a GUI-created site that used ambient printed a
+    #: bare "33.9 C", which reads as a MEASUREMENT of the sky.
+    #:
+    #: ⛔ That is the fabrication pattern this repo has already fixed four
+    #: times (#590/#591 emissivity, #608 a stabilization row asserting PASS on
+    #: a BYPASSED record, #612 "0 m/s - PASS" for a wind reading IEC requires).
+    #: Fifth instance of the named GUI/CLI parity gap.
+    #:
+    #: ⚠️ Set only by the explicit "Same as ambient" action, never inferred
+    #: from `reflected_temp_c == ambient_c_takeoff`. The sky genuinely can read
+    #: at ambient under overcast, and a provenance claim derived from a
+    #: coincidence is a wrong claim about where a number came from.
+    reflected_temp_from_ambient: bool = False
 
     # ------------------------------------------------------------------
     # Ground-truth reference reading
@@ -317,6 +335,11 @@ def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
             **({"sun_elevation_from_frames": True}
                if draft.sun_elevation_deg is not None
                and draft.sun_elevation_from_frames else {}),
+            # Only when a value actually exists -- a provenance flag with no
+            # number to describe would outlive its subject.
+            **({"reflected_temp_from_ambient": True}
+               if draft.reflected_temp_c != 0.0
+               and draft.reflected_temp_from_ambient else {}),
         },
         # Omitted ENTIRELY when nothing was captured: an empty [rtk_setup]
         # would assert "RTK was used, everything unrecorded", and
@@ -437,6 +460,8 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
             else None
         ),
         sun_elevation_from_frames=bool(acq.get("sun_elevation_from_frames", False)),
+        reflected_temp_from_ambient=bool(
+            acq.get("reflected_temp_from_ambient", False)),
         # Optional for the same reason as sun_elevation_deg: a missing reading
         # must survive a load-edit-save cycle as missing, not become 0 °C.
         ground_truth_temp_c=(
@@ -961,6 +986,32 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     # would be a false claim that the sun was on the horizon.
     if draft.sun_elevation_deg is not None:
         out["acquisition"]["sun_elevation_deg"] = float(draft.sun_elevation_deg)
+    # 🔴 THIS provenance flag IS written, unlike sun_elevation_from_frames
+    # below, and the difference is the whole rule: `tnv/report.py` READS
+    # `reflected_temp_from_ambient` and prints "(assumed = ambient; sky not
+    # measured)" beside the value. It has a consumer, so it is not a stranded
+    # key -- and without it a GUI-created site prints a bare figure that reads
+    # as a MEASUREMENT of the sky.
+    #
+    # ⛔ Until 2026-09-06 only the CLI wizard could set it (0 occurrences in
+    # terranova_operator/), which is the fifth instance of the named GUI/CLI
+    # parity gap and the fifth instance of the report-fabrication pattern
+    # (#590/#591 emissivity, #608 a stabilization row asserting PASS on a
+    # BYPASSED record, #612 "0 m/s - PASS" for a wind reading IEC requires).
+    #
+    # Written only alongside a value, and only when the operator used the
+    # explicit "Same as ambient" action -- never inferred from
+    # `reflected_temp_c == ambient_c_takeoff`, because the sky genuinely reads
+    # at ambient under overcast and a claim derived from a coincidence is a
+    # wrong claim about where the number came from.
+    # ⚠️ `reflected_temp_c` is a float with a 0.0 UNSET sentinel, not an
+    # Optional -- so the guard is the sentinel, not `is not None`. Getting
+    # that wrong would stamp 'assumed = ambient' onto a flight that never
+    # recorded a reflected temperature at all.
+    if draft.reflected_temp_from_ambient and draft.reflected_temp_c != 0.0:
+        out["acquisition"]["reflected_temp_from_ambient"] = True
+    else:
+        out["acquisition"].pop("reflected_temp_from_ambient", None)
     # ⚠️ The `sun_elevation_from_frames` PROVENANCE is deliberately NOT written to
     # site.toml. The CLI wizard does not write it either — it carries the flag to
     # the confirm-before-write echo and the audit event only, and nothing in
