@@ -144,6 +144,7 @@ class ScreeningEntry:
     #: a REAL plant address from a bare `module_id` by exact comparison rather
     #: than by pattern-matching a format that may change.
     module_id: Optional[str] = None
+    class_source: Optional[str] = None
     #: The AS-BUILT circuit this finding sits in, already formatted
     #: (`tnv.lbd_zones.AssetAddress.format`), or None when the site has no
     #: as-built topology.
@@ -448,6 +449,7 @@ def rank_confirmed(
             thermal_thumbnail=det.get("thermal_thumbnail"),
             rgb_thumbnail=det.get("rgb_thumbnail"),
             module_id=det.get("module_id"),
+            class_source=anom.get("class_source"),
             asset_address=_asset_address_for(anom.get("lat"), anom.get("lon"),
                                              zones),
         ))
@@ -484,6 +486,64 @@ def _asset_address_for(lat, lon, zones) -> "Optional[str]":
 #: emailed, which is worse than having no images: it looks like the pictures
 #: were lost rather than never sent.
 IMAGE_SUBDIR = "images"
+
+
+#: Class ΔT floors, read from the platform's own IEC-derived config so the
+#: report and the classifier cannot drift onto different numbers.
+def _class_delta_t_floor(class_slug: "str | None") -> "float | None":
+    """The ΔT at which `class_slug` is defined to begin, or None."""
+    if not class_slug:
+        return None
+    try:
+        import tomllib
+        from pathlib import Path
+
+        cfg = tomllib.loads(
+            (Path(__file__).resolve().parents[1] / "config"
+             / "iec_thresholds.toml").read_text(encoding="utf-8")
+        )
+        entry = (cfg.get("anomaly_classes") or {}).get(str(class_slug)) or {}
+        floor = entry.get("delta_t_c_min")
+        return float(floor) if floor is not None else None
+    except Exception:  # pragma: no cover - config unreadable
+        return None
+
+
+def delta_t_basis_note(entry) -> "str | None":
+    """One line explaining a ΔT that sits below its class floor.
+
+    🔴 WHY THIS EXISTS. On block 087, 29 of 31 `bypass_diode` findings carried
+    a ΔT below the 15 K floor that class is defined to begin at, and the
+    report printed "Replace module; check for shorted diode and substring
+    damage" beside 7.8 K with nothing to explain the gap.
+
+    That is not a classifier bug. Those records were called
+    `warm_cell_monitor` by the model and re-classified by a HUMAN INSPECTOR,
+    who can legitimately identify a diode failure from the substring-shaped
+    warm band regardless of how modest the ΔT is. The verdict may well be
+    right.
+
+    ⛔ But a utility engineer checking 7.8 K against IEC guidance finds a
+    contradiction the document does not acknowledge, and a document that
+    invites that question without answering it spends its credibility on the
+    first finding. Saying which criterion produced the class costs one line
+    and turns the objection into evidence of rigour.
+
+    Returns None when the ΔT clears its floor -- the common case must stay
+    uncluttered, or the note stops being read.
+    """
+    dt = getattr(entry, "delta_t_c", None)
+    floor = _class_delta_t_floor(getattr(entry, "verdict_class", None))
+    if dt is None or floor is None or float(dt) >= floor:
+        return None
+    by_inspector = str(getattr(entry, "class_source", "") or "") == "inspector"
+    who = ("identified by an inspector from the thermal pattern"
+           if by_inspector else "assigned by the detector")
+    return (
+        f"* Basis: {float(dt):.1f} K is below the {floor:.0f} K this class is "
+        f"defined to begin at — {who}, not from the temperature threshold. "
+        "Confirm on site before acting."
+    )
 
 
 def plant_address(entry: "ScreeningEntry") -> "Optional[str]":
@@ -605,6 +665,11 @@ def render_screening_report(
             lines.append(f"* Plant address: {addr}")
         lines += [
             f"* Temperature rise: {dt}",
+        ]
+        basis = delta_t_basis_note(e)
+        if basis:
+            lines.append(basis)
+        lines += [
             f"* Suggested action: {e.recommended_action or 'inspect'}",
         ]
         # The images, side by side. A thermal crop alone cannot show a crew
