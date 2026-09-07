@@ -86,6 +86,15 @@ LEARN_RESOURCES: tuple[LearnResource, ...] = (
         "instead.",
         "docs/operator/substation-bootstrap.md",
     ),
+    LearnResource(
+        "substation_first_flight",
+        "Substation first-flight checklist",
+        "Read this before planning a substation flight, not on the day. "
+        "Several items are phone calls to the utility that cannot be made "
+        "from site, and one of them decides whether the imagery can be "
+        "processed at all.",
+        "docs/operator/substation-first-flight-checklist.md",
+    ),
 )
 
 
