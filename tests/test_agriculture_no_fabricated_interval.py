@@ -31,6 +31,16 @@ from pathlib import Path
 
 import pytest
 
+# ⚠️ ADR-0025 stewardship marker. Agriculture is parked, and this file is new
+# investment in a parked domain — so it is reviewable against that decision.
+#
+# It is defensible on the narrow ground that it REMOVES a claim rather than
+# advancing the vertical: the fabricated interval reached customer-facing
+# exports, and the correction is owed whether or not agriculture ever
+# reactivates. Nothing here brings the pipeline closer to running.
+pytestmark = pytest.mark.stewardship
+
+
 
 HEADS = [
     "ml/inference/agriculture/models/plant_counter.py",

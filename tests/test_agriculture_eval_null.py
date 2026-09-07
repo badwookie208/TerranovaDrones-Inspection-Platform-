@@ -22,6 +22,16 @@ from pathlib import Path
 
 import pytest
 
+# ⚠️ ADR-0025 stewardship marker. Agriculture is parked, and this file is new
+# investment in a parked domain — so it is reviewable against that decision.
+#
+# It is defensible on the narrow ground that it REMOVES a claim rather than
+# advancing the vertical: the fabricated interval reached customer-facing
+# exports, and the correction is owed whether or not agriculture ever
+# reactivates. Nothing here brings the pipeline closer to running.
+pytestmark = pytest.mark.stewardship
+
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "eval_agriculture_plant_counter_gwhd_held_out.py"
