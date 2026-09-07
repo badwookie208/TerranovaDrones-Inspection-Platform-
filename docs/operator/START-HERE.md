@@ -53,6 +53,14 @@ log.
 If nothing appears, you are missing Python or the dependencies. Ask whoever
 set up the laptop; this document cannot fix a machine that was never set up.
 
+### Where this document lives inside the app
+
+The **Learn** entry at the bottom of the left-hand list opens this document,
+the glossary, the pre-flight form, and an eighteen-slide training deck with
+screenshots of the app. If a button there is greyed out, the file is missing
+from this checkout and the screen says where it looked — ask for it rather
+than working around it.
+
 ---
 
 ## 3. Before you can process a real flight

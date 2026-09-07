@@ -30,7 +30,7 @@ from terranova_operator.navigation import NAV_ENTRIES
 # because operators navigate by position.
 EXPECTED_SCREEN_IDS = (
     "customers", "aircraft", "basestations", "sites", "wizard",
-    "dashboard", "audit",
+    "dashboard", "audit", "learn",
 )
 
 

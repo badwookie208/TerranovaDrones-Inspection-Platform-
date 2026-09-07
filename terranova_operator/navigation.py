@@ -38,4 +38,10 @@ NAV_ENTRIES: tuple[NavEntry, ...] = (
     # (terranova/frontend/src/components/sidebar.tsx) so a drone tech
     # moving between products sees the same name for the same concept.
     NavEntry("audit", "Audit log"),
+    # Last, and deliberately so: it is the only entry a new hire needs on
+    # their first morning, and the only one an experienced operator never
+    # needs again. Nothing in the running app pointed at the operator
+    # documentation before this, so finding it required already knowing it
+    # was there.
+    NavEntry("learn", "Learn"),
 )
