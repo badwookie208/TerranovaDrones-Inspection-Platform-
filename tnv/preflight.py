@@ -286,6 +286,47 @@ def run_preflight_gate(
                 "= true"
             )
 
+    # 🔴 THE MISSION FILE SAYS WHETHER IT WILL CAPTURE THERMAL, AND NOTHING
+    # LOOKED. `payload_image_format` had been parsed out of the KMZ into
+    # `DjiMissionTemplate` since the mission-template work landed and was read
+    # NOWHERE in the repo -- grep found zero consumers outside the parse.
+    #
+    # ⛔ That is the December 2025 Permian substation flight: 220 `_V.JPG`
+    # frames, ZERO `_T.JPG`. The payload was never set to record thermal and
+    # nobody noticed until the card was on a desk. The sortie was wasted, on a
+    # site that then went under construction.
+    #
+    # BLOCKING, not informational. The paper form already marks this
+    # "STOP IF NO" (`customers/_template/PRE-FLIGHT-INTAKE.md`), so a warning
+    # that lets the flight proceed is the wrong shape -- and this is the one
+    # failure where proceeding costs a whole sortie rather than a re-run.
+    #
+    # ⛔ Fires only when ALL THREE hold, because a gate that refuses flights it
+    # should not is how a real gate gets switched off:
+    #   1. a KMZ mission exists (a hand-flown sortie has nothing to check),
+    #   2. the mission actually DECLARES a format -- an empty string means the
+    #      KMZ did not say, which is not the same as "visible only", and
+    #      inventing a refusal from silence is the failure this file guards
+    #      against elsewhere,
+    #   3. this inspection expects thermal at all (not agriculture's NDVI or
+    #      methane's OGI).
+    declared = (mission.payload_image_format or "").strip().lower()
+    if (
+        mission.available
+        and declared
+        and not _declares_thermal(declared)
+        and _expects_thermal_capture(site_cfg)
+    ):
+        reasons.append(
+            "the KMZ mission captures "
+            f"'{mission.payload_image_format}' — no thermal/IR component. "
+            "Flying it produces visible frames only, and a thermal "
+            "inspection cannot be built from them. Set the payload to "
+            "record IR in DJI Pilot, re-export the mission, and try again. "
+            "If this really is a visible-only sortie, record "
+            "[pre_flight_gate].bypass = true with a reason."
+        )
+
     mismatches = _detect_mismatches(site_cfg, mission)
 
     result = PreflightGateResult(
@@ -403,6 +444,43 @@ def _find_text_as_float(root: ET.Element, xpath: str) -> float | None:
         return None
 
 
+def _expects_thermal_capture(site_cfg: dict) -> bool:
+    """Whether this inspection's whole point is a thermal image.
+
+    ⛔ Scoped deliberately. Agriculture flies NDVI/multispectral and methane
+    flies OGI; refusing those for "no IR" would block legitimate work and
+    teach the operator to bypass the gate. A gate that fires on flights it
+    should not is how a real gate gets switched off.
+
+    Solar on this platform is thermal PV inspection by definition. Substation
+    is thermal only when its modality says so.
+    """
+    identity = site_cfg.get("identity")
+    vertical = ""
+    if isinstance(identity, dict):
+        vertical = str(identity.get("vertical") or "").strip().lower()
+    if not vertical:
+        # Structural inference, same rule the sensitivity resolver uses: a
+        # `[substation]` block means a substation site even when nothing
+        # declared it.
+        if isinstance(site_cfg.get("substation"), dict):
+            vertical = "substation"
+        elif isinstance(site_cfg.get("array"), dict) or "detect" in site_cfg:
+            vertical = "solar"
+
+    if vertical == "solar":
+        return True
+    if vertical == "substation":
+        sub = site_cfg.get("substation")
+        modality = ""
+        if isinstance(sub, dict):
+            modality = str(sub.get("modality") or "").strip().lower()
+        # An unset modality on a substation site defaults to the thermal path
+        # the pipeline actually runs, so the gate applies.
+        return modality in ("", "thermal_radiometric")
+    return False
+
+
 def _detect_mismatches(
     site_cfg: dict, mission: DjiMissionTemplate,
 ) -> tuple[str, ...]:
@@ -444,7 +522,31 @@ def _detect_mismatches(
             f"gimbal_pitch_deg={gimbal_pitch} vs KMZ "
             f"gimbalPitchAngle={mission.gimbal_pitch_deg}"
         )
+
+    # ⚠️ The payload/thermal check used to live here as a mismatch. It is now a
+    # BLOCKING reason in `run_preflight_gate` (owner decision, 2026-09-06) --
+    # the paper form marks it "STOP IF NO", so informing about it and
+    # proceeding was the wrong shape. Kept out of `mismatches` deliberately so
+    # it is reported once, not twice.
     return tuple(mismatches)
+
+
+#: Tokens DJI uses in `payload_image_format` for a thermal stream. `ir` is the
+#: one the M3T writes ("wide,ir"); the others are accepted so a firmware or
+#: airframe that spells it differently is not read as visible-only.
+_THERMAL_FORMAT_TOKENS = ("ir", "infrared", "thermal")
+
+
+def _declares_thermal(image_format: str) -> bool:
+    """Whether a KMZ `payload_image_format` includes a thermal stream.
+
+    Matches on comma-separated TOKENS rather than a substring, because
+    substring matching would find "ir" inside "wide" spelled other ways and,
+    worse, could read a visible-only format as thermal -- the direction that
+    lets the December failure through again.
+    """
+    tokens = {t.strip() for t in image_format.replace(";", ",").split(",")}
+    return any(t in tokens for t in _THERMAL_FORMAT_TOKENS)
 
 
 def _emit_gate_event(

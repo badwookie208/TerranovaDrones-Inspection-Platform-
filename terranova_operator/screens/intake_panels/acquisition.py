@@ -274,6 +274,25 @@ class AcquisitionPanel(IntakePanelBase):
         self._sun_note = QLabel("", card)
         self._sun_note.setObjectName("intakeSunElevationNote")
         self._sun_note.setWordWrap(True)
+        # ----- Reflected temperature provenance -----
+        # The CLI wizard has always OFFERED ambient as the reflected default
+        # and RECORDED that it was accepted. The GUI offered the field with no
+        # way to say where the number came from, so a GUI-created site printed
+        # a bare value that reads as a measurement of the sky.
+        self._reflected_from_ambient = False
+        self._reflected_use_ambient_btn = QPushButton("Same as ambient", card)
+        self._reflected_use_ambient_btn.setObjectName(
+            "intakeReflectedUseAmbientButton")
+        self._reflected_use_ambient_btn.setToolTip(
+            "Copy the takeoff ambient temperature and record that the sky was "
+            "NOT measured. IEC does not require reflected temperature to be "
+            "measured every flight, but the report has to say which it was.")
+        self._reflected_use_ambient_btn.clicked.connect(
+            self._on_use_ambient_for_reflected)
+        self._reflected_note = QLabel("", card)
+        self._reflected_note.setObjectName("intakeReflectedNote")
+        self._reflected_note.setWordWrap(True)
+        self._reflected_temp.valueChanged.connect(self._on_reflected_edited)
         # ----- Independent temperature reference -----
         # OPTIONAL and not required by IEC, so it is unset by default and an
         # untouched flight records nothing. It matters because the repo has no
@@ -336,7 +355,12 @@ class AcquisitionPanel(IntakePanelBase):
         sub_form.addRow("Ambient (landing)", self._ambient_landing)
         sub_form.addRow("Wind avg", self._wind_avg)
         sub_form.addRow("Wind gust", self._wind_gust)
-        sub_form.addRow("Reflected temp", self._reflected_temp)
+        _refl_row = QHBoxLayout()
+        _refl_row.addWidget(self._reflected_temp)
+        _refl_row.addWidget(self._reflected_use_ambient_btn)
+        _refl_row.addStretch(1)
+        sub_form.addRow("Reflected temp", _refl_row)
+        sub_form.addRow("", self._reflected_note)
         _sun_row = QHBoxLayout()
         _sun_row.addWidget(self._sun_elevation)
         _sun_row.addWidget(self._sun_derive_btn)
@@ -694,6 +718,11 @@ class AcquisitionPanel(IntakePanelBase):
         self._wind_avg.setValue(float(draft.wind_avg_m_per_s))
         self._wind_gust.setValue(float(draft.wind_gust_m_per_s))
         self._reflected_temp.setValue(float(draft.reflected_temp_c))
+        self._reflected_from_ambient = bool(
+            draft.reflected_temp_from_ambient)
+        self._reflected_note.setText(
+            'assumed = ambient; the sky was not measured'
+            if draft.reflected_temp_from_ambient else '')
         self._ground_truth_temp.setValue(
             GROUND_TRUTH_TEMP_UNSET if draft.ground_truth_temp_c is None
             else float(draft.ground_truth_temp_c))
@@ -757,6 +786,37 @@ class AcquisitionPanel(IntakePanelBase):
         # the number with no warning attached — and the warning is the part that
         # governs how much the number is worth.
         self._refresh_ground_truth_note()
+
+    def _on_reflected_edited(self, *_args) -> None:
+        """Typing over the value makes it operator-entered again.
+
+        Mirrors :meth:`_on_sun_edited`. Otherwise the provenance flag would
+        outlive the number it describes, and the report would print
+        "assumed = ambient" beside a figure the operator measured -- the same
+        error as the omission, pointing the other way.
+        """
+        if not self._suspend_signals:
+            self._reflected_from_ambient = False
+            self._reflected_note.setText("")
+        self._field_changed()
+
+    def _on_use_ambient_for_reflected(self) -> None:
+        """Copy takeoff ambient into reflected temp AND record the assumption.
+
+        The CLI wizard has always offered this (`tnv/wizard/preflight.py`); the
+        GUI offered the field with no way to say where the number came from.
+        """
+        if not self._suspend_signals:
+            self._suspend_signals = True
+            try:
+                self._reflected_temp.setValue(
+                    float(self._ambient_takeoff.value()))
+            finally:
+                self._suspend_signals = False
+            self._reflected_from_ambient = True
+            self._reflected_note.setText(
+                "assumed = ambient; the sky was not measured")
+            self._field_changed()
 
     def _on_sun_edited(self, *_args) -> None:
         """Typing over a derived value makes it operator-estimated again.
@@ -898,6 +958,8 @@ class AcquisitionPanel(IntakePanelBase):
     def apply_to_draft(self, draft: IntakeDraft) -> None:
         draft.irradiance_readings = self._readings_from_table()
         draft.ambient_c_takeoff = float(self._ambient_takeoff.value())
+        draft.reflected_temp_from_ambient = bool(
+            getattr(self, '_reflected_from_ambient', False))
         draft.ambient_c_landing = float(self._ambient_landing.value())
         draft.wind_avg_m_per_s = float(self._wind_avg.value())
         draft.wind_gust_m_per_s = float(self._wind_gust.value())
