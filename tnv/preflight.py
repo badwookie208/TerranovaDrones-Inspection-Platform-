@@ -444,7 +444,59 @@ def _detect_mismatches(
             f"gimbal_pitch_deg={gimbal_pitch} vs KMZ "
             f"gimbalPitchAngle={mission.gimbal_pitch_deg}"
         )
+
+    # 🔴 THE MISSION SAYS WHETHER IT WILL CAPTURE THERMAL, AND NOBODY LOOKED.
+    # `payload_image_format` has been parsed out of the KMZ into this dataclass
+    # since the mission template landed, and was read NOWHERE in the repo --
+    # not here, not anywhere (grep: zero consumers outside the parse).
+    #
+    # ⛔ That is the December 2025 Permian substation flight. 220 `_V.JPG`
+    # frames, ZERO `_T.JPG` -- the payload was never set to record thermal, and
+    # nobody noticed until the card was on a desk. The whole sortie was wasted
+    # on a site that then went under construction. The mission file knew.
+    #
+    # The paper pre-flight form already marks this "STOP IF NO"
+    # (`customers/_template/PRE-FLIGHT-INTAKE.md`), so the check existed as a
+    # human step and only ever as a human step.
+    #
+    # ⚠️ Reported as a MISMATCH, not a hard gate, deliberately. This function's
+    # contract is informational and blocking here would change it for every
+    # caller; whether a visible-only mission should REFUSE a thermal
+    # inspection is an owner decision, not one to take inside a drift
+    # detector. A blocking version belongs beside the IEC checks in
+    # `tnv/wizard/preflight.py`.
+    #
+    # ⛔ Only fires when the mission actually declares a format. An empty
+    # string means the KMZ did not say -- which is not the same as "visible
+    # only", and inventing a finding from silence is the failure this file
+    # already guards against elsewhere.
+    declared = (mission.payload_image_format or "").strip().lower()
+    if declared and not _declares_thermal(declared):
+        mismatches.append(
+            "payload mismatch: the KMZ mission captures "
+            f"'{mission.payload_image_format}' with no thermal/IR component. "
+            "A thermal inspection flown on this mission produces visible "
+            "frames only -- check the payload setting before takeoff."
+        )
     return tuple(mismatches)
+
+
+#: Tokens DJI uses in `payload_image_format` for a thermal stream. `ir` is the
+#: one the M3T writes ("wide,ir"); the others are accepted so a firmware or
+#: airframe that spells it differently is not read as visible-only.
+_THERMAL_FORMAT_TOKENS = ("ir", "infrared", "thermal")
+
+
+def _declares_thermal(image_format: str) -> bool:
+    """Whether a KMZ `payload_image_format` includes a thermal stream.
+
+    Matches on comma-separated TOKENS rather than a substring, because
+    substring matching would find "ir" inside "wide" spelled other ways and,
+    worse, could read a visible-only format as thermal -- the direction that
+    lets the December failure through again.
+    """
+    tokens = {t.strip() for t in image_format.replace(";", ",").split(",")}
+    return any(t in tokens for t in _THERMAL_FORMAT_TOKENS)
 
 
 def _emit_gate_event(
