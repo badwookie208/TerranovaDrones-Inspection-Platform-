@@ -71,6 +71,32 @@ logger = logging.getLogger(__name__)
 DEFAULT_SCORE_THRESHOLD = 0.5
 
 
+#: 🔴 THE INTERVAL THIS HEAD USED TO EMIT WAS FABRICATED.
+#:
+#: It was ``int(round(0.9 * count))`` / ``int(round(1.1 * count))`` -- a
+#: hardcoded +/-10% derived from no error distribution at all -- and the model
+#: card described it to the reader as "a 95% confidence interval". It reached
+#: the customer-facing XLSX / GeoJSON / KML exports.
+#:
+#: Measured against the GWHD cross-team held-out ground truth:
+#:   * empirical coverage 28.6% at tile level, 12.6% at image level;
+#:   * 90% of tiles got a ZERO-WIDTH interval, because
+#:     ``round(0.9c) == round(1.1c)`` for c <= 4 and the held-out tile mean
+#:     is 2.53;
+#:   * an interval that actually covered 95% would need to be +/-155%.
+#:
+#: ⛔ Do NOT replace this with another constant. The honest value is absent:
+#: no error distribution has ever been measured for this head, so there is no
+#: interval to state. The record fields are Optional and every exporter
+#: already handles None. This is the same pattern as #590 / #591 / #612 --
+#: reported as measured, never measured -- and the fix there was the same:
+#: stop asserting the number, not assert a different one.
+#:
+#: To restore an interval, measure one: per-tile residuals on a held-out set
+#: with the same crop and GSD, then a quantile interval from that
+#: distribution, recorded with the population it came from.
+_COUNT_INTERVAL_IS_UNMEASURED = None
+
 class PointPlantCounter(nn.Module):
     """RGB -> set of (x, y, score) point detections per tile.
 
@@ -364,8 +390,9 @@ class PointPlantCounter(nn.Module):
             return []
 
         plant_count = kept_count
-        plant_count_lower = int(round(0.9 * plant_count))
-        plant_count_upper = int(round(1.1 * plant_count))
+        # Unmeasured -- see _COUNT_INTERVAL_IS_UNMEASURED.
+        plant_count_lower = _COUNT_INTERVAL_IS_UNMEASURED
+        plant_count_upper = _COUNT_INTERVAL_IS_UNMEASURED
         area_acres = polygon_area_in_acres(tile_polygon)
         population_per_acre: Optional[float] = None
         if area_acres is not None and area_acres > 0.0:

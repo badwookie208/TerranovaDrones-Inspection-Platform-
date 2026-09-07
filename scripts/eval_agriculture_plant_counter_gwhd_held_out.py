@@ -159,6 +159,39 @@ def _eval_one_image(
     }
 
 
+def _best_constant(values: "list[float]") -> "tuple[int, float]":
+    """The best integer constant predictor and its MAE on ``values``.
+
+    🔴 THE NULL THIS EVAL WAS MISSING.
+
+    Before 2026-09-07 the only comparator here was
+    ``in_distribution_baseline_tile_mae = 1.130`` -- a model-vs-MODEL
+    comparison. Nothing ever asked whether the head beats predicting a
+    constant, which is the question "does this transfer to a new team?"
+    actually reduces to.
+
+    ⛔ The omission is not innocent: this repo applied a predict-zero null
+    rigorously to every architecture it wanted to REJECT (see
+    ``training_run_points.json``: ``"beat_density_map_baseline": false``) and
+    to none of the numbers it wanted to KEEP. Measured on the cross-team
+    held-out, the head scores 1.4783 and the best constant scores 1.5381 -- a
+    margin of 0.06 plants/tile, which a domain-clustered bootstrap cannot
+    distinguish from zero.
+
+    The MAE-minimising constant is the median, but it is reported by search
+    over the integer range so the number in the JSON is checkable by hand.
+    """
+    if not values:
+        return 0, float("nan")
+    lo, hi = int(min(values)), int(max(values)) + 1
+    best_c, best_mae = 0, float("inf")
+    for c in range(lo, hi + 1):
+        mae = float(np.mean([abs(c - v) for v in values]))
+        if mae < best_mae:
+            best_c, best_mae = c, mae
+    return best_c, best_mae
+
+
 def main() -> int:
     _setup_logging()
     logger = logging.getLogger("eval_agriculture_plant_counter_gwhd_held_out")
@@ -224,6 +257,7 @@ def main() -> int:
     all_tile_pred = []
     all_tile_gt = []
     all_image_abs_err = []
+    all_image_gt = []
     domain_summary = {}
     for domain, results in per_domain.items():
         domain_tile_pred = []
@@ -233,6 +267,7 @@ def main() -> int:
             domain_tile_pred.extend(r["per_tile_pred"])
             domain_tile_gt.extend(r["per_tile_gt"])
             domain_image_abs_err.append(r["image_abs_error"])
+            all_image_gt.append(r["image_total_gt"])
         if domain_tile_pred:
             abs_errs = [abs(p - g) for p, g in zip(domain_tile_pred, domain_tile_gt)]
             domain_summary[domain] = {
@@ -249,6 +284,8 @@ def main() -> int:
         all_image_abs_err.extend(domain_image_abs_err)
 
     abs_errs_all = [abs(p - g) for p, g in zip(all_tile_pred, all_tile_gt)]
+    _const_tile_c, _const_tile_mae = _best_constant(all_tile_gt)
+    _const_img_c, _const_img_mae = _best_constant(all_image_gt)
     overall = {
         "n_images_evaluated": sum(len(results) for results in per_domain.values()),
         "n_images_skipped_unreadable_or_missing": skipped,
@@ -259,6 +296,18 @@ def main() -> int:
         "gt_tile_mean": float(np.mean(all_tile_gt)),
         "pred_tile_mean": float(np.mean(all_tile_pred)),
         "in_distribution_baseline_tile_mae": 1.130,
+        # The null. Reported alongside tile_mae so the honest comparison is
+        # the default one a reader sees, not one they have to think to run.
+        "best_constant_tile_value": _const_tile_c,
+        "best_constant_tile_mae": _const_tile_mae,
+        # POSITIVE means the head beats the constant. A margin near zero, or
+        # negative, means it does not — which is the finding at image scale.
+        "tile_mae_margin_over_constant":
+            _const_tile_mae - float(np.mean(abs_errs_all)),
+        "best_constant_image_value": _const_img_c,
+        "best_constant_image_mae": _const_img_mae,
+        "image_mae_margin_over_constant":
+            _const_img_mae - float(np.mean(all_image_abs_err)),
         "domain_count": len(domain_summary),
         "wall_clock_secs": time.perf_counter() - t0,
     }
