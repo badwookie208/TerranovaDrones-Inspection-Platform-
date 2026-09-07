@@ -230,6 +230,28 @@ class ClassifiedAnomaly:
     #: exports are built by different code paths, and filtering in one of them is
     #: how a report came to say "does not report single cell hotspot" while listing
     #: single-cell hotspots in its own tables.
+    #: Whether ``delta_t_c`` fell inside the assigned class's own ΔT range.
+    #:
+    #: 🔴 THIS WAS COMPUTED AND THROWN AWAY. The hint path at
+    #: :func:`_classify_one` evaluates `in_range`, feeds it to
+    #: :func:`_confidence_for`, and discards it. A pattern hint therefore
+    #: assigns its class whatever the temperature says, and the only trace was
+    #: a slightly lower confidence — a number no downstream reader interprets
+    #: as "the ΔT criterion for this class was not met".
+    #:
+    #: Measured on block 087: **3,169 of 4,125 model-assigned
+    #: `single_cell_hotspot` records (77%) sat below that class's own 20 K
+    #: floor.** `warm_cell_monitor` was 0 of 4,830, which is the control —
+    #: the criterion CAN be satisfied, so the 77% means something.
+    #:
+    #: ⛔ Recording it is the fix, NOT rejecting the assignment. A pattern hint
+    #: beating the temperature is legitimate — it is the same argument a human
+    #: thermographer makes when they call a substring-shaped warm band a diode
+    #: failure at 7.8 K. What is not legitimate is doing that silently.
+    #:
+    #: ``None`` means no class with a ΔT range was assigned (``unclassified``).
+    delta_t_in_class_range: Optional[bool] = None
+
     withheld_from_deliverable: bool = False
 
     def to_dict(self) -> dict:
@@ -414,6 +436,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             class_name=cfg["label"],
             severity=cfg["severity"],
             confidence=_confidence_for(raw, slug, in_range, cfg),
+            delta_t_in_class_range=in_range,
             recommended_action=cfg["default_action"],
             production_derate=cfg["production_derate"],
             address=_build_address(raw),
@@ -465,7 +488,10 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 class_slug=slug,
                 class_name=cfg["label"],
                 severity=cfg["severity"],
+                # True by construction: this branch only fires for a class
+                # whose range already contains `delta_t_c`.
                 confidence=_confidence_for(raw, slug, True, cfg),
+                delta_t_in_class_range=True,
                 recommended_action=cfg["default_action"],
                 production_derate=cfg["production_derate"],
                 address=_build_address(raw),
