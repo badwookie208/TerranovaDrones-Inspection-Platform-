@@ -47,6 +47,8 @@ from thermography.extract.substation import (
     BLOCKING_FLAGS,
 )
 from ml.inference.substation import detect, SubstationDetection, MODEL_VERSION_REGISTRY
+from thermography.extract.substation.thermal import ThermalExtractionParams
+
 from .preflight import enforce_preflight_gate
 
 from . import substation_punchlist
@@ -574,6 +576,34 @@ def _run_substation_body(
             tc = scfg["thermal_radiometric"]
             image_paths_raw: list = tc["image_paths"]
             telemetry_path = _resolve_path(tc["telemetry_path"], site_dir)
+            # 🔴 NOTHING HERE EVER BUILT A PARAMS OBJECT, so every extractor
+            # ran on `ThermalExtractionParams()` defaults and two operator
+            # settings in [substation.calibration] were inert:
+            #
+            #   * `distance_to_target_m` stayed None, so no GSD could be
+            #     derived and the geolocation path invented one from the
+            #     altitude field -- positions ~20x out;
+            #   * `assumed_emissivity_table_id` was replaced by the module
+            #     default and then STAMPED BACK into the record, so a
+            #     transformer-bay operator selecting 0.95 got 0.90 applied and
+            #     0.90 written down. Self-consistent, and wrong.
+            #
+            # Both are the same missing wire, so both are fixed by adding it.
+            _thermal_params = ThermalExtractionParams(
+                **{
+                    k: v for k, v in (
+                        ("assumed_emissivity_table_id",
+                         calibration.get("assumed_emissivity_table_id")),
+                        ("distance_to_target_m",
+                         calibration.get("distance_to_target_m")),
+                        ("external_optics_transmission",
+                         calibration.get("external_optics_transmission")),
+                    )
+                    # Omit anything absent so the dataclass default stands --
+                    # passing None explicitly would override a real default.
+                    if v is not None
+                }
+            )
             _input_path_summary = {
                 "image_path": (
                     str(_resolve_path(image_paths_raw[0], site_dir))
@@ -600,6 +630,7 @@ def _run_substation_body(
                     **_common_kwargs,
                     "image_path": image_path,
                     "telemetry_path": telemetry_path,
+                    "params": _thermal_params,
                 }
 
         case "uv_corona":

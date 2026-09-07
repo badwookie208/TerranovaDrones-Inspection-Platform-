@@ -301,24 +301,32 @@ def test_missing_yaw_defaults_to_zero_not_to_a_crash():
 # --------------------------------------------------------------------------- #
 
 
-def test_gsd_override_beats_the_fov_estimate():
-    """gsd_m_per_px is the measured value; the 60 deg FOV constant is a
-    placeholder. When both are available the measured one must win."""
+def test_a_measured_gsd_projects_and_an_absent_one_refuses():
+    """Rewritten 2026-09-07 when the FOV fallback was removed.
+
+    It used to assert only that a measured GSD differed from the estimate.
+    The estimate was `alt_m_wgs84 * tan(60deg / diagonal)` — an ellipsoidal
+    height read as height above ground, times a placeholder FOV — which came
+    out ~20x wrong at substation elevations. Differing from it was never the
+    property worth holding; refusing to produce it is.
+    """
     px = [(0.0, 0.0)]
-    with_gsd = _perframe_pixel_to_world_coords(px, Pose(), HW, gsd_m_per_px=GSD)
-    without = _perframe_pixel_to_world_coords(px, Pose(), HW, gsd_m_per_px=None)
-    assert with_gsd != without
+    assert _perframe_pixel_to_world_coords(px, Pose(), HW, gsd_m_per_px=GSD)
+    assert _perframe_pixel_to_world_coords(px, Pose(), HW, gsd_m_per_px=None) is None
 
 
 @pytest.mark.parametrize("bad_gsd", [0.0, -1.0])
-def test_non_positive_gsd_falls_back_rather_than_collapsing(bad_gsd):
+def test_non_positive_gsd_refuses_rather_than_collapsing(bad_gsd):
     """A zero GSD would put every pixel at the pose — 4,127 detections on one
-    point, silently. It must fall back to the FOV estimate instead."""
+    point, silently.
+
+    The original guard sent this to the FOV estimate. That estimate is gone,
+    so the refusal is now the guard, and it is a stronger one: no position at
+    all, rather than a position derived from a placeholder.
+    """
     px = [(0.0, 0.0)]
-    got = _perframe_pixel_to_world_coords(px, Pose(), HW, gsd_m_per_px=bad_gsd)
-    fallback = _perframe_pixel_to_world_coords(px, Pose(), HW, gsd_m_per_px=None)
-    assert got == fallback
-    assert got[0] != (LON0, LAT0)
+    assert _perframe_pixel_to_world_coords(
+        px, Pose(), HW, gsd_m_per_px=bad_gsd) is None
 
 
 def test_no_pose_returns_none_rather_than_raising():

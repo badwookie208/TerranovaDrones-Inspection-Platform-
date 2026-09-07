@@ -71,7 +71,12 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 
-_DIAGONAL_FOV_DEG: float = 60.0
+# ⛔ RETIRED. Kept only so the comment in `_perframe_pixel_to_world_coords`
+# has something to point at. It was a placeholder value matching no camera
+# in the fleet, and multiplying it by an ellipsoidal altitude produced
+# positions ~20x out. Nothing reads it now; do not reintroduce a default
+# FOV here -- pass a real `gsd_m_per_px` instead.
+_DIAGONAL_FOV_DEG: float = 60.0  # unused
 """Placeholder diagonal FOV in degrees for the per-frame flat-earth path.
 
 Real per-camera intrinsics live in ``tnv.ingest.KNOWN_THERMAL_CAMERAS`` and
@@ -293,7 +298,9 @@ def _perframe_pixel_to_world_coords(
     The ``pose`` object is accessed via duck-typing — it must expose:
       - ``lat_deg`` or ``lat``:   WGS84 latitude in degrees
       - ``lon_deg`` or ``lon``:   WGS84 longitude in degrees
-      - ``alt_m_wgs84``:          altitude above WGS84 ellipsoid in metres (AGL proxy)
+      - ``alt_m_wgs84``:          altitude above WGS84 ellipsoid in metres
+        (⛔ NOT an AGL proxy -- it is an ellipsoidal height, and this
+        function no longer derives scale from it. Pass ``gsd_m_per_px``.)
       - ``yaw_deg`` or ``yaw``:   heading clockwise from north in degrees (optional; 0 if absent)
 
     Agriculture's ``AgCapturePose`` uses ``lat``/``lon``/``yaw`` spellings;
@@ -309,9 +316,34 @@ def _perframe_pixel_to_world_coords(
     if gsd_m_per_px is not None and gsd_m_per_px > 0.0:
         ground_m_per_pixel = float(gsd_m_per_px)
     else:
-        diag_pixels = float(np.hypot(h, w))
-        ifov_rad = np.deg2rad(_DIAGONAL_FOV_DEG) / diag_pixels  # rad/pixel
-        ground_m_per_pixel = float(pose.alt_m_wgs84) * float(np.tan(ifov_rad))
+        # 🔴 THIS USED TO GUESS, AND THE GUESS WAS WRONG BY A FACTOR OF ~20.
+        #
+        #     ifov = deg2rad(_DIAGONAL_FOV_DEG) / hypot(h, w)
+        #     ground_m_per_pixel = pose.alt_m_wgs84 * tan(ifov)
+        #
+        # Two independent errors, compounding:
+        #
+        #   1. `alt_m_wgs84` is height above the WGS84 ELLIPSOID -- the
+        #      extraction contract says so in as many words -- and it was
+        #      being used as height above GROUND. At a substation on ~250 m
+        #      terrain, a drone 10 m up reports ~226 m. Every polygon came out
+        #      ~20x too large and every centroid landed tens of metres away.
+        #      The old docstring called the field an "AGL proxy", which is
+        #      where the mistake lived.
+        #   2. `_DIAGONAL_FOV_DEG = 60.0` is a placeholder, not any camera in
+        #      the fleet.
+        #
+        # ⛔ A wrong position is worse than no position, and worse in the
+        # quiet way: the polygon is well-formed, the centroid plots on a map,
+        # and nothing about it announces that it is fiction. On a substation
+        # it also poisons `tnv/substation_identity.py`, which matches findings
+        # BY POSITION.
+        #
+        # So this refuses. Callers that know their scale pass `gsd_m_per_px`;
+        # `thermography/extract/solar/rjpeg.py::_compute_gsd_m_per_px` is the
+        # pattern -- real intrinsics, a real AGL, and `(None, ["gsd_unknown"])`
+        # rather than a plausible number when it cannot resolve one.
+        return None
 
     # Support both field-name spellings used across the four domains.
     # Agriculture uses lat/lon/yaw; the other three use lat_deg/lon_deg/yaw_deg.

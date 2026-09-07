@@ -186,6 +186,11 @@ class CoronaDetector:
                 crs=None,
                 pose=capture_pose,
                 image_hw=(h, w),
+                # The scale comes from the recorded standoff, carried on the
+                # pose. Absent it the projector refuses rather than deriving
+                # one from the altitude field -- which produced positions ~20x
+                # out, silently.
+                gsd_m_per_px=getattr(capture_pose, "gsd_m_per_px", None),
             )
             if wgs84_polygon is None:
                 dropped_geometry += 1
