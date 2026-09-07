@@ -304,6 +304,7 @@ def _build_unpublishable_reasons(
     union_quality_flags: set[str],
     any_blocking_gate_fired: bool,
     total_extractions: int,
+    head_outcomes: list[dict] | None = None,
 ) -> list[str]:
     reasons: list[str] = []
 
@@ -341,6 +342,87 @@ def _build_unpublishable_reasons(
     # Zero extractions is itself a taint signal.
     if total_extractions == 0:
         reasons.append("Extractor yielded zero extractions — no data to publish.")
+
+    # ...and so is zero DETECTIONS when no head ever completed. The sibling of
+    # the check above, one layer down. `detect()` swallows head exceptions by
+    # design so that one bad frame cannot abort a mission, which means a total
+    # detector failure returns the same `[]` as a clean scan. Without this,
+    # both produce `detection_count: 0` and an identical zero-row deliverable —
+    # the difference between "we could not inspect this yard" and "this yard is
+    # healthy". Publishing the first as the second is the exact claim this
+    # platform must never make.
+    #
+    # Scoped to "not one head completed anywhere": a run where some frames
+    # scanned cleanly is a real, if partial, inspection and is left to the
+    # existing gates. Partial failures are still reported in the summary.
+    if head_outcomes:
+        ok = sum(1 for o in head_outcomes if o.get("status") == "ok")
+        failed = sum(1 for o in head_outcomes if o.get("status") == "failed")
+        if ok == 0 and failed > 0:
+            heads = sorted({
+                str(o.get("head")) for o in head_outcomes
+                if o.get("status") == "failed"
+            })
+            reasons.append(
+                "no detector head completed on any extraction — %d head "
+                "call(s) raised across head(s): %s. A zero-finding result "
+                "here means NOT INSPECTED, not fault-free."
+                % (failed, ", ".join(heads))
+            )
+
+        # The likelier failure than an exception, and the one the 2026-09-07
+        # rehearsal actually produced: every head call SUCCEEDS, but the
+        # component classifier identifies no apparatus, so the thermal anomaly
+        # head is never invoked on a single extraction. Nothing raises. The
+        # run reports `detection_count: 0` and looks like a clean yard.
+        #
+        # It is not a clean yard. A substation flight that recognised no
+        # apparatus anywhere did not inspect anything — and the component
+        # classifier is trained on a third-party dataset it has never seen
+        # this platform's imagery in, which is precisely how this arises.
+        # A fault-free claim requires the fault detector to have RUN.
+        thermal = next(
+            (o for o in head_outcomes if o.get("head") == "thermal_anomaly"),
+            None,
+        )
+        if thermal is not None:
+            ran = sum(
+                1 for o in head_outcomes
+                if o.get("head") == "thermal_anomaly" and o.get("status") == "ok"
+            )
+            skipped = sum(
+                1 for o in head_outcomes
+                if o.get("head") == "thermal_anomaly"
+                and o.get("status") == "skipped"
+            )
+            measured_nothing = sum(
+                1 for o in head_outcomes
+                if o.get("head") == "thermal_anomaly"
+                and o.get("status") == "measured_nothing"
+            )
+            if ran == 0 and skipped > 0 and measured_nothing == 0:
+                reasons.append(
+                    "the thermal anomaly head never ran: skipped on all %d "
+                    "extraction(s) because the component classifier "
+                    "identified no apparatus. Zero findings here means "
+                    "NOTHING WAS RECOGNISED, not that nothing is wrong."
+                    % skipped
+                )
+            # The head DID run, on components it could not measure. This is
+            # today's structural state, not a hypothetical: the inverse
+            # projector does not exist, so `_polygon_pixel_bbox` returns None
+            # for every component and the head emits nothing on any input.
+            # "N components located, zero measured" is an inventory, not a
+            # survey, and must never be delivered as one.
+            if ran == 0 and measured_nothing > 0:
+                reasons.append(
+                    "the thermal anomaly head measured nothing on %d "
+                    "extraction(s): components were located but none could "
+                    "be measured. This run is an INVENTORY, not a thermal "
+                    "survey — it carries no peak temperature, no ΔT and no "
+                    "NETA severity for any component."
+                    % measured_nothing
+                )
 
     return reasons
 
@@ -556,6 +638,7 @@ def _run_substation_body(
 
     # Iterate the generator; accumulate detections and metadata.
     detections: list[SubstationDetection] = []
+    head_outcomes: list[dict] = []
     seen_extractor_versions: set[str] = set()
     seen_quality_flags: set[str] = set()
     seen_nerc_classifications: set[str] = set()
@@ -659,7 +742,12 @@ def _run_substation_body(
                         pass
 
             # Run inference — do NOT wrap in try/except (ValueError = upstream bug).
-            chunk_detections: list[SubstationDetection] = detect(extraction)
+            # `outcomes` is an out-param: detect() swallows head exceptions, so
+            # this is the only channel by which a total detector failure is
+            # distinguishable downstream from a clean scan that found nothing.
+            chunk_detections: list[SubstationDetection] = detect(
+                extraction, outcomes=head_outcomes
+            )
             detections.extend(chunk_detections)
 
     except NotImplementedError as exc:
@@ -716,6 +804,7 @@ def _run_substation_body(
         union_quality_flags=seen_quality_flags,
         any_blocking_gate_fired=any_blocking_gate_fired,
         total_extractions=total_extractions,
+        head_outcomes=head_outcomes,
     )
     unpublishable = bool(unpublishable_reasons)
 
@@ -735,6 +824,15 @@ def _run_substation_body(
         severity="info",
         details={
             "count": len(detections),
+            "heads_completed": sum(
+                1 for o in head_outcomes if o.get("status") == "ok"
+            ),
+            "heads_failed": sum(
+                1 for o in head_outcomes if o.get("status") == "failed"
+            ),
+            "heads_skipped": sum(
+                1 for o in head_outcomes if o.get("status") == "skipped"
+            ),
             "model_versions": sorted({d.model_version for d in detections}),
             "by_component_class": by_component_class_audit,
             "by_severity_tier": by_severity_tier_audit,
@@ -787,8 +885,29 @@ def _run_substation_body(
 
     completed_at = datetime.now(timezone.utc).isoformat()
 
+    # Roll the per-extraction head records up per head. `detection_count: 0`
+    # is meaningless without this: it does not say whether anything looked.
+    head_summary: dict[str, dict[str, int]] = {}
+    for _o in head_outcomes:
+        _h = str(_o.get("head"))
+        _slot = head_summary.setdefault(_h, {"ok": 0, "failed": 0, "skipped": 0})
+        _status = str(_o.get("status"))
+        if _status in _slot:
+            _slot[_status] += 1
+    head_first_errors: dict[str, str] = {}
+    for _o in head_outcomes:
+        if _o.get("status") == "failed" and _o.get("error"):
+            head_first_errors.setdefault(str(_o.get("head")), str(_o.get("error")))
+
     summary = {
         "detection_count": len(detections),
+        "head_outcomes": {
+            "by_head": head_summary,
+            "completed": sum(v["ok"] for v in head_summary.values()),
+            "failed": sum(v["failed"] for v in head_summary.values()),
+            "skipped": sum(v["skipped"] for v in head_summary.values()),
+            "first_error_per_head": head_first_errors,
+        },
         "total_extractions": total_extractions,
         "any_blocking_gate_fired": any_blocking_gate_fired,
         "by_modality": by_modality,
