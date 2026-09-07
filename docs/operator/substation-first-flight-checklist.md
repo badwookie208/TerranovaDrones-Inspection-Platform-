@@ -21,35 +21,38 @@ this repo). Do not treat the second kind as settled.
 is the honest claim, and it is genuinely valuable — it is the first real
 substation imagery this platform has ever had.
 
-**It does not produce a survey, and it does not produce a usable inventory
-either.** Four verified reasons, in order of how badly they bite:
+✅ **2026-09-07: the thermal anomaly head can measure a component again.**
+`_polygon_pixel_bbox` used to return `None` unconditionally — it had replaced
+a function that ignored the polygon and returned a fixed rectangle at the
+centre of the frame, and there was no inverse projector to put in its place.
+There is now, so the head reads temperatures off the pixels a component
+actually occupies: on a planted 65 K fault placed **off-centre**, it returns
+88 °C, ΔT_phase 64.6 K and grades it `critical`, while its two cool peers
+grade `none`.
 
-1. **The thermal anomaly head cannot emit a record on any input.**
-   `_polygon_pixel_bbox` returns `None` unconditionally — it replaced a
-   function that ignored the polygon and returned a fixed rectangle at the
-   centre of the frame, and there is no inverse projector to put in its place
-   yet. Its caller skips every component. So no `peak_temp_c`, no
-   `delta_t_phase_c`, no NETA `severity_tier`, for anything.
+⚠️ **That unblocks the measurement, not the identification.** Three reasons
+flight #1 still does not produce a usable inventory, and the first of them
+also degrades the ΔT the head now computes:
 
-2. **The component classifier assigns one class per FRAME, not per object.**
+1. **The component classifier assigns one class per FRAME, not per object.**
    `component_classifier.py:396` computes `argmax` *before* the region loop at
    line 409. A frame holding a breaker, three insulators and a bus jumper emits
    detections that are all labelled the same thing, with the same material and
    the same confidence.
 
-3. **It was trained on RGB photographs and will be handed a Celsius array.**
+2. **It was trained on RGB photographs and will be handed a Celsius array.**
    144,709 RGB crops from a public 15-class dataset; `detect.py` passes
    `extraction.data`, which for this modality is float32 °C. Modality, value
    distribution and viewpoint are all mismatched, and nothing raises. Its
    weights are on disk (`component_classifier-0.2.0-candidate.pt`) and **will
    load** — the module docstring claiming `from_pretrained` raises is stale.
 
-4. **There is no `connector` or `clamp` class in the taxonomy.** The ten
+3. **There is no `connector` or `clamp` class in the taxonomy.** The ten
    classes are arrester, breaker, bushing, conductor, ct_pt, disconnect_switch,
    insulator, transformer_radiator, transformer_tank, unknown. **The commonest
    substation finding by a wide margin cannot be named.**
 
-⚠️ (2) also quietly breaks the phase logic: the thermal head's peer set is
+⚠️ (1) also quietly breaks the phase logic: the thermal head's peer set is
 "other components of the same class in this extraction". If every blob in a
 frame shares one class, every blob is a peer of every other, and the "phase
 reference" becomes the coolest warm patch in the frame. That is not phase
@@ -429,8 +432,7 @@ processing the card is not surprised.
 
 | what | consequence |
 |---|---|
-| `_polygon_pixel_bbox` returns `None` unconditionally | the thermal head emits nothing on any input |
-| `component_classifier.py:396` argmax precedes the region loop (409) | one class per frame; peer sets collapse |
+| `component_classifier.py:396` argmax precedes the region loop (409) | one class per frame; peer sets collapse, so ΔT_phase is measured against the wrong peers |
 | classifier trained on RGB, fed a °C array; weights load clean | its output is not an inventory |
 | no `connector` / `clamp` class in the taxonomy | the commonest finding cannot be named |
 | `check_saturation` is a stub whose `NotImplementedError` is caught and passed | `saturated` is **blocking** and **can never fire** — `any_blocking_gate_fired: false` is not evidence of clean frames |

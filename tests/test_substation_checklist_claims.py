@@ -40,15 +40,44 @@ def test_the_checklist_exists():
 # "The thermal anomaly head cannot emit a record on any input"
 # --------------------------------------------------------------------------
 
-def test_polygon_bbox_still_returns_none_for_every_polygon():
+def test_the_thermal_head_can_now_locate_a_component():
+    """✅ FIXED 2026-09-07 — this claim inverted.
+
+    ⚠️ And it very nearly did not, which is the more useful lesson. The
+    original assertion was::
+
+        poly = SimpleNamespace(bounds=(-102.1, 31.9, -102.09, 31.91))
+        assert _polygon_pixel_bbox(poly, (512, 640)) is None
+
+    It passed no pose and no scale. Once the projector landed, that call hit a
+    DIFFERENT refusal branch — "no pose, cannot answer honestly" — and the
+    test went on passing green while the claim it was pinning had become
+    false. A test that survives the fix it was written to detect is worse than
+    no test: it reports that the checklist is still accurate when it is not.
+
+    So this now supplies a pose and a scale, and asserts the head can actually
+    locate a component. The refusal path keeps its own coverage in
+    `tests/test_substation_inverse_projector.py`.
+    """
     from types import SimpleNamespace
+    import pytest as _pytest
+    _shapely = _pytest.importorskip("shapely.geometry")
+    from geo.transform import _perframe_pixel_to_world_coords
     from ml.inference.substation.models.thermal_anomaly_detector import (
         _polygon_pixel_bbox,
     )
-    poly = SimpleNamespace(bounds=(-102.1, 31.9, -102.09, 31.91))
-    assert _polygon_pixel_bbox(poly, (512, 640)) is None, (
-        "the inverse projector appears to exist now, so the thermal head can "
-        "emit records and flight #1 is no longer inventory-only " + STALE
+
+    gsd = 0.013186813186813187  # M3T at 10 m
+    pose = SimpleNamespace(lat_deg=40.12, lon_deg=-82.9, alt_m_wgs84=226.0,
+                           yaw_deg=0.0, gsd_m_per_px=gsd)
+    world = _perframe_pixel_to_world_coords(
+        [(200., 100.), (260., 100.), (260., 160.), (200., 160.)],
+        pose, (512, 640), gsd_m_per_px=gsd)
+    bbox = _polygon_pixel_bbox(_shapely.Polygon(world), (512, 640),
+                               pose=pose, gsd_m_per_px=gsd)
+    assert bbox is not None, (
+        "the thermal head cannot locate a component again, so it emits "
+        "nothing on any input " + STALE
     )
 
 

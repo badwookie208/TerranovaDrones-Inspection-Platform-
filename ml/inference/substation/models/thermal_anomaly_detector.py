@@ -71,6 +71,7 @@ without a tier; the review UI surfaces it under a "no-tier" badge with
 the reason).
 """
 
+import math
 import copy
 import logging
 from typing import Any, Optional
@@ -223,7 +224,10 @@ def phase_reference_c(
 
 
 def _polygon_pixel_bbox(
-    polygon: Any, image_hw: tuple[int, int]
+    polygon: Any,
+    image_hw: tuple[int, int],
+    pose: Any = None,
+    gsd_m_per_px: Optional[float] = None,
 ) -> Optional[tuple[int, int, int, int]]:
     """Return a (r0, c0, r1, c1) pixel bbox for a polygon, clamped to image.
 
@@ -269,13 +273,77 @@ def _polygon_pixel_bbox(
     cleanly, and the screening renderer already prints "not measured" rather
     than a zero. An absent reading is honest; a fabricated one is not.
     """
+    # ✅ 2026-09-07: `geo/` landed the inverse projector this docstring was
+    # waiting on, so the honest answer now exists.
+    #
+    # ⛔ Do NOT restore a centre-of-frame fallback in any of the refusal
+    # branches below. What made the old version dangerous was not its
+    # imprecision -- it was that it ALWAYS returned something, so no
+    # downstream check could tell "we could not locate this component" from
+    # "we located it and it is cool". Every `return None` here is load-bearing.
     if polygon is None:
         return None
-    # ⛔ Do NOT restore a centre-of-frame fallback here. The value that made
-    # the old version dangerous was not its imprecision -- it was that it
-    # always returned something, so no downstream check could tell "we could
-    # not locate this component" from "we located it and it is cool".
-    return None
+    if pose is None or gsd_m_per_px is None or not gsd_m_per_px > 0.0:
+        # No scale means no honest mapping. The forward direction refuses on
+        # exactly this condition; refusing here too keeps the pair symmetric.
+        return None
+
+    # 🔴 Map the polygon's OWN VERTICES, not its lon/lat bounding box.
+    #
+    # The bounding box is axis-aligned in lon/lat, and the frame is rotated by
+    # yaw, so on any heading that is not due north the box is strictly larger
+    # than the component. On a 37.5 deg heading a 60x60 px component came back
+    # as a 118x118 px window -- nearly four times the area.
+    #
+    # ⛔ That over-coverage is dangerous in the specific direction this head
+    # must never fail in: `peak_temp_c` is a MAX over the window, so a window
+    # spilling onto a hotter neighbour reports the neighbour's heat as this
+    # component's. A crew is then sent to the wrong piece of apparatus while
+    # the real one keeps running hot. Bigger is not safer here.
+    coords = None
+    exterior = getattr(polygon, "exterior", None)
+    if exterior is not None and getattr(exterior, "coords", None) is not None:
+        coords = [(float(x), float(y)) for x, y in exterior.coords]
+    if not coords:
+        bounds = getattr(polygon, "bounds", None)
+        if not bounds or len(bounds) != 4:
+            return None
+        # Last resort for a geometry with no exterior ring. All four corners,
+        # not two -- two would shrink the window on an oblique heading, which
+        # is the opposite error and just as wrong.
+        min_lon, min_lat, max_lon, max_lat = (float(v) for v in bounds)
+        coords = [
+            (min_lon, min_lat), (min_lon, max_lat),
+            (max_lon, min_lat), (max_lon, max_lat),
+        ]
+
+    from geo.transform import _perframe_world_to_pixel_coords
+
+    h, w = image_hw
+    pixels = _perframe_world_to_pixel_coords(
+        coords, pose, image_hw, gsd_m_per_px=gsd_m_per_px
+    )
+    if not pixels:
+        return None
+
+    cols = [p[0] for p in pixels]
+    rows = [p[1] for p in pixels]
+    c0 = int(math.floor(min(cols)))
+    c1 = int(math.ceil(max(cols)))
+    r0 = int(math.floor(min(rows)))
+    r1 = int(math.ceil(max(rows)))
+
+    # Clamp to the array. A component may legitimately straddle the frame
+    # edge; what must not happen is a negative index quietly wrapping to the
+    # far side of the array and reading a temperature from the wrong place.
+    c0, c1 = max(0, c0), min(w, c1)
+    r0, r1 = max(0, r0), min(h, r1)
+    if c1 <= c0 or r1 <= r0:
+        # Entirely outside the frame -- which means the polygon did not come
+        # from this frame. Refuse rather than return an empty window that the
+        # caller would read as "measured, found nothing".
+        return None
+    return (r0, c0, r1, c1)
 
 
 # --------------------------------------------------------------------------- #
@@ -420,7 +488,11 @@ class ThermalAnomalyDetector:
             material = comp_det.component_material or ""
             eps_component = SUBSTATION_EMISSIVITY.get(material)
             # Read raw peak from the array.
-            bbox = _polygon_pixel_bbox(comp_det.geometry, (h, w))
+            bbox = _polygon_pixel_bbox(
+                comp_det.geometry, (h, w),
+                pose=capture_pose,
+                gsd_m_per_px=getattr(capture_pose, "gsd_m_per_px", None),
+            )
             if bbox is None:
                 logger.info(
                     "ThermalAnomalyDetector: no pixel bbox for component "
