@@ -57,9 +57,9 @@ def test_operator_docs_surface_count_unchanged():
     """
     docs = _list_operator_docs()
     names = sorted(p.name for p in docs)
-    assert len(docs) == 13, (
+    assert len(docs) == 14, (
         f"Operator-docs surface changed (now {len(docs)} files, "
-        f"expected 13). Update EXEMPT_DOCS and the per-doc activation "
+        f"expected 14). Update EXEMPT_DOCS and the per-doc activation "
         f"list in this file. Current files: {names}"
     )
 
@@ -83,9 +83,9 @@ def test_non_exempt_doc_count_matches_arc_plan():
     or one of the planned docs got renamed/deleted (revise the
     scoping memo)."""
     in_scope = _list_non_exempt_operator_docs()
-    assert len(in_scope) == 11, (
+    assert len(in_scope) == 12, (
         f"In-scope operator-doc count changed (now {len(in_scope)}, "
-        f"expected 11). Update the scoping memo at "
+        f"expected 12). Update the scoping memo at "
         f"docs/scoping/gui-replaces-cli-doc-audit-2026-06-24.md."
     )
 
@@ -130,6 +130,11 @@ _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
     # `tnv report` subcommand), not a docs task. Flip this to True in the
     # PR that does that.
     ("START-HERE.md", False),  # #790 (2026-09-06) — blocked on packaging
+    # Not swept, for the same reason as START-HERE: it names
+    # `python -m tnv wizard substation`, and the shim form does not resolve on
+    # a machine that has not put bin/ on PATH. A field checklist whose one
+    # command fails is worse than no checklist.
+    ("substation-first-flight-checklist.md", False),  # 2026-09-07
 )
 
 
