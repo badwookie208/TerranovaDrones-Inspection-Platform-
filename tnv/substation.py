@@ -47,6 +47,7 @@ from thermography.extract.substation import (
     BLOCKING_FLAGS,
 )
 from ml.inference.substation import detect, SubstationDetection, MODEL_VERSION_REGISTRY
+from .preflight import enforce_preflight_gate
 
 from . import substation_punchlist
 from .audit_log import emit as _audit_emit
@@ -461,6 +462,21 @@ def run(site_dir: Path, *, force: bool = False) -> dict:
         domain="substation",
         actor="tnv.substation.run",
     )
+
+    # ⛔ The pre-flight gate, on the substation path at last.
+    #
+    # It has existed since the payload work landed and `tnv/analyze.py` was
+    # its only caller -- the SOLAR pipeline. The failure it was written for
+    # was the December 2025 Permian SUBSTATION sortie: 220 `_V.JPG`, zero
+    # `_T.JPG`, payload never set to record thermal, nobody noticed until the
+    # card was on a desk. The gate's own scoping function has always returned
+    # True for a thermal_radiometric substation. Nothing on this path called
+    # it, so the one vertical it was built for was the one it did not cover.
+    #
+    # Placed AFTER the audit identity is resolved and BEFORE `run_started`, so
+    # a blocked run emits `preflight_gate_fired` and no `run_started` -- the
+    # compliance log should not record a run that never began.
+    enforce_preflight_gate(site_dir, cfg, audit_emit=_audit_emit)
 
     _audit_emit(
         **_audit_common,

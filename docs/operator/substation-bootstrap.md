@@ -185,6 +185,27 @@ The wizard walks ~25 questions across nine sections:
    `checklist_completed = false` for the preflight wizard to fill
    post-flight.
 
+⛔ **That block is now load-bearing on the substation path.** Until
+2026-09-07 the pre-flight gate ran only on the solar pipeline
+(`tnv/analyze.py`), so a substation site with `checklist_completed =
+false` processed anyway. It no longer does — `tnv substation` refuses,
+exactly as `tnv detect` does for solar.
+
+**What to do after a flight:** transcribe the paper form via the GUI's
+**New Inspection → Acquisition conditions** panel, or run
+`tnv wizard preflight <site_dir>`.
+
+**If there is genuinely no form** — a hand-flown sortie, a legacy
+fixture — set `bypass = true` *and* a non-empty `bypass_reason`. A
+bypass without a reason is refused, because an unrecorded decision is
+the thing the audit trail exists to prevent.
+
+The gate also refuses a run whose DJI mission file records no thermal
+component. That is the December 2025 Permian substation sortie: 220
+`_V.JPG`, zero `_T.JPG`, payload never set to record IR, discovered
+when the card reached a desk. The check existed from that day and
+covered only solar until now.
+
 The final confirm-before-write prompt shows the projected key
 fields + auto-generated `short_id` and `location_id`.
 
