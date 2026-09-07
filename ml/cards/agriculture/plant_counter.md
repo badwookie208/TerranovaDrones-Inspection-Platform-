@@ -821,8 +821,20 @@ Density-map regression head for stand-count estimation on high-resolution
 RGB orthos (DJI P1 / Sony A7-class). Outputs one `AgricultureDetection` per
 operator-supplied crop-row polygon (when `row_polygon_geojson` is provided),
 otherwise one whole-tile detection. Each detection carries `plant_count`,
-a 95% confidence interval (`plant_count_confidence_lower` /
-`plant_count_confidence_upper`), and `population_per_acre`.
+`population_per_acre`, and `plant_count_confidence_lower` /
+`plant_count_confidence_upper` — which are **always `None`**.
+
+> 🔴 **Corrected 2026-09-07.** This line previously described those two fields
+> as "a 95% confidence interval". They were `round(0.9 * count)` and
+> `round(1.1 * count)` — a hardcoded ±10% derived from no error distribution,
+> shipped into the customer-facing XLSX / GeoJSON / KML exports. Measured
+> against the cross-team held-out ground truth its real coverage was **28.6%
+> at tile level and 12.6% at image level**, 90% of tiles received a
+> **zero-width** interval, and an interval that genuinely covered 95% would
+> need to be **±155%**. The fields now emit `None`, because no error
+> distribution has ever been measured for this head and the honest value is
+> absent. See `_COUNT_INTERVAL_IS_UNMEASURED` in `plant_counter.py` for what
+> restoring one would require.
 
 Intended consumers:
 - Stand-establishment scouting workflow (early-season).
