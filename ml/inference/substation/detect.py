@@ -183,12 +183,54 @@ def _resolve_assumed_emissivity(extraction: SubstationExtraction) -> float | Non
 # --------------------------------------------------------------------------- #
 
 
-def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
+def _record(
+    outcomes: list[dict] | None,
+    head: str,
+    status: str,
+    *,
+    error: BaseException | None = None,
+    detections: int = 0,
+) -> None:
+    """Append one head disposition to ``outcomes`` (a no-op when None).
+
+    ``error`` is stored as ``"TypeName: message"`` rather than the
+    exception object so the record stays JSON-serialisable into
+    ``analysis/substation_summary.json`` and the audit log.
+    """
+    if outcomes is None:
+        return
+    outcomes.append({
+        "head": head,
+        "status": status,
+        "error": None if error is None else f"{type(error).__name__}: {error}",
+        "detections": int(detections),
+    })
+
+
+def detect(
+    extraction: SubstationExtraction,
+    *,
+    outcomes: list[dict] | None = None,
+) -> list[SubstationDetection]:
     """Run substation inference on a single ``SubstationExtraction``.
 
     Returns an empty list (never raises) if:
       - the extraction carries a blocking quality flag, OR
       - all head calls raise (each is logged with full context).
+
+    ``outcomes``, when supplied, is APPENDED to with one record per head
+    disposition on this extraction: ``{"head": str, "status": "ok" |
+    "failed" | "skipped", "error": str | None, "detections": int}``.
+
+    This exists because an empty return is ambiguous and the ambiguity is
+    dangerous. A run in which every head RAISED produces exactly the same
+    ``[]`` -- and therefore exactly the same zero-row deliverable, the same
+    ``detection_count: 0`` and the same audit event -- as a run that
+    scanned every frame and found nothing wrong. For a substation that is
+    the difference between "we could not inspect this yard" and "this yard
+    is healthy", and nothing downstream could previously tell them apart.
+    The head-level record is what lets :mod:`tnv.substation` refuse to
+    publish the first case. Callers that pass nothing are unaffected.
 
     Raises ``ValueError`` only when tenant / mission / site IDs are
     missing from ``extraction.provenance`` OR when the NERC CIP
@@ -246,6 +288,10 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                 "modality": modality,
             },
         )
+        _record(outcomes, "*", "skipped",
+                error=RuntimeError(
+                    "blocking quality flag(s): "
+                    + ", ".join(sorted(extraction.quality_flags))))
         return []
 
     # 4. Resolve registry-pinned model versions for each head.
@@ -266,6 +312,7 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
     if modality == "thermal_radiometric":
         # 5a. Component classifier on the thermal °C array.
         component_detections: list[SubstationDetection] = []
+        component_head_raised = False
         try:
             component_head = _get_head("component")
             component_detections = component_head.predict(
@@ -282,7 +329,9 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                 voltage_level_kv=voltage_level_kv,
                 modality="thermal_radiometric",
             )
-        except Exception:
+            _record(outcomes, "component", "ok",
+                    detections=len(component_detections))
+        except Exception as exc:
             logger.exception(
                 "substation component classifier raised on thermal modality; "
                 "continuing with empty component result",
@@ -294,7 +343,9 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                     "modality": modality,
                 },
             )
+            _record(outcomes, "component", "failed", error=exc)
             component_detections = []
+            component_head_raised = True
 
         # 5b. Thermal anomaly detector — consumes the component output.
         thermal_detections: list[SubstationDetection] = []
@@ -319,7 +370,9 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                     assumed_emissivity_value=assumed_eps,
                     component_detections=component_detections,
                 )
-            except Exception:
+                _record(outcomes, "thermal_anomaly", "ok",
+                        detections=len(thermal_detections))
+            except Exception as exc:
                 logger.exception(
                     "substation thermal_anomaly detector raised; continuing "
                     "with empty thermal result (component_detections still "
@@ -332,7 +385,22 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                         "modality": modality,
                     },
                 )
+                _record(outcomes, "thermal_anomaly", "failed", error=exc)
                 thermal_detections = []
+        else:
+            # Section 5b gates on `if component_detections:`, which is empty
+            # both when the classifier found no apparatus and when it raised
+            # and was swallowed above. Those are different diagnoses -- one is
+            # a yard the model did not recognise, the other is a crash -- and
+            # recording the wrong one would mislead exactly the reader this
+            # record exists for.
+            _record(outcomes, "thermal_anomaly", "skipped",
+                    error=RuntimeError(
+                        "component classifier RAISED, so no components "
+                        "reached the thermal head"
+                        if component_head_raised else
+                        "component classifier returned no components, so "
+                        "there was nothing to measure a delta-T against"))
 
         aggregate.extend(component_detections)
         aggregate.extend(thermal_detections)
@@ -355,7 +423,8 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                 bay_name=bay_name,
                 voltage_level_kv=voltage_level_kv,
             )
-        except Exception:
+            _record(outcomes, "corona", "ok", detections=len(corona_detections))
+        except Exception as exc:
             logger.exception(
                 "substation corona detector raised; continuing with empty "
                 "corona result",
@@ -367,6 +436,7 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                     "modality": modality,
                 },
             )
+            _record(outcomes, "corona", "failed", error=exc)
             corona_detections = []
 
         aggregate.extend(corona_detections)
@@ -390,7 +460,9 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                 bay_name=bay_name,
                 voltage_level_kv=voltage_level_kv,
             )
-        except Exception:
+            _record(outcomes, "vegetation", "ok",
+                    detections=len(vegetation_detections))
+        except Exception as exc:
             logger.exception(
                 "substation vegetation detector raised; continuing with "
                 "empty vegetation result",
@@ -402,6 +474,7 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                     "modality": modality,
                 },
             )
+            _record(outcomes, "vegetation", "failed", error=exc)
             vegetation_detections = []
 
         component_detections_rgb: list[SubstationDetection] = []
@@ -434,7 +507,9 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                 voltage_level_kv=voltage_level_kv,
                 modality="visual_rgb",
             )
-        except Exception:
+            _record(outcomes, "component", "ok",
+                    detections=len(component_detections_rgb))
+        except Exception as exc:
             logger.exception(
                 "substation component classifier raised on visual_rgb "
                 "modality; continuing with empty component result",
@@ -446,6 +521,7 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
                     "modality": modality,
                 },
             )
+            _record(outcomes, "component", "failed", error=exc)
             component_detections_rgb = []
 
         aggregate.extend(vegetation_detections)
@@ -456,6 +532,8 @@ def detect(extraction: SubstationExtraction) -> list[SubstationDetection]:
             "substation detect: unknown modality %r; returning []",
             modality,
         )
+        _record(outcomes, "*", "skipped",
+                error=RuntimeError(f"unknown modality {modality!r}"))
         return []
 
     return aggregate
