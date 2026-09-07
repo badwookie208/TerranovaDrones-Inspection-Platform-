@@ -176,6 +176,13 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv substation-adjudicate <site_dir> --list",
         walkthrough="docs/operator/daily-workflow.md",
     ),
+    _Entry(
+        name="substation-telemetry-check",
+        category="Run",
+        summary="Desk rehearsal: would this substation flight process at all?",
+        next_cmd="python -m tnv substation-telemetry-check <site_dir>",
+        walkthrough="docs/operator/substation-first-flight-checklist.md",
+    ),
 )
 
 
@@ -202,6 +209,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "pair-check":      ("tnv.pair_check",          "cli"),
     "substation-screening": ("tnv.substation_screening", "cli"),
     "substation-adjudicate": ("tnv.substation_review", "cli"),
+    "substation-telemetry-check": ("tnv.substation_telemetry_check", "cli"),
 }
 
 
