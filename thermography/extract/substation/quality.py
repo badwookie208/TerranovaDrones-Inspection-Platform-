@@ -29,6 +29,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 
 # ---------------------------------------------------------------------------
 # Quality flag enumeration
@@ -44,7 +49,22 @@ QUALITY_FLAGS: frozenset[str] = frozenset({
     # --- Environment ---
     "wind_too_high",                 # SUSTAINED wind > ISO_18434_MAX_WIND_M_S
     "wind_gusts_above_ceiling",      # gust over the ceiling; soft, annotates
-    "wind_not_measured",             # absent reading -- NOT the same as calm
+    "wind_not_measured",
+    # 🔴 "the check did not run" is a THIRD state, and it had been collapsed
+    # into "the check passed". `check_saturation`, `check_motion_blur` and
+    # `check_solar_reflection` are unimplemented stubs that raise
+    # NotImplementedError, and `collect_frame_flags` caught it and passed.
+    #
+    # `saturated` is a BLOCKING flag. So on every real substation frame the
+    # blocking saturation gate raised, was swallowed, and the run reported
+    # `any_blocking_gate_fired: false` -- a false assurance written into a
+    # durable artifact. A check that CANNOT fail reads exactly like one that
+    # passed.
+    #
+    # Soft by design: an unavailable check is not evidence of a bad frame, and
+    # blocking on it would stop every substation run until three stubs are
+    # implemented. What it must not do is stay silent.
+    "quality_checks_unavailable",             # absent reading -- NOT the same as calm
     "ambient_too_cold",              # < 0 °C — equipment may be sub-operating-temp
     "ambient_too_hot",               # > 40 °C — derate regime, severity changes
     "humidity_too_high",             # > 80% — corona detection unreliable
@@ -364,6 +384,10 @@ def collect_frame_flags(
     responsibility — this aggregator just returns the flags.
     """
     flags: list[str] = []
+    # Which checks could not run on this frame. Kept separate from
+    # `flags` so the two are never confused: a flag says something about
+    # the FRAME, this says something about our ABILITY TO JUDGE it.
+    unavailable: list[str] = []
 
     # Pose
     rtk = check_rtk(pose)
@@ -402,13 +426,13 @@ def collect_frame_flags(
                 if sat:
                     flags.append(sat)
             except NotImplementedError:
-                pass
+                unavailable.append("saturation")
             try:
                 mb = check_motion_blur(raw_frame)
                 if mb:
                     flags.append(mb)
             except NotImplementedError:
-                pass
+                unavailable.append("motion_blur")
             try:
                 sr = check_solar_reflection(
                     raw_frame,
@@ -420,7 +444,7 @@ def collect_frame_flags(
                 if sr:
                     flags.append(sr)
             except NotImplementedError:
-                pass
+                unavailable.append("solar_reflection")
 
     elif modality == "uv_corona":
         if solar_blind_window_nm is not None:
@@ -435,7 +459,7 @@ def collect_frame_flags(
                 if uv_violation:
                     flags.append(uv_violation)
             except NotImplementedError:
-                pass
+                unavailable.append("uv_solar_blind")
 
     elif modality == "visual_rgb":
         if raw_frame is not None:
@@ -444,13 +468,25 @@ def collect_frame_flags(
                 if mb:
                     flags.append(mb)
             except NotImplementedError:
-                pass
+                unavailable.append("motion_blur")
             try:
                 sat = check_saturation(raw_frame, dn_max=255)
                 if sat:
                     flags.append(sat)
             except NotImplementedError:
-                pass
+                unavailable.append("saturation")
+
+    if unavailable:
+        # One flag, not one per check: the operator-facing fact is "some
+        # quality checks did not run", and the detail belongs in the log
+        # rather than multiplying the flag vocabulary.
+        logger.warning(
+            "substation quality checks unavailable on this frame: %s "
+            "(unimplemented stubs) — `saturated` is a BLOCKING flag, so its "
+            "absence is NOT evidence the frame is clean",
+            ", ".join(sorted(set(unavailable))),
+        )
+        flags.append("quality_checks_unavailable")
 
     return sorted(set(flags))
 
