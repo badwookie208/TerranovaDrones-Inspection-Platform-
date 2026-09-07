@@ -411,6 +411,76 @@ def _perframe_pixel_to_world_coords(
     return world_coords
 
 
+def _perframe_world_to_pixel_coords(
+    lonlat_list: list[tuple[float, float]],
+    pose: Any,
+    image_hw: tuple[int, int],
+    gsd_m_per_px: float | None = None,
+) -> list[tuple[float, float]] | None:
+    """PER-FRAME PATH: the exact inverse of
+    :func:`_perframe_pixel_to_world_coords`.
+
+    Forward, for one pixel::
+
+        dx = px - w/2                    dy = h/2 - py
+        east  = ( dx*cos_yaw + dy*sin_yaw) * gsd
+        north = (-dx*sin_yaw + dy*cos_yaw) * gsd
+
+    The rotation is orthonormal, so inverting it is a transpose::
+
+        dx = ( east*cos_yaw - north*sin_yaw) / gsd
+        dy = ( east*sin_yaw + north*cos_yaw) / gsd
+
+    ⛔ **Why this exists.** The substation thermal-anomaly head is handed
+    component polygons in WGS84 and needs the pixels back to read temperatures
+    off the °C array. It had no way to do that, so
+    ``ThermalAnomalyDetector._polygon_pixel_bbox`` returned ``None`` for every
+    component and the head could not emit a record **on any input** -- no peak
+    temperature, no ΔT, no NETA severity, for anything in the yard.
+
+    ⚠️ It returned ``None`` for a good reason: what it replaced ignored the
+    polygon and returned a fixed rectangle at the centre of the frame, which
+    priced every component off the same window. Refusing was right until there
+    was something honest to return. This is that something.
+
+    ⚠️ Accurate only when the polygon came from the SAME frame, pose and GSD:
+    it is a round trip, not a general georeferencing. Both directions share the
+    flat-earth approximation, so the error cancels rather than accumulating.
+    Feeding it a polygon from a different frame gives a well-formed and
+    meaningless answer.
+
+    Returns ``None`` — never raises — on a missing pose or an unresolvable
+    scale, matching the forward direction. See its comment for why a guessed
+    scale is worse than no answer.
+    """
+    if pose is None or getattr(pose, "alt_m_wgs84", None) is None:
+        return None
+    if gsd_m_per_px is None or not gsd_m_per_px > 0.0:
+        return None
+
+    h, w = image_hw
+    ground_m_per_pixel = float(gsd_m_per_px)
+
+    lat0 = float(getattr(pose, "lat_deg", getattr(pose, "lat", 0.0)))
+    lon0 = float(getattr(pose, "lon_deg", getattr(pose, "lon", 0.0)))
+    yaw_deg = float(getattr(pose, "yaw_deg", getattr(pose, "yaw", 0.0)))
+
+    yaw_rad = np.deg2rad(yaw_deg)
+    cos_y = float(np.cos(yaw_rad))
+    sin_y = float(np.sin(yaw_rad))
+    cos_lat = float(max(np.cos(np.deg2rad(lat0)), 1e-6))
+
+    pixels: list[tuple[float, float]] = []
+    for lon, lat in lonlat_list:
+        north_m = (float(lat) - lat0) * _METRES_PER_DEG_LAT
+        east_m = (float(lon) - lon0) * _METRES_PER_DEG_LAT * cos_lat
+        dx_pix = (east_m * cos_y - north_m * sin_y) / ground_m_per_pixel
+        dy_pix = (east_m * sin_y + north_m * cos_y) / ground_m_per_pixel
+        pixels.append((dx_pix + w / 2.0, h / 2.0 - dy_pix))
+
+    return pixels
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
