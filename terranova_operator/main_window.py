@@ -44,6 +44,7 @@ from terranova_operator.screens.audit import AuditScreen
 from terranova_operator.screens.customers import CustomersScreen
 from terranova_operator.screens.dashboard import DashboardScreen
 from terranova_operator.screens.inspection_intake import InspectionIntakeScreen
+from terranova_operator.screens.learn import LearnScreen
 from terranova_operator.screens.sites import SitesScreen
 from terranova_operator.services.assistant_context import ContextSnapshot
 from terranova_operator.services.config import locate_assets_dir, locate_repo_root
@@ -138,6 +139,7 @@ class MainWindow(QMainWindow):
         self.wizard_screen = InspectionIntakeScreen()
         self.dashboard_screen = DashboardScreen()
         self.audit_screen = AuditScreen()
+        self.learn_screen = LearnScreen()
 
         screens_by_id = {
             "customers": self.customers_screen,
@@ -147,6 +149,7 @@ class MainWindow(QMainWindow):
             "wizard": self.wizard_screen,
             "dashboard": self.dashboard_screen,
             "audit": self.audit_screen,
+            "learn": self.learn_screen,
         }
 
         self._stack_index_by_id: dict[str, int] = {}
