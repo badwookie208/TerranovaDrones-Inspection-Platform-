@@ -57,9 +57,9 @@ def test_operator_docs_surface_count_unchanged():
     """
     docs = _list_operator_docs()
     names = sorted(p.name for p in docs)
-    assert len(docs) == 11, (
+    assert len(docs) == 13, (
         f"Operator-docs surface changed (now {len(docs)} files, "
-        f"expected 11). Update EXEMPT_DOCS and the per-doc activation "
+        f"expected 13). Update EXEMPT_DOCS and the per-doc activation "
         f"list in this file. Current files: {names}"
     )
 
@@ -83,9 +83,9 @@ def test_non_exempt_doc_count_matches_arc_plan():
     or one of the planned docs got renamed/deleted (revise the
     scoping memo)."""
     in_scope = _list_non_exempt_operator_docs()
-    assert len(in_scope) == 9, (
+    assert len(in_scope) == 11, (
         f"In-scope operator-doc count changed (now {len(in_scope)}, "
-        f"expected 9). Update the scoping memo at "
+        f"expected 11). Update the scoping memo at "
         f"docs/scoping/gui-replaces-cli-doc-audit-2026-06-24.md."
     )
 
@@ -107,6 +107,29 @@ _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
     ("stewardship-mode.md", True),  # PR γ.1 (2026-06-24)
     ("how-to-run.md", True),  # PR δ (2026-06-24) — arc complete
     ("field-reference.md", True),  # PR δ (2026-06-24) — arc complete
+    ("GLOSSARY.md", True),  # #790 (2026-09-06) — no CLI forms at all
+    # ⛔ START-HERE.md is deliberately NOT swept, and cannot be until a
+    # `tnv report` shim exists.
+    #
+    # The sweep convention is "`tnv <subcommand>` shim form, never
+    # `python -m tnv`". START-HERE's job is to get a brand-new hire from
+    # nothing to one delivered report, so every command in it was executed
+    # before being written. Two facts block the sweep:
+    #
+    #   1. There is no `tnv report` subcommand. The customer PDF is produced
+    #      by `python -m tnv.report <site_dir>` — a module, with no shim
+    #      equivalent. (`tnv customer-pdf` is a different thing: it needs a
+    #      `render` subcommand and writes a PNG + GeoTIFF, not a PDF.)
+    #   2. `bin/tnv.cmd` exists but `bin/` is not on PATH, so a new hire
+    #      typing `tnv run ...` gets "command not found" until someone tells
+    #      them otherwise — and nothing in the operator docs does.
+    #
+    # Rewriting START-HERE to the shim form would trade six verified
+    # commands for six that do not run on a fresh machine. Sweeping it is a
+    # PACKAGING task (declare a console_scripts entry point, add a
+    # `tnv report` subcommand), not a docs task. Flip this to True in the
+    # PR that does that.
+    ("START-HERE.md", False),  # #790 (2026-09-06) — blocked on packaging
 )
 
 
