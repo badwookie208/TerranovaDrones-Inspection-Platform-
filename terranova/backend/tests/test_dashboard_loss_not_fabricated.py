@@ -79,10 +79,16 @@ async def test_open_defects_with_no_estimates_report_null_not_zero(
 
 
 async def test_the_null_is_distinguishable_from_the_zero(
-    client, admin_headers, other_headers, dashboard_world, db,
+    client, admin_headers, other_headers, seeded_other_org, dashboard_world, db,
 ):
     """⛔ THE WHOLE POINT, asserted directly: the two states must not render
-    the same value. Either alone could pass while the bug remained."""
+    the same value. Either alone could pass while the bug remained.
+
+    ⚠️ `seeded_other_org` is required even though it is unused in the body:
+    `other_headers` only supplies a token, and without the fixture that user is
+    not provisioned — the request 401s with "User not provisioned" rather than
+    returning an empty portfolio. CI caught exactly that.
+    """
     from sqlalchemy import update
 
     from app.db.models import Defect
