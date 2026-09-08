@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Sequence
@@ -45,6 +45,8 @@ from typing import Optional, Sequence
 # argued out in tnv.screening, and a second copy would drift from the first.
 from tnv.screening import ScreeningClaimError, assert_no_money_or_count
 from tnv.substation_review import SubstationReviewItem
+
+from tnv.masking import MaskingPolicy
 
 #: The only classification that may reach a customer. "BCSI" and "CEII" block
 #: delivery by design; "unknown" is not permission, it is the absence of a
@@ -105,6 +107,46 @@ class SubstationScreeningEntry:
             row["finding_ref"] = pseudonymise(self.asset_key, salt=salt)
         return row
 
+    def masked(self, policy: MaskingPolicy) -> "SubstationScreeningEntry":
+        """A copy with the policy applied - used for BOTH output artefacts.
+
+        🔴 THIS IS NOT ``to_row``'S JOB, AND PUTTING IT THERE WAS THE BUG.
+
+        ``to_row`` feeds ``entries.json``. The markdown report never goes near
+        it: :func:`render_report` reads ``e.bay_name`` and prints
+        ``"* Bay: Bay 4 / 138kV / Breaker 4-3"``, then prints the coordinate at
+        ``%.6f`` - about 0.11 m. A masking fix applied inside ``to_row`` cleans
+        the JSON, returns successfully, and leaves the primary customer
+        document carrying the bay designation in plain text.
+
+        So the entry is masked ONCE and both artefacts render from the result.
+        There is no path that renders from an unmasked entry, rather than two
+        paths that each have to remember.
+
+        ⚠️ ``asset_key`` is deliberately NOT masked here. It never reaches an
+        artefact (``to_row`` drops it) and ``finding_ref`` is derived from it -
+        redacting it would silently change every reference a customer holds.
+        """
+        from tnv.masking import mask_coordinates
+
+        if policy.is_noop:
+            return self
+
+        out = replace(self)
+        for key in policy.redact_metadata_keys:
+            if key in out.__dict__ and out.__dict__[key] is not None:
+                setattr(out, key, "<redacted>")
+
+        # ⛔ ``apply_to`` is NOT used: it rounds ``centroid_lat`` /
+        # ``centroid_lon``, the names :class:`SubstationDetection` uses. A
+        # screening entry carries ``lat`` / ``lon``, so ``apply_to`` would
+        # return success having rounded nothing.
+        if (policy.coordinate_precision_m is not None
+                and out.lat is not None and out.lon is not None):
+            lat, lon = mask_coordinates(float(out.lat), float(out.lon),
+                                        policy.coordinate_precision_m)
+            out.lat, out.lon = lat, lon
+        return out
 
 def assert_cip_public(entries: Sequence[SubstationScreeningEntry]) -> None:
     """Raise unless EVERY entry is classified exactly ``"public"``.
@@ -247,6 +289,57 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
+def _assert_masked_values_absent(
+    policy: MaskingPolicy,
+    unmasked: Sequence[SubstationScreeningEntry],
+    *rendered: str,
+) -> None:
+    """Refuse to write if a redacted value survived into either artefact.
+
+    ⛔ THE GATE IS ON THE RENDERED BYTES, NOT ON THE ROW DICT, and that is
+    the whole point. Checking the dict would have passed on the exact defect
+    this replaces: ``to_row`` masked, ``render_report`` did not, and the bay
+    designation shipped in the markdown a customer actually opens.
+
+    Scanning the output text is agnostic to how many artefacts there are and
+    to how each one reaches a field, so a third writer added later is covered
+    without being told about it.
+
+    Raises :class:`ScreeningClaimError` rather than warning. A leak of BES
+    topology is not a degraded deliverable; it is one that must not be
+    written.
+    """
+    if policy.is_noop:
+        return
+    for entry in unmasked:
+        for key in policy.redact_metadata_keys:
+            val = getattr(entry, key, None)
+            if not isinstance(val, str) or not val.strip():
+                continue
+            for text in rendered:
+                if val in text:
+                    raise ScreeningClaimError(
+                        "masking was configured to redact %r but the value "
+                        "%r reached the deliverable. Refusing to write."
+                        % (key, val))
+
+        # ⛔ AND THE COORDINATES, which the loop above cannot see: they are
+        # floats, not strings, and no `redact_metadata_keys` entry names them.
+        # Without this, deleting the `mask_coordinates` call leaves the gate
+        # passing while ~0.11 m positions ship - a check that cannot fail for
+        # half of what the policy was asked to do reads exactly like one that
+        # passed. Matched at "%.6f" because that is the format
+        # :func:`render_report` prints.
+        if (policy.coordinate_precision_m is not None
+                and entry.lat is not None and entry.lon is not None):
+            exact = "%.6f, %.6f" % (entry.lat, entry.lon)
+            for text in rendered:
+                if exact in text:
+                    raise ScreeningClaimError(
+                        "masking asked for %.0f m coordinate precision but the "
+                        "exact position %s reached the deliverable. Refusing "
+                        "to write." % (policy.coordinate_precision_m, exact))
+
 def write_substation_screening_export(
     site_dir: str | Path,
     entries: Sequence[SubstationScreeningEntry],
@@ -256,6 +349,7 @@ def write_substation_screening_export(
     not_looked_for: Sequence[str],
     examined: int,
     delivery_salt: Optional[str] = None,
+    site_toml: Optional[dict] = None,
 ) -> Path:
     """Write the deliverable, refusing anything it must not claim.
 
@@ -268,6 +362,15 @@ def write_substation_screening_export(
     3. ``not_looked_for`` non-empty, enforced in :func:`render_report`.
     """
     assert_cip_public(entries)
+
+    # 🔴 MASK FIRST, AND ONCE. Until this existed the `[masking]` block in
+    # site.toml was inert for substation screening: nothing here read it, so an
+    # operator who configured `redact_metadata_keys = ["bay_id", "bay_name"]`
+    # and `coordinate_precision_m = 100` got a fully unmasked export and no
+    # indication that the setting had done nothing.
+    policy = MaskingPolicy.from_site_toml(site_toml or {})
+    unmasked, entries = entries, [e.masked(policy) for e in entries]
+
     # ⚠️ The money/count gate runs over the FULL row, salt included, so a
     # forbidden field cannot slip through by being present only in the
     # un-pseudonymised form.
@@ -276,17 +379,37 @@ def write_substation_screening_export(
     site = Path(site_dir)
     out_dir = site / "deliverable_unpublishable" / "substation_screening"
     out_dir.mkdir(parents=True, exist_ok=True)
+    report_md = render_report(
+        entries, site_name=site_name, flight_date=flight_date,
+        not_looked_for=not_looked_for, examined=examined)
+    entries_json = json.dumps({
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "entries": [e.to_row(salt=delivery_salt) for e in entries],
+    }, indent=2)
+
+    _assert_masked_values_absent(policy, unmasked, report_md, entries_json)
+
     report = out_dir / "substation-screening-report.md"
-    report.write_text(
-        render_report(entries, site_name=site_name, flight_date=flight_date,
-                      not_looked_for=not_looked_for, examined=examined),
-        encoding="utf-8")
-    (out_dir / "entries.json").write_text(
-        json.dumps({
-            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-            "entries": [e.to_row(salt=delivery_salt) for e in entries],
-        }, indent=2), encoding="utf-8")
+    report.write_text(report_md, encoding="utf-8")
+    (out_dir / "entries.json").write_text(entries_json, encoding="utf-8")
     return report
+
+
+def _load_site_toml(site_dir: Path) -> dict:
+    """Parse ``site.toml``, or ``{}`` when there is none.
+
+    ⚠️ An absent file yields a no-op policy, which means NO masking - the
+    same output as before this change. That is the right default for the
+    asset owner, who is entitled to their own bay names, and it is why the
+    gate above keys off what the policy asks for rather than off a fixed
+    field list: an empty policy asks for nothing and forbids nothing.
+    """
+    import tomllib
+
+    f = Path(site_dir) / "site.toml"
+    if not f.is_file():
+        return {}
+    return tomllib.loads(f.read_text(encoding="utf-8"))
 
 
 def cli(argv: Optional[Sequence[str]] = None) -> int:
@@ -352,6 +475,7 @@ def cli(argv: Optional[Sequence[str]] = None) -> int:
         not_looked_for=args.not_looked_for,
         examined=queue.total_flagged,
         delivery_salt=args.delivery_salt,
+        site_toml=_load_site_toml(site),
     )
     print(out)
     return 0
