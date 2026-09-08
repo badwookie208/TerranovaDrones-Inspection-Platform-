@@ -210,3 +210,27 @@ def test_both_receivers_use_the_same_publishability_function():
     # Neither may open-code the suffix test beside the shared helper.
     assert '"-prod"' not in sub
     assert "endswith" not in sub
+
+
+async def test_the_stored_row_records_its_model_version(
+    client, substation_setup, admin_headers, db,
+):
+    """A value READ FOR A GATE AND THEN DISCARDED leaves the row unable to say
+    what produced it. This receiver's gate reads `model_version`; the row now
+    stores it, verbatim.
+    """
+    from sqlalchemy import select
+
+    from app.db.models import Defect
+
+    s = substation_setup
+    r = await client.post(
+        f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
+        headers=admin_headers, json=_envelope([_item(_bay(s))]),
+    )
+    assert r.status_code in (200, 201), r.text
+    assert r.json()["inserted"] == 1, r.json()
+
+    row = (await db.execute(select(Defect))).scalars().first()
+    assert row is not None
+    assert row.model_version == PROD_MV
