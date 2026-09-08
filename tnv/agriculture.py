@@ -822,11 +822,19 @@ def _run_agriculture_body(
         export_dir = site_dir / "deliverable"
 
     export_dir.mkdir(parents=True, exist_ok=True)
+    # 🔴 `site_toml` IS WHAT MAKES `[masking]` DO ANYTHING. Without it
+    # `export_all` builds a no-op policy from `{}`, writes unmasked XLSX /
+    # GeoJSON / KML, emits no `data.masked` audit event, and reports
+    # success. An operator who configured `redact_metadata_keys` and
+    # `coordinate_precision_m` got no masking and no indication of it -
+    # solar and substation passed it, agriculture did not.
     exports = agriculture_punchlist.export_all(
         detections,
         export_dir,
         short_id=short_id,
         site_name=site_name,
+        site_toml=cfg,
+        site_dir=site_dir,
     )
 
     # Emit deliverable.written for each exported file.
