@@ -40,14 +40,32 @@ DEFAULT_SENSITIVITY_CLASS = "farmer_confidential"
 #: Top-level ``site.toml`` blocks that identify a vertical STRUCTURALLY, for
 #: files written before ``[identity].vertical`` was persisted.
 #:
-#: ⚠️ ONLY the sensitive verticals are listed, deliberately. The job here is to
-#: stop a BCSI/CEII site being mistaken for a cloud-eligible one; it is NOT to
-#: guess "solar", which is already the default and needs no help. Adding a
-#: ``solar`` marker would widen the blast radius of a wrong inference in the one
-#: direction that matters.
+#: ⚠️ ``solar`` IS STILL NOT LISTED, deliberately. The job here is to stop a
+#: BCSI/CEII site being mistaken for a cloud-eligible one; it is NOT to guess
+#: "solar", which is already the default and needs no help. A ``solar`` marker
+#: would widen the blast radius of a wrong inference in the one direction that
+#: matters.
+#:
+#: ⭐ ``agriculture`` was added 2026-09-08, and the argument for it is narrow:
+#: its entry in :data:`VERTICAL_SENSITIVITY_DEFAULT` is ``farmer_confidential``,
+#: which IS :data:`DEFAULT_SENSITIVITY_CLASS`. So this marker **cannot change
+#: any site's sensitivity class** — provably — and a test pins those two values
+#: equal, so the day they diverge this reasoning fails loudly instead of
+#: silently becoming wrong.
+#:
+#: What it fixes is the OTHER label on the same audit record.
+#: :func:`tnv.delivery.ship.ship` derives ``domain`` from this inference, so an
+#: agriculture egress was stamped ``domain: solar`` — the #810 defect one
+#: vertical over, minus the regulatory consequence.
+#:
+#: 🔴 ORDER MATTERS, AND THE SENSITIVE VERTICALS COME FIRST. Iteration follows
+#: insertion order, so a site carrying BOTH an ``[agriculture]`` and a
+#: ``[substation]`` block still resolves to ``substation``. Appending is safe;
+#: inserting ``agriculture`` above them would not be.
 _STRUCTURAL_VERTICAL_MARKERS: dict[str, str] = {
     "substation": "substation",
     "methane": "methane",
+    "agriculture": "agriculture",
 }
 
 
