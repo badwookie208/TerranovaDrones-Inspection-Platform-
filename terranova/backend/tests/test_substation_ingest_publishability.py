@@ -40,7 +40,13 @@ PROD_MV = "substation_thermal-0.3.0-prod"
 CANDIDATE_MV = "substation_thermal-0.3.0-candidate"
 
 
-def _item(model_version=PROD_MV, **kw):
+
+def _bay(setup) -> str:
+    """The bay's real `external_id`, read from the fixture that created it."""
+    return setup["bay"].external_id
+
+
+def _item(bay_external_id, model_version=PROD_MV, **kw):
     base = dict(
         # ⚠️ `str()`: these dicts go out through httpx's `json=`, and a raw
         # UUID is not JSON-serialisable. CI caught it as a TypeError.
@@ -52,7 +58,12 @@ def _item(model_version=PROD_MV, **kw):
         # and it was only visible because this test asserts on `inserted`
         # rather than on the status code.
         defect_type_code="corona_discharge",
-        bay_id_text="BAY-01",
+        # ⛔ READ FROM THE FIXTURE, NOT INVENTED. `"BAY-01"` was my second
+        # made-up identifier in this file (after `"bolted_connection"`) and
+        # failed the same way: the positive control came back
+        # `inserted: 0` because no Asset carries that external_id. The
+        # fixture returns the bay it created; use its id.
+        bay_id_text=bay_external_id,
         severity=4,
         nerc_cip_classification="public",
         model_version=model_version,
@@ -80,12 +91,13 @@ def test_model_version_is_required_on_every_item():
     """Optional would mean a missing value has to mean something. On a BES
     path, neither available meaning is acceptable: fail-open publishes
     unproven findings, fail-closed invents a second silent state."""
+    # Pure schema validation — this never reaches the database, so literal
+    # placeholders are correct here. Everything that DOES hit the DB reads its
+    # identifiers from the fixture; see `_bay()`.
     with pytest.raises(Exception):
         SubstationDefectIngestItem(
-            # ⚠️ `str()`: these dicts go out through httpx's `json=`, and a raw
-        # UUID is not JSON-serialisable. CI caught it as a TypeError.
-        source_detection_id=str(uuid4()), defect_type_code="x",
-            bay_id_text="BAY-01", severity=3,
+            source_detection_id=str(uuid4()), defect_type_code="x",
+            bay_id_text="placeholder", severity=3,
             nerc_cip_classification="public",
         )
 
@@ -106,7 +118,7 @@ async def test_an_unpublishable_envelope_is_refused(
     r = await client.post(
         f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
         headers=admin_headers,
-        json=_envelope([_item()], unpublishable=True,
+        json=_envelope([_item(_bay(s))], unpublishable=True,
                        reasons=["scaffold extractor_version: 0.1.0"]),
     )
     assert r.status_code == 422, r.text
@@ -128,7 +140,7 @@ async def test_a_candidate_model_version_is_refused_even_when_the_flag_says_ok(
     r = await client.post(
         f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
         headers=admin_headers,
-        json=_envelope([_item(model_version=CANDIDATE_MV)], unpublishable=False),
+        json=_envelope([_item(_bay(s), model_version=CANDIDATE_MV)], unpublishable=False),
     )
     assert r.status_code == 422, r.text
     body = r.json()["error"]
@@ -151,7 +163,7 @@ async def test_one_bad_version_refuses_the_whole_batch(
     r = await client.post(
         f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
         headers=admin_headers,
-        json=_envelope([_item(), _item(model_version=CANDIDATE_MV)]),
+        json=_envelope([_item(_bay(s)), _item(_bay(s), model_version=CANDIDATE_MV)]),
     )
     assert r.status_code == 422
     after = (await db.execute(select(func.count(Defect.id)))).scalar_one()
@@ -170,7 +182,7 @@ async def test_a_prod_batch_still_ingests(
     s = substation_setup
     r = await client.post(
         f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
-        headers=admin_headers, json=_envelope([_item()]),
+        headers=admin_headers, json=_envelope([_item(_bay(s))]),
     )
     assert r.status_code in (200, 201), r.text
     assert r.json()["inserted"] == 1, r.json()
