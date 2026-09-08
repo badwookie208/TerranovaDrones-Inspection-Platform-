@@ -179,6 +179,15 @@ def markdown_to_html(md: str, *, title: str) -> str:
     )
 
 
+class StalePdfError(RuntimeError):
+    """A previous export's PDF could not be replaced.
+
+    Distinct from "no PDF could be rendered", which is a degraded but honest
+    bundle. This one leaves the bundle self-contradictory, so it is a refusal
+    rather than a warning: callers must let it propagate.
+    """
+
+
 def write_screening_pdf(bundle_dir: Path, *, title: str = "") -> "Path | None":
     """Render `screening-report.md` in ``bundle_dir`` to a sibling PDF.
 
@@ -200,7 +209,33 @@ def write_screening_pdf(bundle_dir: Path, *, title: str = "") -> "Path | None":
     # the export already guards against, reintroduced one file up.
     stale = bundle_dir / "screening-report.pdf"
     if stale.exists():
-        stale.unlink()
+        try:
+            stale.unlink()
+        except OSError as exc:
+            # ⛔ REFUSE. NOT a warning, and NOT `return None`.
+            #
+            # `return None` is the right answer when there is no Edge: the
+            # stale PDF was already deleted, so the bundle is a markdown with
+            # no PDF - incomplete, and obviously so.
+            #
+            # 🔴 THIS IS THE OPPOSITE CASE. The old PDF is still there, and
+            # the markdown beside it has just been rewritten. The bundle now
+            # holds two artefacts that DISAGREE, and the PDF is the one a
+            # customer opens. Warning would leave that on disk looking
+            # finished.
+            #
+            # ⚠️ Measured 2026-09-07: a viewer had the file open
+            # (`WinError 32`), the export logged "markdown bundle intact", and
+            # the PDF sat there byte-identical to the version already sent to
+            # the customer - carrying the duplicate findings the regeneration
+            # had just removed. "Intact" was true of the markdown and
+            # irrelevant to what would have been sent.
+            raise StalePdfError(
+                "refusing to leave a stale PDF beside a regenerated report: "
+                "%s could not be replaced (%s). The markdown has been "
+                "rewritten, so that PDF now CONTRADICTS it - and the PDF is "
+                "the file a recipient opens. Close anything holding it open "
+                "and re-run." % (stale, exc)) from exc
 
     html_path = bundle_dir / "screening-report.html"
     html_path.write_text(

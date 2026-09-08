@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from tnv.screening_pdf import StalePdfError, write_screening_pdf
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
@@ -970,14 +971,20 @@ def write_screening_export(
     # crops -- the entire evidentiary basis of every finding -- do not render.
     # The first bundle sent to a customer went out in exactly that form.
     try:
-        from tnv.screening_pdf import write_screening_pdf
-
         if write_screening_pdf(out, title=f"Thermal screening — {site_name}") is None:
             logger.warning(
                 "screening export: no PDF was produced. The markdown bundle is "
                 "complete, but DO NOT SEND IT AS-IS — the crops will not "
                 "render for the recipient."
             )
+    except StalePdfError:
+        # ⛔ PROPAGATE. The broad catch below exists so a missing browser
+        # cannot cost the operator a complete markdown bundle - a fair trade,
+        # because that bundle is merely incomplete. This exception means the
+        # bundle is SELF-CONTRADICTORY: a regenerated markdown beside a
+        # previous PDF. Swallowing it is what let a stale PDF sit on disk
+        # looking finished, and the CLI then printed "wrote ..." and exited 0.
+        raise
     except Exception:  # pragma: no cover - never lose the bundle over a PDF
         logger.warning("screening PDF render failed; markdown bundle intact",
                        exc_info=True)
@@ -1171,7 +1178,22 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
               file=sys.stderr)
         return 1
 
-    out = write_screening_export(
+    try:
+        out = _write_export(site_dir, entries, site_cfg, classes, anomalies,
+                            adjudications)
+    except StalePdfError as exc:
+        # Exit non-zero with the operator's next action, not a traceback. The
+        # old behaviour printed "wrote ..." and exited 0 over a bundle whose
+        # PDF contradicted its markdown.
+        print("tnv screening: %s" % exc, file=sys.stderr)
+        return 3
+    print(f"tnv screening: wrote {out} ({len(entries)} confirmed finding(s))")
+    return 0
+
+
+def _write_export(site_dir, entries, site_cfg, classes, anomalies,
+                  adjudications):
+    return write_screening_export(
         site_dir, entries,
         site_name=str(site_cfg.get("site", {}).get("name")
                       or site_cfg.get("site", {}).get("short_id") or site_dir.name),
@@ -1184,8 +1206,6 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         # latter.
         reviewed_count=len(adjudications),
     )
-    print(f"tnv screening: wrote {out} ({len(entries)} confirmed finding(s))")
-    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover
