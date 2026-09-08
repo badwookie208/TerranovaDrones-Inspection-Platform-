@@ -78,6 +78,10 @@ from tnv.delivery.cmms import (
 from tnv.delivery.credentials import resolve_cloud_publish_secret
 from tnv.delivery.email import EmailResult, send_email
 from tnv.delivery.s3_link import UploadResult, upload_and_sign
+from tnv.delivery.sensitivity import (
+    infer_vertical_from_structure,
+    resolve_sensitivity_class_for_site,
+)
 from tnv.delivery.saas import (
     build_findings_envelope, build_findings_url, build_resolve_url,
 )
@@ -152,13 +156,21 @@ class ShipResult:
     outcome, which lives on ``findings_publish``)."""
 
 
+#: Classes that permit routing to the cloud API (`tnv.ai.client`). An explicit
+#: override may not move a site INTO this set.
+_CLOUD_ELIGIBLE_CLASSES = frozenset({"public", "farmer_confidential"})
+
+#: Classes carrying a regulatory handling duty - BCSI (NERC CIP-011) and CEII.
+_RESTRICTED_CLASSES = frozenset({"BCSI", "CEII"})
+
+
 def ship(
     site_dir: Path,
     customer_dir: Path,
     *,
     channel: str,
     pre_flight_checklist_completed: bool,
-    sensitivity_class: str = "farmer_confidential",
+    sensitivity_class: str | None = None,
     actor: str = "operator",
 ) -> ShipResult:
     """Ship the site's deliverables to the customer via ``channel``.
@@ -182,9 +194,19 @@ def ship(
         operator confirms the eight-item DLP-framework checklist
         before shipping; this argument is the audit witness.
     sensitivity_class:
-        Default ``"farmer_confidential"`` per the DLP framework.
-        Override at the call site for substation (``"BCSI"``) or
-        utility (``"CEII"``).
+        🔴 ``None`` means RESOLVE IT FROM THE SITE, and that is the
+        default because "override at the call site" was the previous
+        instruction and **no call site ever did**. The only caller,
+        ``tnv/delivery/cli.py``, defaulted the flag to
+        ``"farmer_confidential"``, so every substation egress was recorded as
+        non-BCSI and every methane egress as non-CEII - in the audit log that
+        is the NERC CIP evidence trail. A safe default that depends on every
+        caller remembering to change it is not a default.
+
+        An explicit value still wins, EXCEPT that a cloud-eligible class
+        (``public`` / ``farmer_confidential``) is REFUSED on a site that
+        resolves to ``BCSI`` or ``CEII``. Overriding upward is the operator's
+        call; overriding downward reinstates the exact defect.
     actor:
         Recorded into the audit log entry. Defaults to ``"operator"``;
         wire to ``$env:USERNAME`` from a CLI entry point.
@@ -213,7 +235,29 @@ def ship(
     )
     site_id = (site.get("site", {}) or {}).get("short_id", site_dir.name)
     mission_id = (site.get("flight", {}) or {}).get("date", "")
-    vertical = site.get("identity", {}).get("vertical", "solar")
+    # 🔴 `[identity].vertical` IS ABSENT FROM EVERY site.toml THE GUI HAS
+    # EVER WRITTEN (checked: all 20 in `sites/`, `example-substation`
+    # included), so this fell to "solar" and stamped `domain: solar` on a
+    # SUBSTATION egress. Same missing key, same wrong direction, one field
+    # over from the sensitivity class below - fixing only one of the two
+    # labels on a single audit record would leave the record wrong.
+    vertical = (site.get("identity", {}).get("vertical")
+                or infer_vertical_from_structure(site)
+                or "solar")
+
+    resolved_class = resolve_sensitivity_class_for_site(site)
+    if sensitivity_class is None:
+        sensitivity_class = resolved_class
+    elif (resolved_class in _RESTRICTED_CLASSES
+            and sensitivity_class in _CLOUD_ELIGIBLE_CLASSES):
+        # ⛔ HARD REFUSAL, not a warning. The audit log is the compliance
+        # record; writing a downgraded class into it is the failure this
+        # function exists to stop.
+        raise ValueError(
+            "refusing to ship: site resolves to sensitivity_class %r but %r "
+            "was requested, which is cloud-eligible. Overriding upward is "
+            "allowed; overriding downward is not."
+            % (resolved_class, sensitivity_class))
 
     delivery = customer.get("delivery", {}) or {}
     bucket = (delivery.get("customer_s3_bucket") or "").strip()
