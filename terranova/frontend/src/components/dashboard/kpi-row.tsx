@@ -11,6 +11,28 @@ interface Props {
   isLoading: boolean;
 }
 
+/**
+ * Say WHICH of the three states the loss figure is in, rather than letting a
+ * single number imply completeness.
+ *
+ * The card previously always read "Open defects · est. recoverable" over a
+ * value the backend coalesced to 0.0 — so "no open defects" and "open defects,
+ * none costed" both rendered a confident "$0". The backend now sends null for
+ * the second; this explains it instead of leaving an unlabelled em dash.
+ */
+function lossHint(data: PortfolioDashboard): string {
+  const { total_annual_loss_usd, loss_estimate_defect_count, open_defect_count } = data;
+  if (total_annual_loss_usd == null) {
+    return open_defect_count > 0
+      ? `Not estimated · ${open_defect_count} open defect${open_defect_count === 1 ? '' : 's'}`
+      : 'No open defects';
+  }
+  if (loss_estimate_defect_count < open_defect_count) {
+    return `Est. recoverable · ${loss_estimate_defect_count} of ${open_defect_count} open defects costed`;
+  }
+  return 'Open defects · est. recoverable';
+}
+
 export function KpiRow({ data, isLoading }: Props) {
   if (isLoading || !data) {
     return (
@@ -35,7 +57,7 @@ export function KpiRow({ data, isLoading }: Props) {
           label="Annual loss exposure"
           value={formatCurrency(data.total_annual_loss_usd)}
           icon={<DollarSign className="h-4 w-4" />}
-          hint="Open defects · est. recoverable"
+          hint={lossHint(data)}
           emphasis
         />
         <DataCardWithIcon

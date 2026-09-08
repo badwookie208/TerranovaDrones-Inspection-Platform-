@@ -49,7 +49,24 @@ class AcceptanceSummary(BaseModel):
 
 class PortfolioDashboard(BaseModel):
     total_sites: int
-    total_annual_loss_usd: float
+
+    #: 🔴 NULLABLE ON PURPOSE. `None` means "no open defect carries a loss
+    #: estimate", which is NOT the same as `0.0` ("there is nothing to
+    #: recover"). This was `float` with a `coalesce(..., 0.0)` behind it, so a
+    #: customer whose findings have no financials — every screening-sourced
+    #: finding, by construction — saw a confident "$0".
+    #:
+    #: A renderer MUST show `None` as "—" or "not estimated", never as a
+    #: currency value. `open_defect_count` and `loss_estimate_defect_count`
+    #: exist so it can say WHY.
+    total_annual_loss_usd: float | None
+
+    #: Open, customer-visible defects that carry a loss estimate, and the total
+    #: open count. When these differ, the loss figure covers only part of the
+    #: portfolio and the card must say so rather than implying completeness.
+    loss_estimate_defect_count: int = 0
+    open_defect_count: int = 0
+
     open_critical_defects: int
     inspections_last_30_days: int
     needs_attention: list[SiteAttention]
