@@ -774,8 +774,23 @@ def render_screening_report(
         "## What this is",
         "",
         "A **prioritised triage list**. Every entry below was reviewed and",
-        "confirmed by an inspector — these are not model predictions. The list",
-        "is ordered so the entries most likely to need attention come first.",
+        "confirmed by an inspector — these are not model predictions.",
+        "",
+        # 🔴 SAY WHAT THE ORDERING IS. This read "ordered so the entries most
+        # likely to need attention come first", which a utility engineer reads
+        # as severity — and it is not. `rank_confirmed` sorts on the artifact
+        # rejector's score: least artifact-like first, i.e. most likely to be a
+        # REAL thermal feature. Measured on the delivered block 087 bundle,
+        # Pearson r between rank and ΔT is +0.199 — very slightly POSITIVE, so
+        # later entries run marginally hotter. Rank 1 was 7.8 K; rank 8 was
+        # 17.8 K. The sentence was the one false statement in the document, and
+        # it was falsifiable by a reader in thirty seconds on page one.
+        "Entries are ordered by **how confident we are that the thermal feature",
+        "is real**, most confident first — not by severity and not by",
+        "temperature. Rank 1 is the entry least likely to be a reflection or",
+        "other artifact; it is not the hottest, and it is not necessarily the",
+        "most urgent. The temperature rise is stated on every entry so the list",
+        "can be re-ordered on severity by whoever plans the work.",
         "",
         "## What this is NOT",
         "",
