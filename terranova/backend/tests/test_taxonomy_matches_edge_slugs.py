@@ -25,6 +25,13 @@ import pytest
 
 from app.db.models import DefectType, VerticalType
 
+# ⚠️ `solar_setup` is defined in another TEST MODULE, not in conftest, so pytest
+# does not make it visible here. Importing the fixture function binds it as a
+# module attribute of this module, which is what registers it. Without this the
+# suite fails with `fixture 'solar_setup' not found` — which is exactly how CI
+# first rejected this file.
+from tests.test_detection_findings_ingest import solar_setup  # noqa: F401
+
 
 VERSIONS = (pathlib.Path(__file__).resolve().parents[1]
             / "alembic" / "versions")

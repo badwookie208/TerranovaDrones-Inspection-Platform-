@@ -46,40 +46,57 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 VERSIONS = REPO / "terranova" / "backend" / "alembic" / "versions"
 
 
-def _literal_constant(mod_path: pathlib.Path, name: str):
-    """Read one module-level literal out of a file WITHOUT importing it.
-
-    ⚠️ The migrations `import alembic`, which is not installed in the `tnv`
-    test shard — importing them here would raise ModuleNotFoundError on the
-    shard this test runs in. `ast.literal_eval` also cannot execute anything,
-    which is the right property for a test that reads another component's
-    source.
-    """
-    tree = ast.parse(mod_path.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == name:
-                    return ast.literal_eval(node.value)
-    raise AssertionError("%s not found in %s" % (name, mod_path.name))
+# ⚠️ The migrations `import alembic`, which is NOT installed in the `tnv` test
+# shard — importing them here would raise ModuleNotFoundError on the very shard
+# this test runs in. `ast.literal_eval` also cannot execute anything, which is
+# the right property for a test that reads another component's source.
 
 
 def _backend_codes() -> set:
-    """Every solar `defect_types.code` the migrations seed.
+    """Every solar `defect_types.code` any migration seeds.
+
+    ⛔ DISCOVERED, NOT LISTED. This first hardcoded `("0002", "0033")` and
+    missed **#0008**, which seeds four IEA PVPS T13-R10 codes - so the guard was
+    comparing against an incomplete vocabulary and could have demanded a
+    duplicate row for a code that already existed. A hardcoded list of the
+    files to check is the same defect this test exists to catch, one level up.
 
     Read from the migrations' own constants rather than by parsing their SQL,
     so a change to the insert statement cannot silently empty this list.
     """
     codes = set()
-    for name, attr in (("0002_seed_solar_defects", "SOLAR_DEFECTS"),
-                       ("0033_align_solar_defect_taxonomy",
-                        "ALIGNED_SOLAR_DEFECTS")):
-        path = VERSIONS / (name + ".py")
-        assert path.is_file(), "seed migration missing: %s" % path
-        rows = _literal_constant(path, attr)
-        assert rows, "%s.%s is empty" % (name, attr)
-        codes |= {r[0] for r in rows}
+    seen_files = 0
+    for path in sorted(VERSIONS.glob("0*.py")):
+        src = path.read_text(encoding="utf-8")
+        if "defect_types" not in src:
+            continue
+        rows = _all_row_constants(src)
+        if not rows:
+            continue
+        seen_files += 1
+        codes |= rows
+    assert seen_files >= 3, (
+        "expected at least three migrations seeding defect_types (0002, 0008, "
+        "0033); found %d" % seen_files)
     return codes
+
+
+def _all_row_constants(src: str) -> set:
+    """Codes from every module-level `NAME = [(code, ...), ...]` literal."""
+    out = set()
+    for node in ast.parse(src).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        try:
+            val = ast.literal_eval(node.value)
+        except (ValueError, TypeError, SyntaxError):
+            continue
+        if not isinstance(val, list) or not val:
+            continue
+        if all(isinstance(r, (tuple, list)) and r and isinstance(r[0], str)
+               for r in val):
+            out |= {r[0] for r in val}
+    return out
 
 
 def _edge_slugs() -> set:
