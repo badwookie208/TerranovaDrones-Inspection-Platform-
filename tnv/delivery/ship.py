@@ -270,6 +270,33 @@ def ship(
     email_result: EmailResult | None = None
     webhook_result: WebhookResult | None = None
 
+    # 🔴 SAY SO WHEN THE CUSTOMER RECORD NAMES NOBODY REACHABLE.
+    #
+    # `_extract_recipient` raises on a missing `[contacts.primary].email` — but
+    # ONLY on the `email` channel. A `secure_link` or `cmms_webhook` ship never
+    # calls it, so a customer with no contact address at all is invisible on
+    # those paths.
+    #
+    # ⚠️ Measured 2026-09-08 on `customers/permian/`: both contacts present
+    # BY NAME with every email field empty, on the customer who has received
+    # the only deliverable in the platform's history. The `deliverable.egressed`
+    # record for a secure-link ship then carries the S3 BUCKET as its
+    # `recipient_id` — so the compliance trail cannot say which human received
+    # a customer's data.
+    #
+    # ⛔ A WARNING, NOT A REFUSAL. A secure-link ship genuinely does not need
+    # an address to function: the operator sends the link themselves. Blocking
+    # it would stop a working delivery over a record-keeping gap. But the gap
+    # is real and must not be silent.
+    if not (((customer.get("contacts", {}) or {}).get("primary", {}) or {})
+            .get("email") or "").strip():
+        logger.warning(
+            "customer %r has no [contacts.primary].email — this ship will "
+            "record %r as its recipient in the audit trail rather than a "
+            "person. Add the address to customers/%s/customer.toml.",
+            customer_slug, channel, customer_slug,
+        )
+
     if channel == "signed_link":
         if not bucket:
             raise ValueError(
