@@ -99,6 +99,19 @@ async def substation_setup(db, seeded_org):
 # ---------------------------------------------------------------------------
 
 
+#: Added 2026-09-08: this receiver gained ADR-0033's double publishability gate,
+#: which it had never had. Every ingest item now needs a `-prod` model_version
+#: and every envelope a publishability block — see
+#: `test_substation_ingest_publishability.py` for why the fields are required
+#: rather than optional.
+PROD_MV = "substation_thermal-0.3.0-prod"
+_PUBLISHABLE = {
+    "unpublishable": False,
+    "unpublishable_reasons": [],
+    "model_versions": [PROD_MV],
+}
+
+
 @pytest_asyncio.fixture
 async def defects_with_mixed_classifications(db, substation_setup):
     """Seed 4 defects on the same substation inspection, one per
@@ -227,6 +240,7 @@ async def test_batch_ingest_happy_path(
     """Valid batch → defects inserted, counts returned."""
     s = substation_setup
     payload = {
+        "publishability": _PUBLISHABLE,
         "defects": [
             {
                 "source_detection_id": str(uuid4()),
@@ -234,6 +248,7 @@ async def test_batch_ingest_happy_path(
                 "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",
                 "severity": 4,
                 "nerc_cip_classification": "public",
+                "model_version": PROD_MV,
                 "delta_temp_c": 32.1,
                 "confidence": 0.85,
             },
@@ -243,6 +258,7 @@ async def test_batch_ingest_happy_path(
                 "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",
                 "severity": 3,
                 "nerc_cip_classification": "public",
+                "model_version": PROD_MV,
                 "confidence": 0.72,
             },
         ],
@@ -267,12 +283,14 @@ async def test_batch_ingest_is_idempotent_on_source_detection_id(
     s = substation_setup
     sdid = str(uuid4())
     payload = {
+        "publishability": _PUBLISHABLE,
         "defects": [{
             "source_detection_id": sdid,
             "defect_type_code": "hot_bushing",
             "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",
             "severity": 4,
             "nerc_cip_classification": "public",
+            "model_version": PROD_MV,
         }],
     }
     r1 = await client.post(
@@ -297,6 +315,7 @@ async def test_batch_ingest_missing_bay_reports_error_not_abort(
     """Bay external_id that doesn't exist → row in errors; other rows commit."""
     s = substation_setup
     payload = {
+        "publishability": _PUBLISHABLE,
         "defects": [
             {
                 "source_detection_id": str(uuid4()),
@@ -304,6 +323,7 @@ async def test_batch_ingest_missing_bay_reports_error_not_abort(
                 "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",  # exists
                 "severity": 4,
                 "nerc_cip_classification": "public",
+                "model_version": PROD_MV,
             },
             {
                 "source_detection_id": str(uuid4()),
@@ -311,6 +331,7 @@ async def test_batch_ingest_missing_bay_reports_error_not_abort(
                 "bay_id_text": "Bay 999 / nonexistent",  # doesn't exist
                 "severity": 4,
                 "nerc_cip_classification": "public",
+                "model_version": PROD_MV,
             },
         ],
     }
@@ -332,12 +353,14 @@ async def test_batch_ingest_unknown_defect_type_code_reports_error(
     """Unknown defect_type_code → row in errors."""
     s = substation_setup
     payload = {
+        "publishability": _PUBLISHABLE,
         "defects": [{
             "source_detection_id": str(uuid4()),
             "defect_type_code": "made_up_defect",
             "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",
             "severity": 4,
             "nerc_cip_classification": "public",
+            "model_version": PROD_MV,
         }],
     }
     r = await client.post(
@@ -359,7 +382,7 @@ async def test_batch_ingest_viewer_denied(
     r = await client.post(
         f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
         headers=viewer_headers,
-        json={"defects": []},
+        json={"publishability": _PUBLISHABLE, "defects": []},
     )
     assert r.status_code == 403
 
@@ -374,12 +397,13 @@ async def test_batch_ingest_cross_org_inspection_returns_404(
     r = await client.post(
         f"/api/v1/inspections/{s['inspection'].id}/substation-defects",
         headers=other_headers,
-        json={"defects": [{
+        json={"publishability": _PUBLISHABLE, "defects": [{
             "source_detection_id": str(uuid4()),
             "defect_type_code": "hot_bushing",
             "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",
             "severity": 4,
             "nerc_cip_classification": "public",
+            "model_version": PROD_MV,
         }]},
     )
     assert r.status_code == 404
@@ -393,12 +417,14 @@ async def test_batch_ingest_bcsi_defect_persisted(
     only on read."""
     s = substation_setup
     payload = {
+        "publishability": _PUBLISHABLE,
         "defects": [{
             "source_detection_id": str(uuid4()),
             "defect_type_code": "arcing",
             "bay_id_text": "Bay 4 / 138kV / Breaker 4-3",
             "severity": 5,
             "nerc_cip_classification": "BCSI",
+            "model_version": PROD_MV,
         }],
     }
     r = await client.post(
