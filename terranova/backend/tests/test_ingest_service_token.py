@@ -389,13 +389,22 @@ async def substation_setup(db, seeded_org):
 
 
 def _substation_payload():
+    # Added 2026-09-08: the substation receiver gained ADR-0033's double
+    # publishability gate, which it had never had. Both fields are required —
+    # see `test_substation_ingest_publishability.py` for why not optional.
     return {
+        "publishability": {
+            "unpublishable": False,
+            "unpublishable_reasons": [],
+            "model_versions": ["substation_thermal-0.3.0-prod"],
+        },
         "defects": [{
             "source_detection_id": str(uuid4()),
             "defect_type_code": "thermal_anomaly",
             "bay_id_text": "BAY-1",
             "severity": 3,
             "nerc_cip_classification": "public",
+            "model_version": "substation_thermal-0.3.0-prod",
         }],
     }
 

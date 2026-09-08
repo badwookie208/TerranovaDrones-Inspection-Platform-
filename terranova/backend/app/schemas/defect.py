@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import GeoPoint
+from app.schemas.inspection_findings import PublishabilityBlock
 from app.core.object_urls import OptionalSignedObjectUrl
 from app.core.object_urls import SignedJsonList
 
@@ -109,6 +110,14 @@ class SubstationDefectIngestItem(BaseModel):
     defect_type_code: str = Field(..., min_length=1, max_length=64)
     bay_id_text: str = Field(..., min_length=1, max_length=255)
     severity: int = Field(..., ge=1, le=5)
+    #: 🔴 REQUIRED, and required is only free TODAY. This receiver had no
+    #: publishability information of any kind, so ADR-0033's double gate could
+    #: not be applied to it even in principle. Nothing on the edge sends this
+    #: envelope yet (verified: zero references in `tnv/`), so making the field
+    #: mandatory breaks no caller. Adding it as OPTIONAL would force a choice
+    #: between fail-open (a `None` publishes) and a second silent state, on the
+    #: BES path of all places.
+    model_version: str = Field(..., min_length=1, max_length=128)
     nerc_cip_classification: str
     location: GeoPoint | None = None
     delta_temp_c: float | None = None
@@ -118,6 +127,21 @@ class SubstationDefectIngestItem(BaseModel):
 
 
 class SubstationDefectBatchIngest(BaseModel):
+    """The substation ingest envelope.
+
+    ⛔ `publishability` IS REQUIRED. Until 2026-09-08 this envelope carried
+    no publishability information at all and the receiver applied no gate, so
+    the ONLY thing preventing `-candidate` substation findings from reaching the
+    multi-tenant cloud database was that no edge code called the endpoint. That
+    is not a control; it is an absence of callers.
+
+    It matters more here than on the solar path: substation imagery and
+    detection records are BCSI under NERC CIP-011, and
+    `compliance/frameworks/data_leakage_prevention.md` classifies BCSI to a
+    cloud sub-service as a PROHIBITED channel.
+    """
+
+    publishability: PublishabilityBlock
     defects: list[SubstationDefectIngestItem]
 
 

@@ -339,6 +339,61 @@ async def batch_ingest_substation_defects(
     committed as a whole at the end (no all-or-nothing semantics — a
     bad row doesn't abort the good ones).
     """
+    # --- Hard gate 1 (ADR-0033 decision 3) -------------------------------
+    # 🔴 THIS RECEIVER HAD NO GATE AT ALL until 2026-09-08. The only thing
+    # keeping `-candidate` substation findings out of the multi-tenant cloud
+    # database was that no edge code called the endpoint — an absence of
+    # callers, not a control. The first sender anyone wrote would have
+    # inherited an open door.
+    #
+    # ⛔ IT MATTERS MORE HERE THAN ON THE SOLAR PATH. Substation imagery and
+    # detection records are BCSI under NERC CIP-011, and
+    # `compliance/frameworks/data_leakage_prevention.md` classifies BCSI to a
+    # cloud sub-service as a PROHIBITED channel — not a restricted one.
+    if payload.publishability.unpublishable:
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="UNPUBLISHABLE_BATCH",
+            message=(
+                "Envelope is marked unpublishable; refusing the batch. "
+                "Nothing was inserted."
+            ),
+            details={
+                "unpublishable_reasons":
+                    payload.publishability.unpublishable_reasons,
+            },
+        )
+
+    # --- Hard gate 2 (belt-and-suspenders, ADR-0033 decision 3) -----------
+    # Never trust the client's own `unpublishable` flag alone: re-derive the
+    # verdict per finding, server-side, from the payload itself. Identical
+    # rule and identical function as the solar receiver — deliberately shared
+    # rather than re-implemented, because a second copy of a security check is
+    # a second copy that can drift.
+    non_prod_model_versions = sorted(
+        {
+            item.model_version
+            for item in payload.defects
+            if not _is_publishable_model_version(item.model_version)
+        }
+    )
+    if non_prod_model_versions:
+        raise AppError(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="UNPUBLISHABLE_BATCH",
+            message=(
+                "One or more substation defects carry a non-production "
+                "model_version (missing a '-prod' suffix on every '+'-joined "
+                "component); refusing the batch. Nothing was inserted."
+            ),
+            details={
+                "unpublishable_reasons": [
+                    f"model_version {mv!r} is not publishable"
+                    for mv in non_prod_model_versions
+                ],
+            },
+        )
+
     # Verify the inspection belongs to the org + grab its site_id for
     # the bay lookup.
     insp_result = await session.execute(
