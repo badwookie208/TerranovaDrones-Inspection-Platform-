@@ -771,6 +771,16 @@ def render_screening_report(
         "",
         f"Flight date: {flight_date}",
         "",
+        # ⛔ THE COVER STANDFIRST, and it is authored HERE on purpose.
+        # It is a customer-facing CLAIM about what this document is, so it
+        # belongs beside `assert_no_money_or_count` and the rest of the
+        # gates - not in the PDF renderer, which is a presentation layer
+        # and must never author a claim. `> ` is the only marker the
+        # renderer treats as a standfirst.
+        "> A prioritised triage list of thermal anomalies confirmed by an "
+        "inspector. It is not a complete list of the defects on this site, "
+        "and it states no total and no energy or revenue loss.",
+        "",
         "## What this is",
         "",
         "A **prioritised triage list**. Every entry below was reviewed and",
@@ -986,7 +996,9 @@ def write_screening_export(
     # crops -- the entire evidentiary basis of every finding -- do not render.
     # The first bundle sent to a customer went out in exactly that form.
     try:
-        if write_screening_pdf(out, title=f"Thermal screening — {site_name}") is None:
+        if write_screening_pdf(
+                out, title=f"Thermal screening — {site_name}",
+                site_name=site_name, flight_date=flight_date) is None:
             logger.warning(
                 "screening export: no PDF was produced. The markdown bundle is "
                 "complete, but DO NOT SEND IT AS-IS — the crops will not "
