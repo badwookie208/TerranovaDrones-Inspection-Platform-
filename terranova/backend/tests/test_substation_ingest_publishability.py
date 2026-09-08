@@ -45,7 +45,13 @@ def _item(model_version=PROD_MV, **kw):
         # ⚠️ `str()`: these dicts go out through httpx's `json=`, and a raw
         # UUID is not JSON-serialisable. CI caught it as a TypeError.
         source_detection_id=str(uuid4()),
-        defect_type_code="bolted_connection",
+        # ⚠️ A REAL code from migration 0005. I first invented
+        # "bolted_connection" — plausible, and not in the taxonomy — so the
+        # positive-control test failed with `inserted: 0`. That is the
+        # #816 taxonomy-mismatch class of bug, committed in my own fixture,
+        # and it was only visible because this test asserts on `inserted`
+        # rather than on the status code.
+        defect_type_code="corona_discharge",
         bay_id_text="BAY-01",
         severity=4,
         nerc_cip_classification="public",
