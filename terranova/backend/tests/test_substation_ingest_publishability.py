@@ -42,7 +42,9 @@ CANDIDATE_MV = "substation_thermal-0.3.0-candidate"
 
 def _item(model_version=PROD_MV, **kw):
     base = dict(
-        source_detection_id=uuid4(),
+        # ⚠️ `str()`: these dicts go out through httpx's `json=`, and a raw
+        # UUID is not JSON-serialisable. CI caught it as a TypeError.
+        source_detection_id=str(uuid4()),
         defect_type_code="bolted_connection",
         bay_id_text="BAY-01",
         severity=4,
@@ -74,7 +76,9 @@ def test_model_version_is_required_on_every_item():
     unproven findings, fail-closed invents a second silent state."""
     with pytest.raises(Exception):
         SubstationDefectIngestItem(
-            source_detection_id=uuid4(), defect_type_code="x",
+            # ⚠️ `str()`: these dicts go out through httpx's `json=`, and a raw
+        # UUID is not JSON-serialisable. CI caught it as a TypeError.
+        source_detection_id=str(uuid4()), defect_type_code="x",
             bay_id_text="BAY-01", severity=3,
             nerc_cip_classification="public",
         )
