@@ -50,7 +50,11 @@ _RESOURCE_PATTERNS: list[tuple[str, str, re.Pattern]] = [
 ]
 
 # Exact paths excluded from auditing (out-of-band routes).
-_EXCLUDED_PATHS = frozenset({"/health"})
+# ⚠️ `/version` joins `/health` here because both are OPS PROBES — polled by
+# monitors and deploy checks rather than driven by a user. Auditing them buries
+# real customer activity under machine traffic, and an audit log nobody can
+# read through is the same as not having one.
+_EXCLUDED_PATHS = frozenset({"/health", "/version"})
 # Path-prefix exclusions (Clerk webhook signs its own provenance).
 _EXCLUDED_PREFIXES = ("/api/v1/clerk/",)
 
