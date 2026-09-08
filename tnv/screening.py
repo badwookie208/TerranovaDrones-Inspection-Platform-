@@ -234,6 +234,29 @@ def _load_class_config() -> dict:
 
 
 
+
+def _action_for(verdict_class, classes: dict, fallback):
+    """The suggested action for the class a HUMAN assigned.
+
+    🔴 THE ACTION MUST FOLLOW THE HEADING. `recommended_action` came off the
+    anomaly record, which carries the class the CLASSIFIER assigned. Those
+    agree on 150 of 150 findings today — right up until an inspector re-classes
+    something, and then the document prints one class as its heading and the
+    other class's instruction underneath it.
+
+    ⚠️ Observed on the module re-adjudicated 2026-09-07: heading
+    `multi_cell_hotspot`, action "Replace module; check for shorted diode and
+    substring damage". A technician reads the action, not the slug — so the
+    finding would have sent them to check a diode on a module the inspector had
+    just decided was not a diode fault.
+
+    Falls back to the anomaly's action when the class is not in config: an
+    unknown class is a reason to keep what is there, not to print nothing.
+    """
+    cfg = classes.get(str(verdict_class or "")) or {}
+    return cfg.get("default_action") or fallback
+
+
 def _det_module(item) -> str:
     """The module a ranked-eligible tuple resolves to, for an operator message."""
     return str(item[4].get("module_id") or item[3].get("module_id") or "unknown")
@@ -538,7 +561,9 @@ def rank_confirmed(
             lat=anom.get("lat"),
             lon=anom.get("lon"),
             address=anom.get("address"),
-            recommended_action=anom.get("recommended_action"),
+            recommended_action=_action_for(
+                verdict.get("verdict_class"), classes,
+                anom.get("recommended_action")),
             thermal_thumbnail=det.get("thermal_thumbnail"),
             rgb_thumbnail=det.get("rgb_thumbnail"),
             module_id=det.get("module_id"),
