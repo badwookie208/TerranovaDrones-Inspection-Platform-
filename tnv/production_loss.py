@@ -119,6 +119,61 @@ def _module_count_max_for(a: ClassifiedAnomaly, model: LossModel) -> "int | None
     return int(n_max) if int(n_max) > n_min else None
 
 
+
+def round_significant(value: float, sig: int = 3) -> float:
+    """Round to ``sig`` significant figures, for a figure that must not look
+    exact.
+
+    🔴 A DOLLAR FIGURE PRINTED TO THE DOLLAR CLAIMS A PRECISION THIS MODEL
+    DOES NOT HAVE. Every loss number is the product of an assumed module
+    wattage, an assumed performance ratio, an assumed kWh price, a class
+    derate, and a module count that is itself a bracket. Quoting "$18,432"
+    invites a reader to reconcile it against their own billing to the dollar;
+    "~$18,400" invites them to treat it as the estimate it is.
+
+    ⚠️ Rounding is PRESENTATION and is applied on top of the arithmetic, never
+    inside it. The unrounded values stay in the summary so a later consumer can
+    do its own maths without inheriting this decision.
+    """
+    if not value or value != value:      # 0, None-ish, or NaN
+        return 0.0
+    from math import floor, log10
+
+    magnitude = floor(log10(abs(value)))
+    factor = 10 ** (sig - 1 - magnitude)
+    return round(value * factor) / factor
+
+
+def central_estimate(low: float, high: "float | None") -> float:
+    """The midpoint of a count bracket — the value we publish as the estimate.
+
+    🔴 WHY NOT THE FLOOR, WHICH IS WHAT THIS REPORTED UNTIL 2026-09-08.
+    `affected_module_count` floors out for any fault bigger than one frame
+    footprint, so the low end is a genuine lower bound and not an estimate. The
+    report nevertheless labelled it "Est. annual revenue loss".
+
+    ⭐ Measured against the platform's ONLY electrical ground truth — block
+    072's two operator-marked dead LBDs, confirmed open with a clamp meter at
+    0 A:
+
+    | LBD | floor | midpoint | max | MEASURED |
+    |---|---|---|---|---|
+    | 1 | 62 | 832 | 1,602 | **990** |
+    | 2 | 67 | 573 | 1,079 | **632** |
+
+    The floor is **6% and 11%** of truth; the midpoint is **84% and 91%**. On
+    the most expensive class the platform detects, publishing the floor
+    under-bills by roughly an order of magnitude.
+
+    ⚠️ n = 2. That is the only ground truth that exists, so the DIRECTION is
+    unambiguous and the MAGNITUDE is not well pinned. This is why the range
+    stays printed beside the estimate rather than being replaced by it.
+    """
+    if high is None or high <= low:
+        return low          # no bracket: the count is exact, nothing to average
+    return (low + high) / 2.0
+
+
 def compute_per_anomaly_loss(
     anomalies: Iterable[ClassifiedAnomaly],
     model: LossModel,
@@ -149,6 +204,11 @@ def compute_per_anomaly_loss(
         # template's punchlist column reads this directly; the by_class
         # aggregation in summarize() also uses it (no double-counting).
         a.annual_loss_usd = round(annual_usd(a.kw_affected, model), 0)
+        # The published per-finding estimate. Equals `annual_loss_usd` when the
+        # count is exact, so a single-module fault is unchanged.
+        a.annual_loss_usd_mid = round(
+            central_estimate(a.annual_loss_usd,
+                             getattr(a, "annual_loss_usd_max", None) or None), 0)
         out.append(a)
     return out
 
@@ -427,6 +487,13 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         "high_severity_count": high_sev_count,
         "affected_kw": total_kw,
         "annual_revenue_loss_usd": total_annual_usd,
+        #: ⭐ THE PUBLISHED ESTIMATE. The midpoint of the count bracket, which
+        #: is what the customer report leads with. `annual_revenue_loss_usd`
+        #: (the floor) and `..._max` are unchanged above and below it, so every
+        #: existing consumer keeps reading exactly what it read.
+        "annual_revenue_loss_usd_mid": round(
+            central_estimate(total_annual_usd,
+                             total_annual_usd_max if has_loss_range else None), 0),
         "p1_recoverable_annual_usd": p1_recoverable_annual_usd,
         "by_class": by_class,
         "priority_actions": priority_actions,

@@ -41,6 +41,34 @@ EDGE_PATHS = [
 ]
 
 
+
+def build_report_env(repo_root: "Path") -> Environment:
+    """The ONE Jinja environment the report template is rendered in.
+
+    🔴 EXTRACTED BECAUSE FOUR TEST MODULES WERE BUILDING THEIR OWN. Adding a
+    filter for production immediately broke five tests with "No filter named
+    'round_sig'" — which was the harmless direction. The dangerous direction is
+    the reverse: a test env that carries something production's does not, so
+    the suite renders a template production cannot, and stays green.
+
+    A test that constructs its own renderer is not testing the renderer.
+    """
+    env = Environment(
+        loader=FileSystemLoader(str(repo_root / "templates")),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    # ⚠️ A dollar figure printed to the dollar claims a precision this model
+    # does not have: every loss number is the product of an assumed module
+    # wattage, performance ratio and kWh price, a class derate, and a module
+    # count that is itself a bracket. Rounding is applied HERE, at the point of
+    # display, so the unrounded values stay in the summary dict and no
+    # downstream consumer inherits the decision.
+    from tnv.production_loss import round_significant
+
+    env.filters["round_sig"] = round_significant
+    return env
+
+
 def find_edge() -> Path:
     for p in EDGE_PATHS:
         if Path(p).exists():
@@ -816,10 +844,7 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
             site_dir, site_cfg, yoy_report, panel_kind="pdf_report"
         )
 
-    env = Environment(
-        loader=FileSystemLoader(str(repo_root / "templates")),
-        autoescape=select_autoescape(["html", "xml"]),
-    )
+    env = build_report_env(repo_root)
     template = env.get_template("report.html.j2")
     html = template.render(**context.__dict__)
 

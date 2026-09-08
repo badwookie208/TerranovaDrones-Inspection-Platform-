@@ -31,6 +31,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -65,6 +66,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -99,6 +101,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -133,6 +136,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -167,6 +171,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -201,6 +206,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -235,6 +241,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -269,6 +276,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -303,6 +311,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -337,6 +346,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -371,6 +381,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -405,6 +416,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -439,6 +451,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -473,6 +486,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -507,6 +521,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -541,6 +556,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   },
   {
@@ -575,6 +591,7 @@
     "affected_module_count": null,
     "affected_module_count_max": null,
     "model_version": null,
+    "delta_t_in_class_range": null,
     "withheld_from_deliverable": false
   }
 ]

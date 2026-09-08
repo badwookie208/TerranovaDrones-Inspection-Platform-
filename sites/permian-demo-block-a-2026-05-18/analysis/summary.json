@@ -6,6 +6,7 @@
   "high_severity_count": 7,
   "affected_kw": 16.9,
   "annual_revenue_loss_usd": 1599.0,
+  "annual_revenue_loss_usd_mid": 1599.0,
   "p1_recoverable_annual_usd": 1552.0,
   "by_class": [
     {

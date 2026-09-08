@@ -282,7 +282,19 @@
   <div class="kpi"><div class="kpi-num">{{ summary.anomaly_count }}</div><div class="kpi-lbl">Anomalies found</div></div>
   <div class="kpi critical"><div class="kpi-num">{{ summary.high_severity_count }}</div><div class="kpi-lbl">High severity</div></div>
   <div class="kpi"><div class="kpi-num">{{ "%.1f"|format(summary.affected_kw) }} kW</div><div class="kpi-lbl">Affected capacity</div></div>
-  <div class="kpi"><div class="kpi-num">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</div><div class="kpi-lbl">Est. annual revenue loss</div></div>
+  {#- 🔴 THE ESTIMATE IS THE MIDPOINT, ROUNDED, AND IT SAYS "~".
+      This KPI showed `annual_revenue_loss_usd` — the sum of count FLOORS —
+      under the label "Est. annual revenue loss". A floor is not an estimate.
+      Measured against the only electrical ground truth the platform has
+      (block 072's two dead LBDs, clamp-metered at 0 A) the floor was 6% and
+      11% of truth while the midpoint was 84% and 91%.
+      The range stays printed beneath it: n=2, so the direction is certain and
+      the magnitude is not. -#}
+  <div class="kpi"><div class="kpi-num">~${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_mid | round_sig) }}</div><div class="kpi-lbl">Est. annual revenue loss</div>
+  {%- if summary.has_loss_range %}
+    <div class="kpi-sub">range ${{ "{:,.0f}".format(summary.annual_revenue_loss_usd | round_sig) }}&ndash;${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_max | round_sig) }}</div>
+  {%- endif %}
+  </div>
 </div>
 
 <p class="lead">{{ summary.headline }}</p>
@@ -370,7 +382,9 @@ classes were screened for. Absence of a class from the findings above is
     <td>&mdash;</td>
     <td>&mdash;</td>
     <td>{{ "%.2f"|format(summary.affected_kw) }}</td>
-    <td>${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</td>
+    {#- The totals row must agree with the KPI above it, or the reader finds
+        two different answers to the same question in one document. -#}
+    <td>~${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_mid | round_sig) }}{% if summary.has_loss_range %}<br><span class="footnote">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd | round_sig) }}&ndash;${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_max | round_sig) }}</span>{% endif %}</td>
   </tr>
 {% if summary.monitor_count %}
   <tr class="monitor-note"><td>Monitor (not counted above)</td>
@@ -633,7 +647,7 @@ Full georeferenced data in
      footprint-area estimate. A point estimate here would be certainty we do not
      have, in the direction that under-bills the customer. #}
   <td>{% if a.kw_affected_max %}{{ "%.2f"|format(a.kw_affected) }}&ndash;{{ "%.2f"|format(a.kw_affected_max) }}{% else %}{{ "%.2f"|format(a.kw_affected) }}{% endif %}</td>
-  <td>{% if a.annual_loss_usd_max %}${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}{% endif %}</td>
+  <td>{% if a.annual_loss_usd_max %}~${{ "{:,.0f}".format(a.annual_loss_usd_mid | round_sig) }}<br><span class="footnote">${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}</span>{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}{% endif %}</td>
   <td><span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span> <span class="sev-{{ a.severity|lower }}">{{ a.severity }}</span></td>
   <td>
     {{ a.recommended_action }}
@@ -667,7 +681,7 @@ Full georeferenced data in
     <div class="meta">
       {{ a.address }}
       &middot; &Delta;T {{ "%+.1f"|format(a.delta_t_c) }}&deg;C
-      &middot; {% if a.annual_loss_usd_max %}${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}/yr{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr{% endif %}
+      &middot; {% if a.annual_loss_usd_max %}~${{ "{:,.0f}".format(a.annual_loss_usd_mid | round_sig) }}/yr (${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}){% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr{% endif %}
       &middot; ({{ "%.6f"|format(a.lat) }}, {{ "%.6f"|format(a.lon) }})
     </div>
     <div class="images">
