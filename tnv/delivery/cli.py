@@ -59,7 +59,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ship_cmd.add_argument(
         "--sensitivity",
-        default="farmer_confidential",
+        # 🔴 NO DEFAULT. This flag defaulting to "farmer_confidential" is how
+        # every substation egress got recorded as non-BCSI and every methane
+        # egress as non-CEII: the operator never typed the flag, so the
+        # deliverable was labelled by an argparse default rather than by the
+        # site. Omitted, `ship()` resolves the class from site.toml.
+        default=None,
         choices=(
             "public",
             "farmer_confidential",
@@ -67,7 +72,10 @@ def _build_parser() -> argparse.ArgumentParser:
             "CEII",
             "pseudonymised",
         ),
-        help="DLP-framework sensitivity class for the audit log entry.",
+        help="DLP-framework sensitivity class for the audit log entry. "
+             "Omit to resolve it from the site (substation=BCSI, "
+             "methane=CEII). An explicit cloud-eligible class is "
+             "REFUSED on a BCSI/CEII site.",
     )
     return parser
 
