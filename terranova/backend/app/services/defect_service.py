@@ -772,6 +772,13 @@ async def batch_ingest_detection_findings(
                 rgb_image_url=item.rgb_image_url,
                 estimated_power_loss_kw=item.estimated_power_loss_kw,
                 estimated_annual_loss_usd=item.estimated_annual_loss_usd,
+                # 🔴 STORE WHAT THE GATE JUST CHECKED. `model_version` was read
+                # to decide whether this batch may be stored at all, then
+                # discarded — so no ingested finding recorded what produced it.
+                #
+                # ⚠️ The substation receiver's item has no `model_version` until
+                # #820 adds it; wiring that one belongs in that PR, not here.
+                model_version=item.model_version,
                 confidence=item.confidence,
                 recommended_action=item.recommended_action,
                 nerc_cip_classification=nerc_cip_val,
