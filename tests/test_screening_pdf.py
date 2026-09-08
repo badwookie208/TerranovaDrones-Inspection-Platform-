@@ -24,6 +24,8 @@ renders 30.3 MB in 3.9 s, and the flags change nothing. They were reverted.
 
 from pathlib import Path
 
+import re
+
 import pytest
 
 from tnv.screening_pdf import markdown_to_html, write_screening_pdf
@@ -125,7 +127,11 @@ def test_headings_bullets_and_emphasis_render():
         title="t")
     assert "<h1>Title</h1>" in html
     assert "<h2>Section</h2>" in html
-    assert "<h3>1. bypass_diode</h3>" in html
+    # A finding is no longer an <h3>: it is an <article> whose rank and class
+    # are separate elements, so the rank can be set in tabular figures and the
+    # raw slug can sit beside a readable name. Same content, different carrier.
+    assert 'class="f-rank">1<' in html
+    assert "Bypass diode" in html and 'class="f-token">bypass_diode<' in html
     assert "<strong>bold</strong>" in html and "<code>code</code>" in html
 
 
@@ -143,12 +149,28 @@ def test_a_finding_is_wrapped_so_it_does_not_split_across_pages():
     document."""
     html = markdown_to_html("### 1. x\n\n* Temperature rise: 7.8 K\n", title="t")
     assert 'class="finding"' in html
-    assert "page-break-inside: avoid" in html
+    # Both properties, and whitespace-insensitively: the stylesheet is written
+    # unspaced, so asserting the spaced form passed on formatting rather than
+    # on the rule being present.
+    css = re.sub(r"\s+", "", html)
+    assert "page-break-inside:avoid" in css
+    assert "break-inside:avoid" in css
 
 
 def test_the_basis_line_is_marked_up_distinctly():
-    html = markdown_to_html("* Basis: 7.8 K is below the 15 K\n", title="t")
-    assert 'class="basis"' in html
+    """It now needs its finding, because the Basis line sets the whole card's
+    state — an amber rule, a "Confirm on site" chip and a full-width note —
+    rather than colouring one span. Fed a bare bullet with no `### `, there is
+    no card to mark."""
+    html = markdown_to_html(
+        "### 1. bypass_diode\n\n* Temperature rise: 7.8 K\n"
+        "* Basis: 7.8 K is below the 15 K\n", title="t")
+    assert 'class="finding flagged"' in html
+    assert 'class="f-note"' in html
+    assert "7.8 K is below the 15 K" in html
+    # The state is carried by WORDS as well as colour, so it survives a
+    # greyscale print and a colour-blind reader.
+    assert "Confirm on site" in html
 
 
 def test_content_cannot_inject_markup():
