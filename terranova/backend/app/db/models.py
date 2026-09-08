@@ -641,6 +641,16 @@ class Defect(Base, TimestampMixin):
     visible_to_customer: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
+    #: 🔴 WHAT PRODUCED THIS FINDING. The ingest receivers READ `model_version`
+    #: to run the publishability gate and then THREW IT AWAY — it was never
+    #: passed to the `Defect(...)` constructor. So for every finding already in
+    #: the database, including every census finding, the question "which model
+    #: produced this?" had no answer.
+    #:
+    #: ⚠️ NULL on every pre-existing row, and that is honest: the value was
+    #: never stored, so there is nothing to backfill from. A default would
+    #: invent provenance for findings whose provenance is genuinely unknown.
+    model_version: Mapped[str | None] = mapped_column(String(128))
 
     inspection = relationship("Inspection", back_populates="defects")
     asset = relationship("Asset", back_populates="defects")

@@ -52,7 +52,30 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 
 #: Human adjudications (B2) live in a SEPARATE file so a pipeline re-run (which
 #: overwrites the regenerable queue.json) can never clobber the operator's labels.
-#: Keyed by detection_id -> {verdict, verdict_class, adjudicated_at_utc, actor}.
+#: Keyed by detection_id. Fields actually written, with their counts on block
+#: 087's 1,532 records (2026-09-08):
+#:
+#:   verdict            1532   verdict_class      1532
+#:   module_id          1529   crop_grid_version  1507
+#:   rejection_reason    991   decided_at_utc      304
+#:   superseded_verdict    1   notes                 1
+#:
+#: 🔴 THIS LINE PREVIOUSLY READ `{verdict, verdict_class, adjudicated_at_utc,
+#: actor}`. TWO OF THOSE FOUR FIELDS ARE NEVER WRITTEN — `adjudicated_at_utc`
+#: does not exist under that name (the real field is `decided_at_utc`) and
+#: `actor` does not exist at all: **0 of 1,532 records carry an adjudicator
+#: identity.**
+#:
+#: ⚠️ That is not a cosmetic error. A 2026-09-08 design review proposed gating
+#: cloud publication on "a human confirmed this finding", and read the
+#: attestation fields it needed off this comment. They are not there. Of the
+#: 150 findings delivered to a customer, 0 name who confirmed them and 11 carry
+#: a timestamp — and the 304 stamps cover only 3 distinct instants, because
+#: `save_adjudications` stamps at SAVE time for every changed verdict, so one
+#: session writes one identical microsecond across everything it touched.
+#:
+#: ⛔ Adding the fields is EDGE work in the Qt adjudication panel, and until it
+#: is done nothing may claim per-finding human attestation as a control.
 ADJUDICATIONS_FILENAME = "adjudications.json"
 
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.

@@ -483,6 +483,11 @@ async def batch_ingest_substation_defects(
                 recommended_action=item.recommended_action,
                 notes=item.notes,
                 nerc_cip_classification=nerc_cip_val,
+                # Same reason as the census path: #820 gave this receiver a
+                # publishability gate that READS `model_version`, and a value
+                # read for a gate and then discarded leaves the row unable to
+                # say what produced it.
+                model_version=item.model_version,
                 source_detection_id=item.source_detection_id,
                 # Kept verbatim beside the id it resolved to (see the column
                 # comment in models.py). This path ERRORS when the bay is not
@@ -827,6 +832,13 @@ async def batch_ingest_detection_findings(
                 rgb_image_url=item.rgb_image_url,
                 estimated_power_loss_kw=item.estimated_power_loss_kw,
                 estimated_annual_loss_usd=item.estimated_annual_loss_usd,
+                # 🔴 STORE WHAT THE GATE JUST CHECKED. `model_version` was read
+                # to decide whether this batch may be stored at all, then
+                # discarded — so no ingested finding recorded what produced it.
+                #
+                # ⚠️ The substation receiver's item has no `model_version` until
+                # #820 adds it; wiring that one belongs in that PR, not here.
+                model_version=item.model_version,
                 confidence=item.confidence,
                 recommended_action=item.recommended_action,
                 nerc_cip_classification=nerc_cip_val,
