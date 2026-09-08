@@ -123,7 +123,13 @@ async def test_a_real_edge_slug_ingests(client, solar_setup, db, admin_headers):
                    display_name=n, default_severity=sev)
         for c, n, sev in _seeded_taxonomy_rows() if c not in have
     ])
-    await db.flush()
+    # ⚠️ COMMIT, not flush. The `client` fixture builds its own app and its own
+    # session, so it sees only COMMITTED rows — `solar_setup` flushes as it
+    # goes and ends with `await db.commit()` for exactly this reason. A flush
+    # here left the new codes invisible to the request and the test failed with
+    # the very error it exists to prevent: "defect_type_code
+    # 'multi_cell_hotspot' not in solar taxonomy".
+    await db.commit()
 
     payload = _envelope([{
         "source_detection_id": str(uuid4()),
