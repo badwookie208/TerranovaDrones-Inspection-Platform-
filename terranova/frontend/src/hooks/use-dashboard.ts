@@ -37,7 +37,16 @@ export interface AcceptanceSummary {
 
 export interface PortfolioDashboard {
   total_sites: number;
-  total_annual_loss_usd: number;
+  /**
+   * NULLABLE ON PURPOSE. `null` means no open defect carries a loss estimate —
+   * NOT that there is nothing to recover. Render it as an em dash, never as a
+   * currency value; `formatCurrency` already does that for null.
+   */
+  total_annual_loss_usd: number | null;
+  /** Open defects carrying a loss estimate, and the total open count. When
+   *  they differ, the figure covers only part of the portfolio. */
+  loss_estimate_defect_count: number;
+  open_defect_count: number;
   open_critical_defects: number;
   inspections_last_30_days: number;
   needs_attention: SiteAttention[];

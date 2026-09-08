@@ -60,10 +60,27 @@ async def build_portfolio(
         )
     ).scalar_one()
 
-    # 2. Total annual loss across open defects
-    total_loss = (
+    # 2. Total annual loss across open defects.
+    #
+    # 🔴 NO `coalesce(..., 0.0)`. It collapsed two states a customer must be
+    # able to tell apart:
+    #   (a) there are no open defects            -> $0 is TRUE
+    #   (b) there are open defects, none of which carry a loss estimate
+    #                                            -> $0 is FABRICATED
+    # Both rendered "$0" on the portfolio card, and (b) is the failure path
+    # producing the value that means "fine". A customer reading $0 on a site
+    # with open defects concludes there is nothing to recover.
+    #
+    # SUM over zero rows is NULL in SQL, so dropping the coalesce is what
+    # distinguishes them; `covered` then separates (a) from (b) and lets the
+    # card say which it is.
+    loss_row = (
         await session.execute(
-            select(func.coalesce(func.sum(Defect.estimated_annual_loss_usd), 0.0))
+            select(
+                func.sum(Defect.estimated_annual_loss_usd),
+                func.count(Defect.id),
+                func.count(Defect.estimated_annual_loss_usd),
+            )
             .select_from(Defect)
             .join(Inspection, Defect.inspection_id == Inspection.id)
             .join(Site, Inspection.site_id == Site.id)
@@ -73,7 +90,22 @@ async def build_portfolio(
                 Defect.visible_to_customer.is_(True),
             )
         )
-    ).scalar_one()
+    ).one()
+    # ⚠️ `count(column)` counts NON-NULL values; `count(id)` counts rows. The
+    # difference between them is exactly "open defects with no loss estimate",
+    # which is the quantity that was invisible.
+    total_loss_sum, open_defects, defects_with_loss = loss_row
+    # ⚠️ THREE STATES, NOT TWO. A first cut returned None whenever the SUM was
+    # NULL, which over-corrected: an org with NO open defects genuinely has
+    # nothing to recover, and $0 is the true answer there. SUM over zero rows
+    # is also NULL, so the row count is what separates them. The existing
+    # `test_portfolio_isolated_per_org` (0 sites -> expects 0) caught this.
+    if open_defects == 0:
+        total_loss = 0.0        # nothing open: $0 is a FACT
+    elif defects_with_loss == 0:
+        total_loss = None       # open defects, none costed: UNKNOWN, not $0
+    else:
+        total_loss = float(total_loss_sum)  # may cover only part of the open set
 
     # 3. Open critical defects (severity ≥ 4)
     open_critical = (
@@ -307,7 +339,9 @@ async def build_portfolio(
 
     return PortfolioDashboard(
         total_sites=int(total_sites),
-        total_annual_loss_usd=float(total_loss),
+        total_annual_loss_usd=total_loss,
+        loss_estimate_defect_count=int(defects_with_loss),
+        open_defect_count=int(open_defects),
         open_critical_defects=int(open_critical),
         inspections_last_30_days=int(inspections_30d),
         needs_attention=needs_attention,
