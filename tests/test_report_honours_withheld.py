@@ -162,8 +162,18 @@ def _scope(coverage, **summary):
     # a whole report context: everything this test does not supply resolves to
     # empty rather than raising, and the scope block still renders from the
     # coverage data that IS supplied.
-    env = Environment(loader=FileSystemLoader("templates"),
-                      undefined=ChainableUndefined)
+    # ⚠️ Build the env through the PRODUCTION factory, then relax `undefined`
+    # for this test's lenient summary. Constructing a bare `Environment` here
+    # meant the suite rendered the template in a DIFFERENT environment from the
+    # one production uses — so a filter added for production broke five tests,
+    # and a filter a test happened to have would have hidden a production
+    # break entirely.
+    from pathlib import Path as _Path
+
+    from tnv.report import build_report_env
+
+    env = build_report_env(_Path("."))
+    env.undefined = ChainableUndefined
     class _Lenient(dict):
         """A summary whose UNSET keys read as empty rather than raising, so the
         test supplies only the fields it is actually about."""

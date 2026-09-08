@@ -99,6 +99,10 @@ h3 { font-size: 10.5pt; color: var(--tnv-grey); margin-top: 10pt; }
 .kpi.critical { border-left-color: var(--tnv-danger); }
 .kpi-num { font-size: 18pt; font-weight: 700; color: var(--tnv-primary); line-height: 1.1; }
 .kpi-lbl { font-size: 8.5pt; color: var(--tnv-grey); text-transform: uppercase; letter-spacing: 0.04em; }
+/* The bracket under the headline estimate. Deliberately quiet: the
+   estimate is what a reader acts on, the range is what stops them
+   treating it as exact. */
+.kpi-sub { font-size: 7.5pt; color: var(--tnv-grey); margin-top: 1pt; font-variant-numeric: tabular-nums; }
 
 .lead {
   font-size: 11pt; line-height: 1.5;
