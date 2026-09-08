@@ -58,6 +58,15 @@ strong { font-weight: 700; }
 """
 
 
+#: One image, restricted to the bundle's own `images/` directory. An
+#: unconstrained URL would let crafted content make the customer's PDF fetch a
+#: remote resource.
+_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((images/[^)]+)\)")
+#: A line that is ENTIRELY image pairs and whitespace — the only shape
+#: `render_screening_report` emits for crops.
+_IMAGE_LINE_RE = re.compile(r"\s*(?:!\[[^\]]*\]\(images/[^)]+\)\s*)+")
+
+
 def _inline(text: str) -> str:
     """Bold, inline code and the arrow. Escaped first, so content cannot
     inject markup into the customer's document."""
@@ -70,8 +79,15 @@ def _inline(text: str) -> str:
 def markdown_to_html(md: str, *, title: str) -> str:
     """The narrow dialect `render_screening_report` actually emits."""
     body: list[str] = []
+    para: list[str] = []
     in_list = False
     in_finding = False
+
+    def flush_para():
+        """Emit buffered prose lines as ONE paragraph."""
+        if para:
+            body.append("<p>%s</p>" % _inline(" ".join(para)))
+            para.clear()
 
     def close_list():
         nonlocal in_list
@@ -88,18 +104,8 @@ def markdown_to_html(md: str, *, title: str) -> str:
     for raw in md.split("\n"):
         line = raw.rstrip()
 
-        # An image line: the thermal/visible pair for one finding.
-        imgs = re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", line)
-        if imgs:
-            close_list()
-            body.append('<div class="crops">')
-            for alt, src in imgs:
-                body.append('<img src="%s" alt="%s">'
-                            % (html.escape(src), html.escape(alt)))
-            body.append("</div>")
-            continue
-
         if line.startswith("### "):
+            flush_para()
             close_list()
             close_finding()
             body.append('<div class="finding">')
@@ -107,16 +113,19 @@ def markdown_to_html(md: str, *, title: str) -> str:
             body.append("<h3>%s</h3>" % _inline(line[4:]))
             continue
         if line.startswith("## "):
+            flush_para()
             close_list()
             close_finding()
             body.append("<h2>%s</h2>" % _inline(line[3:]))
             continue
         if line.startswith("# "):
+            flush_para()
             close_list()
             close_finding()
             body.append("<h1>%s</h1>" % _inline(line[2:]))
             continue
         if line.startswith("* ") or line.startswith("- "):
+            flush_para()
             if not in_list:
                 body.append("<ul>")
                 in_list = True
@@ -125,11 +134,42 @@ def markdown_to_html(md: str, *, title: str) -> str:
             body.append("<li%s>%s</li>" % (cls, item))
             continue
 
+        # 🔴 THE IMAGE BRANCH MUST COME LAST. It used to run first, so any
+        # line CONTAINING an image shape lost all its other text -- and a
+        # `### 3. ![x](y.png) anomaly` heading lost its heading AND never
+        # opened its `.finding` div, so the next finding's bullets rendered
+        # inside the previous finding's box. Reachable through
+        # `verdict_class`, `recommended_action` and `asset_address`, all of
+        # which carry operator- or customer-supplied text.
+        #
+        # Anchored to `images/` because that is the only src the generator
+        # emits; an unconstrained URL would let crafted content make the
+        # customer's PDF fetch a remote image.
+        if line and _IMAGE_LINE_RE.fullmatch(line):
+            flush_para()
+            close_list()
+            body.append('<div class="crops">')
+            for alt, src in _IMAGE_RE.findall(line):
+                body.append('<figure><img src="%s" alt="%s">'
+                            '<figcaption>%s</figcaption></figure>'
+                            % (html.escape(src), html.escape(alt),
+                               html.escape(alt)))
+            body.append("</div>")
+            continue
+
         close_list()
         if not line:
+            flush_para()
             continue
-        body.append("<p>%s</p>" % _inline(line))
+        # 🔴 BUFFER, do not emit per line. `render_screening_report` hard-wraps
+        # its prose, so one <p> per source line broke the disclosure paragraph
+        # into 6 orphaned fragments -- including "Entries below: 150 (a review
+        # depth chosen for this" / "inspection, from 1532 findings examined)."
+        # A count that reads as truncated, in the paragraph whose entire job is
+        # to stop the list being read as a census.
+        para.append(line)
 
+    flush_para()
     close_list()
     close_finding()
     return (
@@ -151,6 +191,16 @@ def write_screening_pdf(bundle_dir: Path, *, title: str = "") -> "Path | None":
     md_path = bundle_dir / "screening-report.md"
     if not md_path.is_file():
         return None
+
+    # 🔴 REMOVE THE OLD PDF FIRST. `html_to_pdf` unlinks it, but only after
+    # `find_edge()` — so on a machine without Edge the previous export's PDF
+    # survives beside a freshly regenerated markdown and a freshly SWEPT
+    # images/ dir, and the log says "no PDF was produced, DO NOT SEND" while a
+    # plausible-looking PDF sits right there. Same shape as the stale-crop bug
+    # the export already guards against, reintroduced one file up.
+    stale = bundle_dir / "screening-report.pdf"
+    if stale.exists():
+        stale.unlink()
 
     html_path = bundle_dir / "screening-report.html"
     html_path.write_text(

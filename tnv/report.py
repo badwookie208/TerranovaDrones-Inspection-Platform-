@@ -881,7 +881,16 @@ def html_to_pdf(html_path: Path) -> Path:
     pdf_path = html_path.with_suffix(".pdf")
     if pdf_path.exists():
         pdf_path.unlink()
-    html_url = "file:///" + str(html_path).replace("\\", "/")
+    # 🔴 `as_uri()`, NOT string concatenation. The hand-built form does no
+    # percent-encoding, so a `#` in the path starts a URL FRAGMENT: Edge
+    # requests a file that does not exist, renders its "File not found"
+    # interstitial, prints THAT, and exits 0. The result is a well-formed PDF
+    # of an error page returned as a successful render — measured at 59,762
+    # bytes with the document's content entirely absent.
+    #
+    # Same success-shaped failure as the relative-path bug above, and
+    # `.resolve()` does not help: a site directory named `block #7` is enough.
+    html_url = html_path.as_uri()
     try:
         subprocess.run(
             [
@@ -894,8 +903,16 @@ def html_to_pdf(html_path: Path) -> Path:
             ],
             check=True,
             capture_output=True,
-            timeout=120,
+            timeout=600,
         )
+    except subprocess.TimeoutExpired as exc:
+        # A partial PDF outlives the timeout and would be shipped as complete.
+        if pdf_path.exists():
+            pdf_path.unlink()
+        raise RuntimeError(
+            f"Edge headless PDF generation timed out after {exc.timeout}s. "
+            "Any partial output has been removed."
+        ) from exc
     except subprocess.CalledProcessError as exc:
         # Operator-facing error: surface Edge's stderr instead of swallowing it.
         # Default capture_output=True hides it inside the exception otherwise.
