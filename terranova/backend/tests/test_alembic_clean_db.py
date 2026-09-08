@@ -173,19 +173,61 @@ def test_alembic_upgrade_head_against_clean_db(smoke_db_url: str) -> None:
         f"Present tables: {sorted(tables)}."
     )
 
-    # The seed migrations (#0002 IEC core + #0008 IEA PVPS T13-R10)
-    # MUST have populated the solar taxonomy. Counts as of head:
-    #   0002 (IEC core) = 11 rows
-    #   0008 (IEA PVPS T13-R10 G6) = 4 rows
-    #   total = 15
-    # Any future seed migration that touches solar codes needs to
-    # update this count + add the equivalent assertion below.
+    # The seed migrations MUST have populated the solar taxonomy.
+    #
+    # ⛔ THE EXPECTED COUNT IS DERIVED, NOT TYPED. It used to be the literal
+    # 15, with a comment telling the next author to update it by hand -- and
+    # #0033 duly broke it. A number a human has to maintain in a second place
+    # fails on the first change and teaches people to edit the assertion
+    # instead of reading it.
+    #
+    # This is NOT circular. It still proves alembic RAN and inserted what the
+    # migrations declare: a migration that declares eight codes and inserts
+    # none still fails here.
+    expected = len(_declared_solar_codes())
     solar_count = asyncio.run(_count_solar_defect_types())
-    assert solar_count == 15, (
-        f"alembic produced {solar_count} solar defect_types rows, "
-        f"expected 15 (11 IEC core from #0002 + 4 IEA PVPS T13-R10 "
-        f"from #0008)"
+    assert solar_count == expected, (
+        f"alembic produced {solar_count} solar defect_types rows, but the "
+        f"seed migrations declare {expected} distinct codes"
     )
+
+
+
+def _declared_solar_codes() -> set:
+    """Distinct `defect_types.code` values every seeding migration declares.
+
+    Discovered by scanning, not by listing the files: a hardcoded pair missed
+    #0008 when this was first written. Read with `ast.literal_eval`, which
+    cannot execute the migration.
+    """
+    import ast
+
+    versions = Path(__file__).resolve().parent.parent / "alembic" / "versions"
+    codes: set = set()
+    seen = 0
+    for path in sorted(versions.glob("0*.py")):
+        src = path.read_text(encoding="utf-8")
+        if "defect_types" not in src:
+            continue
+        found: set = set()
+        for node in ast.parse(src).body:
+            if not isinstance(node, ast.Assign):
+                continue
+            try:
+                val = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError):
+                continue
+            if (isinstance(val, list) and val
+                    and all(isinstance(r, (tuple, list)) and r
+                            and isinstance(r[0], str) for r in val)):
+                found |= {r[0] for r in val}
+        if found:
+            seen += 1
+            codes |= found
+    # ⛔ The control: an empty scan would make the assertion above compare
+    # 0 == 0 and pass on a database with no taxonomy at all.
+    assert seen >= 3 and len(codes) >= 19, (seen, sorted(codes))
+    return codes
 
 
 def test_alembic_upgrade_head_is_idempotent(smoke_db_url: str) -> None:
