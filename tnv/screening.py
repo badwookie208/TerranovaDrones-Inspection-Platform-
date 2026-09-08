@@ -233,6 +233,12 @@ def _load_class_config() -> dict:
     return {}
 
 
+
+def _det_module(item) -> str:
+    """The module a ranked-eligible tuple resolves to, for an operator message."""
+    return str(item[4].get("module_id") or item[3].get("module_id") or "unknown")
+
+
 def rank_confirmed(
     adjudications: dict,
     detections: dict,
@@ -364,6 +370,83 @@ def rank_confirmed(
             did, verdict, det,
         ))
     eligible.sort(key=lambda t: (t[0], t[1]))
+
+    # 🔴 ONE OBSERVATION, ONE FINDING — AND THE DEDUPE RUNS BEFORE `top_n`.
+    #
+    # The detections side was already deduped (`by_module` drops any module
+    # carrying more than one detection). The ADJUDICATIONS side was not, and
+    # this loop emits one entry per confirmed verdict — so two verdicts landing
+    # on the same module produced two findings that then resolved to the SAME
+    # detection through the module fallback.
+    #
+    # ⚠️ Measured in the bundle that was delivered to a customer on 2026-09-07:
+    # 516 confirmed adjudications, **4 module_ids confirmed twice**, and the
+    # report duplicated exactly 4 findings — 29/30, 95/96 and two more. Each
+    # pair was identical in every printed field and referenced the same thermal
+    # and RGB crop, because it WAS the same observation printed twice.
+    #
+    # Deduping after the `top_n` slice would leave the duplicates consuming
+    # slots, so a real finding would fall off the end to make room for a copy.
+    _seen_obs: dict = {}
+    for _item in eligible:
+        _det = _item[4]
+        _oid = _det.get("detection_id")
+        if not _oid:
+            # ⛔ FAIL OPEN, DELIBERATELY. With no observation id there is
+            # nothing to prove two entries are the same, and dropping a
+            # genuine finding is worse than printing a duplicate. An
+            # unidentifiable entry keys on itself and so is never collapsed.
+            continue
+        _seen_obs.setdefault(_oid, []).append(_item)
+
+    contested = []
+    _contested_ids = set()
+    for _oid, _items in _seen_obs.items():
+        if len(_items) < 2:
+            continue
+        _classes = {str(i[3].get("verdict_class") or "") for i in _items}
+        if len(_classes) > 1:
+            # ⛔ WITHHOLD BOTH. Two confirmed verdicts that disagree mean the
+            # module has NOT been settled, and this document's entire claim is
+            # that a human stood behind every line. Printing either asserts a
+            # confidence nobody has; printing the better-ranked one hides that
+            # the call was contested. Same treatment as a stale-grid join:
+            # withheld, named, sent back for re-adjudication.
+            _contested_ids.add(_oid)
+            contested.append((_det_module(_items[0]), sorted(_classes)))
+
+    _kept: set = set()
+    _collapsed = 0
+    _deduped = []
+    for _item in eligible:
+        _oid = _item[4].get("detection_id")
+        if _oid and _oid in _contested_ids:
+            continue
+        if _oid:
+            if _oid in _kept:
+                _collapsed += 1
+                continue
+            _kept.add(_oid)
+        _deduped.append(_item)
+    eligible = _deduped
+
+    if _collapsed:
+        logger.info(
+            "%d duplicate confirmed finding(s) collapsed: more than one verdict "
+            "resolved to the same observation and they agreed on the class, so "
+            "the higher-ranked entry was kept.", _collapsed)
+    if contested:
+        # 🔴 LOUD, and never a silent shrink — the same rule the stage and
+        # stale-grid withholds follow. A finding that vanishes without a
+        # sentence explaining why is indistinguishable from one that was never
+        # found.
+        logger.warning(
+            "%d confirmed finding(s) withheld from the screening export: the "
+            "same module carries CONFLICTING confirmed classes, so it is not "
+            "settled. Re-adjudicate; these are NOT in this document. %s",
+            len(contested),
+            "; ".join("%s (%s)" % (m, ", ".join(c)) for m, c in contested))
+
 
     if stage_withheld:
         # 🔴 LOUD, and never a silent shrink. If the stage gate removed
