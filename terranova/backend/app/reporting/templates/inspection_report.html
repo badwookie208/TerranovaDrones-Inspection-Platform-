@@ -70,7 +70,10 @@
 
     <div class="kpi-grid">
       <div class="kpi">
-        <p class="kpi-value">${{ summary.total_annual_loss_usd | format_currency }}</p>
+        {#- A null total means "no defect carries a loss estimate", not "$0".
+            `format_currency` renders it as an em dash, so the `$` prefix has
+            to go too or the card reads "$—". -#}
+        <p class="kpi-value">{% if summary.total_annual_loss_usd is none %}&mdash;{% else %}${{ summary.total_annual_loss_usd | format_currency }}{% endif %}</p>
         <p class="kpi-label">Estimated annual production loss</p>
       </div>
       <div class="kpi">
@@ -122,8 +125,11 @@
         <tr>
           <td>Estimated annual loss</td>
           <td>${{ previous_inspection.annual_loss_usd | format_currency }}</td>
-          <td>${{ summary.total_annual_loss_usd | format_currency }}</td>
-          <td class="{{ 'delta-up' if summary.total_annual_loss_usd > previous_inspection.annual_loss_usd else 'delta-down' }}">{{ summary.loss_delta_pct | format_pct }}</td>
+          <td>{% if summary.total_annual_loss_usd is none %}&mdash;{% else %}${{ summary.total_annual_loss_usd | format_currency }}{% endif %}</td>
+          {#- 🔴 `None > float` RAISES. A year-on-year arrow cannot be drawn
+              against an unknown total, so the cell states that instead of
+              guessing a direction. -#}
+          <td class="{% if summary.total_annual_loss_usd is none %}delta-none{% elif summary.total_annual_loss_usd > previous_inspection.annual_loss_usd %}delta-up{% else %}delta-down{% endif %}">{% if summary.total_annual_loss_usd is none %}not comparable{% else %}{{ summary.loss_delta_pct | format_pct }}{% endif %}</td>
         </tr>
       </tbody>
     </table>
