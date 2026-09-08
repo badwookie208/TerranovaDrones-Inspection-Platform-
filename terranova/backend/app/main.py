@@ -154,6 +154,60 @@ def create_app() -> FastAPI:
             )
         return JSONResponse({"status": "ok"})
 
+    @app.get("/version", tags=["health"])
+    async def version() -> JSONResponse:
+        """What code and schema this instance is actually running.
+
+        🔴 WHY THIS EXISTS. `/health` returns 200 from a container running ANY
+        version, so a failed deploy is invisible from outside: the backend once
+        sat in `Failed deploy` for SEVEN DAYS while `/health` answered 200 from
+        the previous image. Nothing served over HTTP could distinguish
+        "deployed and healthy" from "healthy, and three weeks stale".
+
+        Deliberately NOT folded into `/health`: that body is minimal because a
+        load balancer is its consumer, and a probe that grows a DB query for
+        schema metadata is a probe that can fail for a new reason.
+
+        ⛔ AN ABSENT VALUE IS `null`, NEVER A PLAUSIBLE ONE. Off Render there is
+        no commit to report, and inventing "unknown"/"dev"/"local" would make a
+        stale deploy and an un-instrumented one look identical — which is the
+        failure this endpoint exists to end. `null` is checkable; a friendly
+        string is not.
+        """
+        import os
+
+        # `RENDER_GIT_COMMIT` is injected by Render into every service, at
+        # build and at runtime (verified against Render's environment-variable
+        # docs, 2026-09-08). Its LENGTH is not documented, so it is returned
+        # verbatim rather than sliced to an assumed width.
+        commit = os.environ.get("RENDER_GIT_COMMIT") or None
+
+        # ⚠️ THE SCHEMA REVISION IS THE HALF THAT CATCHES A HALF-DEPLOY: an
+        # image can start correctly while its migrations never ran. Read from
+        # the DATABASE, not from the migration files on disk — the files say
+        # what SHOULD be applied, and whether it was applied is the entire
+        # question.
+        schema = None
+        try:
+            async with asyncio.timeout(2.0):
+                async with engine.connect() as conn:
+                    row = await conn.execute(
+                        text("SELECT version_num FROM alembic_version"))
+                    schema = row.scalar_one_or_none()
+        except Exception:
+            # Unreachable or absent: report null. `/health` already owns "is
+            # the database up", and duplicating that verdict here would give
+            # two endpoints that can disagree about it.
+            schema = None
+
+        return JSONResponse({
+            "commit": commit,
+            "branch": os.environ.get("RENDER_GIT_BRANCH") or None,
+            "service": os.environ.get("RENDER_SERVICE_NAME") or None,
+            "instance": os.environ.get("RENDER_INSTANCE_ID") or None,
+            "schema_revision": schema,
+        })
+
     return app
 
 
