@@ -305,6 +305,9 @@ def rank_confirmed(
     stale_grid_withheld = 0
     matched_by_module_id = 0
     ungated_grid = 0
+    unjoined_withheld = 0
+    unjoined_classes: dict = {}
+    fabricated_withheld = 0
 
     # 🔴 THE JOIN THAT DECIDED WHETHER THIS DOCUMENT HAD ANY CONTENT.
     #
@@ -341,6 +344,32 @@ def rank_confirmed(
             # second copy of it.
             cand = by_module.get(str(verdict.get("module_id") or ""))
             if cand is None:
+                # 🔴 THE BRANCH THAT DROPPED THE MOST AND SAID THE LEAST.
+                #
+                # Every other withhold in this function carries a comment
+                # saying "LOUD, and never a silent shrink". This one was a bare
+                # `continue`. Measured on block 087 the day it was fixed:
+                #
+                #   | path                        |  n  | announced |
+                #   |-----------------------------|-----|-----------|
+                #   | module_id not in detections  | 64  | **no**    |
+                #   | reject-severity class        | 17  | yes       |
+                #   | stale crop grid              |  1  | yes       |
+                #   | duplicate collapsed          |  4  | yes       |
+                #
+                # 516 confirmed -> 430 eligible. 86 withheld, and **74% of the
+                # loss was invisible** -- 63 of the 64 being genuine defect
+                # classes (35 multi-cell, 12 single-cell, 11 diode).
+                #
+                # ⚠️ WHAT IT MEANS: the adjudication file accumulates forever
+                # while the detection set is regenerated, so these are modules
+                # the detector stopped firing on between the run that built the
+                # review queue and the run that wrote the analysis. In the
+                # operator console that was indistinguishable from a site where
+                # those modules were never confirmed at all.
+                unjoined_withheld += 1
+                _uc = str(verdict.get("verdict_class") or "unknown")
+                unjoined_classes[_uc] = unjoined_classes.get(_uc, 0) + 1
                 continue
             decision = grid_join_decision(
                 verdict.get("crop_grid_version"),
@@ -390,6 +419,10 @@ def rank_confirmed(
         if max_fabricated_fraction is not None:
             frac = det.get("crop_fabricated_fraction")
             if frac is not None and frac > max_fabricated_fraction:
+                # Latent today (the CLI leaves the threshold at None), and the
+                # same shape as the unjoined branch above: it would have been
+                # invisible the first time anyone passed the flag.
+                fabricated_withheld += 1
                 continue
         score = det.get("artifact_score")
         eligible.append((
@@ -513,6 +546,30 @@ def rank_confirmed(
             "module_id names different glass and the join was refused. Those "
             "entries must be re-adjudicated; they are NOT in this document.",
             stale_grid_withheld,
+        )
+    if unjoined_withheld:
+        # 🔴 THE LOUDEST OF THE LOT, because it is the largest and because it
+        # is the only one whose cause is outside this file: the detector no
+        # longer fires where a human confirmed a fault.
+        logger.warning(
+            "%d confirmed finding(s) withheld from the screening export: their "
+            "module_id is not present in the current detection set, so there "
+            "is nothing to attach the verdict to. This means detect no longer "
+            "fires on glass a human confirmed -- the adjudication file "
+            "accumulates while the detection set is regenerated. These are NOT "
+            "in this document and are NOT counted anywhere else. By confirmed "
+            "class: %s. %d remain eligible.",
+            unjoined_withheld,
+            "; ".join("%s %d" % (k, v)
+                      for k, v in sorted(unjoined_classes.items(),
+                                         key=lambda kv: -kv[1])),
+            len(eligible),
+        )
+    if fabricated_withheld:
+        logger.warning(
+            "%d confirmed finding(s) withheld from the screening export: more "
+            "than %.0f%% of the crop was fabricated by padding.",
+            fabricated_withheld, (max_fabricated_fraction or 0) * 100,
         )
     if matched_by_module_id:
         logger.info(
