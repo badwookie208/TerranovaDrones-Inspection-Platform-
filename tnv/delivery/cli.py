@@ -44,9 +44,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ship_cmd.add_argument(
         "--channel",
-        required=True,
+        # ⭐ OPTIONAL since 2026-09-09. Omitted, the channel comes from the
+        # customer's own `[delivery].method` — the preference the operator GUI
+        # has always stored and which nothing read at ship time. Given, it
+        # overrides: the operator in front of the customer knows something the
+        # file may not.
+        default=None,
         choices=("signed_link", "email", "cmms_webhook"),
-        help="Delivery channel.",
+        help=("Delivery channel. Omit to use the customer's stored "
+              "[delivery].method (secure-link / customer-s3 / email). A "
+              "method the platform cannot perform, such as usb, is refused "
+              "rather than silently substituted."),
     )
     ship_cmd.add_argument(
         "--pre-flight-checklist-completed",

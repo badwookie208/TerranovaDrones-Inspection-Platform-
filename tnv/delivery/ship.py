@@ -164,11 +164,82 @@ _CLOUD_ELIGIBLE_CLASSES = frozenset({"public", "farmer_confidential"})
 _RESTRICTED_CLASSES = frozenset({"BCSI", "CEII"})
 
 
+
+#: The operator GUI stores a delivery PREFERENCE per customer
+#: (`terranova_operator.services.customer_write.DELIVERY_METHOD_CHOICES`); this
+#: maps it to the channel `ship()` actually performs.
+#:
+#: 🔴 UNTIL 2026-09-09 NOTHING READ THAT PREFERENCE. `[delivery].method` was
+#: written by the GUI, displayed back, and never consulted at ship time — the
+#: channel came only from `--channel`. So a customer configured for
+#: `secure-link` would be emailed if the operator typed `--channel email`, and
+#: the stored setting was decorative. Same shape as `[masking]` being inert
+#: (#808/#809) and `--sensitivity` defaulting past the site (#810).
+#:
+#: ⚠️ The two vocabularies were never the same words: the GUI says
+#: `secure-link`, the shipper says `signed_link`. A mapping is therefore
+#: REQUIRED, not a convenience — and it must be TOTAL, which
+#: `test_delivery_method_mapping.py` enforces against the GUI's own list.
+_METHOD_TO_CHANNEL: dict[str, str] = {
+    # Our bucket, our signed URL.
+    "secure-link": "signed_link",
+    # The CUSTOMER's bucket — same code path; `[delivery].customer_s3_bucket`
+    # is what differs, not the mechanism.
+    "customer-s3": "signed_link",
+    "email": "email",
+}
+
+#: ⛔ Methods the platform CANNOT perform, mapped explicitly rather than left to
+#: fall through. `usb` is a physical handover: there is no channel, and
+#: silently picking one would send a customer's data over the network when the
+#: operator's recorded intent was to hand them a drive.
+_METHODS_NOT_SHIPPABLE: dict[str, str] = {
+    "usb": (
+        "physical handover on removable media. The platform cannot perform "
+        "this; copy the deliverable to the drive and record the handover. "
+        "Pass --channel explicitly if you intend to send it over the network "
+        "instead."
+    ),
+}
+
+
+def resolve_channel(customer: dict, explicit: "str | None" = None) -> str:
+    """The channel to ship on: the operator's explicit choice, else the
+    customer's stored preference.
+
+    ⛔ FAILS CLOSED. An unrecognised or unshippable method RAISES rather than
+    defaulting to anything — picking a channel on a customer's behalf is
+    choosing how their data leaves the building.
+    """
+    if explicit:
+        return explicit
+    method = str((customer.get("delivery", {}) or {}).get("method") or "").strip()
+    if not method:
+        raise ValueError(
+            "ship: no --channel given and customer.toml has no "
+            "[delivery].method to fall back on"
+        )
+    if method in _METHODS_NOT_SHIPPABLE:
+        raise ValueError(
+            "ship: this customer's delivery method is %r — %s"
+            % (method, _METHODS_NOT_SHIPPABLE[method])
+        )
+    try:
+        return _METHOD_TO_CHANNEL[method]
+    except KeyError:
+        raise ValueError(
+            "ship: customer.toml [delivery].method=%r has no channel mapping. "
+            "Known methods: %s. Pass --channel explicitly to override."
+            % (method, ", ".join(sorted(
+                list(_METHOD_TO_CHANNEL) + list(_METHODS_NOT_SHIPPABLE))))
+        ) from None
+
+
 def ship(
     site_dir: Path,
     customer_dir: Path,
     *,
-    channel: str,
+    channel: "str | None" = None,
     pre_flight_checklist_completed: bool,
     sensitivity_class: str | None = None,
     actor: str = "operator",
@@ -226,6 +297,10 @@ def ship(
     customer_dir = Path(customer_dir)
     artifacts = _resolve_artifacts(site_dir)
     customer = _read_customer_toml(customer_dir)
+    # Resolve BEFORE anything else touches the artefacts: choosing the
+    # channel decides how a customer's data leaves, so it must fail
+    # before an upload or a send is attempted, not during one.
+    channel = resolve_channel(customer, channel)
     site = _read_site_toml(site_dir)
 
     customer_slug = (
