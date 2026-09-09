@@ -107,15 +107,58 @@ def test_rounding_never_invents_a_figure_from_nothing():
 def test_rounding_is_presentation_and_stays_out_of_the_arithmetic():
     """🔴 The unrounded values must remain in the summary so a downstream
     consumer can do its own maths without inheriting this decision. Rounding
-    inside the model would compound across a sum."""
-    import inspect
+    inside the model would compound across a sum.
 
-    from tnv import production_loss
+    ⚠️ REWRITTEN 2026-09-09, AND IT IS NOW STRICTER, NOT LOOSER. This asserted
+    ``"round_significant" not in getsource(summarize)`` -- a name check
+    standing in for the real invariant. That proxy could not tell a rounded
+    STORED FIELD (the thing that compounds) from a rounded number inside
+    ``headline``, which is display prose and always was: it has carried
+    ``f"${total_annual_usd:,.0f}"`` since it was written.
 
-    src = inspect.getsource(production_loss.summarize)
-    assert "round_significant" not in src, (
-        "summarize() is rounding for presentation; that belongs in the "
-        "template, applied once at the point of display")
+    The distinction started to matter when the headline was made to quote the
+    same midpoint the cover KPI quotes. The KPI rounds; leaving the headline
+    unrounded would have put "~$29,230" one line under "~$29,200" -- the exact
+    disagreement that change exists to remove.
+
+    So this now checks the FIELDS, which is what the docstring above always
+    meant. A field that has been rounded to three significant figures fails
+    here whatever it was rounded by.
+    """
+    from tnv.classify import ClassifiedAnomaly
+    from tnv.production_loss import LossModel, summarize
+
+    a = ClassifiedAnomaly(
+        id="a1", lat=32.1, lon=-102.5, delta_t_c=25.0,
+        class_slug="module_outage", class_name="Module outage",
+        severity="High", recommended_action="Replace",
+        confidence=0.9, production_derate=1.0, address=None,
+    )
+    # Chosen so the midpoint is 4 significant figures: rounding it to 3 would
+    # move it, which is what makes this assertion able to fail at all.
+    a.kw_affected, a.annual_loss_usd = 10.0, 1001.0
+    a.kw_affected_max, a.annual_loss_usd_max = 40.0, 4007.0
+
+    s = summarize([a], LossModel(module_w_dc=405.0,
+                                 specific_yield_kwh_per_kw=1820.0,
+                                 tariff_usd_per_kwh=0.035))
+
+    from tnv.production_loss import central_estimate, round_significant
+
+    # ⛔ THE CONTROL, derived from the BRACKET rather than from the stored
+    # field. Asserting `mid != round_significant(mid)` alone would pass for the
+    # wrong reason the moment the fixture stopped producing a value rounding
+    # would move -- and it would keep passing silently.
+    expected = round(central_estimate(s["annual_revenue_loss_usd"],
+                                      s["annual_revenue_loss_usd_max"]), 0)
+    assert round_significant(expected) != expected, (
+        "the fixture no longer produces a midpoint that 3-sig-fig rounding "
+        "would move, so this test cannot detect rounding in summarize()")
+
+    assert s["annual_revenue_loss_usd_mid"] == expected, (
+        "the stored midpoint is not the unrounded arithmetic; a downstream "
+        "consumer summing these would inherit a presentation decision and "
+        "compound it across the sum")
 
 
 # --------------------------------------------------------------------------

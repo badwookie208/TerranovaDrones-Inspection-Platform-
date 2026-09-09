@@ -290,7 +290,15 @@
       11% of truth while the midpoint was 84% and 91%.
       The range stays printed beneath it: n=2, so the direction is certain and
       the magnitude is not. -#}
-  <div class="kpi"><div class="kpi-num">~${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_mid | round_sig) }}</div><div class="kpi-lbl">Est. annual revenue loss</div>
+{%- set loss_mid = summary.get('annual_revenue_loss_usd_mid') %}
+{#- 🔴 A POINT ESTIMATE THAT DOES NOT EXIST IS RENDERED AS AN EM DASH,
+    NOT AS ZERO. `round_significant` used to return 0.0 for None, so
+    this KPI read "~$0" directly above "range $9,675-$48,800" on every
+    site analysed before the midpoint field existed. `round_sig` now
+    preserves absence and this guard is what stops it reaching
+    `format()`, which would raise on None. Both halves are needed: the
+    filter stops the fabrication, the guard stops the crash. -#}
+  <div class="kpi"><div class="kpi-num">{% if loss_mid is not none %}~${{ "{:,.0f}".format(loss_mid | round_sig) }}{% else %}&mdash;{% endif %}</div><div class="kpi-lbl">Est. annual revenue loss</div>
   {%- if summary.has_loss_range %}
     <div class="kpi-sub">range ${{ "{:,.0f}".format(summary.annual_revenue_loss_usd | round_sig) }}&ndash;${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_max | round_sig) }}</div>
   {%- endif %}
@@ -384,7 +392,7 @@ classes were screened for. Absence of a class from the findings above is
     <td>{{ "%.2f"|format(summary.affected_kw) }}</td>
     {#- The totals row must agree with the KPI above it, or the reader finds
         two different answers to the same question in one document. -#}
-    <td>~${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_mid | round_sig) }}{% if summary.has_loss_range %}<br><span class="footnote">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd | round_sig) }}&ndash;${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_max | round_sig) }}</span>{% endif %}</td>
+    <td>{% set loss_mid = summary.get('annual_revenue_loss_usd_mid') %}{% if loss_mid is not none %}~${{ "{:,.0f}".format(loss_mid | round_sig) }}{% else %}&mdash;{% endif %}{% if summary.has_loss_range %}<br><span class="footnote">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd | round_sig) }}&ndash;${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_max | round_sig) }}</span>{% endif %}</td>
   </tr>
 {% if summary.monitor_count %}
   <tr class="monitor-note"><td>Monitor (not counted above)</td>
@@ -647,7 +655,7 @@ Full georeferenced data in
      footprint-area estimate. A point estimate here would be certainty we do not
      have, in the direction that under-bills the customer. #}
   <td>{% if a.kw_affected_max %}{{ "%.2f"|format(a.kw_affected) }}&ndash;{{ "%.2f"|format(a.kw_affected_max) }}{% else %}{{ "%.2f"|format(a.kw_affected) }}{% endif %}</td>
-  <td>{% if a.annual_loss_usd_max %}~${{ "{:,.0f}".format(a.annual_loss_usd_mid | round_sig) }}<br><span class="footnote">${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}</span>{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}{% endif %}</td>
+  <td>{% if a.annual_loss_usd_max and a.get('annual_loss_usd_mid') is not none %}~${{ "{:,.0f}".format(a.annual_loss_usd_mid | round_sig) }}<br><span class="footnote">${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}</span>{% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}{% endif %}</td>
   <td><span class="priority-pill priority-{{ a.priority }}">{{ a.priority }}</span> <span class="sev-{{ a.severity|lower }}">{{ a.severity }}</span></td>
   <td>
     {{ a.recommended_action }}
@@ -681,7 +689,7 @@ Full georeferenced data in
     <div class="meta">
       {{ a.address }}
       &middot; &Delta;T {{ "%+.1f"|format(a.delta_t_c) }}&deg;C
-      &middot; {% if a.annual_loss_usd_max %}~${{ "{:,.0f}".format(a.annual_loss_usd_mid | round_sig) }}/yr (${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}){% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr{% endif %}
+      &middot; {% if a.annual_loss_usd_max and a.get('annual_loss_usd_mid') is not none %}~${{ "{:,.0f}".format(a.annual_loss_usd_mid | round_sig) }}/yr (${{ "{:,.0f}".format(a.annual_loss_usd) }}&ndash;${{ "{:,.0f}".format(a.annual_loss_usd_max) }}){% else %}${{ "{:,.0f}".format(a.annual_loss_usd) }}/yr{% endif %}
       &middot; ({{ "%.6f"|format(a.lat) }}, {{ "%.6f"|format(a.lon) }})
     </div>
     <div class="images">
