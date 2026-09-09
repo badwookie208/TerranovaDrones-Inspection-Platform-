@@ -36,8 +36,12 @@ double-gated server-side, and a screening pilot does not need that door opened.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import shutil
 import sys
+from datetime import datetime, timezone
 from tnv.screening_pdf import StalePdfError, write_screening_pdf
 from dataclasses import dataclass
 from pathlib import Path
@@ -1125,6 +1129,106 @@ def _classes_not_screened(class_config: dict, anomalies: dict,
     return classes_with_no_producer(class_config, produced)
 
 
+
+#: Where a packaged deliverable is staged for hand-off. ADR-0035 D3: a new
+#: top-level sibling, NOT a subdirectory of `deliverable/` or
+#: `deliverable_unpublishable/`.
+#:
+#: Those two name CLAIM STRENGTH — "cleared by model stage" / "not cleared" —
+#: and the screening bundle's whole premise is a third claim strength that
+#: neither name describes. `outbox/` names STATE: staged for egress. It
+#: composes with either.
+OUTBOX_DIRNAME = "outbox"
+
+
+class StalePackageError(ScreeningClaimError):
+    """The PDF being packaged does not match the markdown beside it."""
+
+
+def package_screening_pdf(site_dir: "str | Path", *,
+                          flight_date: str = "",
+                          site_slug: str = "") -> Path:
+    """Stage the screening PDF for hand-off, and record that it left.
+
+    ⭐ ADR-0035 D1: **THE UNIT OF EGRESS IS THE PDF. THERE IS NO ZIP.**
+    `README.txt`, `screening-report.md` and `images/` stay where they are as
+    BUILD INPUTS and are not sent. The PDF already embeds every crop, so it is
+    self-contained; a zip would ship the build directory and invite a recipient
+    to open the markdown instead.
+
+    🔴 THIS EXISTS TO REMOVE A NEAR-MISS AT ITS ROOT. Until now the
+    bundle was sent by right-clicking a folder in Windows Explorer, and that
+    folder sits inside `deliverable_unpublishable/` next to a README saying its
+    contents must not be delivered. The unit of transfer becomes a single named
+    file in a directory containing nothing barred, so there is no parent folder
+    to right-click.
+
+    ⛔ REFUSES a stale PDF. If `screening-report.md` is newer than the PDF,
+    the two disagree and the PDF is the one a customer opens — the exact defect
+    #813 guards at render time, re-checked here because this is the moment the
+    file is committed to.
+    """
+    site_dir = Path(site_dir)
+    bundle = site_dir / "deliverable_unpublishable" / "screening"
+    pdf = bundle / "screening-report.pdf"
+    md = bundle / "screening-report.md"
+
+    if not pdf.is_file():
+        raise ScreeningClaimError(
+            "no screening PDF to package at %s. Run `tnv screening <site>` "
+            "first; if it rendered no PDF the bundle is markdown-only and must "
+            "not be sent — the crops will not render for the recipient." % pdf)
+
+    # ⛔ A PDF OLDER THAN ITS SOURCE IS A DIFFERENT DOCUMENT. `mtime` is a
+    # weak signal in general, but here the two files are written seconds apart
+    # by one function, so a markdown NEWER than the PDF means a regeneration
+    # that did not reach the renderer.
+    if md.is_file() and md.stat().st_mtime > pdf.stat().st_mtime + 1:
+        raise StalePackageError(
+            "refusing to package: %s is newer than %s, so the PDF does not "
+            "match the report beside it. Re-run `tnv screening <site>`."
+            % (md.name, pdf.name))
+
+    outbox = site_dir / OUTBOX_DIRNAME
+    outbox.mkdir(parents=True, exist_ok=True)
+
+    slug = site_slug or site_dir.name
+    date = flight_date or "undated"
+    target = outbox / ("%s-thermal-screening-%s.pdf" % (slug, date))
+
+    # 🔴 SWEEP FIRST. An outbox nobody clears accumulates supersedeed
+    # deliverables that all look current — the same stale-artefact class the
+    # export already guards one level up, and worse here because every file in
+    # this directory is one somebody may send.
+    swept = 0
+    for old in outbox.iterdir():
+        if old.is_file() and old.name not in (target.name, "manifest.json"):
+            old.unlink()
+            swept += 1
+    if swept:
+        logger.info("outbox: removed %d superseded file(s) before packaging",
+                    swept)
+
+    shutil.copy2(pdf, target)
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+
+    manifest = {
+        "packaged_at_utc": datetime.now(timezone.utc).isoformat(),
+        "file": target.name,
+        "sha256": digest,
+        "size_bytes": target.stat().st_size,
+        "source": str(pdf.relative_to(site_dir)).replace("\\", "/"),
+        # ⚠️ Named so a reader knows what this file is NOT. The bundle it
+        # came from is not cleared for delivery; this one artefact is.
+        "claim": ("human-confirmed screening list; no total and no loss "
+                  "estimate. Not a complete list of site defects."),
+    }
+    (outbox / "manifest.json").write_text(
+        json.dumps(manifest, indent=2), encoding="utf-8")
+    logger.info("packaged %s (%.1f MB, sha256 %s...)",
+                target.name, target.stat().st_size / 1e6, digest[:12])
+    return target
+
 def cli(argv: "Optional[Sequence[str]]" = None) -> int:
     """``tnv screening <site_dir>`` — write the human-confirmed triage export.
 
@@ -1145,12 +1249,77 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
     ap.add_argument("site_dir", type=Path)
     ap.add_argument("--top-n", type=int, default=DEFAULT_TOP_N,
                     help=f"how many confirmed findings to carry (default {DEFAULT_TOP_N})")
+    ap.add_argument(
+        "--package", action="store_true",
+        help=("Stage the already-built PDF for hand-off in outbox/ with a "
+              "sha256 manifest, and record the egress. Does not re-run the "
+              "export. ADR-0035 D1: the unit of egress is the PDF, not the "
+              "folder."))
     ap.add_argument("--max-fabricated-fraction", type=float, default=None,
                     help=("drop entries whose module crop was more than this "
                           "fraction invented by the warp's edge smear"))
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     site_dir = args.site_dir
+
+    if args.package:
+        # ⛔ PACKAGING IS NOT BUILDING. `--package` stages what is already
+        # on disk; it must never quietly regenerate, because the operator is
+        # packaging the artefact they reviewed, not a fresh one that may differ.
+        import tomllib as _tomllib
+
+        try:
+            with open(site_dir / "site.toml", "rb") as _f:
+                _cfg = _tomllib.load(_f)
+        except OSError:
+            _cfg = {}
+        _site = _cfg.get("site", {}) or {}
+        try:
+            out = package_screening_pdf(
+                site_dir,
+                flight_date=str((_cfg.get("flight", {}) or {}).get("date") or ""),
+                site_slug=str(_site.get("short_id") or site_dir.name),
+            )
+        except ScreeningClaimError as exc:
+            print("tnv screening --package: %s" % exc, file=sys.stderr)
+            return 3
+
+        # ADR-0035 D2: hand-carried egress is an inventoried DLP channel with
+        # no tooling. This is that tooling — the record is emitted where the
+        # operator commits to sending, not hopefully later.
+        try:
+            from tnv.audit_log import emit as _emit
+            from tnv.delivery.sensitivity import (
+                resolve_sensitivity_class_for_site,
+            )
+
+            _emit(
+                site_dir,
+                event_type="deliverable.egressed",
+                severity="notice",
+                tenant_id=str((_cfg.get("customer", {}) or {}).get("slug") or ""),
+                site_id=str(_site.get("short_id") or site_dir.name),
+                mission_id=str((_cfg.get("flight", {}) or {}).get("date") or ""),
+                domain="solar",
+                actor="operator",
+                details={
+                    "deliverable_path": str(out),
+                    "channel": "physical_media",
+                    # 🔴 RESOLVED FROM THE SITE, never defaulted. #810 fixed
+                    # exactly this on `ship()`; a second egress path must not
+                    # reintroduce the argparse-default failure.
+                    "sensitivity_class":
+                        resolve_sensitivity_class_for_site(_cfg),
+                    "recipient_id": "",
+                },
+            )
+        except Exception:  # noqa: BLE001 - the file is staged either way
+            logger.warning("packaged %s but could not record the egress event",
+                           out, exc_info=True)
+
+        print("tnv screening: staged %s" % out)
+        return 0
+
     analysis = site_dir / "analysis"
     try:
         import tomllib
