@@ -85,7 +85,7 @@ class _DefectViewRow:
     asset_id: UUID | None
     delta_temp_c: float | None
     affected_modules: int
-    annual_loss_usd: float
+    annual_loss_usd: float | None
     power_loss_kw: float
     thermal_image_url: str | None
     rgb_image_url: str | None
@@ -141,6 +141,26 @@ def _format_local_time(dt: datetime | None) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.strftime("%H:%M")
+
+
+def _sum_costed(values) -> "float | None":
+    """Sum the entries that carry a figure; ``None`` when none of them do.
+
+    ⛔ THE ROW COUNT IS WHAT SEPARATES THE THREE STATES. A bare ``sum()`` over a
+    list containing ``None`` raises, and ``sum(v or 0)`` fabricates a zero.
+    Neither is right:
+
+        no rows at all      -> 0.0   a fact: nothing to recover
+        rows, none costed   -> None  unknown; renders as an em dash
+        rows, some costed   -> the sum of the ones that are costed
+
+    Used for the headline total AND every group subtotal, so a partially costed
+    group cannot quietly report the costed part as though it were the whole.
+    """
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return None
+    return sum(vals)
 
 
 async def build_report_view_model(
@@ -253,7 +273,13 @@ async def build_report_view_model(
                 asset_id=d.asset_id,
                 delta_temp_c=d.delta_temp_c,
                 affected_modules=d.affected_module_count,
-                annual_loss_usd=d.estimated_annual_loss_usd or 0.0,
+                # 🔴 `or 0.0` USED TO BE HERE. It coerced a NULL loss to zero at
+                # the ROW level, so the summed total below could not tell "no
+                # defects" from "defects nobody costed" — and printed a
+                # confident $0 for both. Same defect #819 fixed on the
+                # dashboard KPI, one layer earlier and in the document a
+                # customer actually reads.
+                annual_loss_usd=d.estimated_annual_loss_usd,
                 power_loss_kw=d.estimated_power_loss_kw or 0.0,
                 thermal_image_url=d.thermal_image_url,
                 rgb_image_url=d.rgb_image_url,
@@ -303,7 +329,15 @@ async def build_report_view_model(
     # 4. Summary aggregates
     total_defects = len(defects_view)
     critical_defects = [d for d in defects_view if d.severity >= 4]
-    total_annual_loss = sum(d.annual_loss_usd for d in defects_view)
+    # ⛔ THREE STATES, NOT TWO — the row count is what separates them:
+    #   no defects            -> 0.0   (a fact: nothing to recover)
+    #   defects, none costed  -> None  (unknown; renders as an em dash)
+    #   defects, some costed  -> the sum, over the ones that carry a figure
+    # Returning None whenever the sum is empty would over-correct and make a
+    # clean inspection look unmeasured; that is the mistake #819 caught.
+    total_annual_loss: "float | None" = (
+        0.0 if not defects_view
+        else _sum_costed(d.annual_loss_usd for d in defects_view))
     recoverable_kw = sum(d.power_loss_kw for d in defects_view)
 
     # Top actions: group critical defects by recommended_action, top 5 by total loss
@@ -315,7 +349,8 @@ async def build_report_view_model(
         {
             "title": (key.split(".")[0][:80] if key else "Action"),
             "description": key or "—",
-            "annual_value_usd": sum(d.annual_loss_usd for d in items),
+            "annual_value_usd": _sum_costed(
+                d.annual_loss_usd for d in items),
         }
         for key, items in by_action.items()
     ]
@@ -333,7 +368,9 @@ async def build_report_view_model(
         by_block_acc[root_label]["defect_count"] += 1
         if d.severity >= 4:
             by_block_acc[root_label]["critical_count"] += 1
-        by_block_acc[root_label]["annual_loss_usd"] += d.annual_loss_usd
+        # A row with no figure contributes nothing rather than a zero.
+        if d.annual_loss_usd is not None:
+            by_block_acc[root_label]["annual_loss_usd"] += d.annual_loss_usd
     by_block = [
         {"name": k, **v}
         for k, v in sorted(
