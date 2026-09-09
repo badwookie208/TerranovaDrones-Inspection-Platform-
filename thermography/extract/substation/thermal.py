@@ -1443,7 +1443,24 @@ def _read_telemetry(telemetry_path: Path) -> list:
     import csv
 
     rows = []
-    with open(telemetry_path, newline="", encoding="utf-8") as fh:
+    # ⛔ `utf-8-sig`, NOT `utf-8`. This is the one CSV an operator writes BY
+    # HAND, and Excel's "CSV UTF-8 (Comma delimited)" — its default when you
+    # choose UTF-8 — prefixes a byte-order mark. Read as plain `utf-8` that BOM
+    # lands inside the first header NAME, so `DictReader`'s first key is
+    # literally `'﻿t_utc'` and `raw["t_utc"]` raises `KeyError` on line 2.
+    #
+    # 🔴 AND THE ERROR IS ACTIVELY MISLEADING. It surfaces as "line 2 is not a
+    # valid telemetry row ('t_utc'). Required columns: t_utc, lat, lon, ..." —
+    # while the BOM is invisible in Notepad and Excel. The operator compares
+    # their header against the printed requirement, sees an exact match, and
+    # has no next move. In the field, on the file the substation checklist
+    # calls the trip-killer.
+    #
+    # ⚠️ `tnv/pair_check.py` and `tnv/terra_ingest.py` already do this. The
+    # readers that had it read MACHINE-written files; the two that did not
+    # (this one and `tnv/customer_pdf/flight_log.py`) read OPERATOR-written
+    # ones — the encoding was chosen where it mattered least.
+    with open(telemetry_path, newline="", encoding="utf-8-sig") as fh:
         for lineno, raw in enumerate(csv.DictReader(fh), start=2):
             if not any((v or "").strip() for v in raw.values()):
                 continue  # a wholly blank line is padding, not a sample

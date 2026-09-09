@@ -327,10 +327,35 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         queue = load_review_queue(site_dir)
         if queue is None or not queue.items:
-            self._stats_label.setText(
-                "No review queue yet. Run an inspection; an unpublishable run "
-                "captures its flagged detections here for adjudication."
-            )
+            # 🔴 THIS PANEL IS SOLAR-ONLY, AND SAID "NOTHING HERE".
+            #
+            # `load_review_queue` reads `review_queue/queue.json`. Substation
+            # writes `review_queue/substation_queue.json` — a different file
+            # with a different item shape, reachable only from
+            # `python -m tnv substation-adjudicate`. So the screen an operator
+            # actually opens rendered the same "No review queue yet" whether
+            # the Ohio flight produced zero findings or forty.
+            #
+            # ⛔ Same class as the dashboard's "All sites in good condition":
+            # a surface asserting an absence it never checked for. Rendering
+            # substation items HERE is real work — item shape, crops and the
+            # NETA severity vocabulary all differ — but claiming there is
+            # nothing when there is something costs an operator the flight
+            # they just flew, so the count and the route are surfaced now.
+            n = self._substation_queue_size(site_dir)
+            if n:
+                self._stats_label.setText(
+                    "%d SUBSTATION finding(s) are waiting — this panel cannot "
+                    "display them yet.\n"
+                    "Adjudicate them from a terminal:\n"
+                    "    python -m tnv substation-adjudicate %s" % (n, site_dir)
+                )
+            else:
+                self._stats_label.setText(
+                    "No review queue yet. Run an inspection; an unpublishable "
+                    "run captures its flagged detections here for "
+                    "adjudication."
+                )
             self._save_btn.setEnabled(False)
             self._set_detail_enabled(False)
             return
@@ -515,6 +540,25 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                 if list_item is not None:
                     list_item.setText(self._row_text(it))
                 return
+
+    @staticmethod
+    def _substation_queue_size(site_dir) -> int:
+        """How many substation findings are waiting, or 0.
+
+        ⛔ NEVER RAISES INTO THE PANEL. This runs on the empty-state path, and
+        an exception here would replace an honest "nothing yet" with a
+        traceback dialog — worse than the message it is trying to improve.
+        A read failure counts as zero, which is the message that was already
+        being shown.
+        """
+        try:
+            from tnv.substation_review import load_substation_queue
+
+            return len(load_substation_queue(site_dir).get("items") or [])
+        except Exception:  # noqa: BLE001 - see docstring
+            logger.debug("could not read the substation review queue",
+                         exc_info=True)
+            return 0
 
     def _refresh_stats(self) -> None:
         if not self._items:

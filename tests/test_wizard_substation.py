@@ -375,20 +375,34 @@ def test_wizard_thermal_calibration_includes_nuc_fields(tmp_path):
     assert cal["nuc_last_done_utc"] == "2026-06-15T08:00:00Z"
 
 
-def test_wizard_uv_corona_modality_writes_video_path(tmp_path):
-    """uv_corona requires video_path + telemetry_path; no
-    image_paths; no NUC fields on calibration."""
-    repo = _make_repo(tmp_path)
-    _write_customer_profile(repo, "acme-utility")
-    result = run_wizard(
-        repo_root=repo,
-        customer_slug="acme-utility",
-        prompt=_scripted_prompt(*_happy_uv_corona_script()),
-    )
-    assert result.written is True
-    doc = tomllib.loads(
-        result.site_toml_path.read_text(encoding="utf-8"),
-    )
+def test_uv_corona_projection_still_writes_video_path():
+    """uv_corona requires video_path + telemetry_path; no image_paths; no NUC
+    fields on calibration.
+
+    ⚠️ REWRITTEN 2026-09-09. This used to drive `run_wizard` with a scripted
+    operator typing "uv_corona" — and the wizard no longer OFFERS that choice,
+    because the modality has no decoder: `uv_corona._decode_uv` raises
+    `NotImplementedError` on the first file, so a flight flown for it produces
+    nothing.
+
+    ⛔ THE SCHEMA STILL SUPPORTS IT AND THAT MUST STAY TESTED. Gating the
+    PROMPT is not the same as removing the modality: `site.toml` may legally
+    name `uv_corona`, hand-authored configs and fixtures do, and
+    `_project_to_toml` has to keep laying it out correctly. So this now
+    exercises the projection directly, which is the layer the assertions were
+    always really about.
+    """
+    from tnv.wizard.substation import SubstationAnswers, _project_to_toml
+
+    doc = _project_to_toml(SubstationAnswers(
+        site_name="Bay 4", customer_slug="acme-utility",
+        flight_date="2026-06-20", modality="uv_corona",
+        nerc_cip_classification="public",
+        video_path="raw/uv/pass1.mp4",
+        telemetry_path="raw/telemetry/flight.csv",
+        short_id="acme-utility-bay-4-2026-06-20",
+        location_id="acme-utility-bay-4",
+    ))
     assert doc["substation"]["modality"] == "uv_corona"
     assert "uv_corona" in doc["substation"]
     assert "video_path" in doc["substation"]["uv_corona"]

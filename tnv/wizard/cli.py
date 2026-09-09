@@ -620,6 +620,18 @@ def _run_substation(args) -> int:
     print(f"  modality     = {result.answers.modality}")
     print(f"  NERC CIP     = {result.answers.nerc_cip_classification}")
     print(f"  subdirs      = {len(result.subdirs_created)} created")
+    # 🔴 THE NEXT STEP, NAMED. The telemetry CSV is the most likely way a
+    # substation trip produces nothing — nothing on an M3T emits it, someone
+    # builds it by hand, and `_pose_at` refuses to extrapolate past either end
+    # of the window. `substation-telemetry-check` rehearses that at the desk
+    # with the real parser, and was reachable only by already knowing it
+    # existed: the field checklist did not name it either.
+    print(
+        "\nNEXT — build raw/telemetry/*.csv, then rehearse it BEFORE travel:\n"
+        f"  python -m tnv substation-telemetry-check {result.site_dir}\n"
+        "  Save the CSV as plain UTF-8; Excel's \"CSV UTF-8\" adds a "
+        "byte-order mark."
+    )
     return 0
 
 

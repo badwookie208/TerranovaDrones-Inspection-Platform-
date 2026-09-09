@@ -93,10 +93,29 @@ Three ways it kills the run, all verified:
   recognise as NOT fixed.** `rtk_lost` is a **blocking** flag. If whoever builds
   the CSV cannot emit a real per-sample fix flag, **every frame is blocked and
   the run produces exactly zero detections.**
+- 🔴 **Save it as plain UTF-8 — not Excel's "CSV UTF-8 (Comma delimited)".**
+  That option writes a byte-order mark: an invisible three-byte prefix that
+  attaches itself to the first column name. The platform now strips it
+  (`utf-8-sig`, 2026-09-09), but before that the run failed with *"line 2 is
+  not a valid telemetry row ('t_utc')"* while the header looked
+  character-for-character identical to the one printed above — because a BOM
+  does not render in Notepad or in Excel. Prefer plain "CSV (Comma delimited)".
 
-⛔ **Rehearse this at the desk, against a synthetic CSV and a handful of frames,
-before anyone books travel.** Decide now where the per-sample fix flag comes
-from. Discovering this after Ohio means the imagery is unprocessable.
+⛔ **Rehearse this at the desk before anyone books travel.** There is a command
+built for exactly this, and it runs the REAL parser and the REAL pose
+interpolation against your candidate CSV and your frames:
+
+```
+python -m tnv substation-telemetry-check <site_dir>
+```
+
+It checks the telemetry window against the first and last frame timestamp, the
+per-sample fix flags, and every row's shape — the failure modes above, in one
+pass, without a flight. It is what found the double-extraction bug (#798) on
+its first real run. **Run it until it is clean, then book travel.**
+
+Decide now where the per-sample fix flag comes from. Discovering this after
+Ohio means the imagery is unprocessable.
 
 ### A1. Rated current per bay or circuit (`I_rated`)
 
@@ -325,8 +344,17 @@ stopped mid-flight.
 
 ### CP3. Timestamps land inside your telemetry window
 
-The A0 failure, checked while you can still refly. Frame one and frame N against
-the CSV's first and last `t_utc`.
+The A0 failure, checked while you can still refly. Do not eyeball it — run the
+same command A0 names, on the card you just pulled:
+
+```
+python -m tnv substation-telemetry-check <site_dir>
+```
+
+It compares every frame against the telemetry window using the real parser, so
+a pass here means the office run will not refuse. Frame one and frame N against
+the CSV's first and last `t_utc` is the manual version, and it misses a gap in
+the middle.
 
 ---
 
