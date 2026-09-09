@@ -133,6 +133,18 @@ async def test_portfolio_kpis(client, admin_headers, dashboard_world):
 async def test_portfolio_needs_attention_ranks_by_loss(
     client, admin_headers, dashboard_world
 ):
+    """⚠️ RANKING CHANGED 2026-09-09: open criticals lead, then loss.
+
+    The panel is called "Needs Attention", and a site with open critical
+    defects and no cost estimate now qualifies for it (see
+    `test_a_site_with_uncosted_criticals_is_not_hidden`). Ordering purely by
+    dollars would sort every one of those newly-included sites BELOW every
+    costed one, where `limit(50)` truncates them first — the same invisibility
+    by a different route.
+
+    The loss ordering is preserved within that, which is what this fixture
+    exercises: both sites have criticals, and A has the larger loss.
+    """
     r = await client.get("/api/v1/dashboard/portfolio", headers=admin_headers)
     body = r.json()
     items = body["needs_attention"]

@@ -10,7 +10,11 @@ export interface SiteAttention {
   capacity_mw: number | null;
   new_defects_since: number;
   open_critical_count: number;
-  estimated_annual_loss_usd: number;
+  // null = the site has open defects and NONE of them carries a cost
+  // estimate. `formatCurrency` renders that as an em dash. It is NOT $0 --
+  // the backend used to coalesce it to 0 and the row then read "$0" beside a
+  // non-zero critical count.
+  estimated_annual_loss_usd: number | null;
   last_inspection_date: string | null;
 }
 
