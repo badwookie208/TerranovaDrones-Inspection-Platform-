@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import and_, desc, func, select
+from sqlalchemy import and_, desc, func, nullslast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -143,9 +143,17 @@ async def build_portfolio(
             Site.id.label("site_id"),
             Site.name.label("site_name"),
             Site.capacity_mw,
-            func.coalesce(
-                func.sum(Defect.estimated_annual_loss_usd), 0.0
-            ).label("annual_loss"),
+            # 🔴 NOT `coalesce(sum, 0.0)`. `estimated_annual_loss_usd` is
+            # nullable, so the coalesce turned "these defects carry no cost
+            # estimate" into "$0" — the fabrication #819 fixed on the KPI and
+            # #824 fixed in the inspection report, on a third surface.
+            #
+            # ⛔ THREE STATES, SEPARATED BY THE COUNT. `count(<column>)` counts
+            # NON-NULL values while `count(id)` counts rows; the difference
+            # between them is the quantity that was invisible.
+            func.sum(Defect.estimated_annual_loss_usd).label("annual_loss"),
+            func.count(Defect.estimated_annual_loss_usd).label("costed_count"),
+            func.count(Defect.id).label("open_count"),
             func.count(Defect.id)
             .filter(Defect.severity >= 4)
             .label("critical_count"),
@@ -168,7 +176,11 @@ async def build_portfolio(
         )
         .where(Site.organization_id.in_(org_ids))
         .group_by(Site.id, Site.name, Site.capacity_mw)
-        .order_by(desc("annual_loss"))
+        # 🔴 NULLS LAST. `annual_loss` is now nullable, and in PostgreSQL a
+        # DESC sort puts NULLs FIRST — so an uncosted site would head the list
+        # it was previously excluded from. Ordering is presentation; the
+        # inclusion rule below is the thing that decides what is true.
+        .order_by(desc("critical_count"), nullslast(desc("annual_loss")))
         .limit(50)
     )
     rows = (await session.execute(per_site_q)).all()
@@ -179,11 +191,33 @@ async def build_portfolio(
             capacity_mw=r.capacity_mw,
             new_defects_since=int(r.new_defects or 0),
             open_critical_count=int(r.critical_count or 0),
-            estimated_annual_loss_usd=float(r.annual_loss or 0),
+            # ⛔ THREE STATES. No open defects at all -> 0.0, a fact. Open
+            # defects, none of them costed -> None, rendered as an em dash.
+            # Some costed -> the sum of what is known.
+            estimated_annual_loss_usd=(
+                0.0 if int(r.open_count or 0) == 0
+                else (float(r.annual_loss)
+                      if int(r.costed_count or 0) > 0 else None)
+            ),
             last_inspection_date=r.last_inspection,
         )
         for r in rows
-        if (r.annual_loss or 0) > 0 or (r.new_defects or 0) > 0
+        # 🔴 THE DEFECT. `open_critical_count` was SELECTed, returned to the
+        # client, rendered in the row — and left out of the test that decides
+        # whether the row exists at all. A site with twelve open critical
+        # defects, none carrying a cost estimate and none created in the last
+        # seven days, satisfied neither clause and vanished from "Needs
+        # Attention" — under which the UI renders a green tick and the words
+        # "All sites in good condition."
+        #
+        # Both of the old clauses fail EXACTLY when the data is thinnest: a
+        # loss estimate is absent whenever the model could not cost the class,
+        # and `new_defects` is measured over a SEVEN DAY window, so any site
+        # not inspected this week scores zero on it. The failure path produced
+        # the value that means "fine".
+        if (r.critical_count or 0) > 0
+        or (r.annual_loss or 0) > 0
+        or (r.new_defects or 0) > 0
     ]
 
     # 6. Recent activity: union of three event sources, top 15 by timestamp

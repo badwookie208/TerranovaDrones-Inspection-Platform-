@@ -18,7 +18,13 @@ class SiteAttention(BaseModel):
     capacity_mw: float | None
     new_defects_since: int
     open_critical_count: int
-    estimated_annual_loss_usd: float
+    #: ⛔ NULLABLE, AND THE THREE STATES ARE DISTINCT.
+    #: `0.0` — no open defects; there is genuinely nothing to recover.
+    #: `None` — open defects exist and NONE of them carries a cost estimate.
+    #: a number — the sum of what IS costed.
+    #: A `coalesce(..., 0.0)` collapsed the middle case into the first, and
+    #: the UI then rendered "$0" for a site with twelve open criticals.
+    estimated_annual_loss_usd: float | None
     last_inspection_date: datetime | None
 
 

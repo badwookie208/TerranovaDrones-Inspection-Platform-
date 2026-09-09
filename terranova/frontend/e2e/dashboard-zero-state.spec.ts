@@ -5,7 +5,7 @@ import { signInAsDevUser } from './fixtures/auth';
 /**
  * Verifies the /dashboard zero-state rendering when total_sites === 0
  * (newcomer-assessment 2026-06-28 finding S1.3). Pre-PR-2 the panel
- * rendered "All sites in good condition" + four zero-KPIs for a brand-
+ * rendered "No sites need attention right now" + four zero-KPIs for a brand-
  * new customer — false reassurance. PR 2 adds a third state branch
  * (zero-sites) distinct from "empty-because-all-clean" (which only
  * applies when total_sites > 0 + needs_attention is empty).
@@ -78,9 +78,9 @@ test('zero-sites account shows welcome zero-state, not all-clean reassurance', a
   await expect(page.getByTestId('dashboard-zero-sites')).toContainText(
     'Welcome to Terranova',
   );
-  // The old false-reassurance copy MUST NOT render in this state.
+  // The all-clean copy MUST NOT render in this state.
   await expect(page.locator('body')).not.toContainText(
-    'All sites in good condition',
+    'No sites need attention right now',
   );
 });
 
@@ -129,8 +129,14 @@ test('all-clean state (total_sites > 0, empty defects) preserves old copy', asyn
   page,
 }) => {
   // Regression guard: when an account has sites but no current defects,
-  // the original "All sites in good condition" copy must still render.
-  // This is the genuine all-clear state — distinct from zero-sites.
+  // the all-clean copy must still render. This is the genuine all-clear
+  // state — distinct from zero-sites.
+  //
+  // ⚠️ The wording changed on 2026-09-09. It used to read "All sites in good
+  // condition", which asserted a fact about the SITES; the backend's
+  // inclusion test ignored `open_critical_count`, so a site with open
+  // criticals and no cost estimate rendered exactly this message. The copy
+  // now describes the LIST, which is the only thing the query establishes.
   await mockDashboardPortfolio(page, {
     total_sites: 5,
     total_annual_loss_usd: 0,
@@ -143,8 +149,12 @@ test('all-clean state (total_sites > 0, empty defects) preserves old copy', asyn
 
   await page.goto('/dashboard');
   await expect(page.locator('body')).toContainText(
-    'All sites in good condition',
+    'No sites need attention right now',
     { timeout: 10_000 },
+  );
+  // ⛔ And the claim it replaced must not come back.
+  await expect(page.locator('body')).not.toContainText(
+    'All sites in good condition',
   );
   // KPI banner MUST NOT render when total_sites > 0.
   await expect(page.getByTestId('kpi-zero-sites-banner')).toHaveCount(0);

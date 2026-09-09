@@ -1713,7 +1713,7 @@ export interface components {
             /** Open Critical Count */
             open_critical_count: number;
             /** Estimated Annual Loss Usd */
-            estimated_annual_loss_usd: number;
+            estimated_annual_loss_usd: number | null;
             /** Last Inspection Date */
             last_inspection_date: string | null;
         };

@@ -182,14 +182,28 @@ function SiteRow({ item }: { item: SiteAttention }) {
   );
 }
 
+// 🔴 THIS PANEL CLAIMED MORE THAN THE QUERY BEHIND IT CHECKED.
+//
+// It read "All sites in good condition." under a green tick whenever the
+// backend returned an empty list — and the backend's inclusion test was
+// `annual_loss > 0 OR new_defects > 0`, with `open_critical_count` computed,
+// returned, rendered in the row, and left out of that test. A site with
+// twelve open critical defects, none carrying a cost estimate and none raised
+// in the last seven days, satisfied neither clause and vanished under this
+// message.
+//
+// The backend now includes any site with open criticals. The copy is narrowed
+// to match what is actually established: no site met the attention criteria,
+// which is a statement about this list rather than about the sites.
 function EmptyAllClean() {
   return (
     <div className="flex flex-col items-center justify-center gap-3 p-12 text-center">
       <CheckCircle2 className="h-10 w-10 text-severity-2" />
       <div>
-        <p className="font-medium">All sites in good condition.</p>
+        <p className="font-medium">No sites need attention right now.</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          No open defects with measurable financial impact. Browse{' '}
+          No open critical defects, no new defects this week, and no estimated
+          loss on record. Browse{' '}
           <Link href="/sites" className="underline hover:text-foreground">
             all sites
           </Link>{' '}
