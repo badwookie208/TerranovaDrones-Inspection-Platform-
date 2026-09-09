@@ -424,6 +424,33 @@ class SolarDetection:
     #: verdict recorded against a different grid instead of mis-joining it.
     crop_grid_version: Optional[str] = None
 
+    #: 🔴 THE MODULE-LEVEL IDENTITY. ``module_id`` above is FRAME-LOCAL —
+    #: ``sha256(frame bytes)[:12] + ":r{row}m{index}"`` — so **the same physical
+    #: module gets a different ``module_id`` in every frame that sees it**. This
+    #: carries ``frame_match``'s track id: one value per physical module across
+    #: every frame that observed it.
+    #:
+    #: ⭐ MEASURED ON BLOCK 087 (2026-09-09): 452 confirmed verdicts resolve to
+    #: **308 distinct tracks**, and the 150 findings delivered to Permian are
+    #: **~102 physical modules** — four of them listed FOUR times, at scattered
+    #: ranks, from four consecutive frames. A screening list is a set of modules
+    #: a crew will visit; listing one four times sends them there four times.
+    #:
+    #: ⛔ ADDITIVE, AND ``module_id`` IS NOT TOUCHED. ``stamp_track_ids``
+    #: OVERWRITES ``module_id``, and the 2026-07-29 owner decision
+    #: (``docs/scoping/frame-to-frame-matching-arc-2026-07-29.md`` decision 5)
+    #: holds that matching is REPORTED not APPLIED — collapsing the census count
+    #: gains only 1.26x while the dominant inflation is detector false
+    #: positives. That decision stands untouched: the census keeps counting
+    #: observations, and consumers whose unit is a MODULE can now say so.
+    #:
+    #: ⚠️ NOT DURABLE ACROSS FLIGHTS, and nothing here pretends otherwise. The
+    #: track id is still derived from a frame hash. A positional cross-flight
+    #: join is REFUTED by measurement: track-to-track separation is p50 0.88 m
+    #: with 76% having a neighbour within 1 m, so no radius absorbs metre-grade
+    #: non-RTK error without being ambiguous almost everywhere.
+    track_id: Optional[str] = None
+
     detection_id: UUID = field(default_factory=uuid4)
     created_at_utc: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -807,6 +834,11 @@ class SolarDetection:
                 else None
             ),
             "module_id": self.module_id,
+            # ⛔ `to_dict` is an EXPLICIT field list, not `asdict`. A field
+            # added to the dataclass and not added here exists in memory and
+            # never reaches solar_detections.json — present, plausible, and
+            # invisible to every consumer.
+            "track_id": self.track_id,
             "crop_grid_version": self.crop_grid_version,
             "inverter_id": self.inverter_id,
             "string_id": self.string_id,

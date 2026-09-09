@@ -352,6 +352,11 @@ def _with_refined_hint(
         peak_temp_c=det.peak_temp_c,
         baseline_temp_c=det.baseline_temp_c,
         module_id=det.module_id,
+        # ⛔ PRESERVED, not dropped. Refinement relabels the PATTERN; it does
+        # not re-observe the module, so the track the detection belongs to is
+        # unchanged. Dropping it would make refined detections unmatchable
+        # while looking complete — exactly what this field exists to prevent.
+        track_id=det.track_id,
         inverter_id=det.inverter_id,
         string_id=det.string_id,
         rgb_thumbnail=det.rgb_thumbnail,
