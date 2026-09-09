@@ -102,7 +102,13 @@ class FlightLog:
         the headers differ. Rows missing required cells are skipped
         with a logger warning."""
         entries: list[FlightLogEntry] = []
-        with open(path, encoding="utf-8", newline="") as f:
+        # ⛔ `utf-8-sig`. A DJI Pilot / Litchi export opened and re-saved in
+        # Excel — which is how column names get checked — comes back with a
+        # byte-order mark, and under plain `utf-8` that BOM joins the first
+        # header name. The timestamp column is usually first, so the lookup
+        # misses, every row is "missing required cells", and the flight log
+        # renders EMPTY with only a logger warning nobody sees.
+        with open(path, encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             for row_no, row in enumerate(reader, start=2):  # row 1 is header
                 ts = (row.get(timestamp_col) or "").strip()

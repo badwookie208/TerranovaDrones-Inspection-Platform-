@@ -21,8 +21,15 @@ AskUserQuestion before code:
   field). Friction at the safety gate is the right tradeoff for
   the platform-owner's "never silently classify" intent.
 * **Modality default** = always ask with ``thermal_radiometric`` as
-  the prompt default. One keystroke accepts the production case;
-  ``uv_corona`` / ``visual_rgb`` typed explicitly.
+  the prompt default. One keystroke accepts the production case.
+
+  ⚠️ AMENDED 2026-09-09: ``uv_corona`` and ``visual_rgb`` are no longer
+  offered as choices. Both are wholly unimplemented — the image reader
+  raises ``NotImplementedError`` on the first file — so the prompt was
+  offering a flight that cannot produce anything. They are NAMED as
+  unavailable rather than hidden, so an operator who came to fly corona
+  learns why instead of assuming a version problem. See
+  ``IMPLEMENTED_SUBSTATION_MODALITIES``.
 """
 from __future__ import annotations
 
@@ -44,12 +51,13 @@ from tnv.wizard._common import (
     today_iso_date,
 )
 from tnv.wizard.substation_defaults import (
+    IMPLEMENTED_SUBSTATION_MODALITIES,
     INSPECTION_LOAD_CLASSES,
     MODALITY_DEFAULT,
     NERC_CIP_CLASSIFICATIONS,
     NERC_CIP_DEFAULT,
     NERC_CIP_SAFETY_TEXT,
-    SUBSTATION_MODALITIES,
+    UNIMPLEMENTED_MODALITY_NOTE,
     canonical_defaults,
     default_sensor_calibration_id,
 )
@@ -411,10 +419,17 @@ def _collect_answers(
     )
     if not bay_id:
         bay_id = bay_id_hint
+    # ⛔ OFFER ONLY WHAT CAN RUN. This listed all three of
+    # `SUBSTATION_MODALITIES`, two of which have no decoder at all — the image
+    # reader raises `NotImplementedError` on the first file. The unavailable
+    # ones are NAMED rather than hidden, so an operator who came here to fly
+    # corona learns why they cannot instead of finding the option missing and
+    # assuming a version problem.
+    print(UNIMPLEMENTED_MODALITY_NOTE)
     modality = ask_choice(
         prompt, "modality",
-        choices=SUBSTATION_MODALITIES,
-        default=modality_hint if modality_hint in SUBSTATION_MODALITIES
+        choices=IMPLEMENTED_SUBSTATION_MODALITIES,
+        default=modality_hint if modality_hint in IMPLEMENTED_SUBSTATION_MODALITIES
         else MODALITY_DEFAULT,
     )
 

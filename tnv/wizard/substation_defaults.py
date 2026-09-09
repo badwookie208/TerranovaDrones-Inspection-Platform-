@@ -41,6 +41,44 @@ SUBSTATION_MODALITIES: Final[tuple[str, ...]] = (
     "thermal_radiometric", "uv_corona", "visual_rgb",
 )
 
+#: 🔴 THE SUBSET THAT CAN ACTUALLY RUN. The tuple above is the VOCABULARY —
+#: what a `site.toml` may legally name — and the wizard was offering all three
+#: of its members as selectable choices. Two are wholly unimplemented, at the
+#: image reader itself:
+#:
+#:   * `visual_rgb` — `_read_visual_image` raises `NotImplementedError`
+#:     unconditionally (`visual_rgb.py:265`), so it fails on file 1.
+#:   * `uv_corona`  — `_decode_uv` raises the same (`uv_corona.py:267`).
+#:
+#: Both also still carry the `_pose_at` stub #778 fixed: that fix lifted a
+#: shared helper for `thermal.py` and left the other two copies in place, so it
+#: reached one of three call sites.
+#:
+#: ⛔ The comment under `MODALITY_DEFAULT` already SAYS thermal is "the only
+#: production-shippable modality today" — to a reader of this file, not to the
+#: operator standing in a substation. A prompt that offers a choice is a
+#: promise the choice works, and nameplate reads, vegetation clearance and
+#: dawn/dusk corona are all things it would be reasonable to try.
+#:
+#: ⚠️ Data rather than a runtime probe, because probing means importing vendor
+#: SDK bindings in order to watch them fail. The drift guard is a test that
+#: asserts this tuple against the stubs, so implementing one and forgetting
+#: this list fails the suite.
+IMPLEMENTED_SUBSTATION_MODALITIES: Final[tuple[str, ...]] = (
+    "thermal_radiometric",
+)
+
+#: Shown beneath the modality prompt. Names what is missing and what to do.
+UNIMPLEMENTED_MODALITY_NOTE: Final[str] = (
+    "  NOT AVAILABLE IN THIS BUILD: "
+    + ", ".join(m for m in SUBSTATION_MODALITIES
+                if m not in IMPLEMENTED_SUBSTATION_MODALITIES)
+    + "\n"
+    "  These are valid in the site schema but have no decoder — the image\n"
+    "  reader raises NotImplementedError on the FIRST file, so a flight flown\n"
+    "  for either produces nothing at all. Fly thermal_radiometric."
+)
+
 #: Wizard's default modality. Per Q2 of PR α's resolution
 #: (recommended option): always ask, but surface
 #: ``thermal_radiometric`` as the prompt default — it's the only
