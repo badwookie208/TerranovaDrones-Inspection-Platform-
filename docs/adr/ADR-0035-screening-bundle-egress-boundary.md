@@ -239,6 +239,32 @@ substation. This is `write_substation_screening_export`'s own stated rule -
 "a filter applied at only one of several entry points is not a gate" - applied
 one layer up.
 
+> **STATUS 2026-09-09 - IMPLEMENTED, and the rule as first written could not
+> be.** `--package` shipped (#826) doing exactly what the paragraph above
+> forbids by name: it verified a PDF existed and was newer than its markdown,
+> and sealed it. Neither check looks at content.
+>
+> The reason it was written that way is that **Rule 1 rests on a premise that
+> was false for solar.** `entries.json` was written only by
+> `write_substation_screening_export`; the solar export wrote a markdown, a
+> PDF, a README and crops, and nothing structured. There was no file to read
+> back, so the rule could not be followed as literally stated - and that was
+> not noticed when the rule was written, because the substation path was the
+> one being examined.
+>
+> `write_screening_export` now writes `entries.json` from **the same `rows`
+> the gates already ran on**, so the record cannot describe a different set of
+> findings than the one that passed, and
+> `_assert_bundle_still_passes_its_gates` re-runs both gates on it. A bundle
+> exported before this date has no such file and is **refused**, loudly, with
+> a message saying to re-export: "cannot check" must not read as "checked and
+> fine".
+>
+> One thing the implementation had to add that the rule does not mention: an
+> **empty** entries list satisfies every `for row in rows` gate, so zero rows
+> would pass both assertions and package a PDF whose claims were checked
+> against nothing. An empty list is refused separately.
+
 **Rule 2 - substation `--package` REFUSES today, with a message naming the
 gaps.** Four verified differences from solar mean a substation bundle is not
 packageable:

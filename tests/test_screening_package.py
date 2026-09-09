@@ -21,18 +21,37 @@ import json
 import pytest
 
 from tnv.screening import (
+    ENTRIES_FILENAME,
     OUTBOX_DIRNAME,
     ScreeningClaimError,
     StalePackageError,
     package_screening_pdf,
 )
 
+#: A minimal row that passes both claim gates: no forbidden field, and a
+#: model_version whose stage is deliverable.
+_GOOD_ROW = {
+    "detection_id": "d1",
+    "module_id": "m1",
+    "verdict_class": "multi_cell_hotspot",
+    "model_version": "hotspot_unet-prod",
+    "delta_t_c": 11.4,
+    "lat": 32.1,
+    "lon": -102.5,
+}
 
-def _bundle(tmp_path, *, md_newer=False, with_pdf=True):
+
+def _bundle(tmp_path, *, md_newer=False, with_pdf=True, with_md=True,
+            entries=None, with_entries=True):
     b = tmp_path / "deliverable_unpublishable" / "screening"
     (b / "images").mkdir(parents=True)
-    (b / "screening-report.md").write_text("# report\n", encoding="utf-8")
+    if with_md:
+        (b / "screening-report.md").write_text("# report\n", encoding="utf-8")
     (b / "README.txt").write_text("do not deliver the parent\n", encoding="utf-8")
+    if with_entries:
+        (b / ENTRIES_FILENAME).write_text(
+            json.dumps({"entries": entries if entries is not None
+                        else [dict(_GOOD_ROW)]}), encoding="utf-8")
     (b / "images" / "a_thermal.png").write_bytes(b"\x89PNG")
     if with_pdf:
         pdf = b / "screening-report.pdf"
@@ -42,8 +61,9 @@ def _bundle(tmp_path, *, md_newer=False, with_pdf=True):
         now = time.time()
         # The export writes both within a second of each other.
         os.utime(pdf, (now, now))
-        os.utime(b / "screening-report.md",
-                 (now + 60, now + 60) if md_newer else (now - 5, now - 5))
+        if with_md:
+            os.utime(b / "screening-report.md",
+                     (now + 60, now + 60) if md_newer else (now - 5, now - 5))
     return tmp_path
 
 
@@ -169,6 +189,119 @@ def test_the_outbox_is_a_sibling_not_a_child(tmp_path):
     out = package_screening_pdf(site, flight_date="d", site_slug="s")
     assert out.parent == site / "outbox"
     assert "deliverable" not in str(out.parent.relative_to(site))
+
+
+# --------------------------------------------------------------------------
+# ADR-0035 Rule 1: packaging RE-ASSERTS, it does not trust
+# --------------------------------------------------------------------------
+#
+# 🔴 THE FIRST VERSION OF THIS FUNCTION DID NOT IMPLEMENT RULE 1 AT ALL. The
+# rule says `--package` "must never be 'seal whatever is in this directory'.
+# A directory can be hand-built or left over from a superseded run." What
+# shipped checked that a PDF existed and was not older than its markdown, and
+# sealed it — neither check looks at CONTENT.
+#
+# ⚠️ It was also unimplementable as literally written: Rule 1 says to read
+# `entries.json` back, and `entries.json` was SUBSTATION-ONLY. The solar export
+# wrote a markdown, a PDF, a README and crops, and nothing structured. That is
+# why the write side now emits one.
+
+
+def test_a_bundle_carrying_a_money_field_is_refused(tmp_path):
+    """🔴 THE POINT OF RULE 1. The export gates ran before any file existed;
+    everything done to the directory AFTERWARDS was invisible to them."""
+    row = dict(_GOOD_ROW, annual_loss_usd=1806.0)
+    site = _bundle(tmp_path, entries=[row])
+    with pytest.raises(ScreeningClaimError, match="annual_loss_usd"):
+        package_screening_pdf(site)
+
+
+def test_a_bundle_carrying_an_undeliverable_stage_is_refused(tmp_path):
+    """A human verdict does not promote a component. The stage gate has to be
+    re-run for the same reason the money gate does."""
+    row = dict(_GOOD_ROW, model_version="hotspot_unet-scaffold")
+    site = _bundle(tmp_path, entries=[row])
+    with pytest.raises(ScreeningClaimError, match="scaffold"):
+        package_screening_pdf(site)
+
+
+def test_a_bundle_with_no_entries_file_is_refused(tmp_path):
+    """"Cannot check" must not read as "checked and fine". A bundle with no
+    record of what it sealed is exactly the hand-built directory Rule 1 names.
+    """
+    site = _bundle(tmp_path, with_entries=False)
+    with pytest.raises(StalePackageError, match="entries.json"):
+        package_screening_pdf(site)
+
+
+def test_an_empty_entries_list_is_refused(tmp_path):
+    """⛔ THE VACUOUS PASS. Zero rows satisfies every `for row in rows` gate,
+    so an empty list would sail through BOTH assertions and package a PDF
+    whose claims were checked against nothing."""
+    site = _bundle(tmp_path, entries=[])
+    with pytest.raises(StalePackageError, match="no entries"):
+        package_screening_pdf(site)
+
+
+def test_an_unreadable_entries_file_is_refused(tmp_path):
+    site = _bundle(tmp_path)
+    (site / "deliverable_unpublishable" / "screening"
+     / ENTRIES_FILENAME).write_text("{not json", encoding="utf-8")
+    with pytest.raises(StalePackageError, match="unreadable"):
+        package_screening_pdf(site)
+
+
+def test_the_gates_run_before_anything_is_staged(tmp_path):
+    """A refusal that leaves a file behind is worse than no refusal."""
+    site = _bundle(tmp_path, entries=[dict(_GOOD_ROW, annual_loss_usd=1.0)])
+    with pytest.raises(ScreeningClaimError):
+        package_screening_pdf(site)
+    outbox = site / OUTBOX_DIRNAME
+    assert not outbox.exists() or not list(outbox.glob("*.pdf"))
+
+
+def test_the_gates_are_the_same_functions_not_a_second_copy():
+    """🔴 A parallel implementation of a gate is how the two drift, silently.
+    `assert_deliverable_stage` reads `model_version` off an OBJECT, so the
+    rows are wrapped rather than the gate reimplemented for dicts."""
+    import inspect
+
+    from tnv import screening
+
+    src = inspect.getsource(screening._assert_bundle_still_passes_its_gates)
+    assert "assert_no_money_or_count(rows)" in src
+    assert "assert_deliverable_stage(" in src
+    assert "SimpleNamespace" in src
+
+
+def test_the_export_writes_the_record_the_packager_reads(tmp_path):
+    """⛔ THE TWO HALVES MUST AGREE. If the export stops writing this file,
+    every package refuses — loudly, which is the right direction, but this
+    pins that the writer and the reader name the same thing."""
+    import inspect
+
+    from tnv import screening
+
+    src = inspect.getsource(screening.write_screening_export)
+    assert "ENTRIES_FILENAME" in src
+    assert '"entries": rows' in src, (
+        "entries.json must be written from the SAME rows the gates ran on, or "
+        "it can describe a different set of findings than the one that passed")
+
+
+# --------------------------------------------------------------------------
+# Absence is not proof of freshness
+# --------------------------------------------------------------------------
+
+def test_a_missing_markdown_refuses(tmp_path):
+    """🔴 THE SIGNATURE FAILURE, IN MY OWN GUARD. The staleness check read
+    `if md.is_file() and md.stat().st_mtime > ...`, so **deleting the markdown
+    made it pass**. Every export writes one; a bundle without it has been
+    edited by hand — the state this function exists to refuse, arriving
+    through the check meant to catch it."""
+    site = _bundle(tmp_path, with_md=False)
+    with pytest.raises(StalePackageError, match="missing"):
+        package_screening_pdf(site)
 
 
 def test_the_source_bundle_is_left_untouched(tmp_path):
