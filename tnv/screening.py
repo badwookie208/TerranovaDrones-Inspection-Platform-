@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -54,6 +55,13 @@ logger = logging.getLogger(__name__)
 #: exports — true of those, and NOT true of this document, which is deliberately
 #: deliverable under narrower claims. Two artefacts, two statements.
 SCREENING_SUBDIR = "screening"
+
+#: The structured record of what an export sealed, written from the same rows
+#: the claim gates ran on. A BUILD INPUT read back by `--package` to re-assert
+#: those gates (ADR-0035 Rule 1); never delivered. Named to match substation's
+#: equivalent, which had one from the start — solar did not, which is why
+#: Rule 1 was unimplementable on this path until 2026-09-09.
+ENTRIES_FILENAME: str = "entries.json"
 
 #: Model stages a screening entry may carry. An ALLOW-LIST, checked per
 #: "+"-joined component, and anything unrecognised is REFUSED.
@@ -1094,6 +1102,23 @@ def write_screening_export(
         "See docs/scoping/screening-product-2026-08-22.md (D-SP1, D-SP2).\n",
         encoding="utf-8",
     )
+
+    # 🔴 THE RECORD OF WHAT WAS SEALED. ADR-0035 Rule 1 says `--package` must
+    # "read `entries.json` back and re-run the gates on what it is about to
+    # seal" — but `entries.json` was SUBSTATION-ONLY. Solar wrote a markdown, a
+    # PDF, a README and crops, and nothing structured, so Rule 1 was
+    # unimplementable here as written and `--package` sealed whatever the
+    # directory happened to contain: precisely the thing the rule forbids by
+    # name.
+    #
+    # ⚠️ A BUILD INPUT, NOT A DELIVERABLE. D1 is unchanged — the PDF is the
+    # only file that leaves. This sits beside the markdown and the crops as
+    # something the packager reads, never something a recipient receives.
+    #
+    # ⛔ Written from the SAME `rows` the gates ran on above, so it cannot
+    # describe a different set of findings than the one that passed.
+    (out / ENTRIES_FILENAME).write_text(
+        json.dumps({"entries": rows}, indent=2), encoding="utf-8")
     return out
 
 
@@ -1195,6 +1220,121 @@ def _classes_not_screened(class_config: dict, anomalies: dict,
 #: and the screening bundle's whole premise is a third claim strength that
 #: neither name describes. `outbox/` names STATE: staged for egress. It
 #: composes with either.
+def _resolve_tenant_id(site_cfg: dict, site_dir: Path) -> str:
+    """The customer slug, through the same fallbacks `ship()` uses.
+
+    ⛔ `[customer].slug` IS OFTEN ABSENT. Block 087 carries `name` and
+    `logo_path` and no slug, so a bare `.get("slug") or ""` recorded an empty
+    tenant on the only deliverable the platform has ever sent. An audit record
+    that cannot say who received something is not an audit record.
+
+    Falls back to a slugified `[customer].name`, then to the site directory's
+    leading token — and returns `"unknown"` rather than `""`, because the empty
+    string reads as a field nobody filled in while `unknown` reads as a fact.
+    """
+    cust = site_cfg.get("customer", {}) or {}
+    slug = str(cust.get("slug") or "").strip()
+    if slug:
+        return slug
+    name = str(cust.get("name") or "").strip()
+    if name:
+        return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "unknown"
+    token = site_dir.name.split("-")[0].strip()
+    return token or "unknown"
+
+
+def _intended_channel(tenant_id: str) -> str:
+    """The channel the customer's stored delivery preference implies.
+
+    ⛔ NEVER A GUESS. `resolve_channel` fails closed for `ship()` because
+    picking a channel decides how a customer's data leaves the building. Here
+    nothing is being sent, so the honest answer for an unknown preference is
+    `"undetermined"` rather than a default — and `usb`, which `ship()` refuses
+    because it cannot perform it, is precisely the case where `physical_media`
+    is the TRUE label.
+    """
+    try:
+        import tomllib
+
+        from tnv.delivery.ship import _METHOD_TO_CHANNEL, _METHODS_NOT_SHIPPABLE
+        from tnv.report import find_repo_root
+
+        path = (find_repo_root() / "customers" / tenant_id / "customer.toml")
+        if not path.is_file():
+            return "undetermined"
+        with open(path, "rb") as fh:
+            method = str((tomllib.load(fh).get("delivery", {}) or {})
+                         .get("method") or "").strip()
+        if method in _METHODS_NOT_SHIPPABLE:
+            return "physical_media"
+        return _METHOD_TO_CHANNEL.get(method, "undetermined")
+    except Exception:  # noqa: BLE001 - a record with "undetermined" beats none
+        logger.debug("could not resolve the intended channel", exc_info=True)
+        return "undetermined"
+
+
+def _digest_of(path: Path) -> str:
+    """sha256 of the staged file, so the audit record names the exact bytes."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _assert_bundle_still_passes_its_gates(bundle: Path) -> None:
+    """Re-run the claim gates on the bundle about to be sealed.
+
+    ⛔ ADR-0035 RULE 1, VERBATIM: `--package` "must never be 'seal whatever is
+    in this directory'. A directory can be hand-built or left over from a
+    superseded run." The first version of `package_screening_pdf` was exactly
+    that — it verified a PDF existed and was newer than its markdown, and
+    sealed it. Neither check looks at CONTENT.
+
+    ⭐ WHY THE GATES ARE RE-RUN RATHER THAN TRUSTED. This is the same argument
+    `assert_deliverable_stage` already makes one layer down: "a filter that
+    only one of two entry points applies is not a gate". `write_screening_export`
+    runs both gates before any file exists; everything that happens to the
+    directory AFTERWARDS — a hand edit, a partial re-run, a restored backup —
+    is invisible to them. Packaging is the last moment anything can be checked.
+
+    🔴 AND THE SAME OBJECTS, NOT A PARALLEL CHECK. `assert_deliverable_stage`
+    reads `model_version` off an object, so the rows are wrapped in
+    `SimpleNamespace` rather than reimplemented against dicts. A second
+    implementation of a gate is how the two drift, and the drift is silent.
+    """
+    from types import SimpleNamespace
+
+    entries_path = bundle / ENTRIES_FILENAME
+    if not entries_path.is_file():
+        # ⛔ A bundle with no record of what it sealed cannot be re-checked, and
+        # "cannot check" must not read as "checked and fine". Exports written
+        # before this file existed land here and need one re-run.
+        raise StalePackageError(
+            "refusing to package: %s has no %s, so there is no record of what "
+            "this bundle claims and the delivery gates cannot be re-checked "
+            "against it. Bundles exported before 2026-09-09 predate this file "
+            "— re-run `tnv screening <site>`."
+            % (bundle, ENTRIES_FILENAME))
+
+    try:
+        rows = json.loads(entries_path.read_text(encoding="utf-8"))["entries"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StalePackageError(
+            "refusing to package: %s is unreadable (%s). It is the record of "
+            "what this bundle claims; without it nothing can be verified."
+            % (entries_path, exc)) from exc
+
+    if not isinstance(rows, list) or not rows:
+        # ⛔ AN EMPTY LIST SATISFIES EVERY `for row in rows` GATE. Zero rows
+        # would sail through both assertions below and package a PDF whose
+        # claims were checked against nothing at all.
+        raise StalePackageError(
+            "refusing to package: %s lists no entries, so both delivery gates "
+            "would pass by having nothing to check." % entries_path)
+
+    assert_no_money_or_count(rows)
+    assert_deliverable_stage([SimpleNamespace(**r) for r in rows])
+    logger.info("package: re-asserted the claim gates on %d entry/entries",
+                len(rows))
+
+
 OUTBOX_DIRNAME = "outbox"
 
 
@@ -1224,6 +1364,14 @@ def package_screening_pdf(site_dir: "str | Path", *,
     the two disagree and the PDF is the one a customer opens — the exact defect
     #813 guards at render time, re-checked here because this is the moment the
     file is committed to.
+
+    ⛔⛔ AND IT RE-ASSERTS THE CLAIM GATES (ADR-0035 Rule 1). The rule says
+    packaging "must never be 'seal whatever is in this directory'" — and the
+    first version of this function was exactly that: it checked the PDF existed
+    and was not stale, and sealed it. A directory can be hand-built, left over
+    from a superseded run, or edited between the export and the hand-off, and
+    none of those states was detectable here. `entries.json` is read back and
+    both gates re-run on what is about to leave.
     """
     site_dir = Path(site_dir)
     bundle = site_dir / "deliverable_unpublishable" / "screening"
@@ -1235,6 +1383,21 @@ def package_screening_pdf(site_dir: "str | Path", *,
             "no screening PDF to package at %s. Run `tnv screening <site>` "
             "first; if it rendered no PDF the bundle is markdown-only and must "
             "not be sent — the crops will not render for the recipient." % pdf)
+
+    # ⛔ ABSENCE IS NOT PROOF OF FRESHNESS. The staleness check below was
+    # written as `if md.is_file() and md.stat().st_mtime > ...`, so **deleting
+    # the markdown made the guard pass**. Every export writes it, so a bundle
+    # without one is a bundle somebody has been editing by hand — the state
+    # this function exists to refuse, arriving through the check meant to catch
+    # it. The failure path produced the value that means "fine".
+    if not md.is_file():
+        raise StalePackageError(
+            "refusing to package: %s is missing, so the PDF cannot be checked "
+            "against the report it was rendered from. Every screening export "
+            "writes both; a bundle with only one has been altered. Re-run "
+            "`tnv screening <site>`." % md.name)
+
+    _assert_bundle_still_passes_its_gates(bundle)
 
     # ⛔ A PDF OLDER THAN ITS SOURCE IS A DIFFERENT DOCUMENT. `mtime` is a
     # weak signal in general, but here the two files are written seconds apart
@@ -1347,27 +1510,67 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         try:
             from tnv.audit_log import emit as _emit
             from tnv.delivery.sensitivity import (
+                infer_vertical_from_structure,
                 resolve_sensitivity_class_for_site,
             )
+
+            # 🔴 `domain="solar"` WAS HARDCODED HERE — two lines above a
+            # sensitivity class resolved from the site. That is #810's defect
+            # (an egress record labelled `domain: solar` on a substation
+            # deliverable) sitting inside the fix for #810, on the one field
+            # the fix did not cover. Resolved structurally, same as `ship()`.
+            _vertical = (str((_cfg.get("identity", {}) or {}).get("vertical")
+                             or "")
+                         or infer_vertical_from_structure(_cfg))
+            _domain = (_vertical
+                       if _vertical in {"solar", "substation", "methane",
+                                        "agriculture"}
+                       else "platform")
+
+            # ⛔ AN EMPTY tenant_id IS NOT A TENANT. Block 087's `[customer]`
+            # carries `name` and `logo_path` and NO `slug`, so this recorded
+            # `tenant_id: ''` on the only deliverable the platform has ever
+            # sent. `ship()` resolves through three fallbacks; this path
+            # resolved through none, and an audit record that cannot say WHO
+            # received something is not an audit record.
+            _tenant = _resolve_tenant_id(_cfg, site_dir)
 
             _emit(
                 site_dir,
                 event_type="deliverable.egressed",
                 severity="notice",
-                tenant_id=str((_cfg.get("customer", {}) or {}).get("slug") or ""),
+                tenant_id=_tenant,
                 site_id=str(_site.get("short_id") or site_dir.name),
                 mission_id=str((_cfg.get("flight", {}) or {}).get("date") or ""),
-                domain="solar",
+                domain=_domain,
                 actor="operator",
                 details={
                     "deliverable_path": str(out),
-                    "channel": "physical_media",
+                    # 🔴 PACKAGING IS NOT TRANSMISSION, AND THIS SAID IT WAS.
+                    # `physical_media` was asserted unconditionally, at the
+                    # moment a file is staged and BEFORE the operator has
+                    # chosen how to send it. That word names a specific set of
+                    # DLP controls — FIPS-validated hardware encryption, chain
+                    # of custody, NIST 800-88 sanitisation — none of which
+                    # staging a file performs. Email the PDF afterwards and the
+                    # record affirmatively misdescribes the channel it went by.
+                    #
+                    # So the record now says what actually happened (a file was
+                    # staged) and, separately, the channel the customer's
+                    # stored preference IMPLIES — `undetermined` when there is
+                    # no preference on file, never a guess.
+                    "egress_stage": "packaged_for_handoff",
+                    "channel": _intended_channel(_tenant),
                     # 🔴 RESOLVED FROM THE SITE, never defaulted. #810 fixed
                     # exactly this on `ship()`; a second egress path must not
                     # reintroduce the argparse-default failure.
                     "sensitivity_class":
                         resolve_sensitivity_class_for_site(_cfg),
-                    "recipient_id": "",
+                    # ⚠️ Deliberately absent rather than "". Packaging stages a
+                    # file; it does not name a person. The recipient is
+                    # recorded by whatever performs the actual hand-off.
+                    "recipient_id": None,
+                    "sha256": _digest_of(out),
                 },
             )
         except Exception:  # noqa: BLE001 - the file is staged either way
