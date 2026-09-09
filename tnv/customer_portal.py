@@ -33,6 +33,9 @@ from typing import Optional
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from tnv.production_loss import backfill_loss_estimates
+from tnv.report import build_report_env
+
 
 def _find_repo_root() -> Path:
     """Walk up from this file until DESIGN.md + templates/ are present."""
@@ -141,6 +144,12 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
     with open(site_dir / "analysis" / "summary.json", encoding="utf-8") as f:
         summary = json.load(f)
 
+    # 🔴 Both files are written once and rendered many times, and the midpoint
+    # estimate landed after every one of them. Without this, the portal's
+    # "Total annual $ loss" card renders `~$0` for any site analysed before
+    # 2026-09-08 -- which is all of them. See `backfill_loss_estimates`.
+    backfill_loss_estimates(summary, raw_anomalies)
+
     short_id = site_cfg["site"]["short_id"]
     anomalies = _prepare_anomalies_for_embed(raw_anomalies, site_dir=site_dir)
 
@@ -171,10 +180,15 @@ def render_portal(site_dir: Path, *, generated_at: Optional[str] = None) -> Path
         build_provenance_report(site_dir)
     )
 
-    env = Environment(
-        loader=FileSystemLoader(str(repo_root / "templates")),
-        autoescape=select_autoescape(["html", "xml"]),
-    )
+    # 🔴 THIS BUILT ITS OWN ENVIRONMENT. `build_report_env` was extracted
+    # precisely because four test modules were each constructing a renderer
+    # that was not production's -- and the same drift was sitting in
+    # production, in the artefact `ship()` treats as MANDATORY while the PDF is
+    # best-effort. The portal env carried no `round_sig` filter, so the moment
+    # this template needed one the page would have failed to render at all.
+    #
+    # One environment, one filter set, both artefacts.
+    env = build_report_env(repo_root)
     template = env.get_template("customer_portal.html.j2")
     timestamp = (
         generated_at

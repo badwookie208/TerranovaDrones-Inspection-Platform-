@@ -120,7 +120,7 @@ def _module_count_max_for(a: ClassifiedAnomaly, model: LossModel) -> "int | None
 
 
 
-def round_significant(value: float, sig: int = 3) -> float:
+def round_significant(value: "float | None", sig: int = 3) -> "float | None":
     """Round to ``sig`` significant figures, for a figure that must not look
     exact.
 
@@ -134,8 +134,38 @@ def round_significant(value: float, sig: int = 3) -> float:
     ⚠️ Rounding is PRESENTATION and is applied on top of the arithmetic, never
     inside it. The unrounded values stay in the summary so a later consumer can
     do its own maths without inheriting this decision.
+
+    🔴 ABSENCE IN, ABSENCE OUT — AND THIS FUNCTION USED TO RETURN `0.0` FOR IT.
+    The guard was `if not value`, which collapses three different things into
+    one answer: a genuinely costed $0, a missing field, and NaN. Because the
+    report cover reads `annual_revenue_loss_usd_mid | round_sig`, and every
+    `summary.json` written before that field existed carries `null`, the cover
+    of the census report rendered:
+
+        ~$0
+        range $9,675-$48,800
+
+    A point estimate of zero, printed directly above a range that excludes it,
+    on 10 of the 11 site summaries in this repo. This is the same defect as
+    #819 (the dashboard KPI) and #824 (the report row) arriving through a third
+    door -- inside the change that was written to stop it. The failure path
+    produced the value that means "no loss".
+
+    So: `None` returns `None`, and a caller that cannot render a `None` must
+    say so rather than being handed a number. A real `0.0` still returns
+    `0.0` -- that is a measurement, not an absence. NaN raises, because it is
+    an arithmetic bug upstream and there is no honest way to display it.
+
+    ⚠️ `backfill_loss_estimates` is what actually repairs the pre-existing
+    files; this function only stops the lie from being manufactured here.
     """
-    if not value or value != value:      # 0, None-ish, or NaN
+    if value is None:
+        return None
+    if value != value:                   # NaN
+        raise ValueError(
+            "round_significant received NaN; a loss figure cannot be "
+            "displayed as anything honest, so the caller must not print one")
+    if value == 0:
         return 0.0
     from math import floor, log10
 
@@ -172,6 +202,61 @@ def central_estimate(low: float, high: "float | None") -> float:
     if high is None or high <= low:
         return low          # no bracket: the count is exact, nothing to average
     return (low + high) / 2.0
+
+
+def backfill_loss_estimates(summary: dict, anomalies: "list[dict] | None" = None) -> None:
+    """Add the midpoint estimate to records written before it existed.
+
+    🔴 WHY THIS EXISTS. `analysis/summary.json` and `analysis/anomalies.json`
+    are written once, at analyse time, and read every time a report or portal
+    is regenerated. The midpoint field landed on 2026-09-08; **every file on
+    disk predates it**. Measured across this repo when this function was
+    written:
+
+    | file | records with a bracket | records with a midpoint |
+    |---|---|---|
+    | 11 `summary.json` | 4 | **1** (the demo fixture) |
+    | 9 `anomalies.json` | 20 | **0** |
+
+    So an operator regenerating a report for any real site today gets `~$0` on
+    the cover, `~$0` in the summary table, and `~$0` beside the twenty largest
+    findings in the repo -- each one printed next to the range that contradicts
+    it. Writing the field at analyse time fixed the NEXT site and none of the
+    existing ones.
+
+    ⛔ THE REPAIR BELONGS AT READ TIME, NOT IN A ONE-OFF SCRIPT. A migration
+    over `sites/` would fix today's files and leave the next stale one to
+    reintroduce the same cover. Every renderer loads through here instead, so a
+    record is normalised on the way to a page whenever it was written.
+
+    ⭐ It computes nothing new: `central_estimate` is the same function the
+    writer uses, so a backfilled record and a freshly written one produce
+    identical output. That is the property worth having -- the repair cannot
+    drift from the thing it repairs.
+
+    Idempotent, and it never overwrites a value that is already there.
+    Mutates in place; returns None.
+    """
+    if summary.get("annual_revenue_loss_usd_mid") is None:
+        floor_usd = summary.get("annual_revenue_loss_usd")
+        # ⛔ A summary with no floor at all is NOT given a midpoint. There is
+        # nothing to average, and inventing one here would be this bug again.
+        if floor_usd is not None:
+            max_usd = (summary.get("annual_revenue_loss_usd_max")
+                       if summary.get("has_loss_range") else None)
+            summary["annual_revenue_loss_usd_mid"] = round(
+                central_estimate(floor_usd, max_usd), 0)
+
+    for a in anomalies or []:
+        if a.get("annual_loss_usd_mid") is not None:
+            continue
+        low = a.get("annual_loss_usd")
+        if low is None:
+            continue
+        # `or None` so a stored 0.0 max is treated as "no bracket" rather than
+        # as an upper bound below the floor -- matching the writer exactly.
+        a["annual_loss_usd_mid"] = round(
+            central_estimate(low, a.get("annual_loss_usd_max") or None), 0)
 
 
 def compute_per_anomaly_loss(
@@ -303,6 +388,7 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         if monitor else ""
     )
     total_annual_usd_max = total_annual_usd
+    total_annual_usd_mid = total_annual_usd
     has_loss_range = False
     if not reportable:
         # 🔴 A CLEAN BILL OF HEALTH REQUIRES POSITIVE EVIDENCE THAT WE LOOKED.
@@ -403,6 +489,9 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         total_annual_usd_max = max(total_annual_usd_max, total_annual_usd)
         has_loss_range = any(
             getattr(a, "annual_loss_usd_max", 0.0) for a in reportable)
+        total_annual_usd_mid = round(central_estimate(
+            total_annual_usd,
+            total_annual_usd_max if has_loss_range else None), 0)
 
         # 🔴 WHEN A RANGE EXISTS, THE HEADLINE MUST STATE IT. Until
         # 2026-09-01 this sentence quoted `total_annual_usd` alone -- and that
@@ -422,15 +511,29 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         # direction and the count is exact per frame. It is the wrong number to
         # QUOTE alone, because a reader takes a single figure as the estimate
         # rather than as the bottom of one.
+        # 🔴 AND IT MUST STATE THE SAME NUMBER THE COVER DOES. Until
+        # 2026-09-09 this sentence led with `total_annual_usd` -- the FLOOR --
+        # while the KPI seven lines above it on the rendered page led with the
+        # midpoint, under a label reading "Est. annual revenue loss" in both
+        # places. On block 072 seg2 that put "$9,675" and "~$29,200" on one
+        # page under near-identical labels, and the customer portal printed a
+        # third figure ($9,675, bare, no range) under "Total annual $ loss".
+        #
+        # Three surfaces, one quantity, three answers, because the midpoint
+        # change reached one of the three. The headline is built HERE and the
+        # KPI reads the summary dict, so the only way they cannot disagree is
+        # for both to come from this variable.
         span = ''
         if has_loss_range and total_annual_usd_max > total_annual_usd:
-            span = (f" to ${total_annual_usd_max:,.0f}; the lower figure counts "
+            span = (f" (range ${total_annual_usd:,.0f} to "
+                    f"${total_annual_usd_max:,.0f}; the lower figure counts "
                     "only modules resolvable in a single frame and is a FLOOR "
-                    "for any fault wider than one frame footprint")
+                    "for any fault wider than one frame footprint)")
         headline = (
             f"{len(reportable)} anomalies identified, {high_sev_count} requiring "
             f"near-term intervention. Estimated annual revenue loss "
-            f"${total_annual_usd:,.0f}{span}, at the modeled tariff of "
+            f"~${round_significant(total_annual_usd_mid):,.0f}{span}, at the "
+            f"modeled tariff of "
             f"${model.tariff_usd_per_kwh:.3f}/kWh." + monitor_clause
         )
 
@@ -491,9 +594,9 @@ def summarize(anomalies: list[ClassifiedAnomaly], model: LossModel, *,
         #: is what the customer report leads with. `annual_revenue_loss_usd`
         #: (the floor) and `..._max` are unchanged above and below it, so every
         #: existing consumer keeps reading exactly what it read.
-        "annual_revenue_loss_usd_mid": round(
-            central_estimate(total_annual_usd,
-                             total_annual_usd_max if has_loss_range else None), 0),
+        #: ⛔ THE SAME VARIABLE THE HEADLINE SENTENCE USES. Recomputing it here
+        #: is what let the two drift apart in the first place.
+        "annual_revenue_loss_usd_mid": total_annual_usd_mid,
         "p1_recoverable_annual_usd": p1_recoverable_annual_usd,
         "by_class": by_class,
         "priority_actions": priority_actions,

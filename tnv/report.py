@@ -28,6 +28,7 @@ import tomllib  # Python 3.11+
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from tnv.production_loss import backfill_loss_estimates
 from tnv.ground_truth import load_ground_truth
 from tnv.irradiance import resolve_irradiance_w_per_m2
 
@@ -703,6 +704,14 @@ def render_html(site_dir: Path, *, generated_at: str | None = None) -> Path:
     # `.get(...)` so an anomalies.json written before this flag existed renders
     # unchanged.
     anomalies = [a for a in anomalies if not a.get("withheld_from_deliverable")]
+
+    # 🔴 THE COVER KPI READS `annual_revenue_loss_usd_mid`, AND NO FILE ON DISK
+    # HAD ONE. Both JSONs are written at analyse time and re-read on every
+    # regeneration, so the field that landed on 2026-09-08 was absent from all
+    # 11 summaries and all 20 bracketed findings in this repo -- and
+    # `round_significant` turned that absence into `~$0`, printed above the
+    # range that excludes it. See `backfill_loss_estimates`.
+    backfill_loss_estimates(summary, anomalies)
 
     short_id = site_cfg["site"]["short_id"]
     flight = site_cfg["flight"]

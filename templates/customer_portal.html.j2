@@ -347,7 +347,18 @@
   <div class="kpi"><div class="num" id="kpi-count">{{ summary.anomaly_count }}</div><div class="lbl">Anomalies (visible / total)</div></div>
   <div class="kpi critical"><div class="num">{{ summary.high_severity_count }}</div><div class="lbl">High severity</div></div>
   <div class="kpi"><div class="num">{{ "%.1f"|format(summary.affected_kw) }} kW</div><div class="lbl">Affected capacity</div></div>
-  <div class="kpi"><div class="num">${{ "{:,.0f}".format(summary.annual_revenue_loss_usd) }}</div><div class="lbl">Total annual $ loss</div></div>
+  {#- 🔴 THIS CARD PRINTED THE FLOOR, BARE. The PDF cover next to it printed the
+      midpoint under "Est. annual revenue loss", and the PDF's own headline
+      sentence printed the floor again -- three figures for one quantity across
+      two artefacts the same customer receives. On block 072 seg2 the portal
+      said $9,675 for a loss the same platform brackets at $9,675-$48,785.
+      The midpoint change reached the PDF cover only; this is the other two. -#}
+  {%- set loss_mid = summary.get('annual_revenue_loss_usd_mid') %}
+  <div class="kpi"><div class="num">{% if loss_mid is not none %}~${{ "{:,.0f}".format(loss_mid | round_sig) }}{% else %}&mdash;{% endif %}</div><div class="lbl">Est. annual $ loss</div>
+  {%- if summary.has_loss_range %}
+    <div class="lbl">range ${{ "{:,.0f}".format(summary.annual_revenue_loss_usd | round_sig) }}&ndash;${{ "{:,.0f}".format(summary.annual_revenue_loss_usd_max | round_sig) }}</div>
+  {%- endif %}
+  </div>
 </div>
 
 <div class="filters">
