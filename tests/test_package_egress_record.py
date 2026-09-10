@@ -155,7 +155,11 @@ def test_the_domain_is_not_hardcoded():
     assert 'domain="solar"' not in call, (
         "the packaged egress record hardcodes its domain again")
     assert "domain=_domain" in call
-    assert "infer_vertical_from_structure" in src
+    # ⛔ THE SHARED RESOLVER, not a second inference. The first cut here
+    # reimplemented ship()'s chain, dropped its `or "solar"` tail, and stamped
+    # `domain: "platform"` on a solar site — LESS accurate than the hardcode it
+    # replaced. Two components naming one concept differently is the shape.
+    assert "resolve_domain_for_site(_cfg)" in src
 
 
 def test_the_channel_claim_is_not_hardcoded():

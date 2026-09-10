@@ -1633,7 +1633,7 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         try:
             from tnv.audit_log import emit as _emit
             from tnv.delivery.sensitivity import (
-                infer_vertical_from_structure,
+                resolve_domain_for_site,
                 resolve_sensitivity_class_for_site,
             )
 
@@ -1642,13 +1642,12 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
             # (an egress record labelled `domain: solar` on a substation
             # deliverable) sitting inside the fix for #810, on the one field
             # the fix did not cover. Resolved structurally, same as `ship()`.
-            _vertical = (str((_cfg.get("identity", {}) or {}).get("vertical")
-                             or "")
-                         or infer_vertical_from_structure(_cfg))
-            _domain = (_vertical
-                       if _vertical in {"solar", "substation", "methane",
-                                        "agriculture"}
-                       else "platform")
+            # ⛔ THE SHARED RESOLVER, not a second inference. The first cut
+            # here reimplemented ship()'s chain and dropped its `or "solar"`
+            # tail, so a solar site stamped `domain: "platform"` — LESS
+            # accurate than the hardcoded "solar" it replaced. Caught by
+            # reading the audit record the corrected Permian bundle emitted.
+            _domain = resolve_domain_for_site(_cfg)
 
             # ⛔ AN EMPTY tenant_id IS NOT A TENANT. Block 087's `[customer]`
             # carries `name` and `logo_path` and NO `slug`, so this recorded
