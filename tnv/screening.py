@@ -315,6 +315,10 @@ def rank_confirmed(
     ungated_grid = 0
     unjoined_withheld = 0
     unjoined_classes: dict = {}
+    #: Every verdict a human marked `confirmed`, before any withholding. The
+    #: denominator the refusal below is measured against — without it "nothing
+    #: joined" is indistinguishable from "nothing was confirmed".
+    confirmed_seen = 0
     fabricated_withheld = 0
 
     # 🔴 THE JOIN THAT DECIDED WHETHER THIS DOCUMENT HAD ANY CONTENT.
@@ -344,6 +348,7 @@ def rank_confirmed(
             continue
         if verdict.get("verdict") != "confirmed":
             continue
+        confirmed_seen += 1
         det = detections.get(did)
         if det is None:
             # `module_id` is a POSITION IN A GRID, so it only means the same
@@ -440,7 +445,7 @@ def rank_confirmed(
         ))
     eligible.sort(key=lambda t: (t[0], t[1]))
 
-    # 🔴 ONE OBSERVATION, ONE FINDING — AND THE DEDUPE RUNS BEFORE `top_n`.
+    # 🔴 ONE MODULE, ONE FINDING — AND THE DEDUPE RUNS BEFORE `top_n`.
     #
     # The detections side was already deduped (`by_module` drops any module
     # carrying more than one detection). The ADJUDICATIONS side was not, and
@@ -448,18 +453,37 @@ def rank_confirmed(
     # on the same module produced two findings that then resolved to the SAME
     # detection through the module fallback.
     #
-    # ⚠️ Measured in the bundle that was delivered to a customer on 2026-09-07:
-    # 516 confirmed adjudications, **4 module_ids confirmed twice**, and the
-    # report duplicated exactly 4 findings — 29/30, 95/96 and two more. Each
-    # pair was identical in every printed field and referenced the same thermal
-    # and RGB crop, because it WAS the same observation printed twice.
+    # ⚠️ Measured in the bundle delivered to a customer on 2026-09-07: 516
+    # confirmed adjudications, 4 module_ids confirmed twice, and the report
+    # duplicated exactly 4 findings — 29/30, 95/96 and two more.
     #
-    # Deduping after the `top_n` slice would leave the duplicates consuming
-    # slots, so a real finding would fall off the end to make room for a copy.
+    # ⛔⛔ AND THAT WAS THE SMALL HALF. Keying on `detection_id` dedupes
+    # OBSERVATIONS, and `module_id` is FRAME-LOCAL — the same physical module
+    # carries a different one in every frame that sees it, so a module observed
+    # in four frames produced four entries no observation-level check could
+    # see. Measured on that same delivered bundle against `frame_tracks.json`:
+    #
+    #     150 entries  ->  ~102 distinct physical modules
+    #     33 modules listed more than once, covering 81 of the 150 entries
+    #     4 modules listed FOUR times — e.g. ranks 22/37/55/87, four
+    #       consecutive frames, same class, centroids within 0.43 m
+    #
+    # A screening list is a set of modules a crew will VISIT. Listing one four
+    # times sends them there four times.
+    #
+    # 🔑 `track_id` groups every frame that saw one module, so it is the unit
+    # this document is actually about. `detection_id` stays the fallback for a
+    # detection written before tracks were stamped: that degrades to the old
+    # observation-level behaviour rather than failing.
+    #
+    # ⭐ THE DOCUMENT DOES NOT SHRINK. Because this runs BEFORE the `top_n`
+    # slice, freed slots refill from the eligible pool — 308 distinct confirmed
+    # tracks exist and 102 were shown, so the duplicates were consuming slots
+    # real findings would otherwise have taken.
     _seen_obs: dict = {}
     for _item in eligible:
         _det = _item[4]
-        _oid = _det.get("detection_id")
+        _oid = _dedupe_key(_det)
         if not _oid:
             # ⛔ FAIL OPEN, DELIBERATELY. With no observation id there is
             # nothing to prove two entries are the same, and dropping a
@@ -488,7 +512,7 @@ def rank_confirmed(
     _collapsed = 0
     _deduped = []
     for _item in eligible:
-        _oid = _item[4].get("detection_id")
+        _oid = _dedupe_key(_item[4])
         if _oid and _oid in _contested_ids:
             continue
         if _oid:
@@ -502,17 +526,20 @@ def rank_confirmed(
     if _collapsed:
         logger.info(
             "%d duplicate confirmed finding(s) collapsed: more than one verdict "
-            "resolved to the same observation and they agreed on the class, so "
-            "the higher-ranked entry was kept.", _collapsed)
+            "resolved to the same PHYSICAL MODULE and they agreed on the class, "
+            "so the highest-ranked entry was kept. The freed slots refill from "
+            "the eligible pool, so the document keeps its length and gains "
+            "distinct findings.", _collapsed)
     if contested:
         # 🔴 LOUD, and never a silent shrink — the same rule the stage and
         # stale-grid withholds follow. A finding that vanishes without a
         # sentence explaining why is indistinguishable from one that was never
         # found.
         logger.warning(
-            "%d confirmed finding(s) withheld from the screening export: the "
-            "same module carries CONFLICTING confirmed classes, so it is not "
-            "settled. Re-adjudicate; these are NOT in this document. %s",
+            "%d physical module(s) withheld from the screening export: the "
+            "same module carries CONFLICTING confirmed classes across its "
+            "observations, so it is not settled. Re-adjudicate; these are NOT "
+            "in this document. %s",
             len(contested),
             "; ".join("%s (%s)" % (m, ", ".join(c)) for m, c in contested))
 
@@ -601,6 +628,44 @@ def rank_confirmed(
             "not be checked against their class severity; a Reject-severity "
             "class would pass through unnoticed",
         )
+
+    # 🔴 REFUSE, RATHER THAN RENDER A SHORT DOCUMENT.
+    #
+    # `apply_verdicts` has an `orphaned` check for exactly this; this function
+    # had none, so a wholesale join failure produced a plausible-looking
+    # document that was simply missing most of its content — the failure path
+    # emitting something that reads as a completed inspection.
+    #
+    # ⚠️ IT IS NOT A TUNED THRESHOLD. The rule is "more verdicts failed to
+    # ATTACH than attached", which needs no calibration.
+    #
+    # ⛔⛔ AND IT KEYS ON THE JOIN, NOT ON THE OUTPUT SIZE. A first version
+    # compared `confirmed` against `eligible` and fired on four existing tests
+    # that construct a single verdict which is CORRECTLY withheld — by the
+    # stage gate, by the reject-class gate, by a re-keyed grid. Those gates
+    # working perfectly is not a failure, and a rule that cannot tell "nothing
+    # joined" from "everything was properly refused" is one somebody silences
+    # the first time they hit it on a legitimate site.
+    #
+    # ⛔ THE CASE THIS EXISTS FOR IS A RE-FLIGHT. `module_id` is derived from
+    # the frame's sha256, so a second flight of the same block joins 0% — and
+    # `crop_grid_version` is unchanged, so no stale-grid guard fires either.
+    # Without this the platform renders a near-empty screening report for a
+    # site it has fully adjudicated, and nothing says why.
+    if confirmed_seen and unjoined_withheld * 2 > confirmed_seen:
+        raise ScreeningClaimError(
+            "refusing to build a screening export: %d of %d confirmed findings "
+            "could not be attached to this run's detections at all — their "
+            "module_id is not present in it. More of the human review is "
+            "unattachable than attachable, so this document would describe a "
+            "minority of what was actually judged.\n"
+            "The usual cause is a RE-FLIGHT: module_id is derived from the "
+            "frame's own sha256, so a new flight of the same block matches "
+            "none of the previous flight's verdicts, and crop_grid_version is "
+            "unchanged so no stale-grid guard fires. Adjudications do not "
+            "transfer between flights — see "
+            "docs/scoping/finding-identity-2026-09-09.md."
+            % (unjoined_withheld, confirmed_seen))
 
     out = []
     for rank, (_unscored, _score, did, verdict, det) in enumerate(eligible[:top_n], 1):
@@ -1220,6 +1285,64 @@ def _classes_not_screened(class_config: dict, anomalies: dict,
 #: and the screening bundle's whole premise is a third claim strength that
 #: neither name describes. `outbox/` names STATE: staged for egress. It
 #: composes with either.
+def _dedupe_key(det: dict) -> "str | None":
+    """What "the same finding" means here: a MODULE, not an observation.
+
+    🔴 `module_id` is `sha256(frame bytes)[:12] + ":r{row}m{index}"` — it names
+    one observation in one frame, so the same physical module carries a
+    different one in every frame that sees it. `track_id` groups every frame
+    that saw that module, and that is the unit a screening list is about: a set
+    of modules a crew will visit.
+
+    ⚠️ FALLS BACK, NEVER FAILS. A detection written before tracks were stamped
+    has no `track_id`, and keying on `detection_id` there reproduces exactly
+    the old observation-level behaviour rather than dropping a finding. Callers
+    reading from disk should run `backfill_track_ids` first.
+    """
+    return det.get("track_id") or det.get("detection_id")
+
+
+def backfill_track_ids(detections: dict, site_dir: "Path | str") -> int:
+    """Fill `track_id` on detections written before the field existed.
+
+    ⛔ SAME SHAPE AS `backfill_loss_estimates`. `solar_detections.json` is
+    written once at detect time and read on every later run, so a field added
+    later is absent from every file already on disk — fixing the writer repairs
+    the NEXT flight and none of the existing ones.
+
+    ⭐ The grouping is not recomputed: `analysis/frame_tracks.json` is the same
+    artefact detect wrote the stamp from, so a backfilled record and a freshly
+    stamped one are identical. That is the property worth having — the repair
+    cannot drift from the thing it repairs.
+
+    Returns the number filled. Never raises: a missing or unreadable tracks
+    file leaves `_dedupe_key` on its observation-level fallback, which is where
+    it was before.
+    """
+    filled = 0
+    try:
+        doc = json.loads((Path(site_dir) / "analysis" / "frame_tracks.json")
+                         .read_text(encoding="utf-8"))
+        for track in doc.get("tracks") or []:
+            tid = track.get("track_id")
+            if not tid:
+                continue
+            for did in track.get("detection_ids") or []:
+                det = detections.get(str(did))
+                if det is not None and not det.get("track_id"):
+                    det["track_id"] = tid
+                    filled += 1
+    except Exception:  # noqa: BLE001 - see docstring
+        logger.debug("no frame_tracks.json to backfill track ids from",
+                     exc_info=True)
+        return 0
+    if filled:
+        logger.info(
+            "backfilled track_id onto %d detection(s) from frame_tracks.json "
+            "(written before the field existed)", filled)
+    return filled
+
+
 def _resolve_tenant_id(site_cfg: dict, site_dir: Path) -> str:
     """The customer slug, through the same fallbacks `ship()` uses.
 
@@ -1592,6 +1715,12 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
             (analysis / "solar_detections.json").read_text(encoding="utf-8"))}
         anomalies = {a["id"]: a for a in json.loads(
             (analysis / "anomalies.json").read_text(encoding="utf-8"))}
+        # 🔴 Every solar_detections.json on disk predates `track_id`, and the
+        # dedupe below is only module-level when that field is present. Without
+        # this the correction degrades silently to the old observation-level
+        # behaviour on exactly the sites that need it most — the ones already
+        # delivered. See `backfill_track_ids`.
+        backfill_track_ids(detections, site_dir)
     except (OSError, KeyError, ValueError) as exc:
         print(f"tnv screening: cannot read {site_dir}: {exc}", file=sys.stderr)
         return 2

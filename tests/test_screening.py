@@ -138,8 +138,32 @@ def test_top_n_truncates():
 
 
 def test_an_adjudication_with_no_detection_is_skipped():
-    out = rank_confirmed({"ghost": {"verdict": "confirmed"}}, {}, {}, top_n=10)
-    assert out == []
+    """⚠️ REWRITTEN 2026-09-10: this now REFUSES rather than returning [].
+
+    The skip itself is unchanged — an unmatched adjudication is still passed
+    over rather than crashing on a missing key. What changed is the outcome at
+    the function level: when every confirmed verdict fails to ATTACH, building
+    the document anyway produces a plausible-looking export missing all of its
+    content. `apply_verdicts` has had an `orphaned` check for exactly this;
+    `rank_confirmed` had none.
+
+    Here 1 of 1 confirmed verdicts is unattachable, which is the wholesale
+    case the refusal exists for — the shape a re-flight produces at scale.
+    """
+    with pytest.raises(ScreeningClaimError, match="could not be attached"):
+        rank_confirmed({"ghost": {"verdict": "confirmed"}}, {}, {}, top_n=10)
+
+
+def test_an_unmatched_adjudication_is_still_skipped_not_crashed_on():
+    """⛔ THE HALF THAT DID NOT CHANGE. The skip must still be a skip: one
+    ghost among findings that DO join is passed over, and the export is built
+    from the rest."""
+    adj = {"ghost": {"verdict": "confirmed"},
+           "x": {"verdict": "confirmed"}, "y": {"verdict": "confirmed"}}
+    dets = {"x": {"artifact_score": 0.1, "model_version": _CANDIDATE_MV},
+            "y": {"artifact_score": 0.2, "model_version": _CANDIDATE_MV}}
+    out = rank_confirmed(adj, dets, {}, top_n=10)
+    assert [e.detection_id for e in out] == ["x", "y"]
 
 
 def test_heavily_fabricated_crops_can_be_excluded():
@@ -428,11 +452,23 @@ def test_a_declared_content_only_transition_carries_ONLY_when_stamped():
 
 def test_an_AMBIGUOUS_module_id_is_never_used_as_a_key():
     """Two observations of one module: attaching the verdict to either is a
-    coin flip, and a silently wrong finding is worse than a missing one."""
+    coin flip, and a silently wrong finding is worse than a missing one.
+
+    ⚠️ The fixture carries a SECOND verdict that joins cleanly, added
+    2026-09-10. Without it the ambiguous verdict is 1 of 1 unattachable, which
+    trips the wholesale-failure refusal and the test would pass for the wrong
+    reason — proving the export refuses, not that ambiguity is never keyed on.
+    """
     adj, dets = _reran()
     dets["another-uuid"] = {"module_id": "F1:r3m7", "artifact_score": 0.2,
                             "model_version": _CANDIDATE_MV}
-    assert rank_confirmed(adj, dets, {}, top_n=10) == []
+    adj["clean"] = {"verdict": "confirmed", "module_id": "F9:r0m0"}
+    dets["clean"] = {"module_id": "F9:r0m0", "artifact_score": 0.3,
+                     "model_version": _CANDIDATE_MV}
+
+    out = rank_confirmed(adj, dets, {}, top_n=10)
+    assert [e.detection_id for e in out] == ["clean"], (
+        "the ambiguous module_id was used as a join key")
 
 
 def test_the_module_id_fallback_does_not_fire_when_the_detection_id_still_hits():
