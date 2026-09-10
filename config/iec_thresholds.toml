@@ -263,6 +263,23 @@ production_derate = 1.0     # 100% module loss
 
 [anomaly_classes.bypass_diode]
 label             = "Bypass-diode activated (substring)"
+# 🔴 THE SHAPE TEST, and it is the one that separates this class from
+# multi_cell_hotspot. A conducting bypass diode takes out ONE SUBSTRING, so
+# the signature is a BAND covering about a third of the module (or two
+# thirds when two diodes conduct) -- not a spot, however hot.
+#
+# ⭐ MEASURED 2026-09-10 across every site: all 31 findings ever labelled
+# bypass_diode were assigned by an INSPECTOR (the model has never emitted
+# this class), their median localised extent is 0.33 m against the 0.67 m
+# one substring requires, only 29% reach even one substring, and 29 of 31
+# sit BELOW the 15 K floor above. By contrast multi_cell_hotspot findings
+# reach one substring 77% of the time.
+#
+# ⚠️ The derate here is 6.7x single_cell and 3.3x multi_cell, so calling a
+# spot a diode overstates the money. `signature_m` is the number to check
+# it against; the review UI prints the finding's measured extent beside it.
+signature         = "A BAND across ~1/3 of the module (one substring), or ~2/3 when two diodes conduct. Not a spot. If the warm region does not span a substring, it is a multi- or single-cell hotspot."
+signature_m       = 0.67
 delta_t_c_min     = 15.0
 delta_t_c_max     = 30.0
 severity          = "High"
@@ -270,6 +287,8 @@ default_action    = "Replace module; check for shorted diode and substring damag
 production_derate = 0.333   # one substring out of three
 
 [anomaly_classes.single_cell_hotspot]
+# One cell. Extent is roughly a cell, not a band.
+signature         = "A single cell. If more than one adjacent cell is warm, it is multi_cell_hotspot."
 label             = "Single-cell hotspot"
 delta_t_c_min     = 20.0
 delta_t_c_max     = 50.0
@@ -296,6 +315,9 @@ default_action    = "Monitor; re-inspect next cycle. Below the IEC single-cell t
 production_derate = 0.0
 
 [anomaly_classes.multi_cell_hotspot]
+# Several adjacent cells warm, WITHOUT spanning a whole substring. The
+# moment it spans one, the question is bypass_diode -- see that class.
+signature         = "Several adjacent cells, not spanning a full substring. If it spans ~1/3 of the module in a band, consider bypass_diode."
 label             = "Multi-cell hotspot"
 delta_t_c_min     = 10.0
 delta_t_c_max     = 25.0

@@ -198,6 +198,26 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         verdict_row.addWidget(self._class_combo, stretch=1)
         detail_layout.addLayout(verdict_row)
 
+        # 🔴 WHAT THE CLASS ACTUALLY MEANS, next to the box that picks it.
+        #
+        # `bypass_diode` carries derate 0.333 against multi_cell's 0.1 and
+        # single_cell's 0.05 — 3.3x and 6.7x the money — and the difference
+        # between them is a SHAPE, not a temperature: a conducting diode takes
+        # out one substring, so it reads as a band across ~1/3 of the module.
+        #
+        # ⚠️ Measured 2026-09-10 across every site: all 31 findings ever
+        # labelled `bypass_diode` were assigned by an inspector (the model has
+        # never emitted the class), their median localised extent is 0.33 m
+        # against the 0.67 m one substring requires, and 29 of 31 sit below the
+        # class's own 15 K floor. The criterion existed only in an expert's
+        # head; this is it on the screen, read from the class config so it
+        # cannot drift from the derate it justifies.
+        self._signature_label = QLabel("", detail)
+        self._signature_label.setObjectName("reviewClassSignature")
+        self._signature_label.setWordWrap(True)
+        self._signature_label.setProperty("role", "hint")
+        detail_layout.addWidget(self._signature_label)
+
         # WHY it was rejected, in the gates' own words. ⚠️ "ground" is NOT a
         # clean per-gate miss rate any more: since 2026-08-27 is_ground_crop
         # ANNOTATES instead of dropping, so a crop it flagged still reaches this
@@ -1036,7 +1056,32 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         reason = self._reason_combo.currentData() if text == "rejected" else None
         self.set_verdict(did, text, cls, rejection_reason=reason)
 
+    def _class_signature(self, slug: "str | None") -> str:
+        """The chosen class's shape test, from the class config.
+
+        ⛔ READ FROM THE CONFIG, never restated here. The criterion lives with
+        the class that carries the derate; a second copy in the UI is how the
+        reviewer and the pricing come to disagree.
+        """
+        if not slug:
+            return ""
+        try:
+            from tnv.screening import _load_class_config
+
+            cfg = (_load_class_config() or {}).get(slug) or {}
+            return str(cfg.get("signature") or "")
+        except Exception:  # noqa: BLE001 - a hint, never load-bearing
+            logger.debug("class signature unavailable for %s", slug,
+                         exc_info=True)
+            return ""
+
+    def _refresh_signature(self) -> None:
+        text = self._class_signature(self._class_combo.currentData())
+        self._signature_label.setText(text)
+        self._signature_label.setVisible(bool(text))
+
     def _on_class_changed(self, _index: int) -> None:
+        self._refresh_signature()
         did = self.current_detection_id()
         if did is None:
             return

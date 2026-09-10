@@ -539,6 +539,13 @@ def rank_confirmed(
                             "rgb_thumbnail": _i[4].get("rgb_thumbnail"),
                             "lat": _i[4].get("centroid_lat"),
                             "lon": _i[4].get("centroid_lon"),
+                            # ⭐ THE SHAPE TEST, per view. A diode takes out one
+                            # SUBSTRING (~0.67 m here); a hotspot is a spot. The
+                            # reviewer could not apply that criterion without
+                            # the number, and the number was already on the
+                            # record with nothing reading it.
+                            "defect_extent_m": defect_extent_m(_i[4]),
+                            "n_hot_components": _i[4].get("n_hot_components"),
                         }
                         for _i in sorted(
                             _items,
@@ -1329,6 +1336,91 @@ def _classes_not_screened(class_config: dict, anomalies: dict,
 CONTESTED_WORKSHEET = "contested-modules.md"
 
 
+#: Which alternatives a class-review page offers. The decision is always
+#: between a class and the ones its own signature names, so offering the whole
+#: taxonomy would bury the two that matter.
+_REVIEW_ALTERNATIVES: dict = {
+    "bypass_diode": ("multi_cell_hotspot", "single_cell_hotspot"),
+    "multi_cell_hotspot": ("bypass_diode", "single_cell_hotspot"),
+    "single_cell_hotspot": ("multi_cell_hotspot", "bypass_diode"),
+}
+
+
+def class_review_groups(adjudications: dict, detections: dict,
+                        class_slug: str) -> list:
+    """Every confirmed finding of ``class_slug``, grouped by physical module.
+
+    🔴 WHY A CLASS GETS RE-REVIEWED. `bypass_diode` carries derate 0.333
+    against multi-cell's 0.1 and single-cell's 0.05, and the difference between
+    them is a SHAPE the class did not state until 2026-09-10: a conducting
+    diode takes out one substring, so it reads as a band across ~1/3 of the
+    module. Measured on block 087 the day the criterion was written down, 16 of
+    23 diode findings do not span a substring and 21 of 23 sit below the
+    class's own 15 K floor.
+
+    ⛔ THIS SELECTS, IT DOES NOT JUDGE. Findings that clear the bar are
+    included too — the reviewer needs the contrast, and clearing an extent
+    threshold is not by itself a diode. Nothing here changes a class.
+
+    ⚠️ Findings whose verdict does not join a current detection are OMITTED,
+    because there is no crop to look at. They are counted by the caller so the
+    omission is a stated number rather than a quiet shrink.
+    """
+    by_module: dict = {}
+    for r in detections.values():
+        m = r.get("module_id")
+        if m:
+            by_module[m] = None if m in by_module else r
+
+    alts = _REVIEW_ALTERNATIVES.get(class_slug, ())
+    groups: dict = {}
+    unjoined = 0
+    for did, v in (adjudications or {}).items():
+        if not isinstance(v, dict) or v.get("verdict") != "confirmed":
+            continue
+        if str(v.get("verdict_class") or "") != class_slug:
+            continue
+        det = detections.get(did) or by_module.get(str(v.get("module_id") or ""))
+        if det is None:
+            unjoined += 1
+            continue
+        key = _dedupe_key(det)
+        g = groups.setdefault(key, {
+            "key": key,
+            "module_id": det.get("module_id"),
+            "classes": [class_slug, *alts],
+            "observations": [],
+        })
+        g["observations"].append({
+            "adjudication_id": did,
+            "verdict_class": class_slug,
+            "decided_at_utc": v.get("decided_at_utc"),
+            "module_id": det.get("module_id"),
+            "delta_t_c": det.get("delta_t_c"),
+            "artifact_score": det.get("artifact_score"),
+            "source_frame_name": det.get("source_frame_name"),
+            "thermal_thumbnail": det.get("thermal_thumbnail"),
+            "rgb_thumbnail": det.get("rgb_thumbnail"),
+            "lat": det.get("centroid_lat"),
+            "lon": det.get("centroid_lon"),
+            "defect_extent_m": defect_extent_m(det),
+            "n_hot_components": det.get("n_hot_components"),
+        })
+    for g in groups.values():
+        g["observations"].sort(key=lambda o: -(o.get("delta_t_c") or 0.0))
+    out = sorted(groups.values(),
+                 key=lambda g: (g["observations"][0].get("defect_extent_m")
+                                if g["observations"][0].get("defect_extent_m")
+                                is not None else 9e9))
+    if unjoined:
+        logger.warning(
+            "%d confirmed %s verdict(s) do not join a detection in this run "
+            "and are NOT on the review page — there is no crop to show. They "
+            "keep their class until the detector fires on that glass again.",
+            unjoined, class_slug)
+    return out
+
+
 def write_contested_worksheet(site_dir: "Path | str", groups: list) -> Path:
     """Write the re-adjudication worksheet for contested modules.
 
@@ -1484,6 +1576,39 @@ def resolve_contested_module(site_dir: "Path | str", module_key: str,
     logger.info("settled %s as %r across %d observation(s)",
                 module_key, verdict_class, changed)
     return changed
+
+
+def defect_extent_m(det: dict) -> "float | None":
+    """How long the localised defect is, in METRES. ``None`` when unmeasured.
+
+    🔴 THE NUMBER THAT DECIDES `bypass_diode` vs `multi_cell_hotspot`, and it
+    was on the record all along with nothing reading it. A conducting bypass
+    diode takes out one SUBSTRING, so its signature is a band of about a third
+    of the module — 0.67 m on this geometry — while a hotspot is a spot.
+
+    ⭐ MEASURED 2026-09-10 across every site: the 31 findings labelled
+    `bypass_diode` have a median extent of 0.33 m, only 29% reach one
+    substring, and `multi_cell_hotspot` reaches it 77% of the time. On extent
+    alone the two labels look close to inverted.
+
+    ⚠️ IT MEASURES THE WINNING COMPONENT, not the whole warm region. If a diode
+    warms a substring and the head localises only the hottest cell inside it,
+    this reads small for a real diode fault. So it INFORMS the call and must
+    never make it — which is why nothing here gates on it.
+    """
+    bb = det.get("defect_bbox_crop_px")
+    if not bb or len(bb) != 4:
+        return None
+    try:
+        from ml.inference.solar.thermal.module_crops import crop_gsd_m_per_px
+
+        x0, y0, x1, y1 = (float(v) for v in bb)
+        # A crop is square and the head works in its pixels; 256 is the
+        # training geometry every one of them is cut to.
+        gsd = crop_gsd_m_per_px((256, 256))
+        return round(max(x1 - x0, y1 - y0) * float(gsd), 3)
+    except Exception:  # noqa: BLE001 - a review aid, never load-bearing
+        return None
 
 
 def _dedupe_key(det: dict) -> "str | None":
@@ -1809,6 +1934,12 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
               "its observations and crops so one call can be made. They are "
               "withheld from the export until settled."))
     ap.add_argument(
+        "--review-class", metavar="SLUG", default=None,
+        help=("write a review page for every confirmed finding of SLUG, with "
+              "its measured extent against the class's own signature. For "
+              "re-checking a class whose criterion was written down after the "
+              "findings were labelled."))
+    ap.add_argument(
         "--resolve", action="append", metavar="KEY=CLASS", default=None,
         help=("settle one contested module: write CLASS onto every confirmed "
               "verdict on it, recording what each replaced. Repeatable. Take "
@@ -1990,6 +2121,33 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         zones=zones,
         collect=_collected,
     )
+
+    if args.review_class:
+        # ⛔ WRITES A PAGE AND STOPS, like `--contested`. It is a question about
+        # existing labels, not a request to rebuild a deliverable.
+        from tnv.contested_review_page import write_contested_review_page
+
+        classes = _load_class_config()
+        if classes and args.review_class not in classes:
+            print("tnv screening --review-class: %r is not a class in "
+                  "config/iec_thresholds.toml. Known: %s"
+                  % (args.review_class, ", ".join(sorted(classes))),
+                  file=sys.stderr)
+            return 2
+        backfill_track_ids(detections, site_dir)
+        groups = class_review_groups(adjudications, detections,
+                                     args.review_class)
+        if not groups:
+            print("tnv screening: no confirmed %s findings join this run."
+                  % args.review_class)
+            return 0
+        page = write_contested_review_page(site_dir, groups,
+                                           heading=args.review_class)
+        n_obs = sum(len(g["observations"]) for g in groups)
+        print("tnv screening: %d %s finding(s) on %d module(s)"
+              % (n_obs, args.review_class, len(groups)))
+        print("               open %s" % page)
+        return 0
 
     if args.contested:
         # ⛔ WRITES THE WORKSHEET AND STOPS. `--contested` is a question about

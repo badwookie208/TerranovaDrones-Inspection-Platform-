@@ -38,8 +38,19 @@ def _documented_fields() -> set:
     agreeing with itself.
     """
     src = inspect.getsource(review_queue)
-    start = src.index("ADJUDICATIONS_FILENAME")
-    block = src[max(0, start - 2200):start]
+    lines = src.splitlines()
+    #: ⛔ WALK THE COMMENT BLOCK, do not slice a fixed number of characters.
+    #: This read `src[start - 2200 : start]`, and on 2026-09-10 two paragraphs
+    #: were added to that comment — pushing the table out of the window and
+    #: making `_documented_fields()` return three names instead of nine. The
+    #: test then failed for a reason that had nothing to do with the schema,
+    #: which is how a guard gets loosened to make it quiet.
+    end = next(i for i, ln in enumerate(lines)
+               if ln.startswith("ADJUDICATIONS_FILENAME"))
+    i = end - 1
+    while i >= 0 and (lines[i].startswith("#") or not lines[i].strip()):
+        i -= 1
+    block = "\n".join(lines[i + 1:end])
     # ⚠️ Match only lines that are ENTIRELY `name count` pairs, then take the
     # pairs from those. Two earlier attempts failed in opposite directions and
     # the tests caught both: an anchored `^#:` pattern read only the first of
