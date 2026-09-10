@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-117 memos · 22 closed · 1 superseded by a later memo
+118 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -221,6 +221,7 @@ here had already refuted two weeks earlier.
 
 ## ❔ No parsed status
 
+- [`dead-lbd-detection-2026-09-10.md`](dead-lbd-detection-2026-09-10.md) — **Detecting a dead LBD — measured, and the ortho is not the blocker**
 - [`multiple-faults-per-module-2026-09-10.md`](multiple-faults-per-module-2026-09-10.md) — **Can one module carry two faults? — scope**
 - [`gui-webapp-newhire-review-2026-09-06.md`](gui-webapp-newhire-review-2026-09-06.md) — **GUI, web app and new-hire review (2026-09-06)**
 - [`substation-path-to-deliverable-2026-09-06.md`](substation-path-to-deliverable-2026-09-06.md) — **Substation: what actually stands between it and a deliverable (2026-09-06)**
