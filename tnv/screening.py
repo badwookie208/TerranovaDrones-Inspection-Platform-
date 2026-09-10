@@ -2002,8 +2002,14 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
                   "module carries one class.")
             return 0
         path = write_contested_worksheet(site_dir, groups)
+        # ⭐ AND THE PAGE THE OPERATOR ACTUALLY WORKS FROM. The markdown can
+        # only name crop paths; this decision needs the crops side by side.
+        from tnv.contested_review_page import write_contested_review_page
+
+        page = write_contested_review_page(site_dir, groups)
         print("tnv screening: wrote %s (%d contested module(s))"
               % (path, len(groups)))
+        print("               open %s to settle them" % page)
         return 0
 
     if not entries:

@@ -259,3 +259,150 @@ def test_the_real_worksheet_covers_every_withheld_module():
         encoding="utf-8")
     assert body.count("\n* Module key: ") == 10
     assert "10 module(s) to settle" in body
+
+
+# --------------------------------------------------------------------------
+# The page the operator actually works from
+# --------------------------------------------------------------------------
+#
+# ⛔ The markdown worksheet can only NAME crop paths. The decision is "is this
+# whole substring warm, or one hot patch within a module", which cannot be made
+# from a filename — and opening sixty PNGs one at a time is how a ten-minute
+# job becomes one nobody does.
+
+
+#: A real 1x1 PNG. ⛔ The self-containment test needs crops that EXIST — with
+#: no file on disk the page renders its "missing" tile and emits no <img> at
+#: all, so an assertion about `src` attributes would pass by finding none.
+_PNG = bytes.fromhex(
+    "89504e470d0a1a0a"                          # signature
+    "0000000d49484452000000010000000108060000001f15c489"   # IHDR 1x1 RGBA
+    "0000000a49444154789c63000100000500010d0a2db4"         # IDAT
+    "0000000049454e44ae426082")                            # IEND
+
+
+def _with_crops(tmp_path, groups):
+    """Write a crop file for every thumbnail the groups reference."""
+    thumbs = tmp_path / "analysis" / "thumbnails"
+    thumbs.mkdir(parents=True, exist_ok=True)
+    for g in groups:
+        for i, o in enumerate(g["observations"]):
+            for field in ("thermal_thumbnail", "rgb_thumbnail"):
+                if not o.get(field):
+                    o[field] = "thumbnails/%s_%d_%s.png" % (
+                        g["key"].replace(":", "_"), i, field.split("_")[0])
+                (tmp_path / "analysis" / o[field]).write_bytes(_PNG)
+    return groups
+
+
+def _page(tmp_path, groups=None, with_crops=True):
+    from tnv.contested_review_page import write_contested_review_page
+
+    if groups is None:
+        adj, dets = _contested_world()
+        got: dict = {}
+        rank_confirmed(adj, dets, {}, top_n=10, collect=got)
+        groups = got["contested_groups"]
+    if with_crops:
+        _with_crops(tmp_path, groups)
+    return write_contested_review_page(tmp_path, groups)
+
+
+def test_the_page_is_self_contained(tmp_path):
+    """Every image is a data URI, so the page survives being moved or copied
+    to another machine. A relative `src` would render as broken evidence."""
+    import re
+
+    body = _page(tmp_path).read_text(encoding="utf-8")
+    srcs = re.findall(r"<img src='([^']*)'", body)
+    assert srcs, "no images rendered at all"
+    assert all(s.startswith("data:image/png;base64,") for s in srcs), (
+        "a crop is referenced by path; the page is not self-contained")
+
+
+def test_a_missing_crop_is_visible_not_blank(tmp_path):
+    """⛔ A view whose image is gone must not look like a view with nothing to
+    see — that reads as evidence of absence."""
+    groups = [{
+        "key": "trk:X:r0m0",
+        "module_id": "f0:r0m0",
+        "classes": ["bypass_diode", "multi_cell_hotspot"],
+        "observations": [
+            {"verdict_class": "bypass_diode", "delta_t_c": 7.8,
+             "source_frame_name": "F0.JPG",
+             "thermal_thumbnail": "thumbnails/gone_t.png",
+             "rgb_thumbnail": "thumbnails/gone_r.png"},
+        ],
+    }]
+    body = _page(tmp_path, groups, with_crops=False).read_text(
+        encoding="utf-8")
+    assert "crop<br>missing" in body
+
+
+def test_the_page_says_it_is_not_for_a_customer(tmp_path):
+    """🔴 Confidential thermal crops of a named site, showing judgements that
+    are NOT settled. It must say so on its own face."""
+    body = _page(tmp_path).read_text(encoding="utf-8")
+    assert "not for a customer" in body.lower()
+
+
+def test_it_carries_the_command_for_each_candidate_class(tmp_path):
+    """An operator decides, then has to run something. Both options are
+    copy-ready so the decision is the only work."""
+    body = _page(tmp_path).read_text(encoding="utf-8")
+    assert body.count("data-cmd=") == 2
+    assert "--resolve trk:X:r0m0=bypass_diode" in body
+    assert "--resolve trk:X:r0m0=multi_cell_hotspot" in body
+
+
+def test_it_shows_how_many_views_said_each_class(tmp_path):
+    """Not a vote — the operator still decides — but a 3-vs-1 split is
+    information they should not have to count by eye."""
+    body = _page(tmp_path).read_text(encoding="utf-8")
+    assert "view said this" in body
+
+
+def test_the_two_classes_are_tinted_differently(tmp_path):
+    """The whole decision is "which of these two", so which views said which
+    has to read at a glance rather than from every caption."""
+    from tnv.contested_review_page import _CLASS_TINT
+
+    body = _page(tmp_path).read_text(encoding="utf-8")
+    assert all(t in body for t in _CLASS_TINT[:2])
+
+
+def test_html_in_the_data_cannot_break_the_page(tmp_path):
+    """⛔ Class names and frame names come from config and from a camera, not
+    from this module. An unescaped one would corrupt the markup."""
+    groups = [{
+        "key": "trk:<script>alert(1)</script>",
+        "module_id": "m",
+        "classes": ["a<b", "c&d"],
+        "observations": [{"verdict_class": "a<b", "delta_t_c": 1.0,
+                          "source_frame_name": "<img onerror=x>",
+                          "thermal_thumbnail": None, "rgb_thumbnail": None}],
+    }]
+    body = _page(tmp_path, groups, with_crops=False).read_text(
+        encoding="utf-8")
+    assert "<script>alert(1)</script>" not in body
+    assert "&lt;script&gt;" in body
+    assert "<img onerror=x>" not in body
+
+
+def test_the_page_lives_beside_the_worksheet(tmp_path):
+    """Same directory, same audience, never near a deliverable."""
+    p = _page(tmp_path)
+    assert p.parent.name == "review_queue"
+    assert "deliverable" not in str(p)
+
+
+def test_contested_writes_both_artefacts():
+    """The markdown stays for grep and diff; the page is what gets worked
+    from. A CLI that wrote only one of them would leave one of those broken."""
+    import inspect
+
+    from tnv import screening
+
+    src = inspect.getsource(screening.cli)
+    assert "write_contested_worksheet(site_dir, groups)" in src
+    assert "write_contested_review_page(site_dir, groups)" in src
