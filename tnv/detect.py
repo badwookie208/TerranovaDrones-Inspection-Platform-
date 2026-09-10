@@ -2497,6 +2497,29 @@ def _run_detect_body(
         from ml.inference.solar.thermal.frame_match import match_across_frames
 
         tracks, match_summary = match_across_frames(rich_records)
+
+        # 🔴 STAMP THE TRACK ONTO THE RECORDS. Until 2026-09-09 the grouping
+        # was computed here, written to frame_tracks.json, and then discarded —
+        # so every consumer downstream had only `module_id`, which is
+        # FRAME-LOCAL: the same physical module carries a different one in
+        # every frame that saw it.
+        #
+        # Measured on block 087: 452 confirmed verdicts -> 308 distinct tracks,
+        # and the 150 findings delivered to Permian are ~102 physical modules,
+        # four of them listed FOUR times at scattered ranks.
+        #
+        # ⛔ THIS IS NOT `stamp_track_ids`, WHICH OVERWRITES `module_id`. The
+        # 2026-07-29 owner decision (matching REPORTED not APPLIED) forbids
+        # that, because it changes customer-facing census numbers for a 1.26x
+        # collapse whose dominant term is detector false positives. That
+        # decision is untouched: `module_id`, `raw_anomaly_count` and every
+        # census figure are byte-identical. This writes a SEPARATE field, so a
+        # consumer whose unit is a MODULE rather than an OBSERVATION can say
+        # which it means. See `test_module_id_is_NOT_rewritten`.
+        for _t in tracks:
+            for _d in _t.detections:
+                _d.track_id = _t.track_id
+
         frame_match_summary = match_summary.to_dict()
         frame_match_summary["frame_to_frame_consistency"] = (
             round(match_summary.n_input / match_summary.n_tracks, 3)

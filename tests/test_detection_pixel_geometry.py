@@ -263,6 +263,11 @@ _REFINE_PRESERVES = {
     "delta_t_c", "confidence", "head_key", "extraction_provenance", "crs",
     "centroid_lat", "centroid_lon", "peak_temp_c", "baseline_temp_c",
     "module_id", "inverter_id", "string_id", "rgb_thumbnail",
+    # Which physical MODULE, across every frame that saw it. Refinement
+    # relabels the pattern; it does not re-observe, so the track is
+    # unchanged. `module_id` beside it is FRAME-local and names one
+    # observation — both are carried, they answer different questions.
+    "track_id",
     "thermal_thumbnail", "frame_id", "frame_timestamp_utc", "pixel_polygon",
     "frame_hw", "detection_id", "created_at_utc", "affected_module_count",
     "affected_module_count_max",

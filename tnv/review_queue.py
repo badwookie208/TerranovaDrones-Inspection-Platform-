@@ -60,6 +60,21 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 #:   rejection_reason    991   decided_at_utc      304
 #:   superseded_verdict    1   notes                 1
 #:
+#: ⭐ FROM 2026-09-09 a save also stamps the FINDING LOCATOR — `track_id`,
+#: `lat`, `lon` and `asset_address` (see `LOCATOR_FIELDS` and
+#: `stamp_finding_locator`). They are deliberately absent from the counted
+#: table above, which reports what block 087's file holds TODAY: that file
+#: predates the change and re-counting it would document a capability the data
+#: does not yet have — the exact error the note below is about.
+#:
+#: ⛔ EVERY FIELD IN THE TABLE IS RUN-RELATIVE. `module_id` is FRAME-LOCAL
+#: (`sha256(frame)[:12]:r{row}m{index}`) and `crop_grid_version` only names the
+#: grid that gave it meaning, so a verdict that fails to join carries nothing
+#: to search WITH. Measured: 64 confirmed verdicts on block 087 are
+#: unrecoverable even in principle. `track_id` additionally changes what a
+#: verdict MEANS — from a judgement about one OBSERVATION to one about a
+#: MODULE (452 confirmed verdicts resolve to 308 distinct tracks).
+#:
 #: 🔴 THIS LINE PREVIOUSLY READ `{verdict, verdict_class, adjudicated_at_utc,
 #: actor}`. TWO OF THOSE FOUR FIELDS ARE NEVER WRITTEN — `adjudicated_at_utc`
 #: does not exist under that name (the real field is `decided_at_utc`) and
@@ -1130,6 +1145,88 @@ def module_ids_by_detection(site_dir: str | Path) -> dict[str, tuple]:
     return out
 
 
+#: Fields `stamp_finding_locator` writes — what a verdict knows about WHERE it
+#: was, independently of any particular detect run.
+LOCATOR_FIELDS: tuple = ("track_id", "lat", "lon", "asset_address")
+
+
+def finding_locators_by_detection(site_dir: str | Path) -> dict[str, dict]:
+    """`{detection_id -> {track_id, lat, lon, asset_address}}`.
+
+    🔴 WHY THIS EXISTS. An adjudication recorded `verdict`, `verdict_class`,
+    `module_id` and `crop_grid_version` — **and nothing about where the finding
+    is.** Each of those is meaningful only relative to one detect run:
+    `module_id` is `sha256(frame)[:12]:r{row}m{index}`, so it is FRAME-LOCAL,
+    and `crop_grid_version` merely names the grid that gave it meaning.
+
+    ⛔ THE CONSEQUENCE, MEASURED ON BLOCK 087: 64 confirmed verdicts did not
+    join the current detection set, and because the record holds no position
+    they are **unrecoverable even in principle** — there is nothing to search
+    with. A human looked at those modules and judged them, and the platform
+    retains no way to say which glass they were looking at.
+
+    This is the cheap, purely additive fix: carry the locator at the moment the
+    verdict is saved, while it is still known.
+
+    ⚠️ IT DOES NOT MAKE VERDICTS TRANSFER BETWEEN FLIGHTS and must not be read
+    as doing so. A positional cross-flight join is REFUTED by measurement —
+    track-to-track separation on block 087 is p50 0.88 m with 76% of tracks
+    having a neighbour within 1 m, against metre-grade non-RTK positioning, so
+    any radius wide enough to absorb the error is ambiguous nearly everywhere.
+    What this buys is that the information needed to attempt a re-join later —
+    with RTK, or an as-built module map — is no longer discarded at save time.
+    """
+    data = _read_json(Path(site_dir) / "analysis" / "solar_detections.json")
+    if not isinstance(data, list):
+        return {}
+    out: dict = {}
+    for rec in data:
+        if not isinstance(rec, dict):
+            continue
+        did = rec.get("detection_id")
+        if not did:
+            continue
+        loc = {
+            "track_id": rec.get("track_id"),
+            "lat": rec.get("centroid_lat"),
+            "lon": rec.get("centroid_lon"),
+            "asset_address": rec.get("asset_address"),
+        }
+        # ⛔ Only record what is actually known. A key present with None reads
+        # as "we looked and there is none", which is a different claim from
+        # "this run did not carry that field".
+        loc = {k: v for k, v in loc.items() if v is not None}
+        if loc:
+            out[str(did)] = loc
+    return out
+
+
+def stamp_finding_locator(adjudications: dict, index: dict) -> dict:
+    """Carry `track_id` / `lat` / `lon` / `asset_address` onto each verdict.
+
+    ⚠️ NEVER OVERWRITES, for the reason `stamp_module_ids` gives: the stamp
+    records where the operator was LOOKING, and a later run that moves the crop
+    grid or re-tracks must not rewrite that history.
+
+    ⭐ `track_id` is the one that changes what a verdict MEANS. `module_id` is
+    frame-local, so a verdict keyed on it judges one OBSERVATION; `track_id`
+    groups every frame that saw the same physical module, so a verdict keyed on
+    it judges a MODULE. Measured on block 087: 452 confirmed verdicts resolve
+    to 308 distinct tracks — 144 are repeat judgements of glass already judged.
+    """
+    out = {}
+    for did, rec in (adjudications or {}).items():
+        rec = dict(rec) if isinstance(rec, dict) else rec
+        if isinstance(rec, dict):
+            loc = index.get(str(did))
+            if isinstance(loc, dict):
+                for name in LOCATOR_FIELDS:
+                    if rec.get(name) is None and loc.get(name) is not None:
+                        rec[name] = loc[name]
+        out[did] = rec
+    return out
+
+
 def stamp_module_ids(adjudications: dict, index: dict) -> dict:
     """Carry a re-run-survivable join key onto each verdict.
 
@@ -1290,6 +1387,17 @@ def save_adjudications(
     except Exception:  # noqa: BLE001
         logger.warning("could not stamp module ids onto adjudications for %s",
                        site_dir, exc_info=True)
+    # ...and WHERE the finding is, which the record carried nothing about. See
+    # `finding_locators_by_detection`: 64 confirmed verdicts on block 087 are
+    # unrecoverable even in principle because there is no position to search
+    # with. Best-effort for the same reason as above — never cost a save of
+    # irreplaceable human judgement.
+    try:
+        adjudications = stamp_finding_locator(
+            adjudications, finding_locators_by_detection(site_dir))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not stamp finding locators onto adjudications "
+                       "for %s", site_dir, exc_info=True)
     adjudications = _merge_onto_existing_module_records(
         load_adjudications(site_dir), adjudications)
 

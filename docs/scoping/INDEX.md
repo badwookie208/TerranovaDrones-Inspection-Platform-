@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-115 memos · 22 closed · 1 superseded by a later memo
+116 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -192,6 +192,8 @@ here had already refuted two weeks earlier.
 
 ## 📐 MEASURED — a finding, not a plan
 
+- [`finding-identity-2026-09-09.md`](finding-identity-2026-09-09.md) — **Finding identity — what is durable, what is not, and what is refuted**
+  - measured. Part 1 implemented; parts 2–3 open.
 - [`reflection-gate-fitted-on-its-own-misses-2026-09-05.md`](reflection-gate-fitted-on-its-own-misses-2026-09-05.md) — **The reflection gate was fitted on its own false negatives, and #812 moved its firing rate 57%**
   - 🔴 MEASURED, 2026-09-05. The gate is DEMOTED to annotating — the same move [crop-registration-2026-08-12.md](crop-registration-2026-08-12.md)'s sibling arc made for isgroundcrop in #732.
 - [`rgb-dirt-signal-was-registration-2026-09-05.md`](rgb-dirt-signal-was-registration-2026-09-05.md) — **"The RGB dirt feature has no signal" was false. It was pointing at the wrong glass.**
