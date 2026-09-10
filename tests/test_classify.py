@@ -419,18 +419,39 @@ def test_classified_anomaly_to_dict_round_trip(thresholds: dict) -> None:
     assert d["id"] == "a1"
     assert d["class_slug"] == "bypass_diode"
     assert d["severity"] == "High"
-    assert d["priority"] == "P0"
+    # ⚠️ P3 since 2026-09-10: priority follows FIRE RISK, and a bypassed
+    # substring is danger 4 — the diode is doing its job, not burning.
+    # `severity` above is unchanged, because the two axes were SPLIT, not
+    # swapped: this is still a High-severity class with the third-largest
+    # derate.
+    assert d["priority"] == "P3"
     assert d["confidence"] == 0.95
 
 
-def test_classified_anomaly_priority_matches_severity_mapping(
+def test_classified_anomaly_priority_follows_fire_risk(
     thresholds: dict,
 ) -> None:
-    raw_high = _raw(delta_t_c=22.0, hints=["substring"])  # severity=High
-    assert _classify_one(raw_high, thresholds).priority == "P0"
+    """⚠️ RENAMED AND REWRITTEN 2026-09-10. Priority used to be
+    `SEVERITY_TO_PRIORITY[severity]`, and `severity` is a PRODUCTION quantity —
+    so P0, a tier this repo has always labelled "safety / fire risk" in its own
+    CSS, was assigned from how much energy a fault costs.
 
-    raw_low = _raw(delta_t_c=10.0, hints=["soiling"])  # severity=Low
+    The owner ranked fire risk explicitly, and it runs the other way at the
+    bottom: `bypass_diode` is danger 4 (the diode is doing its job — the
+    substring is bypassed, not burning) while carrying the third-largest
+    derate. So a diode is now P3 on the fire axis and still expensive on the
+    money axis, which is the whole point of separating them.
+    """
+    raw_diode = _raw(delta_t_c=22.0, hints=["substring"])   # danger_rank 4
+    assert _classify_one(raw_diode, thresholds).priority == "P3"
+
+    # ⛔ An UNRANKED class still falls back to severity, and must — nothing can
+    # infer a fire risk. `soiling` has no danger_rank and severity Low.
+    raw_low = _raw(delta_t_c=10.0, hints=["soiling"])
     assert _classify_one(raw_low, thresholds).priority == "P3"
+
+    # ...and the severity itself is untouched: only the tier moved.
+    assert _classify_one(raw_diode, thresholds).severity == "High"
 
 
 # --------------------------------------------------------------------------- #

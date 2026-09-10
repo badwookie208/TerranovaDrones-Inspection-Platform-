@@ -230,6 +230,9 @@ default_action    = "Inverter / combiner electrical check; trace open circuit"
 production_derate = 1.0     # 100% string loss
 
 [anomaly_classes.module_outage]
+# 🔥 FIRE RISK, ranked by the platform owner 2026-09-10. 1 = most
+# dangerous, 5 = least. This is NOT the money axis: this is the LARGEST production loss and the SMALLEST fire risk.
+danger_rank       = 5   # already dead: no current, nothing to overheat
 # SIGN CORRECTED 2026-07-31 — same reasoning as string_outage above. An
 # open-circuit module is HOTTER than its working neighbours, not cooler.
 #
@@ -262,6 +265,9 @@ default_action    = "Check MC4 connectors and module junction box"
 production_derate = 1.0     # 100% module loss
 
 [anomaly_classes.bypass_diode]
+# 🔥 FIRE RISK, ranked by the platform owner 2026-09-10. 1 = most
+# dangerous, 5 = least. This is NOT the money axis: see production_derate.
+danger_rank       = 4   # the diode is doing its job - the substring is bypassed, not burning
 label             = "Bypass-diode activated (substring)"
 # 🔴 THE SHAPE TEST, and it is the one that separates this class from
 # multi_cell_hotspot. A conducting bypass diode takes out ONE SUBSTRING, so
@@ -287,6 +293,9 @@ default_action    = "Replace module; check for shorted diode and substring damag
 production_derate = 0.333   # one substring out of three
 
 [anomaly_classes.single_cell_hotspot]
+# 🔥 FIRE RISK, ranked by the platform owner 2026-09-10. 1 = most
+# dangerous, 5 = least. This is NOT the money axis: see production_derate.
+danger_rank       = 3   # localised heating, lower total energy than a multi-cell
 # One cell. Extent is roughly a cell, not a band.
 signature         = "A single cell. If more than one adjacent cell is warm, it is multi_cell_hotspot."
 label             = "Single-cell hotspot"
@@ -315,6 +324,9 @@ default_action    = "Monitor; re-inspect next cycle. Below the IEC single-cell t
 production_derate = 0.0
 
 [anomaly_classes.multi_cell_hotspot]
+# 🔥 FIRE RISK, ranked by the platform owner 2026-09-10. 1 = most
+# dangerous, 5 = least. This is NOT the money axis: see production_derate.
+danger_rank       = 2   # a live cell driving heat into the laminate
 # Several adjacent cells warm, WITHOUT spanning a whole substring. The
 # moment it spans one, the question is bypass_diode -- see that class.
 signature         = "Several adjacent cells, not spanning a full substring. If it spans ~1/3 of the module in a band, consider bypass_diode."

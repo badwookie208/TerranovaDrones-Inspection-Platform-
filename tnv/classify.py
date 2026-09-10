@@ -26,6 +26,8 @@ Pattern hints accepted (all optional, lowercase strings):
 from __future__ import annotations
 
 import tomllib
+import logging
+
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Optional
@@ -44,6 +46,59 @@ SEVERITY_TO_PRIORITY: dict[str, str] = {
     "Medium":      "P2",
     "Low":         "P3",
 }
+
+
+#: 🔥 FIRE RISK -> WORK-ORDER TIER. 1 is the most dangerous.
+#:
+#: P0-P3 is the whole vocabulary — `production_loss` records that a fourth tier
+#: "is not a tier at all" — so rank 5 shares P3 with rank 4. They are the two
+#: least dangerous either way.
+DANGER_RANK_TO_PRIORITY: dict = {1: "P0", 2: "P1", 3: "P2", 4: "P3", 5: "P3"}
+
+#: Classes already warned about, so the fallback below says it once per class
+#: per process rather than once per finding.
+_DANGER_FALLBACK_WARNED: set = set()
+
+
+def priority_for_class(class_cfg: dict, slug: str = "") -> str:
+    """The work-order tier for a class: FIRE RISK first, severity as fallback.
+
+    🔴 P0 HAS ALWAYS BEEN LABELLED "safety / fire risk" — in this module's own
+    comment and in the report's CSS — and it was assigned from `severity`,
+    which is a PRODUCTION quantity. So `module_outage` was P0: the largest
+    energy loss on the site and, per the platform owner, the *least* dangerous
+    fault there is. A dead module carries no current; there is nothing to
+    overheat. The label claimed a fire risk the assignment never measured.
+
+    ⭐ `danger_rank` (2026-09-10, ranked by the owner) is the fire axis stated
+    separately from the money axis:
+
+    | | danger | derate |
+    |---|---|---|
+    | multi_cell_hotspot | 2 | 0.10 |
+    | single_cell_hotspot | 3 | 0.05 |
+    | bypass_diode | 4 | 0.333 |
+    | module_outage | **5** | **1.0** |
+
+    The two axes run in opposite directions at the bottom, which is exactly why
+    one field could not carry both.
+
+    ⛔ A CLASS WITH NO RANK IS NOT GIVEN ONE. Fire risk is domain knowledge, not
+    something this function can infer from a derate or a temperature — and
+    quietly defaulting would put a fabricated safety judgement on a work order.
+    Unranked classes keep the old severity mapping and say so, once each.
+    """
+    rank = (class_cfg or {}).get("danger_rank")
+    if isinstance(rank, int) and rank in DANGER_RANK_TO_PRIORITY:
+        return DANGER_RANK_TO_PRIORITY[rank]
+    if slug and slug not in _DANGER_FALLBACK_WARNED:
+        _DANGER_FALLBACK_WARNED.add(slug)
+        logger.warning(
+            "%r has no danger_rank, so its priority still comes from "
+            "`severity` — a PRODUCTION quantity standing in for fire risk. "
+            "Rank it in config/iec_thresholds.toml; nothing here can infer it.",
+            slug)
+    return severity_to_priority((class_cfg or {}).get("severity", ""))
 
 
 def severity_to_priority(severity: str) -> str:
@@ -72,6 +127,9 @@ MONITOR_CLASS_SLUG = "warm_cell_monitor"
 
 
 # Pattern -> class slug. Most-specific hints first.
+logger = logging.getLogger(__name__)
+
+
 PATTERN_TO_CLASS = {
     "angle_dependent":   "reflection_artifact",
     "string_uniform":    "string_outage",
@@ -444,7 +502,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             crop_grid_version=raw.crop_grid_version,
             rgb_thumbnail=raw.rgb_thumbnail,
             thermal_thumbnail=raw.thermal_thumbnail,
-            priority=severity_to_priority(cfg["severity"]),
+            priority=priority_for_class(cfg, slug),
         )
 
     # 2. No hints? Fall back to delta_t-based assignment, most-specific first.
@@ -499,7 +557,7 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             crop_grid_version=raw.crop_grid_version,
                 rgb_thumbnail=raw.rgb_thumbnail,
                 thermal_thumbnail=raw.thermal_thumbnail,
-                priority=severity_to_priority(cfg["severity"]),
+                priority=priority_for_class(cfg, slug),
             )
 
     # 3. Unclassified — low delta_t, no hints. Tag for human review.
