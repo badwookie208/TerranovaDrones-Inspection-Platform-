@@ -451,6 +451,33 @@ class SolarDetection:
     #: non-RTK error without being ambiguous almost everywhere.
     track_id: Optional[str] = None
 
+    #: 🔴 HOW MANY HOT REGIONS THE HEAD FOUND ON THIS MODULE, before the one
+    #: that became this record was chosen.
+    #:
+    #: `_classify_module` keeps `max(dets, key=confidence)` and drops the rest —
+    #: a deliberate decision ("the module is the unit a technician actually
+    #: replaces"), and one that also destroyed the only evidence that could ever
+    #: revisit it. With at most one detection per module, "0 of 51,168 modules
+    #: carry more than one" is a **forced** zero: a module with two genuinely
+    #: separate faults reads identically to one with a single fault, because the
+    #: second was never written down.
+    #:
+    #: ⛔ NOTHING BRANCHES ON THIS. Not the count, not severity, not price, not
+    #: any gate. It is recorded so the question "how often does a module show
+    #: two well-separated hot regions" stops being unanswerable — see
+    #: ``docs/scoping/multiple-faults-per-module-2026-09-10.md``. Acting on it
+    #: is a separate decision that must ship a per-module derate cap with it,
+    #: because derates are summed and nothing caps them today.
+    n_hot_components: Optional[int] = None
+    #: Largest centre-to-centre distance between those regions, in METRES.
+    #: ``None`` when there was only one.
+    #:
+    #: ⚠️ METRES, because the judgement "one fault or two" is made against the
+    #: module's own size (1.0 x 2.0 m). Two components 0.02 m apart are one
+    #: fault; two 0.9 m apart are the case worth investigating. A pixel count
+    #: would need the GSD to interpret.
+    hot_component_gap_m: Optional[float] = None
+
     detection_id: UUID = field(default_factory=uuid4)
     created_at_utc: datetime = field(
         default_factory=lambda: datetime.now(timezone.utc)
@@ -839,6 +866,8 @@ class SolarDetection:
             # never reaches solar_detections.json — present, plausible, and
             # invisible to every consumer.
             "track_id": self.track_id,
+            "n_hot_components": self.n_hot_components,
+            "hot_component_gap_m": self.hot_component_gap_m,
             "crop_grid_version": self.crop_grid_version,
             "inverter_id": self.inverter_id,
             "string_id": self.string_id,

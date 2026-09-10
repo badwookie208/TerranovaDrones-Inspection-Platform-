@@ -604,6 +604,14 @@ class _ModuleVerdict:
     #: says what they are: this is the one piece of the head's geometry that is
     #: safe to keep, because it never claims to be a place.
     defect_bbox_crop_px: Optional[tuple[int, int, int, int]] = None
+    #: 🔴 HOW MANY HOT REGIONS THIS MODULE HAD — the count computed and thrown
+    #: away on every crop of every flight. See
+    #: ``SolarDetection.n_hot_components``.
+    n_hot_components: Optional[int] = None
+    #: Largest centre-to-centre distance between those regions, in METRES.
+    #: ``None`` when there is only one. See
+    #: ``SolarDetection.hot_component_gap_m``.
+    hot_component_gap_m: Optional[float] = None
     #: The module's peak against the OTHER modules in its frame, from
     #: :func:`neighbour_referenced_excess_k`. Recorded on every verdict,
     #: alongside -- never instead of -- the head's intra-crop ``delta_t_c``.
@@ -701,6 +709,47 @@ def _classify_module(
     # module is one defective module; the module is the unit a technician
     # actually replaces, and with no RTK (1–3 m GPS error against a 1.13 m
     # module) sub-module geometry would be precision we do not have.
+    #
+    # ⭐ THAT DECISION STANDS — AND UNTIL 2026-09-10 IT ALSO DESTROYED THE ONLY
+    # EVIDENCE THAT COULD EVER REVISIT IT.
+    #
+    # `dets` is one record per connected component. Keeping `best` and dropping
+    # the rest means the platform emits at most one fault per module, so
+    # "0 of 51,168 modules carry more than one detection" is a FORCED zero: a
+    # module with two genuinely separate faults is indistinguishable from a
+    # module with one, because the second was never written down. The failure
+    # path produces the value that means "fine".
+    #
+    # These two numbers are that evidence, and they cost one pass over a list.
+    # Nothing branches on them: no count, no severity, no price, no gate. They
+    # exist so the question "how often does a module show two well-separated
+    # hot regions" stops being unanswerable. See
+    # docs/scoping/multiple-faults-per-module-2026-09-10.md.
+    #
+    # ⚠️ IN METRES, not pixels or a fraction. The whole judgement is "is this
+    # one fault or two", and that is decided against the module's own size —
+    # 1.0 x 2.0 m. Two components 0.02 m apart are one fault; two 0.9 m apart on
+    # a 1.0 m module are the case the memo is about. A pixel count would need
+    # the GSD to interpret, and the GSD is right here.
+    n_components = len(dets)
+    gap_m: "Optional[float]" = None
+    if n_components > 1:
+        gsd = crop_gsd_m_per_px(crop_arr.shape)
+        centres = []
+        for d in dets:
+            try:
+                c = d.geometry.centroid
+                centres.append((float(c.x), float(c.y)))
+            except Exception:  # noqa: BLE001 - a gap is diagnostic, never load-bearing
+                continue
+        if len(centres) > 1 and gsd:
+            gap_px = max(
+                ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+                for i, (ax, ay) in enumerate(centres)
+                for bx, by in centres[i + 1:]
+            )
+            gap_m = round(gap_px * float(gsd), 4)
+
     best = max(dets, key=lambda d: d.confidence)
     # The winning blob's extent, in the crop's own pixels. Best-effort: a marker
     # is a review aid, so a geometry that will not yield bounds must never cost
@@ -724,6 +773,8 @@ def _classify_module(
         peak_temp_c=best.peak_temp_c,
         baseline_temp_c=best.baseline_temp_c,
         defect_bbox_crop_px=bbox,
+        n_hot_components=n_components,
+        hot_component_gap_m=gap_m,
         # The second reading of the same module, against the rest of its frame
         # rather than against its own interior. Measured +75% on the diode
         # class above the 10 K gate; see the function for why, and for what it
@@ -1380,6 +1431,10 @@ def _detect_per_module(
             # pixels, matching the thumbnails — NOT frame pixels like
             # `pixel_polygon` below, and not geography like `geometry` above.
             defect_bbox_crop_px=verdict.defect_bbox_crop_px,
+            # ⭐ THE MULTIPLICITY INSTRUMENT. Diagnostic only — nothing reads
+            # these to decide anything. See `SolarDetection.n_hot_components`.
+            n_hot_components=verdict.n_hot_components,
+            hot_component_gap_m=verdict.hot_component_gap_m,
             # Which file to open to see the whole frame. Read from the same
             # provenance mapping frame_key comes from, so the pointer and the
             # identity cannot disagree — see source_frame_name_from_provenance

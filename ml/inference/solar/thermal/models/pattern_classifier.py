@@ -357,6 +357,13 @@ def _with_refined_hint(
         # unchanged. Dropping it would make refined detections unmatchable
         # while looking complete — exactly what this field exists to prevent.
         track_id=det.track_id,
+        # ⛔ PRESERVED. Refinement relabels the PATTERN; it does not re-read
+        # the crop, so how many hot regions that crop held and how far apart
+        # they were is unchanged. Dropping them would make the multiplicity
+        # question unanswerable for exactly the refined findings — which are
+        # the diode/multi-cell calls the question is about.
+        n_hot_components=det.n_hot_components,
+        hot_component_gap_m=det.hot_component_gap_m,
         inverter_id=det.inverter_id,
         string_id=det.string_id,
         rgb_thumbnail=det.rgb_thumbnail,

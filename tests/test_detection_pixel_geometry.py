@@ -268,6 +268,10 @@ _REFINE_PRESERVES = {
     # unchanged. `module_id` beside it is FRAME-local and names one
     # observation — both are carried, they answer different questions.
     "track_id",
+    # How many hot regions the crop held, and how far apart. Refinement
+    # relabels the pattern; it does not re-read the crop, so both are
+    # unchanged. Diagnostic only — nothing branches on them.
+    "n_hot_components", "hot_component_gap_m",
     "thermal_thumbnail", "frame_id", "frame_timestamp_utc", "pixel_polygon",
     "frame_hw", "detection_id", "created_at_utc", "affected_module_count",
     "affected_module_count_max",
