@@ -293,10 +293,35 @@ class ReviewItem:
     #: The operator would have re-judged all 30, each save minting a SECOND
     #: record on the same module, and the trainer refuses on exactly that.
     module_id: Optional[str] = None
+    #: 🔴 WHICH PHYSICAL MODULE, across every frame that saw it. `module_id`
+    #: above is FRAME-LOCAL — `sha256(frame)[:12]:r{row}m{index}` — so one
+    #: module produced one queue item PER FRAME, and a reviewer judged the same
+    #: glass several times, at scattered points in the queue, from different
+    #: angles, with no way to know. Measured on block 087: **11 modules were
+    #: confirmed as two different classes that way**, 7 of them the confusable
+    #: `bypass_diode` / `multi_cell_hotspot` pair.
+    track_id: Optional[str] = None
+    #: The OTHER observations of this same module, hottest first — so a
+    #: reviewer decides once, seeing every view, which is what the queue never
+    #: allowed. Each entry carries `detection_id`, `module_id`, `delta_t_c`,
+    #: `source_frame_name` and both crop paths.
+    #:
+    #: ⚠️ A VERDICT ON ANY OF THESE IS A VERDICT ON THIS ITEM. Consumers must
+    #: resolve saved verdicts across them, or a re-run shows an already-judged
+    #: module as unanswered and invites a second, conflicting call — which is
+    #: the defect that produced the 11.
+    observations: list = field(default_factory=list)
     #: Position in the evaluation holdout's DRAW ORDER, 0-based. Set only on a
     #: holdout queue. It is the ordering key there, and the reason the queue
     #: exists: the holdout is the fully-adjudicated PREFIX of the draw, so a
     #: queue that presents the members in any other order cannot advance it.
+    #:
+    #: ⛔ AND IT IS WHY THE HOLDOUT QUEUE IS **NOT** GROUPED BY MODULE. Grouping
+    #: changes membership and renumbers positions, and `capture_holdout_order_
+    #: queue` says in its own words that renumbering "would make the queue
+    #: disagree with the draw about what position 40 means". The holdout has the
+    #: same duplication (567 clusters across 600 members, ρ 0.72) and fixing it
+    #: is a decision about the HOLDOUT, not about this queue.
     draw_position: Optional[int] = None
     # Adjudication verdict — B2 fills these; None = not yet adjudicated.
     verdict: Optional[str] = None          # e.g. "confirmed" / "rejected" / "unsure"
@@ -679,6 +704,84 @@ def _cap_with_scaffold_reservation(items: list, max_items: int) -> tuple[list, i
     return kept, reserved
 
 
+def _group_items_by_module(items: list, enrich: dict,
+                           site_dir: "str | Path") -> list:
+    """Collapse queue items that are the same physical module.
+
+    Keeps the FIRST item of each module in the incoming order — the caller has
+    already sorted by the ranking that decides what a reviewer sees first, so
+    the representative is the best view of that module, not an arbitrary one.
+    Every other view rides along in ``observations``.
+
+    ⚠️ FALLS OPEN. An item whose detection carries no ``track_id`` keys on
+    itself and is never collapsed. Grouping is a convenience for the reviewer;
+    dropping a module because its track is unknown would cost a label.
+
+    ⛔ AND IT NEVER MERGES ACROSS CLASSES. Two items grouped here are the same
+    glass, so one verdict answers both — but the item shown must still be the
+    one the ranking chose, and the siblings are DATA, not a vote.
+    """
+    from pathlib import Path as _Path
+
+    # `solar_detections.json` written before 2026-09-09 has no `track_id`; the
+    # tracks themselves are on disk either way. Same read-time repair as
+    # `backfill_loss_estimates`, and it recomputes nothing.
+    try:
+        from tnv.screening import backfill_track_ids
+
+        backfill_track_ids(enrich, _Path(site_dir))
+    except Exception:  # noqa: BLE001 - grouping is best-effort, labels are not
+        logger.debug("could not backfill track ids for queue grouping",
+                     exc_info=True)
+
+    def _track_of(item) -> "str | None":
+        rec = enrich.get(str(item.detection_id or ""))
+        return (rec or {}).get("track_id")
+
+    def _obs(item) -> dict:
+        rec = enrich.get(str(item.detection_id or "")) or {}
+        return {
+            "detection_id": item.detection_id,
+            "module_id": item.module_id,
+            "delta_t_c": item.delta_t_c,
+            "source_frame_name": rec.get("source_frame_name"),
+            "thermal_thumbnail": item.thermal_thumbnail,
+            "rgb_thumbnail": item.rgb_thumbnail,
+        }
+
+    first: dict = {}
+    out: list = []
+    collapsed = 0
+    for item in items:
+        track = _track_of(item)
+        item.track_id = track
+        if not track:
+            out.append(item)
+            continue
+        keeper = first.get(track)
+        if keeper is None:
+            first[track] = item
+            out.append(item)
+            continue
+        keeper.observations.append(_obs(item))
+        collapsed += 1
+
+    for item in out:
+        if item.observations:
+            item.observations.sort(
+                key=lambda o: -(o.get("delta_t_c") or 0.0))
+
+    if collapsed:
+        logger.info(
+            "review queue: %d item(s) collapsed into %d module(s) — a module "
+            "seen in several frames is now ONE decision, with its other views "
+            "attached. Before this, a reviewer met the same glass repeatedly "
+            "and could not tell; on block 087 that produced 11 modules "
+            "confirmed as two different classes.",
+            collapsed, sum(1 for i in out if i.observations))
+    return out
+
+
 def capture_review_queue(
     site_dir: str | Path,
     *,
@@ -789,6 +892,27 @@ def capture_review_queue(
     items = adjudicable
 
     items.sort(key=queue_sort_key)
+
+    # 🔴 ONE ITEM PER PHYSICAL MODULE — AND THIS RUNS BEFORE THE CAP.
+    #
+    # `module_id` is FRAME-LOCAL, so until 2026-09-10 a module seen in five
+    # frames produced FIVE queue items. A reviewer met the same glass five
+    # times, at scattered points in the queue, from different angles, and had
+    # no way to know. Measured on block 087: 11 modules were confirmed as two
+    # DIFFERENT classes that way — 7 of them `bypass_diode` vs
+    # `multi_cell_hotspot`, which is what one physical fault looks like from
+    # two viewpoints. Those 11 are withheld from the customer document and
+    # cannot be settled by any rule; they need a human to look again.
+    #
+    # ⛔ THIS IS THE ROOT CAUSE, not the withholding. The screening export
+    # deduping by module (#833) stops duplicates reaching a customer; this
+    # stops the contradictory verdicts being created.
+    #
+    # ⭐ BEFORE THE CAP, so the freed slots refill with modules that were being
+    # pushed off the end by repeat views of ones already in the queue — the
+    # same ordering lesson as the screening dedupe.
+    items = _group_items_by_module(items, _index_solar_detections(analysis_dir),
+                                   site_dir)
 
     # Cap to the top-N by |ΔT| so the queue stays hand-adjudicatable, but record the
     # full flagged count first so the cap is visible, not a silent truncation.

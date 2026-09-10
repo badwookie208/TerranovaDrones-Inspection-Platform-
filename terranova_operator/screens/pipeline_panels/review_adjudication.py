@@ -392,6 +392,21 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             rec = saved.get(it.detection_id)
             if rec is None and getattr(it, "module_id", None):
                 rec = _by_mod.get(it.module_id)
+            # 🔴 ...AND ACROSS THE MODULE'S OTHER VIEWS. A queue item is now one
+            # PHYSICAL MODULE carrying every frame that saw it, and a verdict
+            # recorded against any of those views is a verdict on this item.
+            # Without this, grouping would re-create the very defect it exists
+            # to prevent: a module judged through one view would render as
+            # UNANSWERED under another, and the operator would judge it a
+            # second time — which is how block 087 ended up with 11 modules
+            # confirmed as two different classes.
+            if rec is None:
+                for _obs in getattr(it, "observations", None) or []:
+                    rec = saved.get(_obs.get("detection_id"))
+                    if rec is None and _obs.get("module_id"):
+                        rec = _by_mod.get(_obs["module_id"])
+                    if rec is not None:
+                        break
             verdict = rec.get("verdict") if isinstance(rec, dict) else None
             verdict_class = rec.get("verdict_class") if isinstance(rec, dict) else None
             # Only overlay a VALID verdict — a malformed/wrong-typed one (schema drift
@@ -531,7 +546,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         rec = self._pending.get(item.detection_id)
         marker = _VERDICT_MARKER.get(rec["verdict"], "[?]") if rec else "[ ]"
         dt = item.delta_t_c or 0.0
-        return f"{marker}  {item.detection_id[:8]}  ΔT {dt:+.1f}°C"
+        # ⭐ SAY HOW MANY VIEWS THIS ONE DECISION COVERS. A row is now a
+        # physical module rather than a single frame's crop, and a reviewer who
+        # does not know that judges the crop in front of them. The count is
+        # what tells them the call applies to a module seen N ways.
+        n_views = 1 + len(getattr(item, "observations", None) or [])
+        views = f"  ({n_views} views)" if n_views > 1 else ""
+        return f"{marker}  {item.detection_id[:8]}  ΔT {dt:+.1f}°C{views}"
 
     def _refresh_row_for(self, detection_id: str) -> None:
         for row, it in enumerate(self._items):
