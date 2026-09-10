@@ -284,8 +284,16 @@ def rank_confirmed(
     max_fabricated_fraction: Optional[float] = None,
     class_config: Optional[dict] = None,
     zones: "Optional[Sequence]" = None,
+    collect: Optional[dict] = None,
 ) -> list:
     """The top ``top_n`` CONFIRMED findings, most-likely-real first.
+
+    ``collect``, when given, is filled with diagnostics the return value has no
+    room for — currently ``contested_groups``. ⛔ IT IS AN OUT-PARAMETER RATHER
+    THAN A SECOND FUNCTION on purpose: recomputing "which modules are
+    contested" elsewhere would duplicate every gate above it (stage,
+    reject-class, stale-grid, fabrication) and those two definitions would
+    drift. One traversal, one answer.
 
     Ordering is the artifact rejector's score ascending (low = least like an
     artifact). Entries the rejector never scored sort last rather than being
@@ -507,6 +515,36 @@ def rank_confirmed(
             # withheld, named, sent back for re-adjudication.
             _contested_ids.add(_oid)
             contested.append((_det_module(_items[0]), sorted(_classes)))
+            # 🔴 THE FULL GROUP, for the operator who has to settle it.
+            # Naming the module and its two classes says WHAT is unsettled;
+            # re-adjudicating needs every observation, its crops and its ΔT,
+            # because the whole reason these disagree is that the reviewer saw
+            # them one at a time and never side by side. See
+            # `write_contested_worksheet`.
+            if collect is not None:
+                collect.setdefault("contested_groups", []).append({
+                    "key": _oid,
+                    "module_id": _det_module(_items[0]),
+                    "classes": sorted(_classes),
+                    "observations": [
+                        {
+                            "adjudication_id": _i[2],
+                            "verdict_class": _i[3].get("verdict_class"),
+                            "decided_at_utc": _i[3].get("decided_at_utc"),
+                            "module_id": _i[4].get("module_id"),
+                            "delta_t_c": _i[4].get("delta_t_c"),
+                            "artifact_score": _i[4].get("artifact_score"),
+                            "source_frame_name": _i[4].get("source_frame_name"),
+                            "thermal_thumbnail": _i[4].get("thermal_thumbnail"),
+                            "rgb_thumbnail": _i[4].get("rgb_thumbnail"),
+                            "lat": _i[4].get("centroid_lat"),
+                            "lon": _i[4].get("centroid_lon"),
+                        }
+                        for _i in sorted(
+                            _items,
+                            key=lambda x: -(x[4].get("delta_t_c") or 0.0))
+                    ],
+                })
 
     _kept: set = set()
     _collapsed = 0
@@ -1285,6 +1323,169 @@ def _classes_not_screened(class_config: dict, anomalies: dict,
 #: and the screening bundle's whole premise is a third claim strength that
 #: neither name describes. `outbox/` names STATE: staged for egress. It
 #: composes with either.
+#: Where the contested-module worksheet is written. `review_queue/` because it
+#: is an OPERATOR artefact: it names unsettled judgements and must never be
+#: mistaken for something a customer receives.
+CONTESTED_WORKSHEET = "contested-modules.md"
+
+
+def write_contested_worksheet(site_dir: "Path | str", groups: list) -> Path:
+    """Write the re-adjudication worksheet for contested modules.
+
+    🔴 THE CONFLICT IS A QUEUE DEFECT, NOT INSPECTOR ERROR, and the worksheet
+    exists because of that. The review queue keys on `module_id`, which is
+    FRAME-LOCAL — so one physical module appears as several independent queue
+    items, at different points in the queue, showing crops taken from different
+    angles. The reviewer judged each on its merits and **was never shown that
+    they were the same glass.**
+
+    Measured on block 087: 11 modules carry conflicting confirmed classes, and
+    the disagreements are not random — 7 are `bypass_diode` vs
+    `multi_cell_hotspot` (a diode activation warms a whole substring, which is
+    what a multi-cell hotspot looks like) and 4 are `multi_cell` vs
+    `single_cell` (an extent call). Both are confusable pairs, seen from
+    different angles, one at a time.
+
+    ⛔ NOTHING MECHANICAL CAN SETTLE THEM, and this function does not try.
+    Measured on the same 11: a later-verdict-wins rule is inapplicable (0 of 11
+    have differing timestamps on every verdict — `save_adjudications` stamps at
+    SAVE time, so one session writes one instant across everything it touched),
+    and majority vote leaves 6 of 11 tied. Picking by ΔT would be this
+    codebase's own fabrication pattern wearing a heuristic.
+
+    So the worksheet puts every observation of one module on one page, with its
+    crops, and a human settles it.
+    """
+    site_dir = Path(site_dir)
+    # ⛔ The queue's own constant, not a literal. Two modules naming one
+    # directory differently is how `substation_review_queue/` was reported as
+    # `review_queue/` in a platform review.
+    from tnv.review_queue import REVIEW_QUEUE_DIRNAME
+
+    out_dir = site_dir / REVIEW_QUEUE_DIRNAME
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / CONTESTED_WORKSHEET
+
+    lines = [
+        "# Contested modules — re-adjudication worksheet",
+        "",
+        "⛔ **OPERATOR ARTEFACT. NOT FOR A CUSTOMER.** Every module below is "
+        "withheld from the screening export until it is settled.",
+        "",
+        "Each of these is ONE physical module that was confirmed as two "
+        "different classes on different passes. That is not an inspector "
+        "mistake: the review queue shows one crop at a time, keyed by a "
+        "frame-local id, so the same module came up several times as separate "
+        "items and there was no way to see they were the same glass.",
+        "",
+        "Open the crops for a module side by side, decide one class, then:",
+        "",
+        "```",
+        "python -m tnv screening <site_dir> --resolve <module-key>=<class>",
+        "```",
+        "",
+        "%d module(s) to settle." % len(groups),
+        "",
+    ]
+    for n, g in enumerate(groups, 1):
+        lines += [
+            "---",
+            "",
+            "## %d. %s" % (n, " vs ".join(g["classes"])),
+            "",
+            "* Module key: `%s`" % g["key"],
+            "* Observations: %d" % len(g["observations"]),
+            "",
+        ]
+        for obs in g["observations"]:
+            dt = obs.get("delta_t_c")
+            lines.append(
+                "* **%s** — %s, frame `%s`%s"
+                % (obs.get("verdict_class") or "?",
+                   ("%.1f K" % dt) if dt is not None else "no ΔT",
+                   obs.get("source_frame_name") or "?",
+                   (", decided %s" % obs["decided_at_utc"])
+                   if obs.get("decided_at_utc") else ""))
+            for kind in ("thermal_thumbnail", "rgb_thumbnail"):
+                rel = obs.get(kind)
+                if rel:
+                    lines.append("    * %s: `analysis/%s`"
+                                 % (kind.split("_")[0], rel))
+        lines.append("")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    logger.info("wrote %s (%d contested module(s))", path, len(groups))
+    return path
+
+
+def resolve_contested_module(site_dir: "Path | str", module_key: str,
+                             verdict_class: str) -> int:
+    """Settle one contested module: one class across all its observations.
+
+    ⭐ THIS IS THE OPERATION THE DATA MODEL SHOULD ALWAYS HAVE HAD. A human
+    judges a MODULE, and the platform stored that judgement per OBSERVATION —
+    so settling a module means writing the same class onto every confirmed
+    verdict that lands on it.
+
+    ⚠️ `superseded_verdict_class` records what each one said before. A changed
+    human judgement is a fact about the corpus and must not vanish silently —
+    the same rule `_merge_onto_existing_module_records` follows for verdicts.
+
+    ⛔ IT ONLY EVER REWRITES `verdict_class`, never `verdict`. Nothing here has
+    standing to turn a rejection into a confirmation.
+
+    Returns the number of verdicts updated. Raises `ScreeningClaimError` if the
+    key matches nothing or the class is not one the config defines — a typo
+    that silently updated zero records would read exactly like success.
+    """
+    site_dir = Path(site_dir)
+    classes = _load_class_config()
+    if classes and verdict_class not in classes:
+        raise ScreeningClaimError(
+            "%r is not a class in config/iec_thresholds.toml. Known: %s"
+            % (verdict_class, ", ".join(sorted(classes))))
+
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    analysis = site_dir / "analysis"
+    detections = {r["detection_id"]: r for r in json.loads(
+        (analysis / "solar_detections.json").read_text(encoding="utf-8"))}
+    backfill_track_ids(detections, site_dir)
+    by_module = {}
+    for r in detections.values():
+        m = r.get("module_id")
+        if m:
+            by_module[m] = None if m in by_module else r
+
+    adjudications = dict(load_adjudications(site_dir) or {})
+    changed = 0
+    for did, rec in adjudications.items():
+        if not isinstance(rec, dict) or rec.get("verdict") != "confirmed":
+            continue
+        det = detections.get(did) or by_module.get(str(rec.get("module_id") or ""))
+        if det is None or _dedupe_key(det) != module_key:
+            continue
+        was = rec.get("verdict_class")
+        if was == verdict_class:
+            continue
+        rec = dict(rec)
+        rec["verdict_class"] = verdict_class
+        if was:
+            rec["superseded_verdict_class"] = was
+        adjudications[did] = rec
+        changed += 1
+
+    if changed == 0:
+        raise ScreeningClaimError(
+            "no confirmed verdict on this site resolves to module key %r, so "
+            "nothing was changed. Re-run `--contested` for the current keys."
+            % module_key)
+
+    save_adjudications(site_dir, adjudications)
+    logger.info("settled %s as %r across %d observation(s)",
+                module_key, verdict_class, changed)
+    return changed
+
+
 def _dedupe_key(det: dict) -> "str | None":
     """What "the same finding" means here: a MODULE, not an observation.
 
@@ -1601,9 +1802,44 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
     ap.add_argument("--max-fabricated-fraction", type=float, default=None,
                     help=("drop entries whose module crop was more than this "
                           "fraction invented by the warp's edge smear"))
+    ap.add_argument(
+        "--contested", action="store_true",
+        help=("write review_queue/contested-modules.md: the modules confirmed "
+              "as two different classes on different passes, each with all of "
+              "its observations and crops so one call can be made. They are "
+              "withheld from the export until settled."))
+    ap.add_argument(
+        "--resolve", action="append", metavar="KEY=CLASS", default=None,
+        help=("settle one contested module: write CLASS onto every confirmed "
+              "verdict on it, recording what each replaced. Repeatable. Take "
+              "KEY from --contested."))
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     site_dir = args.site_dir
+
+    if args.resolve:
+        # ⛔ SETTLES VERDICTS AND STOPS. It writes human judgement; rebuilding a
+        # deliverable in the same breath would hide which of the two happened
+        # if either went wrong.
+        total = 0
+        for pair in args.resolve:
+            key, _, klass = str(pair).partition("=")
+            if not key.strip() or not klass.strip():
+                print("tnv screening --resolve: expected KEY=CLASS, got %r"
+                      % pair, file=sys.stderr)
+                return 2
+            try:
+                n = resolve_contested_module(site_dir, key.strip(),
+                                             klass.strip())
+            except ScreeningClaimError as exc:
+                print("tnv screening --resolve: %s" % exc, file=sys.stderr)
+                return 3
+            print("settled %s as %s across %d observation(s)"
+                  % (key.strip(), klass.strip(), n))
+            total += n
+        print("tnv screening: %d verdict(s) updated. Re-run the export to "
+              "rebuild the document." % total)
+        return 0
 
     if args.package:
         # ⛔ PACKAGING IS NOT BUILDING. `--package` stages what is already
@@ -1745,13 +1981,31 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
     if zones:
         logger.info("as-built topology loaded: %d circuit(s); findings will "
                     "carry a navigable circuit address", len(zones))
+    _collected: dict = {}
     entries = rank_confirmed(
         adjudications, detections, anomalies,
         top_n=args.top_n,
         max_fabricated_fraction=args.max_fabricated_fraction,
         class_config=classes,
         zones=zones,
+        collect=_collected,
     )
+
+    if args.contested:
+        # ⛔ WRITES THE WORKSHEET AND STOPS. `--contested` is a question about
+        # what is unsettled, not a request to rebuild a deliverable — and
+        # rebuilding one while the operator is still deciding would put a bundle
+        # on disk that the next command silently packages.
+        groups = _collected.get("contested_groups") or []
+        if not groups:
+            print("tnv screening: no contested modules — every confirmed "
+                  "module carries one class.")
+            return 0
+        path = write_contested_worksheet(site_dir, groups)
+        print("tnv screening: wrote %s (%d contested module(s))"
+              % (path, len(groups)))
+        return 0
+
     if not entries:
         # ⚠️ NOT an error, and NOT rendered as a clean bill. Nothing was
         # confirmed that is eligible; that is a statement about how much review
