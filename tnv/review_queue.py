@@ -57,8 +57,12 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 #:
 #:   verdict            1532   verdict_class      1532
 #:   module_id          1529   crop_grid_version  1507
-#:   rejection_reason    991   decided_at_utc      304
-#:   superseded_verdict    1   notes                 1
+#:   rejection_reason    991   decided_at_utc      314
+#:   superseded_verdict_class 10   superseded_verdict    1
+#:   notes                 1
+#:
+#: ⭐ `superseded_verdict_class` records what a class was BEFORE a contested
+#: module was settled (`tnv.screening.resolve_contested_module`).
 #:
 #: ⭐ FROM 2026-09-09 a save also stamps the FINDING LOCATOR — `track_id`,
 #: `lat`, `lon` and `asset_address` (see `LOCATOR_FIELDS` and

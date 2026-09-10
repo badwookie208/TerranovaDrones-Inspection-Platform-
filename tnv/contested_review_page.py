@@ -61,6 +61,8 @@ color:var(--warm);text-align:center;padding:4px}
 .cls{display:inline-block;font-size:11.5px;font-weight:600;padding:2px 7px;
 border-radius:99px;margin-bottom:5px}
 .dt{font-variant-numeric:tabular-nums;color:var(--ink)}
+.sig{margin-top:16px;padding:12px 14px;background:#241d1a;border:1px solid var(--edge);border-radius:8px;font-size:12.5px;color:var(--muted);line-height:1.5}
+.sig p{margin:0 0 6px}.sig p:last-child{margin:0}.sig b{color:var(--ink)}
 .choose{margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)}
 .choose p{margin:0 0 10px;font-size:13px;color:var(--muted)}
 .opts{display:flex;flex-wrap:wrap;gap:10px}
@@ -107,6 +109,29 @@ document.querySelectorAll('button[data-cmd]').forEach(function(b){
   });
 });
 """
+
+
+#: One substring on this module geometry (2.008 m long axis / 3). The number a
+#: `bypass_diode` call has to clear — see `config/iec_thresholds.toml`.
+_SUBSTRING_M = 0.67
+
+
+def _class_signatures() -> dict:
+    """`{class_slug -> signature}` from the class config, or `{}`.
+
+    ⛔ READ FROM THE CONFIG, never restated here. The criterion lives with the
+    class that carries the derate; a second copy in the review UI is how the
+    reviewer and the pricing come to disagree.
+    """
+    try:
+        from tnv.screening import _load_class_config
+
+        return {k: str(v.get("signature") or "")
+                for k, v in (_load_class_config() or {}).items()
+                if v.get("signature")}
+    except Exception:  # noqa: BLE001 - the page is worth having without it
+        logger.debug("class signatures unavailable", exc_info=True)
+        return {}
 
 
 def _data_uri(path: Path) -> str:
@@ -183,13 +208,30 @@ def write_contested_review_page(site_dir: "Path | str", groups: list) -> Path:
                            if src else
                            "<div class='gone'>%s crop<br>missing</div>" % label)
             out.append("</div>")
-            out.append("<div class='cap'><span class='dt'>%s</span><br>%s</div>"
+            # ⭐ THE SHAPE TEST, printed per view. The whole diode-vs-hotspot
+            # decision is "does the warm region span a substring", and a
+            # reviewer cannot apply that from a picture alone at this scale.
+            ext = o.get("defect_extent_m")
+            ext_txt = ("extent %.2f m" % ext) if ext is not None else "extent n/a"
+            if ext is not None:
+                ext_txt += " (1/3 = %.2f m)" % _SUBSTRING_M
+            out.append("<div class='cap'><span class='dt'>%s &middot; %s</span>"
+                       "<br>%s</div>"
                        % (("&Delta;T %.1f K" % dt) if dt is not None
                           else "no &Delta;T",
+                          _html.escape(ext_txt),
                           _html.escape(str(o.get("source_frame_name") or "?"))))
             out.append("</div>")
         out.append("</div>")
 
+        sigs = _class_signatures()
+        shown = [c for c in classes if sigs.get(c)]
+        if shown:
+            out.append("<div class='sig'>")
+            for c in shown:
+                out.append("<p><b>%s</b> &mdash; %s</p>"
+                           % (_html.escape(c), _html.escape(sigs[c])))
+            out.append("</div>")
         out.append("<div class='choose'><p>Settle it as:</p><div class='opts'>")
         for c in classes:
             cmd = ("python -m tnv screening %s --resolve %s=%s"

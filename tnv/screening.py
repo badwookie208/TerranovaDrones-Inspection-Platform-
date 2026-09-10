@@ -539,6 +539,13 @@ def rank_confirmed(
                             "rgb_thumbnail": _i[4].get("rgb_thumbnail"),
                             "lat": _i[4].get("centroid_lat"),
                             "lon": _i[4].get("centroid_lon"),
+                            # ⭐ THE SHAPE TEST, per view. A diode takes out one
+                            # SUBSTRING (~0.67 m here); a hotspot is a spot. The
+                            # reviewer could not apply that criterion without
+                            # the number, and the number was already on the
+                            # record with nothing reading it.
+                            "defect_extent_m": defect_extent_m(_i[4]),
+                            "n_hot_components": _i[4].get("n_hot_components"),
                         }
                         for _i in sorted(
                             _items,
@@ -1484,6 +1491,39 @@ def resolve_contested_module(site_dir: "Path | str", module_key: str,
     logger.info("settled %s as %r across %d observation(s)",
                 module_key, verdict_class, changed)
     return changed
+
+
+def defect_extent_m(det: dict) -> "float | None":
+    """How long the localised defect is, in METRES. ``None`` when unmeasured.
+
+    🔴 THE NUMBER THAT DECIDES `bypass_diode` vs `multi_cell_hotspot`, and it
+    was on the record all along with nothing reading it. A conducting bypass
+    diode takes out one SUBSTRING, so its signature is a band of about a third
+    of the module — 0.67 m on this geometry — while a hotspot is a spot.
+
+    ⭐ MEASURED 2026-09-10 across every site: the 31 findings labelled
+    `bypass_diode` have a median extent of 0.33 m, only 29% reach one
+    substring, and `multi_cell_hotspot` reaches it 77% of the time. On extent
+    alone the two labels look close to inverted.
+
+    ⚠️ IT MEASURES THE WINNING COMPONENT, not the whole warm region. If a diode
+    warms a substring and the head localises only the hottest cell inside it,
+    this reads small for a real diode fault. So it INFORMS the call and must
+    never make it — which is why nothing here gates on it.
+    """
+    bb = det.get("defect_bbox_crop_px")
+    if not bb or len(bb) != 4:
+        return None
+    try:
+        from ml.inference.solar.thermal.module_crops import crop_gsd_m_per_px
+
+        x0, y0, x1, y1 = (float(v) for v in bb)
+        # A crop is square and the head works in its pixels; 256 is the
+        # training geometry every one of them is cut to.
+        gsd = crop_gsd_m_per_px((256, 256))
+        return round(max(x1 - x0, y1 - y0) * float(gsd), 3)
+    except Exception:  # noqa: BLE001 - a review aid, never load-bearing
+        return None
 
 
 def _dedupe_key(det: dict) -> "str | None":
