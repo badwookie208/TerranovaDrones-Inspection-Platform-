@@ -234,3 +234,129 @@ def test_the_class_config_still_drives_pricing_unchanged():
     assert c["delta_t_c_min"] == 15.0
     assert c["delta_t_c_max"] == 30.0
     assert c["severity"] == "High"
+
+
+# --------------------------------------------------------------------------
+# Re-reviewing a whole class against a criterion written after the labels
+# --------------------------------------------------------------------------
+
+_MV = "hotspot_unet-0.4.0-candidate"
+
+
+def _diode_world():
+    adj = {
+        "small": {"verdict": "confirmed", "verdict_class": "bypass_diode"},
+        "big": {"verdict": "confirmed", "verdict_class": "bypass_diode"},
+        "other": {"verdict": "confirmed", "verdict_class": "multi_cell_hotspot"},
+        "gone": {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                 "module_id": "absent:r0m0"},
+    }
+    dets = {
+        "small": {"detection_id": "small", "track_id": "trk:S", "module_id": "f0:r0m0",
+                  "artifact_score": 0.01, "delta_t_c": 8.8, "model_version": _MV,
+                  "defect_bbox_crop_px": [0, 0, 30, 12]},
+        "big": {"detection_id": "big", "track_id": "trk:B", "module_id": "f0:r1m0",
+                "artifact_score": 0.02, "delta_t_c": 19.0, "model_version": _MV,
+                "defect_bbox_crop_px": [0, 0, 140, 20]},
+        "other": {"detection_id": "other", "track_id": "trk:O", "module_id": "f0:r2m0",
+                  "artifact_score": 0.03, "delta_t_c": 12.0, "model_version": _MV,
+                  "defect_bbox_crop_px": [0, 0, 40, 20]},
+    }
+    return adj, dets
+
+
+def test_it_selects_only_the_class_asked_for():
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    g = class_review_groups(adj, dets, "bypass_diode")
+    assert {x["key"] for x in g} == {"trk:S", "trk:B"}
+
+
+def test_findings_that_clear_the_bar_are_included_too():
+    """⛔ THE CONTROL. Showing only the failures would make the page an
+    accusation rather than a review — and clearing an extent threshold is not
+    by itself a diode."""
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    keys = {x["key"] for x in class_review_groups(adj, dets, "bypass_diode")}
+    assert "trk:B" in keys, "the finding that spans a substring was hidden"
+
+
+def test_smallest_extent_comes_first():
+    """The ones least like their own class definition are the ones to look at
+    first."""
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    g = class_review_groups(adj, dets, "bypass_diode")
+    assert g[0]["key"] == "trk:S"
+
+
+def test_the_alternatives_offered_are_the_ones_the_criterion_names():
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    g = class_review_groups(adj, dets, "bypass_diode")
+    assert g[0]["classes"][0] == "bypass_diode"
+    assert set(g[0]["classes"][1:]) == {"multi_cell_hotspot",
+                                        "single_cell_hotspot"}
+
+
+def test_an_unjoinable_verdict_is_omitted_and_announced(caplog):
+    """⚠️ There is no crop to look at, so it cannot be reviewed — but a quiet
+    omission would shrink the set without saying so."""
+    import logging
+
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    with caplog.at_level(logging.WARNING, logger="tnv.screening"):
+        g = class_review_groups(adj, dets, "bypass_diode")
+    assert "gone" not in {o["adjudication_id"]
+                          for x in g for o in x["observations"]}
+    assert "do not join" in caplog.text
+
+
+def test_the_page_flags_what_misses_the_bar_without_deciding(tmp_path):
+    """⛔ FLAGS, NEVER DECIDES. The extent measures the winning component, so a
+    real diode whose hottest cell was localised reads short."""
+    from tnv.contested_review_page import write_contested_review_page
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    g = class_review_groups(adj, dets, "bypass_diode")
+    body = write_contested_review_page(tmp_path, g,
+                                       heading="bypass_diode").read_text(
+        encoding="utf-8")
+    assert "Re-review" in body
+    assert body.count("class='flag'") == 1, (
+        "expected exactly the one finding under the substring bar to flag")
+    assert "not a suggestion that anything is wrong" in body
+
+
+def test_a_class_review_gets_its_own_file(tmp_path):
+    """⛔ Writing it to `contested-modules.html` would silently clobber the
+    contested worksheet — two different questions, one of them blocking a
+    deliverable."""
+    from tnv.contested_review_page import (
+        CONTESTED_REVIEW_PAGE,
+        write_contested_review_page,
+    )
+    from tnv.screening import class_review_groups
+
+    adj, dets = _diode_world()
+    g = class_review_groups(adj, dets, "bypass_diode")
+    p = write_contested_review_page(tmp_path, g, heading="bypass_diode")
+    assert p.name == "review-bypass_diode.html"
+    assert p.name != CONTESTED_REVIEW_PAGE
+
+
+def test_an_unknown_class_refuses_at_the_cli():
+    import inspect
+
+    from tnv import screening
+
+    src = inspect.getsource(screening.cli)
+    assert "is not a class in" in src

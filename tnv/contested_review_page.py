@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import html as _html
+import re
 import logging
 from pathlib import Path
 
@@ -61,6 +62,7 @@ color:var(--warm);text-align:center;padding:4px}
 .cls{display:inline-block;font-size:11.5px;font-weight:600;padding:2px 7px;
 border-radius:99px;margin-bottom:5px}
 .dt{font-variant-numeric:tabular-nums;color:var(--ink)}
+.flag{font-size:11.5px;font-weight:600;color:var(--warm);background:#3a2418;border-radius:99px;padding:2px 8px}
 .sig{margin-top:16px;padding:12px 14px;background:#241d1a;border:1px solid var(--edge);border-radius:8px;font-size:12.5px;color:var(--muted);line-height:1.5}
 .sig p{margin:0 0 6px}.sig p:last-child{margin:0}.sig b{color:var(--ink)}
 .choose{margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)}
@@ -149,7 +151,8 @@ def _data_uri(path: Path) -> str:
         return ""
 
 
-def write_contested_review_page(site_dir: "Path | str", groups: list) -> Path:
+def write_contested_review_page(site_dir: "Path | str", groups: list,
+                               *, heading: "str | None" = None) -> Path:
     """Write the reviewable page. Returns its path.
 
     ``groups`` is ``rank_confirmed``'s ``collect["contested_groups"]``.
@@ -158,24 +161,39 @@ def write_contested_review_page(site_dir: "Path | str", groups: list) -> Path:
 
     site_dir = Path(site_dir)
     analysis = site_dir / "analysis"
+    # ⚠️ The same renderer serves two questions: "these two labels disagree"
+    # and "this class's criterion was written down after the labels were". The
+    # page must not tell a reviewer the second is the first.
+    review = bool(heading)
     site_name = _html.escape(site_dir.name)
     posix = _html.escape(site_dir.as_posix())
 
     out: list = [
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
         "<meta name='viewport' content='width=device-width,initial-scale=1'>",
-        "<title>Contested modules &mdash; %s</title>" % site_name,
+        "<title>%s &mdash; %s</title>"
+        % (_html.escape(heading) if review else "Contested modules", site_name),
         "<style>%s</style></head><body>" % _CSS,
-        "<header><h1>Contested modules &mdash; %s</h1>" % site_name,
+        "<header><h1>%s &mdash; %s</h1>"
+        % (("Re-review: %s" % _html.escape(heading)) if review
+           else "Contested modules", site_name),
         "<div class='warn'>Operator worksheet &middot; not for a customer "
-        "&middot; %d to settle</div></header>" % len(groups),
+        "&middot; %d module(s)</div></header>" % len(groups),
         "<main>",
-        "<p class='intro'>Each block below is <strong>one physical module</strong>"
-        " that was confirmed as two different classes on different passes. That "
-        "is not an inspector mistake &mdash; the review queue showed one crop at "
-        "a time, keyed by a frame-local id, so the same module came up as "
-        "separate items and there was no way to see it was the same glass. "
-        "Compare the views, pick one class, copy the command.</p>",
+        ("<p class='intro'>Every module below is currently labelled "
+         "<strong>%s</strong>. That class's shape test was written down on "
+         "2026-09-10, after these were labelled &mdash; so this is a re-check "
+         "against a criterion that did not exist at the time, not a suggestion "
+         "that anything is wrong. The measured extent is printed under each "
+         "crop; the class definitions are below the views. Sorted smallest "
+         "extent first.</p>" % _html.escape(heading)) if review else
+        ("<p class='intro'>Each block below is <strong>one physical module"
+         "</strong> that was confirmed as two different classes on different "
+         "passes. That is not an inspector mistake &mdash; the review queue "
+         "showed one crop at a time, keyed by a frame-local id, so the same "
+         "module came up as separate items and there was no way to see it was "
+         "the same glass. Compare the views, pick one class, copy the "
+         "command.</p>"),
     ]
 
     for n, g in enumerate(groups, 1):
@@ -188,8 +206,18 @@ def write_contested_review_page(site_dir: "Path | str", groups: list) -> Path:
             counts[k] = counts.get(k, 0) + 1
 
         out.append("<section class='mod'>")
-        out.append("<h2>%d of %d &nbsp;&middot;&nbsp; %s</h2>"
-                   % (n, len(groups), _html.escape(" vs ".join(classes))))
+        head_txt = (("currently %s" % classes[0]) if review
+                    else " vs ".join(classes))
+        ext0 = g["observations"][0].get("defect_extent_m") if g["observations"] else None
+        flag = ""
+        if review and ext0 is not None and ext0 < _SUBSTRING_M:
+            # ⛔ FLAGS, does not decide. The extent measures the winning
+            # component, so a real diode whose hottest cell was localised reads
+            # short. It is a prompt to look, never a verdict.
+            flag = (" &nbsp;<span class='flag'>extent %.2f m &lt; %.2f m</span>"
+                    % (ext0, _SUBSTRING_M))
+        out.append("<h2>%d of %d &nbsp;&middot;&nbsp; %s%s</h2>"
+                   % (n, len(groups), _html.escape(head_txt), flag))
         out.append("<div class='key mono'>%s</div>" % _html.escape(g["key"]))
 
         out.append("<div class='views'>")
@@ -257,7 +285,12 @@ def write_contested_review_page(site_dir: "Path | str", groups: list) -> Path:
 
     out_dir = site_dir / REVIEW_QUEUE_DIRNAME
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / CONTESTED_REVIEW_PAGE
+    # ⛔ A CLASS RE-REVIEW GETS ITS OWN FILE. Writing both to
+    # `contested-modules.html` would silently clobber the contested worksheet —
+    # two different questions, one of which is blocking a deliverable.
+    path = out_dir / (("review-%s.html" % re.sub(r"[^a-z0-9_]+", "-",
+                                                 heading.lower()))
+                      if review else CONTESTED_REVIEW_PAGE)
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
     logger.info("wrote %s (%.1f MB, %d module(s))",
                 path, path.stat().st_size / 1e6, len(groups))
