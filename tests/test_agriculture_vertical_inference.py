@@ -130,13 +130,34 @@ def test_an_explicit_vertical_still_wins():
 # It reaches the audit record
 # --------------------------------------------------------------------------
 
-def test_ship_uses_the_inference_for_its_domain_label():
+def test_ship_uses_the_shared_resolver_for_its_domain_label():
     """Source-level correctness is not the deliverable: `ship()` has to be the
-    thing that calls it, or the audit record keeps saying `solar`."""
+    thing that calls it, or the audit record keeps saying `solar`.
+
+    ⚠️ REWRITTEN 2026-09-10. This asserted `"domain=vertical" in src`, an
+    inline expression that `tnv screening --package` then grew its own subtly
+    different copy of — dropping the `or "solar"` tail and stamping
+    `domain: "platform"` on a solar site. The expression is now one shared
+    function, so this checks the CALL and the behaviour instead of the text.
+    """
     import inspect
 
     from tnv.delivery import ship as ship_mod
+    from tnv.delivery.sensitivity import resolve_domain_for_site
 
-    src = inspect.getsource(ship_mod.ship)
-    assert "infer_vertical_from_structure" in src
-    assert "domain=vertical" in src
+    assert "domain=resolve_domain_for_site(site)" in inspect.getsource(
+        ship_mod.ship)
+
+    # ...and the resolver answers correctly for every vertical it may see.
+    assert resolve_domain_for_site({"agriculture": {}}) == "agriculture"
+    assert resolve_domain_for_site({"substation": {}}) == "substation"
+    assert resolve_domain_for_site({"methane": {}}) == "methane"
+    # ⛔ The default, and the reason it is not `platform`: solar is the
+    # overwhelming majority and `_STRUCTURAL_VERTICAL_MARKERS` deliberately
+    # declines to infer it.
+    assert resolve_domain_for_site({"loss_model": {}}) == "solar"
+    # An explicit vertical outranks the structure.
+    assert resolve_domain_for_site(
+        {"identity": {"vertical": "substation"}, "loss_model": {}}) == "substation"
+    # An unrecognised vertical is `platform`, never passed through.
+    assert resolve_domain_for_site({"identity": {"vertical": "wind"}}) == "platform"

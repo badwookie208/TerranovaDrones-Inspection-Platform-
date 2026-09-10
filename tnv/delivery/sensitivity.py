@@ -83,6 +83,41 @@ def infer_vertical_from_structure(site_cfg: dict) -> str | None:
     return None
 
 
+#: The domains an audit record may name. Anything else is `"platform"`.
+AUDIT_DOMAINS: frozenset = frozenset(
+    {"solar", "substation", "methane", "agriculture"})
+
+
+def resolve_domain_for_site(site_cfg: dict) -> str:
+    """The `domain` label for an audit record about this site.
+
+    Precedence, identical to what :func:`tnv.delivery.ship.ship` has always
+    done: an explicit ``[identity].vertical``, then structural inference, then
+    ``"solar"`` — the platform's overwhelming majority case and the one
+    :data:`_STRUCTURAL_VERTICAL_MARKERS` deliberately declines to infer,
+    because a solar marker would widen the blast radius of a wrong inference
+    in the direction that matters.
+
+    🔴 EXTRACTED 2026-09-10 BECAUSE A SECOND EGRESS PATH GREW ITS OWN COPY.
+    `tnv screening --package` originally hardcoded ``domain="solar"`` (#810's
+    defect, on a path #810 did not touch). Replacing that with a fresh
+    inference produced ``domain: "platform"`` on a solar site — *less* accurate
+    than the hardcode it replaced — because the inference alone returns None
+    for solar by design, and the new code lacked the ``or "solar"`` tail that
+    `ship()` has always had.
+
+    ⛔ Two components naming one concept differently, with nothing checking
+    they agree — the same shape as the delivery-method mapping (#825) and the
+    class-slug vocabulary (#816). One function now, used by both.
+    """
+    identity = site_cfg.get("identity") if isinstance(site_cfg, dict) else None
+    vertical = ""
+    if isinstance(identity, dict):
+        vertical = str(identity.get("vertical") or "").strip()
+    vertical = vertical or infer_vertical_from_structure(site_cfg) or "solar"
+    return vertical if vertical in AUDIT_DOMAINS else "platform"
+
+
 def resolve_sensitivity_class_for_site(site_cfg: dict) -> str:
     """Resolve sensitivity_class from parsed `site.toml` data.
 

@@ -80,6 +80,7 @@ from tnv.delivery.email import EmailResult, send_email
 from tnv.delivery.s3_link import UploadResult, upload_and_sign
 from tnv.delivery.sensitivity import (
     infer_vertical_from_structure,
+    resolve_domain_for_site,
     resolve_sensitivity_class_for_site,
 )
 from tnv.delivery.saas import (
@@ -538,7 +539,10 @@ def ship(
         tenant_id=customer_slug,
         site_id=site_id,
         mission_id=mission_id,
-        domain=vertical if vertical in {"methane", "solar", "substation", "agriculture"} else "platform",
+        # ⛔ ONE RESOLVER, shared with `tnv screening --package`. This was an
+        # inline expression and the second egress path grew its own, subtly
+        # different, copy. See `resolve_domain_for_site`.
+        domain=resolve_domain_for_site(site),
         actor=actor,
         details={
             "deliverable_path": str(primary_artifact),
