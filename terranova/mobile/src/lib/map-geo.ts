@@ -2,11 +2,30 @@
  * import is a type, erased at runtime), so these are unit-testable on plain
  * Node. Mapbox uses [longitude, latitude] order — easy to get backwards. */
 
-import type { MapDefect } from '@/lib/db/sync';
+import type { MapDefect, SiteDefect } from '@/lib/db/sync';
 
 export interface LngLatBounds {
   ne: [number, number]; // [maxLng, maxLat]
   sw: [number, number]; // [minLng, minLat]
+}
+
+/** The subset of `defects` the map can place.
+ *
+ * ⛔ ONE filter, used by the map source and by the count that declares the
+ * shortfall. When the filter and the count are two expressions they drift, and
+ * the screen says "0 not on map" beside an empty map.
+ *
+ * 🔴 `getSiteDefects` used to do this skip itself, silently, on the single
+ * array that fed BOTH the map and the faults list — so an un-placeable defect
+ * was invisible twice while the header counted it anyway. */
+export function mappableDefects(defects: SiteDefect[]): MapDefect[] {
+  return defects.filter(
+    (d): d is MapDefect =>
+      typeof d.lat === 'number' &&
+      Number.isFinite(d.lat) &&
+      typeof d.lng === 'number' &&
+      Number.isFinite(d.lng),
+  );
 }
 
 /** A defect FeatureCollection for a ShapeSource. `severity` rides along as a
@@ -14,6 +33,7 @@ export interface LngLatBounds {
 export function defectsToGeoJSON(
   defects: MapDefect[],
 ): GeoJSON.FeatureCollection {
+  assertPlaceable(defects);
   return {
     type: 'FeatureCollection',
     features: defects.map((d) => ({
@@ -23,6 +43,21 @@ export function defectsToGeoJSON(
       geometry: { type: 'Point', coordinates: [d.lng, d.lat] },
     })),
   };
+}
+
+/** ⛔ REFUSE a defect with no usable coordinate instead of emitting
+ *  `[null, null]`, which MapLibre drops without a word — the pin count would
+ *  then silently disagree with whatever the screen said. Callers must filter
+ *  with `mappableDefects` first; this is the assertion that they did. */
+function assertPlaceable(defects: MapDefect[]): void {
+  for (const d of defects) {
+    if (!Number.isFinite(d.lat) || !Number.isFinite(d.lng)) {
+      throw new Error(
+        `defect ${d.id} has no usable coordinate (lat=${d.lat}, lng=${d.lng}); ` +
+          'filter with mappableDefects() before building the map source',
+      );
+    }
+  }
 }
 
 /** Bounding box over lng/lat points, for framing the camera. Assumes ≥1 point;

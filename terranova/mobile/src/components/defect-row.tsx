@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { MapDefect } from '@/lib/db/sync';
+import type { SiteDefect } from '@/lib/db/sync';
 import { distanceMeters, formatDistance, type LatLng } from '@/lib/nav';
 import { severityColor, severityLabel } from '@/lib/severity';
 
@@ -11,15 +11,24 @@ export function DefectRow({
   userLocation,
   onPress,
 }: {
-  defect: MapDefect;
+  defect: SiteDefect;
   userLocation?: LatLng | null;
   onPress: () => void;
 }) {
-  const dist = userLocation
-    ? formatDistance(
-        distanceMeters(userLocation, { lat: defect.lat, lng: defect.lng }),
-      )
-    : null;
+  // ⚠️ BOTH conditions. A defect with no coordinate has no distance-to-you —
+  // and `distanceMeters` with a null lat would return a number anyway
+  // (`null` coerces to 0), putting the fault several thousand km away and
+  // printing it as though it were measured.
+  const placeable = Number.isFinite(defect.lat) && Number.isFinite(defect.lng);
+  const dist =
+    userLocation && placeable
+      ? formatDistance(
+          distanceMeters(userLocation, {
+            lat: defect.lat as number,
+            lng: defect.lng as number,
+          }),
+        )
+      : null;
   const resolved = defect.status === 'resolved';
 
   return (
@@ -32,6 +41,7 @@ export function DefectRow({
         <Text style={styles.sub}>
           {resolved ? '✓ resolved' : defect.status}
           {dist ? ` · ${dist}` : ''}
+          {placeable ? '' : ' · no location'}
         </Text>
       </View>
       <Text style={styles.chevron}>›</Text>

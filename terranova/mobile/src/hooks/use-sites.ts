@@ -8,7 +8,7 @@ import {
   getSiteDetail,
   syncAssignedSites,
   syncSite,
-  type MapDefect,
+  type SiteDefect,
   type MirrorSite,
   type SiteDetail,
 } from '@/lib/db/sync';
@@ -74,7 +74,7 @@ export function useSiteDetail(siteId: string) {
   const [detail, setDetail] = useState<SiteDetail | null>(() =>
     getSiteDetail(siteId),
   );
-  const [defects, setDefects] = useState<MapDefect[]>(() =>
+  const [defects, setDefects] = useState<SiteDefect[]>(() =>
     getSiteDefects(siteId),
   );
   const [syncing, setSyncing] = useState(false);
