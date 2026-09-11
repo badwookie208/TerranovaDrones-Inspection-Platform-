@@ -7,6 +7,7 @@ import { SEVERITY_RGBA, clampSeverity } from '@/lib/severity-colors';
 import { loadMapState, saveMapState } from '@/lib/map-state';
 import type { DefectRead } from '@/hooks/use-site-detail';
 import type { BaseLayer } from '@/components/site-detail/layer-toggles';
+import { hasMapLocation } from '@/lib/defect-location';
 
 const MAPBOX_STYLE = 'mapbox://styles/mapbox/satellite-streets-v12';
 
@@ -179,7 +180,11 @@ export function SiteMap({
       map.on('load', () => {
         const layer = new ScatterplotLayer<DefectRead>({
           id: 'defects',
-          data: defectsRef.current.filter((d) => d.location !== null),
+          // ⛔ `hasMapLocation`, never an inline `!== null` — `location` is
+          // OPTIONAL in the API type, and `undefined !== null` is true, so an
+          // absent key used to reach `getPosition`'s `[0, 0, 0]` fallback and
+          // draw at Null Island. See lib/defect-location.ts.
+          data: defectsRef.current.filter(hasMapLocation),
           pickable: true,
           stroked: true,
           getPosition: (d) =>
@@ -246,7 +251,9 @@ export function SiteMap({
       const multi = selectedIds ?? new Set<string>();
       const layer = new ScatterplotLayer<DefectRead>({
         id: 'defects',
-        data: defects.filter((d) => d.location !== null),
+        // ⛔ Same predicate as the load-time layer above and as the rail's
+        // "not on map" badge. Three inline copies is how they drift.
+        data: defects.filter(hasMapLocation),
         pickable: true,
         stroked: true,
         getPosition: (d) =>

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { SeverityBadge } from '@/components/ui/severity-badge';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { DefectRead } from '@/hooks/use-site-detail';
+import { countUnplaced } from '@/lib/defect-location';
 
 interface Props {
   defects: DefectRead[];
@@ -102,6 +103,17 @@ export function DefectListRail({
     severityFilter.size +
     (STATUSES.length - statusFilter.size);
 
+  // 🔴 HOW MANY OF THE LISTED DEFECTS THE MAP CANNOT DRAW. `site-map.tsx`
+  // plots `defects.filter((d) => d.location !== null)` — a defect with no
+  // coordinate is dropped from the map and nothing says so, which is
+  // indistinguishable from a broken map.
+  //
+  // ⛔ Counted over the SAME filtered list the rail renders, so the badge and
+  // the count beside it always describe one population. Counting over the
+  // unfiltered set would make "3 · 2 not on map" possible while only one
+  // filtered row lacks a location.
+  const unplacedCount = countUnplaced(defects);
+
   // Stacked below `lg`: full width, capped at 45vh so the map keeps usable
   // height. The border moves to the bottom edge, since the rail then sits ABOVE
   // the map rather than beside it.
@@ -113,6 +125,31 @@ export function DefectListRail({
           <span className="text-muted-foreground">
             {showOfTotal ? `${defects.length} of ${totalCount}` : defects.length}
           </span>
+          {/*
+            🔴 THE MAP SILENTLY DROPS WHAT IT CANNOT PLACE. `site-map.tsx`
+            plots `defects.filter((d) => d.location !== null)`, so a defect
+            with no coordinate vanishes from the map with nothing said — the
+            reader sees "Defects · 3" beside an empty map and cannot tell a
+            broken map from data that has no positions.
+
+            That case is not hypothetical: block 072's two dead LBDs arrive as
+            20 findings that all print "(unaddressed)".
+
+            Counted and named, never a silent shrink — the same rule the
+            screening export's withholds follow.
+          */}
+          {unplacedCount > 0 && (
+            <span
+              className="ml-1 text-xs font-normal text-amber-600 dark:text-amber-500"
+              data-testid="defect-rail-unplaced"
+              title={
+                `${unplacedCount} of these ${unplacedCount === 1 ? 'has' : 'have'} no ` +
+                'coordinate, so they are listed here but cannot be drawn on the map.'
+              }
+            >
+              · {unplacedCount} not on map
+            </span>
+          )}
         </span>
         <div className="flex items-center gap-1">
           <button
