@@ -193,3 +193,67 @@ def test_a_classified_finding_carries_the_fire_tier():
     src = inspect.getsource(classify._classify_one)
     assert "priority_for_class(cfg, slug)" in src
     assert 'severity_to_priority(cfg["severity"])' not in src
+
+
+# --------------------------------------------------------------------------
+# The most dangerous class, and the producer it does not have
+# --------------------------------------------------------------------------
+
+def test_junction_box_is_the_single_p0():
+    """🔥 Ranked 1 by the owner 2026-09-11: a junction box is a sealed
+    enclosure around a live joint, and a hot one means a bad connection under
+    load — how a PV array starts a fire.
+
+    It is also the SECOND-CHEAPEST class on site (derate 0.05, 20x less than an
+    outage). Most dangerous, nearly least expensive: the sharpest example in
+    the taxonomy of why the two axes had to separate. Under the old mapping it
+    sat at P1 — one tier BELOW a dead module that cannot catch fire.
+    """
+    c = _classes()
+    assert c["junction_box"]["danger_rank"] == 1
+    assert priority_for_class(c["junction_box"], "junction_box") == "P0"
+    assert severity_to_priority(c["junction_box"]["severity"]) == "P1"
+    p0 = {k for k, v in c.items() if priority_for_class(v, k) == "P0"}
+    assert p0 == {"junction_box"}, (
+        "the fire tier should hold exactly the class the owner ranked most "
+        "dangerous, not %s" % sorted(p0))
+
+
+def test_the_danger_and_money_axes_are_inverted():
+    """⭐ THE CASE FOR TWO FIELDS, in one assertion. Ranked by fire risk, the
+    derates run almost exactly backwards."""
+    c = _classes()
+    ranked = sorted((v["danger_rank"], k) for k, v in c.items()
+                    if "danger_rank" in v)
+    derates = [c[k]["production_derate"] for _, k in ranked]
+    assert derates[0] < derates[-1], (
+        "most dangerous %.3f vs least dangerous %.3f" % (derates[0], derates[-1]))
+    assert c["junction_box"]["production_derate"] == 0.05     # rank 1
+    assert c["module_outage"]["production_derate"] == 1.0     # rank 5
+
+
+def test_junction_box_currently_has_NO_PRODUCER():
+    """🔴 A RECORD, NOT A WISH — and the reason this P0 is inert today.
+
+    The fallback cannot reach it: `junction_box`'s dT range is EXACTLY
+    `multi_cell_hotspot`'s (10-25 K) and multi_cell sits earlier in
+    `fallback_order`, so every dT it could win on is already taken. The same
+    unreachability `tnv/classify.py` documents for the outage classes — except
+    those arrive via the uniform head's `full_module` hint, and this has no
+    hint either: zero `junction_box` hints in 51,187 emitted across every site.
+
+    ⛔ DO NOT FIX THIS BY REORDERING `fallback_order`. `classify.py` warns that
+    doing so changes what EVERY hint-less detection in the 3-25 K band costs —
+    a pricing decision. If a producer is added and this test fails, that is the
+    signal to check the pricing, not to delete the test.
+    """
+    c = _classes()
+    jb, mc = c["junction_box"], c["multi_cell_hotspot"]
+    assert (jb["delta_t_c_min"], jb["delta_t_c_max"]) == \
+           (mc["delta_t_c_min"], mc["delta_t_c_max"]), (
+        "junction_box's range no longer shadows multi_cell's — it may now be "
+        "reachable, and the fire tier would start firing for the first time")
+
+    from tnv.classify import PATTERN_TO_CLASS
+    assert PATTERN_TO_CLASS.get("junction_box") == "junction_box", (
+        "the hint route is the ONLY one that can reach this class")
