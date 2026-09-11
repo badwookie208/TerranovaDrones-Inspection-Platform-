@@ -61,7 +61,26 @@ the three 072 segments into its zone:
 ceiling of 8.3% elsewhere, a 2.2x gap.** `site.toml` records that block 072
 carries exactly **two dead LBDs**, recon-confirmed from the air on 2026-07-30.
 
-⚠️ That is a *candidate identification*, not a confirmed one — see §4.
+✅ **CONFIRMED BY THE OWNER, 2026-09-10: the dead zones are `12A072_LBD06`
+and `12A072_LBD08`** — exactly the top two. Now recorded structurally in
+`site.toml`'s `[ground_truth]` block and pinned by
+`tests/test_dead_lbd_zone_signal.py`.
+
+| rank | zone | % of zone flagged | |
+|---|---|---|---|
+| 1 | 12A072_LBD08 | 18.9% | **confirmed dead** |
+| 2 | 12A072_LBD06 | 18.5% | **confirmed dead** |
+| 3 | 12A072_LBD01 | 8.3% | |
+| 4-10 | ... | 2.7-7.4% | |
+
+A **10.2-point gap** between the last confirmed zone and the first healthy one
+— a 2.2x drop. Under a random-ranking null, P(both in the top 2 of 10 ranked
+zones) = 1/C(10,2) = **0.022**.
+
+⚠️ **WHAT n = 2 CANNOT SUPPORT.** Two positives on one site. It cannot estimate
+recall — a third dead zone might have been missed and nothing here would show
+it — cannot estimate precision at any threshold, and **must not be used to set
+one**. It establishes that the signal is real. It does not say where to cut.
 
 ---
 
