@@ -9,9 +9,20 @@ const NOW_ISO = new Date().toISOString();
 export interface MockDefect {
   id: string;
   /** Coordinates are interpreted 1:1 against lasso pixels in TEST_MODE. */
-  lng: number;
-  lat: number;
+  lng?: number;
+  lat?: number;
   severity?: number;
+  /**
+   * How `location` appears in the response when there is no coordinate.
+   *
+   * ⭐ `'omitted'` is not the same case as `'null'` and the distinction is the
+   * whole point: the API schema types `location` as OPTIONAL
+   * (`location?: GeoPoint | null`), and the map's old `d.location !== null`
+   * filter let an omitted key through to a `[0, 0, 0]` position — a marker in
+   * the Gulf of Guinea. A fixture that could only emit `null` would never have
+   * reproduced it.
+   */
+  location?: 'null' | 'omitted';
 }
 
 export function buildSite(overrides: Partial<Record<string, unknown>> = {}) {
@@ -33,6 +44,27 @@ export function buildSite(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+/** The `location` key exactly as the API would emit it — present, explicitly
+ *  `null`, or absent entirely.
+ *
+ *  ⛔ THROWS rather than defaulting to `null` when a caller gives neither
+ *  coordinates nor a `location` mode. A silent `null` here would place every
+ *  defect in a careless fixture into the un-mappable bucket, and a test
+ *  asserting "N not on map" would pass without the code under test ever being
+ *  right. The failure path must not produce the value that means "fine". */
+function locationField(d: MockDefect): Record<string, unknown> {
+  if (d.location === 'omitted') return {};
+  if (d.location === 'null') return { location: null };
+  if (typeof d.lng !== 'number' || typeof d.lat !== 'number') {
+    throw new Error(
+      `MockDefect ${d.id} has no lng/lat and no explicit \`location\` mode — ` +
+        "pass coordinates, or location: 'null' | 'omitted' to say which " +
+        'un-mappable case you mean.',
+    );
+  }
+  return { location: { lng: d.lng, lat: d.lat } };
+}
+
 export function buildDefect(d: MockDefect) {
   return {
     id: d.id,
@@ -41,7 +73,7 @@ export function buildDefect(d: MockDefect) {
     defect_type_id: '00000000-0000-0000-0000-0000000000dd',
     severity: d.severity ?? 3,
     status: 'new',
-    location: { lng: d.lng, lat: d.lat },
+    ...locationField(d),
     delta_temp_c: 8.5,
     affected_module_count: 1,
     thermal_image_url: null,

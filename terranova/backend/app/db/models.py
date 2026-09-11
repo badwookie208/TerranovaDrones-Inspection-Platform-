@@ -581,6 +581,25 @@ class Defect(Base, TimestampMixin):
     # severity: 1=INFO, 2=LOW, 3=MEDIUM, 4=HIGH, 5=CRITICAL.
     # Integer (not Postgres enum) so range queries and arithmetic work.
     # Named constants live in app/services/correlation_rules.py::Severity.
+    #
+    # ⛔⛔ ASCENDING: **5 IS THE WORST**. There is a SECOND 1-5 integer scale in
+    # this platform that means the opposite, and confusing them would put the
+    # most dangerous fault on site into the tier the UI labels "Info".
+    #
+    #   this field          1 = Info          ... 5 = Critical   (ascending)
+    #   `danger_rank`       1 = MOST dangerous ... 5 = LEAST      (descending)
+    #     (config/iec_thresholds.toml, the owner's FIRE-RISK ranking)
+    #
+    # `junction_box` is danger_rank 1 — the most dangerous class the platform
+    # defines — and a naive `severity = danger_rank` would file it as severity
+    # 1, INFO. Nothing converts between them today: `danger_rank` stops at the
+    # P0-P3 work-order tier in `tnv/classify.py`, and the CMMS payload sends
+    # severity as a STRING. This comment exists for whoever wires the cloud
+    # publish path, because that is where the two first meet.
+    #
+    # 🔑 If a conversion is ever needed it is `6 - danger_rank`, and it belongs
+    # in ONE named function, not inline at a call site. See
+    # `app/services/correlation_rules.py::severity_from_danger_rank`.
     severity: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[DefectStatus] = mapped_column(
         _pg_enum(DefectStatus), default=DefectStatus.NEW, nullable=False

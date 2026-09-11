@@ -26,12 +26,72 @@ from typing import Iterable, Optional
 
 
 class Severity(int, Enum):
-    """Code-side mirror of the Defect.severity integer (1-5). DB stores int."""
+    """Code-side mirror of the Defect.severity integer (1-5). DB stores int.
+
+    ⛔⛔ ASCENDING — **5 IS THE WORST**. The platform has a SECOND 1-5 integer
+    scale that runs the other way, and they are easy to mistake for each other
+    because both are "how bad, 1 to 5":
+
+    | scale | 1 means | 5 means |
+    |---|---|---|
+    | ``Severity`` (this) | Info | **Critical** |
+    | ``danger_rank`` (``config/iec_thresholds.toml``) | **most dangerous** | least |
+
+    `danger_rank` is the owner's FIRE-RISK ranking. `junction_box` is
+    danger_rank 1 — the most dangerous class the platform defines — so a naive
+    ``severity = danger_rank`` would file it as ``Severity.INFO``.
+
+    The two scales are INVERTED with respect to each other. ⛔ Never convert
+    between them inline: use :func:`severity_from_danger_rank`, which is the
+    one place the inversion is written down and tested.
+    """
     INFO = 1
     LOW = 2
     MEDIUM = 3
     HIGH = 4
     CRITICAL = 5
+
+
+#: Endpoints of both scales, for the conversion below and the test that guards
+#: it. Named rather than inline so "1" and "5" never appear as bare magic
+#: numbers in a direction-sensitive expression.
+DANGER_RANK_MOST_DANGEROUS = 1
+DANGER_RANK_LEAST_DANGEROUS = 5
+
+
+def severity_from_danger_rank(danger_rank: int) -> Severity:
+    """Convert a FIRE-RISK rank (1 = worst) to a Severity (5 = worst).
+
+    🔴 THE ONE PLACE THE TWO SCALES MAY MEET. They are both 1-5 integers about
+    how bad something is and they run in OPPOSITE directions, so any inline
+    conversion is a coin flip that looks like code. This platform has produced
+    that bug twice already from two components naming one concept differently —
+    the class-slug vocabulary (#816) and the delivery-method mapping (#825).
+
+    ⚠️ NOTHING CALLS THIS YET, deliberately. `danger_rank` currently stops at
+    the P0-P3 work-order tier and never reaches the backend; the cloud publish
+    path sends severity as a string. It exists so that when the publish path IS
+    wired, the conversion is a named function with a test rather than a `6 - x`
+    someone writes from memory at 2am.
+
+    >>> severity_from_danger_rank(1)   # junction_box, the most dangerous
+    <Severity.CRITICAL: 5>
+    >>> severity_from_danger_rank(5)   # a dead module: no current, no fire
+    <Severity.INFO: 1>
+    """
+    if not isinstance(danger_rank, int) or isinstance(danger_rank, bool):
+        raise TypeError(
+            "danger_rank must be an int 1-5, got %r" % (danger_rank,))
+    if not (DANGER_RANK_MOST_DANGEROUS <= danger_rank
+            <= DANGER_RANK_LEAST_DANGEROUS):
+        # ⛔ REFUSE rather than clamp. A rank outside the scale means the
+        # vocabularies have drifted, and clamping would silently file the
+        # drift as whichever endpoint it hit.
+        raise ValueError(
+            "danger_rank %r is outside 1-%d; the fire-risk scale and this one "
+            "have drifted" % (danger_rank, DANGER_RANK_LEAST_DANGEROUS))
+    return Severity(
+        DANGER_RANK_LEAST_DANGEROUS + DANGER_RANK_MOST_DANGEROUS - danger_rank)
 
 
 # Defect codes referenced by the rules in this file. Must be a subset of the
