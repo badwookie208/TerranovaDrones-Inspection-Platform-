@@ -1,6 +1,38 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Inline the build's commit so `/version` can report the commit the served
+  // JavaScript was compiled from, not just the one in the running process's
+  // env. See src/app/version/route.ts for why both are reported.
+  //
+  // ⛔ SERVER BUNDLES ONLY — deliberately NOT next.config's `env` key, which
+  // inlines into the CLIENT bundles too. `/version` is a server route; adding
+  // a build constant to every browser chunk for a value only the server reads
+  // is pure weight.
+  //
+  // ⚠️ NOTE, so nobody re-derives it: the commit is ALREADY in the client
+  // bundles regardless, as Sentry's `SENTRY_RELEASE` — `withSentryConfig`
+  // picks up `RENDER_GIT_COMMIT` on its own. That is pre-existing and not
+  // something this block adds or removes. It also means the deployed
+  // frontend's commit was readable from `main-app-*.js` all along, which is
+  // how 2026-09-11's stale-deploy question was actually settled. `/version`
+  // exists so the next person does not have to grep a minified bundle.
+  //
+  // ⛔ Absent off Render — defined as the literal `undefined` rather than
+  // defaulted to a string, so `/version` emits `null` instead of a
+  // plausible-looking lie.
+  webpack(config, { isServer, webpack }) {
+    if (isServer) {
+      config.plugins.push(
+        new webpack.DefinePlugin({
+          'process.env.NEXT_BUILD_COMMIT': JSON.stringify(
+            process.env.RENDER_GIT_COMMIT ?? '',
+          ),
+        }),
+      );
+    }
+    return config;
+  },
   experimental: {
     typedRoutes: false,
   },
