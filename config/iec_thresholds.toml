@@ -352,6 +352,32 @@ default_action    = "PID-mitigation device (PV-Offset); review grounding"
 production_derate = 0.15    # typical PID-affected module derate
 
 [anomaly_classes.junction_box]
+# 🔥🔥 FIRE RISK 1 — THE MOST DANGEROUS CLASS THE PLATFORM DETECTS, ranked
+# by the platform owner 2026-09-11. A junction box is a sealed enclosure of
+# potting compound around a live electrical joint; when it runs hot the
+# cause is a bad connection, and a bad connection under load is how a PV
+# array starts a fire.
+#
+# ⭐ IT IS ALSO THE SECOND-CHEAPEST CLASS ON SITE (derate 0.05, 20x less
+# than an outage). Most dangerous, nearly least expensive — the sharpest
+# example in the taxonomy of why fire risk and production loss had to stop
+# sharing one field. Under the old severity mapping this sat at P1, one
+# tier BELOW a dead module that cannot catch fire.
+danger_rank       = 1   # bad joint under load, inside a sealed box
+#
+# ⛔⛔ AND THE PLATFORM CANNOT CURRENTLY ASSIGN IT. Measured 2026-09-11:
+#   * NO detector has ever emitted a `junction_box` pattern hint (0 of 51,187
+#     hints on disk), and
+#   * the dT fallback CANNOT reach it: this range (10-25 K) is exactly
+#     `multi_cell_hotspot`'s, which sits earlier in `fallback_order`.
+# Both routes are dead. The only 2 findings ever labelled junction_box are in
+# demo fixtures; zero came from a real flight.
+#
+# 🔴 SO THIS P0 IS A PROMISE THE PLATFORM CANNOT KEEP TODAY. The rank is
+# still correct and belongs here — what is missing is a producer. ⛔ Do NOT
+# 'fix' it by reordering `fallback_order`: tnv/classify.py warns that doing so
+# changes what EVERY hint-less detection in the 3-25 K band costs, and that is
+# a pricing decision, not a tidy-up.
 label             = "Junction box hotspot"
 delta_t_c_min     = 10.0
 delta_t_c_max     = 25.0
