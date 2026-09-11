@@ -32,6 +32,7 @@ classes keep the old severity fallback and say so, loudly, once each.
 """
 
 import logging
+import pathlib
 import tomllib
 
 import pytest
@@ -219,17 +220,40 @@ def test_junction_box_is_the_single_p0():
         "dangerous, not %s" % sorted(p0))
 
 
-def test_the_danger_and_money_axes_are_inverted():
-    """⭐ THE CASE FOR TWO FIELDS, in one assertion. Ranked by fire risk, the
-    derates run almost exactly backwards."""
+def test_the_two_axes_do_not_agree():
+    """⭐ THE CASE FOR TWO FIELDS.
+
+    ⚠️ REWRITTEN once the full ranking landed, because the first version
+    overclaimed. It asserted the axes were "inverted" by comparing the first
+    and last entries of a rank-sorted list — and with every class ranked, **rank
+    5 spans derates from 0.0 (reflection_artifact) to 1.0 (the outages)**. The
+    relationship is NOT monotone and saying so was wrong; the old assertion only
+    passed while six classes were still unranked.
+
+    What is true, and is the whole argument for splitting the field:
+
+    * the MOST dangerous class is among the CHEAPEST (junction_box: rank 1,
+      derate 0.05 — 20x less than an outage), and
+    * every LARGEST loss sits at the LEAST dangerous rank (both 1.0 derates
+      are rank 5).
+
+    A single field ordering by either one gets the other badly wrong.
+    """
     c = _classes()
-    ranked = sorted((v["danger_rank"], k) for k, v in c.items()
-                    if "danger_rank" in v)
-    derates = [c[k]["production_derate"] for _, k in ranked]
-    assert derates[0] < derates[-1], (
-        "most dangerous %.3f vs least dangerous %.3f" % (derates[0], derates[-1]))
-    assert c["junction_box"]["production_derate"] == 0.05     # rank 1
-    assert c["module_outage"]["production_derate"] == 1.0     # rank 5
+    assert c["junction_box"]["danger_rank"] == 1
+    assert c["junction_box"]["production_derate"] == 0.05
+
+    biggest = {k for k, v in c.items() if v["production_derate"] >= 1.0}
+    assert biggest == {"string_outage", "module_outage"}
+    assert all(c[k]["danger_rank"] == 5 for k in biggest), (
+        "the largest production losses are no longer the least dangerous — the "
+        "argument for two axes has weakened and should be re-examined")
+
+    # ...and the relationship is deliberately NOT asserted to be monotone.
+    rank5 = [v["production_derate"] for v in c.values() if v["danger_rank"] == 5]
+    assert min(rank5) == 0.0 and max(rank5) == 1.0, (
+        "rank 5 no longer spans the full derate range; the non-monotonicity "
+        "this test documents has changed")
 
 
 def test_junction_box_currently_has_NO_PRODUCER():
@@ -257,3 +281,70 @@ def test_junction_box_currently_has_NO_PRODUCER():
     from tnv.classify import PATTERN_TO_CLASS
     assert PATTERN_TO_CLASS.get("junction_box") == "junction_box", (
         "the hint route is the ONLY one that can reach this class")
+
+
+# --------------------------------------------------------------------------
+# The set is complete
+# --------------------------------------------------------------------------
+
+def test_every_class_carries_a_fire_rank():
+    """⭐ COMPLETED 2026-09-11. Every class in the taxonomy now has an explicit
+    fire rank, so the severity fallback is unreachable on real data — it stays
+    only as a defence against a class added later without one.
+
+    ⛔ A NEW CLASS MUST NOT SILENTLY INHERIT A FIRE RISK. If this fails, the
+    answer is to ask the owner for a rank, never to let the fallback cover it.
+    """
+    missing = sorted(k for k, v in _classes().items() if "danger_rank" not in v)
+    assert not missing, (
+        "class(es) with no fire rank: %s — these fall back to `severity`, a "
+        "PRODUCTION quantity, for a tier labelled safety/fire risk" % missing)
+
+
+@pytest.mark.parametrize("slug,rank", [
+    ("junction_box", 1),
+    ("multi_cell_hotspot", 2),
+    ("single_cell_hotspot", 3),
+    ("bypass_diode", 4), ("glass_crack", 4), ("warm_cell_monitor", 4),
+    ("string_outage", 5), ("module_outage", 5), ("pid", 5),
+    ("vegetation_shading", 5), ("soiling", 5), ("reflection_artifact", 5),
+])
+def test_the_owners_complete_ranking(slug, rank):
+    assert _classes()[slug]["danger_rank"] == rank
+
+
+def test_a_monitor_class_outranks_pid_and_the_reason_is_recorded():
+    """⚠️ THE ONE THAT LOOKS LIKE A TYPO AND IS NOT.
+
+    `warm_cell_monitor` carries ZERO production derate and an action that says
+    monitor rather than dispatch — yet the owner ranked it 4, ABOVE `pid` at 5.
+
+    A sub-threshold warm cell is a LIVE cell that has not crossed the reporting
+    line yet: the early stage of the classes ranked 2 and 3. PID is a loss of
+    output, not a heat source. So this is the sharpest illustration of the two
+    axes pointing opposite ways — costs nothing today, can become something
+    that does.
+
+    The reasoning is pinned here AND in the config, because a rank without it
+    reads as a mistake and the next person to touch the file would 'fix' it.
+    """
+    c = _classes()
+    assert c["warm_cell_monitor"]["danger_rank"] == 4
+    assert c["pid"]["danger_rank"] == 5
+    assert c["warm_cell_monitor"]["production_derate"] == 0.0
+    assert c["pid"]["production_derate"] > 0.0
+
+    raw = pathlib.Path("config/iec_thresholds.toml").read_text(encoding="utf-8")
+    block = raw.split("[anomaly_classes.warm_cell_monitor]")[1].split("[anomaly_classes.")[0]
+    assert "not crossed" in block or "early stage" in block, (
+        "the reason warm_cell_monitor outranks pid is not written beside it")
+
+
+def test_the_severity_fallback_is_now_defensive_only():
+    """It must still WORK — a class added tomorrow without a rank has to land
+    somewhere and warn — but nothing in the shipped taxonomy reaches it."""
+    from tnv.classify import priority_for_class as pfc
+
+    assert pfc({"severity": "High"}, "brand_new_class") == "P0"
+    for slug, cfg in _classes().items():
+        assert "danger_rank" in cfg, slug

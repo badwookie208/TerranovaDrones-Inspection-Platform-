@@ -312,6 +312,19 @@ default_action    = "Schedule module replacement; possible cell crack or solderi
 production_derate = 0.05    # estimated single-cell production impact
 
 [anomaly_classes.warm_cell_monitor]
+# 🔥 FIRE RISK 4, ranked by the platform owner 2026-09-11 — and ABOVE pid
+# and soiling at 5, which is deliberate and worth the sentence.
+#
+# This class carries ZERO production derate and an action that says monitor
+# rather than dispatch, so a reader could easily take rank 4 for a mistake.
+# It is not. A sub-threshold warm cell is a LIVE cell that has not crossed
+# the reporting line yet — the early stage of the classes ranked 2 and 3.
+# PID and soiling are degradation and dirt; they do not ignite.
+#
+# ⭐ So this is the clearest case in the taxonomy of the two axes pointing
+# opposite ways: derate 0.0 (costs nothing today) and danger 4 (can become
+# something that does).
+danger_rank       = 4
 # NOT an IEC anomaly class — a MONITOR tier for warm cells the standard does not
 # call reportable. Added 2026-08-05 after block 072's gold set showed the detector
 # fires on 34 of 39 operator-marked hotspots and every one measures 2.2-8.4 K, so
@@ -344,6 +357,9 @@ default_action    = "Replace module within next O&M window"
 production_derate = 0.1
 
 [anomaly_classes.pid]
+# 🔥 FIRE RISK 5, ranked by the platform owner 2026-09-11. Potential-induced
+# degradation is a loss of output, not a heat source.
+danger_rank       = 5
 label             = "Potential Induced Degradation (PID)"
 delta_t_c_min     = 2.0
 delta_t_c_max     = 8.0
@@ -386,6 +402,8 @@ default_action    = "Inspect j-box; replace if connector damaged"
 production_derate = 0.05
 
 [anomaly_classes.soiling]
+# 🔥 FIRE RISK 5, ranked by the platform owner 2026-09-11. Dirt on glass.
+danger_rank       = 5
 label             = "Soiling / bird dropping"
 delta_t_c_min     = 5.0
 delta_t_c_max     = 15.0
@@ -394,6 +412,9 @@ default_action    = "Schedule cleaning"
 production_derate = 0.02
 
 [anomaly_classes.vegetation_shading]
+# 🔥 FIRE RISK 5, ranked by the platform owner 2026-09-11. Shade is not a
+# heat source; the shaded cells run COOLER, not hotter.
+danger_rank       = 5
 label             = "Vegetation shading"
 delta_t_c_min     = 5.0
 delta_t_c_max     = 15.0
@@ -402,6 +423,10 @@ default_action    = "Vegetation management"
 production_derate = 0.03
 
 [anomaly_classes.glass_crack]
+# 🔥 FIRE RISK 4, ranked by the platform owner 2026-09-11. A cracked laminate
+# admits moisture to live conductors; the hazard is real but slower and less
+# concentrated than a bad joint inside a sealed box.
+danger_rank       = 4
 label             = "Glass crack / delamination"
 delta_t_c_min     = 3.0
 delta_t_c_max     = 12.0
@@ -410,6 +435,11 @@ default_action    = "Replace module; document for warranty claim"
 production_derate = 0.05
 
 [anomaly_classes.reflection_artifact]
+# 🔥 FIRE RISK 5, ranked by the platform owner 2026-09-11. ⛔ Not a fault at
+# all — severity Reject, derate 0, withheld from every deliverable. Ranked so
+# that no class falls through to the severity fallback, not because a
+# reflection could ever be dangerous.
+danger_rank       = 5
 label             = "Reflection artifact (FALSE POSITIVE)"
 delta_t_c_min     = -100.0
 delta_t_c_max     = 100.0
