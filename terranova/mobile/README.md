@@ -81,8 +81,33 @@ npx eas build --profile preview --platform all   # internal test builds
 npx eas submit --profile production               # store submission
 ```
 
+## iOS export compliance
+
+`app.json` declares `ios.infoPlist.ITSAppUsesNonExemptEncryption: false`.
+Without it, App Store Connect blocks every build behind a manual
+export-compliance question.
+
+That is a **declaration to a regulator**, not a build setting, so here is the
+evidence for it (measured 2026-09-11):
+
+- `expo-secure-store` — the iOS Keychain, OS-provided ⇒ exempt. Used only by
+  `src/lib/token-cache.ts`, for the Clerk session token.
+- `expo-crypto` — declared in `package.json` but **never imported** (0 usages
+  across `src/` and `app/`).
+- Every network call is `https`; no plaintext remote endpoints.
+- No custom, proprietary, or otherwise non-standard cryptography.
+
+⛔ Its truth depends on a fact that can change silently: `app.json` cannot hold
+a comment, and the evidence lives in `package.json`, which anyone can add a
+dependency to. `src/lib/export-compliance.test.ts` ties the two together and
+fails if a cipher library appears. **If that test fails, the declaration may
+have become false — that is a question for a person, not a test edit.**
+
 ## CI
 
-The mobile app is intentionally **out of the current CI shards** (they build the
-web frontend + backend). A follow-up can add an Expo lint/type-check job once
-`npm install` is pinned in a CI runner.
+The mobile app **is** in CI: the `jest + tsc (terranova/mobile)` shard
+(`.github/workflows/ci.yml`) runs on every PR, added by #695.
+
+⚠️ It runs jest and `tsc` only. It does **not** run an EAS build, so a change
+that type-checks and passes tests can still fail to build for a device — and
+nothing in CI will say so.

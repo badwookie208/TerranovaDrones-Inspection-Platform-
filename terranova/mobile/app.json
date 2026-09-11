@@ -10,7 +10,10 @@
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.terranovadrones.field"
+      "bundleIdentifier": "com.terranovadrones.field",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.terranovadrones.field",
