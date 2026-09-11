@@ -57,6 +57,7 @@ def _classes() -> dict:
     ("single_cell_hotspot", 3),
     ("bypass_diode", 4),
     ("module_outage", 5),
+    ("string_outage", 5),
 ])
 def test_the_owners_ranks_are_recorded(slug, rank):
     assert _classes()[slug]["danger_rank"] == rank
@@ -120,6 +121,24 @@ def test_rank_one_is_the_fire_tier():
 # --------------------------------------------------------------------------
 # An unranked class is never given a fire risk
 # --------------------------------------------------------------------------
+
+def test_the_two_outage_classes_agree():
+    """🔴 THE INCOHERENCE THAT HELD THIS BACK. `string_outage` was unranked, so
+    it kept severity's P0 while `module_outage` — the same physics, an open
+    circuit carrying no current — sat at P3. Two classes describing "dead" at
+    opposite ends of a fire scale is not a scale.
+
+    Ranked 5 by the owner 2026-09-11. They are the joint-smallest fire risk and
+    the two LARGEST production losses, which is the clearest statement of why
+    the axes had to split.
+    """
+    c = _classes()
+    assert c["string_outage"]["danger_rank"] == c["module_outage"]["danger_rank"] == 5
+    assert (priority_for_class(c["string_outage"], "string_outage")
+            == priority_for_class(c["module_outage"], "module_outage") == "P3")
+    assert (c["string_outage"]["production_derate"]
+            == c["module_outage"]["production_derate"] == 1.0)
+
 
 def test_an_unranked_class_falls_back_to_severity():
     """⛔ AND MUST. Nothing here can infer a fire risk from a derate or a

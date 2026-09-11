@@ -78,6 +78,12 @@ preferred_m_per_px          = 0.03   # for single-cell crack detection
 # Positive = hotter than neighbors. Negative = cooler.
 
 [anomaly_classes.string_outage]
+# 🔥 FIRE RISK, ranked by the platform owner 2026-09-11. Same physics as
+# module_outage: an open string carries no current, so there is nothing to
+# overheat. It is the SECOND-largest production loss and the joint-smallest
+# fire risk — the two axes running opposite, which is why they are two
+# fields. Leaving it unranked put it at P0 while module_outage sat at P3.
+danger_rank       = 5   # already dead: no current, nothing to overheat
 # SIGN CORRECTED 2026-07-31. This range was -25..-5 (i.e. COOLER than
 # neighbours), which is backwards. An open-circuit module exports no power, so
 # the ~20% of absorbed irradiance that would have left as electricity becomes
