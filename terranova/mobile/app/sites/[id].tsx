@@ -14,6 +14,7 @@ import { DefectRow } from '@/components/defect-row';
 import { OfflineTileButton } from '@/components/offline-tile-button';
 import { SiteMap } from '@/components/site-map';
 import { getDefectDetail, queueResolve, queueUnresolve } from '@/lib/db/sync';
+import { mappableDefects } from '@/lib/map-geo';
 import { captureResolutionPhoto } from '@/lib/photo';
 import { useSiteDetail } from '@/hooks/use-sites';
 import { useUserLocation } from '@/hooks/use-user-location';
@@ -36,6 +37,12 @@ export default function SiteScreen() {
     () => [...defects].sort((a, b) => b.severity - a.severity),
     [defects],
   );
+
+  // The map's subset, and the shortfall it must declare. ⛔ Both derived from
+  // the SAME list the screen renders — counting over a different population is
+  // how a screen ends up saying "2 not on map" beside one listed fault.
+  const placeable = useMemo(() => mappableDefects(defects), [defects]);
+  const unplaced = defects.length - placeable.length;
 
   const handleResolve = (defectId: string) => {
     // Offline-durable: queue the resolve + optimistic mirror update, re-read the
@@ -86,20 +93,34 @@ export default function SiteScreen() {
               {detail?.name ?? 'Site'}
             </Text>
 
+            {/*
+              ⛔ The MAP gets only what it can place; the LIST below gets
+              everything. They used to be the same filtered array, so a defect
+              with no coordinate was invisible in both while the header went on
+              counting it — see `SiteDefect` in lib/db/sync.ts.
+            */}
             <SiteMap
               lat={detail?.lat ?? null}
               lng={detail?.lng ?? null}
-              defects={defects}
+              defects={placeable}
               onSelectDefect={setSelectedId}
               userLocation={userLocation}
             />
+
+            {unplaced > 0 ? (
+              <Text style={{ fontSize: 13, color: '#b45309' }}>
+                {unplaced} {unplaced === 1 ? 'fault has' : 'faults have'} no
+                location and {unplaced === 1 ? 'is' : 'are'} not on the map —
+                {unplaced === 1 ? ' it is' : ' they are'} in the list below.
+              </Text>
+            ) : null}
 
             {detail?.lat != null && detail?.lng != null ? (
               <OfflineTileButton
                 siteId={id}
                 lat={detail.lat}
                 lng={detail.lng}
-                defects={defects}
+                defects={placeable}
               />
             ) : null}
 

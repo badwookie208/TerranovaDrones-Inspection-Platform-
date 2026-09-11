@@ -473,17 +473,42 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
   };
 }
 
-export interface MapDefect {
+/** A defect as the FAULT LIST holds it: the coordinate may be absent.
+ *
+ * 🔴 This type used to be `MapDefect` with non-null `lat`/`lng`, and
+ * `getSiteDefects` silently skipped every row that lacked a coordinate. The
+ * skipped rows then vanished from the map AND from the list — while the
+ * header above them went on reporting `count(*)`. A technician standing in the
+ * field read "20 defects synced" over a list they could not scroll to, with
+ * nothing saying why. Block 072's two dead LBDs arrive as exactly that: 20
+ * outage findings that all print "(unaddressed)".
+ *
+ * ⛔ The list carries everything. The MAP is the narrower thing, and it says
+ * how much narrower — see `mappableDefects`. */
+export interface SiteDefect {
   id: string;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
   severity: number;
   status: string;
 }
 
-/** A site's geolocated defects, for map markers (M4 β.2). Defects without a
- * location are skipped — they can't be placed on the map. Reads the mirror. */
-export function getSiteDefects(siteId: string): MapDefect[] {
+/** A defect that can actually be drawn. Only `mappableDefects` may produce
+ *  one, so the non-null coordinates are a fact rather than a hope. */
+export interface MapDefect extends SiteDefect {
+  lat: number;
+  lng: number;
+}
+
+// `mappableDefects` — the one filter that decides what the map may draw —
+// lives in `lib/map-geo.ts`, NOT here. ⛔ This module imports the native SQLite
+// driver and the API client, so nothing in it is reachable from a plain-Node
+// unit test; a filter placed here could only ever be tested through the UI.
+// The TYPES above are fine to import from here: they are erased at runtime.
+
+/** A site's defects — ALL of them, placeable or not. Reads the mirror.
+ *  Pass through `mappableDefects` before handing them to the map. */
+export function getSiteDefects(siteId: string): SiteDefect[] {
   const rows = db
     .select({
       id: defects.id,
@@ -495,18 +520,15 @@ export function getSiteDefects(siteId: string): MapDefect[] {
     .from(defects)
     .where(eq(defects.siteId, siteId))
     .all();
-  const out: MapDefect[] = [];
-  for (const r of rows) {
-    if (r.lat == null || r.lng == null) continue;
-    out.push({
-      id: r.id,
-      lat: r.lat,
-      lng: r.lng,
-      severity: r.severity,
-      status: r.status,
-    });
-  }
-  return out;
+  // ⛔ NO `continue` on a missing coordinate. That skip is what made the
+  // un-placeable defects invisible; the caller decides what the map gets.
+  return rows.map((r) => ({
+    id: r.id,
+    lat: r.lat,
+    lng: r.lng,
+    severity: r.severity,
+    status: r.status,
+  }));
 }
 
 export interface DefectDetail {
