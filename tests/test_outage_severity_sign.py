@@ -73,15 +73,45 @@ def test_confirmed_outages_are_not_the_least_confident_finding(excess_k):
         f"single-cell hotspot scores {hotspot.confidence}"
     )
     assert outage.severity == "High"
-    assert outage.priority == "P0"
+    # ⚠️ P3 since 2026-09-10, and severity above is deliberately unchanged.
+    # Priority now follows FIRE RISK; the owner ranks a dead module LEAST
+    # dangerous (5) because it carries no current and has nothing to overheat.
+    # Its cost is unchanged and rides on `production_derate` x count.
+    assert outage.priority == "P3"
 
 
-def test_outage_outranks_a_hotspot():
-    """A whole module out is a bigger production loss than one warm cell, and the
-    punch list has to say so."""
-    outage = _classify(5.4, ["module_uniform"])
-    hotspot = _classify(22.0, ["single_cell"])
-    assert outage.priority < hotspot.priority   # "P0" < "P1"
+def test_a_hotspot_outranks_an_outage_on_FIRE_RISK():
+    """⚠️ THIS TEST'S CLAIM WAS REVERSED ON 2026-09-10, DELIBERATELY.
+
+    It read: "A whole module out is a bigger production loss than one warm
+    cell, and the punch list has to say so" — and asserted
+    `outage.priority < hotspot.priority`. That is a PRODUCTION argument
+    driving a tier this repo has always labelled "safety / fire risk".
+
+    The owner ranked the fire axis and ruled that priority follows it, with the
+    reasoning that settles the conflict: **a fire does not stay in one module**.
+    If a live hotspot ignites, the damage spreads to neighbours, so the
+    expected cost of the danger exceeds the certain cost of the outage. Danger
+    first IS the profit-protecting order once propagation is counted.
+
+    ⛔ THE PRODUCTION ARGUMENT IS NOT DISCARDED, it moved to the axis that
+    carries it: `production_derate` x `affected_module_count` is unchanged, the
+    per-finding loss is still printed, and the report's by-class table is still
+    ordered by annual loss. What changed is that one field stopped answering
+    two questions.
+    """
+    outage = _classify(5.4, ["module_uniform"])      # danger 5 -> P3
+    hotspot = _classify(22.0, ["single_cell"])       # danger 3 -> P2
+    assert hotspot.priority < outage.priority, (
+        "priority no longer follows fire risk: a live hotspot must outrank a "
+        "dead module, which carries no current")
+
+    # ⛔ AND THE MONEY DID NOT MOVE. The outage is still the larger loss and
+    # the class config still says so — that is the whole point of two axes.
+    import tomllib
+    cls = tomllib.load(open("config/iec_thresholds.toml", "rb"))["anomaly_classes"]
+    assert (cls["module_outage"]["production_derate"]
+            > cls["single_cell_hotspot"]["production_derate"])
     assert outage.production_derate > hotspot.production_derate
 
 
