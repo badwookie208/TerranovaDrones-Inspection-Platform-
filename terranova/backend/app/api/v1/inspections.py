@@ -228,7 +228,9 @@ async def ingest_substation_defects(
     a bad row doesn't abort the batch.
 
     Restricted to `admin` + `analyst` roles for a human caller — viewers +
-    field_techs are read-only on defects. The operator-side `tnv` CLI uses
+    field_techs may not ingest findings on this endpoint. (A field_tech
+    CAN close out a defect via PATCH /defects/{id} on an assigned site;
+    "read-only on defects" is no longer true platform-wide.) The operator-side `tnv` CLI uses
     a dev-bearer or admin Clerk token, **or** (ADR-0033 PR-4a) a platform
     edge-ingest HMAC signature (`require_role_or_service`) — a service
     call carries no user row, so the target org is resolved from
@@ -277,7 +279,8 @@ async def ingest_detection_findings(
     receiver, `POST /{inspection_id}/substation-defects`, above).
 
     **Auth (ADR-0033 PR-4a)**: `admin` + `analyst` roles for a human
-    Bearer-token caller — viewers + field_techs are read-only on defects.
+    Bearer-token caller — viewers + field_techs may not ingest findings
+    here (a field_tech may still close one out via PATCH /defects/{id}).
     **Or** a platform edge-ingest HMAC signature
     (`app.middleware.auth.require_role_or_service`,
     `X-Terranova-Signature: sha256=<hex>` verified against
