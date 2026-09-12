@@ -90,14 +90,39 @@ async def get_defect(
 async def update_defect(
     defect_id: UUID,
     payload: DefectUpdate,
-    # Editing defect status/notes is a data write — admin/analyst or staff.
-    # Viewers and field techs are read-only (matches the read-only posture
-    # asserted in inspections.py and the field_tech/admin-only photo upload).
-    user: CurrentUser = Depends(require_staff_or_role("admin", "analyst")),
+    # Editing a defect is a data write — admin/analyst or staff, org-wide.
+    # `field_tech` is also allowed, but narrowly: only on a site they are
+    # assigned to, and only to close the work out (status + notes). Closing
+    # out a dispatched job IS the mobile app's whole purpose, and before this
+    # every Mark-resolved a technician tapped returned 403 — which the app
+    # swallowed and painted as a green tick. Viewers remain read-only.
+    user: CurrentUser = Depends(
+        require_staff_or_role("admin", "analyst", site_access.FIELD_TECH_ROLE)
+    ),
     session: AsyncSession = Depends(get_db),
 ) -> DefectRead:
+    # None for org-wide roles; the assigned-site set for a field_tech.
+    visible = await site_access.visible_site_ids(session, user)
+    restricted = (
+        user.role == site_access.FIELD_TECH_ROLE and not user.is_platform_staff
+    )
     return await defect_service.update(
-        session, user.organization_id, defect_id, payload, actor_user_id=user.id
+        session,
+        user.organization_id,
+        defect_id,
+        payload,
+        actor_user_id=user.id,
+        # Drives the NERC CIP gate. field_tech does NOT bypass it, so without
+        # this a technician could PATCH a BCSI substation defect whose GET
+        # returns 404 — and read it back, signed image URLs included.
+        user_role=user.role,
+        visible_sites=visible,
+        writable_fields=(
+            defect_service.FIELD_TECH_WRITABLE_FIELDS if restricted else None
+        ),
+        allowed_statuses=(
+            defect_service.FIELD_TECH_STATUSES if restricted else None
+        ),
     )
 
 
@@ -111,7 +136,7 @@ async def get_defect_asset_path(
     org_ids = await org_access.accessible_org_ids(session, user)
     return await defect_service.get_asset_path(
         session, org_ids, defect_id, visible_sites=visible,
-        is_staff=user.is_platform_staff,
+        is_staff=user.is_platform_staff, user_role=user.role,
     )
 
 
@@ -190,6 +215,11 @@ async def upload_defect_photo(
             suffix=suffix,
             uploader_id=user.id,
             store=make_store_from_settings(),
+            # Same per-site gate as every other defect surface: a field_tech
+            # may only annotate a defect on a site they are assigned to. And
+            # the same CIP gate — this response carries signed image URLs.
+            visible_sites=await site_access.visible_site_ids(session, user),
+            user_role=user.role,
         )
     finally:
         try:

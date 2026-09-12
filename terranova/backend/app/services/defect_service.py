@@ -100,6 +100,42 @@ def classified_visibility_clause(user_role: str | None, vertical):
     return or_(public, and_(unclassified, vertical != VerticalType.SUBSTATION))
 
 
+async def ensure_cip_visible(
+    session: AsyncSession, d: Defect, user_role: str | None
+) -> None:
+    """Raise 404 when `user_role` may not see this defect's CIP class.
+
+    Viewers and field_techs hitting a BCSI/CEII/uncleared defect get 404, the
+    same information-theoretic isolation as the multi-tenant boundary —
+    discriminating 403 from 404 would leak existence.
+
+    ⚠️ The vertical is loaded rather than assumed: an UNCLASSIFIED defect on a
+    substation site is "not cleared yet", not "public", and an older check let
+    exactly that case through.
+
+    🔑 THIS LIVES OUTSIDE `_load` ON PURPOSE — `_load` has no `user_role` — which
+    means every caller of `_load` must invoke it explicitly, and `update` did
+    not. That was invisible while PATCH was admin/analyst-only (both bypass the
+    gate), and became a live read bypass the moment `field_tech` was admitted:
+    PATCH returned the full record, including freshly signed BCSI image URLs,
+    for a defect whose GET correctly 404s. Call this from EVERY path that loads
+    a defect for a non-bypassing role.
+    """
+    if _user_can_see_classified(user_role):
+        return
+    vertical = await session.scalar(
+        select(Site.vertical)
+        .join(Inspection, Inspection.site_id == Site.id)
+        .where(Inspection.id == d.inspection_id)
+    )
+    cls = d.nerc_cip_classification
+    blocked = (
+        cls is not None and cls != NercCipClassification.PUBLIC
+    ) or (cls is None and vertical == VerticalType.SUBSTATION)
+    if blocked:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")
+
+
 def _status_from_str(v: str) -> DefectStatus:
     try:
         return DefectStatus(v)
@@ -263,25 +299,7 @@ async def get(
     is_staff: bool = False,
 ) -> DefectRead:
     d = await _load(session, org_ids, defect_id, visible_sites, is_staff=is_staff)
-    # NERC CIP gate: viewers + field_techs hitting a BCSI/CEII/uncleared
-    # defect get 404 (same information-theoretic isolation as multi-
-    # tenant boundaries — discriminating 403/404 would leak existence).
-    #
-    # ⚠️ The vertical is loaded rather than assumed: an UNCLASSIFIED defect on a
-    # substation site is "not cleared yet", not "public", and the old check let
-    # exactly that case through.
-    if not _user_can_see_classified(user_role):
-        vertical = await session.scalar(
-            select(Site.vertical)
-            .join(Inspection, Inspection.site_id == Site.id)
-            .where(Inspection.id == d.inspection_id)
-        )
-        cls = d.nerc_cip_classification
-        blocked = (
-            cls is not None and cls != NercCipClassification.PUBLIC
-        ) or (cls is None and vertical == VerticalType.SUBSTATION)
-        if blocked:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Defect not found")
+    await ensure_cip_visible(session, d, user_role)
     return _to_read(d)
 
 
@@ -892,29 +910,94 @@ async def batch_ingest_detection_findings(
     )
 
 
+#: Defect fields a `field_tech` may write. A technician closes out the work
+#: they were dispatched to do; they do not re-grade it. `severity`, `asset_id`
+#: and `recommended_action` stay with the office, so a field verdict can never
+#: silently rewrite the finding the customer was sent.
+FIELD_TECH_WRITABLE_FIELDS = frozenset({"status", "notes"})
+
+#: Statuses a `field_tech` may set. NEW is included so the mobile app's Undo
+#: works — without it a mis-tap is unrecoverable in the field. WORK_ORDERED
+#: and IN_PROGRESS are office dispatch states and stay out.
+FIELD_TECH_STATUSES = frozenset({
+    DefectStatus.NEW,
+    DefectStatus.ACKNOWLEDGED,
+    DefectStatus.RESOLVED,
+    DefectStatus.DISMISSED,
+})
+
+
 async def update(
     session: AsyncSession,
     org_id: UUID,
     defect_id: UUID,
     payload: DefectUpdate,
     actor_user_id: UUID,
+    *,
+    user_role: str | None = None,
+    visible_sites: set[UUID] | None = None,
+    writable_fields: frozenset[str] | None = None,
+    allowed_statuses: frozenset[DefectStatus] | None = None,
 ) -> DefectRead:
-    d = await _load(session, {org_id}, defect_id)
+    """Update a defect.
+
+    `visible_sites` is the per-site gate (`site_access.visible_site_ids`):
+    None means org-wide; a set restricts the write to those sites and 404s
+    otherwise — the same enforcement every defect READ path already applies.
+    Both WRITE surfaces skipped it (this and `attach_photo`); both are gated
+    now.
+
+    `writable_fields` / `allowed_statuses`, when given, narrow what this caller
+    may change and raise 403 on anything outside them. Both default to None
+    (unrestricted), so admin / analyst / staff behaviour is unchanged.
+
+    `user_role` drives the NERC CIP gate — see `ensure_cip_visible`. Passing it
+    is not optional for any caller that a non-bypassing role can reach.
+    """
+    d = await _load(session, {org_id}, defect_id, visible_sites=visible_sites)
+    await ensure_cip_visible(session, d, user_role)
     data = payload.model_dump(exclude_unset=True)
+
+    # ⚠️ ORDER IS LOAD-BEARING: this check must run BEFORE the `status` block
+    # below pops "status" out of `data`. Reorder them and `status` silently
+    # leaves the restricted set, becoming writable by any narrowed caller.
+    if writable_fields is not None:
+        forbidden = sorted(set(data) - writable_fields)
+        if forbidden:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"Your role may not change: {', '.join(forbidden)}",
+            )
 
     if "status" in data and data["status"] is not None:
         new_status = _status_from_str(data.pop("status"))
-        if (
-            new_status == DefectStatus.ACKNOWLEDGED
-            and d.status != DefectStatus.ACKNOWLEDGED
-        ):
+        if allowed_statuses is not None and new_status not in allowed_statuses:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"Your role may not set status: {new_status.value}",
+            )
+        # Each stamp is set on the way IN to its status and cleared on the way
+        # OUT, so a stamp can never outlive the status that justifies it. Both
+        # directions read `d.status` — the value BEFORE the reassignment below
+        # — so the set and clear conditions are mutually exclusive.
+        #
+        # The `!=` guards also make a repeat no-op: the mobile outbox can
+        # replay the same {"status": "resolved"} after a retry, and that must
+        # not move the completion timestamp to the sync time.
+        if new_status == DefectStatus.ACKNOWLEDGED and d.status != DefectStatus.ACKNOWLEDGED:
             d.acknowledged_at = datetime.now(timezone.utc)
             d.acknowledged_by = actor_user_id
-        if (
-            new_status == DefectStatus.RESOLVED
-            and d.status != DefectStatus.RESOLVED
-        ):
+        if new_status != DefectStatus.ACKNOWLEDGED and d.status == DefectStatus.ACKNOWLEDGED:
+            d.acknowledged_at = None
+            d.acknowledged_by = None
+
+        if new_status == DefectStatus.RESOLVED and d.status != DefectStatus.RESOLVED:
             d.resolved_at = datetime.now(timezone.utc)
+        # Leaving RESOLVED must clear the stamp. The mobile Undo sends
+        # status=new; a populated `resolved_at` then rendered "Resolved
+        # <date>" on the detail sheet of a defect whose status is `new`.
+        if new_status != DefectStatus.RESOLVED and d.status == DefectStatus.RESOLVED:
+            d.resolved_at = None
         d.status = new_status
     elif "status" in data:
         data.pop("status")
@@ -961,9 +1044,16 @@ async def get_asset_path(
     session: AsyncSession, org_ids: set[UUID], defect_id: UUID,
     visible_sites: set[UUID] | None = None,
     is_staff: bool = False,
+    user_role: str | None = None,
 ) -> AssetPath:
-    """Walk the parent_id chain from the defect's asset up to the site root."""
+    """Walk the parent_id chain from the defect's asset up to the site root.
+
+    The crumbs are bay names and external ids, so this is a read of the
+    classified record even though it returns no defect fields — it takes the
+    same CIP gate as `get`.
+    """
     defect = await _load(session, org_ids, defect_id, visible_sites, is_staff=is_staff)
+    await ensure_cip_visible(session, defect, user_role)
     if defect.asset_id is None:
         return AssetPath(defect_id=defect.id, crumbs=[])
 
@@ -989,13 +1079,25 @@ async def attach_photo(
     suffix: str,
     uploader_id: UUID,
     store: ObjectStore,
+    visible_sites: set[UUID] | None = None,
+    user_role: str | None = None,
 ) -> DefectRead:
     """Upload a field-tech photo and append an entry to `correlation_notes`.
 
     Storage key: sites/{site_id}/inspections/{inspection_id}/defects/{defect_id}/photos/{n}{suffix}
     where {n} is the count of existing field_photo notes + 1.
+
+    `visible_sites` applies the same per-site gate as every other defect
+    surface. This was already reachable by a `field_tech` and checked no site
+    assignment at all, so a technician could attach a photo to any defect in
+    the org, including sites they were never sent to.
+
+    `user_role` drives the NERC CIP gate. This path returns the full
+    `DefectRead` — including signed image URLs — so without the gate it reads
+    a BCSI defect that GET correctly refuses.
     """
-    defect = await _load(session, {org_id}, defect_id)
+    defect = await _load(session, {org_id}, defect_id, visible_sites=visible_sites)
+    await ensure_cip_visible(session, defect, user_role)
 
     # Resolve site_id for the path
     site_id = (

@@ -58,7 +58,10 @@ class DefectUpdate(BaseModel):
     asset_id: UUID | None = None
     severity: int | None = Field(None, ge=1, le=5)
     status: str | None = None
-    notes: str | None = None
+    # Bounded because `notes` is now writable by `field_tech` — a credential
+    # that lives on a phone — and flows into the punch list and the sync
+    # payload. The backing column is unbounded Text; this is the only limit.
+    notes: str | None = Field(None, max_length=4000)
     recommended_action: str | None = None
 
 

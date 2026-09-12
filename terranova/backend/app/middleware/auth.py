@@ -273,9 +273,17 @@ def require_staff_or_role(*allowed: str):
     assets, SCADA, org logo): a customer's own admin/analyst edits their data,
     and Terranova staff — who operate the platform and manage every tenant's
     data on the customer's behalf (e.g. setting a site centroid via the web) —
-    must also pass. `viewer` and `field_tech` are read-only on these. The write
-    is still org-scoped by the service layer, so staff access stays bounded to
-    the record's own org (staff already read across all orgs)."""
+    must also pass. `viewer` is read-only on these.
+
+    `field_tech` is read-only on these too, with ONE deliberate exception:
+    `PATCH /defects/{id}` passes it in `allowed`, because closing out a
+    dispatched job is the mobile app's entire purpose. That route narrows it
+    further than this dependency can — assigned sites only, and status/notes
+    only — via `visible_sites` + `writable_fields` on `defect_service.update`.
+    Do not read this factory's allow-list as the whole gate for that route.
+
+    The write is still org-scoped by the service layer, so staff access stays
+    bounded to the record's own org (staff already read across all orgs)."""
 
     async def _checker(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
         if user.is_platform_staff or user.role in allowed:
