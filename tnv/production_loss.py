@@ -70,6 +70,17 @@ def annual_usd(kw_affected: float, model: LossModel) -> float:
     return kw_affected * model.specific_yield_kwh_per_kw * model.tariff_usd_per_kwh
 
 
+#: Classes priced at STRING scale rather than per module: they have no
+#: module-grouping post-pass, so `affected_module_count` is never populated and
+#: the loss is built from the site's `default_string_size` instead.
+#:
+#: Exported because any surface that reports a module count alongside a loss
+#: figure has to agree with this, or the two contradict each other — see
+#: `tnv/delivery/saas.py`, where a string outage would otherwise report one
+#: module beside a whole string's kW.
+STRING_SCALE_CLASSES = frozenset({"string_outage"})
+
+
 def _module_count_for(a: ClassifiedAnomaly, model: LossModel) -> int:
     """How many modules this anomaly affects.
 
@@ -96,7 +107,7 @@ def _module_count_for(a: ClassifiedAnomaly, model: LossModel) -> int:
     n = a.affected_module_count
     if n is not None and n > 0:
         return int(n)
-    if a.class_slug == "string_outage":
+    if a.class_slug in STRING_SCALE_CLASSES:
         return model.default_string_size
     # All other classes are scoped to a single module.
     return 1

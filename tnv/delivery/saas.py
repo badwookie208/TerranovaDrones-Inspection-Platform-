@@ -171,6 +171,9 @@ def build_findings_envelope(
             )
         )
 
+    _warn_on_dropped_count_brackets(anomalies)
+    _warn_on_string_scale_count_of_one(findings)
+
     return {
         "schema_version": FINDINGS_SCHEMA_VERSION,
         "idempotency_key": idempotency_key or None,
@@ -248,7 +251,26 @@ def _finding_for_envelope(
         "location": _location_for(a),
         "asset_external_id": None,  # solar uses spatial match (ADR-0033 D5); substation would set this.
         "delta_temp_c": _float_or_none(a.get("delta_t_c")),
-        "affected_module_count": _int_or_zero(a.get("cluster_size")) or 1,
+        # ⛔ NOT `cluster_size`. That is how many DETECTIONS the clusterer
+        # merged into this finding — on block 072 it is 1 for every row,
+        # because the clusterer merged nothing. `affected_module_count` is how
+        # many MODULES the fault covers, set by the module-grouping outage
+        # post-pass (tnv/classify.py, consumed by tnv/production_loss.py).
+        # Reading the wrong key shipped block 072's 712 affected modules to
+        # the cloud as 25: a dead circuit of 51 modules arrived as "Affected
+        # modules: 1", and that number is what dispatches a technician.
+        #
+        # `or 1` is correct and is NOT a fabricated default — the field is
+        # populated only for faults that span modules and is 0/absent for the
+        # per-module classes, where 1 is the true count (a single-cell hotspot
+        # affects exactly one module). Verified across every anomalies.json in
+        # the repo: only `module_outage` carries a non-zero value.
+        #
+        # ⚠️ FLOOR, not a measurement, whenever `affected_module_count_max` is
+        # set — the fault is bigger than one frame can resolve. The cloud
+        # schema has no field for the upper bound, so the bracket is dropped;
+        # `build_findings_envelope` warns when that happens.
+        "affected_module_count": _int_or_zero(a.get("affected_module_count")) or 1,
         "estimated_power_loss_kw": _float_or_none(a.get("kw_affected")),
         "estimated_annual_loss_usd": _float_or_none(a.get("annual_loss_usd")),
         "confidence": _float_or_none(a.get("confidence")),
@@ -261,6 +283,86 @@ def _finding_for_envelope(
         finding["thermal_image_url"] = a.get("thermal_thumbnail") or None
         finding["rgb_image_url"] = a.get("rgb_thumbnail") or None
     return finding
+
+
+def _warn_on_string_scale_count_of_one(findings: list[dict]) -> None:
+    """Catch a module count that contradicts the loss beside it.
+
+    ``tnv.production_loss._module_count_for`` prices a ``string_outage`` at the
+    site's ``default_string_size`` (28 by default) because the class has no
+    module-grouping post-pass — so ``affected_module_count`` is never populated
+    for it and this envelope's ``or 1`` fallback sends **1**. The kW and USD in
+    the same finding were computed from 28 modules. The payload then asserts
+    two module wattages ~28x apart, and a technician reads "Affected modules:
+    1" beside a whole string's power loss.
+
+    Fixing it properly means threading the site's ``default_string_size`` into
+    this builder, which is currently a pure function over anomalies alone —
+    deliberately out of scope here. Until then the contradiction is DETECTED
+    and logged rather than shipped silently.
+
+    ⚠️ Latent, not live: no real run in this repo emits ``string_outage`` (only
+    two hand-authored fixtures), but ``tnv/classify.py`` maps the
+    ``string_uniform`` pattern hint to it, so shipping real pattern weights
+    arms this.
+    """
+    from tnv.production_loss import STRING_SCALE_CLASSES
+
+    bad = [
+        f
+        for f in findings
+        if f.get("defect_type_code") in STRING_SCALE_CLASSES
+        and _int_or_zero(f.get("affected_module_count")) <= 1
+    ]
+    if not bad:
+        return
+    logger.warning(
+        "%d finding(s) of a string-scale class ship affected_module_count=1 "
+        "while their loss was priced at a full string (%s). The count and the "
+        "kW/USD in the same finding disagree; the count is the understated one.",
+        len(bad),
+        ", ".join(sorted(STRING_SCALE_CLASSES)),
+    )
+
+
+def _warn_on_dropped_count_brackets(anomalies: list[dict]) -> None:
+    """Say out loud that a count bracket did not survive the wire.
+
+    `affected_module_count` is a FLOOR, not a measurement, whenever
+    `affected_module_count_max` is set — the fault is bigger than one frame can
+    resolve, so the record quotes a range (block 072: 51 modules with a ceiling
+    of 366). `DetectionFindingIngestItem` has one integer and no upper bound,
+    so the cloud renders that floor as "Affected Modules: 51" with no sign it
+    is a lower bound.
+
+    Losing the bracket silently is how a floor becomes a measurement. This
+    cannot be fixed in the envelope — it needs a field on the cloud schema and
+    the Defect model — so until then the loss is at least logged with the
+    numbers, rather than happening invisibly on every ship.
+    """
+    bracketed = [
+        (
+            _int_or_zero(a.get("affected_module_count")),
+            _int_or_zero(a.get("affected_module_count_max")),
+        )
+        for a in anomalies
+        if isinstance(a, dict)
+        and _is_cluster_primary(a)
+        and _int_or_zero(a.get("affected_module_count_max"))
+        > _int_or_zero(a.get("affected_module_count"))
+    ]
+    if not bracketed:
+        return
+    widest = max(bracketed, key=lambda p: p[1] - p[0])
+    logger.warning(
+        "cloud envelope drops the module-count bracket on %d finding(s): "
+        "affected_module_count is a FLOOR, and the cloud schema has no upper "
+        "bound field. Widest: %d (record says up to %d). The dashboard will "
+        "show the floor as an exact count.",
+        len(bracketed),
+        widest[0],
+        widest[1],
+    )
 
 
 def _location_for(a: dict) -> dict | None:
