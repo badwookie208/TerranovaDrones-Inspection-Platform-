@@ -14,12 +14,18 @@ export interface ResolvePayload {
   notes?: string;
 }
 
+/** The server's bound on `notes` (`DefectUpdate.notes`, max_length=4000).
+ * Mirrored here so an over-long note is trimmed on the device rather than
+ * queued, refused with a 422 the technician never asked for, and parked. */
+export const NOTES_MAX_LENGTH = 4000;
+
 /** Build the PATCH body for a mark-resolved edit. Notes are included only when
- * non-empty so we never overwrite server notes with a blank string. */
+ * non-empty so we never overwrite server notes with a blank string, and are
+ * truncated to the server's limit so the queue cannot poison itself. */
 export function buildResolvePayload(opts?: {
   notes?: string | null;
 }): ResolvePayload {
-  const notes = opts?.notes?.trim();
+  const notes = opts?.notes?.trim().slice(0, NOTES_MAX_LENGTH);
   return notes ? { status: 'resolved', notes } : { status: 'resolved' };
 }
 

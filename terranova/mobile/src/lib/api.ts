@@ -4,16 +4,40 @@
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? '';
 
+/** An HTTP failure, carrying the status as a FIELD rather than only inside the
+ * message.
+ *
+ * 🔑 The outbox has to tell a permanent rejection (the server will never accept
+ * this item) from a transient one (no signal, server restarting). Before this
+ * the status existed only as text inside `message`, so the only way to classify
+ * a failure was to parse prose — and the drain didn't, treating every failure
+ * as transient and stopping the queue on the first one forever. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly body: string;
+
+  constructor(message: string, status: number, body: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.body = body;
+  }
+}
+
 async function failure(
   method: string,
   path: string,
   res: Response,
-): Promise<Error> {
+): Promise<ApiError> {
   // Include the server's error detail (e.g. Clerk "Invalid token" vs "User not
   // provisioned") so failures are diagnosable instead of a bare status code.
   const body = await res.text().catch(() => '');
   const detail = body ? `: ${body.slice(0, 300)}` : '';
-  return new Error(`${method} ${path} failed (HTTP ${res.status})${detail}`);
+  return new ApiError(
+    `${method} ${path} failed (HTTP ${res.status})${detail}`,
+    res.status,
+    body,
+  );
 }
 
 export async function apiGet<T>(path: string, token: string | null): Promise<T> {

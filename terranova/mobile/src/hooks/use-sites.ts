@@ -2,6 +2,7 @@ import { useAuth } from '@clerk/clerk-expo';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
+  countParkedOutbox,
   getLastSyncedAt,
   getMirrorSites,
   getSiteDefects,
@@ -12,6 +13,7 @@ import {
   type MirrorSite,
   type SiteDetail,
 } from '@/lib/db/sync';
+import { parkedBannerText } from '@/lib/db/outbox-retry';
 
 export type Site = MirrorSite;
 
@@ -29,10 +31,16 @@ export function useAssignedSites() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() =>
     getLastSyncedAt(),
   );
+  // Queued work the server permanently refused. Seeded from the DB so it shows
+  // on a cold start too, not only after a sync attempt.
+  const [unsent, setUnsent] = useState<string | null>(() =>
+    parkedBannerText(countParkedOutbox()),
+  );
 
   const readMirror = useCallback(() => {
     setSites(getMirrorSites());
     setLastSyncedAt(getLastSyncedAt());
+    setUnsent(parkedBannerText(countParkedOutbox()));
   }, []);
 
   const sync = useCallback(async () => {
@@ -42,11 +50,29 @@ export function useAssignedSites() {
       const token = await getToken();
       const res = await syncAssignedSites(token);
       readMirror();
-      if (res.failedSiteIds.length > 0) {
+      // ⚠️ A parked item outranks a stale-pull notice: "we could not refresh"
+      // is an inconvenience, "your work was not sent" is the thing the
+      // technician has to act on, and it used to be shown as neither.
+      // ⚠️ Count the WHOLE queue, not this pass. Already-parked rows are
+      // excluded from the drain select, so `res.drain.parked` is 0 on every
+      // sync after the one that parked them — reading it here would show the
+      // warning once and then lose it while the work is still stranded.
+      const stranded = countParkedOutbox();
+      if (stranded > 0) {
+        setError(parkedBannerText(stranded));
+      } else if (res.failedSiteIds.length > 0) {
         setError('Some sites could not be updated. Showing the last synced copy.');
       }
     } catch {
-      setError('Offline — showing your last synced sites.');
+      // The drain runs before the sites GET, so items can be parked in a pass
+      // that then throws — re-read the mirror so the banner still reflects it.
+      readMirror();
+      const stranded = countParkedOutbox();
+      setError(
+        stranded > 0
+          ? parkedBannerText(stranded)
+          : 'Offline — showing your last synced sites.',
+      );
     } finally {
       setSyncing(false);
     }
@@ -63,7 +89,7 @@ export function useAssignedSites() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { sites, loading, syncing, error, lastSyncedAt, refresh: sync };
+  return { sites, loading, syncing, error, unsent, lastSyncedAt, refresh: sync };
 }
 
 /** One site's cached detail + a background per-site sync (M3 β.2). M4 renders

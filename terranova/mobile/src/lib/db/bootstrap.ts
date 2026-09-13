@@ -1,20 +1,41 @@
 /** Schema bootstrap for the offline mirror (M3 β.1).
  *
- * The mirror is a disposable cache of server data, so we don't run a data
- * migration engine. Instead we stamp the DB with SCHEMA_VERSION via SQLite's
- * `PRAGMA user_version`. On a version bump we DROP every table and recreate it,
- * which discards the (re-derivable) cache and — because sync_meta cursors go
- * with it — forces a full re-sync on next connect. Callers should treat a
- * `reset` result as "the cache is empty, pull everything".
+ * The MIRROR is a disposable cache of server data, so we don't run a data
+ * migration engine. We stamp the DB with SCHEMA_VERSION via SQLite's
+ * `PRAGMA user_version`; on a bump we DROP those tables and recreate them,
+ * discarding the re-derivable cache and — because sync_meta cursors go with it
+ * — forcing a full re-sync. Callers treat `reset` as "pull everything".
  *
- * DDL here MUST match ./schema.ts. When you change a column, bump
- * SCHEMA_VERSION; the wipe-and-recreate handles the rest. */
+ * ⛔⛔ `outbox` IS NOT PART OF THAT. It holds queued field edits that exist
+ * ONLY on the device until they drain — a technician's resolves, dismissals and
+ * photos. It used to sit in the drop list under the "disposable cache"
+ * rationale, which is true of every other table and false of this one, so a
+ * SCHEMA_VERSION bump silently deleted a full day of unsynced work. The bump
+ * arrives as a store update (there is no OTA), i.e. overnight, on top of a full
+ * queue. Queued photo FILES survive and orphan, since their rows are gone.
+ *
+ * ⇒ `outbox` is migrated ADDITIVELY and never dropped. Adding a column to it
+ * means an `ALTER TABLE` entry in OUTBOX_MIGRATIONS, not a version bump that
+ * wipes it.
+ *
+ * DDL here MUST match ./schema.ts. */
 
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
-const TABLES = ['outbox', 'defects', 'inspections', 'sites', 'sync_meta'];
+/** Cache tables — safe to drop and re-pull on a version bump. `outbox` is
+ * deliberately absent; see the note above before adding anything here. */
+const TABLES = ['defects', 'inspections', 'sites', 'sync_meta'];
+
+/** Additive migrations for the one table that carries irreplaceable data.
+ * Each runs only when its column is missing, so this is safe on every start
+ * and safe at any starting version. */
+const OUTBOX_MIGRATIONS: { column: string; ddl: string }[] = [
+  { column: 'failed_at', ddl: 'ALTER TABLE outbox ADD COLUMN failed_at TEXT;' },
+  { column: 'failed_status', ddl: 'ALTER TABLE outbox ADD COLUMN failed_status INTEGER;' },
+  { column: 'failed_reason', ddl: 'ALTER TABLE outbox ADD COLUMN failed_reason TEXT;' },
+];
 
 const CREATE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS sites (
@@ -69,7 +90,10 @@ const CREATE_STATEMENTS = [
      op TEXT NOT NULL,
      payload TEXT NOT NULL,
      queued_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-     attempts INTEGER NOT NULL DEFAULT 0
+     attempts INTEGER NOT NULL DEFAULT 0,
+     failed_at TEXT,
+     failed_status INTEGER,
+     failed_reason TEXT
    );`,
 ];
 
@@ -89,9 +113,20 @@ export function bootstrap(db: SQLiteDatabase): BootstrapResult {
 
   db.execSync('PRAGMA foreign_keys = OFF;');
   if (reset && stored !== 0) {
+    // Cache tables only. `outbox` is never in TABLES — see the module note.
     for (const t of TABLES) db.execSync(`DROP TABLE IF EXISTS ${t};`);
   }
   for (const stmt of CREATE_STATEMENTS) db.execSync(stmt);
+
+  // Bring a pre-existing outbox up to the current shape without touching its
+  // rows. Runs on every start: each step is a no-op once its column exists.
+  const cols = db
+    .getAllSync<{ name: string }>('PRAGMA table_info(outbox);')
+    .map((c) => c.name);
+  for (const m of OUTBOX_MIGRATIONS) {
+    if (!cols.includes(m.column)) db.execSync(m.ddl);
+  }
+
   if (reset) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 
   return { reset };

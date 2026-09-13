@@ -1,4 +1,4 @@
-import { buildPhotoPayload, buildResolvePayload } from './outbox-payload';
+import { NOTES_MAX_LENGTH, buildPhotoPayload, buildResolvePayload } from './outbox-payload';
 
 describe('buildResolvePayload', () => {
   it('always sets status to resolved', () => {
@@ -20,6 +20,30 @@ describe('buildResolvePayload', () => {
       status: 'resolved',
       notes: 'cleaned soiling',
     });
+  });
+
+  it('pins the limit to the server contract, not to itself', () => {
+    // Both truncation cases below derive their expectation from this constant,
+    // so they stay green if it is changed to 10 — which would silently cut
+    // every technician's note to 10 characters. This is the only assertion
+    // tying it to the server: terranova/backend/app/schemas/defect.py,
+    // DefectUpdate.notes = Field(None, max_length=4000).
+    expect(NOTES_MAX_LENGTH).toBe(4000);
+  });
+
+  it('truncates a note to the server limit so the queue cannot poison itself', () => {
+    // The server bounds notes at 4000 (DefectUpdate.notes). An over-long note
+    // queued unbounded would come back 422 — a PERMANENT failure, which parks
+    // the item and tells the technician their work was refused, for something
+    // the device could have trimmed.
+    const long = 'x'.repeat(NOTES_MAX_LENGTH + 500);
+    const payload = buildResolvePayload({ notes: long });
+    expect(payload.notes).toHaveLength(NOTES_MAX_LENGTH);
+  });
+
+  it('leaves a note at exactly the limit alone', () => {
+    const exact = 'y'.repeat(NOTES_MAX_LENGTH);
+    expect(buildResolvePayload({ notes: exact }).notes).toBe(exact);
   });
 });
 
