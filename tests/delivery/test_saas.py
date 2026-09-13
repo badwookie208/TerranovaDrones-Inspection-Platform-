@@ -21,6 +21,7 @@ No network IO. No new dependencies.
 """
 
 import json
+import logging
 import textwrap
 import urllib.error
 from pathlib import Path
@@ -199,10 +200,16 @@ def test_dedups_by_cluster_primary() -> None:
     )
     ids = [f["source_detection_id"] for f in envelope["findings"]]
     assert ids == [_DET_ID_PRIMARY, _DET_ID_SINGLETON]
-    primary = envelope["findings"][0]
-    assert primary["affected_module_count"] == 2  # cluster_size
-    singleton = envelope["findings"][1]
-    assert singleton["affected_module_count"] == 1  # default
+    # This test's subject is the cluster de-dup, above.
+    #
+    # It used to also assert `affected_module_count == 2  # cluster_size`,
+    # which pinned the defect as expected behaviour — cluster_size counts
+    # merged DETECTIONS, not MODULES. The count assertions now live in their
+    # own tests below, against fixtures built for them. Deliberately not
+    # re-asserted here as `== 1`: this fixture's primary is a `string_outage`,
+    # which IS understated at 1 (see
+    # test_string_scale_class_shipping_one_module_is_flagged), and pinning
+    # that here would swap one defect-as-expectation for another.
 
 
 def test_join_resolves_source_detection_id_and_model_version() -> None:
@@ -727,3 +734,133 @@ def test_ship_no_cloud_publish_when_not_configured(
     assert posted_flag["called"] is False
     assert result.findings_publish is None
     assert result.findings_publish_skip_reason == ""
+
+
+# ---------------------------------------------------------------------------
+# affected_module_count: the MODULE count, never the cluster size
+# ---------------------------------------------------------------------------
+
+def _outage_anomaly(**over):
+    """A cluster-primary module_outage shaped like block 072's real records:
+    `cluster_size` 1 (the clusterer merged nothing) while the fault covers 51
+    modules with a ceiling of 366."""
+    a = {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "cluster_id": "11111111-2222-3333-4444-555555555555",
+        "class_slug": "module_outage",
+        "severity": "High",
+        "lat": 32.113,
+        "lon": -102.556,
+        "delta_t_c": 6.99,
+        "cluster_size": 1,
+        "affected_module_count": 51,
+        "affected_module_count_max": 366,
+        "kw_affected": 20.655,
+        "annual_loss_usd": 1316.0,
+        "confidence": 0.95,
+    }
+    a.update(over)
+    return a
+
+
+def _one_finding(anomaly):
+    env = build_findings_envelope({}, [anomaly], [])
+    assert len(env["findings"]) == 1, env
+    return env["findings"][0]
+
+
+def test_affected_module_count_is_modules_not_cluster_size():
+    """The regression that shipped block 072's 712 affected modules as 25.
+
+    `cluster_size` counts DETECTIONS merged into a finding — 1 for every row
+    on block 072. `affected_module_count` counts MODULES. Reading the former
+    sent a dead circuit of 51 modules as "Affected modules: 1", which is the
+    number a technician is dispatched on.
+    """
+    assert _one_finding(_outage_anomaly())["affected_module_count"] == 51
+
+
+def test_module_count_survives_a_cluster_that_did_merge():
+    """Pins the two apart when they are both > 1, so the fix cannot be
+    re-broken by a change that happens to agree on the block-072 shape."""
+    f = _one_finding(_outage_anomaly(cluster_size=7, affected_module_count=62))
+    assert f["affected_module_count"] == 62
+
+
+def test_per_module_classes_still_report_one_module():
+    """`or 1` is not a fabricated default. Only the module-grouping outage
+    post-pass sets this field; for a single-cell hotspot it is 0/absent and
+    one module is the true count."""
+    hotspot = _outage_anomaly(
+        class_slug="single_cell_hotspot",
+        affected_module_count=0,
+        affected_module_count_max=0,
+        cluster_size=4,
+    )
+    assert _one_finding(hotspot)["affected_module_count"] == 1
+
+    del hotspot["affected_module_count"]
+    assert _one_finding(hotspot)["affected_module_count"] == 1
+
+
+def test_dropped_count_bracket_is_logged_not_silent(caplog):
+    """The floor reaching the cloud unlabelled is a known gap that cannot be
+    closed here (the ingest schema has no upper-bound field). It must at least
+    be audible, with the numbers, rather than happening invisibly every ship."""
+    with caplog.at_level(logging.WARNING, logger="tnv.delivery.saas"):
+        build_findings_envelope({}, [_outage_anomaly()], [])
+    warnings = " ".join(
+        r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING
+    )
+    assert "drops the module-count bracket" in warnings, warnings
+    assert "51" in warnings and "366" in warnings, warnings
+
+
+def test_no_bracket_warning_when_the_count_is_exact(caplog):
+    """A count that is a measurement rather than a floor must not warn, or the
+    warning becomes noise and stops being read."""
+    exact = _outage_anomaly(affected_module_count=51, affected_module_count_max=51)
+    with caplog.at_level(logging.WARNING, logger="tnv.delivery.saas"):
+        build_findings_envelope({}, [exact], [])
+    assert not any("bracket" in r.getMessage() for r in caplog.records)
+
+
+def test_string_scale_class_shipping_one_module_is_flagged(caplog):
+    """A string outage is priced at a whole string but carries no module count,
+    so the envelope's `or 1` fallback sends 1 beside a full string's kW — the
+    payload asserting two module wattages ~28x apart.
+
+    Not fixable here (it needs the site's `default_string_size` threaded into a
+    builder that is pure over anomalies), so the contradiction must at least be
+    detected rather than shipped silently.
+    """
+    string_out = _outage_anomaly(
+        class_slug="string_outage",
+        affected_module_count=0,
+        affected_module_count_max=0,
+        kw_affected=15.4,
+        annual_loss_usd=1457.0,
+    )
+    with caplog.at_level(logging.WARNING, logger="tnv.delivery.saas"):
+        env = build_findings_envelope({}, [string_out], [])
+    assert env["findings"][0]["affected_module_count"] == 1
+    warnings = " ".join(r.getMessage() for r in caplog.records)
+    assert "string-scale class" in warnings, warnings
+    assert "disagree" in warnings, warnings
+
+
+def test_module_outage_with_a_real_count_is_not_flagged(caplog):
+    """The warning must stay specific, or it becomes noise and stops being
+    read: a module_outage carrying a genuine count is not a contradiction."""
+    with caplog.at_level(logging.WARNING, logger="tnv.delivery.saas"):
+        build_findings_envelope({}, [_outage_anomaly()], [])
+    assert not any("string-scale" in r.getMessage() for r in caplog.records)
+
+
+def test_string_scale_class_set_is_shared_with_the_pricing_model():
+    """The envelope's notion of "priced per string" must be the SAME object the
+    loss model prices from — two independently-edited lists would drift, and
+    the drift is invisible until a customer sees a contradictory payload."""
+    from tnv.production_loss import STRING_SCALE_CLASSES
+
+    assert "string_outage" in STRING_SCALE_CLASSES
