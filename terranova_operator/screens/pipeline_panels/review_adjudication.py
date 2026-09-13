@@ -35,7 +35,15 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -68,6 +76,15 @@ from terranova_operator.screens.pipeline_panels._base import PipelinePanelBase
 logger = logging.getLogger(__name__)
 
 _VERDICT_UNSET = "(unset)"
+
+#: The single key that records each verdict. Chosen as the initial of the word
+#: so there is nothing to memorise, and shown on the button itself.
+_VERDICT_KEYS = {"confirmed": "C", "rejected": "R", "unsure": "U"}
+_VERDICT_LABELS = {"confirmed": "Confirm", "rejected": "Reject", "unsure": "Unsure"}
+
+#: Separator between the two halves of the keycap legend. One line, so the
+#: label wraps naturally at any panel width.
+_LEGEND_SEP = "   " + chr(0x2022) + "   "
 _REASON_UNSET = "(not recorded)"
 
 #: Operator-facing wording for each reason. The stored value stays the gate's own
@@ -180,13 +197,34 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         verdict_row = QHBoxLayout()
         verdict_row.addWidget(QLabel("Verdict:", detail))
-        self._verdict_combo = QComboBox(detail)
-        self._verdict_combo.setObjectName("reviewVerdictCombo")
-        self._verdict_combo.addItem(_VERDICT_UNSET)
-        for v in VERDICTS:
-            self._verdict_combo.addItem(v)
-        self._verdict_combo.currentTextChanged.connect(self._on_verdict_changed)
-        verdict_row.addWidget(self._verdict_combo)
+
+        # ⛔ BUTTONS, NOT A COMBO — and the reason is not cosmetic.
+        #
+        # The verdict was a QComboBox wired to `currentTextChanged`. After
+        # clicking a verdict the focus sits on that combo, so pressing Down —
+        # the natural "next item" gesture — silently rewrote `confirmed` to
+        # `rejected` on the platform's only irreplaceable human output, with no
+        # confirmation and no undo.
+        #
+        # Three checkable buttons that NEVER TAKE FOCUS (NoFocus below) remove
+        # the hazard at the root: the arrow keys always belong to the item
+        # list, so navigating can never change a judgement. They are also a
+        # ~44px target instead of a ~26px combo, which matters across a
+        # 300-item queue.
+        self._verdict_buttons: dict[str, QPushButton] = {}
+        for verdict, key in _VERDICT_KEYS.items():
+            btn = QPushButton(f"{_VERDICT_LABELS[verdict]}  [{key}]", detail)
+            btn.setObjectName(f"reviewVerdict_{verdict}")
+            btn.setCheckable(True)
+            btn.setAutoExclusive(False)  # cleared explicitly; see _select_verdict_ui
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setMinimumHeight(38)
+            btn.setProperty("verdict", verdict)
+            btn.clicked.connect(
+                lambda _checked=False, v=verdict: self._on_verdict_button(v)
+            )
+            self._verdict_buttons[verdict] = btn
+            verdict_row.addWidget(btn)
 
         verdict_row.addWidget(QLabel("Class:", detail))
         self._class_combo = QComboBox(detail)
@@ -195,6 +233,12 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         for slug, label in self._class_catalog:
             self._class_combo.addItem(f"{label}  [{slug}]", userData=slug)
         self._class_combo.currentIndexChanged.connect(self._on_class_changed)
+        # Same reason as the verdict buttons: while the class combo holds
+        # focus, Up/Down changes the CLASS instead of moving through the queue
+        # — and class is a 3.3x money difference (see the signature note
+        # below). The combo is still mouse- and digit-key-driven; the arrow
+        # keys stay with the list.
+        self._class_combo.setFocusPolicy(Qt.NoFocus)
         verdict_row.addWidget(self._class_combo, stretch=1)
         detail_layout.addLayout(verdict_row)
 
@@ -235,6 +279,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         for r in REJECTION_REASONS:
             self._reason_combo.addItem(_REASON_LABELS.get(r, r), userData=r)
         self._reason_combo.currentIndexChanged.connect(self._on_reason_changed)
+        self._reason_combo.setFocusPolicy(Qt.NoFocus)  # arrows belong to the list
         reason_row.addWidget(self._reason_combo, stretch=1)
         detail_layout.addLayout(reason_row)
 
@@ -253,8 +298,96 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         action_row.addWidget(self._status_label)
         card_layout.addLayout(action_row)
 
+        # Keycap legend — the shortcuts are worthless if nobody knows them,
+        # and this queue is worked for hours at a time.
+        self._keys_label = QLabel(self._keys_legend_text(), card)
+        self._keys_label.setObjectName("reviewKeysLegend")
+        self._keys_label.setProperty("role", "hint")
+        self._keys_label.setWordWrap(True)
+        card_layout.addWidget(self._keys_label)
+
         layout.addWidget(card)
+        self._install_shortcuts()
         self._set_detail_enabled(False)
+
+    # ------------------------------------------------------------------
+    # Keyboard
+    # ------------------------------------------------------------------
+
+    def _digit_classes(self) -> list[tuple[str, str]]:
+        """The classes reachable by a digit key, in catalog order.
+
+        Capped at nine because there are only nine digit keys; the rest stay
+        available in the combo. The catalog is the same one the combo is built
+        from, so a digit can never name a class the combo does not offer.
+        """
+        return list(self._class_catalog[:9])
+
+    def _keys_legend_text(self) -> str:
+        verdicts = "   ".join(
+            f"[{k}] {_VERDICT_LABELS[v].lower()}" for v, k in _VERDICT_KEYS.items()
+        )
+        digits = "   ".join(
+            f"[{i + 1}] {label}" for i, (_slug, label) in enumerate(self._digit_classes())
+        )
+        return (
+            f"{verdicts}   [Backspace] clear   [Up/Down] move   "
+            f"[Ctrl+S] save" + _LEGEND_SEP + f"Class (after Confirm):   {digits}"
+        )
+
+    def _install_shortcuts(self) -> None:
+        """Bind the adjudication keys.
+
+        ⛔ Before this there was not ONE keyboard shortcut in the whole operator
+        application — `QShortcut`, `setShortcut`, `keyPressEvent` and
+        `QKeySequence` appeared nowhere. A verdict cost 3-6 precise clicks on
+        ~26px targets with no auto-advance, so a 300-item holdout pass was
+        roughly 1,350 pointer actions. `set_verdict`'s own docstring already
+        said it existed to back exactly this.
+
+        Scoped to the panel (`Qt.WidgetWithChildrenShortcut`) so a bare `C`
+        cannot fire from another screen, and so these keys never shadow the
+        shell's own.
+        """
+        def bind(seq: str, fn) -> None:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
+
+        for verdict, key in _VERDICT_KEYS.items():
+            bind(key, lambda v=verdict: self._record_and_advance(v))
+        # Clear does NOT advance: you cleared it to look again.
+        bind("Backspace", lambda: self._apply_verdict(None))
+        bind("Delete", lambda: self._apply_verdict(None))
+        bind("Ctrl+S", self.save)
+        # ⚠️ Bound by POSITION, unconditionally, and resolved to a slug at
+        # press time. Binding `enumerate(self._digit_classes())` here instead
+        # would capture the catalog as it was at construction — and the catalog
+        # load is wrapped in a try/except that falls back to an empty list, so
+        # one unreadable config would silently leave the operator with no digit
+        # keys at all and nothing on screen to say why.
+        for i in range(9):
+            bind(str(i + 1), lambda idx=i: self._apply_class_index(idx))
+
+    def _apply_class_index(self, index: int) -> None:
+        """Digit `index+1`. Resolves against the catalog as it is NOW, and is a
+        no-op when the catalog is shorter than the digit pressed."""
+        classes = self._digit_classes()
+        if not (0 <= index < len(classes)):
+            return
+        self._apply_class_key(classes[index][0])
+
+    def _apply_class_key(self, slug: str) -> None:
+        """Set the class by digit. Only meaningful on a CONFIRMED item, which
+        is also the only state where the class combo is live — a digit must not
+        quietly attach a class to a rejection."""
+        did = self.current_detection_id()
+        if did is None:
+            return
+        rec = self._pending.get(did)
+        if not rec or rec.get("verdict") != "confirmed":
+            return
+        self.set_verdict(did, "confirmed", slug)
 
     # ------------------------------------------------------------------
     # PipelinePanelBase
@@ -728,20 +861,25 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._refresh_open_frame_button(item)
 
         rec = self._pending.get(item.detection_id)
-        # Reflect the pending verdict into the combos without re-triggering handlers.
-        self._verdict_combo.blockSignals(True)
+        # Reflect the pending verdict into the controls without re-triggering handlers.
         self._class_combo.blockSignals(True)
         self._reason_combo.blockSignals(True)
-        self._verdict_combo.setCurrentText(rec["verdict"] if rec else _VERDICT_UNSET)
+        self._select_verdict_ui(rec["verdict"] if rec else None)
         self._select_class(rec.get("verdict_class") if rec else None)
         self._class_combo.setEnabled(bool(rec) and rec.get("verdict") == "confirmed")
         # Mirrors the class combo: only live on the verdict it belongs to, so the
         # form cannot show a reason attached to a confirmed defect.
         self._select_reason(rec.get("rejection_reason") if rec else None)
         self._reason_combo.setEnabled(bool(rec) and rec.get("verdict") == "rejected")
-        self._verdict_combo.blockSignals(False)
         self._class_combo.blockSignals(False)
         self._reason_combo.blockSignals(False)
+        # 🔴 The signature is the criterion that separates `bypass_diode`
+        # (derate 0.333) from `multi_cell` (0.1) — 3.3x the money. It used to
+        # refresh ONLY from `_on_class_changed`, which is blockSignals-
+        # suppressed for the whole block above, so navigating to a new item
+        # left the PREVIOUS item's criterion on screen. Showing the wrong
+        # shape test is worse than showing none.
+        self._refresh_signature()
 
     def _select_reason(self, reason: Optional[str]) -> None:
         idx = self._reason_combo.findData(reason)
@@ -1042,19 +1180,57 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         idx = self._class_combo.findData(slug)
         self._class_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
-    def _on_verdict_changed(self, text: str) -> None:
+    def _select_verdict_ui(self, verdict: "str | None") -> None:
+        """Show `verdict` on the buttons. Pure display — never records."""
+        for v, btn in self._verdict_buttons.items():
+            btn.setChecked(v == verdict)
+
+    def _apply_verdict(self, verdict: "str | None") -> None:
+        """Record `verdict` for the current item, carrying the class/reason.
+
+        The single funnel for the buttons AND the keyboard, so the two can
+        never drift apart.
+        """
         did = self.current_detection_id()
         if did is None:
             return
-        if text == _VERDICT_UNSET:
+        if verdict is None:
             self.set_verdict(did, None)
             return
         # Preserve an already-picked class when switching to/among verdicts.
-        cls = self._class_combo.currentData() if text == "confirmed" else None
+        cls = self._class_combo.currentData() if verdict == "confirmed" else None
         # Same for the reason, and only while it still applies: switching AWAY
         # from rejected must not carry "because: ground" onto a confirmation.
-        reason = self._reason_combo.currentData() if text == "rejected" else None
-        self.set_verdict(did, text, cls, rejection_reason=reason)
+        reason = self._reason_combo.currentData() if verdict == "rejected" else None
+        self.set_verdict(did, verdict, cls, rejection_reason=reason)
+
+    def _on_verdict_button(self, verdict: str) -> None:
+        """A verdict button was clicked. Clicking the SET verdict clears it, so
+        a mis-click is undone with the same control that made it."""
+        did = self.current_detection_id()
+        current = (self._pending.get(did) or {}).get("verdict") if did else None
+        self._apply_verdict(None if current == verdict else verdict)
+
+    def _record_and_advance(self, verdict: "str | None") -> None:
+        """The keyboard path: record, then move to the next item.
+
+        Auto-advance is the whole point. Without it the operator re-targets the
+        list by hand after every single verdict, which is what made a 300-item
+        holdout pass ~1,350 precise pointer actions. With it the hand never
+        leaves the keyboard.
+        """
+        if self.current_detection_id() is None:
+            return
+        self._apply_verdict(verdict)
+        self._advance()
+
+    def _advance(self) -> None:
+        nxt = self._current + 1 if self._current is not None else 0
+        if 0 <= nxt < len(self._items):
+            self._items_list.setCurrentRow(nxt)
+        # Focus belongs to the list so the arrow keys keep working, whether or
+        # not there was a next item to move to.
+        self._items_list.setFocus()
 
     def _class_signature(self, slug: "str | None") -> str:
         """The chosen class's shape test, from the class config.
@@ -1091,7 +1267,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self.set_verdict(did, "confirmed", self._class_combo.currentData())
 
     def _set_detail_enabled(self, enabled: bool) -> None:
-        self._verdict_combo.setEnabled(enabled)
+        for btn in self._verdict_buttons.values():
+            btn.setEnabled(enabled)
         # class combo is further gated on verdict == confirmed in _load_detail
         self._class_combo.setEnabled(False)
         # ...and the reason combo on verdict == rejected, same place.
