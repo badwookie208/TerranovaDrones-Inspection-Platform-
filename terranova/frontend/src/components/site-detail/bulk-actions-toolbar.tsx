@@ -8,6 +8,7 @@ import { useBulkDefectMutation } from '@/hooks/use-bulk-defects';
 import type { DefectRead } from '@/hooks/use-site-detail';
 import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import { track } from '@/lib/analytics';
+import { csvCurrencyCell, lossCoverageNote, summarizeDefectLoss } from '@/lib/loss';
 import { formatCurrency } from '@/lib/utils';
 
 interface Props {
@@ -23,10 +24,9 @@ export function BulkActionsToolbar({ siteId, selected, onClear }: Props) {
   // selection + CSV export (read/consume actions).
   const canWrite = canEditData(me);
 
-  const totalLoss = selected.reduce(
-    (sum, d) => sum + (d.estimated_annual_loss_usd ?? 0),
-    0,
-  );
+  // Sum only what is costed, and keep the coverage so the pill can say so.
+  // `?? 0` here made an uncosted defect indistinguishable from a free one.
+  const loss = summarizeDefectLoss(selected);
 
   const apply = (status: string, label: string) => () => {
     const ids = selected.map((d) => d.id);
@@ -67,7 +67,7 @@ export function BulkActionsToolbar({ siteId, selected, onClear }: Props) {
         String(d.severity),
         d.status,
         String(d.affected_module_count),
-        (d.estimated_annual_loss_usd ?? 0).toFixed(2),
+        csvCurrencyCell(d.estimated_annual_loss_usd),
         d.recommended_action ?? '',
         d.notes ?? '',
       ]),
@@ -97,8 +97,12 @@ export function BulkActionsToolbar({ siteId, selected, onClear }: Props) {
       <span className="px-2 text-xs font-semibold">
         {selected.length} selected
       </span>
-      <span className="text-xs text-muted-foreground">
-        ({formatCurrency(totalLoss)} annual loss)
+      <span
+        className="text-xs text-muted-foreground"
+        title={lossCoverageNote(loss, 'selected')}
+      >
+        ({formatCurrency(loss.total)} annual loss
+        {loss.costed < loss.considered ? `, ${loss.costed}/${loss.considered} costed` : ''})
       </span>
       <div className="mx-1 h-5 w-px bg-border" aria-hidden />
       {canWrite ? (

@@ -27,6 +27,7 @@ import {
 } from '@/hooks/use-inspections';
 import { useSiteDefectsQuery } from '@/hooks/use-site-detail';
 import { useSiteQuery } from '@/hooks/use-sites';
+import { lossCoverageNote, summarizeDefectLoss } from '@/lib/loss';
 import { formatCurrency, formatDate, formatNumber } from '@/lib/utils';
 import { toPublicUrl } from '@/lib/storage-url';
 
@@ -50,10 +51,10 @@ export default function InspectionDetailPage() {
     (d) => d.inspection_id === id,
   );
   const criticalDefects = inspectionDefects.filter((d) => d.severity >= 4);
-  const totalAnnualLoss = inspectionDefects.reduce(
-    (sum, d) => sum + (d.estimated_annual_loss_usd ?? 0),
-    0,
-  );
+  // Only what is costed. `?? 0` summed uncosted defects as free, so this card
+  // showed a confident figure that was low by exactly the defects nobody had
+  // priced — with nothing on screen saying so.
+  const loss = summarizeDefectLoss(inspectionDefects);
 
   if (isLoading || !inspection) {
     return (
@@ -147,8 +148,8 @@ export default function InspectionDetailPage() {
         />
         <DataCard
           label="Annual loss"
-          value={formatCurrency(totalAnnualLoss)}
-          hint="Est. across this flight"
+          value={formatCurrency(loss.total)}
+          hint={`This flight · ${lossCoverageNote(loss)}`}
         />
       </div>
 
