@@ -68,8 +68,11 @@ export const syncMeta = sqliteTable('sync_meta', {
   lastSyncedAt: text('last_synced_at'),
 });
 
-/** Outbound mutation queue — reserved for β.3 (offline mark-resolved etc.).
- * Created now so the schema is stable before the sync engine lands. */
+/** Outbound mutation queue (β.3): offline mark-resolved, resolution photos.
+ *
+ * ⚠️ NOT a cache. Every other table here is re-derivable from the server; this
+ * one holds work that exists ONLY on the device until it drains. Treat it as
+ * the technician's notebook, not as state you may rebuild. */
 export const outbox = sqliteTable('outbox', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   defectId: text('defect_id').notNull(),
@@ -79,6 +82,13 @@ export const outbox = sqliteTable('outbox', {
     .notNull()
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),
   attempts: integer('attempts').notNull().default(0),
+  /** Set when the server PERMANENTLY refused this item (see outbox-retry.ts).
+   * A parked row is skipped by the drain so it cannot block the queue behind
+   * it, and is never deleted — it is the only copy of that work. Non-null
+   * means: this did NOT reach the office, and a person has to look. */
+  failedAt: text('failed_at'),
+  failedStatus: integer('failed_status'),
+  failedReason: text('failed_reason'),
 });
 
 export type SiteRow = typeof sites.$inferSelect;

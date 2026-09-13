@@ -12,7 +12,7 @@
  * `.all()/.get()/.run()` and `db.transaction()` runs synchronously — only the
  * network fetch is awaited. */
 
-import { eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm';
 
 import { apiGet, apiPatch, apiUpload } from '@/lib/api';
 import type { ApiDefect, FieldSyncResponse } from '@/lib/api-types';
@@ -20,6 +20,7 @@ import type { ApiDefect, FieldSyncResponse } from '@/lib/api-types';
 import { db } from './index';
 import { defectToRow, inspectionToRow, siteToRow } from './mappers';
 import { buildPhotoPayload, buildResolvePayload } from './outbox-payload';
+import { decideOutboxOutcome } from './outbox-retry';
 import {
   cacheFileName,
   needsThermalDownload,
@@ -65,6 +66,22 @@ export interface SyncSummary {
   syncedAt: string;
   syncedSiteIds: string[];
   failedSiteIds: string[];
+  /** Result of the outbound drain that ran before the pull. Previously this
+   * was computed and thrown away, which is why a technician was never told
+   * their work had not been sent. */
+  drain: DrainSummary;
+}
+
+/** A queued edit the server permanently refused. */
+export interface ParkedOutboxItem {
+  id: number;
+  defectId: string;
+  op: string;
+  queuedAt: string;
+  /** Non-null by construction — `getParkedOutbox` filters on `isNotNull`. */
+  failedAt: string;
+  failedStatus: number | null;
+  failedReason: string | null;
 }
 
 /** Pull one site's delta and merge it into the mirror. Throws on network/HTTP
@@ -97,12 +114,34 @@ export async function syncSite(siteId: string, token: string | null): Promise<st
     // Defects with an un-pushed local edit queued in the outbox must not be
     // clobbered by the server's (still stale) copy — skip them until the edit
     // drains and the server returns the authoritative row (β.3).
+    //
+    // ⚠️ PARKED rows are excluded from that protection on purpose. A parked
+    // edit is one the server permanently refused, so the local optimistic
+    // value is the WRONG one; shielding it would freeze the mirror on a green
+    // tick the office never accepted — for good. `parkItem` clears the site's
+    // cursor so the next pull actually RE-SENDS that defect (the delta only
+    // returns rows whose `updated_at` moved, and a refused patch never moved
+    // it), letting the server's copy win here.
     const pendingIds = new Set(
-      tx.select({ id: outbox.defectId }).from(outbox).all().map((r) => r.id),
+      tx
+        .select({ id: outbox.defectId })
+        .from(outbox)
+        .where(isNull(outbox.failedAt))
+        .all()
+        .map((r) => r.id),
     );
     for (const d of delta.defects) {
-      if (pendingIds.has(d.id)) continue;
       const row = defectToRow(d, siteId);
+      if (pendingIds.has(d.id)) {
+        // Don't overwrite an un-pushed local edit — but DO insert when the row
+        // is absent altogether. The mirror can be empty while the queue is not
+        // (a SCHEMA_VERSION bump now wipes the cache and KEEPS the outbox), and
+        // the cursor advances unconditionally below: a plain `continue` there
+        // would skip the defect forever, since the delta only resends rows
+        // whose `updated_at` moved and a queued edit has not changed it.
+        tx.insert(defects).values(row).onConflictDoNothing().run();
+        continue;
+      }
       tx.insert(defects)
         .values(row)
         .onConflictDoUpdate({ target: defects.id, set: defectSet(row), setWhere: fresherThan(defects.updatedAt) })
@@ -215,9 +254,10 @@ interface Paginated<T> {
  * falls back to the last synced mirror. */
 export async function syncAssignedSites(token: string | null): Promise<SyncSummary> {
   // Push local edits first so the pull that follows sees (and reconciles to)
-  // the server's post-edit state. Best-effort: a drain failure just leaves the
-  // items queued for the next attempt.
-  await drainOutbox(token);
+  // the server's post-edit state. The summary is CARRIED OUT of this function:
+  // a permanently-refused item means the technician's work did not reach the
+  // office, and they have to be told.
+  const drain = await drainOutbox(token);
 
   const list = await apiGet<Paginated<AssignedSite>>(
     '/api/v1/sites?page=1&page_size=200',
@@ -252,7 +292,7 @@ export async function syncAssignedSites(token: string | null): Promise<SyncSumma
     }
   }
 
-  return { syncedAt, syncedSiteIds, failedSiteIds };
+  return { syncedAt, syncedSiteIds, failedSiteIds, drain };
 }
 
 // ---- Outbound mutation queue (β.3) ----
@@ -312,8 +352,14 @@ export function queuePhoto(defectId: string, localUri: string): void {
 }
 
 export interface DrainSummary {
+  /** Accepted by the server and removed from the queue. */
   pushed: number;
-  failed: number;
+  /** Permanently refused — moved aside, still on the device, needs a human. */
+  parked: number;
+  /** The drain stopped on a transient failure and left this item queued. 0 or
+   * 1 by construction — the drain breaks immediately — NOT a count of what
+   * remains in the queue. */
+  deferred: number;
 }
 
 type OutboxItem = typeof outbox.$inferSelect;
@@ -364,12 +410,36 @@ async function pushPhoto(item: OutboxItem, token: string | null): Promise<void> 
 }
 
 /** Replay queued edits to the server in FIFO order (mark-resolved + resolution
- * photos). On the first failure we stop — a network error means everything
- * after it will fail too, and stopping preserves ordering for the next attempt. */
+ * photos).
+ *
+ * Two failure kinds, two behaviours — see `outbox-retry.ts` for the rule:
+ *
+ *  - TRANSIENT (offline, 5xx, 408, 429): stop. Everything after it will fail
+ *    too, and stopping preserves FIFO order for the next attempt.
+ *  - PERMANENT (4xx the server will never accept): park the row and CARRY ON.
+ *
+ * ⛔ The old code treated every failure as transient and `break`, which meant
+ * one permanently-refused item sat at the head of the queue and blocked every
+ * later resolve and photo, for every site, forever — while the optimistic
+ * mirror kept showing a green tick over work the office would never receive.
+ * A parked row is skipped here but NEVER deleted: it is the only copy of that
+ * work, and the count is surfaced to the technician.
+ */
 export async function drainOutbox(token: string | null): Promise<DrainSummary> {
-  const rows = db.select().from(outbox).orderBy(outbox.id).all();
+  // ⚠️ Never push unauthenticated. Without a token the backend answers 401 on
+  // every item; a drain here would burn an attempt on the whole queue for a
+  // token refresh that simply had not landed yet.
+  if (token == null) return { pushed: 0, parked: 0, deferred: 0 };
+
+  const rows = db
+    .select()
+    .from(outbox)
+    .where(isNull(outbox.failedAt))
+    .orderBy(outbox.id)
+    .all();
   let pushed = 0;
-  let failed = 0;
+  let parked = 0;
+  let deferred = 0;
 
   for (const item of rows) {
     try {
@@ -379,17 +449,100 @@ export async function drainOutbox(token: string | null): Promise<DrainSummary> {
         await pushResolve(item, token);
       }
       pushed += 1;
-    } catch {
-      db.update(outbox)
-        .set({ attempts: sql`${outbox.attempts} + 1` })
-        .where(eq(outbox.id, item.id))
-        .run();
-      failed += 1;
-      break;
+    } catch (err) {
+      const outcome = decideOutboxOutcome(err, item.attempts);
+      if (outcome.action === 'park') {
+        parkItem(item, outcome.status, outcome.reason ?? 'it could not be sent');
+        parked += 1;
+      } else {
+        db.update(outbox)
+          .set({ attempts: sql`${outbox.attempts} + 1` })
+          .where(eq(outbox.id, item.id))
+          .run();
+        deferred += 1;
+      }
+      if (!outcome.keepDraining) break;
     }
   }
 
-  return { pushed, failed };
+  return { pushed, parked, deferred };
+}
+
+/** Set an item aside and force its defect to reconcile to the server's copy.
+ *
+ * 🔑 THE CURSOR RESET IS THE LOAD-BEARING HALF. `queueResolve` optimistically
+ * writes `status='resolved'` into the mirror and deliberately does NOT bump
+ * `updated_at`. The delta endpoint only returns defects with
+ * `updated_at >= cursor`, and a REFUSED patch never changed `updated_at`
+ * server-side — so that defect is never in another delta, and simply letting
+ * the pull overwrite it does nothing. The green tick would outlive the
+ * refusal forever, which is the precise failure this whole change exists to
+ * end. Clearing the site's cursor forces one full re-pull, and because the
+ * optimistic write left `updated_at` alone, the LWW `>=` guard overwrites. */
+function parkItem(
+  item: OutboxItem,
+  status: number | undefined,
+  reason: string,
+): void {
+  db.transaction((tx) => {
+    tx.update(outbox)
+      .set({
+        attempts: sql`${outbox.attempts} + 1`,
+        failedAt: new Date().toISOString(),
+        failedStatus: status ?? null,
+        failedReason: reason,
+      })
+      .where(eq(outbox.id, item.id))
+      .run();
+
+    const row = tx
+      .select({ siteId: defects.siteId })
+      .from(defects)
+      .where(eq(defects.id, item.defectId))
+      .get();
+    if (row) {
+      tx.update(syncMeta)
+        .set({ cursor: null })
+        .where(eq(syncMeta.siteId, row.siteId))
+        .run();
+    }
+  });
+}
+
+/** Queued items the server permanently refused. Never auto-deleted — the
+ * technician has to see them, and they are the only copy of that work. */
+export function getParkedOutbox(): ParkedOutboxItem[] {
+  return db
+    .select()
+    .from(outbox)
+    .where(isNotNull(outbox.failedAt))
+    .orderBy(outbox.id)
+    .all()
+    .map((r) => ({
+      id: r.id,
+      defectId: r.defectId,
+      op: r.op,
+      queuedAt: r.queuedAt,
+      failedAt: r.failedAt as string,
+      failedStatus: r.failedStatus,
+      failedReason: r.failedReason,
+    }));
+}
+
+export function countParkedOutbox(): number {
+  return getParkedOutbox().length;
+}
+
+/** Un-park everything so the next drain retries it. For the case the refusal
+ * was situational — a site re-assigned, a permission granted — rather than
+ * about the item itself. */
+export function retryParkedOutbox(): number {
+  const n = countParkedOutbox();
+  db.update(outbox)
+    .set({ failedAt: null, failedStatus: null, failedReason: null })
+    .where(isNotNull(outbox.failedAt))
+    .run();
+  return n;
 }
 
 // ---- Offline-first reads (sync; safe once initDb() has run) ----
@@ -435,6 +588,11 @@ export interface SiteDetail extends MirrorSite {
   defectCount: number;
   /** Local edits for this site's defects not yet pushed to the server (β.3). */
   pendingCount: number;
+  /** Local edits the server REFUSED. Distinct from `pendingCount`: pending
+   * means "will go when there's signal", parked means "this will never go
+   * without a person". Showing them as one number tells the technician the
+   * comforting one. */
+  parkedCount: number;
   lastSyncedAt: string | null;
 }
 
@@ -448,15 +606,22 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
     .from(defects)
     .where(eq(defects.siteId, siteId))
     .get();
+  const siteDefectIds = db
+    .select({ id: defects.id })
+    .from(defects)
+    .where(eq(defects.siteId, siteId));
+  // ⚠️ Split deliberately. "Pending" tells the technician it will go when
+  // there is signal; a REFUSED item never will. Counting them together
+  // reports the reassuring number for work that needs a person.
   const pending = db
     .select({ n: sql<number>`count(*)` })
     .from(outbox)
-    .where(
-      inArray(
-        outbox.defectId,
-        db.select({ id: defects.id }).from(defects).where(eq(defects.siteId, siteId)),
-      ),
-    )
+    .where(and(inArray(outbox.defectId, siteDefectIds), isNull(outbox.failedAt)))
+    .get();
+  const parked = db
+    .select({ n: sql<number>`count(*)` })
+    .from(outbox)
+    .where(and(inArray(outbox.defectId, siteDefectIds), isNotNull(outbox.failedAt)))
     .get();
   const meta = db.select().from(syncMeta).where(eq(syncMeta.siteId, siteId)).get();
   return {
@@ -469,6 +634,7 @@ export function getSiteDetail(siteId: string): SiteDetail | null {
     lng: site.lng,
     defectCount: count?.n ?? 0,
     pendingCount: pending?.n ?? 0,
+    parkedCount: parked?.n ?? 0,
     lastSyncedAt: meta?.lastSyncedAt ?? null,
   };
 }

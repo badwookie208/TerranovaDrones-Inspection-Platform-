@@ -18,7 +18,7 @@ import { useAssignedSites } from '@/hooks/use-sites';
  * work its defects (M4). */
 export default function HomeScreen() {
   const { isLoaded, isSignedIn, signOut } = useAuth();
-  const { sites, loading, syncing, error, lastSyncedAt, refresh } =
+  const { sites, loading, syncing, error, unsent, lastSyncedAt, refresh } =
     useAssignedSites();
 
   const status = error
@@ -66,6 +66,31 @@ export default function HomeScreen() {
             >
               {status}
             </Text>
+          ) : null}
+          {/* Work the office REFUSED. Deliberately its own persistent banner
+              rather than the status line above, which is cleared on every
+              refresh — stranded work must not scroll away with a sync notice,
+              and it is the one thing on this screen a technician must act on. */}
+          {unsent ? (
+            <View
+              accessibilityRole="alert"
+              style={{
+                marginTop: 8,
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                borderRadius: 6,
+                borderLeftWidth: 3,
+                borderLeftColor: '#b91c1c',
+                backgroundColor: '#fef2f2',
+              }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '600', color: '#7f1d1d' }}>
+                {unsent}
+              </Text>
+              <Text style={{ fontSize: 12, marginTop: 2, color: '#7f1d1d' }}>
+                Tell the office — this will not send on its own.
+              </Text>
+            </View>
           ) : null}
           </View>
         </View>
