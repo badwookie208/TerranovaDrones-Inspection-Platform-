@@ -13,6 +13,12 @@ export interface MockDefect {
   lat?: number;
   severity?: number;
   /**
+   * Annual loss for this defect. `null` = the defect exists but nobody has
+   * costed it, which is NOT the same as costing zero — the distinction the
+   * `?? 0` bug erased. Omit for the default $120.
+   */
+  annualLossUsd?: number | null;
+  /**
    * How `location` appears in the response when there is no coordinate.
    *
    * ⭐ `'omitted'` is not the same case as `'null'` and the distinction is the
@@ -79,7 +85,8 @@ export function buildDefect(d: MockDefect) {
     thermal_image_url: null,
     rgb_image_url: null,
     estimated_power_loss_kw: 0.4,
-    estimated_annual_loss_usd: 120,
+    estimated_annual_loss_usd:
+      d.annualLossUsd === undefined ? 120 : d.annualLossUsd,
     confidence: 0.92,
     recommended_action: 'Test action',
     notes: null,

@@ -3,6 +3,7 @@
 import { AlertTriangle, ClipboardCheck, DollarSign, ShieldCheck, Sun } from 'lucide-react';
 
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { lossCoverageNote } from '@/lib/loss';
 import { cn, formatCurrency, formatNumber } from '@/lib/utils';
 import type { PortfolioDashboard } from '@/hooks/use-dashboard';
 
@@ -12,25 +13,32 @@ interface Props {
 }
 
 /**
- * Say WHICH of the three states the loss figure is in, rather than letting a
- * single number imply completeness.
+ * Say WHICH state the loss figure is in, rather than letting a single number
+ * imply completeness.
  *
  * The card previously always read "Open defects · est. recoverable" over a
  * value the backend coalesced to 0.0 — so "no open defects" and "open defects,
  * none costed" both rendered a confident "$0". The backend now sends null for
  * the second; this explains it instead of leaving an unlabelled em dash.
+ *
+ * The phrasing now comes from `@/lib/loss` so this card, the flight-detail KPI
+ * and the map's bulk-selection pill say the SAME thing about the same
+ * quantity. This card was the only honest one for a while, and the other three
+ * kept summing with `?? 0` because the fix lived here rather than in one
+ * shared place.
+ *
+ * The counts are the backend's aggregates rather than a defect list, so the
+ * coverage is assembled here and the wording is shared.
  */
 function lossHint(data: PortfolioDashboard): string {
-  const { total_annual_loss_usd, loss_estimate_defect_count, open_defect_count } = data;
-  if (total_annual_loss_usd == null) {
-    return open_defect_count > 0
-      ? `Not estimated · ${open_defect_count} open defect${open_defect_count === 1 ? '' : 's'}`
-      : 'No open defects';
-  }
-  if (loss_estimate_defect_count < open_defect_count) {
-    return `Est. recoverable · ${loss_estimate_defect_count} of ${open_defect_count} open defects costed`;
-  }
-  return 'Open defects · est. recoverable';
+  return lossCoverageNote(
+    {
+      total: data.total_annual_loss_usd,
+      costed: data.loss_estimate_defect_count,
+      considered: data.open_defect_count,
+    },
+    'open defects',
+  );
 }
 
 export function KpiRow({ data, isLoading }: Props) {
