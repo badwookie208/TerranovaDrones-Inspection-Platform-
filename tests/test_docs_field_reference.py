@@ -36,9 +36,35 @@ def _fake_pandoc_run(html_body: str = "<html><body>ok</body></html>"):
 
 @patch("tnv.docs.field_reference.shutil.which", return_value="C:/pandoc.exe")
 @patch("tnv.docs.field_reference.subprocess.run", side_effect=_fake_pandoc_run())
-def test_render_field_reference_default_output(mock_run, _mock_which, tmp_path):
-    """With no --output, writes next to docs/operator/field-reference.md."""
+def test_render_field_reference_default_output(mock_run, _mock_which, tmp_path, monkeypatch):
+    """With no --output, writes next to docs/operator/field-reference.md.
+
+    🔴 THIS TEST USED TO OVERWRITE THE REAL DOCUMENT. It called
+    `render_field_reference()` with no output path against the REAL repo root,
+    so every run replaced `docs/operator/field-reference.html` — the operator's
+    only browser-readable field reference — with the mock's body. The file sat
+    at 28 bytes reading "ok" against a 6,496-byte markdown source, and
+    `.gitignore` hid it, two lines under a comment explaining that the markdown
+    "is the truth". The test passed (`<html>` IS in the text), the file existed,
+    git was clean: nothing anywhere said the document was a stub.
+
+    The fixture now points the repo root at `tmp_path`, so the SAME contract —
+    "the default output lands next to the source" — is asserted without writing
+    into the working tree. The `tmp_path` fixture was already being requested
+    and simply never used.
+    """
+    docs_dir = tmp_path / "docs" / "operator"
+    docs_dir.mkdir(parents=True)
+    (docs_dir / "field-reference.md").write_text(
+        "# Field reference" + chr(10), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "tnv.docs.field_reference._find_repo_root", lambda: tmp_path
+    )
+
     out = render_field_reference()
+    # Under tmp_path, not in the repo.
+    assert tmp_path in out.parents
     assert out.name == "field-reference.html"
     assert out.parent.name == "operator"
     assert out.is_file()

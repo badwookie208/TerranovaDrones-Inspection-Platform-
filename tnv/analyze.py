@@ -765,7 +765,10 @@ def _write_unpublishable_readme(export_dir: Path, reasons: list[str]) -> None:
         "gate (see ml/inference/solar/thermal/_version.py). Reasons:\n\n"
         f"{reason_block}\n\n"
         "Once the detector is promoted to -prod (per its model-card promotion\n"
-        "criteria), re-run `tnv analyze` and the exports will land in deliverable/.\n",
+        "criteria), re-run the inspection (`python -m tnv run <site_dir>`)"
+        " and the exports will land in deliverable/.\n\n"
+        "There is no `tnv analyze` subcommand. This text used to name one,"
+        " so the one instruction in this file could not be followed.\n",
         encoding="utf-8",
     )
 

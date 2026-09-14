@@ -57,9 +57,9 @@ def test_operator_docs_surface_count_unchanged():
     """
     docs = _list_operator_docs()
     names = sorted(p.name for p in docs)
-    assert len(docs) == 14, (
+    assert len(docs) == 15, (
         f"Operator-docs surface changed (now {len(docs)} files, "
-        f"expected 14). Update EXEMPT_DOCS and the per-doc activation "
+        f"expected 15). Update EXEMPT_DOCS and the per-doc activation "
         f"list in this file. Current files: {names}"
     )
 
@@ -83,9 +83,10 @@ def test_non_exempt_doc_count_matches_arc_plan():
     or one of the planned docs got renamed/deleted (revise the
     scoping memo)."""
     in_scope = _list_non_exempt_operator_docs()
-    assert len(in_scope) == 12, (
+    # 13 since 2026-09-14: README.md, the generated front door.
+    assert len(in_scope) == 13, (
         f"In-scope operator-doc count changed (now {len(in_scope)}, "
-        f"expected 12). Update the scoping memo at "
+        f"expected 13). Update the scoping memo at "
         f"docs/scoping/gui-replaces-cli-doc-audit-2026-06-24.md."
     )
 
@@ -98,6 +99,10 @@ def test_non_exempt_doc_count_matches_arc_plan():
 # Tuple of (filename, swept_yet). PR β flipped `daily-workflow.md`;
 # PR γ flips the five workflow docs; PR δ flips the rest.
 _DOCS_SWEPT_STATE: tuple[tuple[str, bool], ...] = (
+    # The ordered front door. Generated from LEARN_RESOURCES, and it points at
+    # documents rather than running commands, so it is shim-clean by
+    # construction.
+    ("README.md", True),  # 2026-09-14 — the new-hire front door
     ("daily-workflow.md", True),  # PR β (2026-06-24)
     ("wizard-family.md", True),  # PR γ.1 (2026-06-24)
     ("audit-dashboard.md", True),  # PR δ (2026-06-24) — arc complete

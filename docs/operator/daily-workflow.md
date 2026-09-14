@@ -333,6 +333,17 @@ Ingest:
 tnv ingest <sd-card-dir>
 ```
 
+Validate a DJI Terra ortho before the pipeline reads it. Terra can
+produce a non-radiometric ortho without warning — it looks fine to the
+eye, but the pixels are uint8 RGB rather than the radiometric float32
+the anomaly classifier needs. Exits 0 when it passes, 1 when it does
+not, so it is safe to put in a script:
+
+```powershell
+tnv validate sites\<site-id>\terra-project\map\result.tif
+esult.tif
+```
+
 Solar detection:
 
 ```powershell
@@ -446,8 +457,8 @@ saved queries, cross-tenant rollups, and nested
 Render + dispatch:
 
 ```powershell
-tnv customer-pdf sites\<site-id>
-tnv delivery sites\<site-id>
+tnv run sites\<site-id>
+tnv delivery ship --site sites\<site-id> --customer customers\<slug>
 ```
 
 ### When the run is not publishable

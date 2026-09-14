@@ -250,7 +250,7 @@ before sending anything.
 ### Sending it
 
 ```
-python -m tnv delivery ship sites\<your-site-name>
+python -m tnv delivery ship --site sites\<your-site-name> --customer customers\<customer-slug>
 ```
 
 ⛔ **This sends to the customer. There is no confirmation prompt and no undo.**

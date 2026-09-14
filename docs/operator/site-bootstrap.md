@@ -110,7 +110,9 @@ altitude, GSD, overlap, and photogrammetry fields.
 | XT2 | 40 | 5.0 | 80 / 80 | DJI Terra (radiometric, Scene=Field) |
 | (other) | 40 | 4.7 | 80 / 80 | DJI Terra (radiometric, Scene=Field) |
 
-Match the geometries shipped in `templates/mission_templates/`.
+Generate a boundary KML with `tnv docs mission-template` and
+match its geometry. No `templates/mission_templates/` directory exists;
+this text used to point at one.
 Operators typing a camera not in the table get the M3T-shaped
 fallback rather than a crash, so future thermal payloads work
 without code changes.
