@@ -81,6 +81,15 @@ class IntakeDraft:
     aircraft: str = ""
     flight_date: str = ""
 
+    # Flight data — where this flight's photos came from.
+    #
+    # ⛔ THIS DID NOT EXIST. The draft carried three Terra export paths and
+    # NOTHING for an SD card, so `[detect.rjpeg_frame].frames_dir` could only
+    # ever be hand-written into site.toml — an SD-card inspection could not be
+    # created through the app at all, while `tnv/detect.py` told the operator
+    # to "go to Flight data", a panel that did not exist.
+    frames_dir: str = ""
+
     # DJI Terra exports
     radiometric_tif_path: str = ""
     rgb_tif_path: str = ""
@@ -301,6 +310,9 @@ def _draft_to_toml_dict(draft: IntakeDraft) -> dict:
             "aircraft": draft.aircraft,
             "flight_date": draft.flight_date,
         },
+        "flight_data": {
+            "frames_dir": draft.frames_dir,
+        },
         "terra_exports": {
             "radiometric_tif": draft.radiometric_tif_path,
             "rgb_tif": draft.rgb_tif_path,
@@ -411,6 +423,9 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
     site = data.get("site", {}) if isinstance(data.get("site"), dict) else {}
     operator = data.get("operator", {}) if isinstance(data.get("operator"), dict) else {}
     terra = data.get("terra_exports", {}) if isinstance(data.get("terra_exports"), dict) else {}
+    flight_data = (
+        data.get("flight_data", {}) if isinstance(data.get("flight_data"), dict) else {}
+    )
     acq = data.get("acquisition", {}) if isinstance(data.get("acquisition"), dict) else {}
     meta = data.get("_meta", {}) if isinstance(data.get("_meta"), dict) else {}
 
@@ -442,6 +457,7 @@ def _toml_dict_to_draft(data: dict, short_id: str) -> IntakeDraft:
         pilot_credential=_str(operator, "pilot_credential"),
         aircraft=_str(operator, "aircraft"),
         flight_date=_str(operator, "flight_date"),
+        frames_dir=_str(flight_data, "frames_dir"),
         radiometric_tif_path=_str(terra, "radiometric_tif"),
         rgb_tif_path=_str(terra, "rgb_tif"),
         at_report_pdf_path=_str(terra, "at_report_pdf"),
@@ -897,6 +913,7 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         or ((out.get("detect") or {}).get("validated_ortho") or {}).get("ortho_path")
         or ((out.get("detect") or {}).get("rjpeg_frame") or {}).get("frames_dir")
         or (draft.radiometric_tif_path or "").strip()
+        or (draft.frames_dir or "").strip()
     )
     if _short and _has_source:
         detect = dict(out.get("detect") or {})
@@ -916,13 +933,15 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
         # it from there or from the draft field it comes from.
         ortho = ((detect.get("validated_ortho") or {}).get("ortho_path")
                  or draft.radiometric_tif_path or "")
-        # ⛔ THERE IS NO PHOTO-FOLDER FIELD IN THE GUI AT ALL. `IntakeDraft`
-        # carries three Terra export paths and nothing for an SD card, so this
-        # only ever finds a frames_dir that was hand-written into site.toml.
-        # An SD-card inspection therefore still cannot be created in the app —
-        # the remaining half of this gap, and the reason `source_type` is left
-        # ABSENT rather than defaulted when neither source is present.
-        frames = (detect.get("rjpeg_frame") or {}).get("frames_dir") or ""
+        # The Flight-data panel's folder, or one already in site.toml. Until
+        # that panel existed this could ONLY find a hand-written value, so an
+        # SD-card inspection could not be created in the app at all.
+        #
+        # `source_type` is still never GUESSED: with neither an ortho nor a
+        # frames folder the block is written without one, so the existing error
+        # names the missing piece instead of this code inventing a path.
+        frames = ((detect.get("rjpeg_frame") or {}).get("frames_dir")
+                  or draft.frames_dir or "")
         if "source_type" not in detect:
             if str(ortho).strip():
                 detect["source_type"] = "validated_ortho"
@@ -997,6 +1016,10 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     #   * ``source_type`` is set ONLY when the operator has not already chosen one.
     #     Overwriting an explicit ``rjpeg_frame`` because a stale TIF path lingered
     #     in the draft would silently redirect the whole run to a different source.
+    if draft.frames_dir:
+        out.setdefault("detect", {}).setdefault("rjpeg_frame", {})
+        out["detect"]["rjpeg_frame"]["frames_dir"] = draft.frames_dir
+
     if draft.radiometric_tif_path:
         out.setdefault("detect", {})
         out["detect"].setdefault("validated_ortho", {})

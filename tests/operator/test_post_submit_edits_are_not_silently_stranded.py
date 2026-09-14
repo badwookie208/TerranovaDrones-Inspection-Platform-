@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from tests.operator.conftest import make_synthetic_customer, make_synthetic_site
 from terranova_operator.screens.inspection_intake import InspectionIntakeScreen
+from terranova_operator.screens.intake_panels.acquisition import AcquisitionPanel
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
     list_drafts,
@@ -70,7 +71,7 @@ def _submit(qtbot, repo: Path) -> InspectionIntakeScreen:
 
 
 def _correct_ambient(screen: InspectionIntakeScreen, value: float) -> None:
-    screen._intake_panels[3]._ambient_takeoff.setValue(value)
+    screen._panel_of_type(AcquisitionPanel)._ambient_takeoff.setValue(value)
     screen._save_timer.stop()
     screen._perform_autosave()
 

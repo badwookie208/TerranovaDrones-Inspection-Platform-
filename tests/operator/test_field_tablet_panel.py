@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, Signal
 
 from terranova_operator.screens.inspection_intake import InspectionIntakeScreen
 from terranova_operator.screens.intake_panels.field_tablet import FieldTabletPanel
+from terranova_operator.screens.intake_panels.acquisition import AcquisitionPanel
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
     load_draft,
@@ -252,7 +253,7 @@ def test_screen_handles_tablet_submission_by_reloading_draft(
     assert operator_panel._pilot_edit.text() == "Lopez, R."
     assert "Matrice 400" in operator_panel._aircraft_combo.currentText()
 
-    acquisition_panel = screen._intake_panels[3]
+    acquisition_panel = screen._panel_of_type(AcquisitionPanel)
     assert acquisition_panel._ambient_takeoff.value() == pytest.approx(27.4)
 
 

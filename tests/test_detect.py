@@ -428,7 +428,14 @@ def test_require_detect_cfg_happy_path_rjpeg_frame() -> None:
 
 
 def test_require_detect_cfg_missing_detect_block() -> None:
-    with pytest.raises(KeyError, match=r"\[detect\] section is missing"):
+    # OperatorFacingError, not KeyError — the same conversion the missing-key
+    # test below documents, for the same reason: as a KeyError this reached the
+    # operator app as "This step didn't finish. Try again.", advice to retry
+    # something that can never succeed. The message now names the panel that
+    # fixes it, and that panel now exists.
+    from tnv.errors import OperatorFacingError
+
+    with pytest.raises(OperatorFacingError, match="Flight data"):
         _require_detect_cfg({})
 
 
@@ -476,7 +483,11 @@ def test_require_detect_cfg_missing_rjpeg_sub_table() -> None:
             "tenant_id": "t", "site_id": "s", "mission_id": "m",
         }
     }
-    with pytest.raises(KeyError, match=r"\[detect\.rjpeg_frame\]"):
+    # Both rjpeg failures mean one thing to the operator — the photo folder is
+    # not recorded — so both now say so and point at the Flight data panel.
+    from tnv.errors import OperatorFacingError
+
+    with pytest.raises(OperatorFacingError, match="Flight data"):
         _require_detect_cfg(cfg)
 
 
@@ -488,7 +499,9 @@ def test_require_detect_cfg_missing_rjpeg_frames_dir() -> None:
             "rjpeg_frame": {},
         }
     }
-    with pytest.raises(KeyError, match="frames_dir"):
+    from tnv.errors import OperatorFacingError
+
+    with pytest.raises(OperatorFacingError, match="Flight data"):
         _require_detect_cfg(cfg)
 
 
