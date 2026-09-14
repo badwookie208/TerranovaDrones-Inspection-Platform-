@@ -166,15 +166,30 @@ def test_the_cloud_envelope_agrees_with_the_report_midpoint():
         "integer-count rounding can explain")
 
 
-def test_every_real_site_publishes_at_or_above_its_floor():
-    """Across the repo's real analysis output: the published estimate never
-    drops BELOW the floor it replaced. A sign error in the scale would surface
-    here as a site that suddenly bills less."""
-    checked = 0
-    for path in sorted(REPO_ROOT.glob("sites/*/analysis/anomalies.json")):
+def test_no_site_on_disk_publishes_below_its_floor():
+    """Walk whatever real analysis output this machine has: the published
+    estimate must never drop BELOW the floor it replaced. A sign error in the
+    scale would surface here as a site that suddenly bills less.
+
+    ⚠⚠ WHAT CI CAN SEE IS NOT WHAT A DEV BOX SEES, AND THE NUMBERS ARE VERY
+    DIFFERENT. `sites/` is gitignored (#557) with a handful of fixtures
+    re-admitted by exact name, because the rest are real customer directories.
+    So this walks **3,390 findings across 9 sites locally and 34 across 2 in
+    CI** -- and neither tracked fixture carries a count bracket, so in CI this
+    exercises only the NO-OP path.
+
+    That is stated rather than hidden: the first draft of this test asserted
+    `checked > 100`, a threshold calibrated on local customer data, and it went
+    red in CI for exactly the right reason. The bracketed path is covered by
+    the explicit fixtures above, which travel with the test.
+    """
+    files = sorted(REPO_ROOT.glob("sites/*/analysis/anomalies.json"))
+    seen_files = checked = 0
+    for path in files:
         anomalies = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(anomalies, list):
             continue
+        seen_files += 1
         for a in anomalies:
             if not isinstance(a, dict) or a.get("annual_loss_usd") is None:
                 continue
@@ -183,6 +198,13 @@ def test_every_real_site_publishes_at_or_above_its_floor():
                 f"{path.parent.parent.name}: published estimate fell below the "
                 f"floor for finding {a.get('id')}")
             checked += 1
-    assert checked > 100, (
-        f"only {checked} findings checked -- this guard is not seeing the "
-        "repo's real analysis output")
+
+    # The two re-admitted fixtures are tracked, so this floor holds everywhere.
+    # It is a guard against the walk silently finding nothing -- not a claim
+    # about how much data any given machine has.
+    assert seen_files >= 2, (
+        f"only {seen_files} anomalies.json found; the tracked fixtures under "
+        "sites/ should always be present")
+    assert checked >= 30, (
+        f"only {checked} findings checked -- the tracked fixtures alone carry "
+        "34, so this guard is not seeing them")
