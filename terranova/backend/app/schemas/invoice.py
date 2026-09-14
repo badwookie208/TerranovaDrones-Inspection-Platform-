@@ -36,6 +36,12 @@ class InvoiceCreate(BaseModel):
     organization_id: UUID
     line_items: list[InvoiceLineItemCreate] = Field(default_factory=list, max_length=50)
     amount_total_usd: Decimal | None = Field(
+        # ⚠️ `gt=0`, not `ge=Decimal("0.01")`. Pydantic puts the constraint
+        # VALUE into the 422 error context, and `validation_handler` in
+        # app/middleware/errors.py serialises `exc.errors()` straight to JSON —
+        # a Decimal there raises TypeError and turns a clean 422 into a 500.
+        # Amounts are 2dp, so `gt=0` is the same rule with a serialisable bound.
+        gt=0,
         default=None,
         max_digits=12,
         decimal_places=2,

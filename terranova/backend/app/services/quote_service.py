@@ -23,6 +23,9 @@ from uuid import UUID
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fastapi import status as http_status
+
+from app.middleware.errors import AppError
 from app.db.models import Quote, QuoteLineItem
 from app.schemas.quote import (
     QuoteCreate,
@@ -176,6 +179,38 @@ async def update_quote(
     quote = await get_quote(session, quote_id)
     if quote is None:
         return None
+
+    # ⛔ AN ACCEPTED QUOTE'S PRICE IS WHAT THE CUSTOMER SIGNED.
+    #
+    # `accept_quote` stamps `accepted_at`, `accepted_by` and `signature_name` —
+    # and nothing stopped a later PATCH rewriting `total_amount_usd` and the
+    # whole line-item set afterwards. `invoice_service.create_from_quote`
+    # copies that total verbatim, so an invoice could bill an amount no
+    # signature ever covered, with nothing on either document recording that
+    # the figure had changed.
+    #
+    # Reissuing is deliberately not blocked, just not silent: void the invoice
+    # and raise a new quote, which leaves both documents in the record.
+    if quote.status == "accepted":
+        changing = [
+            name
+            for name in ("total_amount_usd", "line_items")
+            if getattr(payload, name, None) is not None
+        ]
+        if changing:
+            raise AppError(
+                http_status.HTTP_409_CONFLICT,
+                "QUOTE_ACCEPTED_IMMUTABLE",
+                "This quote was accepted and its price cannot be changed. "
+                "Raise a new quote instead.",
+                {
+                    "quote_id": quote.id,
+                    "accepted_at": quote.accepted_at.isoformat()
+                    if quote.accepted_at
+                    else None,
+                    "fields": changing,
+                },
+            )
 
     if payload.status is not None:
         quote.status = payload.status

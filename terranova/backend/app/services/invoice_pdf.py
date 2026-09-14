@@ -13,6 +13,9 @@ from typing import Any, Callable
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from fastapi import status as http_status
+
+from app.middleware.errors import AppError
 from app.db.models import Invoice
 from app.reporting.renderer import TEMPLATES_DIR
 from app.services.quote_pdf import (
@@ -32,8 +35,63 @@ def _jinja_env() -> Environment:
     )
 
 
+class InvoiceNotRenderable(AppError):
+    """This invoice must not be shown to a customer.
+
+    A refusal, not a formatting problem. Raised where the document is BUILT, so
+    the HTML preview and the PDF cannot diverge on what counts as sendable.
+    """
+
+    def __init__(self, message: str, invoice_id: int, reason: str) -> None:
+        super().__init__(
+            http_status.HTTP_409_CONFLICT,
+            "INVOICE_NOT_RENDERABLE",
+            message,
+            {"invoice_id": invoice_id, "reason": reason},
+        )
+
+
+def _assert_renderable(invoice: Invoice) -> None:
+    """Refuse to produce a document that asserts something untrue.
+
+    ⛔ THE THREE THINGS AN INVOICE MAY NOT DO:
+
+    1. Bill nothing. `InvoiceCreate.line_items` defaulted to `[]` and
+       `amount_total_usd` had no lower bound, so `POST /invoices
+       {"organization_id": ...}` returned 201 with a total of 0.00 — and the
+       template then INVENTED a line item to describe it ("Inspection
+       services — $0.00"), a label that exists nowhere in the database. That
+       is the fabricated-$0 pattern this codebase has now found six times.
+    2. Bill without saying what for. `create_from_quote` always writes line
+       items that sum to the total, so an invoice with none did not come from
+       a quote — it came from the unguarded API path.
+    3. Be a draft. A draft is an internal working state; a customer-visible
+       bill is one someone decided to send.
+    """
+    total = Decimal(str(invoice.amount_total_usd or 0))
+    if total <= 0:
+        raise InvoiceNotRenderable(
+            "This invoice has no amount to bill, so it cannot be issued.",
+            invoice.id,
+            "zero_total",
+        )
+    if not (invoice.line_items or []):
+        raise InvoiceNotRenderable(
+            "This invoice does not say what is being billed for.",
+            invoice.id,
+            "no_line_items",
+        )
+    if invoice.status == "draft":
+        raise InvoiceNotRenderable(
+            "This invoice is still a draft and has not been issued.",
+            invoice.id,
+            "draft",
+        )
+
+
 def build_invoice_view_model(invoice: Invoice, *, bill_to: str) -> dict[str, Any]:
     """Convert an Invoice ORM row into the dict shape the template expects."""
+    _assert_renderable(invoice)
     line_items = [
         {
             "label": li.label,

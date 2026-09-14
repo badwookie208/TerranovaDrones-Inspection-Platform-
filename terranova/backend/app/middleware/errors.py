@@ -52,6 +52,36 @@ _DEFAULT_CODES = {
 }
 
 
+def _jsonable_errors(errors: list[Any]) -> list[Any]:
+    """Make pydantic's error list safe to serialise.
+
+    🔴 A 422 THAT 500s. Pydantic coerces a numeric bound to the FIELD's type,
+    so any constraint on a `Decimal` field (`Field(ge=0)` on a money column)
+    lands a `Decimal` in the error's `ctx`. `JSONResponse` cannot encode it, so
+    the handler raised TypeError and the client got a 500 — telling the caller
+    the server broke when in fact their input was invalid, and hiding which
+    field was wrong.
+
+    Live before this change, not introduced by it: `app/schemas/pilot.py`
+    bounds `pilot_fee_usd` and `platform_markup_pct`, both Decimal. It only
+    surfaced when a bound was added to the invoice total.
+
+    Values are stringified rather than dropped — the caller needs to see the
+    bound they violated, and a `ValueError` carried in `ctx` has a useful
+    message.
+    """
+    def clean(value: Any) -> Any:
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            return value
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [clean(v) for v in value]
+        return str(value)
+
+    return [clean(e) for e in errors]
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(HTTPException)
     async def http_exc_handler(_request: Request, exc: HTTPException) -> JSONResponse:
@@ -78,7 +108,7 @@ def register_error_handlers(app: FastAPI) -> None:
             content=_envelope(
                 "VALIDATION_ERROR",
                 "Request validation failed",
-                {"errors": exc.errors()},
+                {"errors": _jsonable_errors(exc.errors())},
             ),
         )
 
