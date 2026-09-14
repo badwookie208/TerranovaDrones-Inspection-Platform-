@@ -43,6 +43,7 @@ input (IEC conditions cannot be invented) and stay as the guided intake that
 run the automatable span ingest-audit → report in one action.
 """
 
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -222,10 +223,39 @@ def _deliver(site_dir: Path, results: InspectionResult, opts: DeliverOptions,
     _emit(on_stage, "Deliver", "done")
 
 
+def configured_frames_dir(site_dir: "str | Path") -> "Path | None":
+    """The site's ``[detect.rjpeg_frame].frames_dir``, or None.
+
+    None means "this site does not detect from R-JPEG frames, or has not been
+    told where they are" — not "skip the check because it is inconvenient".
+
+    🔑 ONE resolver, used by BOTH front doors. The GUI's Run-inspection panel
+    read this out of ``site.toml`` and fed it to the ingest audit; the CLI did
+    not, so ``tnv run <site>`` silently skipped the audit that the button
+    performs — while START-HERE.md presents the two as equivalent. The parity
+    check that gate runs is the one that catches a flight flown with the
+    thermal payload off, which has already cost a real sortie. A private copy
+    in the Qt module could not be reached from the CLI at all.
+    """
+    site_toml = Path(site_dir) / "site.toml"
+    if not site_toml.is_file():
+        return None
+    try:
+        with open(site_toml, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        # Unreadable config is detect's problem to report, with its own
+        # operator-facing message — not a reason to invent a frames folder.
+        return None
+    frames = ((data.get("detect") or {}).get("rjpeg_frame") or {}).get("frames_dir")
+    return Path(frames) if frames else None
+
+
 def run_inspection(
     site_dir: str | Path,
     *,
     frames_dir: Optional[str | Path] = None,
+    skip_audit: bool = False,
     deliver: bool = False,
     deliver_options: Optional[DeliverOptions] = None,
     on_stage: Optional[StageCallback] = None,
@@ -239,10 +269,16 @@ def run_inspection(
     site_dir : path
         A scaffolded site directory (``site.toml`` present, ``[detect]`` configured).
     frames_dir : path | None
-        The R-JPEG frames folder to AUDIT before detecting — must be the same folder
-        as ``[detect.rjpeg_frame].frames_dir`` (the caller resolves it from config).
-        ``None`` skips the audit (detect still validates its own config); pass it to
-        get the fail-before-wasted-detect gate.
+        The R-JPEG frames folder to AUDIT before detecting. ``None`` means
+        "resolve it from ``[detect.rjpeg_frame].frames_dir``" — it no longer
+        means "skip the audit". Pass a path only to audit a DIFFERENT folder
+        than the site is configured with.
+    skip_audit : bool
+        Explicitly run without the pre-detect audit. This is the only way to
+        skip it now. It used to be the default whenever the caller simply did
+        not pass ``frames_dir``, which is how ``tnv run`` came to omit the
+        visible/thermal parity gate that the GUI button applies — a flight flown
+        with the thermal payload off produced a clean-looking run.
     deliver : bool
         When True, run the Deliver stage after Report: ship to the customer if the
         run is publishable, else set ``needs_review`` (unpublishable -> Workstream B).
@@ -271,7 +307,13 @@ def run_inspection(
     site_dir = Path(site_dir)
     results = InspectionResult(site_dir=site_dir)
 
-    if frames_dir is not None:
+    # Resolve from the site's own config unless the caller passed a folder or
+    # asked to skip. A site that does not detect from frames still resolves to
+    # None and runs no audit — same as before for those.
+    if frames_dir is None and not skip_audit:
+        frames_dir = configured_frames_dir(site_dir)
+
+    if frames_dir is not None and not skip_audit:
         _emit(on_stage, "Ingest audit", "start")
         report = audit_folder(Path(frames_dir))
         if not getattr(report, "passed", False):
@@ -345,8 +387,15 @@ def cli(argv: list[str] | None = None) -> int:
     parser.add_argument("site_dir", help="Scaffolded site directory (site.toml configured).")
     parser.add_argument(
         "--frames-dir", default=None,
-        help="R-JPEG frames folder to audit before detecting (the site's "
-        "[detect.rjpeg_frame].frames_dir). Omit to skip the pre-detect audit.",
+        help="Audit a DIFFERENT frames folder than the site is configured with. "
+        "Omitting this resolves [detect.rjpeg_frame].frames_dir from site.toml "
+        "— it does not skip the audit.",
+    )
+    parser.add_argument(
+        "--skip-audit", action="store_true",
+        help="Run without the pre-detect ingest audit. The audit catches a "
+        "flight flown with the thermal payload off; skipping it is now an "
+        "explicit choice rather than the default.",
     )
     parser.add_argument(
         "--deliver", action="store_true",
@@ -375,6 +424,7 @@ def cli(argv: list[str] | None = None) -> int:
         result = run_inspection(
             args.site_dir,
             frames_dir=args.frames_dir,
+            skip_audit=args.skip_audit,
             deliver=args.deliver,
             deliver_options=DeliverOptions(channel=args.channel, sensitivity_class=args.sensitivity),
             on_stage=on_stage,

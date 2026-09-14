@@ -19,7 +19,6 @@ source is already configured at intake.
 """
 
 import time
-import tomllib
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -33,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from tnv.progress import RollingETA, format_eta
-from tnv.run_pipeline import DeliverOptions
+from tnv.run_pipeline import DeliverOptions, configured_frames_dir
 
 from terranova_operator.screens.intake_panels._base import (
     make_card,
@@ -57,19 +56,11 @@ _STAGE_PREFIX = {
 }
 
 
-def _configured_frames_dir(site_dir: Path) -> Path | None:
-    """The site's ``[detect.rjpeg_frame].frames_dir`` (the SD-card / frames folder the
-    ingest audit checks). None when not an rjpeg-frame site or not configured."""
-    site_toml = site_dir / "site.toml"
-    if not site_toml.is_file():
-        return None
-    try:
-        with open(site_toml, "rb") as f:
-            data = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    frames = ((data.get("detect") or {}).get("rjpeg_frame") or {}).get("frames_dir")
-    return Path(frames) if frames else None
+#: The GUI and the CLI resolve the frames folder through the SAME function.
+#: This module used to own a private copy, which the CLI could not import (it
+#: lives behind PySide6) — so `tnv run` silently skipped the ingest audit this
+#: panel performs. See `tnv.run_pipeline.configured_frames_dir`.
+_configured_frames_dir = configured_frames_dir
 
 
 class RunInspectionPanel(PipelinePanelBase):
