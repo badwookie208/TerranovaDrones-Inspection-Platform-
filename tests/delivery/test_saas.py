@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from tnv.production_loss import central_finding_estimate
 from tnv.delivery.saas import (
     FINDINGS_SCHEMA_VERSION,
     build_findings_envelope,
@@ -776,15 +777,36 @@ def test_affected_module_count_is_modules_not_cluster_size():
     on block 072. `affected_module_count` counts MODULES. Reading the former
     sent a dead circuit of 51 modules as "Affected modules: 1", which is the
     number a technician is dispatched on.
+
+    ⚠ THIS ASSERTS PROVENANCE, NOT A LITERAL. The published value is the
+    MIDPOINT of the count bracket (51..366 → 208) since the envelope was
+    aligned to the report's central estimate. The floor `51` that used to be
+    pinned here was never what this test was about — it was the published
+    value at the time, and hard-coding it coupled a provenance guard to an
+    unrelated policy. What must stay true is that the number comes from the
+    MODULE count and is untouched by `cluster_size`.
     """
-    assert _one_finding(_outage_anomaly())["affected_module_count"] == 51
+    a = _outage_anomaly()
+    published = _one_finding(a)["affected_module_count"]
+
+    assert published == central_finding_estimate(a)["affected_module_count"]
+    assert published != a["cluster_size"]
+
+    # ⭐ The assertion that actually catches #849: cluster_size cannot move it.
+    assert _one_finding(
+        _outage_anomaly(cluster_size=99))["affected_module_count"] == published
+    # ...while the module count can.
+    assert _one_finding(
+        _outage_anomaly(affected_module_count=52))["affected_module_count"] != published
 
 
 def test_module_count_survives_a_cluster_that_did_merge():
     """Pins the two apart when they are both > 1, so the fix cannot be
     re-broken by a change that happens to agree on the block-072 shape."""
-    f = _one_finding(_outage_anomaly(cluster_size=7, affected_module_count=62))
-    assert f["affected_module_count"] == 62
+    a = _outage_anomaly(cluster_size=7, affected_module_count=62)
+    f = _one_finding(a)
+    assert f["affected_module_count"] == central_finding_estimate(a)["affected_module_count"]
+    assert f["affected_module_count"] != 7
 
 
 def test_per_module_classes_still_report_one_module():
