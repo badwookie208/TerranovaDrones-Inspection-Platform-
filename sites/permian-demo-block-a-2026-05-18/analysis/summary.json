@@ -127,7 +127,7 @@
       "target_completion": "within 30 days"
     }
   ],
-  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss $1,599, at the modeled tariff of $0.052/kWh.",
+  "headline": "16 anomalies identified, 7 requiring near-term intervention. Estimated annual revenue loss ~$1,600, at the modeled tariff of $0.052/kWh.",
   "coverage": {
     "delivered_classes": [
       "bypass_diode",

@@ -1,3 +1,32 @@
+/* ---- Bundled typefaces ----------------------------------------------------
+   🔴 THESE STYLESHEETS NAMED FONTS NOTHING PROVIDED. The Dockerfile installs
+   only `fonts-dejavu`, there was no @font-face anywhere, and no font file
+   shipped — so every PDF this platform produced rendered in DejaVu Sans while
+   the CSS asked for Inter. A missing font does not error; it substitutes
+   silently and the document still renders, so every tuned value below
+   (letter-spacing on the large headings, the 9pt table type, the KPI grid
+   widths) was chosen for metrics production did not have.
+
+   Variable fonts: ONE file covers every weight used here. See fonts/README.md
+   for provenance and the SIL OFL licence texts.
+   -------------------------------------------------------------------------- */
+@font-face {
+  font-family: 'Inter';
+  src: url('fonts/Inter-variable-latin.woff2') format('woff2-variations'),
+       url('fonts/Inter-variable-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('fonts/JetBrainsMono-variable-latin.woff2') format('woff2-variations'),
+       url('fonts/JetBrainsMono-variable-latin.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Quote PDF stylesheet — visual-guru pass 2026-06-30.
    Brand palette grounded in the Terranova Drones logo:
    - Navy primary  #1E3A6F (logo wordmark)
@@ -43,9 +72,21 @@ body {
 
 .brand-logo {
   display: block;
-  width: 200pt;
+  /* 🔴 THE LOGO WAS 81% EMPTY CANVAS. `terranova-drones-logo.png` is a
+     1024x1024 square whose ink occupies x 168-851, y 397-596 -- 19.5% of the
+     height. At `width: 200pt` the wordmark rendered 133.6 x 39.1pt inside a
+     200pt box, and the negative margin below existed to claw back part of the
+     ~161pt of dead space underneath it.
+
+     `terranova-mark.png` is that same artwork cropped to its ink (684x200,
+     3.42:1), so the box IS the wordmark. 133.6pt therefore keeps the wordmark
+     at EXACTLY the visible size it has always had -- this change removes empty
+     space, it does not resize the brand. The negative margin goes with the
+     space it was compensating for.
+
+     The crop is reproducible: `python scripts/regenerate_brand_mark.py`. */
+  width: 133.6pt;
   height: auto;
-  margin-bottom: -10pt;     /* tighten optical baseline against the rule */
 }
 
 .header-meta { text-align: right; }
