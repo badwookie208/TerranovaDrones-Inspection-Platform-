@@ -74,7 +74,7 @@ Terra can produce a non-radiometric ortho without warning when the radiometric f
 ## §4 — Validator gate
 
 ```powershell
-.\bin\tnv.cmd validate sites\<id>\terra-project\map\result.tif
+tnv validate sites\<id>\terra-project\map\result.tif
 ```
 
 Exits 0 (passes) when the ortho is genuinely radiometric. Exits non-zero with a specific reason otherwise:

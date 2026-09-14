@@ -189,9 +189,28 @@ def cli() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
+    # The launcher sets TNV_CLI_PROG to its own invocation form so usage text
+    # quotes the command the operator actually typed. Without it a newcomer who
+    # ran `tnv validate` was taught `python -m tnv.validate` — the wrong
+    # canonical incantation, and the one the GUI-first doc convention bans.
+    import os
+    prog = os.environ.get("TNV_CLI_PROG") or "python -m tnv validate"
     if len(sys.argv) != 2:
-        print("usage: python -m tnv.validate <path-to-ortho.tif>", file=sys.stderr)
+        print(f"usage: {prog} <path-to-ortho.tif>", file=sys.stderr)
         return 2
+    # ⚠️ `--help` is the first thing anyone types, and START-HERE tells the
+    # operator to use it. Without this it was taken as a FILENAME: the module
+    # printed a full FAIL report reading "File does not exist: --help", which
+    # looks like the ortho failed validation rather than like a usage mistake.
+    # (The exit code was always correct — 1 on FAIL. A claim that it exited 0
+    # came from reading `$?` through a pipe.)
+    if sys.argv[1] in ("-h", "--help"):
+        print(f"usage: {prog} <path-to-ortho.tif>")
+        print()
+        print("Checks a radiometric ortho before the detection pipeline reads it:")
+        print("  CRS, pixel dtype, value range, and whether the scene looks")
+        print("  energized. Exits 0 when it passes, 1 when it does not.")
+        return 0
     result = validate_ortho(sys.argv[1])
     print(result.as_markdown())
     return 0 if result.passed else 1

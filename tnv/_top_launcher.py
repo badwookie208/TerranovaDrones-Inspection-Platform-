@@ -191,6 +191,18 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         walkthrough="docs/operator/stewardship-mode.md",
         stewardship=True,
     ),
+    # ⚠️ APPENDED LAST, deliberately. Menu numbers are operator muscle memory
+    # — inserting this next to the other Setup tools renumbered every entry
+    # after it, so an operator who knows "4" would have got `validate` instead
+    # of `detect`. A drift-guard caught it; the category grouping is worth less
+    # than a stable number.
+    _Entry(
+        name="validate",
+        category="Setup",
+        summary="Check a radiometric ortho is genuinely radiometric before detect reads it",
+        next_cmd="python -m tnv validate <path-to-result.tif>",
+        walkthrough="docs/operator/field-reference.md",
+    ),
 )
 
 
@@ -202,6 +214,14 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "wizard":          ("tnv.wizard.cli",          "cli"),
     "ingest":          ("tnv.ingest",              "cli"),
     "docs":            ("tnv.docs.cli",            "cli"),
+    # ⛔ `validate` had NO subcommand — it existed only as `python -m
+    # tnv.validate`, while field-reference.md told a pilot to run
+    # `tnv validate <path>` as "the gate that catches this" before loading
+    # anything into the pipeline. The docs are GUI-first and the house form is
+    # the `tnv <subcommand>` shim, so the documented command could not be made
+    # both true and conformant without registering it. It already had a `cli()`
+    # returning 0/1, so this is registration, not new behaviour.
+    "validate":        ("tnv.validate",            "cli"),
     "detect":          ("tnv.detect",              "cli"),
     "substation":      ("tnv.substation",          "cli"),
     "methane":         ("tnv.methane",             "cli"),
