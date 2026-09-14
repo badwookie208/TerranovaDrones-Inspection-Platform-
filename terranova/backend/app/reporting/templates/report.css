@@ -1,3 +1,32 @@
+/* ---- Bundled typefaces ----------------------------------------------------
+   🔴 THESE STYLESHEETS NAMED FONTS NOTHING PROVIDED. The Dockerfile installs
+   only `fonts-dejavu`, there was no @font-face anywhere, and no font file
+   shipped — so every PDF this platform produced rendered in DejaVu Sans while
+   the CSS asked for Inter. A missing font does not error; it substitutes
+   silently and the document still renders, so every tuned value below
+   (letter-spacing on the large headings, the 9pt table type, the KPI grid
+   widths) was chosen for metrics production did not have.
+
+   Variable fonts: ONE file covers every weight used here. See fonts/README.md
+   for provenance and the SIL OFL licence texts.
+   -------------------------------------------------------------------------- */
+@font-face {
+  font-family: 'Inter';
+  src: url('fonts/Inter-variable-latin.woff2') format('woff2-variations'),
+       url('fonts/Inter-variable-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('fonts/JetBrainsMono-variable-latin.woff2') format('woff2-variations'),
+       url('fonts/JetBrainsMono-variable-latin.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ---- Print setup ---- */
 @page {
   size: Letter;

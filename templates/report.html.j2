@@ -251,18 +251,25 @@
     </div>
   </div>
 
-  {# CFO headline card — only shown when there's a recoverable amount to recover.
-     Salvaged from HelioSight (2026-05-26): the page that sells the report. #}
-  {% if summary and summary.p1_recoverable_annual_usd > 0 %}
-  <div class="headline">
-    <div class="label">Estimated Annual Loss Recoverable (P0 + P1)</div>
-    <div class="value">${{ "{:,.0f}".format(summary.p1_recoverable_annual_usd) }}</div>
-    <div class="note">
-      If all P0 (safety) and P1 (urgent) anomalies are repaired at the
-      modeled tariff of ${{ loss_model.tariff_usd_per_kwh }}/kWh.
-    </div>
-  </div>
-  {% endif %}
+  {# ⛔ THE COVER NO LONGER LEADS WITH A DOLLAR FIGURE. Owner decision,
+     2026-09-14.
+
+     This was a 28pt bold "Estimated Annual Loss Recoverable" — a POINT
+     estimate, with no bracket, no `~` and no method, and it was the largest
+     number in the document. Two pages later the same quantity appears as a
+     MIDPOINT with a printed range, guarded by a comment explaining that the
+     old value was a sum of floors measured at 6% and 11% of the platform's one
+     piece of electrical ground truth.
+
+     So the biggest number on the page was the least certain one, and the care
+     taken over it was invisible exactly where a reader forms their impression.
+     A utility engineer reads the cover as the claim and the caveats as the
+     retreat.
+
+     The figure is NOT deleted from the report — it stays in the results
+     section, where its range is visible beside it. The screening deliverable
+     already proved a customer document sells without a headline dollar number.
+     #}
 
   <footer class="cover-footer">
     {% if customer.logo_path %}
