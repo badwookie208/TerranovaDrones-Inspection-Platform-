@@ -227,11 +227,16 @@ def _require_detect_cfg(cfg: dict) -> dict:
     sub-dict.
     """
     if "detect" not in cfg:
-        raise KeyError(
-            "[detect] section is missing from site.toml. "
-            "Required keys: source_type, tenant_id, site_id, mission_id. "
-            "Also required: [detect.validated_ortho] or [detect.rjpeg_frame] "
-            "sub-table matching source_type."
+        # 🔴 OperatorFacingError, not KeyError — same reason as the per-key
+        # checks below. As a bare KeyError this reached the operator app as
+        # "This step didn't finish. Try again.", which is advice to retry
+        # something that can NEVER succeed: nothing about running it again
+        # writes the missing block.
+        raise OperatorFacingError(
+            "This inspection doesn't know where its photos are. Open the "
+            "inspection, go to Flight data, and choose the folder they came "
+            "from — or fill in the DJI Terra exports panel if it was processed "
+            "in Terra."
         )
 
     dcfg = cfg["detect"]
@@ -278,14 +283,13 @@ def _require_detect_cfg(cfg: dict) -> dict:
                 "[detect.validated_ortho].ortho_path is missing from site.toml."
             )
     elif source_type == "rjpeg_frame":
-        if "rjpeg_frame" not in dcfg:
-            raise KeyError(
-                "[detect.rjpeg_frame] table is missing from site.toml. "
-                "Required key: frames_dir"
-            )
-        if "frames_dir" not in dcfg["rjpeg_frame"]:
-            raise KeyError(
-                "[detect.rjpeg_frame].frames_dir is missing from site.toml."
+        # Both of these mean the same thing to the operator — the photo folder
+        # is not recorded — and both used to surface as "Try again".
+        if "rjpeg_frame" not in dcfg or "frames_dir" not in dcfg["rjpeg_frame"]:
+            raise OperatorFacingError(
+                "This inspection doesn't know where its photos are. Open the "
+                "inspection, go to Flight data, and choose the folder they "
+                "came from."
             )
 
     return dcfg

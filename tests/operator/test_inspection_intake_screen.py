@@ -26,6 +26,9 @@ def test_screen_builds_with_intake_and_pipeline_sections(qtbot, synthetic_repo):
         # intake (top half)
         "Customer & Site",
         "Operator",
+        # Flight data sits BEFORE the Terra exports: photos off the card
+        # is the ordinary case, a Terra reconstruction the exception.
+        "Flight data",
         "DJI Terra exports",
         "Acquisition conditions",
         "Field tablet",
@@ -43,9 +46,17 @@ def test_screen_builds_with_intake_and_pipeline_sections(qtbot, synthetic_repo):
 def test_switching_sections_updates_stack(qtbot, synthetic_repo):
     screen = InspectionIntakeScreen(repo_root=synthetic_repo)
     qtbot.addWidget(screen)
-    screen._sub_nav.setCurrentRow(3)
+    # Found by title rather than by row number: this test asserts that
+    # SWITCHING works, and hardcoding a row made it break whenever a
+    # section was inserted anywhere before it.
+    titles = [
+        screen._sub_nav.item(i).text() for i in range(screen._sub_nav.count())
+    ]
+    row = titles.index("Acquisition conditions")
+    screen._sub_nav.setCurrentRow(row)
     assert screen.current_section_title() == "Acquisition conditions"
-    assert screen._stack.currentIndex() == 3
+    # The stack tracks the nav, whatever the row happens to be.
+    assert screen._stack.currentIndex() == row
 
 
 def test_draft_pulls_field_values_via_apply(qtbot, synthetic_repo):

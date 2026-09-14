@@ -72,6 +72,7 @@ from terranova_operator.screens.intake_panels._base import IntakePanelBase
 from terranova_operator.screens.intake_panels.acquisition import AcquisitionPanel
 from terranova_operator.screens.intake_panels.customer_site import CustomerSitePanel
 from terranova_operator.screens.intake_panels.field_tablet import FieldTabletPanel
+from terranova_operator.screens.intake_panels.flight_data import FlightDataPanel
 from terranova_operator.screens.intake_panels.operator import OperatorPanel
 from terranova_operator.screens.intake_panels.review_submit import ReviewSubmitPanel
 from terranova_operator.screens.intake_panels.terra_exports import TerraExportsPanel
@@ -143,6 +144,11 @@ class InspectionIntakeScreen(QWidget):
         self._intake_panels: list[IntakePanelBase] = [
             CustomerSitePanel(self._repo_root, parent=self._stack),
             OperatorPanel(parent=self._stack),
+            # Before DJI Terra exports on purpose: photos straight off the card
+            # is the ordinary case, and a Terra reconstruction is the
+            # exception. It is also the panel `tnv/detect.py` sends the
+            # operator to by name.
+            FlightDataPanel(parent=self._stack),
             TerraExportsPanel(parent=self._stack),
             AcquisitionPanel(parent=self._stack),
             FieldTabletPanel(self._repo_root, parent=self._stack),
@@ -172,18 +178,23 @@ class InspectionIntakeScreen(QWidget):
             self._sub_nav.addItem(item)
             self._stack.addWidget(self._scroll_wrap(panel))
 
-        # Review panel emits "submitted" when the operator clicks Submit.
-        review = self._intake_panels[-1]
-        assert isinstance(review, ReviewSubmitPanel)
+        # ⚠️ Looked up BY TYPE, not by position. These were `[-1]`, `[4]` and
+        # `[0]`, so inserting a panel anywhere before them silently rebound
+        # them to the wrong widget — inserting the Flight-data panel broke 51
+        # tests at once on exactly that. The asserts caught it loudly, which is
+        # why this was a bad afternoon rather than a shipped bug; indexing by
+        # type removes the trap instead of renumbering it.
+        review = self._panel_of_type(ReviewSubmitPanel)
         review.submitted.connect(self._on_submitted)
 
         # Field-tablet panel re-emits when a pilot's POST lands so we
         # can re-read the draft off disk and refresh the other panels.
-        self._field_tablet_panel = self._intake_panels[4]
-        assert isinstance(self._field_tablet_panel, FieldTabletPanel)
+        self._field_tablet_panel = self._panel_of_type(FieldTabletPanel)
         self._field_tablet_panel.submissionReceived.connect(
             self._on_field_tablet_submission
         )
+
+        # (see _panel_of_type below)
 
         # Auto-save debounce timer
         self._save_timer = QTimer(self)
@@ -198,6 +209,19 @@ class InspectionIntakeScreen(QWidget):
     # ------------------------------------------------------------------
     # public test affordances
     # ------------------------------------------------------------------
+
+
+    def _panel_of_type(self, panel_type):
+        """The one intake panel of `panel_type`.
+
+        Raises rather than returning None: a wiring mistake must fail at
+        construction with the type named, not hand back a silently unconnected
+        panel whose signals simply never fire.
+        """
+        for panel in self._intake_panels:
+            if isinstance(panel, panel_type):
+                return panel
+        raise RuntimeError(f"no intake panel of type {panel_type.__name__}")
 
     def current_section_index(self) -> int:
         return self._sub_nav.currentRow()
@@ -231,7 +255,7 @@ class InspectionIntakeScreen(QWidget):
         draft survives."""
         if not slug:
             return
-        customer_site_panel = self._intake_panels[0]
+        customer_site_panel = self._panel_of_type(CustomerSitePanel)
         assert isinstance(customer_site_panel, CustomerSitePanel)
         customer_site_panel.set_customer_slug(slug)
         self._sub_nav.setCurrentRow(0)
