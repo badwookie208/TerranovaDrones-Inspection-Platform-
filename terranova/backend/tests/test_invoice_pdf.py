@@ -32,7 +32,10 @@ async def test_render_invoice_html_contains_details(db):
     assert "Sent" in html  # status capitalized
 
 
-async def _make_invoice(client, staff_headers, org_id) -> int:
+async def _make_invoice(client, staff_headers, org_id, *, issue: bool = True) -> int:
+    """Create an invoice. `issue=True` sends it, which is what a customer-facing
+    PDF requires — a draft is refused (invoice_pdf._assert_renderable) and is
+    not visible to the customer at all."""
     r = await client.post(
         "/api/v1/invoices",
         headers=staff_headers,
@@ -40,7 +43,14 @@ async def _make_invoice(client, staff_headers, org_id) -> int:
               "line_items": [{"label": "x", "amount_usd": "10.00"}]},
     )
     assert r.status_code == 201, r.text
-    return r.json()["id"]
+    iid = r.json()["id"]
+    if issue:
+        sent = await client.patch(
+            f"/api/v1/invoices/{iid}", headers=staff_headers,
+            json={"status": "sent"},
+        )
+        assert sent.status_code == 200, sent.text
+    return iid
 
 
 async def test_invoice_pdf_endpoint_returns_pdf(

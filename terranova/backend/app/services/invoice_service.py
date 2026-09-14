@@ -236,11 +236,23 @@ async def list_all(
     return InvoiceList(items=items, total=total)
 
 
+#: A draft is an internal working state, not a bill. It has no issue date, no
+#: due date and possibly no line items, and staff routinely leave one part-built
+#: — yet the customer list and detail endpoints returned it, the portal rendered
+#: it with a "draft" badge, and offered the PDF button. A half-built bill in
+#: front of a customer is a support call at best.
+_CUSTOMER_HIDDEN_STATUSES = ("draft",)
+
+
 async def list_for_org(session: AsyncSession, org_ids: set[UUID]) -> InvoiceList:
-    """Customer-facing list — invoices for the caller's accessible org(s)."""
+    """Customer-facing list — ISSUED invoices for the caller's accessible
+    org(s). Drafts are staff-only; see `_CUSTOMER_HIDDEN_STATUSES`."""
     stmt = (
         select(Invoice)
-        .where(Invoice.organization_id.in_(org_ids))
+        .where(
+            Invoice.organization_id.in_(org_ids),
+            Invoice.status.notin_(_CUSTOMER_HIDDEN_STATUSES),
+        )
         .order_by(desc(Invoice.created_at))
     )
     rows = (await session.execute(stmt)).scalars().unique().all()
@@ -250,10 +262,18 @@ async def list_for_org(session: AsyncSession, org_ids: set[UUID]) -> InvoiceList
 async def get_for_org(
     session: AsyncSession, org_ids: set[UUID], invoice_id: int
 ) -> Invoice | None:
+    """One ISSUED invoice for the caller's org(s), or None.
+
+    Mirrors `list_for_org`: a draft is not found rather than forbidden, the
+    same information-theoretic posture the defect and site boundaries use —
+    a customer should not be able to tell "not yours" from "not yet issued".
+    """
     return (
         await session.execute(
             select(Invoice).where(
-                Invoice.id == invoice_id, Invoice.organization_id.in_(org_ids)
+                Invoice.id == invoice_id,
+                Invoice.organization_id.in_(org_ids),
+                Invoice.status.notin_(_CUSTOMER_HIDDEN_STATUSES),
             )
         )
     ).scalar_one_or_none()

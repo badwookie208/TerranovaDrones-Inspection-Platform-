@@ -75,12 +75,12 @@
           <td class="amount">{{ li.amount_display }}</td>
         </tr>
         {% endfor %}
-        {% if not line_items %}
-        <tr class="charge">
-          <td>Inspection services</td>
-          <td class="amount">{{ invoice.total_display }}</td>
-        </tr>
-        {% endif %}
+        {# ⛔ NO FALLBACK ROW. This used to render "Inspection services" for an
+           invoice with no line items — a label that exists nowhere in the
+           database, asserting what the money was FOR. An invoice with nothing
+           to describe is now refused before it reaches this template
+           (invoice_pdf._assert_renderable), so there is no case to fall back
+           to. #}
       </tbody>
       <tfoot>
         <tr class="total-row">

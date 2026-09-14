@@ -93,7 +93,18 @@ async def test_generate_from_non_accepted_quote_rejected(
     assert r.status_code == 409
 
 
-async def test_customer_sees_own_invoices(client, seeded_org, staff_headers, admin_headers):
+async def test_customer_sees_own_issued_invoices(
+    client, seeded_org, staff_headers, admin_headers
+):
+    """A customer sees invoices that have been ISSUED.
+
+    This test used to create an invoice — which lands in `draft` — and assert
+    the customer could list and fetch it, encoding the defect as the expected
+    behaviour. A draft has no issue date, no due date and possibly no line
+    items; putting one in front of a customer is a support call at best. It now
+    issues the invoice first, which is what the assertion was always trying to
+    prove.
+    """
     org, _, _ = seeded_org
     inv = await client.post(
         "/api/v1/invoices", headers=staff_headers,
@@ -101,11 +112,39 @@ async def test_customer_sees_own_invoices(client, seeded_org, staff_headers, adm
               "line_items": [{"label": "x", "amount_usd": "10.00"}]},
     )
     iid = inv.json()["id"]
+    sent = await client.patch(
+        f"/api/v1/invoices/{iid}", headers=staff_headers,
+        json={"status": "sent"},
+    )
+    assert sent.status_code == 200, sent.text
+
     lst = await client.get("/api/v1/invoices/mine", headers=admin_headers)
     assert lst.status_code == 200
     assert iid in {x["id"] for x in lst.json()["items"]}
     one = await client.get(f"/api/v1/invoices/mine/{iid}", headers=admin_headers)
     assert one.status_code == 200
+
+
+async def test_customer_cannot_see_a_draft_invoice(
+    client, seeded_org, staff_headers, admin_headers
+):
+    """A half-built bill is staff-only. 404 rather than 403: a customer must
+    not be able to tell "not yours" from "not yet issued"."""
+    org, _, _ = seeded_org
+    inv = await client.post(
+        "/api/v1/invoices", headers=staff_headers,
+        json={"organization_id": str(org.id),
+              "line_items": [{"label": "x", "amount_usd": "10.00"}]},
+    )
+    assert inv.json()["status"] == "draft"
+    iid = inv.json()["id"]
+
+    lst = await client.get("/api/v1/invoices/mine", headers=admin_headers)
+    assert iid not in {x["id"] for x in lst.json()["items"]}
+    one = await client.get(f"/api/v1/invoices/mine/{iid}", headers=admin_headers)
+    assert one.status_code == 404
+    pdf = await client.get(f"/api/v1/invoices/mine/{iid}/pdf", headers=admin_headers)
+    assert pdf.status_code == 404
 
 
 async def test_customer_cannot_see_other_orgs_invoice(
