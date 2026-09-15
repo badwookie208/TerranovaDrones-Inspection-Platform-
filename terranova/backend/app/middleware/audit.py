@@ -70,8 +70,13 @@ def _extract_resource(path: str) -> tuple[str | None, str | None]:
 
 
 def _derive_action(method: str, path: str) -> str:
-    """Default action derivation from HTTP verb. Per-route overrides (for
-    verbs like 'acknowledge' / 'resolve') are deferred to PR β."""
+    """Default action derivation from HTTP verb.
+
+    A route that knows more than the verb — a defect PATCH that moved the
+    status to `dismissed` is a *dismiss*, not an *update* — overrides this by
+    setting ``request.state.audit_action`` (see `_record`). The default stays
+    for every route that has not said anything.
+    """
     if method == "POST":
         return "create"
     if method == "PATCH":
@@ -79,6 +84,38 @@ def _derive_action(method: str, path: str) -> str:
     if method == "DELETE":
         return "delete"
     return method.lower()
+
+
+#: Attributes a route may set on ``request.state`` to enrich its audit row.
+#: They are read AFTER the route returns, so a route that raised before
+#: setting them leaves the row at the verb-derived default — a refused write
+#: is still recorded, as `_should_audit` intends, just without the detail the
+#: route never got far enough to know.
+AUDIT_ACTION_STATE_ATTR = "audit_action"
+AUDIT_EXTRA_STATE_ATTR = "audit_extra"
+
+
+def route_audit(request: Request, action: str | None, extra: dict) -> None:
+    """Attach a per-route action and context dict to this request's audit row.
+
+    🔴 WHY THIS EXISTS. Every defect PATCH used to land as ``action="update"``
+    with ``extra={}`` — a technician dismissing a finding, an analyst
+    resolving one and a notes edit were the same row. The audit log is the
+    only record of *who moved a finding to "not real"*, and it could not say
+    that anyone had. The scoping memo deferred exactly this ("per-route
+    callback populating `metadata`", PR β) and it never landed.
+
+    `action` of ``None`` keeps the verb-derived default. `extra` is merged
+    over whatever the route set earlier in the request, so a route can record
+    what was REQUESTED before the service runs and what CHANGED after it —
+    the 403 row for a refused write then still names the field that was
+    refused.
+    """
+    if action is not None:
+        setattr(request.state, AUDIT_ACTION_STATE_ATTR, action)
+    merged = dict(getattr(request.state, AUDIT_EXTRA_STATE_ATTR, None) or {})
+    merged.update(extra)
+    setattr(request.state, AUDIT_EXTRA_STATE_ATTR, merged)
 
 
 def _should_audit(request: Request, response: Response) -> bool:
@@ -136,6 +173,14 @@ class AuditMiddleware(BaseHTTPMiddleware):
             # access logs + Sentry; the audit log is for org-scoped events.
             return
 
+        # A route may have said what it actually did (`route_audit`); the
+        # verb-derived default covers every route that has not.
+        action = (
+            getattr(request.state, AUDIT_ACTION_STATE_ATTR, None)
+            or _derive_action(request.method, path)
+        )
+        extra = dict(getattr(request.state, AUDIT_EXTRA_STATE_ATTR, None) or {})
+
         async with AsyncSessionLocal() as session:
             entry = AuditLog(
                 organization_id=user.organization_id,
@@ -146,10 +191,10 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 path=path,
                 resource_type=resource_type,
                 resource_id=resource_id_str,
-                action=_derive_action(request.method, path),
+                action=action,
                 status_code=response.status_code,
                 request_id=request_id,
-                extra={},
+                extra=extra,
             )
             session.add(entry)
             await session.commit()
