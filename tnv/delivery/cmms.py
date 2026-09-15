@@ -34,6 +34,10 @@ Wire format (POST body):
             "affected_kw": 16.9,
             "p1_recoverable_annual_usd": 1288.0
         },
+        // affected_kw, p1_recoverable_annual_usd, annual_revenue_loss_usd
+        // and the per-finding kw_affected / annual_loss_usd are NULLABLE:
+        // null means the figure was never computed for this inspection,
+        // which is NOT the same as zero. See "Absent is not zero" below.
         "findings": [
             {
                 "id": "A-001",
@@ -56,6 +60,21 @@ Wire format (POST body):
             ...
         ]
     }
+
+**Absent is not zero.** Every money and capacity figure in this
+envelope is nullable, and a consumer must treat ``null`` as "not
+computed" rather than coercing it to 0. These fields used to be
+emitted as ``0.0`` whenever they were missing, which made a site
+whose recoverable loss was never worked out indistinguishable from
+one measured at zero -- and ``p1_recoverable_annual_usd`` is the
+field a CMMS uses to decide whether a work order is worth raising.
+Two real inspections carry 16 anomalies and 7 high-severity findings
+with that field absent, and shipped "$0 recoverable" beside those
+counts.
+
+``anomaly_count`` and ``high_severity_count`` are the corroborating
+signal: zero loss beside zero findings is a measurement, zero loss
+beside sixteen findings never was.
 
 **Authentication**: HMAC-SHA256 signature in
 ``X-Terranova-Signature`` header, computed over the request body
@@ -206,11 +225,26 @@ def build_tir_payload(
         "summary": {
             "anomaly_count": _int_or_zero(summary.get("anomaly_count")),
             "high_severity_count": _int_or_zero(summary.get("high_severity_count")),
-            "affected_kw": _float_or_zero(summary.get("affected_kw")),
-            "p1_recoverable_annual_usd": _float_or_zero(
+            # 🔴 null, NOT 0.0, WHEN THE FIGURE WAS NEVER COMPUTED. These
+            # were `_float_or_zero`, which collapses "measured, and it is zero"
+            # into "we never worked it out". Two real sites
+            # (acme-energy crescent-1 and mojave-3) carry 16 anomalies and 7
+            # high-severity findings with no `p1_recoverable_annual_usd` -- they
+            # were analysed before the field existed -- and shipped
+            # `p1_recoverable_annual_usd: 0.0` beside those counts. That is the
+            # field a CMMS uses to decide whether a work order is worth raising:
+            # "$0 recoverable" next to 7 high-severity findings, contradictory
+            # inside one payload.
+            #
+            # ⚠ A GENUINE ZERO STILL SHIPS AS 0.0 -- permian-block087 has 0
+            # anomalies and $0, and that is a measurement. `anomaly_count` and
+            # `high_severity_count` beside these fields are what let a consumer
+            # tell the two apart.
+            "affected_kw": _float_or_none(summary.get("affected_kw")),
+            "p1_recoverable_annual_usd": _float_or_none(
                 summary.get("p1_recoverable_annual_usd")
             ),
-            "annual_revenue_loss_usd": _float_or_zero(
+            "annual_revenue_loss_usd": _float_or_none(
                 summary.get("annual_revenue_loss_usd")
             ),
         },
@@ -359,8 +393,12 @@ def _finding_for_tir(a: dict) -> dict:
         # publishes, from the same function. A work order that quotes a third
         # of the loss the customer's own report quotes is us disagreeing with
         # ourselves on the customer's desk.
-        "kw_affected": _float_or_zero(central["kw_affected"]),
-        "annual_loss_usd": _float_or_zero(central["annual_loss_usd"]),
+        # null, not 0.0, when the finding carries no costed loss -- same
+        # reasoning as the summary block above. Unreachable across all 41,745
+        # anomalies on disk today; that is a property of today's data, not of
+        # this projection.
+        "kw_affected": _float_or_none(central["kw_affected"]),
+        "annual_loss_usd": _float_or_none(central["annual_loss_usd"]),
         "recommended_action": _str_or_empty(a.get("recommended_action")),
         "address": _str_or_empty(a.get("address")),
         "cluster_id": a.get("cluster_id"),
