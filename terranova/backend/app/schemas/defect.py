@@ -57,7 +57,13 @@ class DefectCreate(DefectBase):
 class DefectUpdate(BaseModel):
     asset_id: UUID | None = None
     severity: int | None = Field(None, ge=1, le=5)
-    status: str | None = None
+    # Bounded because the raw string is recorded on the audit row of a refused
+    # write (`requested_status`); the longest real value is 12 characters, so
+    # this only ever refuses junk, and it refuses it with a 422, not by
+    # storing it. The pattern also keeps a NUL byte out of the JSONB column —
+    # Postgres rejects `U+0000`, and the audit insert failing silently would
+    # let a caller erase the record of their own refused attempt.
+    status: str | None = Field(None, max_length=32, pattern=r"^[a-z_]+$")
     # Bounded because `notes` is now writable by `field_tech` — a credential
     # that lives on a phone — and flows into the punch list and the sync
     # payload. The backing column is unbounded Text; this is the only limit.

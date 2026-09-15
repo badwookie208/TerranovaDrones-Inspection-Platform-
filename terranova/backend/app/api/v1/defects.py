@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.ingestion.storage import make_store_from_settings
+from app.middleware.audit import route_audit
 from app.middleware.auth import (
     CurrentUser,
     get_current_user,
@@ -88,6 +89,7 @@ async def get_defect(
 
 @router.patch("/{defect_id}", response_model=DefectRead)
 async def update_defect(
+    request: Request,
     defect_id: UUID,
     payload: DefectUpdate,
     # Editing a defect is a data write — admin/analyst or staff, org-wide.
@@ -106,7 +108,20 @@ async def update_defect(
     restricted = (
         user.role == site_access.FIELD_TECH_ROLE and not user.is_platform_staff
     )
-    return await defect_service.update(
+
+    # What was ASKED for goes on the audit row BEFORE the service runs, so a
+    # refused write (403 on a field the role may not touch, 404 on a site the
+    # technician is not assigned to) still records which field or status was
+    # attempted. That is the security signal the audit log exists for, and
+    # until now every such row read `update` / `{}`.
+    requested = payload.model_dump(exclude_unset=True)
+    requested_extra: dict = {"requested_fields": sorted(requested)}
+    if requested.get("status") is not None:
+        requested_extra["requested_status"] = requested["status"]
+    route_audit(request, None, requested_extra)
+
+    audit: dict = {}
+    result = await defect_service.update(
         session,
         user.organization_id,
         defect_id,
@@ -123,7 +138,13 @@ async def update_defect(
         allowed_statuses=(
             defect_service.FIELD_TECH_STATUSES if restricted else None
         ),
+        audit=audit,
     )
+    # What CHANGED: the transition names the action (dismiss / resolve /
+    # reopen / ...) so the audit page no longer shows "update" for the one
+    # write that moves a finding to "not real".
+    route_audit(request, audit.pop("action", None), audit)
+    return result
 
 
 @router.get("/{defect_id}/asset-path", response_model=AssetPath)

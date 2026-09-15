@@ -927,6 +927,40 @@ FIELD_TECH_STATUSES = frozenset({
 })
 
 
+#: The audit-log `action` a status transition earns. Keyed by the status
+#: ENTERED; leaving a status is not an action of its own (NEW is entered by
+#: the mobile Undo and by an office reopen alike — both are "reopen").
+_TRANSITION_ACTIONS: dict[DefectStatus, str] = {
+    DefectStatus.NEW: "reopen",
+    DefectStatus.ACKNOWLEDGED: "acknowledge",
+    DefectStatus.WORK_ORDERED: "work_order",
+    DefectStatus.IN_PROGRESS: "start_work",
+    DefectStatus.RESOLVED: "resolve",
+    DefectStatus.DISMISSED: "dismiss",
+}
+
+
+def transition_action(
+    status_from: DefectStatus | str | None,
+    status_to: DefectStatus | str | None,
+) -> str:
+    """The audit-log action for moving a defect from `status_from` to
+    `status_to`; ``"update"`` when the status did not move.
+
+    A repeat of the same status is an *update*, not a second *resolve*: the
+    mobile outbox replays `{"status": "resolved"}` on every sync, and the
+    audit log must not read as though the technician resolved the finding
+    three times. The row still carries `status_from == status_to` in
+    `extra`, so the replay is visible without being miscounted.
+    """
+    if status_to is None:
+        return "update"
+    to = DefectStatus(status_to)
+    if status_from is not None and DefectStatus(status_from) == to:
+        return "update"
+    return _TRANSITION_ACTIONS[to]
+
+
 async def update(
     session: AsyncSession,
     org_id: UUID,
@@ -938,6 +972,7 @@ async def update(
     visible_sites: set[UUID] | None = None,
     writable_fields: frozenset[str] | None = None,
     allowed_statuses: frozenset[DefectStatus] | None = None,
+    audit: dict | None = None,
 ) -> DefectRead:
     """Update a defect.
 
@@ -953,10 +988,20 @@ async def update(
 
     `user_role` drives the NERC CIP gate — see `ensure_cip_visible`. Passing it
     is not optional for any caller that a non-bypassing role can reach.
+
+    `audit`, when given, is filled in with what this call CHANGED, for the
+    caller to attach to the request's audit-log row (`route_audit`):
+    ``changed_fields`` (sorted), and when the status was written,
+    ``status_from`` / ``status_to`` plus the ``action`` from
+    `transition_action`. It is only populated on success — a refused write
+    raises before anything changed, and the route records what was
+    *requested* on its own.
     """
     d = await _load(session, {org_id}, defect_id, visible_sites=visible_sites)
     await ensure_cip_visible(session, d, user_role)
     data = payload.model_dump(exclude_unset=True)
+    status_from = DefectStatus(d.status)
+    status_written = False
 
     # ⚠️ ORDER IS LOAD-BEARING: this check must run BEFORE the `status` block
     # below pops "status" out of `data`. Reorder them and `status` silently
@@ -999,11 +1044,32 @@ async def update(
         if new_status != DefectStatus.RESOLVED and d.status == DefectStatus.RESOLVED:
             d.resolved_at = None
         d.status = new_status
+        status_written = True
     elif "status" in data:
         data.pop("status")
 
+    before = {k: getattr(d, k) for k in data}
     for k, v in data.items():
         setattr(d, k, v)
+
+    # Filled in BEFORE the commit: a lookup that raised here would roll the
+    # write back and surface as a 500, which the audit middleware skips —
+    # after the commit it would be a committed write with no audit row.
+    if audit is not None:
+        # CHANGED, not written: a field re-sent with its current value (the
+        # outbox replays every write) must not be listed as changed on the
+        # same row whose from/to say it did not move.
+        changed = {k for k in data if getattr(d, k) != before[k]}
+        if status_written and DefectStatus(d.status) != status_from:
+            changed.add("status")
+        audit["changed_fields"] = sorted(changed)
+        if status_written:
+            audit["status_from"] = status_from.value
+            audit["status_to"] = DefectStatus(d.status).value
+            audit["action"] = transition_action(status_from, d.status)
+        else:
+            audit["action"] = "update"
+
     await session.commit()
     await session.refresh(d)
     return _to_read(d)

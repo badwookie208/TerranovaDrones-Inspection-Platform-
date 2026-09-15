@@ -27,7 +27,22 @@ const RESOURCE_TYPES = [
   'site-inverter-data',
   'feedback',
 ];
-const ACTIONS = ['', 'create', 'update', 'delete'];
+// The verb-derived trio plus the defect status transitions a PATCH can name
+// (backend `defect_service._TRANSITION_ACTIONS`). Without these a saved
+// filter of `update` silently misses every dismissal — the one write that
+// labels a finding "not real".
+const ACTIONS = [
+  '',
+  'create',
+  'update',
+  'delete',
+  'acknowledge',
+  'work_order',
+  'start_work',
+  'resolve',
+  'dismiss',
+  'reopen',
+];
 
 export default function AuditPage() {
   const [filters, setFilters] = useState<AuditLogFilters>({
