@@ -42,6 +42,9 @@ const ACTIONS = [
   'resolve',
   'dismiss',
   'reopen',
+  'field_assess',
+  'withdraw_assessment',
+  'review_assessment',
 ];
 
 export default function AuditPage() {

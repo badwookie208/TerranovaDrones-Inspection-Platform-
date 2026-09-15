@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-120 memos · 22 closed · 1 superseded by a later memo
+121 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -221,6 +221,8 @@ here had already refuted two weeks earlier.
 
 ## ❔ No parsed status
 
+- [`field-assessment-second-signature-2026-09-15.md`](field-assessment-second-signature-2026-09-15.md) — **Field proposes, office confirms — the second signature on "not a defect"**
+  - ACTIVE. Owner decisions 2026-09-15: the flow ("field proposes, office confirms"), the name (fieldassessment), and the value set (notadefect, duplicate, needsrevisit).
 - [`platform-state-review-2026-09-15.md`](platform-state-review-2026-09-15.md) — **Where the TerranovaDrones platform stands — 2026-09-15**
 - [`platform-state-review-measurements-2026-09-15.md`](platform-state-review-measurements-2026-09-15.md) — **Measurement review — 8 headline conflicts, settled by measurement — 2026-09-15**
 - [`dead-lbd-detection-2026-09-10.md`](dead-lbd-detection-2026-09-10.md) — **Detecting a dead LBD — measured, and the ortho is not the blocker**

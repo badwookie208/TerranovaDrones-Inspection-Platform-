@@ -24,7 +24,8 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.db.models import (
     Asset, AssetType, Defect, DefectDeletion, DefectStatus, DefectType,
-    Inspection, InspectionStatus, NercCipClassification, Site, VerticalType,
+    FieldAssessment, FieldAssessmentReview, Inspection, InspectionStatus,
+    NercCipClassification, Site, VerticalType,
 )
 from app.ingestion.asset_matcher import match_defects_to_assets_batch
 from app.ingestion.storage import ObjectStore
@@ -146,6 +147,32 @@ def _status_from_str(v: str) -> DefectStatus:
         ) from e
 
 
+def _enum_value(v):
+    return v.value if hasattr(v, "value") else v
+
+
+def _assessment_from_str(v: str) -> FieldAssessment:
+    try:
+        return FieldAssessment(v)
+    except ValueError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Invalid field_assessment: {v} (must be one of "
+            f"{', '.join(a.value for a in FieldAssessment)})",
+        ) from e
+
+
+def _review_from_str(v: str) -> FieldAssessmentReview:
+    try:
+        return FieldAssessmentReview(v)
+    except ValueError as e:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Invalid field_assessment_review: {v} (must be one of "
+            f"{', '.join(r.value for r in FieldAssessmentReview)})",
+        ) from e
+
+
 def _nerc_cip_from_str(v: str) -> NercCipClassification:
     try:
         return NercCipClassification(v)
@@ -179,6 +206,15 @@ def _to_read(d: Defect) -> DefectRead:
         acknowledged_at=d.acknowledged_at,
         acknowledged_by=d.acknowledged_by,
         resolved_at=d.resolved_at,
+        field_assessment=_enum_value(d.field_assessment),
+        field_assessment_by=d.field_assessment_by,
+        field_assessment_at=d.field_assessment_at,
+        field_assessment_reason=d.field_assessment_reason,
+        field_assessment_review=_enum_value(d.field_assessment_review),
+        field_assessment_reviewed_by=d.field_assessment_reviewed_by,
+        field_assessment_reviewed_at=d.field_assessment_reviewed_at,
+        dismissed_by=d.dismissed_by,
+        dismissed_at=d.dismissed_at,
         nerc_cip_classification=(
             d.nerc_cip_classification.value
             if d.nerc_cip_classification is not None
@@ -246,6 +282,7 @@ async def list_for_org(
     user_role: str | None = None,
     visible_sites: set[UUID] | None = None,
     is_staff: bool = False,
+    pending_field_assessment: bool = False,
 ) -> tuple[list[DefectRead], int]:
     base = (
         select(Defect)
@@ -253,6 +290,14 @@ async def list_for_org(
         .join(Site, Inspection.site_id == Site.id)
         .where(Site.organization_id.in_(org_ids))
     )
+    # The office queue: proposals nobody has answered. Applied to `base` so the
+    # pagination total matches what is listed. Same predicate as the partial
+    # index `idx_defects_field_assessment_pending`.
+    if pending_field_assessment:
+        base = base.where(
+            Defect.field_assessment.is_not(None),
+            Defect.field_assessment_review.is_(None),
+        )
     if visible_sites is not None:
         base = base.where(Inspection.site_id.in_(visible_sites))
     # Customer-visibility gate (PR 5): everyone except Terranova staff sees
@@ -912,19 +957,37 @@ async def batch_ingest_detection_findings(
 
 #: Defect fields a `field_tech` may write. A technician closes out the work
 #: they were dispatched to do; they do not re-grade it. `severity`, `asset_id`
-#: and `recommended_action` stay with the office, so a field verdict can never
-#: silently rewrite the finding the customer was sent.
-FIELD_TECH_WRITABLE_FIELDS = frozenset({"status", "notes"})
+#: and `recommended_action` stay with the office, so a field write can never
+#: silently rewrite the finding the customer was sent. What the technician
+#: CAN say about the finding itself goes through `field_assessment` — a
+#: proposal the office answers with `field_assessment_review`, which is
+#: deliberately NOT in this set.
+FIELD_TECH_WRITABLE_FIELDS = frozenset({
+    "status", "notes", "field_assessment", "field_assessment_reason",
+})
 
 #: Statuses a `field_tech` may set. NEW is included so the mobile app's Undo
 #: works — without it a mis-tap is unrecoverable in the field. WORK_ORDERED
 #: and IN_PROGRESS are office dispatch states and stay out.
+#:
+#: ⛔ DISMISSED IS OUT (owner decision 2026-09-15, "field proposes, office
+#: confirms"). #847 admitted it so a false positive would not be laundered
+#: into `resolved`; that is now `field_assessment="not_a_defect"`, and the
+#: office's confirmation is what moves the status. A finding cannot acquire a
+#: "not real" label from one unsupervised tap.
 FIELD_TECH_STATUSES = frozenset({
     DefectStatus.NEW,
     DefectStatus.ACKNOWLEDGED,
     DefectStatus.RESOLVED,
-    DefectStatus.DISMISSED,
 })
+
+#: What confirming each assessment DOES to the status. "Not a defect" and
+#: "duplicate" both retire the finding; "needs revisit" sends it back out.
+_CONFIRMED_ASSESSMENT_STATUS: dict[FieldAssessment, DefectStatus] = {
+    FieldAssessment.NOT_A_DEFECT: DefectStatus.DISMISSED,
+    FieldAssessment.DUPLICATE: DefectStatus.DISMISSED,
+    FieldAssessment.NEEDS_REVISIT: DefectStatus.WORK_ORDERED,
+}
 
 
 #: The audit-log `action` a status transition earns. Keyed by the status
@@ -973,8 +1036,17 @@ async def update(
     writable_fields: frozenset[str] | None = None,
     allowed_statuses: frozenset[DefectStatus] | None = None,
     audit: dict | None = None,
+    field_actor: bool = False,
 ) -> DefectRead:
     """Update a defect.
+
+    `field_actor` says the caller is a field technician. It decides who may
+    write which half of "field proposes, office confirms": only a field actor
+    may record or withdraw a `field_assessment`; only a non-field actor may
+    answer it with `field_assessment_review`. Confirming sets the status
+    itself (`_CONFIRMED_ASSESSMENT_STATUS`); rejecting stamps the row and
+    leaves the status alone. A field actor with an unreviewed assessment on
+    a finding may not resolve it — withdraw first (409).
 
     `visible_sites` is the per-site gate (`site_access.visible_site_ids`):
     None means org-wide; a set restricts the write to those sites and 404s
@@ -1014,12 +1086,221 @@ async def update(
                 f"Your role may not change: {', '.join(forbidden)}",
             )
 
+    now = datetime.now(timezone.utc)
+
+    # --- The proposal: `field_assessment` (+ reason). Field actors only. -----
+    assessment_written = False
+    reason_written = False
+    assessment_from = _enum_value(d.field_assessment)
+    review_from = _enum_value(d.field_assessment_review)
+    review_written = False
+    if "field_assessment_reason" in data and "field_assessment" not in data:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "field_assessment_reason travels with field_assessment; send both.",
+        )
+    if "field_assessment" in data:
+        raw = data.pop("field_assessment")
+        reason = data.pop("field_assessment_reason", None)
+        if raw is None and reason is not None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "A withdrawal carries no reason; a reason with a null "
+                "field_assessment would be silently discarded.",
+            )
+        if raw is None:
+            # Withdraw. A field actor may only withdraw what the office has
+            # not yet answered; the office may clear a REJECTED proposal
+            # (the only way to let it be re-made) — but not a CONFIRMED one
+            # while the finding still sits in the status that confirmation
+            # put it in: that would erase the recorded "why" of a dismissal
+            # that stands.
+            if d.field_assessment is not None:
+                if field_actor and d.field_assessment_review is not None:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "The office has already reviewed this assessment; it "
+                        "can no longer be withdrawn from the field.",
+                    )
+                if (
+                    d.field_assessment_review == FieldAssessmentReview.CONFIRMED
+                    and DefectStatus(d.status)
+                    == _CONFIRMED_ASSESSMENT_STATUS[FieldAssessment(d.field_assessment)]
+                ):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "This assessment was confirmed and the finding is still "
+                        "in the status that confirmation set; move the status "
+                        "first, then clear the assessment.",
+                    )
+                if d.field_assessment_review is not None:
+                    # A review is being erased with the proposal — say so.
+                    review_written = True
+                d.field_assessment = None
+                d.field_assessment_by = None
+                d.field_assessment_at = None
+                d.field_assessment_reason = None
+                d.field_assessment_review = None
+                d.field_assessment_reviewed_by = None
+                d.field_assessment_reviewed_at = None
+                assessment_written = True
+        else:
+            new_assessment = _assessment_from_str(raw)
+            if not field_actor:
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    "Only a field technician records a field assessment; the "
+                    "office answers it with field_assessment_review.",
+                )
+            if d.field_assessment == new_assessment:
+                # Outbox replay: the timestamp must not move. A fresh reason
+                # on the same assessment is a correction, not a new proposal
+                # — but only while the office has not answered; after that
+                # the reason is part of what was reviewed.
+                new_reason = reason.strip() if reason and reason.strip() else None
+                if new_reason and new_reason != d.field_assessment_reason:
+                    if d.field_assessment_review is not None:
+                        raise HTTPException(
+                            status.HTTP_409_CONFLICT,
+                            "The office has already reviewed this assessment; "
+                            "its reason can no longer be changed from the field.",
+                        )
+                    d.field_assessment_reason = new_reason
+                    reason_written = True
+            else:
+                if d.field_assessment_review is not None:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "The office has already reviewed this finding's "
+                        "assessment; ask them to clear it before proposing "
+                        "another.",
+                    )
+                if DefectStatus(d.status) == DefectStatus.RESOLVED:
+                    # The mirror of the resolve-with-pending 409 below: a
+                    # resolved finding with a "not a defect" proposal is the
+                    # same contradiction reached from the other side.
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "This finding is resolved; reopen it before recording "
+                        "a field assessment.",
+                    )
+                if not (reason and reason.strip()):
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        "field_assessment_reason is required: an assessment "
+                        "without a reason is not one anyone can act on.",
+                    )
+                d.field_assessment = new_assessment
+                d.field_assessment_by = actor_user_id
+                d.field_assessment_at = now
+                d.field_assessment_reason = reason.strip()
+                assessment_written = True
+
+    # --- The second signature: `field_assessment_review`. Office only. -----
+    if "field_assessment_review" in data:
+        raw = data.pop("field_assessment_review")
+        if field_actor:
+            # Unreachable through the API — `writable_fields` refuses the key
+            # first — kept as the in-service statement of the rule for any
+            # caller that narrows nothing.
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "A field technician may not review a field assessment.",
+            )
+        if data.get("status") is not None:
+            # Checked for EVERY review payload, replays included: a review
+            # sets the status itself, and a status riding alongside could put
+            # `resolved` beside "confirmed not a defect".
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "A review sets the status itself; do not send status "
+                "alongside field_assessment_review.",
+            )
+        if raw is None:
+            if d.field_assessment_review is not None:
+                if (
+                    d.field_assessment_review == FieldAssessmentReview.CONFIRMED
+                    and DefectStatus(d.status)
+                    == _CONFIRMED_ASSESSMENT_STATUS[FieldAssessment(d.field_assessment)]
+                ):
+                    # Same rule as clearing the assessment: un-reviewing a
+                    # confirmation whose status consequence still stands
+                    # would put a dismissed finding back in the pending
+                    # queue with no review and its dismissal intact.
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "This review was confirmed and the finding is still in "
+                        "the status that confirmation set; move the status "
+                        "first, then clear the review.",
+                    )
+                d.field_assessment_review = None
+                d.field_assessment_reviewed_by = None
+                d.field_assessment_reviewed_at = None
+                review_written = True
+        else:
+            review = _review_from_str(raw)
+            if d.field_assessment is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "There is no field assessment on this finding to review.",
+                )
+            if d.field_assessment_review is not None and d.field_assessment_review != review:
+                # A review is final. Flipping confirmed→rejected would leave
+                # a dismissal that only existed because of the confirmation;
+                # clear the review (null) and review again instead.
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "This assessment has already been reviewed as "
+                    f"{_enum_value(d.field_assessment_review)}; clear the "
+                    "review first if it must change.",
+                )
+            if d.field_assessment_review != review:
+                d.field_assessment_review = review
+                d.field_assessment_reviewed_by = actor_user_id
+                d.field_assessment_reviewed_at = now
+                review_written = True
+                if review == FieldAssessmentReview.CONFIRMED:
+                    # The consequence flows through the status block below,
+                    # so its stamps (dismissed_*, resolved_*) apply exactly
+                    # as they would for a direct office status write.
+                    data["status"] = _CONFIRMED_ASSESSMENT_STATUS[
+                        FieldAssessment(d.field_assessment)
+                    ].value
+
     if "status" in data and data["status"] is not None:
         new_status = _status_from_str(data.pop("status"))
         if allowed_statuses is not None and new_status not in allowed_statuses:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 f"Your role may not set status: {new_status.value}",
+            )
+        if (
+            field_actor
+            and new_status == DefectStatus.RESOLVED
+            and new_status != d.status
+            and d.field_assessment is not None
+            and d.field_assessment_review is None
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This finding has a field assessment awaiting office review; "
+                "withdraw it before resolving.",
+            )
+        if (
+            field_actor
+            and DefectStatus(d.status) == DefectStatus.DISMISSED
+            and new_status != DefectStatus.DISMISSED
+        ):
+            # The second signature works in both directions. `allowed_statuses`
+            # only looks at the status ENTERED; without this a technician
+            # could move an office-confirmed "not a defect" to `resolved` —
+            # laundering "not real" into "fixed" on one tap. Leaving
+            # WORK_ORDERED / IN_PROGRESS for RESOLVED stays allowed: that is
+            # the dispatched job the app exists to close out.
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This finding was dismissed by the office; only the office can "
+                "reopen it.",
             )
         # Each stamp is set on the way IN to its status and cleared on the way
         # OUT, so a stamp can never outlive the status that justifies it. Both
@@ -1043,6 +1324,14 @@ async def update(
         # <date>" on the detail sheet of a defect whose status is `new`.
         if new_status != DefectStatus.RESOLVED and d.status == DefectStatus.RESOLVED:
             d.resolved_at = None
+        # The second signature: who retired the finding. Same set-on-entry /
+        # clear-on-exit shape as `acknowledged_*`, for the same reason.
+        if new_status == DefectStatus.DISMISSED and d.status != DefectStatus.DISMISSED:
+            d.dismissed_at = now
+            d.dismissed_by = actor_user_id
+        if new_status != DefectStatus.DISMISSED and d.status == DefectStatus.DISMISSED:
+            d.dismissed_at = None
+            d.dismissed_by = None
         d.status = new_status
         status_written = True
     elif "status" in data:
@@ -1062,11 +1351,32 @@ async def update(
         changed = {k for k in data if getattr(d, k) != before[k]}
         if status_written and DefectStatus(d.status) != status_from:
             changed.add("status")
+        if assessment_written:
+            changed.add("field_assessment")
+            audit["field_assessment_from"] = assessment_from
+            audit["field_assessment_to"] = _enum_value(d.field_assessment)
+        if reason_written:
+            changed.add("field_assessment_reason")
+        if review_written:
+            changed.add("field_assessment_review")
+            audit["field_assessment_review_from"] = review_from
+            audit["field_assessment_review"] = _enum_value(d.field_assessment_review)
         audit["changed_fields"] = sorted(changed)
         if status_written:
             audit["status_from"] = status_from.value
             audit["status_to"] = DefectStatus(d.status).value
+        # The status transition names the action when the status moved (a
+        # confirmed "not a defect" IS a dismiss); otherwise the proposal or
+        # the review does.
+        if status_written and DefectStatus(d.status) != status_from:
             audit["action"] = transition_action(status_from, d.status)
+        elif assessment_written or reason_written:
+            audit["action"] = (
+                "field_assess" if d.field_assessment is not None
+                else "withdraw_assessment"
+            )
+        elif review_written:
+            audit["action"] = "review_assessment"
         else:
             audit["action"] = "update"
 
