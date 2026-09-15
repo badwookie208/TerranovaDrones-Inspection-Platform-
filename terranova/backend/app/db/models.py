@@ -134,6 +134,29 @@ class DefectStatus(str, Enum):
     DISMISSED = "dismissed"
 
 
+class FieldAssessment(str, Enum):
+    """What a field technician, standing at the module, says about a finding.
+
+    A PROPOSAL, never a status change: the office confirms or rejects it
+    (`FieldAssessmentReview`). Named `assessment` on purpose — `verdict` is
+    the inspector's adjudication term in the operator app, and `dismissed`
+    already means "operator reviewed, known-good" in the customer PDF.
+
+    🔑 The full value set is fixed here up front: a Postgres enum value added
+    later cannot be USED in the migration that adds it, and can never be
+    removed.
+    """
+    NOT_A_DEFECT = "not_a_defect"
+    DUPLICATE = "duplicate"
+    NEEDS_REVISIT = "needs_revisit"
+
+
+class FieldAssessmentReview(str, Enum):
+    """The office's second signature on a `FieldAssessment`."""
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+
+
 # ---- Mixin ----
 
 def _utcnow() -> datetime:
@@ -671,6 +694,41 @@ class Defect(Base, TimestampMixin):
     #: invent provenance for findings whose provenance is genuinely unknown.
     model_version: Mapped[str | None] = mapped_column(String(128))
 
+    # "Field proposes, office confirms" (owner decision 2026-09-15). A field
+    # technician may PROPOSE that a finding is not a defect / a duplicate /
+    # needs another visit; an office role CONFIRMS or REJECTS. The proposal
+    # never changes `status` — only the review does, so a customer-facing
+    # status can never move on a single unsupervised tap.
+    #
+    # The proposal stamps are an EVENT, not a status shadow: `_at` moves only
+    # when the value changes (the outbox replays every write). The review
+    # stamps stay on the row after rejection, because the audit row alone
+    # cannot carry the evidence — that is the #588 "backfill impossible"
+    # lesson above.
+    field_assessment: Mapped[FieldAssessment | None] = mapped_column(
+        _pg_enum(FieldAssessment), nullable=True,
+    )
+    field_assessment_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    field_assessment_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    field_assessment_reason: Mapped[str | None] = mapped_column(Text)
+    field_assessment_review: Mapped[FieldAssessmentReview | None] = mapped_column(
+        _pg_enum(FieldAssessmentReview), nullable=True,
+    )
+    field_assessment_reviewed_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    field_assessment_reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    # The second signature itself: who moved the finding to `dismissed`. Set
+    # on entry to DISMISSED and cleared on exit, exactly like `acknowledged_*`.
+    dismissed_by: Mapped[UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     inspection = relationship("Inspection", back_populates="defects")
     asset = relationship("Asset", back_populates="defects")
     defect_type = relationship("DefectType")
@@ -684,6 +742,17 @@ class Defect(Base, TimestampMixin):
             "idx_defects_nerc_cip",
             "nerc_cip_classification",
             postgresql_where=text("nerc_cip_classification IS NOT NULL"),
+        ),
+        # The office queue: proposals nobody has reviewed yet. ⚠️ The
+        # migration-drift guard does NOT compare partial-index predicates
+        # (measured 2026-09-15), so this text and 0035's must be kept equal
+        # by hand.
+        Index(
+            "idx_defects_field_assessment_pending",
+            "inspection_id",
+            postgresql_where=text(
+                "field_assessment IS NOT NULL AND field_assessment_review IS NULL"
+            ),
         ),
         UniqueConstraint(
             "inspection_id", "source_detection_id",

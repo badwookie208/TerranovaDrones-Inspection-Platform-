@@ -69,6 +69,15 @@ class DefectUpdate(BaseModel):
     # payload. The backing column is unbounded Text; this is the only limit.
     notes: str | None = Field(None, max_length=4000)
     recommended_action: str | None = None
+    # "Field proposes, office confirms." A technician sets `field_assessment`
+    # (+ a reason; explicit null withdraws it); an office role answers with
+    # `field_assessment_review`. Who may write which is enforced in
+    # `defect_service.update`, not here — a schema cannot see the role.
+    field_assessment: str | None = Field(None, max_length=32, pattern=r"^[a-z_]+$")
+    field_assessment_reason: str | None = Field(None, max_length=4000)
+    field_assessment_review: str | None = Field(
+        None, max_length=32, pattern=r"^[a-z_]+$"
+    )
 
 
 class DefectRead(DefectBase):
@@ -84,6 +93,18 @@ class DefectRead(DefectBase):
     acknowledged_at: datetime | None
     acknowledged_by: UUID | None
     resolved_at: datetime | None
+    # No defaults on purpose: `_to_read` is hand-constructed, and an optional
+    # field WITH a default would serialise `null` forever if it were left out
+    # of the constructor — and no test would fail.
+    field_assessment: str | None
+    field_assessment_by: UUID | None
+    field_assessment_at: datetime | None
+    field_assessment_reason: str | None
+    field_assessment_review: str | None
+    field_assessment_reviewed_by: UUID | None
+    field_assessment_reviewed_at: datetime | None
+    dismissed_by: UUID | None
+    dismissed_at: datetime | None
     #: The asset id the EDGE claimed (substation `bay_id_text`, solar module
     #: external id), kept beside the `asset_id` it resolved to. Lets an operator
     #: tell "named a bay we do not have" from "named none" — before #588 those

@@ -39,6 +39,13 @@ async def list_defects(
     date_to: datetime | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    pending_field_assessment: bool = Query(
+        False,
+        description=(
+            "Only findings with a field assessment the office has not yet "
+            "confirmed or rejected — the office review queue."
+        ),
+    ),
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Paginated[DefectRead]:
@@ -58,6 +65,7 @@ async def list_defects(
         user_role=user.role,
         visible_sites=visible,
         is_staff=user.is_platform_staff,
+        pending_field_assessment=pending_field_assessment,
     )
     return Paginated(items=items, total=total, page=page, page_size=page_size)
 
@@ -139,6 +147,9 @@ async def update_defect(
             defect_service.FIELD_TECH_STATUSES if restricted else None
         ),
         audit=audit,
+        # "Field proposes, office confirms": decides which half of the
+        # assessment exchange this caller may write.
+        field_actor=restricted,
     )
     # What CHANGED: the transition names the action (dismiss / resolve /
     # reopen / ...) so the audit page no longer shows "update" for the one

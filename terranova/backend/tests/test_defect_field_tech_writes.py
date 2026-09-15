@@ -95,11 +95,17 @@ async def test_field_tech_can_resolve_defect_on_assigned_site(
     assert body["resolved_at"] is not None
 
 
-async def test_field_tech_can_dismiss_a_false_positive(
+async def test_field_tech_cannot_dismiss_directly_anymore(
     client, admin_headers, seeded_org, seeded_defect_types, field_tech,
 ):
-    """A rejected detection must be recordable as `dismissed`, not laundered
-    into `resolved` — it is the only hard negative the field can produce."""
+    """SUPERSEDED POLICY. #847 let a technician set `dismissed` so a false
+    positive would not be laundered into `resolved`. The owner's 2026-09-15
+    decision ("field proposes, office confirms" — see
+    docs/scoping/field-assessment-second-signature-2026-09-15.md) moved that
+    to `field_assessment="not_a_defect"`, which the office confirms. A finding
+    cannot acquire a "not real" label from one unsupervised tap; the hard
+    negative is still recorded, as a proposal (tests/test_field_assessment.py).
+    """
     site_id, defect_id = await _site_with_defect(
         client, admin_headers, seeded_defect_types, "Assigned Site"
     )
@@ -110,11 +116,12 @@ async def test_field_tech_can_dismiss_a_false_positive(
         headers=FIELD_TECH_HEADERS,
         json={"status": "dismissed", "notes": "ground glint, not a module"},
     )
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "dismissed"
-    # The reason is the point — a dismissal with no note is not a hard
-    # negative anyone can learn from.
-    assert r.json()["notes"] == "ground glint, not a module"
+    assert r.status_code == 403, r.text
+    assert "dismissed" in r.json()["error"]["message"]
+
+    # …and the status is untouched on the record.
+    check = await client.get(f"/api/v1/defects/{defect_id}", headers=admin_headers)
+    assert check.json()["status"] == "new"
 
 
 async def test_undo_clears_resolved_at(
