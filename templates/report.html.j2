@@ -148,6 +148,10 @@
   .yoy-headline.down  { border-left-color: var(--tnv-ok); }
   .yoy-headline.flat  { border-left-color: var(--tnv-grey); }
   .yoy-headline.first { border-left-color: var(--tnv-accent); }
+  /* A comparison we cannot make reads as neutral, NOT as notable:
+     inheriting the base accent border would have made "no baseline"
+     look like a finding. */
+  .yoy-headline.unknown { border-left-color: var(--tnv-grey); }
   .yoy-headline .label {
     font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.06em;
     color: var(--tnv-grey);
@@ -159,6 +163,11 @@
   .yoy-headline .delta-up   { color: var(--tnv-danger); }
   .yoy-headline .delta-down { color: var(--tnv-ok); }
   .yoy-headline .delta-flat { color: var(--tnv-grey); }
+  .yoy-headline .delta-unknown { color: var(--tnv-grey); }
+  td.delta-unknown { color: var(--tnv-grey); }
+  .yoy-unknown-note {
+    font-size: 8pt; color: var(--tnv-grey); font-style: italic;
+  }
   .yoy-headline .note { font-size: 8.5pt; color: var(--tnv-grey); margin-top: 4pt; }
   .yoy-headline .spark { flex-shrink: 0; padding-top: 4pt; }
   .yoy-callouts {
@@ -458,7 +467,11 @@ counted exactly and carry a single number.</p>
   <div>
     <div class="label">Anomaly count vs prior inspection</div>
     <div class="value">
-      {{ acd.current|int }}
+      {% if acd.current is not none %}{{ acd.current|int }}{% else %}—{% endif %}
+      {# An unknown side gets NO delta and NO arrow. `(vs 0)` used to print
+         here whenever the prior was missing, asserting a zero baseline that
+         was never computed. #}
+      {% if acd.direction != "unknown" %}
       <span class="delta-{{ acd.direction }}">
         {% if acd.direction == "up" %}+{% elif acd.direction == "down" %}{% endif %}{{ acd.delta|int }}
         {% if acd.pct_delta is not none %}
@@ -467,10 +480,12 @@ counted exactly and carry a single number.</p>
           (vs 0)
         {% endif %}
       </span>
+      {% endif %}
     </div>
     <div class="note">
       Prior inspection {{ yoy.prior_flight_date_iso or yoy.prior_short_id }};
-      prior count {{ acd.prior|int }}.
+      {% if acd.prior is not none %}prior count {{ acd.prior|int }}.
+      {% else %}prior count not recorded for that inspection, so no change is shown.{% endif %}
     </div>
   </div>
   {% if sparkline_svg %}
@@ -486,29 +501,42 @@ counted exactly and carry a single number.</p>
 <table class="data">
 <thead><tr><th>Metric</th><th>Current</th><th>Prior</th><th>Δ</th><th>% Δ</th></tr></thead>
 <tbody>
+  {# EVERY CELL IS GUARDED. A figure never computed for one of the two
+     inspections renders as an em dash, not as 0, and a metric with an unknown
+     side carries no delta, no percentage and no direction colour, because
+     there is nothing to compare. #}
   <tr>
     <td>Anomaly count</td>
-    <td>{{ acd.current|int }}</td>
-    <td>{{ acd.prior|int }}</td>
-    <td class="delta-{{ acd.direction }}">{% if acd.direction == "up" %}+{% endif %}{{ acd.delta|int }}</td>
+    <td>{% if acd.current is not none %}{{ acd.current|int }}{% else %}—{% endif %}</td>
+    <td>{% if acd.prior is not none %}{{ acd.prior|int }}{% else %}—{% endif %}</td>
+    <td class="delta-{{ acd.direction }}">{% if acd.direction != "unknown" %}{% if acd.direction == "up" %}+{% endif %}{{ acd.delta|int }}{% else %}—{% endif %}</td>
     <td>{% if acd.pct_delta is not none %}{{ "%+.1f"|format(acd.pct_delta) }}%{% else %}—{% endif %}</td>
   </tr>
   {% set kwd = yoy.affected_kw_delta %}
   <tr>
     <td>Affected capacity (kW)</td>
-    <td>{{ "%.1f"|format(kwd.current) }}</td>
-    <td>{{ "%.1f"|format(kwd.prior) }}</td>
-    <td class="delta-{{ kwd.direction }}">{% if kwd.direction == "up" %}+{% endif %}{{ "%.1f"|format(kwd.delta) }}</td>
+    <td>{% if kwd.current is not none %}{{ "%.1f"|format(kwd.current) }}{% else %}—{% endif %}</td>
+    <td>{% if kwd.prior is not none %}{{ "%.1f"|format(kwd.prior) }}{% else %}—{% endif %}</td>
+    <td class="delta-{{ kwd.direction }}">{% if kwd.direction != "unknown" %}{% if kwd.direction == "up" %}+{% endif %}{{ "%.1f"|format(kwd.delta) }}{% else %}—{% endif %}</td>
     <td>{% if kwd.pct_delta is not none %}{{ "%+.1f"|format(kwd.pct_delta) }}%{% else %}—{% endif %}</td>
   </tr>
   {% set lossd = yoy.annual_loss_recoverable_delta %}
   <tr>
     <td>Annual loss recoverable ($)</td>
-    <td>${{ "{:,.0f}".format(lossd.current) }}</td>
-    <td>${{ "{:,.0f}".format(lossd.prior) }}</td>
-    <td class="delta-{{ lossd.direction }}">{% if lossd.direction == "up" %}+{% endif %}${{ "{:,.0f}".format(lossd.delta) }}</td>
+    <td>{% if lossd.current is not none %}${{ "{:,.0f}".format(lossd.current) }}{% else %}—{% endif %}</td>
+    <td>{% if lossd.prior is not none %}${{ "{:,.0f}".format(lossd.prior) }}{% else %}—{% endif %}</td>
+    <td class="delta-{{ lossd.direction }}">{% if lossd.direction != "unknown" %}{% if lossd.direction == "up" %}+{% endif %}${{ "{:,.0f}".format(lossd.delta) }}{% else %}—{% endif %}</td>
     <td>{% if lossd.pct_delta is not none %}{{ "%+.1f"|format(lossd.pct_delta) }}%{% else %}—{% endif %}</td>
   </tr>
+  {% if acd.direction == "unknown" or kwd.direction == "unknown" or lossd.direction == "unknown" %}
+  <tr>
+    <td colspan="5" class="yoy-unknown-note">
+      — = not recorded for one of the two inspections. That figure was
+      never computed for that run, which is not the same as a measured zero,
+      so no change is shown for the row.
+    </td>
+  </tr>
+  {% endif %}
 </tbody>
 </table>
 

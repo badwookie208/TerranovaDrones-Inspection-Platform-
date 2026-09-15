@@ -259,17 +259,27 @@ def compute_yoy(
         prior_short_id=prior_run.short_id,
         prior_flight_date=prior_run.flight_date,
         is_first_inspection=False,
+        # 🔴 _float_or_none, NOT _float_or_zero. A prior inspection analysed
+        # before `p1_recoverable_annual_usd` existed carries no such key, and
+        # coercing that to 0.0 made block 087's panel read "Annual loss
+        # recoverable $877, +$877 (vs 0)" with the prior column stating $0 as
+        # fact. Four of the four real comparisons on that location compare
+        # against a prior whose figure was never computed.
+        #
+        # `DeltaMetric.from_pair` turns an unknown side into
+        # direction="unknown" with no delta, which both templates render as
+        # em-dashes. See that class's docstring.
         anomaly_count_delta=DeltaMetric.from_pair(
-            _float_or_zero(current_summary.get("anomaly_count")),
-            _float_or_zero(prior_summary.get("anomaly_count")),
+            _float_or_none(current_summary.get("anomaly_count")),
+            _float_or_none(prior_summary.get("anomaly_count")),
         ),
         affected_kw_delta=DeltaMetric.from_pair(
-            _float_or_zero(current_summary.get("affected_kw")),
-            _float_or_zero(prior_summary.get("affected_kw")),
+            _float_or_none(current_summary.get("affected_kw")),
+            _float_or_none(prior_summary.get("affected_kw")),
         ),
         annual_loss_recoverable_delta=DeltaMetric.from_pair(
-            _float_or_zero(current_summary.get("p1_recoverable_annual_usd")),
-            _float_or_zero(prior_summary.get("p1_recoverable_annual_usd")),
+            _float_or_none(current_summary.get("p1_recoverable_annual_usd")),
+            _float_or_none(prior_summary.get("p1_recoverable_annual_usd")),
         ),
         class_mix_shift=class_mix_shift,
         repeat_anomalies=matches.repeats,
@@ -367,6 +377,23 @@ def _build_sparkline(runs: list[SiteRun]) -> list[SparklinePoint]:
             )
         )
     return points
+
+
+def _float_or_none(value) -> "float | None":
+    """``value`` as a float, or None when absent or malformed.
+
+    ⛔ Use this for anything compared ACROSS inspections. `_float_or_zero`
+    is still correct for the first-inspection path below, where prior=0.0 is a
+    deliberate sentinel for "there is no prior" and the template renders a
+    placeholder instead of the table — but on a real current-vs-prior
+    comparison a missing figure is unknown, not zero.
+    """
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _float_or_zero(value) -> float:
