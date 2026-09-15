@@ -41,6 +41,17 @@ export interface DefectRead {
   acknowledged_at: string | null;
   acknowledged_by: string | null;
   resolved_at: string | null;
+  /** "Field proposes, office confirms" (#863). The technician's proposal and
+   * the office's answer live on the row; see lib/field-assessment.ts. */
+  field_assessment: string | null;
+  field_assessment_by: string | null;
+  field_assessment_at: string | null;
+  field_assessment_reason: string | null;
+  field_assessment_review: string | null;
+  field_assessment_reviewed_by: string | null;
+  field_assessment_reviewed_at: string | null;
+  dismissed_by: string | null;
+  dismissed_at: string | null;
   /** Customer-visibility gate (PR 5). Staff can toggle; non-staff only ever
    * receive visible defects, so for them this is always true. */
   visible_to_customer?: boolean;

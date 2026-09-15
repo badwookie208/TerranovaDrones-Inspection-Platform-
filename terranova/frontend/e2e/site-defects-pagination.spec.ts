@@ -42,7 +42,10 @@ test('all defects beyond the 200-per-page cap are reachable, and the total is sh
   const defectRequests: Array<{ page: string | null; pageSize: string | null }> = [];
   page.on('request', (req) => {
     const url = new URL(req.url());
-    if (url.pathname === '/api/v1/defects') {
+    // Only the SITE's defect pages. The nav asks the same endpoint for the
+    // office review queue (`pending_field_assessment=true`), which is not the
+    // pagination under test here.
+    if (url.pathname === '/api/v1/defects' && url.searchParams.get('site_id') === TEST_SITE_ID) {
       defectRequests.push({
         page: url.searchParams.get('page'),
         pageSize: url.searchParams.get('page_size'),
@@ -83,7 +86,10 @@ test('a site at or under the page-size cap needs only one request', async ({
   const defectRequests: string[] = [];
   page.on('request', (req) => {
     const url = new URL(req.url());
-    if (url.pathname === '/api/v1/defects') defectRequests.push(req.url());
+    // Same scoping as above: the nav's review-queue poll is a different query.
+    if (url.pathname === '/api/v1/defects' && url.searchParams.get('site_id') === TEST_SITE_ID) {
+      defectRequests.push(req.url());
+    }
   });
 
   await page.goto(`/sites/${TEST_SITE_ID}`);

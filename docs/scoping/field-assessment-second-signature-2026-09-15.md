@@ -122,13 +122,27 @@ drain against the new code — nothing checks that today. ⚠️ Without the new
 fields in `defectToRow`, a rejected proposal vanishes from the phone with no
 trace on the next delta.
 
-## PR D — web
+## PR D — web (BUILT 2026-09-15)
 
-Office queue (`pending_field_assessment`) with confirm / reject on
-`defects/[id]`; rejected proposals shown as history; an expandable `extra`
-cell on `/audit`. Nothing notifies the office today — there is no staff
-notification kind and the platform has no SMTP — so the queue is a URL
-someone must choose to open. Say so in the PR.
+`/field-flags` ("Field review" in the nav, office users only = staff or
+admin/analyst, the backend's own predicate) lists every unanswered flag with
+Confirm / Reject; the defect page carries a Field assessment card with the
+same answers plus Clear where the server allows it; `/audit` gained a Details
+column unfolding `extra`. The nav badge is polled once a minute (a one-row
+count) and IS the notification; it shows "!" when the poll fails rather than
+reading as "nothing waiting".
+
+⭐ Two rules from the review of the first cut, worth keeping: **check the
+answer, not the status code** — FastAPI ignores unknown fields and query
+params, so an older backend returns 200 with every defect / the untouched
+row; the queue refuses rows the server did not filter and the write checks
+the returned row reflects the decision. And **toasts + invalidation belong at
+hook level**: per-call React Query callbacks are dropped when the component
+unmounts first, so a 409 after "Open the finding" reached nobody.
+
+⚠️ **"Office" = the customer's own admin/analyst** (or platform staff). For a
+customer org, both signatures are inside the customer. That is #863's
+decision, restated in the PR; changing it is a backend gate (`require_staff`).
 
 ## Decisions still open (not changed by this arc)
 

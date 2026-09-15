@@ -62,6 +62,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/sub-orgs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sub Orgs
+         * @description Direct sub-orgs of an org the caller can access (their own subtree, or
+         *     any org for staff). 404 if the org isn't in the caller's accessible set.
+         */
+        get: operations["list_sub_orgs_api_v1_organizations__organization_id__sub_orgs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{parent_organization_id}/sub-orgs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Sub Org
+         * @description Create a sub-org under a parent — Terranova staff (any parent) or the
+         *     parent org's own admin. Depth <= 2 and slug uniqueness are enforced
+         *     server-side (409 on a re-parent that would nest too deep / a dup slug).
+         */
+        post: operations["create_sub_org_api_v1_organizations__parent_organization_id__sub_orgs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization_id}": {
         parameters: {
             query?: never;
@@ -116,6 +159,123 @@ export interface paths {
         head?: never;
         /** Update Site */
         patch: operations["update_site_api_v1_sites__site_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/sites/{site_id}/technicians": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Site Technicians */
+        get: operations["list_site_technicians_api_v1_sites__site_id__technicians_get"];
+        put?: never;
+        /** Assign Technician */
+        post: operations["assign_technician_api_v1_sites__site_id__technicians_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sites/{site_id}/technicians/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unassign Technician */
+        delete: operations["unassign_technician_api_v1_sites__site_id__technicians__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sites/{site_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Site
+         * @description Move a site to another org within the caller's accessible tree — e.g.
+         *     an Orsted admin reassigning a site to its Permian sub-org. Terranova staff
+         *     (any org) or an admin (their own subtree). 404 if the site isn't
+         *     accessible; 422 if the target org isn't.
+         */
+        post: operations["move_site_api_v1_sites__site_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contractors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Contractors */
+        get: operations["list_contractors_api_v1_contractors_get"];
+        put?: never;
+        /** Create Contractor */
+        post: operations["create_contractor_api_v1_contractors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contractors/{contractor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contractor */
+        get: operations["get_contractor_api_v1_contractors__contractor_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Contractor */
+        delete: operations["delete_contractor_api_v1_contractors__contractor_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Contractor */
+        patch: operations["update_contractor_api_v1_contractors__contractor_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/field/sites/{site_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sync Site
+         * @description Offline sync for the mobile app: one site's delta since `since` (site +
+         *     inspections + defects with updated_at >= since), plus a new cursor.
+         *     Org-scoped; a field_tech must be assigned to the site (404 otherwise).
+         */
+        get: operations["sync_site_api_v1_field_sites__site_id__sync_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/sites/{site_id}/yoy": {
@@ -190,6 +350,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inspections/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Inspection
+         * @description Idempotently create-or-return the cloud `Inspection` keyed on
+         *     `(site_id, external_ref)` (`external_ref` = the edge's stable mission
+         *     id, `site.toml [detect].mission_id`).
+         *
+         *     Called by `tnv.delivery.ship` before the cloud-publish step whenever
+         *     `site.toml [cloud].inspection_id` isn't cached yet — this is what lets
+         *     the edge auto-resolve the id instead of an operator hand-populating
+         *     it. The resolved id is cached back into `site.toml` by the edge, so a
+         *     given mission only calls this endpoint once in the common case; a
+         *     re-run (retry, a second operator, a crashed prior run) always resolves
+         *     back to the same row via the DB unique constraint, never a duplicate.
+         */
+        post: operations["resolve_inspection_api_v1_inspections_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inspections/{inspection_id}": {
         parameters: {
             query?: never;
@@ -207,6 +397,69 @@ export interface paths {
         head?: never;
         /** Update Inspection */
         patch: operations["update_inspection_api_v1_inspections__inspection_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/inspections/{inspection_id}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Inspection Acceptance
+         * @description IEC 62446-1 acceptance grade for an inspection (used by the frontend to
+         *     show pass/conditional/fail on post-commissioning inspections). Org-scoped;
+         *     404 if the inspection isn't in the caller's org.
+         */
+        get: operations["get_inspection_acceptance_api_v1_inspections__inspection_id__acceptance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inspections/{inspection_id}/punch-list.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Punch List Csv
+         * @description Download the EPC punch-list (per-defect remediation list) as CSV.
+         *     Org-scoped; 404 if the inspection isn't in the caller's org.
+         */
+        get: operations["download_punch_list_csv_api_v1_inspections__inspection_id__punch_list_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inspections/{inspection_id}/punch-list.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Punch List Pdf
+         * @description Download the branded EPC punch-list as PDF. Org-scoped (404 cross-org).
+         */
+        get: operations["download_punch_list_pdf_api_v1_inspections__inspection_id__punch_list_pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/inspections/{inspection_id}/substation-defects": {
@@ -227,12 +480,100 @@ export interface paths {
          *     errors are collected and returned alongside the inserted count;
          *     a bad row doesn't abort the batch.
          *
-         *     Restricted to `admin` + `analyst` roles — viewers + field_techs
-         *     are read-only on defects (only admins/analysts trigger ingestion).
-         *     The operator-side `tnv` CLI uses a dev-bearer or admin Clerk token
-         *     when it calls this endpoint.
+         *     Restricted to `admin` + `analyst` roles for a human caller — viewers +
+         *     field_techs may not ingest findings on this endpoint. (A field_tech
+         *     CAN close out a defect via PATCH /defects/{id} on an assigned site;
+         *     "read-only on defects" is no longer true platform-wide.) The operator-side `tnv` CLI uses
+         *     a dev-bearer or admin Clerk token, **or** (ADR-0033 PR-4a) a platform
+         *     edge-ingest HMAC signature (`require_role_or_service`) — a service
+         *     call carries no user row, so the target org is resolved from
+         *     `inspection_id` itself (`defect_service.resolve_org_for_inspection`),
+         *     not from the caller.
          */
         post: operations["ingest_substation_defects_api_v1_inspections__inspection_id__substation_defects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inspections/{inspection_id}/detection-findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Detection Findings
+         * @description Cloud receiver for the edge->cloud detection-ingest contract (ADR-0033).
+         *
+         *     Called by `tnv.delivery` once per inspection, once findings are
+         *     classified + clustered + costed on the edge. Idempotent via
+         *     `(inspection_id, source_detection_id)` unique constraint. Per-row
+         *     errors are collected and returned alongside the inserted count; a bad
+         *     row doesn't abort the batch.
+         *
+         *     **Publishability is a hard gate** (ADR-0033 decision 3): if the envelope
+         *     is marked unpublishable, or any finding's `model_version` fails the
+         *     independent server-side `-prod` re-check, the whole batch is refused
+         *     with HTTP 422 and nothing is inserted — a non-`-prod` run must never
+         *     populate a customer-visible dashboard.
+         *
+         *     Vertical-generic by name (serves solar today; substation can migrate to
+         *     this endpoint later per ADR-0033 decision 2 — it currently has its own
+         *     receiver, `POST /{inspection_id}/substation-defects`, above).
+         *
+         *     **Auth (ADR-0033 PR-4a)**: `admin` + `analyst` roles for a human
+         *     Bearer-token caller — viewers + field_techs may not ingest findings
+         *     here (a field_tech may still close one out via PATCH /defects/{id}).
+         *     **Or** a platform edge-ingest HMAC signature
+         *     (`app.middleware.auth.require_role_or_service`,
+         *     `X-Terranova-Signature: sha256=<hex>` verified against
+         *     `settings.edge_ingest_shared_secret`) — the credential
+         *     `tnv.delivery.saas`'s sender already computes via
+         *     `tnv.delivery.cmms.post_to_webhook`. A service call carries no user
+         *     row, so the target org is resolved from `inspection_id` itself
+         *     (`defect_service.resolve_org_for_inspection`), never from the caller —
+         *     tenant isolation is preserved because the write always lands under the
+         *     org the *URL's* inspection actually belongs to, not a caller-asserted
+         *     org.
+         */
+        post: operations["ingest_detection_findings_api_v1_inspections__inspection_id__detection_findings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inspections/{inspection_id}/managed-flight-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Managed Flight
+         * @description The latest managed-flight request + pilot for this inspection, or null.
+         *
+         *     Readable by any org member (customer-facing "who's flying my site" row).
+         *     Org-scoped: 404 when the inspection isn't the caller's.
+         */
+        get: operations["get_managed_flight_api_v1_inspections__inspection_id__managed_flight_request_get"];
+        put?: never;
+        /**
+         * Request Managed Flight
+         * @description Request a platform pilot to fly this inspection (Move #4).
+         *
+         *     The operator picks a pilot from ``GET /pilots/available`` and posts it
+         *     here; a dispatch record is created and the matched pilot is emailed. Admin
+         *     only — the org owner schedules the inspection team. Org-scoped: the
+         *     inspection must belong to the caller's org (404 otherwise).
+         */
+        post: operations["request_managed_flight_api_v1_inspections__inspection_id__managed_flight_request_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -293,6 +634,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/defects/{defect_id}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Defect Visibility
+         * @description Publish/unpublish a defect to the customer (Terranova staff only).
+         *     Staff can reach any defect across all orgs, so this can un-hide a defect
+         *     that non-staff can no longer see. Curation lever behind the
+         *     operator-owned-data model (the online analog of the operator app's
+         *     NERC-CIP deliverable gate).
+         */
+        post: operations["set_defect_visibility_api_v1_defects__defect_id__visibility_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/defects/{defect_id}/photos": {
         parameters: {
             query?: never;
@@ -330,6 +695,85 @@ export interface paths {
         };
         /** Get Portfolio */
         get: operations["get_portfolio_api_v1_dashboard_portfolio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notifications
+         * @description One page of the caller's notification feed, newest first, with the
+         *     unread count and current read watermark.
+         */
+        get: operations["list_notifications_api_v1_notifications_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Unread Count
+         * @description Cheap unread count for the sidebar badge — three COUNTs, no feed
+         *     materialization.
+         */
+        get: operations["get_unread_count_api_v1_notifications_unread_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/mark-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Read
+         * @description Mark the whole feed read — bumps the caller's watermark to now().
+         */
+        post: operations["mark_read_api_v1_notifications_mark_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Documents */
+        get: operations["list_documents_api_v1_documents_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -501,6 +945,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Users
+         * @description List users the caller may pick from. Admin-gated. Scoped to the
+         *     caller's own org by default, or the full accessible subtree when
+         *     ``scope=subtree`` (still bounded by ``accessible_org_ids`` — never wider
+         *     than the caller's own descendants).
+         */
+        get: operations["list_users_api_v1_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move User
+         * @description Assign a user to another org (sub-org node) within the caller's
+         *     accessible tree — e.g. moving a technician down into the Permian
+         *     sub-org. Terranova staff (any org) or an admin (their own subtree).
+         *     Both the user's current org and the target must be accessible: 404 if
+         *     the user isn't, 422 if the target org isn't, 403 for non-admins.
+         */
+        post: operations["move_user_api_v1_users__user_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me": {
         parameters: {
             query?: never;
@@ -521,7 +1012,61 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /**
+         * Update Me
+         * @description Update the caller's own notification preferences. Self-scoped — only the
+         *     caller's row is loaded and mutated, so there is no cross-tenant surface.
+         *     Only fields present in the body are applied.
+         */
+        patch: operations["update_me_api_v1_users_me_patch"];
+        trace?: never;
+    };
+    "/api/v1/users/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite User
+         * @description Invite a teammate into the caller's OWN org (admin self-service).
+         *
+         *     Creates a pending user (clerk_user_id NULL — linked on first verified
+         *     sign-in) with the chosen role, then best-effort sends a Clerk invitation.
+         *     409 if the email already belongs to a user. Tenancy lives in our DB, so the
+         *     row is the source of truth; a failed Clerk invite still creates the member
+         *     and reports `invited=False` so the admin can resend.
+         */
+        post: operations["invite_user_api_v1_users_invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Manage User
+         * @description Change a teammate's role and/or active status. Admin, caller's OWN org
+         *     only (404 for another tenant's user). Cannot manage platform staff, and
+         *     cannot demote or deactivate the LAST active admin (org-lockout guard).
+         */
+        patch: operations["manage_user_api_v1_users__user_id__patch"];
         trace?: never;
     };
     "/api/v1/leads/free-flight-request": {
@@ -548,10 +1093,191 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Leads Admin */
-        get: operations["list_leads_admin_api_v1_leads_get"];
+        /** List Leads Staff */
+        get: operations["list_leads_staff_api_v1_leads_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/leads/{lead_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Triage Lead */
+        patch: operations["triage_lead_api_v1_leads__lead_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/onboarding/customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Onboard Customer */
+        post: operations["onboard_customer_api_v1_onboarding_customer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pilots
+         * @description The active pilot directory. Platform-scoped — any authenticated user
+         *     sees the same list (pilots aren't owned by an org).
+         */
+        get: operations["list_pilots_api_v1_pilots_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilots/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Available Pilots
+         * @description Pilots whose service radius reaches the given site point, nearest-first.
+         *
+         *     This is the endpoint the operator GUI's pilot-picker (PR β) calls once the
+         *     operator chooses "Request platform pilot" for a site.
+         */
+        get: operations["available_pilots_api_v1_pilots_available_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilot/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Me
+         * @description The authenticated pilot's own profile.
+         */
+        get: operations["get_me_api_v1_pilot_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilot/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Requests
+         * @description The pilot's own dispatch queue, newest-first. Scoped to this pilot only.
+         */
+        get: operations["list_requests_api_v1_pilot_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilot/requests/{request_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Request
+         * @description Accept a dispatch request (requested → accepted). 404 if not this
+         *     pilot's; 409 if it isn't in the 'requested' state.
+         */
+        post: operations["accept_request_api_v1_pilot_requests__request_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilot/requests/{request_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Request
+         * @description Decline a dispatch request (requested → declined). 404 if not this
+         *     pilot's; 409 if it isn't in the 'requested' state.
+         */
+        post: operations["decline_request_api_v1_pilot_requests__request_id__decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pilot/requests/{request_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete Request
+         * @description Mark an accepted flight complete (accepted → completed). 404 if not this
+         *     pilot's; 409 if it isn't in the 'accepted' state.
+         */
+        post: operations["complete_request_api_v1_pilot_requests__request_id__complete_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -570,6 +1296,123 @@ export interface paths {
         put?: never;
         /** Create Quote Endpoint */
         post: operations["create_quote_endpoint_api_v1_quotes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Quote Pricing Endpoint
+         * @description Price a set of inputs without persisting anything.
+         *
+         *     🔴 The quote form used to compute this in TypeScript from its own copy of
+         *     the formulas, and that copy went stale when #603 repriced solar: a 250 MW
+         *     quote displayed $1,200 against a backend that bills $17,050, and the form
+         *     still carried the non-monotonic curve #603 had removed. See
+         *     :class:`QuotePricingPreview` for the full account.
+         *
+         *     Calls the SAME `pricing.compute_tier_base` that
+         *     `quote_service.create_quote` calls, so the number the rep is shown and the
+         *     number the quote is written with cannot drift apart. Takes no session — it
+         *     touches no database and creates nothing.
+         *
+         *     Staff-gated like the rest of this router: the pricing model is commercially
+         *     sensitive and must not be probeable by customers.
+         */
+        post: operations["preview_quote_pricing_endpoint_api_v1_quotes_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotes/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Quotes
+         * @description Quotes attached to the customer's org (own subtree; all orgs for staff).
+         *     Any org member can view; unattached quotes are never returned.
+         */
+        get: operations["list_my_quotes_api_v1_quotes_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotes/mine/{quote_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Quote */
+        get: operations["get_my_quote_api_v1_quotes_mine__quote_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotes/mine/{quote_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept My Quote
+         * @description Customer accepts + e-signs their quote (org admin only). The quote must
+         *     be attached to the caller's accessible org, in 'sent' status, and unexpired
+         *     (404 / 409 otherwise). Records the typed signature + accepted_at/by.
+         */
+        post: operations["accept_my_quote_api_v1_quotes_mine__quote_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quotes/mine/{quote_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Quote Pdf
+         * @description Render + stream the customer's own quote as a PDF. Org-scoped (404
+         *     outside the caller's accessible tree). Any org member may download — a
+         *     read/consume action. Render-on-demand, no cache (mirrors the staff route).
+         *     Registered before /{quote_id} so 'mine' isn't parsed as an int id.
+         */
+        get: operations["get_my_quote_pdf_api_v1_quotes_mine__quote_id__pdf_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -615,6 +1458,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Invoices Endpoint */
+        get: operations["list_invoices_endpoint_api_v1_invoices_get"];
+        put?: never;
+        /** Create Invoice Endpoint */
+        post: operations["create_invoice_endpoint_api_v1_invoices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/from-quote/{quote_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create From Quote Endpoint
+         * @description Generate an invoice from an accepted, org-attached quote (staff).
+         */
+        post: operations["create_from_quote_endpoint_api_v1_invoices_from_quote__quote_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List My Invoices */
+        get: operations["list_my_invoices_api_v1_invoices_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/mine/{invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Invoice */
+        get: operations["get_my_invoice_api_v1_invoices_mine__invoice_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/mine/{invoice_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Invoice Pdf
+         * @description Render + stream the customer's invoice as a PDF. Org-scoped (404
+         *     outside the caller's accessible tree). Render-on-demand, no cache.
+         */
+        get: operations["get_my_invoice_pdf_api_v1_invoices_mine__invoice_id__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Invoice Status Endpoint
+         * @description Staff status transition (sent / paid / void).
+         */
+        patch: operations["update_invoice_status_endpoint_api_v1_invoices__invoice_id__patch"];
+        trace?: never;
+    };
     "/api/v1/clerk/webhook": {
         parameters: {
             query?: never;
@@ -655,10 +1611,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Version
+         * @description What code and schema this instance is actually running.
+         *
+         *     🔴 WHY THIS EXISTS. `/health` returns 200 from a container running ANY
+         *     version, so a failed deploy is invisible from outside: the backend once
+         *     sat in `Failed deploy` for SEVEN DAYS while `/health` answered 200 from
+         *     the previous image. Nothing served over HTTP could distinguish
+         *     "deployed and healthy" from "healthy, and three weeks stale".
+         *
+         *     Deliberately NOT folded into `/health`: that body is minimal because a
+         *     load balancer is its consumer, and a probe that grows a DB query for
+         *     schema metadata is a probe that can fail for a new reason.
+         *
+         *     ⛔ AN ABSENT VALUE IS `null`, NEVER A PLAUSIBLE ONE. Off Render there is
+         *     no commit to report, and inventing "unknown"/"dev"/"local" would make a
+         *     stale deploy and an un-instrumented one look identical — which is the
+         *     failure this endpoint exists to end. `null` is checkable; a friendly
+         *     string is not.
+         */
+        get: operations["version_version_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcceptanceRead
+         * @description IEC 62446-1 acceptance grade for a (post-commissioning) inspection.
+         */
+        AcceptanceRead: {
+            /** Grade */
+            grade: string;
+            /** Total Defects */
+            total_defects: number;
+            /** Critical Defects */
+            critical_defects: number;
+            /** Defect Density Per Mw */
+            defect_density_per_mw: number | null;
+            /** Reasons */
+            reasons: string[];
+        };
+        /**
+         * AcceptanceSummary
+         * @description Commissioning (IEC 62446-1) acceptance rollup across the portfolio. The
+         *     frontend hides the KPI when `total == 0` (no commissioning flights).
+         */
+        AcceptanceSummary: {
+            /** Total */
+            total: number;
+            /** Passed */
+            passed: number;
+            /** Conditional */
+            conditional: number;
+            /** Failed */
+            failed: number;
+        };
         /** ActivityItem */
         ActivityItem: {
             /**
@@ -888,6 +1911,33 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * AvailablePilot
+         * @description A pilot matched to a site by service radius, with computed distance.
+         *
+         *     Returned nearest-first by ``GET /pilots/available``; this is the payload
+         *     the operator GUI's pilot-picker (PR β) renders. Carries only the
+         *     customer-visible fields per D6 (name + credentials), plus distance.
+         */
+        AvailablePilot: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Credential Level */
+            credential_level: string;
+            /** Certifications */
+            certifications: string[];
+            /** Accepts Substation */
+            accepts_substation: boolean;
+            /** Service Radius Km */
+            service_radius_km: number;
+            /** Distance Km */
+            distance_km: number;
+        };
         /** Body_upload_defect_photo_api_v1_defects__defect_id__photos_post */
         Body_upload_defect_photo_api_v1_defects__defect_id__photos_post: {
             /**
@@ -908,6 +1958,65 @@ export interface components {
         Body_upload_my_organization_logo_api_v1_organizations_me_logo_post: {
             /** File */
             file: string;
+        };
+        /** ContractorCreate */
+        ContractorCreate: {
+            /** Name */
+            name: string;
+            /** Contact Name */
+            contact_name?: string | null;
+            /** Contact Email */
+            contact_email?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** ContractorRead */
+        ContractorRead: {
+            /** Name */
+            name: string;
+            /** Contact Name */
+            contact_name?: string | null;
+            /** Contact Email */
+            contact_email?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ContractorUpdate */
+        ContractorUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Contact Name */
+            contact_name?: string | null;
+            /** Contact Email */
+            contact_email?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** CorrelationDefectRef */
         CorrelationDefectRef: {
@@ -1035,6 +2144,31 @@ export interface components {
             acknowledged_by: string | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Field Assessment */
+            field_assessment: string | null;
+            /** Field Assessment By */
+            field_assessment_by: string | null;
+            /** Field Assessment At */
+            field_assessment_at: string | null;
+            /** Field Assessment Reason */
+            field_assessment_reason: string | null;
+            /** Field Assessment Review */
+            field_assessment_review: string | null;
+            /** Field Assessment Reviewed By */
+            field_assessment_reviewed_by: string | null;
+            /** Field Assessment Reviewed At */
+            field_assessment_reviewed_at: string | null;
+            /** Dismissed By */
+            dismissed_by: string | null;
+            /** Dismissed At */
+            dismissed_at: string | null;
+            /** Asset External Id */
+            asset_external_id?: string | null;
+            /**
+             * Visible To Customer
+             * @default true
+             */
+            visible_to_customer: boolean;
             /**
              * Created At
              * Format: date-time
@@ -1058,6 +2192,153 @@ export interface components {
             notes?: string | null;
             /** Recommended Action */
             recommended_action?: string | null;
+            /** Field Assessment */
+            field_assessment?: string | null;
+            /** Field Assessment Reason */
+            field_assessment_reason?: string | null;
+            /** Field Assessment Review */
+            field_assessment_review?: string | null;
+        };
+        /**
+         * DefectVisibilityUpdate
+         * @description Staff toggle for a defect's customer visibility (PR 5).
+         */
+        DefectVisibilityUpdate: {
+            /** Visible */
+            visible: boolean;
+        };
+        /**
+         * DetectionFindingIngestItem
+         * @description One edge-produced, analyzed+classified finding projected for SaaS storage.
+         *
+         *     The edge does the `class_slug → defect_type_code` mapping and the IEC severity
+         *     + financials BEFORE POSTing (single source of truth on the edge, ADR-0033 D6),
+         *     so the cloud stores what it is told. Idempotent on `source_detection_id`
+         *     (the existing `Defect (inspection_id, source_detection_id)` unique constraint).
+         *
+         *     Asset linkage (ADR-0033 D5) is vertical-specific: solar sends `location` (the
+         *     finding centroid) for a spatial match; substation sends `asset_external_id`
+         *     (the bay id) for a text-id match. The receiver picks the matcher; exactly one
+         *     is expected per vertical.
+         */
+        DetectionFindingIngestItem: {
+            /**
+             * Source Detection Id
+             * Format: uuid
+             */
+            source_detection_id: string;
+            /** Defect Type Code */
+            defect_type_code: string;
+            /** Severity */
+            severity: number;
+            /** Model Version */
+            model_version: string;
+            location?: components["schemas"]["GeoPoint"] | null;
+            /** Asset External Id */
+            asset_external_id?: string | null;
+            /** Delta Temp C */
+            delta_temp_c?: number | null;
+            /**
+             * Affected Module Count
+             * @default 1
+             */
+            affected_module_count: number;
+            /** Estimated Power Loss Kw */
+            estimated_power_loss_kw?: number | null;
+            /** Estimated Annual Loss Usd */
+            estimated_annual_loss_usd?: number | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Recommended Action */
+            recommended_action?: string | null;
+            /** Thermal Image Url */
+            thermal_image_url?: string | null;
+            /** Rgb Image Url */
+            rgb_image_url?: string | null;
+            /** Nerc Cip Classification */
+            nerc_cip_classification?: string | null;
+        };
+        /**
+         * DetectionFindingsBatchIngest
+         * @description The canonical edge→cloud ingest envelope (ADR-0033).
+         *
+         *     `inspection_id` is NOT in the body — it comes from the path
+         *     (`POST /inspections/{id}/detection-findings`), matching the substation
+         *     receiver's shape. Unknown fields are ignored (default), so adding an optional
+         *     field is non-breaking per `FINDINGS_SCHEMA_VERSION`.
+         */
+        DetectionFindingsBatchIngest: {
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /** Generated At Utc */
+            generated_at_utc?: string | null;
+            publishability: components["schemas"]["PublishabilityBlock"];
+            /** Findings */
+            findings: components["schemas"]["DetectionFindingIngestItem"][];
+        };
+        /**
+         * DetectionFindingsBatchResult
+         * @description Receiver outcome. `refused_unpublishable` is the whole-batch typed refusal
+         *     (nothing inserted); `errors` collects per-row failures on an accepted batch.
+         */
+        DetectionFindingsBatchResult: {
+            /** Inserted */
+            inserted: number;
+            /** Skipped Duplicate */
+            skipped_duplicate: number;
+            /**
+             * Refused Unpublishable
+             * @default false
+             */
+            refused_unpublishable: boolean;
+            /** Errors */
+            errors?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** DocumentList */
+        DocumentList: {
+            /** Items */
+            items: components["schemas"]["DocumentRow"][];
+            /** Total */
+            total: number;
+        };
+        /** DocumentRow */
+        DocumentRow: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "report" | "invoice" | "quote" | "punch_list";
+            /** Title */
+            title: string;
+            /**
+             * Date
+             * Format: date-time
+             */
+            date: string;
+            /** Site Id */
+            site_id?: string | null;
+            /** Site Name */
+            site_name?: string | null;
+            /** Inspection Id */
+            inspection_id?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Version */
+            version?: number | null;
+            /** Download Url */
+            download_url: string;
+            /**
+             * Download Kind
+             * @enum {string}
+             */
+            download_kind: "object_url" | "api_pdf";
         };
         /** FeedbackCreate */
         FeedbackCreate: {
@@ -1095,6 +2376,28 @@ export interface components {
             created_at: string;
         };
         /**
+         * FieldSyncResponse
+         * @description One site's delta for the offline mobile client. Everything with
+         *     updated_at >= the requested cursor (or everything on an initial sync).
+         *     `cursor` is the new high-watermark to send back next time. `deleted_ids`
+         *     are defect tombstones (empty in v1 — defects aren't hard-deleted in the
+         *     field workflow; see the arc memo).
+         */
+        FieldSyncResponse: {
+            /**
+             * Cursor
+             * Format: date-time
+             */
+            cursor: string;
+            site: components["schemas"]["SiteRead"];
+            /** Inspections */
+            inspections: components["schemas"]["InspectionRead"][];
+            /** Defects */
+            defects: components["schemas"]["DefectRead"][];
+            /** Deleted Ids */
+            deleted_ids?: string[];
+        };
+        /**
          * GeoPoint
          * @description Lat/lng pair — serializes flat for API simplicity. Service layer
          *     converts to/from PostGIS POINT (SRID 4326).
@@ -1122,6 +2425,11 @@ export interface components {
              * @default draft
              */
             status: string;
+            /**
+             * Inspection Type
+             * @default routine
+             */
+            inspection_type: string;
             /** Pilot Name */
             pilot_name?: string | null;
             /** Drone Model */
@@ -1164,6 +2472,11 @@ export interface components {
              * @default draft
              */
             status: string;
+            /**
+             * Inspection Type
+             * @default routine
+             */
+            inspection_type: string;
             /** Pilot Name */
             pilot_name?: string | null;
             /** Drone Model */
@@ -1225,12 +2538,58 @@ export interface components {
             /** Report Count */
             report_count?: number | null;
         };
+        /**
+         * InspectionResolveRequest
+         * @description ADR-0033 PR-4b: the edge->cloud "resolve or create" handshake.
+         *
+         *     `external_ref` is the edge's own stable idempotency key for the
+         *     mission (`site.toml [detect].mission_id`) — combined with `site_id`
+         *     it's the DB-enforced create-or-get key (`uq_inspections_site_external_ref`).
+         *     The remaining fields are best-effort inspection metadata; a repeat call
+         *     for the same (site_id, external_ref) returns the ALREADY-created row
+         *     unchanged — this endpoint never updates an existing inspection's
+         *     metadata, it only creates-or-returns the id.
+         */
+        InspectionResolveRequest: {
+            /**
+             * Site Id
+             * Format: uuid
+             */
+            site_id: string;
+            /** External Ref */
+            external_ref: string;
+            /** Inspection Date */
+            inspection_date?: string | null;
+            /**
+             * Inspection Type
+             * @default routine
+             */
+            inspection_type: string;
+            /** Pilot Name */
+            pilot_name?: string | null;
+            /** Drone Model */
+            drone_model?: string | null;
+            /** Thermal Sensor */
+            thermal_sensor?: string | null;
+        };
+        /** InspectionResolveResult */
+        InspectionResolveResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Created */
+            created: boolean;
+        };
         /** InspectionUpdate */
         InspectionUpdate: {
             /** Inspection Date */
             inspection_date?: string | null;
             /** Status */
             status?: string | null;
+            /** Inspection Type */
+            inspection_type?: string | null;
             /** Pilot Name */
             pilot_name?: string | null;
             /** Drone Model */
@@ -1281,6 +2640,111 @@ export interface components {
             unique_assets: number;
             /** Skipped Asset Ids */
             skipped_asset_ids: string[];
+        };
+        /**
+         * InvoiceCreate
+         * @description Staff raises an invoice directly against a customer org.
+         */
+        InvoiceCreate: {
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
+            /** Line Items */
+            line_items?: components["schemas"]["InvoiceLineItemCreate"][];
+            /**
+             * Amount Total Usd
+             * @description Override total; defaults to sum(line_items).
+             */
+            amount_total_usd?: number | string | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** InvoiceLineItemCreate */
+        InvoiceLineItemCreate: {
+            /** Label */
+            label: string;
+            /** Amount Usd */
+            amount_usd: number | string;
+        };
+        /** InvoiceLineItemRead */
+        InvoiceLineItemRead: {
+            /** Id */
+            id: number;
+            /** Position */
+            position: number;
+            /** Label */
+            label: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** InvoiceList */
+        InvoiceList: {
+            /** Items */
+            items: components["schemas"]["InvoiceRead"][];
+            /** Total */
+            total: number;
+        };
+        /** InvoiceRead */
+        InvoiceRead: {
+            /** Id */
+            id: number;
+            /** Number */
+            number: string;
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
+            /** Organization Name */
+            organization_name?: string | null;
+            /** Quote Id */
+            quote_id: number | null;
+            /** Status */
+            status: string;
+            /** Amount Total Usd */
+            amount_total_usd: string;
+            /** Issued At */
+            issued_at: string | null;
+            /** Due At */
+            due_at: string | null;
+            /** Paid At */
+            paid_at: string | null;
+            /** Notes */
+            notes: string | null;
+            /** Created By */
+            created_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Line Items */
+            line_items: components["schemas"]["InvoiceLineItemRead"][];
+        };
+        /**
+         * InvoiceStatusUpdate
+         * @description Staff status transition (sent → issued_at, paid → paid_at).
+         */
+        InvoiceStatusUpdate: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "sent" | "paid" | "void";
         };
         /** LeadCreate */
         LeadCreate: {
@@ -1358,6 +2822,174 @@ export interface components {
             /** Reviewer Note */
             reviewer_note: string | null;
         };
+        /**
+         * LeadUpdate
+         * @description Staff triage of a lead. Both fields optional so a caller can set the
+         *     status, add a note, or both. An empty patch is a no-op.
+         */
+        LeadUpdate: {
+            /** Status */
+            status?: ("new" | "contacted" | "qualified" | "converted" | "declined") | null;
+            /** Reviewer Note */
+            reviewer_note?: string | null;
+        };
+        /** ManagedFlightRequestCreate */
+        ManagedFlightRequestCreate: {
+            /**
+             * Pilot Id
+             * Format: uuid
+             */
+            pilot_id: string;
+            /** Notes */
+            notes?: string | null;
+        };
+        /**
+         * ManagedFlightRequestDetail
+         * @description The managed-flight request on an inspection, with the pilot embedded —
+         *     what the customer sees on the inspection detail page (PR γ).
+         */
+        ManagedFlightRequestDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Inspection Id
+             * Format: uuid
+             */
+            inspection_id: string;
+            /** Status */
+            status: string;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            pilot: components["schemas"]["PilotSummary"];
+        };
+        /** ManagedFlightRequestRead */
+        ManagedFlightRequestRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
+            /**
+             * Inspection Id
+             * Format: uuid
+             */
+            inspection_id: string;
+            /**
+             * Pilot Id
+             * Format: uuid
+             */
+            pilot_id: string;
+            /** Requested By User Id */
+            requested_by_user_id: string | null;
+            /** Status */
+            status: string;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** MarkReadResponse */
+        MarkReadResponse: {
+            /**
+             * Read At
+             * Format: date-time
+             */
+            read_at: string;
+        };
+        /** NotificationFeed */
+        NotificationFeed: {
+            /** Items */
+            items: components["schemas"]["NotificationItem"][];
+            /** Unread Count */
+            unread_count: number;
+            /** Read At */
+            read_at: string | null;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
+        /** NotificationItem */
+        NotificationItem: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "inspection_completed" | "critical_defect_detected" | "report_generated";
+            /**
+             * Timestamp
+             * Format: date-time
+             */
+            timestamp: string;
+            /**
+             * Site Id
+             * Format: uuid
+             */
+            site_id: string;
+            /** Site Name */
+            site_name: string;
+            /**
+             * Target Id
+             * Format: uuid
+             */
+            target_id: string;
+            /** Description */
+            description: string;
+            /** Read */
+            read: boolean;
+        };
+        /** OnboardCustomerRequest */
+        OnboardCustomerRequest: {
+            /** Org Name */
+            org_name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Primary Email
+             * Format: email
+             */
+            primary_email: string;
+            /** Primary Name */
+            primary_name?: string | null;
+            /** Lead Id */
+            lead_id?: number | null;
+        };
+        /** OnboardCustomerResponse */
+        OnboardCustomerResponse: {
+            organization: components["schemas"]["OrganizationRead"];
+            /**
+             * Primary User Id
+             * Format: uuid
+             */
+            primary_user_id: string;
+            /** Primary User Email */
+            primary_user_email: string;
+            /** Invited */
+            invited: boolean;
+            /** Invite Error */
+            invite_error?: string | null;
+        };
         /** OrganizationCreate */
         OrganizationCreate: {
             /** Name */
@@ -1388,6 +3020,8 @@ export interface components {
             id: string;
             /** Slug */
             slug: string;
+            /** Parent Org Id */
+            parent_org_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1414,6 +3048,17 @@ export interface components {
         Paginated_AssetRead_: {
             /** Items */
             items: components["schemas"]["AssetRead"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** Paginated[ContractorRead] */
+        Paginated_ContractorRead_: {
+            /** Items */
+            items: components["schemas"]["ContractorRead"][];
             /** Total */
             total: number;
             /** Page */
@@ -1454,6 +3099,17 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
+        /** Paginated[PilotRead] */
+        Paginated_PilotRead_: {
+            /** Items */
+            items: components["schemas"]["PilotRead"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
         /** Paginated[SiteRead] */
         Paginated_SiteRead_: {
             /** Items */
@@ -1465,12 +3121,150 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
+        /**
+         * PilotMe
+         * @description The authenticated pilot's own profile.
+         */
+        PilotMe: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /** Credential Level */
+            credential_level: string;
+            /** Certifications */
+            certifications: string[];
+            /** Accepts Substation */
+            accepts_substation: boolean;
+            /** Status */
+            status: string;
+        };
+        /** PilotRead */
+        PilotRead: {
+            /** Name */
+            name: string;
+            /** Email */
+            email: string;
+            /**
+             * Credential Level
+             * @default part107_ir_insured
+             */
+            credential_level: string;
+            /** Certifications */
+            certifications?: string[];
+            home_location?: components["schemas"]["GeoPoint"] | null;
+            /**
+             * Service Radius Km
+             * @default 160
+             */
+            service_radius_km: number;
+            /**
+             * Accepts Substation
+             * @default false
+             */
+            accepts_substation: boolean;
+            /** Pilot Fee Usd */
+            pilot_fee_usd?: string | null;
+            /** Platform Markup Pct */
+            platform_markup_pct?: string | null;
+            /**
+             * Status
+             * @default active
+             */
+            status: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PilotRequestRead
+         * @description A managed-flight request as the assigned pilot sees it — with the
+         *     customer / site / inspection context needed to plan the flight.
+         */
+        PilotRequestRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Inspection Id
+             * Format: uuid
+             */
+            inspection_id: string;
+            /**
+             * Inspection Date
+             * Format: date-time
+             */
+            inspection_date: string;
+            /** Site Name */
+            site_name: string;
+            /** Site Location Text */
+            site_location_text: string | null;
+            /** Customer Org Name */
+            customer_org_name: string;
+        };
+        /**
+         * PilotSummary
+         * @description Customer-visible pilot fields (D6: named pilot + credentials).
+         */
+        PilotSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Credential Level */
+            credential_level: string;
+            /** Certifications */
+            certifications: string[];
+            /** Accepts Substation */
+            accepts_substation: boolean;
+        };
         /** PortfolioDashboard */
         PortfolioDashboard: {
             /** Total Sites */
             total_sites: number;
             /** Total Annual Loss Usd */
-            total_annual_loss_usd: number;
+            total_annual_loss_usd: number | null;
+            /**
+             * Loss Estimate Defect Count
+             * @default 0
+             */
+            loss_estimate_defect_count: number;
+            /**
+             * Open Defect Count
+             * @default 0
+             */
+            open_defect_count: number;
             /** Open Critical Defects */
             open_critical_defects: number;
             /** Inspections Last 30 Days */
@@ -1479,6 +3273,7 @@ export interface components {
             needs_attention: components["schemas"]["SiteAttention"][];
             /** Recent Activity */
             recent_activity: components["schemas"]["ActivityItem"][];
+            acceptance: components["schemas"]["AcceptanceSummary"];
             /**
              * Since
              * Format: date-time
@@ -1496,6 +3291,31 @@ export interface components {
             kw_output: number;
             /** Expected Kw */
             expected_kw: number | null;
+        };
+        /**
+         * PublishabilityBlock
+         * @description The edge `detect_summary` publishability verdict, carried per envelope.
+         *
+         *     The receiver HARD-REFUSES ingestion when `unpublishable` is true (ADR-0033
+         *     decision 3): a non-`-prod` run must never populate a customer-visible
+         *     dashboard. `model_versions` lets the server independently re-verify the
+         *     `-prod` suffix rather than trusting `unpublishable` alone.
+         */
+        PublishabilityBlock: {
+            /** Unpublishable */
+            unpublishable: boolean;
+            /** Unpublishable Reasons */
+            unpublishable_reasons?: string[];
+            /** Model Versions */
+            model_versions?: string[];
+        };
+        /**
+         * QuoteAccept
+         * @description Customer typed-signature acceptance of a quote (org-hierarchy PR 6).
+         */
+        QuoteAccept: {
+            /** Signature Name */
+            signature_name: string;
         };
         /** QuoteCreate */
         QuoteCreate: {
@@ -1526,6 +3346,11 @@ export interface components {
             expires_in_days?: number | null;
             /** Notes */
             notes?: string | null;
+            /**
+             * Organization Id
+             * @description Attach the quote to a customer org so they can view/accept it in the portal (staff sets this; org-hierarchy PR 6).
+             */
+            organization_id?: string | null;
         };
         /** QuoteLineItemCreate */
         QuoteLineItemCreate: {
@@ -1556,6 +3381,41 @@ export interface components {
             items: components["schemas"]["QuoteRead"][];
             /** Total */
             total: number;
+        };
+        /**
+         * QuotePricingPreview
+         * @description What the quote form displays before the rep commits.
+         *
+         *     🔴 WHY THIS EXISTS. The quote form used to compute the tier base in
+         *     TypeScript, from its own copy of the pricing formulas. When #603 repriced
+         *     utility-scale solar to marginal per-MW brackets, the engine and the public
+         *     pricing page were both updated and this copy was not — so a rep building a
+         *     250 MW quote saw **$1,200** where the backend bills **$17,050**, and the
+         *     form still carried the NON-MONOTONIC curve #603 removed (9.9 MW quoted
+         *     $2,800 while 10.1 MW quoted $2,200).
+         *
+         *     The form's own comment claimed it was "pinned against the backend by a
+         *     Playwright assertion". No such assertion existed; the test asserted the
+         *     frontend's own output back to itself.
+         *
+         *     ⭐ So the fix is NOT to re-copy the formula in TypeScript — that just
+         *     rebuilds the same drift with today's numbers. There is one pricing
+         *     implementation, `pricing.compute_tier_base`, and this endpoint is how the
+         *     form reads it. It deliberately shares the code path with
+         *     `quote_service.create_quote`, so a preview and the quote that follows it
+         *     cannot disagree.
+         */
+        QuotePricingPreview: {
+            /** Tier Base Amount Usd */
+            tier_base_amount_usd: string;
+        };
+        /**
+         * QuotePricingPreviewRequest
+         * @description Inputs to price without persisting anything.
+         */
+        QuotePricingPreviewRequest: {
+            /** Inputs */
+            inputs: components["schemas"]["SolarQuoteInputs"] | components["schemas"]["SubstationQuoteInputs"];
         };
         /** QuoteRead */
         QuoteRead: {
@@ -1602,6 +3462,14 @@ export interface components {
             pdf_s3_key: string | null;
             /** Notes */
             notes: string | null;
+            /** Organization Id */
+            organization_id?: string | null;
+            /** Accepted At */
+            accepted_at?: string | null;
+            /** Accepted By */
+            accepted_by?: string | null;
+            /** Signature Name */
+            signature_name?: string | null;
             /** Line Items */
             line_items: components["schemas"]["QuoteLineItemRead"][];
         };
@@ -1618,6 +3486,11 @@ export interface components {
             total_amount_usd?: number | string | null;
             /** Notes */
             notes?: string | null;
+            /**
+             * Organization Id
+             * @description Staff attaches/re-attaches the quote to a customer org.
+             */
+            organization_id?: string | null;
         };
         /**
          * ReportJobEnqueueResponse
@@ -1757,6 +3630,19 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             };
+            /** Contractor Id */
+            contractor_id?: string | null;
+        };
+        /**
+         * SiteMove
+         * @description Move a site to another org in the caller's tree (org-hierarchy PR 4).
+         */
+        SiteMove: {
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
         };
         /** SiteRead */
         SiteRead: {
@@ -1784,6 +3670,8 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             };
+            /** Contractor Id */
+            contractor_id?: string | null;
             /**
              * Id
              * Format: uuid
@@ -1828,6 +3716,8 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+            /** Contractor Id */
+            contractor_id?: string | null;
         };
         /**
          * SiteYoY
@@ -1875,8 +3765,40 @@ export interface components {
             /** Vendor Mix */
             vendor_mix?: ("single" | "multi") | null;
         };
-        /** SubstationDefectBatchIngest */
+        /**
+         * SubOrgCreate
+         * @description Create a sub-org under a parent (customer-org-hierarchy PR 4). The
+         *     parent id comes from the path; depth/cycle rules are enforced server-side.
+         */
+        SubOrgCreate: {
+            /** Name */
+            name: string;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            };
+            /** Slug */
+            slug: string;
+        };
+        /**
+         * SubstationDefectBatchIngest
+         * @description The substation ingest envelope.
+         *
+         *     ⛔ `publishability` IS REQUIRED. Until 2026-09-08 this envelope carried
+         *     no publishability information at all and the receiver applied no gate, so
+         *     the ONLY thing preventing `-candidate` substation findings from reaching the
+         *     multi-tenant cloud database was that no edge code called the endpoint. That
+         *     is not a control; it is an absence of callers.
+         *
+         *     It matters more here than on the solar path: substation imagery and
+         *     detection records are BCSI under NERC CIP-011, and
+         *     `compliance/frameworks/data_leakage_prevention.md` classifies BCSI to a
+         *     cloud sub-service as a PROHIBITED channel.
+         */
         SubstationDefectBatchIngest: {
+            publishability: components["schemas"]["PublishabilityBlock"];
             /** Defects */
             defects: components["schemas"]["SubstationDefectIngestItem"][];
         };
@@ -1912,6 +3834,8 @@ export interface components {
             bay_id_text: string;
             /** Severity */
             severity: number;
+            /** Model Version */
+            model_version: string;
             /** Nerc Cip Classification */
             nerc_cip_classification: string;
             location?: components["schemas"]["GeoPoint"] | null;
@@ -1952,6 +3876,94 @@ export interface components {
             /** Nerc Cip Scope */
             nerc_cip_scope?: ("none" | "ceii" | "bcsi") | null;
         };
+        /** TechnicianAssign */
+        TechnicianAssign: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /**
+         * TechnicianRead
+         * @description A user assigned to a site (mobile-app field access).
+         */
+        TechnicianRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string | null;
+            /** Role */
+            role: string;
+        };
+        /** UnreadCount */
+        UnreadCount: {
+            /** Unread Count */
+            unread_count: number;
+        };
+        /**
+         * UserInvite
+         * @description Invite a teammate into the caller's own org (admin self-service).
+         */
+        UserInvite: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Full Name */
+            full_name?: string | null;
+            /**
+             * Role
+             * @default viewer
+             * @enum {string}
+             */
+            role: "admin" | "analyst" | "viewer" | "field_tech";
+        };
+        /** UserInviteResponse */
+        UserInviteResponse: {
+            user: components["schemas"]["UserRead"];
+            /** Invited */
+            invited: boolean;
+            /** Invite Error */
+            invite_error?: string | null;
+        };
+        /**
+         * UserManageUpdate
+         * @description Admin changes to a teammate's role and/or active status. Only present
+         *     fields are applied.
+         */
+        UserManageUpdate: {
+            /** Role */
+            role?: ("admin" | "analyst" | "viewer" | "field_tech") | null;
+            /** Is Active */
+            is_active?: boolean | null;
+        };
+        /**
+         * UserMove
+         * @description Assign a user to another org node in the caller's tree (org-hierarchy PR 4b).
+         */
+        UserMove: {
+            /**
+             * Organization Id
+             * Format: uuid
+             */
+            organization_id: string;
+        };
+        /**
+         * UserPreferencesUpdate
+         * @description Self-service notification preferences a user may set on their own row
+         *     (PATCH /users/me). Only the fields present are updated.
+         */
+        UserPreferencesUpdate: {
+            /** Weekly Digest Opt In */
+            weekly_digest_opt_in?: boolean | null;
+        };
         /** UserRead */
         UserRead: {
             /**
@@ -1970,6 +3982,21 @@ export interface components {
             full_name: string | null;
             /** Role */
             role: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /**
+             * Is Platform Staff
+             * @default false
+             */
+            is_platform_staff: boolean;
+            /**
+             * Weekly Digest Opt In
+             * @default true
+             */
+            weekly_digest_opt_in: boolean;
             /**
              * Created At
              * Format: date-time
@@ -2035,6 +4062,11 @@ export interface components {
             severity_mix: {
                 [key: string]: number;
             };
+            /**
+             * Is Baseline
+             * @default false
+             */
+            is_baseline: boolean;
         };
     };
     responses: never;
@@ -2145,6 +4177,72 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sub_orgs_api_v1_organizations__organization_id__sub_orgs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_sub_org_api_v1_organizations__parent_organization_id__sub_orgs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                parent_organization_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubOrgCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2420,6 +4518,329 @@ export interface operations {
             };
         };
     };
+    list_site_technicians_api_v1_sites__site_id__technicians_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TechnicianRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_technician_api_v1_sites__site_id__technicians_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TechnicianAssign"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unassign_technician_api_v1_sites__site_id__technicians__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_site_api_v1_sites__site_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                site_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteMove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_contractors_api_v1_contractors_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paginated_ContractorRead_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_contractor_api_v1_contractors_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContractorCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractorRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contractor_api_v1_contractors__contractor_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contractor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractorRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_contractor_api_v1_contractors__contractor_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contractor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_contractor_api_v1_contractors__contractor_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contractor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContractorUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractorRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_site_api_v1_field_sites__site_id__sync_get: {
+        parameters: {
+            query?: {
+                /** @description ISO-8601 cursor; omit for a full initial sync. */
+                since?: string | null;
+            };
+            header?: never;
+            path: {
+                site_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldSyncResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_site_yoy_api_v1_sites__site_id__yoy_get: {
         parameters: {
             query?: never;
@@ -2681,6 +5102,39 @@ export interface operations {
             };
         };
     };
+    resolve_inspection_api_v1_inspections_resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectionResolveResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_inspection_api_v1_inspections__inspection_id__get: {
         parameters: {
             query?: never;
@@ -2776,6 +5230,99 @@ export interface operations {
             };
         };
     };
+    get_inspection_acceptance_api_v1_inspections__inspection_id__acceptance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptanceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_punch_list_csv_api_v1_inspections__inspection_id__punch_list_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_punch_list_pdf_api_v1_inspections__inspection_id__punch_list_pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ingest_substation_defects_api_v1_inspections__inspection_id__substation_defects_post: {
         parameters: {
             query?: never;
@@ -2811,6 +5358,107 @@ export interface operations {
             };
         };
     };
+    ingest_detection_findings_api_v1_inspections__inspection_id__detection_findings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetectionFindingsBatchIngest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetectionFindingsBatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_managed_flight_api_v1_inspections__inspection_id__managed_flight_request_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedFlightRequestDetail"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_managed_flight_api_v1_inspections__inspection_id__managed_flight_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inspection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManagedFlightRequestCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedFlightRequestRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_defects_api_v1_defects_get: {
         parameters: {
             query?: {
@@ -2822,6 +5470,8 @@ export interface operations {
                 date_to?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Only findings with a field assessment the office has not yet confirmed or rejected — the office review queue. */
+                pending_field_assessment?: boolean;
             };
             header?: never;
             path?: never;
@@ -3008,6 +5658,41 @@ export interface operations {
             };
         };
     };
+    set_defect_visibility_api_v1_defects__defect_id__visibility_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                defect_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefectVisibilityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefectRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_defect_photo_api_v1_defects__defect_id__photos_post: {
         parameters: {
             query?: never;
@@ -3062,6 +5747,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PortfolioDashboard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_notifications_api_v1_notifications_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationFeed"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_unread_count_api_v1_notifications_unread_count_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCount"];
+                };
+            };
+        };
+    };
+    mark_read_api_v1_notifications_mark_read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReadResponse"];
+                };
+            };
+        };
+    };
+    list_documents_api_v1_documents_get: {
+        parameters: {
+            query?: {
+                /** @description Filter to one document type; omit for all. */
+                kind?: ("report" | "invoice" | "quote" | "punch_list") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentList"];
                 };
             };
             /** @description Validation Error */
@@ -3375,6 +6164,75 @@ export interface operations {
             };
         };
     };
+    list_users_api_v1_users_get: {
+        parameters: {
+            query?: {
+                /** @description Filter by role, e.g. field_tech (for site assignment). */
+                role?: string | null;
+                /** @description 'own' (default) returns only the caller's own org — used by the site-technicians picker. 'subtree' returns the caller's full accessible tree (own org + direct sub-orgs) — used by the assign-to-sub-org move picker so a user already in a sub-org stays selectable. Always bounded by accessible_org_ids. */
+                scope?: "own" | "subtree";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_user_api_v1_users__user_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserMove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_me_api_v1_users_me_get: {
         parameters: {
             query?: never;
@@ -3391,6 +6249,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserRead"];
+                };
+            };
+        };
+    };
+    update_me_api_v1_users_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_user_api_v1_users_invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserInvite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserInviteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manage_user_api_v1_users__user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserManageUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3428,7 +6387,7 @@ export interface operations {
             };
         };
     };
-    list_leads_admin_api_v1_leads_get: {
+    list_leads_staff_api_v1_leads_get: {
         parameters: {
             query?: {
                 /** @description Filter by lead status (e.g. 'new', 'contacted', 'qualified'). */
@@ -3449,6 +6408,285 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeadList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    triage_lead_api_v1_leads__lead_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    onboard_customer_api_v1_onboarding_customer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardCustomerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardCustomerResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pilots_api_v1_pilots_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paginated_PilotRead_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    available_pilots_api_v1_pilots_available_get: {
+        parameters: {
+            query: {
+                site_lat: number;
+                site_lng: number;
+                /** @description Only return pilots cleared for substation flights (Q3 track). */
+                accepts_substation?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailablePilot"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_me_api_v1_pilot_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotMe"];
+                };
+            };
+        };
+    };
+    list_requests_api_v1_pilot_requests_get: {
+        parameters: {
+            query?: {
+                /** @description Narrow to one lifecycle state (requested | accepted | declined | completed | cancelled). */
+                status?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotRequestRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_request_api_v1_pilot_requests__request_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotRequestRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_request_api_v1_pilot_requests__request_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotRequestRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_request_api_v1_pilot_requests__request_id__complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotRequestRead"];
                 };
             };
             /** @description Validation Error */
@@ -3516,6 +6754,156 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuoteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_quote_pricing_endpoint_api_v1_quotes_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotePricingPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotePricingPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_quotes_api_v1_quotes_mine_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteList"];
+                };
+            };
+        };
+    };
+    get_my_quote_api_v1_quotes_mine__quote_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_my_quote_api_v1_quotes_mine__quote_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuoteAccept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_quote_pdf_api_v1_quotes_mine__quote_id__pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -3626,6 +7014,220 @@ export interface operations {
             };
         };
     };
+    list_invoices_endpoint_api_v1_invoices_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_invoice_endpoint_api_v1_invoices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_from_quote_endpoint_api_v1_invoices_from_quote__quote_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quote_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_invoices_api_v1_invoices_mine_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceList"];
+                };
+            };
+        };
+    };
+    get_my_invoice_api_v1_invoices_mine__invoice_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_invoice_pdf_api_v1_invoices_mine__invoice_id__pdf_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_invoice_status_endpoint_api_v1_invoices__invoice_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceStatusUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     clerk_webhook_api_v1_clerk_webhook_post: {
         parameters: {
             query?: never;
@@ -3649,6 +7251,26 @@ export interface operations {
         };
     };
     health_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    version_version_get: {
         parameters: {
             query?: never;
             header?: never;

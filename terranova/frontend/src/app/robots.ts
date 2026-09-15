@@ -21,6 +21,7 @@ export default function robots(): MetadataRoute.Robots {
         '/defects',
         '/dev-login',
         '/field',
+        '/field-flags',
         '/inspections',
         '/reports',
         '/settings',
