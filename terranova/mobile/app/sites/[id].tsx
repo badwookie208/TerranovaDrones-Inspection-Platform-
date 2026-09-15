@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Pressable,
   SafeAreaView,
   Text,
   View,
@@ -13,7 +14,16 @@ import { DefectDetailSheet } from '@/components/defect-detail-sheet';
 import { DefectRow } from '@/components/defect-row';
 import { OfflineTileButton } from '@/components/offline-tile-button';
 import { SiteMap } from '@/components/site-map';
-import { getDefectDetail, queueResolve, queueUnresolve } from '@/lib/db/sync';
+import type { FieldAssessment } from '@/lib/api-types';
+import { severityLabel } from '@/lib/severity';
+import {
+  getDefectDetail,
+  getParkedOutboxForSite,
+  queueFieldAssessment,
+  queueResolve,
+  queueUnresolve,
+  queueWithdrawAssessment,
+} from '@/lib/db/sync';
 import { mappableDefects } from '@/lib/map-geo';
 import { captureResolutionPhoto } from '@/lib/photo';
 import { useSiteDetail } from '@/hooks/use-sites';
@@ -44,6 +54,16 @@ export default function SiteScreen() {
   const placeable = useMemo(() => mappableDefects(defects), [defects]);
   const unplaced = defects.length - placeable.length;
 
+  // Edits the office refused, with the server's reason. `parkedCount` was
+  // computed for this screen and never rendered; the reason was written to
+  // the row and read by nothing. Re-read with the mirror so a park during a
+  // sync shows up.
+  const parked = useMemo(
+    () => (detail ? getParkedOutboxForSite(id) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id, detail?.parkedCount, defects],
+  );
+
   const handleResolve = (defectId: string) => {
     // Offline-durable: queue the resolve + optimistic mirror update, re-read the
     // mirror so the pin/detail reflect it, and close the sheet. Syncs later.
@@ -55,6 +75,24 @@ export default function SiteScreen() {
   const handleUnresolve = (defectId: string) => {
     // Revert an accidental resolve; keep the sheet open so the tech sees it flip.
     queueUnresolve(defectId);
+    reload();
+  };
+
+  const handleAssess = (
+    defectId: string,
+    assessment: FieldAssessment,
+    reason: string,
+  ): boolean => {
+    // Field proposes, office confirms: queue the proposal (status untouched),
+    // re-read the mirror so the sheet shows it as pending. Syncs later; the
+    // office's answer comes back on a pull.
+    const queued = queueFieldAssessment(defectId, assessment, reason);
+    if (queued) reload();
+    return queued;
+  };
+
+  const handleWithdrawAssessment = (defectId: string) => {
+    queueWithdrawAssessment(defectId);
     reload();
   };
 
@@ -138,6 +176,36 @@ export default function SiteScreen() {
                     {detail.pendingCount} pending upload
                   </Text>
                 ) : null}
+                {parked.length > 0 ? (
+                  <View
+                    style={{
+                      marginTop: 6,
+                      padding: 10,
+                      borderRadius: 8,
+                      backgroundColor: '#fee2e2',
+                      gap: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#991b1b' }}>
+                      {parked.length === 1
+                        ? '1 update did not reach the office'
+                        : `${parked.length} updates did not reach the office`}
+                    </Text>
+                    {parked.map((p) => (
+                      <Pressable key={p.id} onPress={() => setSelectedId(p.defectId)}>
+                        <Text style={{ fontSize: 13, color: '#7f1d1d' }}>
+                          {severityLabel(p.severity)} ·{' '}
+                          {p.op === 'photo'
+                            ? 'photo'
+                            : p.op === 'field-assessment'
+                              ? 'flag'
+                              : 'resolve'}{' '}
+                          — {p.failedReason ?? 'it could not be sent'} ›
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
               </View>
             ) : syncing ? (
               <ActivityIndicator />
@@ -165,6 +233,8 @@ export default function SiteScreen() {
         onResolve={handleResolve}
         onUnresolve={handleUnresolve}
         onAddPhoto={handleAddPhoto}
+        onAssess={handleAssess}
+        onWithdrawAssessment={handleWithdrawAssessment}
         userLocation={userLocation}
       />
     </SafeAreaView>

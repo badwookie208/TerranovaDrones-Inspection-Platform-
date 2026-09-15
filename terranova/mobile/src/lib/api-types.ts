@@ -43,8 +43,29 @@ export interface ApiDefect {
   recommended_action: string | null;
   notes: string | null;
   resolved_at: string | null;
+  // "Field proposes, office confirms" (backend migration 0035). The technician's
+  // proposal and the office's answer travel on the same row, so a rejected
+  // proposal comes back to the phone with its reason and its verdict instead of
+  // silently reverting.
+  field_assessment: FieldAssessment | null;
+  field_assessment_by: string | null;
+  field_assessment_at: string | null;
+  field_assessment_reason: string | null;
+  field_assessment_review: FieldAssessmentReview | null;
+  field_assessment_reviewed_by: string | null;
+  field_assessment_reviewed_at: string | null;
+  dismissed_by: string | null;
+  dismissed_at: string | null;
   updated_at: string;
 }
+
+/** What a technician may say about a finding. Mirrors the backend enum
+ * `FieldAssessment` (app/db/models.py); the server refuses anything else with
+ * a 422, which would park the item. */
+export type FieldAssessment = 'not_a_defect' | 'duplicate' | 'needs_revisit';
+
+/** The office's answer. Mirrors `FieldAssessmentReview`. */
+export type FieldAssessmentReview = 'confirmed' | 'rejected';
 
 /** `GET /api/v1/field/sites/{site_id}/sync?since=<cursor>` response. */
 export interface FieldSyncResponse {

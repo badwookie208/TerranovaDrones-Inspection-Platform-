@@ -84,9 +84,41 @@ export function classifyOutboxFailure(err: unknown): OutboxFailureKind {
   return 'transient';
 }
 
+/** The server's own sentence for a refusal, if it sent one.
+ *
+ * The backend's error envelope is `{"error": {"code", "message", "details"}}`
+ * and `message` is written for a person (e.g. "This finding was dismissed by
+ * the office; only the office can reopen it."). Duck-typed off the thrown
+ * value's `body` string, like `httpStatusOf`; anything unparseable yields
+ * undefined and the generic wording below is used. Bounded so a runaway body
+ * cannot become a banner. */
+export function serverMessageOf(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const body = (err as { body?: unknown }).body;
+  if (typeof body !== 'string' || body.length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } };
+    const msg = parsed?.error?.message;
+    if (typeof msg === 'string' && msg.trim().length > 0) {
+      return msg.trim().slice(0, 200);
+    }
+  } catch {
+    // Not JSON — nothing to quote.
+  }
+  return undefined;
+}
+
 /** A short, plain-language reason for a parked item, for the technician —
- * never a raw status code or a stack. */
-export function describeParkedFailure(status: number | undefined): string {
+ * never a raw status code or a stack.
+ *
+ * `serverMessage` is the backend's own sentence, when it sent one. It is used
+ * for the two statuses whose meaning depends on WHY: a 409 is "the office has
+ * already ruled on this" or "you are resolving something you flagged", and
+ * only the server knows which; a 422 is "what was wrong with the details". */
+export function describeParkedFailure(
+  status: number | undefined,
+  serverMessage?: string,
+): string {
   switch (status) {
     // NB: 401 never reaches here — it is retryable (an expired session is not
     // a refusal). Saying "not allowed" for a token refresh would be false.
@@ -94,12 +126,18 @@ export function describeParkedFailure(status: number | undefined): string {
       return 'you are not allowed to change this defect';
     case 404:
       return 'this defect is no longer assigned to you';
+    case 409:
+      return serverMessage
+        ? `it conflicts with what the office has already decided: ${serverMessage}`
+        : 'it conflicts with what the office has already decided';
     case 413:
       return 'the photo was too large';
     case 415:
       return 'that file type is not accepted';
     case 422:
-      return 'the server rejected the details';
+      return serverMessage
+        ? `the server rejected the details: ${serverMessage}`
+        : 'the server rejected the details';
     default:
       return 'the server rejected it';
   }
@@ -110,11 +148,23 @@ export function describeParkedFailure(status: number | undefined): string {
  * server rejected work it never actually saw. */
 export const EXHAUSTED_REASON = 'it could not be sent after repeated tries';
 
+/** Ops whose 409 means "the office has already answered": the server's row IS
+ * the resolution, and the queued item's intent is moot. A proposal refused
+ * because the office dismissed the finding first, or a withdrawal refused
+ * because the office reviewed it first, should not sit parked forever — a
+ * retry re-sends the same body and meets the same 409, and nothing a
+ * technician can do makes it succeed. The re-pull (cursor reset) shows them
+ * the office's actual answer on the finding itself. A parked RESOLVE is
+ * different: that is work only the device holds. */
+const OPS_SUPERSEDED_BY_A_409 = new Set(['field-assessment']);
+
 /** What the drain should do with one failed item. */
 export interface OutboxOutcome {
   /** `park` sets the row aside and lets the queue move; `defer` leaves it
-   * queued and stops the drain to preserve FIFO order. */
-  action: 'park' | 'defer';
+   * queued and stops the drain to preserve FIFO order; `discard` drops the
+   * row because the server's own state has superseded it (see
+   * OPS_SUPERSEDED_BY_A_409) — the mirror must still re-pull. */
+  action: 'park' | 'defer' | 'discard';
   /** Whether to keep draining after this item. Only a permanent refusal is
    * safe to step over — anything network-shaped means the rest will fail too. */
   keepDraining: boolean;
@@ -131,15 +181,28 @@ export interface OutboxOutcome {
  * would be the untested heart of this change. The loop now only executes what
  * this returns.
  *
- * @param attempts the row's attempt count BEFORE this failure. */
-export function decideOutboxOutcome(err: unknown, attempts: number): OutboxOutcome {
+ * @param attempts the row's attempt count BEFORE this failure.
+ * @param op the outbox op, for the one status whose meaning depends on it. */
+export function decideOutboxOutcome(
+  err: unknown,
+  attempts: number,
+  op?: string,
+): OutboxOutcome {
   const status = httpStatusOf(err);
+  if (status === 409 && op !== undefined && OPS_SUPERSEDED_BY_A_409.has(op)) {
+    return {
+      action: 'discard',
+      keepDraining: true,
+      status,
+      reason: describeParkedFailure(status, serverMessageOf(err)),
+    };
+  }
   if (classifyOutboxFailure(err) === 'permanent') {
     return {
       action: 'park',
       keepDraining: true,
       status,
-      reason: describeParkedFailure(status),
+      reason: describeParkedFailure(status, serverMessageOf(err)),
     };
   }
   if (isExhausted(attempts)) {
