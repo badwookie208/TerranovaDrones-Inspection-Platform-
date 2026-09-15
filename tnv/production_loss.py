@@ -270,6 +270,94 @@ def backfill_loss_estimates(summary: dict, anomalies: "list[dict] | None" = None
             central_estimate(low, a.get("annual_loss_usd_max") or None), 0)
 
 
+def _positive_int(value: "object") -> int:
+    """``value`` as a positive int, or 0 for anything absent or malformed.
+
+    0 means "no usable number here", which is what every caller below branches
+    on. It is deliberately NOT a count of zero modules.
+    """
+    try:
+        n = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
+def central_finding_estimate(a: dict) -> dict:
+    """The published central estimate for ONE finding: count, kW and $ together.
+
+    🔴 WHY THIS EXISTS. The PDF report publishes the midpoint of a count
+    bracket (`central_estimate`, since #821); the cloud envelope and the CMMS
+    webhook published the FLOOR. Same site, same findings, two answers ~2.9x
+    apart -- measured on block 072 seg2, 1,853 shipped findings: **$10,268
+    against $29,824**, and 2,216 affected modules against 2,974. A customer
+    holding both the PDF and the dashboard watches us disagree with ourselves.
+
+    ⭐⭐ THE THREE MOVE TOGETHER OR NOT AT ALL. `estimated_power_loss_kw /
+    affected_module_count` must equal `module_w_dc/1000 x production_derate`.
+    That invariant is what found #849, where the envelope shipped 712 modules
+    as 25 beside the money for 712. Midpointing the dollars and leaving the
+    count on its floor would rebuild exactly that contradiction one layer out,
+    so this returns all three or none.
+
+    ⛔ THE COUNT IS PRIMARY; kW AND $ ARE SCALED FROM IT. They are not
+    midpointed independently: the cloud schema requires an integer count, and
+    rounding that on its own leaves `kW / count` off the per-module wattage the
+    rest of the payload asserts. Both are linear in the module count --
+    `kw = module_w_dc/1000 x derate x n` by construction, and
+    `annual_usd = kw x specific_yield x tariff` -- so a single ratio moves both
+    exactly. Verified over every bracketed finding in the repo (n=20, all
+    `module_outage`): per-module kW is identical at both ends of the bracket,
+    worst relative difference 1.4e-16, i.e. float noise.
+
+    ⛔ IT SCALES ONLY ON A GENUINE BRACKET, and returns the floor untouched
+    otherwise -- no `affected_module_count_max`, a max at or below the floor, a
+    missing floor, or a STRING-scale class (whose kW comes from the site's
+    `default_string_size`, NOT from `affected_module_count`, so a count ratio
+    would be meaningless). The failure mode available here is a silent
+    multiplication of a customer-facing dollar figure, so it declines to guess.
+
+    ⚠ A `None` stays `None`. An absent loss is not a loss of zero -- see the
+    fabricated-$0 pattern this module's `round_significant` docstring records.
+
+    ⚠ This does NOT fix the string-outage count of 1 shipped beside a whole
+    string's kW (`tnv.delivery.saas._warn_on_string_scale_count_of_one`); that
+    needs the site's string size threaded into the envelope builder and is
+    tracked separately.
+
+    Pure -- returns a new dict and mutates nothing.
+    """
+    floor_count = _positive_int(a.get("affected_module_count"))
+    max_count = _positive_int(a.get("affected_module_count_max"))
+    kw = a.get("kw_affected")
+    usd = a.get("annual_loss_usd")
+
+    out = {
+        # `or 1`: the field is populated only for faults that span modules, and
+        # is absent for the per-module classes where 1 IS the true count.
+        "affected_module_count": floor_count or 1,
+        "kw_affected": None if kw is None else float(kw),
+        "annual_loss_usd": None if usd is None else float(usd),
+    }
+
+    if (
+        not floor_count
+        or not max_count
+        or max_count <= floor_count
+        or a.get("class_slug") in STRING_SCALE_CLASSES
+    ):
+        return out
+
+    mid_count = int(round(central_estimate(floor_count, max_count)))
+    scale = mid_count / floor_count
+    out["affected_module_count"] = mid_count
+    if out["kw_affected"] is not None:
+        out["kw_affected"] = round(out["kw_affected"] * scale, 3)
+    if out["annual_loss_usd"] is not None:
+        out["annual_loss_usd"] = round(out["annual_loss_usd"] * scale, 0)
+    return out
+
+
 def compute_per_anomaly_loss(
     anomalies: Iterable[ClassifiedAnomaly],
     model: LossModel,

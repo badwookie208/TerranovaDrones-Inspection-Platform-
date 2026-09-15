@@ -79,6 +79,8 @@ instead of a per-tenant token) rather than a new per-org credential table.
 import logging
 from typing import Any
 
+from tnv.production_loss import central_estimate, central_finding_estimate
+
 logger = logging.getLogger(__name__)
 
 
@@ -242,6 +244,7 @@ def _finding_for_envelope(
     ``DetectionFindingIngestItem`` shape."""
     anomaly_id = _str_or_empty(a.get("id"))
     detection = detections_by_id.get(anomaly_id) or {}
+    central = central_finding_estimate(a)
 
     finding: dict[str, Any] = {
         "source_detection_id": anomaly_id,
@@ -266,13 +269,23 @@ def _finding_for_envelope(
         # affects exactly one module). Verified across every anomalies.json in
         # the repo: only `module_outage` carries a non-zero value.
         #
-        # ⚠️ FLOOR, not a measurement, whenever `affected_module_count_max` is
-        # set — the fault is bigger than one frame can resolve. The cloud
-        # schema has no field for the upper bound, so the bracket is dropped;
-        # `build_findings_envelope` warns when that happens.
-        "affected_module_count": _int_or_zero(a.get("affected_module_count")) or 1,
-        "estimated_power_loss_kw": _float_or_none(a.get("kw_affected")),
-        "estimated_annual_loss_usd": _float_or_none(a.get("annual_loss_usd")),
+        # ⭐ WHAT SHIPS IS THE MIDPOINT, NOT THE FLOOR. On the RECORD,
+        # `affected_module_count` is a floor whenever `affected_module_count_max`
+        # is set — the fault is bigger than one frame can resolve — and the PDF
+        # report has published the midpoint of that bracket since #821. This
+        # sent the floor, so the same site read ~2.9x lower on the dashboard
+        # than in the customer's own report.
+        #
+        # All three values come from ONE call, because a count and its money
+        # are each other's test (#849). See
+        # `tnv.production_loss.central_finding_estimate` for why the count is
+        # primary and why it refuses to scale without a genuine bracket.
+        #
+        # ⚠️ The bracket itself still does not survive: the cloud schema has
+        # no upper-bound field, so `build_findings_envelope` warns instead.
+        "affected_module_count": central["affected_module_count"],
+        "estimated_power_loss_kw": _float_or_none(central["kw_affected"]),
+        "estimated_annual_loss_usd": _float_or_none(central["annual_loss_usd"]),
         "confidence": _float_or_none(a.get("confidence")),
         "recommended_action": _str_or_empty(a.get("recommended_action")) or None,
         "thermal_image_url": None,
@@ -328,17 +341,18 @@ def _warn_on_string_scale_count_of_one(findings: list[dict]) -> None:
 def _warn_on_dropped_count_brackets(anomalies: list[dict]) -> None:
     """Say out loud that a count bracket did not survive the wire.
 
-    `affected_module_count` is a FLOOR, not a measurement, whenever
-    `affected_module_count_max` is set — the fault is bigger than one frame can
-    resolve, so the record quotes a range (block 072: 51 modules with a ceiling
-    of 366). `DetectionFindingIngestItem` has one integer and no upper bound,
-    so the cloud renders that floor as "Affected Modules: 51" with no sign it
-    is a lower bound.
+    ⚠ WHAT THIS WARNS ABOUT CHANGED. The envelope now publishes the MIDPOINT
+    of the bracket (`tnv.production_loss.central_finding_estimate`), matching
+    the PDF report, so the number on the dashboard is no longer a floor
+    masquerading as a count. But `DetectionFindingIngestItem` still carries one
+    integer and no upper bound, so what ships is now a POINT ESTIMATE
+    masquerading as a count — the same shape of loss, one step less wrong.
 
-    Losing the bracket silently is how a floor becomes a measurement. This
-    cannot be fixed in the envelope — it needs a field on the cloud schema and
-    the Defect model — so until then the loss is at least logged with the
-    numbers, rather than happening invisibly on every ship.
+    That still matters: the report prints the bracket beside the estimate
+    precisely because n=2 on the ground truth behind it, and the dashboard
+    cannot. Fixing it needs a field on the cloud schema, the `Defect` model and
+    a migration, so until then the dropped range is at least logged with its
+    numbers rather than disappearing on every ship.
     """
     bracketed = [
         (
@@ -355,13 +369,14 @@ def _warn_on_dropped_count_brackets(anomalies: list[dict]) -> None:
         return
     widest = max(bracketed, key=lambda p: p[1] - p[0])
     logger.warning(
-        "cloud envelope drops the module-count bracket on %d finding(s): "
-        "affected_module_count is a FLOOR, and the cloud schema has no upper "
-        "bound field. Widest: %d (record says up to %d). The dashboard will "
-        "show the floor as an exact count.",
+        "cloud envelope drops the module-count bracket on %d finding(s): the "
+        "published count is the MIDPOINT and the cloud schema has no upper "
+        "bound field, so the dashboard shows an estimate as an exact count. "
+        "Widest: %d to %d, published as %d.",
         len(bracketed),
         widest[0],
         widest[1],
+        int(round(central_estimate(widest[0], widest[1]))),
     )
 
 

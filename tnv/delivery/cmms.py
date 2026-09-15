@@ -88,6 +88,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from tnv.production_loss import central_finding_estimate
+
 logger = logging.getLogger(__name__)
 
 
@@ -343,6 +345,7 @@ def make_idempotency_key(short_id: str, shipped_at_utc: str = "") -> str:
 
 def _finding_for_tir(a: dict) -> dict:
     """Project an anomaly dict to the canonical finding shape."""
+    central = central_finding_estimate(a)
     return {
         "id": _str_or_empty(a.get("id")),
         "class_slug": _str_or_empty(a.get("class_slug")),
@@ -352,8 +355,12 @@ def _finding_for_tir(a: dict) -> dict:
         "lat": _float_or_none(a.get("lat")),
         "lon": _float_or_none(a.get("lon")),
         "delta_t_c": _float_or_none(a.get("delta_t_c")),
-        "kw_affected": _float_or_zero(a.get("kw_affected")),
-        "annual_loss_usd": _float_or_zero(a.get("annual_loss_usd")),
+        # ⭐ MIDPOINT, NOT FLOOR -- the same central estimate the PDF report
+        # publishes, from the same function. A work order that quotes a third
+        # of the loss the customer's own report quotes is us disagreeing with
+        # ourselves on the customer's desk.
+        "kw_affected": _float_or_zero(central["kw_affected"]),
+        "annual_loss_usd": _float_or_zero(central["annual_loss_usd"]),
         "recommended_action": _str_or_empty(a.get("recommended_action")),
         "address": _str_or_empty(a.get("address")),
         "cluster_id": a.get("cluster_id"),
