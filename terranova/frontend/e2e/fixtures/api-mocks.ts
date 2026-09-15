@@ -127,6 +127,16 @@ export async function installApiMocks(page: Page, opts: InstallMocksOpts) {
       });
     }
     if (path === '/api/v1/defects') {
+      // The nav polls the office review queue (field flags) from every page
+      // for admin users. Nothing in these fixtures is flagged, so answer that
+      // query honestly with an empty queue rather than the site's defects —
+      // the frontend refuses a queue whose rows are plainly unfiltered.
+      if (url.searchParams.get('pending_field_assessment') === 'true') {
+        return route.fulfill({
+          status: 200,
+          json: { items: [], total: 0, page: 1, page_size: 1 },
+        });
+      }
       // Real pagination: honor `page`/`page_size` so tests that seed more
       // defects than fit in one page (>200) exercise the frontend's
       // page-walking loop (use-site-detail.ts), not just a single response.
