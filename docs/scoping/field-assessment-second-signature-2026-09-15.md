@@ -97,7 +97,20 @@ freezes the proposal; the site and CIP gates return 404; the queue lists only
 pending proposals with a matching total; leaving `dismissed` clears its stamps;
 the audit rows name the proposal and the confirmation.
 
-## PR C — mobile (next)
+## PR C — mobile (BUILT 2026-09-15; see the PR for the review round)
+
+What landed beyond the plan below, from three parallel reviews of the first
+cut: the sheet's form state resets per finding (a reason typed for one finding
+was one tap from being sent for another); a 409 on a proposal or withdrawal is
+DISCARDED with a cursor reset rather than parked forever (the server's row is
+the answer; a parked copy retried into the same 409 with a permanent banner);
+the site screen lists that site's parked items WITH the server's sentence
+(`failed_reason` had been written since #848 and read by nothing, and
+`parkedCount` was computed and never rendered); no pre-selected choice; a
+sentence wherever a button is missing; `bootstrap.test.ts` pins the SQLite DDL
+to the Drizzle schema for every table (two hand-written copies nothing checked).
+
+### The plan as scoped
 
 `api-types.ts::ApiDefect` + the nine fields; `db/schema.ts`; `bootstrap.ts`
 CREATE + `SCHEMA_VERSION` bump (the mirror is dropped, **the outbox never**);

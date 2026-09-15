@@ -57,6 +57,18 @@ export const defects = sqliteTable('defects', {
   recommendedAction: text('recommended_action'),
   notes: text('notes'),
   resolvedAt: text('resolved_at'),
+  // Field assessment ("field proposes, office confirms"). Server-owned like
+  // every other column here except the two cache columns above: the pull
+  // overwrites them, which is how a rejected proposal reaches the phone.
+  fieldAssessment: text('field_assessment'),
+  fieldAssessmentBy: text('field_assessment_by'),
+  fieldAssessmentAt: text('field_assessment_at'),
+  fieldAssessmentReason: text('field_assessment_reason'),
+  fieldAssessmentReview: text('field_assessment_review'),
+  fieldAssessmentReviewedBy: text('field_assessment_reviewed_by'),
+  fieldAssessmentReviewedAt: text('field_assessment_reviewed_at'),
+  dismissedBy: text('dismissed_by'),
+  dismissedAt: text('dismissed_at'),
   updatedAt: text('updated_at').notNull(),
 });
 

@@ -1,4 +1,50 @@
-import { NOTES_MAX_LENGTH, buildPhotoPayload, buildResolvePayload } from './outbox-payload';
+import {
+  ASSESSMENT_REASON_MAX_LENGTH,
+  NOTES_MAX_LENGTH,
+  assessmentReasonProblem,
+  buildFieldAssessmentPayload,
+  buildPhotoPayload,
+  buildResolvePayload,
+  buildWithdrawAssessmentPayload,
+} from './outbox-payload';
+
+describe('buildFieldAssessmentPayload', () => {
+  it('sends the assessment and a trimmed reason, and never a status', () => {
+    const p = buildFieldAssessmentPayload('not_a_defect', '  ground glint  ');
+    expect(p).toEqual({
+      field_assessment: 'not_a_defect',
+      field_assessment_reason: 'ground glint',
+    });
+    // The server refuses a status riding alongside a proposal (409) and a
+    // proposal must never move the customer-facing status from the field.
+    expect(p && 'status' in p).toBe(false);
+  });
+
+  it('refuses a blank reason instead of queuing a write the server will 422', () => {
+    expect(buildFieldAssessmentPayload('duplicate', '')).toBeNull();
+    expect(buildFieldAssessmentPayload('duplicate', '   ')).toBeNull();
+    expect(buildFieldAssessmentPayload('duplicate', null)).toBeNull();
+    expect(assessmentReasonProblem('')).not.toBeNull();
+    expect(assessmentReasonProblem('cracked glass')).toBeNull();
+  });
+
+  it('pins the reason limit to the server contract, not to itself', () => {
+    // terranova/backend/app/schemas/defect.py: DefectUpdate.field_assessment_reason
+    // = Field(None, max_length=4000).
+    expect(ASSESSMENT_REASON_MAX_LENGTH).toBe(4000);
+    const long = 'x'.repeat(ASSESSMENT_REASON_MAX_LENGTH + 5);
+    expect(buildFieldAssessmentPayload('needs_revisit', long)?.field_assessment_reason).toHaveLength(
+      ASSESSMENT_REASON_MAX_LENGTH,
+    );
+  });
+
+  it('withdraws with an explicit null and no reason', () => {
+    // An omitted key is a no-op on the server; a reason with a null would be
+    // refused (422). Exactly one key, and it is null.
+    expect(buildWithdrawAssessmentPayload()).toEqual({ field_assessment: null });
+    expect(Object.keys(buildWithdrawAssessmentPayload())).toEqual(['field_assessment']);
+  });
+});
 
 describe('buildResolvePayload', () => {
   it('always sets status to resolved', () => {

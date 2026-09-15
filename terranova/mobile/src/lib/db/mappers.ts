@@ -57,6 +57,19 @@ export function defectToRow(d: ApiDefect, siteId: string): DefectRow {
     recommendedAction: d.recommended_action,
     notes: d.notes,
     resolvedAt: d.resolved_at,
+    // ⚠️ All nine must be mapped. A missing one here would be `undefined`, the
+    // upsert would write NULL over it on every pull, and a rejected proposal
+    // would vanish from the phone with no trace — the exact failure the
+    // second-signature memo names for this file.
+    fieldAssessment: d.field_assessment,
+    fieldAssessmentBy: d.field_assessment_by,
+    fieldAssessmentAt: d.field_assessment_at,
+    fieldAssessmentReason: d.field_assessment_reason,
+    fieldAssessmentReview: d.field_assessment_review,
+    fieldAssessmentReviewedBy: d.field_assessment_reviewed_by,
+    fieldAssessmentReviewedAt: d.field_assessment_reviewed_at,
+    dismissedBy: d.dismissed_by,
+    dismissedAt: d.dismissed_at,
     updatedAt: d.updated_at,
   };
 }

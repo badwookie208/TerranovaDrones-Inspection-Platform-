@@ -22,7 +22,11 @@
 
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const SCHEMA_VERSION = 3;
+/** 4 (2026-09-15): the nine field-assessment columns on `defects`. The mirror
+ * is dropped and re-pulled; `outbox` is untouched, so a proposal queued on
+ * version 3 code still drains — its payload shape is the server's, not the
+ * mirror's. */
+export const SCHEMA_VERSION = 4;
 
 /** Cache tables — safe to drop and re-pull on a version bump. `outbox` is
  * deliberately absent; see the note above before adding anything here. */
@@ -37,7 +41,10 @@ const OUTBOX_MIGRATIONS: { column: string; ddl: string }[] = [
   { column: 'failed_reason', ddl: 'ALTER TABLE outbox ADD COLUMN failed_reason TEXT;' },
 ];
 
-const CREATE_STATEMENTS = [
+/** Exported for the drift test only (`bootstrap.test.ts`): every column the
+ * Drizzle schema declares must appear in the DDL that creates the table, or a
+ * query for a column the table lacks fails at runtime on a phone. */
+export const CREATE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS sites (
      id TEXT PRIMARY KEY NOT NULL,
      organization_id TEXT NOT NULL,
@@ -76,6 +83,15 @@ const CREATE_STATEMENTS = [
      recommended_action TEXT,
      notes TEXT,
      resolved_at TEXT,
+     field_assessment TEXT,
+     field_assessment_by TEXT,
+     field_assessment_at TEXT,
+     field_assessment_reason TEXT,
+     field_assessment_review TEXT,
+     field_assessment_reviewed_by TEXT,
+     field_assessment_reviewed_at TEXT,
+     dismissed_by TEXT,
+     dismissed_at TEXT,
      updated_at TEXT NOT NULL
    );`,
   `CREATE INDEX IF NOT EXISTS idx_defects_site ON defects (site_id);`,

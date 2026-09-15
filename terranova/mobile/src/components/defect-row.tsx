@@ -1,8 +1,26 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { assessmentState, statusWords } from '@/lib/assessment';
 import type { SiteDefect } from '@/lib/db/sync';
 import { distanceMeters, formatDistance, type LatLng } from '@/lib/nav';
 import { severityColor, severityLabel } from '@/lib/severity';
+
+/** The one word the list shows for a finding's state. A flagged finding is
+ * shown as flagged, not as its unchanged status, or the technician cannot
+ * tell what they have already sent. */
+export function rowStatusText(d: SiteDefect): string {
+  if (d.status === 'resolved') return '✓ resolved';
+  if (d.status === 'dismissed') return 'dismissed by the office';
+  const state = assessmentState({
+    status: d.status,
+    fieldAssessment: d.fieldAssessment ?? null,
+    fieldAssessmentReview: d.fieldAssessmentReview ?? null,
+  });
+  const words = statusWords(d.status);
+  if (state === 'pending') return `${words} · ⚑ flagged`;
+  if (state === 'rejected') return `${words} · flag rejected`;
+  return words;
+}
 
 /** One row in the site's faults list (M5). Severity dot + label, status, and
  * distance-of-you when a location is available. Tap → the detail sheet. */
@@ -29,8 +47,6 @@ export function DefectRow({
           }),
         )
       : null;
-  const resolved = defect.status === 'resolved';
-
   return (
     <Pressable onPress={onPress} style={styles.row}>
       <View
@@ -39,7 +55,7 @@ export function DefectRow({
       <View style={styles.body}>
         <Text style={styles.title}>{severityLabel(defect.severity)}</Text>
         <Text style={styles.sub}>
-          {resolved ? '✓ resolved' : defect.status}
+          {rowStatusText(defect)}
           {dist ? ` · ${dist}` : ''}
           {placeable ? '' : ' · no location'}
         </Text>

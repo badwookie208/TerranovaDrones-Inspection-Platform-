@@ -15,11 +15,16 @@
 import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-orm';
 
 import { apiGet, apiPatch, apiUpload } from '@/lib/api';
-import type { ApiDefect, FieldSyncResponse } from '@/lib/api-types';
+import type { ApiDefect, FieldAssessment, FieldSyncResponse } from '@/lib/api-types';
 
 import { db } from './index';
 import { defectToRow, inspectionToRow, siteToRow } from './mappers';
-import { buildPhotoPayload, buildResolvePayload } from './outbox-payload';
+import {
+  buildFieldAssessmentPayload,
+  buildPhotoPayload,
+  buildResolvePayload,
+  buildWithdrawAssessmentPayload,
+} from './outbox-payload';
 import { decideOutboxOutcome } from './outbox-retry';
 import {
   cacheFileName,
@@ -340,6 +345,67 @@ export function queueUnresolve(defectId: string): void {
   });
 }
 
+/** Queue a field assessment ("not a defect" / "duplicate" / "needs another
+ * visit") for the office to confirm. Returns false, and queues nothing, when
+ * the reason is blank — the server would refuse it with a 422 and park it.
+ *
+ * The optimistic mirror write records the proposal as PENDING (review null)
+ * and leaves `status` alone: the phone proposes, only the office moves the
+ * status. `updated_at` is deliberately not bumped, for the same reason as
+ * `queueResolve` — the server's answer must win the next pull. */
+export function queueFieldAssessment(
+  defectId: string,
+  assessment: FieldAssessment,
+  reason: string,
+): boolean {
+  const payload = buildFieldAssessmentPayload(assessment, reason);
+  if (!payload) return false;
+  db.transaction((tx) => {
+    tx.insert(outbox)
+      .values({ defectId, op: 'field-assessment', payload: JSON.stringify(payload) })
+      .run();
+    tx.update(defects)
+      .set({
+        fieldAssessment: payload.field_assessment,
+        fieldAssessmentReason: payload.field_assessment_reason,
+        fieldAssessmentAt: new Date().toISOString(),
+        fieldAssessmentBy: null,
+        fieldAssessmentReview: null,
+        fieldAssessmentReviewedBy: null,
+        fieldAssessmentReviewedAt: null,
+      })
+      .where(eq(defects.id, defectId))
+      .run();
+  });
+  return true;
+}
+
+/** Withdraw an unreviewed proposal. Same outbox op; the payload's explicit
+ * null is the server's withdraw signal. If the office has answered in the
+ * meantime the server refuses with a 409, the item parks with the office's
+ * sentence, and the cursor reset makes the server's row (with its review)
+ * win the next pull. */
+export function queueWithdrawAssessment(defectId: string): void {
+  db.transaction((tx) => {
+    tx.insert(outbox)
+      .values({
+        defectId,
+        op: 'field-assessment',
+        payload: JSON.stringify(buildWithdrawAssessmentPayload()),
+      })
+      .run();
+    tx.update(defects)
+      .set({
+        fieldAssessment: null,
+        fieldAssessmentReason: null,
+        fieldAssessmentAt: null,
+        fieldAssessmentBy: null,
+      })
+      .where(eq(defects.id, defectId))
+      .run();
+  });
+}
+
 /** Queue a resolution photo for offline upload (M5 β.2). The photo file already
  * lives in app storage (persisted at capture); the drain uploads it and deletes
  * the file on success. No optimistic mirror change — the photo lands in the
@@ -356,6 +422,10 @@ export interface DrainSummary {
   pushed: number;
   /** Permanently refused — moved aside, still on the device, needs a human. */
   parked: number;
+  /** Dropped because the office had already answered (a 409 on a proposal or
+   * withdrawal). Not lost work: the finding itself now carries the answer,
+   * which the forced re-pull shows. */
+  superseded: number;
   /** The drain stopped on a transient failure and left this item queued. 0 or
    * 1 by construction — the drain breaks immediately — NOT a count of what
    * remains in the queue. */
@@ -364,8 +434,11 @@ export interface DrainSummary {
 
 type OutboxItem = typeof outbox.$inferSelect;
 
-/** Replay a queued mark-resolved (PATCH) and merge the authoritative row (LWW). */
-async function pushResolve(item: OutboxItem, token: string | null): Promise<void> {
+/** Replay a queued defect PATCH — a mark-resolved, an undo, a field
+ * assessment or its withdrawal — and merge the authoritative row (LWW). Every
+ * non-photo op is a body for the same endpoint, and the body was built by the
+ * code that queued it, so a row queued on older app code drains unchanged. */
+async function pushPatch(item: OutboxItem, token: string | null): Promise<void> {
   const payload = JSON.parse(item.payload) as unknown;
   const updated = await apiPatch<ApiDefect>(
     `/api/v1/defects/${item.defectId}`,
@@ -429,7 +502,7 @@ export async function drainOutbox(token: string | null): Promise<DrainSummary> {
   // ⚠️ Never push unauthenticated. Without a token the backend answers 401 on
   // every item; a drain here would burn an attempt on the whole queue for a
   // token refresh that simply had not landed yet.
-  if (token == null) return { pushed: 0, parked: 0, deferred: 0 };
+  if (token == null) return { pushed: 0, parked: 0, superseded: 0, deferred: 0 };
 
   const rows = db
     .select()
@@ -439,6 +512,7 @@ export async function drainOutbox(token: string | null): Promise<DrainSummary> {
     .all();
   let pushed = 0;
   let parked = 0;
+  let superseded = 0;
   let deferred = 0;
 
   for (const item of rows) {
@@ -446,14 +520,18 @@ export async function drainOutbox(token: string | null): Promise<DrainSummary> {
       if (item.op === 'photo') {
         await pushPhoto(item, token);
       } else {
-        await pushResolve(item, token);
+        // 'resolve' and 'field-assessment' are both PATCH bodies.
+        await pushPatch(item, token);
       }
       pushed += 1;
     } catch (err) {
-      const outcome = decideOutboxOutcome(err, item.attempts);
+      const outcome = decideOutboxOutcome(err, item.attempts, item.op);
       if (outcome.action === 'park') {
         parkItem(item, outcome.status, outcome.reason ?? 'it could not be sent');
         parked += 1;
+      } else if (outcome.action === 'discard') {
+        discardSupersededItem(item);
+        superseded += 1;
       } else {
         db.update(outbox)
           .set({ attempts: sql`${outbox.attempts} + 1` })
@@ -465,7 +543,31 @@ export async function drainOutbox(token: string | null): Promise<DrainSummary> {
     }
   }
 
-  return { pushed, parked, deferred };
+  return { pushed, parked, superseded, deferred };
+}
+
+/** Drop a proposal or withdrawal the office has already answered (409), and
+ * force the re-pull that shows the answer. The row is deleted rather than
+ * parked: it is not work only the device holds — the server's row supersedes
+ * it — and a parked copy would retry into the same 409 forever with a
+ * permanent "needs attention" banner. The cursor reset is the same
+ * load-bearing half as in `parkItem`: the optimistic write never bumped
+ * `updated_at`, so without it the server's answer would never be pulled. */
+function discardSupersededItem(item: OutboxItem): void {
+  db.transaction((tx) => {
+    tx.delete(outbox).where(eq(outbox.id, item.id)).run();
+    const row = tx
+      .select({ siteId: defects.siteId })
+      .from(defects)
+      .where(eq(defects.id, item.defectId))
+      .get();
+    if (row) {
+      tx.update(syncMeta)
+        .set({ cursor: null })
+        .where(eq(syncMeta.siteId, row.siteId))
+        .run();
+    }
+  });
 }
 
 /** Set an item aside and force its defect to reconcile to the server's copy.
@@ -531,6 +633,37 @@ export function getParkedOutbox(): ParkedOutboxItem[] {
 
 export function countParkedOutbox(): number {
   return getParkedOutbox().length;
+}
+
+/** A parked item with what the technician needs to act on it: which finding
+ * (severity, so the list can name it the way the faults list does) and why. */
+export interface ParkedSiteItem extends ParkedOutboxItem {
+  severity: number;
+  status: string;
+}
+
+/** The parked items for ONE site's findings, joined to the finding. The banner
+ * on the sites list only ever said "N updates could not be sent"; the server's
+ * sentence had been written to `failed_reason` and read by nothing. */
+export function getParkedOutboxForSite(siteId: string): ParkedSiteItem[] {
+  return db
+    .select({
+      id: outbox.id,
+      defectId: outbox.defectId,
+      op: outbox.op,
+      queuedAt: outbox.queuedAt,
+      failedAt: outbox.failedAt,
+      failedStatus: outbox.failedStatus,
+      failedReason: outbox.failedReason,
+      severity: defects.severity,
+      status: defects.status,
+    })
+    .from(outbox)
+    .innerJoin(defects, eq(defects.id, outbox.defectId))
+    .where(and(eq(defects.siteId, siteId), isNotNull(outbox.failedAt)))
+    .orderBy(outbox.id)
+    .all()
+    .map((r) => ({ ...r, failedAt: r.failedAt as string }));
 }
 
 /** Un-park everything so the next drain retries it. For the case the refusal
@@ -657,6 +790,10 @@ export interface SiteDefect {
   lng: number | null;
   severity: number;
   status: string;
+  /** Field-assessment state, so the list can show a flagged finding as
+   * flagged. Optional so map fixtures need not carry it. */
+  fieldAssessment?: string | null;
+  fieldAssessmentReview?: string | null;
 }
 
 /** A defect that can actually be drawn. Only `mappableDefects` may produce
@@ -682,6 +819,8 @@ export function getSiteDefects(siteId: string): SiteDefect[] {
       lng: defects.lng,
       severity: defects.severity,
       status: defects.status,
+      fieldAssessment: defects.fieldAssessment,
+      fieldAssessmentReview: defects.fieldAssessmentReview,
     })
     .from(defects)
     .where(eq(defects.siteId, siteId))
@@ -694,6 +833,8 @@ export function getSiteDefects(siteId: string): SiteDefect[] {
     lng: r.lng,
     severity: r.severity,
     status: r.status,
+    fieldAssessment: r.fieldAssessment,
+    fieldAssessmentReview: r.fieldAssessmentReview,
   }));
 }
 
@@ -714,6 +855,13 @@ export interface DefectDetail {
   recommendedAction: string | null;
   notes: string | null;
   resolvedAt: string | null;
+  /** Field assessment state — see lib/assessment.ts for the rules. */
+  fieldAssessment: string | null;
+  fieldAssessmentReason: string | null;
+  fieldAssessmentAt: string | null;
+  fieldAssessmentReview: string | null;
+  fieldAssessmentReviewedAt: string | null;
+  dismissedAt: string | null;
 }
 
 /** Full cached detail for one defect, for the tap-to-detail sheet (M4 β.3).
@@ -734,5 +882,11 @@ export function getDefectDetail(defectId: string): DefectDetail | null {
     recommendedAction: d.recommendedAction,
     notes: d.notes,
     resolvedAt: d.resolvedAt,
+    fieldAssessment: d.fieldAssessment,
+    fieldAssessmentReason: d.fieldAssessmentReason,
+    fieldAssessmentAt: d.fieldAssessmentAt,
+    fieldAssessmentReview: d.fieldAssessmentReview,
+    fieldAssessmentReviewedAt: d.fieldAssessmentReviewedAt,
+    dismissedAt: d.dismissedAt,
   };
 }

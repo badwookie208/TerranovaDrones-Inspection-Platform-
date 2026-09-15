@@ -78,8 +78,59 @@ describe('defectToRow', () => {
     recommended_action: 'Replace module',
     notes: null,
     resolved_at: null,
+    field_assessment: null,
+    field_assessment_by: null,
+    field_assessment_at: null,
+    field_assessment_reason: null,
+    field_assessment_review: null,
+    field_assessment_reviewed_by: null,
+    field_assessment_reviewed_at: null,
+    dismissed_by: null,
+    dismissed_at: null,
     updated_at: '2026-07-06T12:00:00Z',
   };
+
+  it('carries every field-assessment column, so a rejected proposal survives the pull', () => {
+    // If one of these were dropped the upsert would write NULL over it on every
+    // sync and the office's answer would vanish from the phone with no trace.
+    const reviewed = defectToRow(
+      {
+        ...wire,
+        field_assessment: 'not_a_defect',
+        field_assessment_by: 'user-tech',
+        field_assessment_at: '2026-09-15T10:00:00Z',
+        field_assessment_reason: 'ground glint, not a module',
+        field_assessment_review: 'rejected',
+        field_assessment_reviewed_by: 'user-office',
+        field_assessment_reviewed_at: '2026-09-15T11:00:00Z',
+        dismissed_by: null,
+        dismissed_at: null,
+      },
+      's',
+    );
+    expect(reviewed).toMatchObject({
+      fieldAssessment: 'not_a_defect',
+      fieldAssessmentBy: 'user-tech',
+      fieldAssessmentAt: '2026-09-15T10:00:00Z',
+      fieldAssessmentReason: 'ground glint, not a module',
+      fieldAssessmentReview: 'rejected',
+      fieldAssessmentReviewedBy: 'user-office',
+      fieldAssessmentReviewedAt: '2026-09-15T11:00:00Z',
+      dismissedBy: null,
+      dismissedAt: null,
+    });
+    // Nulls stay null (not undefined): undefined in an upsert SET is what
+    // blanks a column.
+    const bare = defectToRow(wire, 's');
+    for (const k of [
+      'fieldAssessment', 'fieldAssessmentBy', 'fieldAssessmentAt',
+      'fieldAssessmentReason', 'fieldAssessmentReview',
+      'fieldAssessmentReviewedBy', 'fieldAssessmentReviewedAt',
+      'dismissedBy', 'dismissedAt',
+    ] as const) {
+      expect(bare[k]).toBeNull();
+    }
+  });
 
   it('stamps siteId from the sync response, not the defect payload', () => {
     // ApiDefect carries inspection_id but no site_id — the engine passes the
