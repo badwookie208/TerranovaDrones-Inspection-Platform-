@@ -148,6 +148,10 @@
   .yoy-headline.down  { border-left-color: var(--tnv-ok); }
   .yoy-headline.flat  { border-left-color: var(--tnv-grey); }
   .yoy-headline.first { border-left-color: var(--tnv-accent); }
+  /* A comparison we cannot make reads as neutral, NOT as notable:
+     inheriting the base accent border would have made "no baseline"
+     look like a finding. */
+  .yoy-headline.unknown { border-left-color: var(--tnv-grey); }
   .yoy-headline .label {
     font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.06em;
     color: var(--tnv-grey);
@@ -159,6 +163,11 @@
   .yoy-headline .delta-up   { color: var(--tnv-danger); }
   .yoy-headline .delta-down { color: var(--tnv-ok); }
   .yoy-headline .delta-flat { color: var(--tnv-grey); }
+  .yoy-headline .delta-unknown { color: var(--tnv-grey); }
+  td.delta-unknown { color: var(--tnv-grey); }
+  .yoy-unknown-note {
+    font-size: 8pt; color: var(--tnv-grey); font-style: italic;
+  }
   .yoy-headline .note { font-size: 8.5pt; color: var(--tnv-grey); margin-top: 4pt; }
   .yoy-headline .spark { flex-shrink: 0; padding-top: 4pt; }
   .yoy-callouts {

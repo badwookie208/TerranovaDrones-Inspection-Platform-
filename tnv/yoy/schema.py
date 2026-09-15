@@ -18,7 +18,7 @@ from typing import Literal
 
 
 SeverityDirection = Literal["worsening", "improving", "same"]
-DeltaDirection = Literal["up", "down", "flat"]
+DeltaDirection = Literal["up", "down", "flat", "unknown"]
 ClassMixDirection = Literal["growing", "shrinking", "flat"]
 MatchMethod = Literal["address", "spatial"]
 
@@ -33,16 +33,43 @@ class DeltaMetric:
 
     ``pct_delta`` is ``None`` when ``prior == 0`` — the math is
     undefined; the renderer shows "—" instead of "+inf%".
+
+    🔴 AN UNKNOWN SIDE IS NOT A ZERO SIDE. ``p1_recoverable_annual_usd``
+    landed after some inspections were already analysed, so a prior run's
+    ``summary.json`` may not carry it at all. Coercing that to ``0.0`` made
+    block 087's panel report **"Annual loss recoverable $877, +$877 (vs 0)"**
+    against a prior inspection whose figure was never computed — the prior
+    column stating $0 as fact, and the delta claiming the whole of the current
+    figure as deterioration.
+
+    So ``current``/``prior``/``delta`` are nullable and ``direction`` gains
+    ``"unknown"``. A metric with an unknown side has NO delta and NO direction:
+    there is nothing to compare, and any arrow drawn here would be invented.
+    Templates must render "—" for every derived cell when
+    ``direction == "unknown"``.
     """
 
-    current: float
-    prior: float
-    delta: float
+    current: float | None
+    prior: float | None
+    delta: float | None
     pct_delta: float | None
     direction: DeltaDirection
 
     @classmethod
-    def from_pair(cls, current: float, prior: float) -> "DeltaMetric":
+    def from_pair(
+        cls, current: "float | None", prior: "float | None"
+    ) -> "DeltaMetric":
+        if current is None or prior is None:
+            # ⛔ Deliberately no delta and no direction. Returning 0/"flat"
+            # here is what the caller used to do by coercing upstream, and it
+            # is indistinguishable from a real no-change result.
+            return cls(
+                current=None if current is None else float(current),
+                prior=None if prior is None else float(prior),
+                delta=None,
+                pct_delta=None,
+                direction="unknown",
+            )
         delta = float(current) - float(prior)
         if prior == 0:
             pct_delta: float | None = None
