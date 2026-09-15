@@ -116,6 +116,7 @@ def build_findings_envelope(
     idempotency_key: str = "",
     generated_at_utc: str = "",
     include_thumbnails: bool = False,
+    default_string_size: "int | None" = None,
 ) -> dict:
     """Assemble the ``DetectionFindingsBatchIngest``-shaped dict (ADR-0033).
 
@@ -151,6 +152,15 @@ def build_findings_envelope(
         tenant (via the DPA). Default ``False`` — omit
         ``thermal_image_url``/``rgb_image_url``. The caller (``ship.py``)
         threads this from ``[delivery.cloud_publish].include_thumbnails``.
+    default_string_size:
+        The site's ``[loss_model].default_string_size``. A ``string_outage``
+        carries no measured module count while its kW was priced at a whole
+        string, so without this the envelope ships ``affected_module_count: 1``
+        beside a full string's power -- asserting 15.4 kW for ONE module on both
+        fixtures in this repo, a 28x overstatement of the per-module wattage in
+        the same payload that carries the correct money. ``ship.py`` threads it
+        from the site's own config; omitted, the count stays 1 and
+        :func:`_warn_on_string_scale_count_of_one` says so.
     """
     detect_summary = detect_summary if isinstance(detect_summary, dict) else {}
     anomalies = anomalies if isinstance(anomalies, list) else []
@@ -169,7 +179,10 @@ def build_findings_envelope(
             continue
         findings.append(
             _finding_for_envelope(
-                a, detections_by_id, include_thumbnails=include_thumbnails
+                a,
+                detections_by_id,
+                include_thumbnails=include_thumbnails,
+                default_string_size=default_string_size,
             )
         )
 
@@ -237,14 +250,19 @@ def _index_solar_detections(solar_detections: list[dict]) -> dict[str, dict]:
 
 
 def _finding_for_envelope(
-    a: dict, detections_by_id: dict[str, dict], *, include_thumbnails: bool
+    a: dict,
+    detections_by_id: dict[str, dict],
+    *,
+    include_thumbnails: bool,
+    default_string_size: "int | None" = None,
 ) -> dict:
     """Project one cluster-primary anomaly + its joined ``SolarDetection``
     (see module docstring for the join) to the
     ``DetectionFindingIngestItem`` shape."""
     anomaly_id = _str_or_empty(a.get("id"))
     detection = detections_by_id.get(anomaly_id) or {}
-    central = central_finding_estimate(a)
+    central = central_finding_estimate(
+        a, default_string_size=default_string_size)
 
     finding: dict[str, Any] = {
         "source_detection_id": anomaly_id,

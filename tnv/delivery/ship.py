@@ -1009,6 +1009,12 @@ def _publish_findings_to_cloud(
     solar_detections = _load_solar_detections(site_dir)
 
     findings_idempotency_key = make_idempotency_key(site_id, timestamp)
+    # The site's own string size, so a `string_outage`'s module count matches
+    # the kW it was priced at. Without it the envelope ships "1 affected
+    # module" beside a whole string's power -- see
+    # `tnv.delivery.saas.build_findings_envelope`.
+    _loss_cfg = site.get("loss_model") if isinstance(
+        site.get("loss_model"), dict) else {}
     envelope = build_findings_envelope(
         detect_summary,
         anomalies,
@@ -1016,6 +1022,7 @@ def _publish_findings_to_cloud(
         idempotency_key=findings_idempotency_key,
         generated_at_utc=timestamp,
         include_thumbnails=bool(cloud_cfg.get("include_thumbnails", False)),
+        default_string_size=_loss_cfg.get("default_string_size"),
     )
 
     # Auth note (see tnv/delivery/saas.py module docstring, ADR-0033
