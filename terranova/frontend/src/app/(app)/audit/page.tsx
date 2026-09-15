@@ -168,6 +168,7 @@ function Table({ items }: { items: ReturnType<typeof useAuditLogQuery>['data'] e
             <th className="px-3 py-2 font-medium">Resource</th>
             <th className="px-3 py-2 font-medium">Status</th>
             <th className="px-3 py-2 font-medium">Path</th>
+            <th className="px-3 py-2 font-medium">Details</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
@@ -191,11 +192,41 @@ function Table({ items }: { items: ReturnType<typeof useAuditLogQuery>['data'] e
               <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
                 {row.path}
               </td>
+              <td className="px-3 py-2 text-xs">
+                <ExtraCell extra={row.extra} />
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * What the row actually recorded. Since #861 a defect PATCH's row carries the
+ * status transition, what was requested, and the field-assessment moves; the
+ * column existed before that and was always `{}`, which is why the table
+ * never showed it. Collapsed by default so the table stays scannable.
+ */
+function ExtraCell({ extra }: { extra: unknown }) {
+  if (!extra || typeof extra !== 'object') return <span className="text-muted-foreground">—</span>;
+  const entries = Object.entries(extra as Record<string, unknown>);
+  if (entries.length === 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <details data-testid="audit-extra">
+      <summary className="cursor-pointer text-muted-foreground">
+        {entries.length} {entries.length === 1 ? 'detail' : 'details'}
+      </summary>
+      <dl className="mt-1 grid grid-cols-[max-content_1fr] gap-x-2 gap-y-0.5 font-mono">
+        {entries.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="break-all">{Array.isArray(v) ? v.join(', ') : v === null ? 'null' : String(v)}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 

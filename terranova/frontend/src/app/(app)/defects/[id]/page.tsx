@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 
 import { notifyWriteResult } from '@/lib/offline-write-feedback';
 
+import { FieldAssessmentCard } from '@/components/field-assessment-card';
 import { ImageSwiper } from '@/components/field/image-swiper';
 import { PageShell } from '@/components/page-shell';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NercCipBadge } from '@/components/ui/nerc-cip-badge';
 import { SeverityBadge } from '@/components/ui/severity-badge';
-import { useCurrentUser } from '@/hooks/use-current-user';
+import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
 import { useDefectByIdQuery } from '@/hooks/use-inspections';
 import {
   useAssetPathQuery,
@@ -301,6 +302,8 @@ function DefectDetailContent({
           </CardContent>
         </Card>
       </div>
+
+      <FieldAssessmentCard defect={defect} canDecide={canEditData(me)} />
 
       {defect.notes ? (
         <Card>

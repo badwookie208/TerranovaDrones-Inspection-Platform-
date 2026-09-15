@@ -8,6 +8,7 @@ import {
   Banknote,
   FileSpreadsheet,
   FileText,
+  Flag,
   FolderArchive,
   HelpCircle,
   History,
@@ -22,7 +23,8 @@ import {
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { useCurrentUser } from '@/hooks/use-current-user';
+import { canEditData, useCurrentUser } from '@/hooks/use-current-user';
+import { usePendingFieldAssessmentsCountQuery } from '@/hooks/use-field-assessments';
 import { useIsPilotQuery } from '@/hooks/use-pilot-portal';
 import { useUnreadNotificationsCountQuery } from '@/hooks/use-notifications';
 
@@ -51,6 +53,10 @@ type NavItem = {
   // is_platform_staff, NOT `role` — those endpoints are require_staff, so a
   // customer-org admin must not see the entry (it would 403 on click).
   staffOnly?: boolean;
+  // Anyone the backend treats as "office" for data writes: platform staff OR
+  // an admin/analyst (`require_staff_or_role`). Distinct from `roles`, which
+  // ignores staff — a staff user whose per-org role is viewer is office too.
+  officeOnly?: boolean;
 };
 
 export const NAV: ReadonlyArray<NavItem> = [
@@ -59,6 +65,10 @@ export const NAV: ReadonlyArray<NavItem> = [
   { href: '/sites', label: 'Sites', icon: Sun },
   { href: '/substations', label: 'Substations', icon: Zap },
   { href: '/inspections', label: 'Inspections', icon: ClipboardList },
+  // The office review queue for technician flags — gated on the SAME
+  // predicate the backend uses for answering one (field proposes, office
+  // confirms). The badge is the only notification a flag ever gets.
+  { href: '/field-flags', label: 'Field review', icon: Flag, officeOnly: true },
   { href: '/reports', label: 'Reports', icon: FileText },
   { href: '/documents', label: 'Documents', icon: FolderArchive },
   { href: '/quotes', label: 'My quotes', icon: FileSpreadsheet },
@@ -93,12 +103,18 @@ export function NavLinks({ testIdSuffix = '', onNavigate }: Props) {
   const { data: unreadCount = 0 } = useUnreadNotificationsCountQuery();
   const role = user?.role;
   const isStaff = user?.is_platform_staff ?? false;
+  // Only fetched for the roles that can answer a flag — a viewer's nav must
+  // not poll a queue it will never see.
+  const office = canEditData(user);
+  const { data: pendingFlagCount = 0, isError: pendingFlagsBroken } =
+    usePendingFieldAssessmentsCountQuery(office);
 
   // While the user is loading, omit role/staff-gated entries — better to
   // briefly hide and reveal than to flash a forbidden 403 panel for
   // viewers who clicked through.
   const visibleNav = NAV.filter((item) => {
     if (item.staffOnly && !isStaff) return false;
+    if (item.officeOnly && !office) return false;
     if (item.roles !== undefined) {
       return role !== undefined && item.roles.includes(role);
     }
@@ -109,7 +125,25 @@ export function NavLinks({ testIdSuffix = '', onNavigate }: Props) {
     <>
       {visibleNav.map(({ href, label, icon: Icon }) => {
         const active = pathname === href || pathname.startsWith(href + '/');
-        const showBadge = href === '/notifications' && unreadCount > 0;
+        const badgeCount =
+          href === '/notifications'
+            ? unreadCount
+            : href === '/field-flags'
+              ? pendingFlagCount
+              : 0;
+        // 🔴 A poll that FAILS must not look like "nothing waiting" — that is
+        // the failure path producing the value that means "fine", on the one
+        // surface that is the only notification a flag gets. Broken shows "!".
+        const broken = href === '/field-flags' && pendingFlagsBroken;
+        const showBadge = badgeCount > 0 || broken;
+        const badgeTestId =
+          href === '/notifications' ? 'nav-notifications-badge' : 'nav-field-flags-badge';
+        const badgeLabel =
+          href === '/notifications'
+            ? `${badgeCount} unread notifications`
+            : broken
+              ? 'Field review count could not be loaded'
+              : `${badgeCount} field flags waiting`;
         return (
           <Link
             key={href}
@@ -126,11 +160,17 @@ export function NavLinks({ testIdSuffix = '', onNavigate }: Props) {
             <span className="flex-1">{label}</span>
             {showBadge && (
               <span
-                data-testid={`nav-notifications-badge${testIdSuffix}`}
-                aria-label={`${unreadCount} unread notifications`}
-                className="ml-auto min-w-5 rounded-full bg-primary px-1.5 py-0.5 text-center text-xs font-semibold text-primary-foreground"
+                data-testid={`${badgeTestId}${testIdSuffix}`}
+                aria-label={badgeLabel}
+                title={broken ? 'Field review count could not be loaded' : undefined}
+                className={cn(
+                  'ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-xs font-semibold',
+                  broken
+                    ? 'bg-muted text-muted-foreground'
+                    : 'bg-primary text-primary-foreground',
+                )}
               >
-                {unreadCount > 99 ? '99+' : unreadCount}
+                {broken ? '!' : badgeCount > 99 ? '99+' : badgeCount}
               </span>
             )}
           </Link>
