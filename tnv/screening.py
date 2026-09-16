@@ -1096,6 +1096,7 @@ def write_screening_export(
     site_cfg: Optional[dict] = None,
     detections: Optional[dict] = None,
     census=None,
+    list_entries: Optional[Sequence[ScreeningEntry]] = None,
 ) -> Path:
     """Write the screening report under ``deliverable_unpublishable/screening/``.
 
@@ -1225,7 +1226,7 @@ def write_screening_export(
                 present_but_not_screened=present_but_not_screened,
                 reviewed_count=reviewed_count,
                 provenance=provenance,
-                detections=detections) is None:
+                detections=detections, list_entries=list_entries) is None:
             logger.warning(
                 "screening export: no PDF was produced. The markdown bundle is "
                 "complete, but DO NOT SEND IT AS-IS — the crops will not "
@@ -1270,6 +1271,9 @@ def write_screening_export(
         "  - any energy or revenue loss figure;\n"
         "  - that the listed items are the site's worst faults. They are the\n"
         "    highest-ranked entries in a list the detector was able to produce.\n\n"
+        "screening-list.xlsx beside this file carries the full confirmed list\n"
+        "(the same rows as the PDF's landscape appendix) for hand-over on\n"
+        "request; --package still stages the PDF only (ADR-0035 D1).\n\n"
         "See docs/scoping/screening-product-2026-08-22.md (D-SP1, D-SP2) and\n"
         "docs/scoping/zeitview-shaped-report-2026-09-16.md (the counts decision).\n",
         encoding="utf-8",
@@ -2271,9 +2275,21 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
               file=sys.stderr)
         return 1
 
+    # ⭐ THE FULL LIST. The findings section shows the top-N with crops; the
+    # landscape appendix and the spreadsheet list EVERY eligible confirmed
+    # location, so the document says how many there are rather than letting
+    # 150 read as the whole confirmed set.
+    entries_all = entries
+    if len(entries) >= args.top_n:
+        entries_all = rank_confirmed(
+            adjudications, detections, anomalies,
+            top_n=max(args.top_n, len(adjudications)),
+            max_fabricated_fraction=args.max_fabricated_fraction,
+            class_config=classes, zones=zones)
     try:
         out = _write_export(site_dir, entries, site_cfg, classes, anomalies,
-                            adjudications, detections=detections)
+                            adjudications, detections=detections,
+                            list_entries=entries_all)
     except StalePdfError as exc:
         # Exit non-zero with the operator's next action, not a traceback. The
         # old behaviour printed "wrote ..." and exited 0 over a bundle whose
@@ -2285,7 +2301,7 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
 
 
 def _write_export(site_dir, entries, site_cfg, classes, anomalies,
-                  adjudications, detections=None):
+                  adjudications, detections=None, list_entries=None):
     return write_screening_export(
         site_dir, entries,
         site_name=str(site_cfg.get("site", {}).get("name")
@@ -2300,6 +2316,7 @@ def _write_export(site_dir, entries, site_cfg, classes, anomalies,
         reviewed_count=len(adjudications),
         site_cfg=site_cfg,
         detections=detections,
+        list_entries=list_entries,
     )
 
 

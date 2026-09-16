@@ -180,6 +180,10 @@ table.data td.tier{white-space:nowrap;}
 .mapfig{margin:var(--sp-3) 0; break-inside:avoid;}
 .mapfig img,.mapfig svg{width:100%; height:auto; display:block; border:.3mm solid var(--ink-3);}
 .mapfig figcaption{font-size:var(--t-small); color:var(--ink-2); margin-top:1.2mm;}
+table.data.list{font-size:7.4pt;}
+table.data.list th,table.data.list td{padding:.9mm 1.4mm;}
+table.data.list thead{display:table-header-group;}
+table.data.list tr{break-inside:avoid;}
 
 /* ---- findings (layout carried over unchanged from screening_pdf.py) ---- */
 .finding{display:grid; grid-template-columns:var(--meta) 1fr; grid-template-areas:"hd hd" "meta crops" "note note";
@@ -473,6 +477,21 @@ table.data td.tier{white-space:nowrap;}
     {% if f.basis %}<div class="f-note"><b>Confirm on site before acting</b>{{ f.basis }}</div>{% endif %}
   </article>
   {% endfor %}
+</section>
+
+{#- ================= THE FULL LIST (landscape) ================= #}
+<section class="page cards" id="list">
+  <span class="pgmark">{{ marks.list }}</span>
+  <h1>Confirmed locations, listed</h1>
+  {% for p in list_intro %}<p class="prose">{{ p }}</p>{% endfor %}
+  <table class="data list">
+    <thead><tr><th class="num">#</th><th>Class</th><th>Tier</th><th>Circuit</th><th class="num">Latitude</th><th class="num">Longitude</th><th class="num">&Delta;T K</th><th class="num">Peak &deg;C</th><th class="num">Base &deg;C</th><th>Below floor</th><th>Suggested action</th></tr></thead>
+    <tbody>
+    {% for r in list_rows %}
+      <tr><td class="num">{{ r.rank }}</td><td>{{ r.name }}</td><td><span class="pill {{ r.tier_css }}">{{ r.tier_index }}</span></td><td class="mono">{{ r.circuit }}</td><td class="num mono">{{ r.lat }}</td><td class="num mono">{{ r.lon }}</td><td class="num">{{ r.dt }}</td><td class="num">{{ r.peak }}</td><td class="num">{{ r.base }}</td><td>{{ "yes" if r.below_floor else "" }}</td><td>{{ r.action }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </section>
 
 {#- ================= PROVENANCE ================= #}
