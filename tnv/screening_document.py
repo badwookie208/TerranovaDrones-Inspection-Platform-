@@ -235,7 +235,8 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
                   cover_image: str = "", toc_pages: Optional[dict] = None,
                   map_pages: Optional[list] = None,
                   blank_marks: bool = False,
-                  list_rows: Optional[Sequence] = None) -> dict:
+                  list_rows: Optional[Sequence] = None,
+                  coverage=None) -> dict:
     """Everything the template needs, as plain dicts and lists."""
     cards = cards or load_class_cards()
     site = site_cfg.get("site", {}) or {}
@@ -313,6 +314,22 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
         "block was flown in several sorties, the other sorties are reported "
         "separately. Terms used in the tables are defined on the Definitions "
         "page.",
+    ]
+    if coverage is not None:
+        from tnv.flown_area import hectares
+        sentence = (f"The frames of this flight cover about {hectares(coverage.this_area_m2)} "
+                    f"of ground ({_thousands(coverage.this_frames)} frames).")
+        if coverage.fraction is not None:
+            sentence += (f" It is one of {len(coverage.sorties)} sorties over this block, "
+                         f"which together cover about {hectares(coverage.union_area_m2)}; "
+                         f"this report describes roughly {100 * coverage.fraction:.0f} % of "
+                         "the flown area, and nothing outside it.")
+        elif coverage.unreadable:
+            sentence += (f" It is one of {len(coverage.sorties) + len(coverage.unreadable)} "
+                         "sorties over this block; the others' frames were not available "
+                         "when this report was built, so no share of the block is stated.")
+        scope.append(sentence)
+    scope += [
         "Findings are produced two ways and are kept apart throughout: the "
         "detector's output, which is model prediction, and the entries an "
         "inspector reviewed and confirmed one by one. The list at the end of "
@@ -645,6 +662,16 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
             for k, v in provenance.items() if k != "Review queue"]
     n_verdicts = census.inputs.get("verdicts")
     n_holdout = census.inputs.get("holdout_reviewed")
+    if coverage is not None:
+        from tnv.flown_area import hectares as _ha
+        prov.append({"label": "Flown area", "value": _ha(coverage.this_area_m2),
+                     "gloss": "union of the frames' ground footprints on a 1 m grid; includes "
+                              "the ground between rows, so it is not an array area"})
+        if coverage.fraction is not None:
+            prov.append({"label": "Share of the flown block",
+                         "value": f"{100 * coverage.fraction:.0f} % of {_ha(coverage.union_area_m2)}",
+                         "gloss": "this sortie's area over the union of all sorties with the "
+                                  "same location id: " + ", ".join(s for s, _ in coverage.sorties)})
     prov += [
         {"label": "Detector records", "value": _thousands(census.inputs.get("records")),
          "gloss": "module images the detector flagged, all classes including below-threshold"},
@@ -917,7 +944,8 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
                               generated_on: Optional[str] = None,
                               map_pages: Optional[list] = None,
                               keep_html: bool = False,
-                              list_entries: Optional[Sequence] = None) -> Optional[Path]:
+                              list_entries: Optional[Sequence] = None,
+                              coverage=None) -> Optional[Path]:
     """Write the HTML beside the crops and render it to `screening-report.pdf`.
 
     ``list_entries`` is the FULL eligible confirmed set for the landscape
@@ -958,6 +986,21 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
     env = build_document_env()
     template = env.get_template(TEMPLATE_NAME)
 
+    # How much ground this sortie's frames cover, and its share of the block,
+    # from the frames' own GPS tags; None (and no sentence) when the frames
+    # are not readable here.
+    if coverage is None:
+        try:
+            from tnv.flown_area import block_coverage
+            coverage = block_coverage(site_dir, site_cfg)
+        except Exception:
+            logger.warning("flown-area coverage could not be computed; the report "
+                           "states no area", exc_info=True)
+            coverage = None
+        if coverage is None:
+            logger.warning("frames not readable for %s: the report states no flown area "
+                           "and no share of the block", site_dir.name)
+
     # The full confirmed list (PDF appendix + a spreadsheet beside the bundle)
     # and the marker map, built from the same gated entries.
     from tnv.screening_list import XLSX_NAME, list_rows, write_xlsx
@@ -996,6 +1039,7 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
 
     def _render(toc_pages, blank_marks):
         ctx = build_context(entries=entries, census=census, site_cfg=site_cfg, list_rows=rows,
+                            coverage=coverage,
                             site_dir=site_dir, not_looked_for=not_looked_for,
                             present_but_not_screened=present_but_not_screened,
                             reviewed_count=reviewed_count, provenance=provenance,
