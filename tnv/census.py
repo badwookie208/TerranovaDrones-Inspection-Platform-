@@ -53,6 +53,13 @@ block 087 would otherwise have printed as confirmed defects. A class that
 exists only as an inspector re-label (`bypass_diode`: the model has never
 emitted it) prints as found-by-review-only, never as a detector count.
 
+The estimate: confirmed + rate × (locations − confirmed). The holdout's
+precision is a rate over the UNREVIEWED remainder — its population excludes
+the rows an inspector re-classed, which are almost all confirmed — so it is
+applied to the unreviewed locations only and the confirmed ones are counted
+whole. (Measured 2026-09-16: applying it to every location gave 35–86 for a
+class with 216 confirmed locations.)
+
 Precision: HOLDOUT ONLY. The pooled adjudication file is the union of five
 differently drawn queues (top-500 by |ΔT|, the rejector's own picks, ground
 samples…) and its pooled rate describes no population. The only unselected
@@ -418,24 +425,32 @@ def compute_census(site_dir: "str | Path", *,
         elif overall is not None and overall.statable:
             basis, use = "overall rate", overall
         if use is not None and r.locations_high is not None:
-            lo_est = int(round(r.locations_low * use.lo))
-            hi_est = int(round(r.locations_high * use.hi))
-            # ⛔ THE CONFIRMED COUNT IS A HARD FLOOR. A location an analyst
-            # confirmed is real whatever the sample rate says; an interval
-            # that excludes a known floor is wrong, not merely wide. Measured
-            # on block 087: multi-cell's holdout rate is unstatable (n=21) and
-            # the overall 12.3 % gave 35–86 against 216 confirmed locations.
-            if hi_est < r.confirmed:
-                lo_est = hi_est = r.confirmed
-                basis = "confirmed floor"
-            elif lo_est < r.confirmed:
-                lo_est = r.confirmed
-                basis += ", floored at confirmed"
+            # ⛔ THE RATE APPLIES ONLY TO WHAT IS NOT ALREADY CONFIRMED.
+            #
+            # The holdout population EXCLUDES rows an inspector re-classed
+            # (`class_source == "inspector"`: 320 on block 087, 314 confirmed
+            # and 0 rejected — model detections whose class a human changed,
+            # not rows a human created), so its precision is a rate over the
+            # UNREVIEWED remainder, not over every flagged location. Multiplying
+            # every location by it double-counted the exclusion in the wrong
+            # direction: measured 2026-09-16, the 12.3 % rate gave 35–86
+            # estimated real for multi-cell against 216 locations an analyst
+            # had confirmed, and a "confirmed floor" override had to do the
+            # arithmetic's job. The 2026-08-19 sample's 29.6 % and the
+            # holdout's 12.3 % were never in conflict: restricted to the same
+            # population the older sample reads 12.2 %.
+            #
+            # So: estimated real = confirmed + rate × (locations − confirmed),
+            # at each end of the range. The confirmed count is inside the
+            # estimate by construction, never a floor bolted on afterwards.
+            unconf_lo = max(0, r.locations_low - r.confirmed)
+            unconf_hi = max(0, r.locations_high - r.confirmed)
+            lo_est = r.confirmed + int(round(unconf_lo * use.lo))
+            hi_est = r.confirmed + int(round(unconf_hi * use.hi))
             r = ClassRow(**{**r.__dict__, "est_low": lo_est, "est_high": hi_est,
                             "est_basis": basis})
         est_rows.append(r)
     rows = est_rows
-    floored = any("floor" in r.est_basis for r in rows)
 
     def _order(r: ClassRow):
         c = cards.get(r.slug)
@@ -481,14 +496,11 @@ def compute_census(site_dir: "str | Path", *,
             f"defects. On a {holdout_n}-item random sample of this survey's "
             f"flagged locations, {100 * overall.p:.1f} % were confirmed real on "
             f"review (95 % confidence interval {100 * overall.lo:.1f}–"
-            f"{100 * overall.hi:.1f} %). \"Estimated real\" applies that "
-            "interval to the location range; it is an estimate with a wide "
-            "interval, not a count. The inspector-confirmed locations are part "
-            "of that estimated range, not additional to it."
-            + (" Where the confirmed count exceeds the estimate, the estimate "
-               "is raised to the confirmed count: a location an analyst "
-               "confirmed is real whatever the sample rate says."
-               if floored else ""))
+            f"{100 * overall.hi:.1f} %). \"Estimated real\" counts every "
+            "inspector-confirmed location as real and applies that interval "
+            "to the locations no analyst has reviewed; it is an estimate with "
+            "a wide interval, not a count, and the confirmed count is inside "
+            "it, never additional to it.")
     elif overall is not None:
         qualifiers.append(
             "These counts are of detector-flagged locations, not confirmed "

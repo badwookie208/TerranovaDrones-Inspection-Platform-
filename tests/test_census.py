@@ -220,10 +220,10 @@ def test_a_statable_precision_yields_an_estimated_real_range(tmp_path):
     assert c.overall.statable and c.overall.n == 102
     single = c.by_slug()["single_cell_hotspot"]
     multi = c.by_slug()["multi_cell_hotspot"]
-    assert single.est_basis.startswith("class rate")
-    # multi-cell: 1 location x the overall rate rounds to 0, below its 1
-    # confirmed location, so the estimate is the confirmed floor
-    assert multi.est_basis == "confirmed floor" and (multi.est_low, multi.est_high) == (1, 1)
+    assert single.est_basis == "class rate"
+    # multi-cell: its one location is already confirmed, so nothing is left
+    # for the rate to apply to and the estimate IS the confirmed count
+    assert multi.est_basis == "overall rate" and (multi.est_low, multi.est_high) == (1, 1)
     assert single.est_low is not None and single.est_low <= single.est_high
     assert c.est_low is not None and c.est_low <= c.est_high
     assert any("were confirmed real on review" in q for q in c.qualifiers)
@@ -357,38 +357,31 @@ def test_estimated_real_is_the_location_range_times_the_interval(tmp_path):
     single = c.by_slug()["single_cell_hotspot"]
     p = {r.slug: r for r in c.precision}["single_cell_hotspot"]
     _, lo, hi = wilson(p.confirmed, p.n)
-    raw_lo, raw_hi = round(single.locations_low * lo), round(single.locations_high * hi)
-    assert raw_hi >= single.confirmed                      # the floor only lifts the low end here
-    assert (single.est_low, single.est_high) == (max(raw_lo, single.confirmed), raw_hi)
-    assert single.est_basis == ("class rate, floored at confirmed" if raw_lo < single.confirmed
-                                else "class rate")
+    # the rate applies to the UNREVIEWED locations; the confirmed are counted whole
+    k = single.confirmed
+    assert k == 10
+    assert (single.est_low, single.est_high) == (k + round((single.locations_low - k) * lo),
+                                                 k + round((single.locations_high - k) * hi))
+    assert single.est_basis == "class rate"
     multi = c.by_slug()["multi_cell_hotspot"]
-    raw_lo, raw_hi = (round(multi.locations_low * c.overall.lo),
-                      round(multi.locations_high * c.overall.hi))
-    assert raw_hi < multi.confirmed                        # 1 location x ~17 % rounds to 0
-    assert (multi.est_low, multi.est_high) == (multi.confirmed, multi.confirmed)
-    assert multi.est_basis == "confirmed floor"
+    assert multi.confirmed == 1 and multi.locations_high == 1
+    assert (multi.est_low, multi.est_high) == (1, 1)       # nothing unreviewed to apply a rate to
+    assert multi.est_basis == "overall rate"
     assert (c.est_low, c.est_high) == (single.est_low + multi.est_low,
                                        single.est_high + multi.est_high)
-    assert any("part of that estimated range, not additional" in q for q in c.qualifiers)
+    assert any("never additional to it" in q for q in c.qualifiers)
 
 
-def test_the_estimate_is_floored_at_the_confirmed_count(tmp_path):
-    """A location an analyst confirmed is real whatever the sample rate says,
-    so the estimated-real range can never sit below the confirmed count."""
+def test_the_estimate_never_sits_below_the_confirmed_count(tmp_path):
+    """Confirmed locations are inside the estimate by construction — even at
+    a 2 % rate the range starts at the confirmed count."""
     site = _site(tmp_path)
-    _pad_holdout(site, 2, 98)                      # 2 % overall: a tiny estimate
-    adj = json.loads((site / "review_queue" / "adjudications.json").read_text(encoding="utf-8"))
-    for rid, mid in (("m2", "f2:r0m0"), ("s2", "f4:r3m4")):
-        pass
-    (site / "review_queue" / "adjudications.json").write_text(json.dumps(adj), encoding="utf-8")
+    _pad_holdout(site, 2, 98)                      # 2 % overall: a tiny rate
     c = compute_census(site)
-    multi = c.by_slug()["multi_cell_hotspot"]
-    assert multi.confirmed == 1
-    assert multi.est_low >= multi.confirmed and multi.est_high >= multi.confirmed
-    assert "floor" in multi.est_basis
+    for r in c.rows:
+        assert r.est_low >= r.confirmed and r.est_high >= r.confirmed, r.slug
     assert c.est_low >= c.confirmed
-    assert any("raised to the confirmed count" in q for q in c.qualifiers)
+    assert any("counts every inspector-confirmed location as real" in q for q in c.qualifiers)
 
 
 def test_census_from_entries_is_confirmed_only_and_says_so():
