@@ -228,11 +228,13 @@ def test_the_report_carries_no_dollar_sign_and_no_site_total():
     assert "$" not in text
     assert "usd" not in text.lower()
 
-    # ⚠️ Not a substring check on "total": the report SAYS "no total is stated
-    # anywhere in this document", which is the sentence we want and contains the
-    # word. What must be absent is a total-shaped CLAIM — a number presented as
-    # the site's defect count.
-    assert re.search(r"no\s+total is stated", text), "the disclaimer went missing"
+    # ⚠️ Not a substring check on "total". Since 2026-09-16 the PDF prints
+    # census counts (owner decision), so the markdown no longer says "no
+    # total is stated"; it says any total is a qualified count of detector
+    # output, not a defect census. What must still be absent HERE is a
+    # total-shaped CLAIM — a number presented as the site's defect count.
+    assert re.search(r"not a defect census", text), "the disclaimer went missing"
+    assert re.search(r"recall is not measured", text)
     assert not re.search(r"total[^.\n]{0,30}[:=]\s*\d", text.lower())
     assert not re.search(r"\d+\s+(defects?|faults?)\s+(found|identified|detected)",
                          text.lower())

@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-121 memos · 22 closed · 1 superseded by a later memo
+122 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -221,6 +221,8 @@ here had already refuted two weeks earlier.
 
 ## ❔ No parsed status
 
+- [`zeitview-shaped-report-2026-09-16.md`](zeitview-shaped-report-2026-09-16.md) — **The Permian report, reshaped to what the customer asked for**
+  - ACTIVE, building. Three owner decisions taken 2026-09-16 (below).
 - [`field-assessment-second-signature-2026-09-15.md`](field-assessment-second-signature-2026-09-15.md) — **Field proposes, office confirms — the second signature on "not a defect"**
   - ACTIVE. Owner decisions 2026-09-15: the flow ("field proposes, office confirms"), the name (fieldassessment), and the value set (notadefect, duplicate, needsrevisit).
 - [`platform-state-review-2026-09-15.md`](platform-state-review-2026-09-15.md) — **Where the TerranovaDrones platform stands — 2026-09-15**

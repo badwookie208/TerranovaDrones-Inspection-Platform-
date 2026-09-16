@@ -1,0 +1,79 @@
+# Customer-facing copy for the anomaly classes: the DEFINITIONS section of the
+# screening report, one card per class (display name, description, suggested
+# remediation). Drafted 2026-09-16 against config/iec_thresholds.toml; every
+# threshold quoted in the prose is that file's `delta_t_c_min`.
+#
+# WHAT IS DELIBERATELY NOT HERE, so it cannot drift from the number the platform
+# checks (iec_thresholds.toml's own rule):
+#   - the priority TIER: derived in tnv/screening_tiers.py from `severity` and
+#     `danger_rank` (High OR danger_rank <= 2 -> Remediation Recommended;
+#     Medium-High / Medium -> Monitor and Remediate; Low -> Long-term Monitoring);
+#   - the typical loss per module: `production_derate` * 100, computed at render.
+#
+# A card is rendered ONLY for a class with at least one module in the report's
+# counts. That is what keeps bypass_diode (never emitted by the detector; all
+# findings inspector-assigned) and junction_box (the platform cannot assign it
+# today) from becoming a promise the platform cannot keep.
+#
+# Known reconciliations still owed (recorded, not hidden):
+#   - single_cell_hotspot: the TOML floor is 20 K but the shipping gate uses 10 K
+#     (ml/inference/solar/thermal/config.py); the card cites the TOML.
+#   - vegetation_shading: the config comment says shaded cells run cooler while
+#     its band is +5..+15 K; the card does not commit to a sign.
+
+[anomaly_classes]
+
+[anomaly_classes.string_outage]
+display_name = "String / combiner outage"
+description  = "An entire string, or a block of strings behind one combiner, appears uniformly warmer than the working rows around it. The modules are intact and in sunlight, but no current is being drawn from them, so the energy that would have left as electricity stays in the glass as heat. Reported when the affected modules run at least 3 °C warmer than their working neighbours. Typical causes: an open string fuse, a failed disconnect or termination inside the combiner, an unplugged connector, or an inverter input that is off."
+remediation  = "Start at the combiner or inverter, not at the modules. Confirm with a clamp meter that the string is carrying no current, then check fuses, disconnect contacts and terminations. One voltage reading at the combiner bus tells you which side the fault is on: full open-circuit voltage means the open is at or after the switch, near-zero means it is upstream in the strings. Combiner boxes must only be opened by a qualified PV electrician; DC conductors remain live in daylight even when no current flows."
+
+[anomaly_classes.module_outage]
+display_name = "Module outage"
+description  = "A single module — or a contiguous run of modules — appears uniformly warmer than its working neighbours, by at least 3 °C. The module is in sunlight but producing nothing, so it heats instead. For an isolated module the usual causes are a disconnected or damaged connector, a failed junction-box connection or an internal open circuit. Where a long contiguous run is affected, the modules themselves are usually fine and the open is upstream — in a combiner, disconnect or feeder."
+remediation  = "For an isolated module: inspect the connectors and junction box, check string continuity, then reconnect or replace the module. For a contiguous run of many modules: treat it as a circuit fault and go to the combiner first — replacing modules will not fix it. All work on DC circuits by a qualified PV electrician; the string stays live in daylight."
+
+[anomaly_classes.bypass_diode]
+display_name = "Bypass diode active (substring)"
+description  = "One third of the module — one full substring — shows as a distinct warm band from edge to edge; two thirds when two diodes are conducting. This means a bypass diode is carrying the string current around that substring continuously. Reported when the band runs at least 15 °C warmer than the rest of the module. Causes: a shorted diode, or a substring that is persistently shaded or damaged so the diode never switches off. The diode is doing its job — the substring is bypassed, not overheating."
+remediation  = "Confirm in the field with an I-V curve trace or by measuring the substring voltage at the junction box; a shorted diode shows as one substring missing from the curve. Replace the module if the diode is shorted or the substring is damaged, and record the finding for a warranty claim. If the cause is persistent shading, remove the shading source instead. Junction-box work by a qualified electrician with the string isolated."
+
+[anomaly_classes.multi_cell_hotspot]
+display_name = "Multi-cell hotspot"
+description  = "A cluster of neighbouring cells runs noticeably warmer than the rest of the module, without covering a whole substring. Reported at 10 °C or more above the surrounding cells. Typical causes: cell cracks, poor solder joints, delamination or snail trails. The affected cells are still carrying the string's current and are dissipating it as heat into the laminate, which is why this is treated as more urgent than a single warm cell."
+remediation  = "Replace the module within the next maintenance window. Before that, inspect the front and back of the module for browning, bubbling or burn marks at the warm area; if any are present, isolate the string until the module is replaced. Photograph and log the module serial number for a warranty claim."
+
+[anomaly_classes.single_cell_hotspot]
+display_name = "Single-cell hotspot"
+description  = "One cell runs distinctly hotter than the rest of the module, usually with a soft halo around it. Reported at 20 °C or more above the surrounding cells. Typical causes: a micro-crack, a failed solder joint, or a cell that is electrically mismatched with its neighbours. The rest of the module continues to produce."
+remediation  = "Schedule the module for replacement in the next maintenance window. Confirm at the module with a visual check for cracks or discoloration; an I-V trace or electroluminescence image will support a warranty claim if needed. No immediate action is required, but if the temperature difference has increased since the previous inspection, bring the replacement forward."
+
+[anomaly_classes.warm_cell_monitor]
+display_name = "Warm cell (below reporting threshold)"
+description  = "A cell that is between 4 °C and 10 °C warmer than its neighbours: above what a healthy cell shows, but below the level at which a hotspot becomes a reportable defect under the classification rules this report uses. It is listed so you can see where the next hotspots may come from, not because it needs work now. Many of these never progress."
+remediation  = "No work order. Re-inspect at the next scheduled thermal survey and compare the temperature difference against this report. If a cell crosses the reporting threshold it will appear as a hotspot in that report."
+
+[anomaly_classes.junction_box]
+display_name = "Junction box hotspot"
+description  = "A localised warm spot at the position of the junction box on the back of the module, seen through the glass, typically near the top edge. Reported at 10 °C or more above the surrounding module. The cause is a poor electrical connection inside a sealed enclosure — a loose terminal, a failed solder joint or a failing diode — carrying the full string current. The production loss is small; the concern is heat build-up at a bad joint."
+remediation  = "Treat as a priority inspection. With the string isolated, a qualified electrician should open the junction box and look for discoloration, melted potting compound or loose terminals; replace the module if the box or its connectors are damaged. If scorch marks are visible from outside, isolate the string before doing anything else and keep it isolated until the module is replaced."
+
+[anomaly_classes.pid]
+display_name = "Potential-induced degradation (PID)"
+description  = "Mild, patchy warming spread across many modules rather than a single point, typically strongest at one end of each string and towards the module frame. The difference is small — 2 °C to 8 °C — so it is recognised by the pattern across the array, not by any one module. The cause is a high voltage between the cells and the grounded frame driving a leakage current, worse in humid conditions. A thermal survey can only flag PID as suspected; it needs an electrical test or a repeat survey to confirm."
+remediation  = "Confirm before spending: an I-V curve trace or electroluminescence image on a sample of the flagged modules will show the characteristic low-voltage-end loss. If confirmed, install a PID-mitigation (offset) device at the inverter and review the system grounding; early-stage PID is often partly reversible once the voltage stress is removed. Re-survey the same strings in the following inspection to check the trend."
+
+[anomaly_classes.soiling]
+display_name = "Soiling / bird droppings"
+description  = "A small warm spot directly under a deposit on the glass — bird droppings, caked dust, leaves — 5 °C to 15 °C above the surrounding cells. The deposit shades part of a cell, which then heats while the rest of the string keeps driving current through it. The deposit is visible in the matching colour photograph."
+remediation  = "Include in the next scheduled cleaning. Clean per the module manufacturer's instructions (no abrasives, no high-pressure jets on the frame seals). If the warm spot is still present after cleaning, it is not soiling — treat it as a cell defect and re-inspect."
+
+[anomaly_classes.vegetation_shading]
+display_name = "Vegetation shading"
+description  = "A temperature pattern on the module that follows the shadow edge of grass, weeds or trees, differing from the unshaded cells by 5 °C to 15 °C, and matching visible vegetation in the colour photograph. This is not a module fault. Shaded cells produce less, and while the shadow is on them the string's current is forced through them, which is what makes the pattern show up."
+remediation  = "Cut back or remove the vegetation as part of routine grounds maintenance and re-check at the next inspection. Shading that returns every cycle at the same modules is worth fixing at the source, because repeated forced current through the same cells can cause a real cell defect over time."
+
+[anomaly_classes.glass_crack]
+display_name = "Glass crack / delamination"
+description  = "A diffuse, irregular warm patch that does not follow the cell grid, 3 °C to 12 °C above the surrounding module. Typical causes: mechanical damage to the front glass (impact, hail, handling) or moisture that has entered the laminate and begun to separate the layers. Cracks are usually visible in the colour photograph; delamination shows as milky or bubbled areas."
+remediation  = "Replace the module and record photographs and the serial number for a warranty claim. Cracked or delaminating modules let moisture reach live conductors, so they should not be left indefinitely. If corrosion or arcing marks are visible at the affected area, isolate the string until the module is replaced."
