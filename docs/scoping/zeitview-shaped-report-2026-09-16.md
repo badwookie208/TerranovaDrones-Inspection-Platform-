@@ -175,6 +175,43 @@ Not done, deliberately: the 43 % sortie-area figure (a one-off measurement,
 not a pipeline output) and the per-detection → per-location precision unit
 question (needs a human).
 
+## The two precision samples never disagreed (2026-09-16, evening)
+
+The field-technician agent built the blinded 100-crop re-adjudication queue
+the measurement review asked for — and found the test's premise false before
+it was run. Restrict the 2026-08-19 uniform-random-400 (29.5 % [25.2–34.2])
+to the holdout's OWN population definition and it reads **12.2 %
+[8.5–17.2]** against the holdout prefix's 12.3 %. Same reviewer, same
+verdicts; the entire gap is the population filter. The filter is one-sided:
+`holdout_v2` excludes `class_source == "inspector"` rows as "rows an
+operator created", but all 320 such rows on 087 are MODEL detections whose
+class an inspector changed, and **314 are confirmed, 0 rejected** — the
+exclusion removes real defects and no artifacts. Blinding and the crop-grid
+change moved precision by ~1 pp (fresh-blinded 11.3 % vs old-unblinded
+12.2 % on the matched population), so a 100-item paired re-look (±9 pp)
+cannot see anything. Scripts: `terranova-workbench/readj-100-2026-09-16/`
+(`reconcile.py` is the decisive one).
+
+⇒ **Census fix, arithmetic, no adjudication**: the holdout rate is a rate
+over the UNREVIEWED remainder, so `estimated real = confirmed + rate ×
+(locations − confirmed)`. The "confirmed floor" override is gone; the
+confirmed count is inside the estimate by construction. Block 087:
+342–843 (was 288–757) against 258 confirmed — ~×1.2, not the ×3 the
+re-adjudication was expected to show.
+
+The queue exists and is verified (`review_queue/queue.readj100-blinded-
+20260916.json`; blinding needed synthetic ids AND a null `module_id`,
+because the GUI re-attaches an old verdict by either key; there is no queue
+picker, so `swap_queue.py in/out` swaps `queue.json`; verdicts are moved out
+of `adjudications.json` by `extract_verdicts.py --apply` so they can never
+enter the holdout prefix). **Recommendation: do not spend 100 adjudication
+slots on it.** Spend them on a blinded re-look at previously CONFIRMED
+findings (the unmeasured floor under the customer's numbers; 150 were
+delivered on it) or on block 072's 1,622-item queue, still at 0.
+
+⏭️ Owner decision: redraw or re-scope the holdout population so
+`class_source == "inspector"` is not excluded one-sidedly (trainer arc).
+
 ## Still owed before the 087 re-issue goes out
 
 - **`customer.name` in `sites/permian-block087-2026-08-11/site.toml` is
