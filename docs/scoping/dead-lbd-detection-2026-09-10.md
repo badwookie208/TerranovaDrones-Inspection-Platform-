@@ -180,3 +180,41 @@ any Permian block.
   axis-aligned lat/lon rectangles and the positions are metre-grade non-RTK, so
   either the boxes under-cover the array or the placements drift. Worth a look
   before trusting the fractions above to more than one significant figure.
+
+## Update 2026-09-16 — re-measured on the re-detected block 072; the null was the artefact
+
+All three 072 sorties were re-detected 2026-09-15/16 on one stack. The
+outage set went 25 → 12 findings (13 ceased to be emitted: 9 of them 44–95 m
+OUTSIDE every as-built zone, i.e. off-plan; LBD01 ×2, LBD04 and LBD15 lost
+one in-zone finding each; LBD12 lost its only finding to a 0.15 m boundary
+flip). Every surviving record shrank a uniform ~12 % in
+`affected_module_count` (crop grid `None` → `cropgrid-1.2.0+dims:1.130x2.280`).
+**Not one confirmed-dead-zone record was lost** (4 of 4 vs 8 of 21 elsewhere,
+Fisher one-sided p = 0.039): the re-detect preferentially deleted findings
+AWAY from the electrically confirmed circuits.
+
+The ranking still puts LBD08 and LBD06 first and second (16.8 % / 16.2 %,
+then LBD07 at 5.8 %); the separation IMPROVED, 2.22× → 2.78×. Yet
+`test_the_result_would_be_unlikely_by_chance` failed, 0.067 vs 0.05 — because
+its null was `1/C(k, 2)` with **k = zones that carry a finding**, which is the
+detector's false-positive count. At `lbd_zones.assign`'s own `inside` bar the
+new run ranks ONLY the two confirmed zones (k = 2) and that formula returns
+P = 1.00 on a flawless result. **The statistic was anti-monotone in detector
+quality.**
+
+Fixed in the test, not the bar: the denominator is the as-built zones the
+sorties IMAGED (15 of 15, ≥ 1 anomaly of any class each), a zone with no
+outage finding scores 0 and counts, and the exact pair permutation on the
+flagged fraction gives **P = 1/105 = 0.0095 on both the August and the
+re-detected analyses**. Separation is measured against the best HEALTHY
+zone, so a third genuinely dead circuit cannot fail it. Scripts:
+`terranova-workbench/dead-lbd-remeasure-2026-09-16/`.
+
+⚠️ Consequences outside the test: the 072 punch-list money now tracks the
+count exactly (−52 % on findings, modules, kW and $ alike — the `ship.py`
+alignment holding); the $24,663 under-reporting figure above was computed on
+the OLD outage set and must be recomputed before it is quoted; 3 findings
+($1,187) still print `(unaddressed)` 44–95 m outside every zone; and whether
+the four vanished in-zone findings were real outages is unknowable until
+072's 1,622-item queue (0 adjudicated) is worked — 4 crops would settle it.
+

@@ -43,7 +43,6 @@ that data is absent, which is every CI runner.
 
 import collections
 import json
-import math
 import pathlib
 import tomllib
 
@@ -68,8 +67,7 @@ def _truth() -> set:
     return set(cfg.get("ground_truth", {}).get("confirmed_dead_zones", []))
 
 
-def _ranked() -> list:
-    """[(fraction_of_zone_flagged, zone_name)], descending."""
+def _zone_of_factory():
     zs = _zones()
 
     def zone_of(lat, lon):
@@ -78,24 +76,83 @@ def _ranked() -> list:
                     and z["lon_west"] <= lon <= z["lon_east"]):
                 return z["name"]
         return None
+    return zone_of
 
-    mods: collections.Counter = collections.Counter()
+
+def _anomalies():
     for seg in _SEGS:
         ap = pathlib.Path("sites") / seg / "analysis" / "anomalies.json"
         if not ap.is_file():
             continue
-        for a in json.loads(ap.read_text(encoding="utf-8")):
-            if a.get("class_slug") not in ("module_outage", "string_outage"):
-                continue
-            if a.get("withheld_from_deliverable"):
-                continue
-            zn = zone_of(a.get("lat") or 0.0, a.get("lon") or 0.0)
-            if zn:
-                mods[zn] += a.get("affected_module_count") or 0
+        yield from json.loads(ap.read_text(encoding="utf-8"))
 
-    cap = {z["name"]: z.get("modules") or 0 for z in zs}
-    return sorted(((mods[n] / cap[n], n)
-                   for n in cap if cap[n] and mods[n]), reverse=True)
+
+def _zone_modules_flagged() -> collections.Counter:
+    """Outage modules per as-built zone, from the deliverable outage findings."""
+    zone_of = _zone_of_factory()
+    mods: collections.Counter = collections.Counter()
+    for a in _anomalies():
+        if a.get("class_slug") not in ("module_outage", "string_outage"):
+            continue
+        if a.get("withheld_from_deliverable"):
+            continue
+        zn = zone_of(a.get("lat") or 0.0, a.get("lon") or 0.0)
+        if zn:
+            mods[zn] += a.get("affected_module_count") or 0
+    return mods
+
+
+def _cap() -> dict:
+    return {z["name"]: z.get("modules") or 0 for z in _zones()}
+
+
+def _imaged_zones() -> set:
+    """As-built zones the sorties actually flew: at least one anomaly of ANY
+    class inside the zone.
+
+    ⛔ NOT the zones that carry an outage finding. That set shrinks when the
+    detector stops emitting FALSE POSITIVES, so a null of 1/C(len(ranked), 2)
+    gets WORSE as the detector gets BETTER. Measured 2026-09-16: the re-detect
+    deleted nine off-plan outage records, the ranked-zone count fell 10 -> 6,
+    and that P rose 0.022 -> 0.067 while the #2-to-#3 separation IMPROVED from
+    2.22x to 2.78x. At `lbd_zones.assign`'s own `inside` bar the new run ranks
+    ONLY the two confirmed zones, k = 2, and the old formula returned P = 1.00
+    on a flawless result.
+
+    Every zone that was imaged was at risk of ranking. That is the denominator.
+    """
+    zone_of = _zone_of_factory()
+    seen = set()
+    for a in _anomalies():
+        zn = zone_of(a.get("lat") or 0.0, a.get("lon") or 0.0)
+        if zn:
+            seen.add(zn)
+    return seen
+
+
+def _fractions() -> dict:
+    """{zone: outage modules / as-built modules} over the IMAGED zones; a
+    zone with no outage finding scores 0.0 and counts."""
+    mods, cap = _zone_modules_flagged(), _cap()
+    return {n: (mods.get(n, 0) / cap[n]) for n in sorted(_imaged_zones()) if cap.get(n)}
+
+
+def _ranked() -> list:
+    """[(fraction_of_zone_flagged, zone_name)], descending, zones with a finding."""
+    return sorted(((f, n) for n, f in _fractions().items() if f > 0), reverse=True)
+
+
+def _p_zone_identity_uninformative() -> float:
+    """P(both confirmed circuits score at least the LOWER of the two) under the
+    null that zone identity carries no information — the two dead circuits are
+    a uniformly random PAIR of the imaged as-built zones. Exact over all
+    C(k, 2) pairs. Monotone in the right direction: deleting a false positive
+    can only remove a qualifying pair, never add one."""
+    import itertools
+    frac = _fractions()
+    obs = min(frac[n] for n in _truth())
+    pairs = list(itertools.combinations(sorted(frac), 2))
+    return sum(1 for a, b in pairs if min(frac[a], frac[b]) >= obs) / len(pairs)
 
 
 # --------------------------------------------------------------------------
@@ -130,7 +187,9 @@ def test_both_dead_zones_rank_top_two():
     """⭐ THE RESULT. No ortho, no new model — the as-built zones plus findings
     already on disk."""
     ranked = _ranked()
-    assert len(ranked) >= 5, "too few zones carry findings to rank meaningfully"
+    assert len(_imaged_zones()) >= 10, (
+        "only %d as-built zones were imaged; the sorties do not cover enough "
+        "of the block to rank" % len(_imaged_zones()))
     top = {n for _, n in ranked[:2]}
     assert top == _truth(), (
         "ranked top-2 %s, confirmed dead %s" % (sorted(top), sorted(_truth())))
@@ -138,23 +197,40 @@ def test_both_dead_zones_rank_top_two():
 
 @_needs_072
 def test_the_separation_is_not_marginal():
-    """A 2.2x drop from the last confirmed zone to the first healthy one. If
-    this narrows, the ranking is no longer doing the work and a threshold set
-    from it would start admitting healthy circuits."""
-    ranked = _ranked()
-    assert ranked[1][0] >= 2.0 * ranked[2][0], (
-        "gap collapsed: #2 %.3f vs #3 %.3f" % (ranked[1][0], ranked[2][0]))
+    """A 2.2x drop (2.78x on the 2026-09-16 re-detect) from the lower confirmed
+    zone to the best HEALTHY one. If this narrows, the ranking is no longer
+    doing the work and a threshold set from it would start admitting healthy
+    circuits. Compared against the best non-confirmed zone, not `ranked[2]`:
+    a third genuinely dead circuit must not fail this for the wrong reason."""
+    frac = _fractions()
+    lower_confirmed = min(frac[n] for n in _truth())
+    best_healthy = max(f for n, f in frac.items() if n not in _truth())
+    assert lower_confirmed >= 2.0 * best_healthy, (
+        "gap collapsed: lower confirmed %.3f vs best healthy %.3f"
+        % (lower_confirmed, best_healthy))
 
 
 @_needs_072
 def test_the_result_would_be_unlikely_by_chance():
-    """⛔ THE HONEST BOUND, kept as a test so it is not quoted as more. Under a
-    random-ranking null P(both in top 2) = 1/C(k,2). With k = 10 that is 0.022 —
-    real, and one site with TWO positives. It cannot estimate recall, cannot
+    """⛔ THE HONEST BOUND, kept as a test so it is not quoted as more.
+
+    Under the null that zone identity is uninformative — the two dead
+    circuits are a random pair of the 15 imaged as-built zones — the exact
+    permutation P is 1/C(15,2) = 0.0095 on BOTH the August analysis and the
+    2026-09-16 re-detect (measured; the old 1/C(k_ranked, 2) statistic gave
+    0.022 then 0.067 because its denominator was the detector's false-positive
+    count). It fails the moment two healthy circuits become as conspicuous as
+    the weaker confirmed one: 0 such zones -> 0.0095, 1 -> 0.029, 2 -> 0.057.
+
+    Still one site with TWO positives. It cannot estimate recall, cannot
     estimate precision, and must not be used to SET a threshold."""
-    ranked = _ranked()
-    p = 1.0 / math.comb(len(ranked), 2)
-    assert p < 0.05, "only %d ranked zones; the result is not distinguishable from chance" % len(ranked)
+    p = _p_zone_identity_uninformative()
+    frac = _fractions()
+    obs = min(frac[n] for n in _truth())
+    n_reach = sum(1 for n, f in frac.items() if n not in _truth() and f >= obs)
+    assert p < 0.05, (
+        "P = %.4f: %d of the %d imaged as-built zones reach the lower confirmed "
+        "circuit's flagged fraction" % (p, n_reach, len(frac)))
     assert len(_truth()) == 2, (
         "the power statement above assumes exactly two positives")
 
