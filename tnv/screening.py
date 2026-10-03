@@ -90,6 +90,13 @@ DELIVERABLE_STAGES: frozenset = frozenset({"candidate", "shadow", "prod"})
 #: Fields that would turn a triage list into a loss estimate or a census. Checked
 #: by NAME across every outbound row: the pipeline populates these by default, so
 #: the safe state has to be actively enforced.
+#:
+#: ⚠️ 2026-09-16: the PDF now prints census COUNTS (owner decision; see
+#: docs/scoping/zeitview-shaped-report-2026-09-16.md). That does not loosen
+#: this gate: a count is still forbidden ON A ROW, where it would ride out
+#: without its qualifiers. Aggregate counts come only from tnv/census.py,
+#: which cannot hand a template a number without the sentences that go with
+#: it. The money fields stay forbidden everywhere.
 FORBIDDEN_FIELDS: tuple = (
     "annual_loss_usd",
     "annual_revenue_loss_usd",
@@ -983,10 +990,20 @@ def render_screening_report(
         "",
         "## What this is NOT",
         "",
-        "This is **not a complete list of the defects on this site**, and no",
-        "total is stated anywhere in this document. It reports what was found",
-        "and verified, not everything that exists. It carries no estimate of",
-        "energy or revenue loss.",
+        "This is **not a complete list of the defects on this site**. It reports",
+        "what was found and verified, not everything that exists. It carries no",
+        "estimate of energy or revenue loss.",
+        "",
+        # 🔴 CHANGED 2026-09-16 (owner decision, docs/scoping/zeitview-shaped-
+        # report-2026-09-16.md). This paragraph used to say "no total is stated
+        # anywhere in this document". The PDF now prints census counts of
+        # detector output, produced ONLY by tnv/census.py and printed only with
+        # that module's qualifiers. This markdown is a build artefact, and it
+        # must not contradict the PDF beside it.
+        "Any total printed in the PDF is a count of modules the detector",
+        "flagged plus the modules an inspector confirmed, and is qualified as",
+        "such where it appears; it is not a defect census, because the",
+        "detector's recall is not measured.",
         "",
         f"Entries below: {len(entries)} (a review depth chosen for this",
         f"inspection, from {reviewed_count} findings examined).",
@@ -1076,11 +1093,20 @@ def write_screening_export(
     not_looked_for: Sequence[str],
     present_but_not_screened: Sequence[str],
     reviewed_count: int,
+    site_cfg: Optional[dict] = None,
+    detections: Optional[dict] = None,
+    census=None,
 ) -> Path:
     """Write the screening report under ``deliverable_unpublishable/screening/``.
 
     Returns the directory written. Raises :class:`ScreeningClaimError` rather
     than writing anything if a forbidden field reaches an outbound row.
+
+    ``site_cfg``, ``detections`` and ``census`` feed the PDF (the document a
+    customer opens, rendered by :mod:`tnv.screening_document`). When
+    ``census`` is None it is computed from the site's analysis; when the
+    site has no analysis on disk (unit tests, a hand-built bundle) the counts
+    fall back to the confirmed entries alone and the document says so.
     """
     from dataclasses import asdict
 
@@ -1174,10 +1200,32 @@ def write_screening_export(
     # utility: most recipients see raw `![...](images/...)` syntax and the
     # crops -- the entire evidentiary basis of every finding -- do not render.
     # The first bundle sent to a customer went out in exactly that form.
+    #
+    # ⭐ 2026-09-16: the PDF is now the structured document the customer asked
+    # for (cover, terms, contents, summary with counts, definitions, class
+    # cards, list), rendered by tnv.screening_document from the SAME gated
+    # entries plus a Census. The markdown above stays as a build artefact and
+    # as the freshness reference `--package` checks the PDF against.
+    # ⛔ The INPUTS to the document are resolved OUTSIDE the try below. A
+    # census that cannot be computed, a class with no customer copy, an
+    # unreadable site.toml are not "no browser" — they are refusals, and the
+    # first cut of this block caught them all as "markdown bundle intact".
+    from tnv.screening_document import (render_screening_document,
+                                        provenance_for)
+
+    cfg = site_cfg if site_cfg is not None else _site_cfg_or_minimal(
+        Path(site_dir), site_name=site_name, flight_date=flight_date)
+    if census is None:
+        census = _census_or_confirmed_only(Path(site_dir), entries)
+    provenance = provenance_for(Path(site_dir), entries)
     try:
-        if write_screening_pdf(
-                out, title=f"Thermal screening — {site_name}",
-                site_name=site_name, flight_date=flight_date) is None:
+        if render_screening_document(
+                out, entries=entries, census=census, site_cfg=cfg,
+                site_dir=Path(site_dir), not_looked_for=not_looked_for,
+                present_but_not_screened=present_but_not_screened,
+                reviewed_count=reviewed_count,
+                provenance=provenance,
+                detections=detections) is None:
             logger.warning(
                 "screening export: no PDF was produced. The markdown bundle is "
                 "complete, but DO NOT SEND IT AS-IS — the crops will not "
@@ -1191,7 +1239,16 @@ def write_screening_export(
         # previous PDF. Swallowing it is what let a stale PDF sit on disk
         # looking finished, and the CLI then printed "wrote ..." and exited 0.
         raise
-    except Exception:  # pragma: no cover - never lose the bundle over a PDF
+    except (FileNotFoundError, RuntimeError, OSError):
+        # A missing or failing BROWSER must not cost the operator a complete
+        # markdown bundle. Anything else — a refused render, a template
+        # error, a missing class card — propagates: those are defects in the
+        # document, not in the machine, and a bundle that quietly lacks its
+        # PDF over one of them reads as "no Edge here" to the next reader.
+        from tnv.screening_document import RenderRefused
+        exc = sys.exc_info()[1]
+        if isinstance(exc, RenderRefused):
+            raise
         logger.warning("screening PDF render failed; markdown bundle intact",
                        exc_info=True)
 
@@ -1203,13 +1260,18 @@ def write_screening_export(
         "different artefact making narrower claims, and it is deliverable.\n\n"
         "What it claims:\n"
         "  - every listed finding was confirmed by a human inspector;\n"
-        "  - the ordering is informative (measured on a random hold-out).\n\n"
+        "  - the ordering is informative (measured on a random hold-out);\n"
+        "  - the counts pages are the detector's output plus the confirmed\n"
+        "    modules, by class and tier, printed WITH the sentences\n"
+        "    tnv/census.py attaches (unreviewed model output; recall\n"
+        "    unmeasured; the tolerance band the count moves across).\n\n"
         "What it does NOT claim:\n"
-        "  - completeness. It is not a census, and states no total;\n"
+        "  - completeness. It is not a defect census; recall is not measured;\n"
         "  - any energy or revenue loss figure;\n"
         "  - that the listed items are the site's worst faults. They are the\n"
         "    highest-ranked entries in a list the detector was able to produce.\n\n"
-        "See docs/scoping/screening-product-2026-08-22.md (D-SP1, D-SP2).\n",
+        "See docs/scoping/screening-product-2026-08-22.md (D-SP1, D-SP2) and\n"
+        "docs/scoping/zeitview-shaped-report-2026-09-16.md (the counts decision).\n",
         encoding="utf-8",
     )
 
@@ -1230,6 +1292,33 @@ def write_screening_export(
     (out / ENTRIES_FILENAME).write_text(
         json.dumps({"entries": rows}, indent=2), encoding="utf-8")
     return out
+
+
+def _site_cfg_or_minimal(site_dir: Path, *, site_name: str,
+                         flight_date: str) -> dict:
+    """`site.toml` when the bundle sits in a real site, else the two facts
+    the caller already supplied. Never a placeholder customer name."""
+    p = site_dir / "site.toml"
+    if p.is_file():
+        try:
+            import tomllib
+            with open(p, "rb") as f:
+                return tomllib.load(f)
+        except (OSError, ValueError):
+            logger.warning("could not read %s; rendering with minimal site "
+                           "facts", p, exc_info=True)
+    return {"site": {"name": site_name, "short_id": site_dir.name},
+            "flight": {"date": flight_date}, "customer": {}}
+
+
+def _census_or_confirmed_only(site_dir: Path, entries: Sequence[ScreeningEntry]):
+    """The site's census, or — when there is no analysis on disk — counts of
+    the confirmed entries alone, saying so. Never silently empty."""
+    from tnv.census import compute_census, census_from_entries
+
+    if (site_dir / "analysis" / "anomalies.json").is_file():
+        return compute_census(site_dir)
+    return census_from_entries(entries)
 
 
 __all__ = [
@@ -1889,8 +1978,10 @@ def package_screening_pdf(site_dir: "str | Path", *,
         "source": str(pdf.relative_to(site_dir)).replace("\\", "/"),
         # ⚠️ Named so a reader knows what this file is NOT. The bundle it
         # came from is not cleared for delivery; this one artefact is.
-        "claim": ("human-confirmed screening list; no total and no loss "
-                  "estimate. Not a complete list of site defects."),
+        "claim": ("human-confirmed screening list with census counts of "
+                  "detector output, qualified as unreviewed model output with "
+                  "unmeasured recall; no loss estimate. Not a complete list "
+                  "of site defects."),
     }
     (outbox / "manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8")
@@ -2182,7 +2273,7 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
 
     try:
         out = _write_export(site_dir, entries, site_cfg, classes, anomalies,
-                            adjudications)
+                            adjudications, detections=detections)
     except StalePdfError as exc:
         # Exit non-zero with the operator's next action, not a traceback. The
         # old behaviour printed "wrote ..." and exited 0 over a bundle whose
@@ -2194,7 +2285,7 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
 
 
 def _write_export(site_dir, entries, site_cfg, classes, anomalies,
-                  adjudications):
+                  adjudications, detections=None):
     return write_screening_export(
         site_dir, entries,
         site_name=str(site_cfg.get("site", {}).get("name")
@@ -2207,6 +2298,8 @@ def _write_export(site_dir, entries, site_cfg, classes, anomalies,
         # adjudicated subset measures the former and is routinely misread as the
         # latter.
         reviewed_count=len(adjudications),
+        site_cfg=site_cfg,
+        detections=detections,
     )
 
 

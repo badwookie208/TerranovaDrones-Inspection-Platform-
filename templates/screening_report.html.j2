@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ doc.title }}</title>
+<style>
+{#- ⚠️ VERIFIED against headless Edge on this box (2026-09-16), not assumed:
+    - named pages (`page: cards` → `@page cards { size: letter landscape }`)
+      DO work, and the following portrait page recovers;
+    - `target-counter()` DOES NOT render (an empty string, silently), which
+      is why the contents page numbers come from a second pass in
+      `tnv/screening_document.py` and not from CSS;
+    - `string-set` / `content: string(x)` DOES NOT render (see
+      screening_pdf.py). The running header text is therefore a literal,
+      escaped by the `css_str` filter. #}
+:root{
+  --ink:#16191d; --ink-2:#454b53; --ink-3:#7b828b;
+  --rule:#d7d3cb; --rule-hair:#e8e5df;
+  --panel:#f5f3ee; --panel-edge:#e2ded5;
+  --accent:#0e3b46; --accent-tint:#e6eef0;
+  --flag:#8a5300; --flag-tint:#fbf2e0; --flag-edge:#e3c98a; --flag-ink:#4a3510;
+  --t1:#8a2a1b; --t1-tint:#f8e9e5;
+  --t2:#8a5300; --t2-tint:#fbf2e0;
+  --t3:#3f5f6b; --t3-tint:#e9eff1;
+  --sp-1:1.5mm; --sp-2:3mm; --sp-3:5mm; --sp-4:8mm; --sp-5:13mm;
+  --font-display:"Bahnschrift","DIN Alternate","Franklin Gothic Medium","Segoe UI",sans-serif;
+  --font-body:Cambria,Constantia,Georgia,"Times New Roman",serif;
+  --font-data:"Cascadia Mono",Consolas,"Lucida Console",monospace;
+  --t-micro:6.6pt; --t-data:8.4pt; --t-small:8.6pt; --t-body:9.8pt;
+  --t-lead:11.5pt; --t-h3:13pt; --t-h2:10pt; --t-h1:16pt; --t-rank:15pt; --t-dt:19pt;
+  --t-display:30pt;
+  --meta:74mm;
+}
+@page{
+  size:letter; margin:17mm 16mm 16mm;
+  @top-left{content:"{{ hdr.left|css_str }}"; font:400 7.2pt/1 var(--font-display);
+            letter-spacing:.06em; color:#7b828b;}
+  @top-right{content:"{{ hdr.right|css_str }}"; font:400 7.2pt/1 var(--font-display);
+             letter-spacing:.06em; color:#7b828b;}
+  @bottom-left{content:"{{ hdr.foot|css_str }}"; font:400 7.2pt/1 var(--font-display);
+               letter-spacing:.06em; color:#9aa1a9;}
+  @bottom-right{content:counter(page) " / " counter(pages);
+                font:600 7.2pt/1 var(--font-data); color:#7b828b;}
+}
+@page:first{ margin:0; @top-left{content:""} @top-right{content:""}
+             @bottom-left{content:""} @bottom-right{content:""} }
+@page cards{ size:letter landscape; margin:14mm 16mm 14mm; }
+
+*{box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
+html,body{margin:0; padding:0;}
+body{font:400 var(--t-body)/1.55 var(--font-body); color:var(--ink); orphans:3; widows:3;}
+p,li{margin:0 0 var(--sp-2); hyphens:none;}
+strong{font-weight:700;}
+code,.mono{font:var(--t-data)/1.4 var(--font-data); font-variant-numeric:tabular-nums;}
+.pgmark{position:absolute; left:0; top:0; font-size:1pt; line-height:1; color:#ffffff;}
+.num{font-variant-numeric:tabular-nums; text-align:right;}
+
+/* ---- section scaffolding ---- */
+section.page{break-before:page; page-break-before:always; position:relative;}
+section.page.cards{page:cards;}
+h1{font:700 var(--t-h1)/1.15 var(--font-display); letter-spacing:.10em; text-transform:uppercase;
+   color:var(--accent); margin:0 0 var(--sp-3); padding-bottom:var(--sp-1);
+   border-bottom:.5mm solid var(--accent); break-after:avoid;}
+h2{font:700 var(--t-h2)/1.2 var(--font-display); letter-spacing:.13em; text-transform:uppercase;
+   color:var(--accent); margin:var(--sp-4) 0 var(--sp-2); padding-bottom:var(--sp-1);
+   border-bottom:.35mm solid var(--rule); break-after:avoid;}
+h3{font:600 var(--t-h3)/1.15 var(--font-display); color:var(--ink); margin:var(--sp-3) 0 var(--sp-1);
+   break-after:avoid;}
+.prose{max-width:150mm;}
+.lead{font:400 var(--t-lead)/1.5 var(--font-body);}
+.standfirst{border-left:1.6mm solid var(--accent); padding:var(--sp-2) 0 var(--sp-2) var(--sp-3);
+            max-width:150mm; font:400 var(--t-lead)/1.5 var(--font-body); margin:var(--sp-3) 0;}
+ul.dash{list-style:none; margin:0 0 var(--sp-3); padding:0;}
+ul.dash li{position:relative; padding-left:var(--sp-3); font-size:var(--t-small); margin-bottom:var(--sp-1);}
+ul.dash li::before{content:""; position:absolute; left:0; top:1.75mm; width:2.4mm; height:.35mm; background:var(--accent);}
+ul.dash.two{columns:2; column-gap:var(--sp-5);}
+ul.dash.two li{break-inside:avoid;}
+
+/* ---- cover ---- */
+.cover{height:279.4mm; padding:22mm 20mm 16mm; display:flex; flex-direction:column; background:var(--panel);}
+.cover .brandrow{display:flex; align-items:center; justify-content:space-between; margin-bottom:var(--sp-5);}
+.cover .brandrow img{height:16mm; width:auto; display:block;}
+.cover .kicker{font:600 8pt/1 var(--font-display); letter-spacing:.22em; text-transform:uppercase; color:var(--accent);}
+.cover h1{font:700 var(--t-display)/1.04 var(--font-display); letter-spacing:-.012em; color:var(--ink);
+          margin:0 0 var(--sp-3); border:0; padding:0; text-transform:none; max-width:160mm;}
+.cover .sub{font:400 13pt/1.3 var(--font-body); color:var(--ink-2); margin:0 0 var(--sp-4);}
+.cover .aerial{width:100%; height:78mm; object-fit:cover; display:block; border:.3mm solid var(--ink-3); margin:0 0 var(--sp-4);}
+.cover .facts{display:grid; grid-template-columns:38mm 1fr 38mm 1fr; gap:var(--sp-2) var(--sp-3); max-width:176mm; align-items:baseline;}
+.cover .facts dt{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3);}
+.cover .facts dd{margin:0; font:400 10.5pt/1.3 var(--font-body); color:var(--ink);}
+.cover .facts dd.mono{font:9.2pt/1.4 var(--font-data);}
+.cover .foot{margin-top:auto; display:flex; justify-content:space-between; align-items:flex-end;
+             border-top:.35mm solid var(--rule); padding-top:var(--sp-2);
+             font:400 7.6pt/1.3 var(--font-display); letter-spacing:.08em; text-transform:uppercase; color:var(--ink-3);}
+.cover .foot img{height:10mm; width:auto;}
+
+/* ---- terms ---- */
+.terms-meta{display:grid; grid-template-columns:34mm 1fr; gap:var(--sp-1) var(--sp-3); max-width:150mm;
+            margin:0 0 var(--sp-4); padding:var(--sp-2) var(--sp-3); background:var(--panel); border:.25mm solid var(--panel-edge);}
+.terms-meta dt{font:600 var(--t-micro)/1.6 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3);}
+.terms-meta dd{margin:0; font-size:var(--t-small); line-height:1.6;}
+.terms h2{margin-top:var(--sp-3);}
+.terms p,.terms li{font-size:var(--t-small);}
+
+/* ---- contents ---- */
+.toc{list-style:none; margin:0; padding:0; max-width:150mm;}
+.toc li{display:flex; align-items:baseline; gap:var(--sp-2); font-size:var(--t-body); margin-bottom:var(--sp-1);}
+.toc li .t{white-space:nowrap;}
+.toc li .dots{flex:1; border-bottom:.25mm dotted var(--ink-3); transform:translateY(-1mm);}
+.toc li .n{font:600 var(--t-data)/1 var(--font-data); color:var(--ink-2); min-width:6mm; text-align:right;}
+.toc li.sub{padding-left:var(--sp-4); font-size:var(--t-small);}
+
+/* ---- tables ---- */
+table.data{border-collapse:collapse; width:100%; margin:var(--sp-2) 0 var(--sp-4); font-size:var(--t-small);
+           font-variant-numeric:tabular-nums; break-inside:auto;}
+table.data th,table.data td{padding:1.4mm 2.2mm; border-bottom:.2mm solid var(--rule-hair); vertical-align:top; text-align:left;}
+table.data thead th{font:600 var(--t-micro)/1.3 var(--font-display); letter-spacing:.12em; text-transform:uppercase;
+                    color:var(--ink-2); background:var(--panel); border-bottom:.35mm solid var(--rule);}
+table.data th.num,table.data td.num{text-align:right;}
+table.data.keep{break-inside:avoid; page-break-inside:avoid;}
+table.data tr.group td{font:600 var(--t-small)/1.3 var(--font-display); color:var(--ink); background:var(--accent-tint);
+                       border-top:.3mm solid var(--rule);}
+table.data tr.sub td:first-child{padding-left:6mm; font-style:italic; color:var(--ink-2);}
+table.data tr.total td{font-weight:700; border-top:.35mm solid var(--ink); border-bottom:0;}
+table.data tr.aside td{color:var(--ink-2); font-size:var(--t-data); border-top:.2mm solid var(--rule); background:var(--panel);}
+table.data .thsub{display:block; font-weight:400; letter-spacing:.04em; text-transform:none; color:var(--ink-3);}
+table.data tr.subtotal td{font-weight:600; background:var(--panel);}
+table.data td.tier{white-space:nowrap;}
+.pill{display:inline-block; font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.10em; text-transform:uppercase;
+      padding:.9mm 1.6mm; border-radius:.6mm; border:.25mm solid; white-space:nowrap;}
+.pill.t1{color:var(--t1); background:var(--t1-tint); border-color:var(--t1);}
+.pill.t2{color:var(--t2); background:var(--t2-tint); border-color:var(--t2);}
+.pill.t3{color:var(--t3); background:var(--t3-tint); border-color:var(--t3);}
+.note{font-size:var(--t-small); color:var(--ink-2); max-width:150mm;}
+.qualifiers{background:var(--flag-tint); border-left:.9mm solid var(--flag); padding:var(--sp-2) var(--sp-3);
+            margin:var(--sp-3) 0; max-width:150mm;}
+.qualifiers b{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.13em; text-transform:uppercase; color:var(--flag);
+              display:block; margin-bottom:1mm;}
+.qualifiers p{font:400 8.4pt/1.42 var(--font-body); color:var(--flag-ink); margin:0 0 1.2mm;}
+.kpis{display:grid; grid-template-columns:repeat(3,1fr); gap:var(--sp-3); margin:var(--sp-3) 0 var(--sp-4); max-width:176mm;}
+.kpi{border-top:.5mm solid var(--accent); padding-top:var(--sp-2);}
+.kpi .v{font:700 20pt/1 var(--font-display); color:var(--ink); font-variant-numeric:tabular-nums; letter-spacing:-.01em;}
+.kpi .v .u{font-size:9pt; font-weight:400; color:var(--ink-2); margin-left:1mm;}
+.kpi .l{font:600 var(--t-micro)/1.3 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3); margin-top:1.2mm;}
+.kpi .s{font-size:7.6pt; color:var(--ink-2); margin-top:.8mm;}
+
+/* ---- definitions ---- */
+.tierdef{display:grid; grid-template-columns:40mm 1fr; gap:var(--sp-2) var(--sp-3); max-width:176mm; margin:0 0 var(--sp-3);}
+.tierdef .k{font:600 var(--t-small)/1.35 var(--font-display); color:var(--ink);}
+.tierdef .d{font-size:var(--t-small); line-height:1.5;}
+.gloss{display:grid; grid-template-columns:40mm 1fr; gap:var(--sp-1) var(--sp-3); max-width:176mm; margin:0;}
+.gloss dt{font:600 var(--t-small)/1.45 var(--font-display); color:var(--ink);}
+.gloss dd{margin:0; font-size:var(--t-small); line-height:1.45;}
+
+/* ---- class cards (landscape) ---- */
+.card{display:grid; grid-template-columns:70mm 1fr; column-gap:var(--sp-4); row-gap:var(--sp-2);
+      grid-template-areas:"hd hd" "img body"; break-inside:avoid; page-break-inside:avoid;
+      border-top:.5mm solid var(--ink); padding:var(--sp-2) 0 var(--sp-3); margin:0 0 var(--sp-4);}
+.card .hd{grid-area:hd; display:flex; align-items:baseline; gap:var(--sp-3); border-bottom:.25mm solid var(--rule-hair); padding-bottom:var(--sp-1);}
+.card .hd .name{font:600 var(--t-h3)/1.1 var(--font-display);}
+.card .hd .count{font:400 var(--t-small)/1 var(--font-body); color:var(--ink-2);}
+.card .hd .tok{font:400 var(--t-micro)/1 var(--font-data); color:var(--ink-3); margin-left:auto;}
+.card .img{grid-area:img;}
+.card .img .pair{display:grid; grid-template-columns:1fr 1fr; gap:var(--sp-1);}
+.card .img img{display:block; width:100%; height:auto; border:.3mm solid var(--ink-3);}
+.card .img figcaption{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3); padding-top:1mm;}
+.card .img .temps{display:grid; grid-template-columns:repeat(3,1fr); gap:var(--sp-1); margin-top:var(--sp-2);}
+.card .img .temps div{border-top:.3mm solid var(--rule); padding-top:1mm;}
+.card .img .temps .v{font:600 10.5pt/1 var(--font-display); font-variant-numeric:tabular-nums;}
+.card .img .temps .l{font:600 var(--t-micro)/1.3 var(--font-display); letter-spacing:.14em; text-transform:uppercase; color:var(--ink-3);}
+.card .img .noex{font-size:var(--t-small); font-style:italic; color:var(--ink-2); border:.3mm dashed var(--rule); padding:var(--sp-3); text-align:center;}
+.card .body{grid-area:body;}
+.card .body dl{margin:0; display:grid; grid-template-columns:42mm 1fr; gap:var(--sp-1) var(--sp-3);}
+.card .body dt{font:600 var(--t-micro)/1.6 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3); border-bottom:.2mm solid var(--rule-hair);}
+.card .body dd{margin:0; font-size:var(--t-small); line-height:1.45; border-bottom:.2mm solid var(--rule-hair); padding-bottom:1mm;}
+
+/* ---- location ---- */
+.legend{display:grid; grid-template-columns:repeat(2,1fr); gap:var(--sp-2) var(--sp-4); max-width:176mm; font-size:var(--t-small);}
+.legend .sw{display:inline-block; width:3.2mm; height:3.2mm; border-radius:50%; vertical-align:-.6mm; margin-right:1.6mm; border:.25mm solid var(--ink);}
+.mapfig{margin:var(--sp-3) 0; break-inside:avoid;}
+.mapfig img,.mapfig svg{width:100%; height:auto; display:block; border:.3mm solid var(--ink-3);}
+.mapfig figcaption{font-size:var(--t-small); color:var(--ink-2); margin-top:1.2mm;}
+
+/* ---- findings (layout carried over unchanged from screening_pdf.py) ---- */
+.finding{display:grid; grid-template-columns:var(--meta) 1fr; grid-template-areas:"hd hd" "meta crops" "note note";
+  column-gap:var(--sp-3); row-gap:var(--sp-2); break-inside:avoid; page-break-inside:avoid;
+  border-top:.5mm solid var(--ink); border-left:1.6mm solid var(--ink-3);
+  padding:var(--sp-2) 0 var(--sp-3) var(--sp-3); margin:0 0 var(--sp-3);}
+.finding.flagged{border-left-color:var(--flag);}
+.f-head{grid-area:hd; display:flex; align-items:baseline; gap:var(--sp-2); border-bottom:.25mm solid var(--rule-hair); padding-bottom:var(--sp-1);}
+.f-rank{font:700 var(--t-rank)/1 var(--font-data); color:var(--accent); font-variant-numeric:tabular-nums; letter-spacing:-.02em;}
+.f-class{font:600 var(--t-h3)/1.1 var(--font-display); color:var(--ink);}
+.f-token{font:400 var(--t-micro)/1 var(--font-data); color:var(--ink-3); margin-left:auto;}
+.f-flag{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.13em; text-transform:uppercase; color:var(--flag);
+        background:var(--flag-tint); border:.25mm solid var(--flag-edge); padding:.9mm 1.6mm; border-radius:.6mm; white-space:nowrap;}
+.f-meta{grid-area:meta; margin:0;}
+.f-meta .row{margin-bottom:var(--sp-1);}
+.f-pb{display:block; font:var(--t-micro)/1.4 var(--font-data); color:var(--ink-3); margin-top:.6mm;}
+.f-meta dt{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3); margin-bottom:.7mm;}
+.f-meta dd{margin:0; font-size:var(--t-small); line-height:1.35; color:var(--ink);}
+.f-meta dd.mono{font:var(--t-data)/1.4 var(--font-data); font-variant-numeric:tabular-nums;}
+.f-dt{font:600 var(--t-dt)/1 var(--font-display); letter-spacing:-.01em; font-variant-numeric:tabular-nums;}
+.f-dt .u{font-size:10pt; font-weight:400; color:var(--ink-2); margin-left:.6mm;}
+.finding.flagged .f-dt{color:var(--flag); border-bottom:.4mm dotted var(--flag); display:inline-block; padding-bottom:.4mm;}
+.f-action{font-size:var(--t-small); line-height:1.35;}
+.crops{grid-area:crops; display:grid; grid-template-columns:repeat(2,1fr); gap:var(--sp-2); align-items:start;}
+.crops figure{margin:0;}
+.crops img{display:block; width:100%; height:auto; border:.3mm solid var(--ink-3);}
+.crops figcaption{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3); padding-top:1.1mm;}
+.no-crop{grid-area:crops; font-size:var(--t-small); font-style:italic; color:var(--ink-2); border:.3mm dashed var(--rule); padding:var(--sp-3); text-align:center;}
+.f-note{grid-area:note; background:var(--flag-tint); border-left:.9mm solid var(--flag); padding:var(--sp-1) var(--sp-2); font:400 8pt/1.38 var(--font-body); color:var(--flag-ink);}
+.f-note b{font:600 var(--t-micro)/1 var(--font-display); letter-spacing:.13em; text-transform:uppercase; color:var(--flag); display:block; margin-bottom:.8mm;}
+
+/* ---- provenance ---- */
+.prov{display:grid; grid-template-columns:48mm 1fr; gap:var(--sp-1) var(--sp-3); max-width:176mm;}
+.prov dt{font:600 var(--t-micro)/1.6 var(--font-display); letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3);}
+.prov dd{margin:0; font:var(--t-data)/1.5 var(--font-data); overflow-wrap:anywhere;}
+.prov .gl{display:block; font:400 var(--t-small)/1.4 var(--font-body); color:var(--ink-2);}
+</style>
+</head>
+<body>
+
+{#- ================= COVER ================= #}
+<section class="cover" id="cover">
+  <div class="brandrow">
+    {% if branding.logo_path %}<img src="{{ branding.logo_path }}" alt="Terranova Drones">{% else %}<span class="kicker">Terranova Drones</span>{% endif %}
+    <span class="kicker">{{ doc.kind_label }}</span>
+  </div>
+  <h1>{{ site.name }}</h1>
+  <p class="sub">{{ doc.title }}</p>
+  {% if cover_image %}<img class="aerial" src="{{ cover_image }}" alt="Aerial view of the inspected block">{% endif %}
+  <dl class="facts">
+    {% if customer.name %}<dt>Prepared for</dt><dd>{{ customer.name }}</dd>{% endif %}
+    <dt>Flight date</dt><dd class="mono">{{ flight.date }}</dd>
+    {% if site.location %}<dt>Location</dt><dd>{{ site.location }}</dd>{% endif %}
+    <dt>Report issued</dt><dd class="mono">{{ doc.generated_on }}</dd>
+    {% if site.block_label %}<dt>Block</dt><dd>{{ site.block_label }}</dd>{% endif %}
+    <dt>Report ID</dt><dd class="mono">{{ doc.id }}</dd>
+    {% if doc.issue_line %}<dt>Issue</dt><dd>{{ doc.issue_line }}</dd>{% endif %}
+  </dl>
+  <div class="foot">
+    <span>{{ hdr.right }}</span>
+    {% if customer.logo_path %}<img src="{{ customer.logo_path }}" alt="{{ customer.name }}">{% elif customer.name %}<span>Confidential &mdash; {{ customer.name }}</span>{% else %}<span>Confidential</span>{% endif %}
+  </div>
+</section>
+
+{#- ================= TERMS ================= #}
+<section class="page terms" id="terms">
+  <span class="pgmark">{{ marks.terms }}</span>
+  <h1>Terms of this report</h1>
+  <dl class="terms-meta">
+    {% for m in terms.meta %}<dt>{{ m.label }}</dt><dd>{{ m.value }}</dd>{% endfor %}
+  </dl>
+  {% for s in terms.sections %}
+  <h2>{{ s.heading }}</h2>
+  {% for p in s.paragraphs %}<p class="prose">{{ p }}</p>{% endfor %}
+  {% if s.bullets %}<ul class="dash">{% for b in s.bullets %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+  {% endfor %}
+</section>
+
+{#- ================= CONTENTS ================= #}
+<section class="page" id="contents">
+  <span class="pgmark">{{ marks.contents }}</span>
+  <h1>Contents</h1>
+  <ol class="toc">
+    {% for t in toc %}
+    <li{% if t.sub %} class="sub"{% endif %}><span class="t">{{ t.title }}</span><span class="dots"></span><span class="n">{{ t.page if t.page else "—" }}</span></li>
+    {% endfor %}
+  </ol>
+  {% if not toc_numbered %}<p class="note">Page numbers could not be resolved in this render; sections appear in the order listed.</p>{% endif %}
+</section>
+
+{#- ================= SUMMARY ================= #}
+<section class="page" id="summary">
+  <span class="pgmark">{{ marks.summary }}</span>
+  <h1>Summary</h1>
+  {% for p in summary.scope %}<p class="prose lead">{{ p }}</p>{% endfor %}
+
+  <div class="kpis">
+    {% for k in summary.kpis %}
+    <div class="kpi"><div class="v">{{ k.value }}{% if k.unit %}<span class="u">{{ k.unit }}</span>{% endif %}</div><div class="l">{{ k.label }}</div>{% if k.sub %}<div class="s">{{ k.sub }}</div>{% endif %}</div>
+    {% endfor %}
+  </div>
+
+  <h2>Overall counts</h2>
+  <table class="data keep">
+    <thead><tr><th>Priority tier</th><th class="num">Flagged observations</th><th class="num">Distinct locations<br><span class="thsub">{{ dedup.low }} m – {{ dedup.high }} m dedup</span></th><th class="num">Estimated real</th><th class="num">Inspector-confirmed</th></tr></thead>
+    <tbody>
+      {% for r in summary.tier_rows %}
+      <tr><td class="tier"><span class="pill {{ r.css }}">{{ r.index }}</span>&nbsp; {{ r.name }}</td><td class="num">{{ r.observations | thousands }}</td><td class="num">{{ r.locations }}</td><td class="num">{{ r.est }}</td><td class="num">{{ r.confirmed | thousands }}</td></tr>
+      {% endfor %}
+      <tr class="total"><td>Reportable total</td><td class="num">{{ summary.total.observations | thousands }}</td><td class="num">{{ summary.total.locations }}</td><td class="num">{{ summary.total.est }}</td><td class="num">{{ summary.total.confirmed | thousands }}</td></tr>
+      {% if summary.monitor %}
+      <tr class="aside"><td>{{ summary.monitor.name }} — monitor only, <em>not counted above</em></td><td class="num">{{ summary.monitor.observations | thousands }}</td><td class="num">{{ summary.monitor.locations }}</td><td class="num">{{ summary.monitor.est }}</td><td class="num">{{ summary.monitor.confirmed | thousands }}</td></tr>
+      {% endif %}
+      {% for r in summary.review_only %}
+      <tr class="aside"><td>{{ r.name }} — found by review only, <em>not counted above</em></td><td class="num">0 detected by the model</td><td class="num">—</td><td class="num">—</td><td class="num">{{ r.confirmed | thousands }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% for p in summary.statements %}<p class="prose">{{ p }}</p>{% endfor %}
+
+  <div class="qualifiers">
+    <b>How to read these counts</b>
+    {% for q in summary.qualifiers %}<p>{{ q }}</p>{% endfor %}
+  </div>
+
+  <h2>What to do next</h2>
+  <ul class="dash">{% for n in next_steps %}<li>{{ n }}</li>{% endfor %}</ul>
+</section>
+
+{#- ================= DEFINITIONS ================= #}
+<section class="page" id="definitions">
+  <span class="pgmark">{{ marks.definitions }}</span>
+  <h1>Definitions</h1>
+  <h2>Priority tiers</h2>
+  <div class="tierdef">
+    {% for t in tiers %}
+    <div class="k"><span class="pill {{ t.css }}">{{ loop.index }}</span>&nbsp; {{ t.name }}</div><div class="d">{{ t.definition }}</div>
+    {% endfor %}
+  </div>
+  {% for block in definitions %}
+  <h2>{{ block.heading }}</h2>
+  {% for p in block.paragraphs %}<p class="prose">{{ p }}</p>{% endfor %}
+  {% endfor %}
+  {% if location_in_definitions %}
+  <h2>Locating a finding</h2>
+  {% for p in location.paragraphs %}<p class="prose">{{ p }}</p>{% endfor %}
+  {% endif %}
+  <h2>Terms used in this report</h2>
+  <dl class="gloss">
+    {% for term, meaning in glossary %}<dt>{{ term }}</dt><dd>{{ meaning }}</dd>{% endfor %}
+  </dl>
+</section>
+
+{#- ================= ANOMALY COUNTS ================= #}
+<section class="page" id="counts">
+  <span class="pgmark">{{ marks.counts }}</span>
+  <h1>Anomaly counts</h1>
+  <p class="prose">{{ counts.intro }}</p>
+  <table class="data">
+    <thead><tr><th>Detector class</th><th class="num">Flagged observations</th><th class="num">Distinct locations<br><span class="thsub">{{ dedup.low }} m – {{ dedup.high }} m dedup</span></th><th class="num">Estimated real</th><th class="num">Inspector-confirmed</th></tr></thead>
+    <tbody>
+    {% for g in counts.groups %}
+      <tr class="group"><td colspan="5"><span class="pill {{ g.css }}">{{ g.index }}</span>&nbsp; {{ g.tier_name }}</td></tr>
+      {% for r in g.rows %}
+      <tr class="sub"><td>{{ r.name }}</td><td class="num">{{ r.observations | thousands }}</td><td class="num">{{ r.locations }}</td><td class="num">{{ r.est }}{% if r.est_basis == "overall rate" %}<sup>&dagger;</sup>{% endif %}</td><td class="num">{{ r.confirmed | thousands }}</td></tr>
+      {% endfor %}
+      <tr class="subtotal"><td>Subtotal</td><td class="num">{{ g.subtotal.observations | thousands }}</td><td class="num">{{ g.subtotal.locations }}</td><td class="num">{{ g.subtotal.est }}</td><td class="num">{{ g.subtotal.confirmed | thousands }}</td></tr>
+    {% endfor %}
+      <tr class="total"><td>Reportable total</td><td class="num">{{ counts.total.observations | thousands }}</td><td class="num">{{ counts.total.locations }}</td><td class="num">{{ counts.total.est }}</td><td class="num">{{ counts.total.confirmed | thousands }}</td></tr>
+      {% if counts.monitor %}
+      <tr class="aside"><td>{{ counts.monitor.name }} — monitor only, <em>not counted above</em></td><td class="num">{{ counts.monitor.observations | thousands }}</td><td class="num">{{ counts.monitor.locations }}</td><td class="num">{{ counts.monitor.est }}</td><td class="num">{{ counts.monitor.confirmed | thousands }}</td></tr>
+      {% endif %}
+      {% for r in counts.review_only %}
+      <tr class="aside"><td>{{ r.name }} — found by review only, <em>not counted above</em></td><td class="num">0 detected by the model</td><td class="num">—</td><td class="num">—</td><td class="num">{{ r.confirmed | thousands }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="note"><sup>&dagger;</sup> Too few of this class in the random sample to state its own rate; the overall rate is applied.</p>
+  {% for p in counts.notes %}<p class="note">{{ p }}</p>{% endfor %}
+
+  {% if counts.precision %}
+  <h2>Precision of the detector output</h2>
+  <p class="prose">{{ counts.precision_intro }}</p>
+  <table class="data keep">
+    <thead><tr><th>Detector class</th><th class="num">In sample</th><th class="num">Confirmed</th><th class="num">Precision</th><th class="num">95 % interval</th><th>Basis</th></tr></thead>
+    <tbody>
+    {% for r in counts.precision %}
+      <tr{% if r.name == "All reportable classes" %} class="total"{% endif %}><td>{{ r.name }}</td><td class="num">{{ r.reviewed | thousands }}</td><td class="num">{{ r.confirmed | thousands }}</td><td class="num">{{ r.precision }}</td><td class="num">{{ r.interval }}</td><td>{{ r.basis }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if not_looked_for %}
+  <h2>What was not looked for</h2>
+  <p class="note">The classes below have no producer in this inspection. Their absence from every table is a statement about the method, not about the array. In particular, a class listed here will not appear in this report at all, whatever its condition on site; do not use this report to rule one out.</p>
+  <ul class="dash two">{% for c in not_looked_for %}<li>{{ c }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+{#- ================= CLASS CARDS (landscape) ================= #}
+<section class="page cards" id="classes">
+  <span class="pgmark">{{ marks.classes }}</span>
+  <h1>Anomaly classes</h1>
+  <p class="note">{{ cards_intro }}</p>
+  {% for c in cards %}
+  <article class="card">
+    <div class="hd"><span class="name">{{ c.name }}</span><span class="count">{{ c.count_text }}</span><span class="tok">{{ c.slug }}</span></div>
+    <div class="img">
+      {% if c.example %}
+      <div class="pair">
+        <figure><img src="{{ c.example.thermal }}" alt="thermal crop, {{ c.name }}"><figcaption>thermal</figcaption></figure>
+        {% if c.example.visible %}<figure><img src="{{ c.example.visible }}" alt="visible crop, {{ c.name }}"><figcaption>visible</figcaption></figure>{% endif %}
+      </div>
+      <div class="temps">
+        <div><div class="v">{{ c.example.peak_c }}</div><div class="l">Peak &deg;C</div></div>
+        <div><div class="v">{{ c.example.base_c }}</div><div class="l">Base &deg;C</div></div>
+        <div><div class="v">{{ c.example.delta_k }}</div><div class="l">&Delta;T K</div></div>
+      </div>
+      <p class="note" style="margin-top:1.5mm">Example: finding {{ c.example.rank }} in this report, inspector-confirmed.</p>
+      {% else %}
+      <div class="noex">No inspector-confirmed example of this class on this block.</div>
+      {% endif %}
+    </div>
+    <div class="body">
+      <dl>
+        <dt>Priority</dt><dd><span class="pill {{ c.tier_css }}">{{ c.tier_index }}</span>&nbsp; {{ c.tier_name }}</dd>
+        <dt>Description</dt><dd>{{ c.description }}</dd>
+        <dt>Suggested remediation</dt><dd>{{ c.remediation }}</dd>
+        <dt>Typical loss per module</dt><dd>{{ c.loss_text }}</dd>
+        {% if c.below_floor_note %}<dt>Threshold</dt><dd>{{ c.below_floor_note }}</dd>{% endif %}
+      </dl>
+    </div>
+  </article>
+  {% endfor %}
+</section>
+
+{#- ================= LOCATION ================= #}
+{% if "location" in active_sections %}
+<section class="page" id="location">
+  <span class="pgmark">{{ marks.location }}</span>
+  <h1>Locating a finding</h1>
+  {% for p in location.paragraphs %}<p class="prose">{{ p }}</p>{% endfor %}
+  {% if location.legend %}
+  <h2>Map legend</h2>
+  <div class="legend">{% for l in location.legend %}<div><span class="sw" style="background:{{ l.color }}"></span>{{ l.label }}</div>{% endfor %}</div>
+  {% endif %}
+  {% for m in map_pages %}
+  <figure class="mapfig">{{ m.svg }}<figcaption>{{ m.caption }}</figcaption></figure>
+  {% endfor %}
+</section>
+{% endif %}
+
+{#- ================= FINDINGS ================= #}
+<section class="page" id="findings">
+  <span class="pgmark">{{ marks.findings }}</span>
+  <h1>Inspector-confirmed findings</h1>
+  {% for p in findings_intro %}<p class="prose">{{ p }}</p>{% endfor %}
+  {% if present_but_not_screened %}
+  <h2>Present in this list, but not systematically screened for</h2>
+  <p class="note">The detector has no producer for the classes below. Entries carrying them were surfaced by a different detector and then identified by the inspector reviewing them. Their presence here is not evidence that the site was screened for them.</p>
+  <ul class="dash two">{% for c in present_but_not_screened %}<li>{{ c }}</li>{% endfor %}</ul>
+  {% endif %}
+  <h2>Findings, in review order</h2>
+  {% if not findings %}<p class="note">No findings were confirmed in this review.</p>{% endif %}
+  {% for f in findings %}
+  <article class="finding{% if f.basis %} flagged{% endif %}" id="f{{ f.rank }}">
+    <div class="f-head">
+      <span class="f-rank">{{ f.rank }}</span>
+      <span class="f-class">{{ f.name }}</span>
+      <span class="pill {{ f.tier_css }}" title="{{ f.tier_name }}">{{ f.tier_index }} &middot; {{ f.tier_name }}</span>
+      <span class="f-token">{{ f.slug }}</span>
+      {% if f.basis %}<span class="f-flag">Confirm on site</span>{% endif %}
+    </div>
+    <dl class="f-meta">
+      {% if f.circuit %}<div class="row"><dt>Circuit</dt><dd class="mono">{{ f.circuit }}</dd></div>{% endif %}
+      <div class="row"><dt>Location</dt><dd class="mono">{{ f.location }}</dd></div>
+      {% if f.address %}<div class="row"><dt>Plant address</dt><dd class="mono">{{ f.address }}</dd></div>{% endif %}
+      <div class="row"><dt>&Delta;T over neighbours</dt><dd><span class="f-dt">{{ f.dt }}<span class="u">{{ f.dt_unit }}</span></span>{% if f.peak_c %}<span class="f-pb">peak {{ f.peak_c }} &middot; base {{ f.base_c }} &deg;C</span>{% endif %}</dd></div>
+      <div class="row"><dt>Suggested action</dt><dd class="f-action">{{ f.action }}</dd></div>
+    </dl>
+    {% if f.thermal or f.visible %}
+    <div class="crops">
+      {% if f.thermal %}<figure><img src="{{ f.thermal }}" alt="thermal crop, finding {{ f.rank }}"><figcaption>thermal</figcaption></figure>{% endif %}
+      {% if f.visible %}<figure><img src="{{ f.visible }}" alt="visible crop, finding {{ f.rank }}"><figcaption>visible</figcaption></figure>{% endif %}
+    </div>
+    {% else %}
+    <div class="no-crop">No crop image was produced for this finding.</div>
+    {% endif %}
+    {% if f.basis %}<div class="f-note"><b>Confirm on site before acting</b>{{ f.basis }}</div>{% endif %}
+  </article>
+  {% endfor %}
+</section>
+
+{#- ================= PROVENANCE ================= #}
+<section class="page" id="provenance">
+  <span class="pgmark">{{ marks.provenance }}</span>
+  <h1>Version record</h1>
+  <p class="prose">The software versions and inputs behind this issue, for comparison with later issues. How findings are produced is described under Definitions.</p>
+  <dl class="prov">
+    {% for p in provenance %}<dt>{{ p.label }}</dt><dd>{{ p.value }}{% if p.gloss %}<span class="gl">{{ p.gloss }}</span>{% endif %}</dd>{% endfor %}
+  </dl>
+</section>
+
+</body>
+</html>

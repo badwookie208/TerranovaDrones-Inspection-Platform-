@@ -114,7 +114,8 @@ def test_the_manifest_states_what_the_file_does_not_claim(tmp_path):
     package_screening_pdf(site, flight_date="d", site_slug="s")
     m = json.loads((site / OUTBOX_DIRNAME / "manifest.json")
                    .read_text(encoding="utf-8"))
-    assert "no total" in m["claim"]
+    assert "unmeasured recall" in m["claim"]
+    assert "no loss estimate" in m["claim"]
     assert "Not a complete list" in m["claim"]
 
 

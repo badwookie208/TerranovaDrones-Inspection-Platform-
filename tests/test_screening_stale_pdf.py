@@ -132,7 +132,10 @@ def test_the_export_does_not_swallow_it(tmp_path, monkeypatch, caplog):
     """
     from tnv import screening
 
-    monkeypatch.setattr(screening, "write_screening_pdf",
+    # The export renders through tnv.screening_document since 2026-09-16;
+    # the refusal it must not swallow is the same exception, raised there.
+    import tnv.screening_document as doc
+    monkeypatch.setattr(doc, "render_screening_document",
                         lambda *a, **k: (_ for _ in ()).throw(
                             StalePdfError("boom")))
     entries = [screening.ScreeningEntry(
@@ -155,7 +158,8 @@ def test_an_ordinary_render_failure_is_still_swallowed(tmp_path, monkeypatch,
     export, or the guard above would have cost the operator their bundle."""
     from tnv import screening
 
-    monkeypatch.setattr(screening, "write_screening_pdf",
+    import tnv.screening_document as doc
+    monkeypatch.setattr(doc, "render_screening_document",
                         lambda *a, **k: (_ for _ in ()).throw(
                             RuntimeError("no Edge")))
     entries = [screening.ScreeningEntry(
@@ -169,3 +173,56 @@ def test_an_ordinary_render_failure_is_still_swallowed(tmp_path, monkeypatch,
             not_looked_for=["Soiling"], present_but_not_screened=[],
             reviewed_count=1)
     assert "markdown bundle intact" in caplog.text
+
+
+def test_a_census_failure_is_not_disguised_as_a_missing_browser(tmp_path, monkeypatch):
+    """A class without customer copy, an unreadable analysis: refusals, not
+    render failures. They must not be logged as "markdown bundle intact"."""
+    from tnv import screening
+
+    monkeypatch.setattr(screening, "_census_or_confirmed_only",
+                        lambda *a, **k: (_ for _ in ()).throw(KeyError("no card for foo")))
+    entries = [screening.ScreeningEntry(
+        rank=1, detection_id="d", model_version="hotspot_unet-0.2.0-prod",
+        verdict_class="multi_cell_hotspot", delta_t_c=12.0, lat=32.1, lon=-102.5,
+        address=None, recommended_action="Replace", thermal_thumbnail=None,
+        rgb_thumbnail=None, module_id=None)]
+    with pytest.raises(KeyError):
+        screening.write_screening_export(
+            tmp_path, entries, site_name="S", flight_date="d",
+            not_looked_for=["Soiling"], present_but_not_screened=[], reviewed_count=1)
+
+
+def _one_entry():
+    from tnv import screening
+    return [screening.ScreeningEntry(
+        rank=1, detection_id="d", model_version="hotspot_unet-0.2.0-prod",
+        verdict_class="multi_cell_hotspot", delta_t_c=12.0, lat=32.1, lon=-102.5,
+        address=None, recommended_action="Replace", thermal_thumbnail=None,
+        rgb_thumbnail=None, module_id=None)]
+
+
+def test_a_document_defect_raised_by_the_renderer_is_not_swallowed(tmp_path, monkeypatch):
+    """The export's except is NARROW on purpose: only a missing/failing
+    browser is a render failure. A KeyError from inside the renderer (a class
+    with no card, a context key the template lacks) must propagate — a broad
+    `except Exception` here would log it as "markdown bundle intact"."""
+    from tnv import screening
+    import tnv.screening_document as doc
+    monkeypatch.setattr(doc, "render_screening_document",
+                        lambda *a, **k: (_ for _ in ()).throw(KeyError("no class card for 'foo'")))
+    with pytest.raises(KeyError):
+        screening.write_screening_export(
+            tmp_path, _one_entry(), site_name="S", flight_date="d",
+            not_looked_for=["Soiling"], present_but_not_screened=[], reviewed_count=1)
+
+
+def test_a_refused_render_propagates_even_though_it_is_a_runtime_error(tmp_path, monkeypatch):
+    from tnv import screening
+    import tnv.screening_document as doc
+    monkeypatch.setattr(doc, "render_screening_document",
+                        lambda *a, **k: (_ for _ in ()).throw(doc.RenderRefused("no sections")))
+    with pytest.raises(doc.RenderRefused):
+        screening.write_screening_export(
+            tmp_path, _one_entry(), site_name="S", flight_date="d",
+            not_looked_for=["Soiling"], present_but_not_screened=[], reviewed_count=1)
