@@ -210,6 +210,15 @@ re-detected analyses**. Separation is measured against the best HEALTHY
 zone, so a third genuinely dead circuit cannot fail it. Scripts:
 `terranova-workbench/dead-lbd-remeasure-2026-09-16/`.
 
+**The §3 figure, recomputed on the re-detected set (2026-10-03).** §3's
+$24,663 was (15,170 − 2,812) + (15,170 − 2,864) on the August detections.
+On the re-detect LBD06 reads 95 modules / $2,451 and LBD08 99 / $2,554
+(`report_delta.py`), so the as-built correction is now
+(15,170 − 2,451) + (15,170 − 2,554) = **$25,335** against a total outage
+figure of **$8,824** for the three sorties (was $18,369): the headline would
+go up ~3.9×, not "more than double". Same conclusion, stronger; the fully-dead
+value ($15,170 per LBD, 588 modules) is the loss model's and did not move.
+
 ⚠️ Consequences outside the test: the 072 punch-list money now tracks the
 count exactly (−52 % on findings, modules, kW and $ alike — the `ship.py`
 alignment holding); the $24,663 under-reporting figure above was computed on
