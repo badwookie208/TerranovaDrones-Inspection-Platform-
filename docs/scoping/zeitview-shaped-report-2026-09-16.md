@@ -171,9 +171,24 @@ pass, run in parallel on the branch; 16 guard mutants then killed 16/16.
   `customer.support_contact`; the location page is folded into Definitions
   until there is a map or an address to locate by.
 
-Not done, deliberately: the 43 % sortie-area figure (a one-off measurement,
-not a pipeline output) and the per-detection → per-location precision unit
-question (needs a human).
+Not done at that point: the 43 % sortie-area figure (a one-off measurement
+— now a pipeline output, see PR 4) and the per-detection → per-location
+precision unit question (needs a human).
+
+## PR 4 — the flown area, from the frames' own GPS (same day)
+
+`tnv/flown_area.py`: every thermal frame's GPS + `RelativeAltitude` +
+`GimbalYawDegree` from EXIF/XMP; the 21 × 17 m footprint (at 22.9 m,
+`tnv/detect.py`) scaled by altitude, rotated by yaw, rasterised on a 1 m
+grid; the flown area is the union. Sibling sorties = same `location_id` AND
+same `[flight] date`, one per distinct frames directory — the id alone
+matched a 2026-07-29 recon flight and a pairing EXPERIMENT pointing at
+sortie 1's own frames, which would have counted it twice. Block 087:
+3.1 / 4.0 / 1.5 ha, union 7.3 ha, sortie 1 = **43 %** — the figure the
+measurement reviewer got from detection centroids, now produced by the
+pipeline and printed in the summary and the version record. Withheld (with
+the reason) when this sortie's frames are unreadable; the block share
+withheld when any sibling's are. ~30 s per sortie on 1,372 frames.
 
 ## The two precision samples never disagreed (2026-09-16, evening)
 
