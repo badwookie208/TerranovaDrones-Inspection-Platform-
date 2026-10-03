@@ -211,6 +211,23 @@ delivered on it) or on block 072's 1,622-item queue, still at 0.
 
 ⏭️ Owner decision: redraw or re-scope the holdout population so
 `class_source == "inspector"` is not excluded one-sidedly (trainer arc).
+## PR 3 — the list and the map (same day, stacked on PR 2)
+
+- `tnv/screening_list.py` — one row per inspector-confirmed location, in
+  confidence order: rank, inspector's class, tier, circuit, coordinate, ΔT,
+  peak, base, below-floor flag, action. EVERY eligible confirmed location
+  (`rank_confirmed` with `top_n = len(adjudications)`), not the top-N. Two
+  outputs: landscape appendix pages in the PDF ("Confirmed locations,
+  listed", with the count and how many are shown with crops) and
+  `screening-list.xlsx` beside the bundle as a build artefact for hand-over
+  on request — `--package` still stages the PDF only (ADR-0035 D1).
+- `tnv/screening_map.py` — inline SVG: the listed findings as numbered dots
+  with a ±15 m disc in the tier colour, over the as-built LBD zones when the
+  site has them, else a plain metre grid with a scale bar and north arrow.
+  No basemap: no orthomosaic extractor exists and a vendor tile would put a
+  third party's imagery in the document. The "Locating a finding" page is
+  active again when the map exists. On 087 the 150 discs overlap heavily —
+  that is the honest picture of 150 findings on ~350 × 250 m at ±15 m.
 
 ## Still owed before the 087 re-issue goes out
 

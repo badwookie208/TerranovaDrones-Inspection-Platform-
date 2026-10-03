@@ -72,6 +72,7 @@ _SECTIONS: tuple[tuple[str, str, bool], ...] = (
     ("classes", "Anomaly classes", False),
     ("location", "Locating a finding", False),
     ("findings", "Inspector-confirmed findings", False),
+    ("list", "Confirmed locations, listed", False),
     ("provenance", "Version record", False),
 )
 
@@ -233,7 +234,8 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
                   branding_logo: str = "", customer_logo: str = "",
                   cover_image: str = "", toc_pages: Optional[dict] = None,
                   map_pages: Optional[list] = None,
-                  blank_marks: bool = False) -> dict:
+                  blank_marks: bool = False,
+                  list_rows: Optional[Sequence] = None) -> dict:
     """Everything the template needs, as plain dicts and lists."""
     cards = cards or load_class_cards()
     site = site_cfg.get("site", {}) or {}
@@ -610,6 +612,35 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
         "Crop grid": "the module-cutting geometry the crops were made with",
         "Thermal–visible mapping": "how the thermal and colour images were aligned",
     }
+    # ---- the full confirmed list (landscape appendix) ----
+    rows_out = []
+    for r in (list_rows or []):
+        rows_out.append({
+            "rank": r.rank, "name": r.class_name, "tier_index": r.tier_index,
+            "tier_name": r.tier_name, "circuit": r.circuit,
+            "lat": (f"{r.lat:.6f}" if r.lat is not None else "—"),
+            "lon": (f"{r.lon:.6f}" if r.lon is not None else "—"),
+            "dt": (f"{r.delta_t_k:.1f}" if r.delta_t_k is not None else "—"),
+            "peak": (f"{r.peak_c:.1f}" if r.peak_c is not None else "—"),
+            "base": (f"{r.base_c:.1f}" if r.base_c is not None else "—"),
+            "below_floor": r.below_floor, "action": r.action,
+            "tier_css": {1: "t1", 2: "t2", 3: "t3"}.get(r.tier_index, "t2"),
+        })
+    n_listed_with_crops = len(entries)
+    list_intro = [
+        (f"Every inspector-confirmed location the platform can attach to this "
+         f"flight's detections, in confidence order: {_thousands(len(rows_out))} rows. "
+         + (f"The first {_thousands(n_listed_with_crops)} are shown with their crops in the "
+            "findings section; the rest are listed here only. "
+            if len(rows_out) > n_listed_with_crops else "")
+         + "The same rows are held as a spreadsheet for hand-over on request."),
+        "\"Below class floor\" marks an entry whose ΔT sits under its class's "
+        "threshold; it was identified from the thermal pattern and should be "
+        "confirmed on site before acting. Peak and base are absolute readings "
+        f"(about ±{ABSOLUTE_TEMP_UNCERTAINTY_K:g} K); ΔT is the difference that "
+        "classifications rest on.",
+    ]
+
     prov = [{"label": k, "value": str(v), "gloss": gloss.get(k, "")}
             for k, v in provenance.items() if k != "Review queue"]
     n_verdicts = census.inputs.get("verdicts")
@@ -696,6 +727,7 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
         "location_in_definitions": "location" not in active,
         "map_pages": [{"svg": Markup(m["svg"]), "caption": m["caption"]} for m in (map_pages or [])],
         "findings": findings, "findings_intro": findings_intro,
+        "list_rows": rows_out, "list_intro": list_intro,
         "not_looked_for": list(not_looked_for),
         "present_but_not_screened": list(present_but_not_screened),
         "provenance": prov,
@@ -766,6 +798,11 @@ def default_terms(site_cfg: dict, *, flight_date: str, issued: str,
          "bullets": []},
     ]
     return {"meta": meta, "sections": sections}
+
+
+def site_name_of(site_cfg: dict, site_dir: Path) -> str:
+    site = site_cfg.get("site", {}) or {}
+    return str(site.get("name") or site.get("short_id") or site_dir.name)
 
 
 def _stage_assets(bundle_dir: Path, site_cfg: dict, site_dir: Path) -> tuple[str, str, str]:
@@ -879,8 +916,13 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
                               detections: Optional[dict] = None,
                               generated_on: Optional[str] = None,
                               map_pages: Optional[list] = None,
-                              keep_html: bool = False) -> Optional[Path]:
+                              keep_html: bool = False,
+                              list_entries: Optional[Sequence] = None) -> Optional[Path]:
     """Write the HTML beside the crops and render it to `screening-report.pdf`.
+
+    ``list_entries`` is the FULL eligible confirmed set for the landscape
+    list and the spreadsheet; ``entries`` is the top-N shown with crops and
+    on the map. When ``list_entries`` is None the list is ``entries``.
 
     Returns the PDF path, or None ONLY when no browser could render it (the
     caller warns; the bundle is otherwise complete). Every other failure
@@ -916,8 +958,44 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
     env = build_document_env()
     template = env.get_template(TEMPLATE_NAME)
 
+    # The full confirmed list (PDF appendix + a spreadsheet beside the bundle)
+    # and the marker map, built from the same gated entries.
+    from tnv.screening_list import XLSX_NAME, list_rows, write_xlsx
+    from tnv.screening_map import markers_from_entries, render_marker_map
+    cards = load_class_cards()
+    rows = list_rows(list_entries if list_entries is not None else entries,
+                     cards=cards, detections=detections)
+    write_xlsx(rows, bundle_dir / XLSX_NAME, site_name=site_name_of(site_cfg, site_dir),
+               flight_date=flight_date,
+               note=("A screening list, not a defect census: the detector's recall is not "
+                     "measured, and only a sample of its detections was reviewed."))
+    if map_pages is None:
+        map_pages = []
+        try:
+            from tnv.lbd_zones import load_zones
+            zones = load_zones(site_dir)
+        except Exception:
+            logger.warning("as-built zones unreadable; the map is drawn without them",
+                           exc_info=True)
+            zones = []
+        markers = markers_from_entries(
+            entries,
+            tier_index_of=lambda slug: (cards[slug].tier.index if slug in cards else 2),
+            name_of=lambda slug: display_name(slug, cards))
+        svg = render_marker_map(markers, zones, disc_m=POSITION_DISC_M,
+                                title=f"Finding locations — {site_name_of(site_cfg, site_dir)}")
+        if svg:
+            map_pages.append({
+                "svg": svg,
+                "caption": (f"{len(markers)} listed findings, numbered by rank; each disc is "
+                            f"±{POSITION_DISC_M} m of position uncertainty. "
+                            + ("Rectangles are the as-built combiner (LBD) circuits."
+                               if zones else "Grid in metres from the centre of the findings; "
+                               "no as-built drawing is on file for this block.")),
+            })
+
     def _render(toc_pages, blank_marks):
-        ctx = build_context(entries=entries, census=census, site_cfg=site_cfg,
+        ctx = build_context(entries=entries, census=census, site_cfg=site_cfg, list_rows=rows,
                             site_dir=site_dir, not_looked_for=not_looked_for,
                             present_but_not_screened=present_but_not_screened,
                             reviewed_count=reviewed_count, provenance=provenance,
