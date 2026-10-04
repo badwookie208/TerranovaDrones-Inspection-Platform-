@@ -694,9 +694,8 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
         prov.append({"label": "Unsure verdicts", "value": _thousands(census.overall.unsure),
                      "gloss": "reviewed but undecided; excluded from the precision sample size"})
 
-    report_cfg = site_cfg.get("report", {}) or {}
-    issue = report_cfg.get("issue")
-    supersedes = str(report_cfg.get("supersedes") or "")
+    from tnv.screening import report_issue_of
+    issue, supersedes = report_issue_of(site_cfg)
     issue_line = ""
     if issue:
         issue_line = f"Issue {issue}"

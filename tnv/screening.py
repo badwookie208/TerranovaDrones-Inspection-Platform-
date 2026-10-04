@@ -1293,8 +1293,15 @@ def write_screening_export(
     #
     # ⛔ Written from the SAME `rows` the gates ran on above, so it cannot
     # describe a different set of findings than the one that passed.
+    # ⚠️ The ISSUE the document was rendered with, recorded beside the rows.
+    # `--package` names and manifests the issue from the LIVE site.toml; the
+    # cover carries the issue baked at render time. Without this record a
+    # config edit between the two produces an "-issue2" file whose cover says
+    # otherwise, and nothing in the pipeline can notice. The packager compares.
+    issue, supersedes = report_issue_of(cfg)
     (out / ENTRIES_FILENAME).write_text(
-        json.dumps({"entries": rows}, indent=2), encoding="utf-8")
+        json.dumps({"entries": rows, "issue": issue, "supersedes": supersedes or None},
+                   indent=2), encoding="utf-8")
     return out
 
 
@@ -1335,6 +1342,8 @@ __all__ = [
     "ScreeningEntry",
     "assert_no_money_or_count",
     "rank_confirmed",
+    "report_issue_of",
+    "slugify_name",
     "render_screening_report",
     "write_screening_export",
 ]
@@ -1762,6 +1771,50 @@ def backfill_track_ids(detections: dict, site_dir: "Path | str") -> int:
     return filled
 
 
+def report_issue_of(site_cfg: dict) -> "tuple[Optional[int], str]":
+    """``(issue, supersedes)`` from ``[report]`` in site.toml, validated ONCE.
+
+    The cover line, the outbox filename, the manifest and the audit record all
+    print this pair; two readers coercing it differently printed "Issue 2.5"
+    on a cover whose file was named "-issue2" in review. An issue is a positive
+    integer (a numeric string is accepted; a bool, a float, a date or a word
+    is refused with :class:`ScreeningClaimError`); ``supersedes`` is printed
+    as text, so a TOML date is fine.
+    """
+    report = (site_cfg or {}).get("report", {}) or {}
+    raw = report.get("issue")
+    issue: Optional[int] = None
+    if raw is not None and raw != "":
+        if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+            raise ScreeningClaimError(
+                "[report].issue must be a positive integer, got %r" % (raw,))
+        try:
+            issue = int(str(raw).strip())
+        except ValueError:
+            raise ScreeningClaimError(
+                "[report].issue must be a positive integer, got %r" % (raw,)) from None
+        if issue < 1:
+            raise ScreeningClaimError(
+                "[report].issue must be a positive integer, got %r" % (raw,))
+    supersedes = str(report.get("supersedes") or "").strip()
+    return issue, supersedes
+
+
+def _egress_recorded(site_dir: Path, sha256: str) -> bool:
+    """True iff the LAST line of the site's audit log is a
+    `deliverable.egressed` record naming ``sha256``."""
+    try:
+        lines = (Path(site_dir) / "analysis" / "audit_log.jsonl").read_text(
+            encoding="utf-8").strip().splitlines()
+        if not lines:
+            return False
+        last = json.loads(lines[-1])
+    except (OSError, ValueError):
+        return False
+    return (last.get("event_type") == "deliverable.egressed"
+            and (last.get("details") or {}).get("sha256") == sha256)
+
+
 def _resolve_tenant_id(site_cfg: dict, site_dir: Path) -> str:
     """The customer slug, through the same fallbacks `ship()` uses.
 
@@ -1787,9 +1840,9 @@ def _resolve_tenant_id(site_cfg: dict, site_dir: Path) -> str:
             # of the only deliverable the platform has ever packaged. A slug
             # that lost letters is not a tenant; "unknown" reads as a fact
             # and the log says what to set.
-            logger.error("customer name %r cannot be slugged without losing "
-                         "letters; set [customer].slug in site.toml (the "
-                         "audit record will say 'unknown')", name)
+            logger.error("customer name %r yields no tenant slug (letters would "
+                         "be lost, or it has none); set [customer].slug in "
+                         "site.toml (the audit record will say 'unknown')", name)
             return "unknown"
         logger.warning("[customer].slug is not set; the audit record uses %r "
                        "derived from the customer name — set the slug in "
@@ -1815,8 +1868,9 @@ def slugify_name(name: str) -> "Optional[str]":
     import unicodedata
     folded = unicodedata.normalize("NFKD", name.translate(_SLUG_TRANSLIT))
     ascii_only = "".join(ch for ch in folded if not unicodedata.combining(ch))
-    # Any remaining non-ASCII LETTER would vanish in the regex below.
-    if any(ch.isalpha() and ord(ch) > 127 for ch in ascii_only):
+    # Any remaining non-ASCII letter OR digit would vanish in the regex below
+    # (Arabic-Indic and Devanagari digits are not `isalpha`, measured).
+    if any(ch.isalnum() and ord(ch) > 127 for ch in ascii_only):
         return None
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_only.lower()).strip("-")
     return slug or None
@@ -1980,6 +2034,25 @@ def package_screening_pdf(site_dir: "str | Path", *,
 
     _assert_bundle_still_passes_its_gates(bundle)
 
+    # ⛔ THE ISSUE THE DOCUMENT CARRIES IS THE ISSUE THE FILE IS NAMED FOR.
+    # `entries.json` records what the export rendered; a `[report]` edit after
+    # the render (or a bundle rendered before `[report]` existed) is refused
+    # rather than sealed under a name the cover contradicts.
+    try:
+        sealed = json.loads((bundle / ENTRIES_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sealed = {}
+    if "issue" in sealed:
+        rendered = (sealed.get("issue"), str(sealed.get("supersedes") or ""))
+        asked = ((int(issue) if issue else None), str(supersedes or ""))
+        if rendered != asked:
+            raise StalePackageError(
+                "refusing to package: the document was rendered as issue %r "
+                "(supersedes %r) but [report] now says issue %r (supersedes "
+                "%r). Re-run `tnv screening <site>` so the cover and the "
+                "filename agree." % (rendered[0], rendered[1] or None,
+                                     asked[0], asked[1] or None))
+
     # ⛔ A PDF OLDER THAN ITS SOURCE IS A DIFFERENT DOCUMENT. `mtime` is a
     # weak signal in general, but here the two files are written seconds apart
     # by one function, so a markdown NEWER than the PDF means a regeneration
@@ -2123,17 +2196,22 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         try:
             with open(site_dir / "site.toml", "rb") as _f:
                 _cfg = _tomllib.load(_f)
-        except OSError:
-            _cfg = {}
+        except (OSError, ValueError) as exc:
+            # ⛔ REFUSE. With `_cfg = {}` this path staged a file named
+            # "...-undated.pdf" with the tenant taken from the directory name,
+            # the sensitivity defaulted and no issue — and printed "staged".
+            print("tnv screening --package: cannot read %s: %s"
+                  % (site_dir / "site.toml", exc), file=sys.stderr)
+            return 2
         _site = _cfg.get("site", {}) or {}
-        _report = _cfg.get("report", {}) or {}
         try:
+            _issue, _supersedes = report_issue_of(_cfg)
             out = package_screening_pdf(
                 site_dir,
                 flight_date=str((_cfg.get("flight", {}) or {}).get("date") or ""),
                 site_slug=str(_site.get("short_id") or site_dir.name),
-                issue=(int(_report["issue"]) if _report.get("issue") else None),
-                supersedes=str(_report.get("supersedes") or ""),
+                issue=_issue,
+                supersedes=_supersedes,
             )
         except ScreeningClaimError as exc:
             print("tnv screening --package: %s" % exc, file=sys.stderr)
@@ -2205,11 +2283,25 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
                     # recorded by whatever performs the actual hand-off.
                     "recipient_id": None,
                     "sha256": _digest_of(out),
+                    "issue": _issue,
+                    "supersedes": _supersedes or None,
                 },
             )
         except Exception:  # noqa: BLE001 - the file is staged either way
             logger.warning("packaged %s but could not record the egress event",
                            out, exc_info=True)
+
+        # ⛔ STAGING AND RECORDING ARE ONE ACT (ADR-0035 D2). `emit` never
+        # raises — a write failure is logged and swallowed — so the record is
+        # READ BACK: the last audit line must name these exact bytes, or the
+        # operator is told and the exit code says so. A staged file with no
+        # record used to end in "staged" and 0.
+        if not _egress_recorded(site_dir, _digest_of(out)):
+            print("tnv screening --package: %s was staged but NO egress record "
+                  "was written to analysis/audit_log.jsonl — do not hand it "
+                  "over until the record exists (see the log above)." % out,
+                  file=sys.stderr)
+            return 4
 
         print("tnv screening: staged %s" % out)
         return 0
