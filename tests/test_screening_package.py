@@ -313,3 +313,55 @@ def test_the_source_bundle_is_left_untouched(tmp_path):
     before = sorted(p.name for p in bundle.rglob("*"))
     package_screening_pdf(site, flight_date="d", site_slug="s")
     assert sorted(p.name for p in bundle.rglob("*")) == before
+
+
+# --------------------------------------------------------------------------
+# The issue is in the name, and the tenant slug never loses a letter
+# --------------------------------------------------------------------------
+
+def test_the_issue_number_is_in_the_filename_and_the_manifest(tmp_path):
+    """Issue 2 of block 087 staged under Issue 1's name and replaced it."""
+    site = _bundle(tmp_path)
+    out = package_screening_pdf(site, flight_date="2026-08-11", site_slug="block087",
+                                issue=2, supersedes="2026-09-07")
+    assert out.name == "block087-thermal-screening-2026-08-11-issue2.pdf"
+    m = json.loads((site / OUTBOX_DIRNAME / "manifest.json").read_text(encoding="utf-8"))
+    assert m["issue"] == 2 and m["supersedes"] == "2026-09-07"
+    # a first issue carries no suffix and null fields, as before
+    out1 = package_screening_pdf(site, flight_date="2026-08-11", site_slug="block087")
+    assert out1.name == "block087-thermal-screening-2026-08-11.pdf"
+    m = json.loads((site / OUTBOX_DIRNAME / "manifest.json").read_text(encoding="utf-8"))
+    assert m["issue"] is None and m["supersedes"] is None
+
+
+from pathlib import Path  # noqa: E402  (slug tests below)
+
+
+def test_the_tenant_slug_prefers_the_configured_slug():
+    from tnv.screening import _resolve_tenant_id
+    cfg = {"customer": {"name": "\u00d8rsted", "slug": "permian"}}
+    assert _resolve_tenant_id(cfg, Path("sites/permian-block087-2026-08-11")) == "permian"
+
+
+def test_a_name_whose_letters_survive_is_slugged_with_a_warning(caplog):
+    import logging
+    from tnv.screening import _resolve_tenant_id, slugify_name
+    assert slugify_name("\u00d8rsted") == "orsted"             # O-slash transliterates
+    assert slugify_name("Acme Energy, LLC") == "acme-energy-llc"
+    assert slugify_name("S\u00e3o Jo\u00e3o Solar") == "sao-joao-solar"   # accents fold
+    with caplog.at_level(logging.WARNING):
+        got = _resolve_tenant_id({"customer": {"name": "\u00d8rsted"}}, Path("x"))
+    assert got == "orsted"
+    assert "slug is not set" in caplog.text
+
+
+def test_a_name_that_would_lose_letters_is_refused_not_mangled(caplog):
+    """The 2026-10-04 record said tenant "rsted". Never again: a slug that
+    drops a letter is not a tenant, and the log says what to set."""
+    import logging
+    from tnv.screening import _resolve_tenant_id, slugify_name
+    assert slugify_name("\u0398\u03b5\u03c3\u03c3\u03b1\u03bb\u03bf\u03bd\u03af\u03ba\u03b7 Solar") is None   # Greek letters
+    with caplog.at_level(logging.ERROR):
+        got = _resolve_tenant_id({"customer": {"name": "\u5317\u4eac\u5149\u4f0f"}}, Path("x"))
+    assert got == "unknown"
+    assert "cannot be slugged" in caplog.text

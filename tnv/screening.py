@@ -1780,9 +1780,46 @@ def _resolve_tenant_id(site_cfg: dict, site_dir: Path) -> str:
         return slug
     name = str(cust.get("name") or "").strip()
     if name:
-        return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "unknown"
+        derived = slugify_name(name)
+        if derived is None:
+            # 🔴 MEASURED 2026-10-04: "Ørsted" with no `[customer].slug`
+            # slugged to "rsted" and that went into the egress audit record
+            # of the only deliverable the platform has ever packaged. A slug
+            # that lost letters is not a tenant; "unknown" reads as a fact
+            # and the log says what to set.
+            logger.error("customer name %r cannot be slugged without losing "
+                         "letters; set [customer].slug in site.toml (the "
+                         "audit record will say 'unknown')", name)
+            return "unknown"
+        logger.warning("[customer].slug is not set; the audit record uses %r "
+                       "derived from the customer name — set the slug in "
+                       "site.toml to match customers/<slug>/", derived)
+        return derived
     token = site_dir.name.split("-")[0].strip()
     return token or "unknown"
+
+
+#: Letters that NFKD does not decompose to an ASCII base but have a settled
+#: Latin transliteration. Anything else non-ASCII that survives NFKD is a
+#: letter the slug would silently drop, which is the defect this guards.
+_SLUG_TRANSLIT = str.maketrans({
+    "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+    "ß": "ss", "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH", "ł": "l", "Ł": "L",
+    "đ": "d", "Đ": "D", "ı": "i",
+})
+
+
+def slugify_name(name: str) -> "Optional[str]":
+    """A path-safe tenant slug from a customer name, or None when a letter
+    would be LOST in the process (then the caller must refuse, not guess)."""
+    import unicodedata
+    folded = unicodedata.normalize("NFKD", name.translate(_SLUG_TRANSLIT))
+    ascii_only = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    # Any remaining non-ASCII LETTER would vanish in the regex below.
+    if any(ch.isalpha() and ord(ch) > 127 for ch in ascii_only):
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only.lower()).strip("-")
+    return slug or None
 
 
 def _intended_channel(tenant_id: str) -> str:
@@ -1886,7 +1923,9 @@ class StalePackageError(ScreeningClaimError):
 
 def package_screening_pdf(site_dir: "str | Path", *,
                           flight_date: str = "",
-                          site_slug: str = "") -> Path:
+                          site_slug: str = "",
+                          issue: "Optional[int]" = None,
+                          supersedes: str = "") -> Path:
     """Stage the screening PDF for hand-off, and record that it left.
 
     ⭐ ADR-0035 D1: **THE UNIT OF EGRESS IS THE PDF. THERE IS NO ZIP.**
@@ -1956,7 +1995,13 @@ def package_screening_pdf(site_dir: "str | Path", *,
 
     slug = site_slug or site_dir.name
     date = flight_date or "undated"
-    target = outbox / ("%s-thermal-screening-%s.pdf" % (slug, date))
+    # ⚠️ The ISSUE is in the name. Measured 2026-10-04: Issue 2 of block 087
+    # staged under the same name as Issue 1 and silently replaced it; a
+    # recipient holding both files could not tell them apart by name, and
+    # nor could the sender. The outbox still holds ONE current file (the
+    # sweep below is unchanged); the name and the manifest now say which.
+    suffix = ("-issue%d" % int(issue)) if issue else ""
+    target = outbox / ("%s-thermal-screening-%s%s.pdf" % (slug, date, suffix))
 
     # 🔴 SWEEP FIRST. An outbox nobody clears accumulates supersedeed
     # deliverables that all look current — the same stale-artefact class the
@@ -1980,6 +2025,8 @@ def package_screening_pdf(site_dir: "str | Path", *,
         "sha256": digest,
         "size_bytes": target.stat().st_size,
         "source": str(pdf.relative_to(site_dir)).replace("\\", "/"),
+        "issue": (int(issue) if issue else None),
+        "supersedes": (str(supersedes) if supersedes else None),
         # ⚠️ Named so a reader knows what this file is NOT. The bundle it
         # came from is not cleared for delivery; this one artefact is.
         "claim": ("human-confirmed screening list with census counts of "
@@ -2079,11 +2126,14 @@ def cli(argv: "Optional[Sequence[str]]" = None) -> int:
         except OSError:
             _cfg = {}
         _site = _cfg.get("site", {}) or {}
+        _report = _cfg.get("report", {}) or {}
         try:
             out = package_screening_pdf(
                 site_dir,
                 flight_date=str((_cfg.get("flight", {}) or {}).get("date") or ""),
                 site_slug=str(_site.get("short_id") or site_dir.name),
+                issue=(int(_report["issue"]) if _report.get("issue") else None),
+                supersedes=str(_report.get("supersedes") or ""),
             )
         except ScreeningClaimError as exc:
             print("tnv screening --package: %s" % exc, file=sys.stderr)
