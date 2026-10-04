@@ -694,9 +694,8 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
         prov.append({"label": "Unsure verdicts", "value": _thousands(census.overall.unsure),
                      "gloss": "reviewed but undecided; excluded from the precision sample size"})
 
-    report_cfg = site_cfg.get("report", {}) or {}
-    issue = report_cfg.get("issue")
-    supersedes = str(report_cfg.get("supersedes") or "")
+    from tnv.screening import report_issue_of
+    issue, supersedes = report_issue_of(site_cfg)
     issue_line = ""
     if issue:
         issue_line = f"Issue {issue}"
@@ -876,6 +875,17 @@ def _stage_assets(bundle_dir: Path, site_cfg: dict, site_dir: Path) -> tuple[str
     except Exception:
         logger.warning("could not stage a cover frame; the cover prints "
                        "without an aerial", exc_info=True)
+    if not cover:
+        # A previous export's aerial must not sit in the bundle beside a PDF
+        # that does not use it (measured 2026-10-04: a 2026-09-16 cover.jpg
+        # lingered after a render with the frames drive unplugged).
+        stale = bundle_dir / COVER_IMAGE_NAME
+        if stale.exists():
+            try:
+                stale.unlink()
+                logger.info("removed a stale %s left by an earlier export", COVER_IMAGE_NAME)
+            except OSError:
+                logger.warning("could not remove the stale %s", stale, exc_info=True)
     return brand, cust, cover
 
 

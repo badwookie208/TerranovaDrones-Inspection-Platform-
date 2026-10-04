@@ -285,3 +285,13 @@ def test_the_as_built_sentence_follows_the_site_not_the_listed_findings():
     assert "No as-built DC schedule is on file" in joined(without)
     assert "location" in with_zones["active_sections"]
     assert "location" not in without["active_sections"]
+
+
+def test_a_stale_cover_is_removed_when_no_frames_are_readable(tmp_path):
+    from tnv.screening_document import COVER_IMAGE_NAME, _stage_assets
+    bundle = tmp_path / "bundle"; bundle.mkdir()
+    (bundle / COVER_IMAGE_NAME).write_bytes(b"old aerial")
+    cfg = {"customer": {}, "detect": {"rjpeg_frame": {"frames_dir": "Z:/not/here"}}}
+    brand, cust, cover = _stage_assets(bundle, cfg, tmp_path)
+    assert cover == ""
+    assert not (bundle / COVER_IMAGE_NAME).exists()

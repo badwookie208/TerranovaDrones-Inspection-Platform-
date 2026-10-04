@@ -313,3 +313,151 @@ def test_the_source_bundle_is_left_untouched(tmp_path):
     before = sorted(p.name for p in bundle.rglob("*"))
     package_screening_pdf(site, flight_date="d", site_slug="s")
     assert sorted(p.name for p in bundle.rglob("*")) == before
+
+
+# --------------------------------------------------------------------------
+# The issue is in the name, and the tenant slug never loses a letter
+# --------------------------------------------------------------------------
+
+def test_the_issue_number_is_in_the_filename_and_the_manifest(tmp_path):
+    """Issue 2 of block 087 staged under Issue 1's name and replaced it."""
+    site = _bundle(tmp_path)
+    out = package_screening_pdf(site, flight_date="2026-08-11", site_slug="block087",
+                                issue=2, supersedes="2026-09-07")
+    assert out.name == "block087-thermal-screening-2026-08-11-issue2.pdf"
+    m = json.loads((site / OUTBOX_DIRNAME / "manifest.json").read_text(encoding="utf-8"))
+    assert m["issue"] == 2 and m["supersedes"] == "2026-09-07"
+    # a first issue carries no suffix and null fields, as before
+    out1 = package_screening_pdf(site, flight_date="2026-08-11", site_slug="block087")
+    assert out1.name == "block087-thermal-screening-2026-08-11.pdf"
+    m = json.loads((site / OUTBOX_DIRNAME / "manifest.json").read_text(encoding="utf-8"))
+    assert m["issue"] is None and m["supersedes"] is None
+
+
+from pathlib import Path  # noqa: E402  (slug tests below)
+
+
+def test_the_tenant_slug_prefers_the_configured_slug():
+    from tnv.screening import _resolve_tenant_id
+    cfg = {"customer": {"name": "\u00d8rsted", "slug": "permian"}}
+    assert _resolve_tenant_id(cfg, Path("sites/permian-block087-2026-08-11")) == "permian"
+
+
+def test_a_name_whose_letters_survive_is_slugged_with_a_warning(caplog):
+    import logging
+    from tnv.screening import _resolve_tenant_id, slugify_name
+    assert slugify_name("\u00d8rsted") == "orsted"             # O-slash transliterates
+    assert slugify_name("Acme Energy, LLC") == "acme-energy-llc"
+    assert slugify_name("S\u00e3o Jo\u00e3o Solar") == "sao-joao-solar"   # accents fold
+    with caplog.at_level(logging.WARNING):
+        got = _resolve_tenant_id({"customer": {"name": "\u00d8rsted"}}, Path("x"))
+    assert got == "orsted"
+    assert "slug is not set" in caplog.text
+
+
+def test_a_name_that_would_lose_letters_is_refused_not_mangled(caplog):
+    """The 2026-10-04 record said tenant "rsted". Never again: a slug that
+    drops a letter is not a tenant, and the log says what to set."""
+    import logging
+    from tnv.screening import _resolve_tenant_id, slugify_name
+    assert slugify_name("\u0398\u03b5\u03c3\u03c3\u03b1\u03bb\u03bf\u03bd\u03af\u03ba\u03b7 Solar") is None   # Greek letters
+    with caplog.at_level(logging.ERROR):
+        got = _resolve_tenant_id({"customer": {"name": "\u5317\u4eac\u5149\u4f0f"}}, Path("x"))
+    assert got == "unknown"
+    assert "yields no tenant slug" in caplog.text
+    # non-ASCII DIGITS are not `isalpha` and would vanish in the regex too
+    assert slugify_name("Solar " + chr(0x0663)) is None       # Arabic-Indic three
+    assert slugify_name("Solar " + chr(0x096B)) is None       # Devanagari five
+
+
+# --------------------------------------------------------------------------
+# The CLI's --package: the issue it names is the issue the document carries
+# --------------------------------------------------------------------------
+
+def _cli_site(tmp_path, *, report_toml='[report]\nissue = 2\nsupersedes = "2026-09-07"\n',
+              rendered_issue=2, rendered_supersedes="2026-09-07", site_toml=True):
+    site = tmp_path / "block087-site"
+    site.mkdir()
+    (site / "analysis").mkdir()
+    if site_toml:
+        (site / "site.toml").write_text(
+            '[site]\nname = "Block T"\nshort_id = "block087"\n'
+            '[customer]\nname = "\u00d8rsted"\nslug = "permian"\n'
+            '[flight]\ndate = "2026-08-11"\n' + report_toml, encoding="utf-8")
+    b = site / "deliverable_unpublishable" / "screening"
+    (b / "images").mkdir(parents=True)
+    (b / "screening-report.md").write_text("# report\n", encoding="utf-8")
+    (b / "images" / "a_thermal.png").write_bytes(b"\x89PNG")
+    (b / ENTRIES_FILENAME).write_text(json.dumps(
+        {"entries": [dict(_GOOD_ROW)], "issue": rendered_issue,
+         "supersedes": rendered_supersedes}), encoding="utf-8")
+    (b / "screening-report.pdf").write_bytes(b"%PDF-1.4 selftest")
+    return site
+
+
+def _last_audit(site):
+    lines = (site / "analysis" / "audit_log.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    return json.loads(lines[-1])
+
+
+def test_cli_package_names_the_issue_and_records_it(tmp_path):
+    from tnv.screening import cli
+    site = _cli_site(tmp_path)
+    assert cli([str(site), "--package"]) == 0
+    names = sorted(p.name for p in (site / OUTBOX_DIRNAME).iterdir())
+    assert names == ["block087-thermal-screening-2026-08-11-issue2.pdf", "manifest.json"]
+    rec = _last_audit(site)
+    assert rec["event_type"] == "deliverable.egressed"
+    assert rec["tenant_id"] == "permian"
+    assert rec["details"]["issue"] == 2 and rec["details"]["supersedes"] == "2026-09-07"
+    assert rec["details"]["sha256"] == json.loads(
+        (site / OUTBOX_DIRNAME / "manifest.json").read_text(encoding="utf-8"))["sha256"]
+
+
+def test_cli_package_refuses_when_the_config_issue_differs_from_the_rendered_one(tmp_path, capsys):
+    """[report] edited after the render: the cover says Issue 1, the config
+    says 2. Refused, not sealed under a name the cover contradicts."""
+    from tnv.screening import cli
+    site = _cli_site(tmp_path, rendered_issue=1, rendered_supersedes="")
+    assert cli([str(site), "--package"]) == 3
+    assert "rendered as issue 1" in capsys.readouterr().err
+    assert not (site / OUTBOX_DIRNAME).exists() or not list((site / OUTBOX_DIRNAME).glob("*.pdf"))
+
+
+def test_cli_package_refuses_an_unreadable_site_toml(tmp_path, capsys):
+    """`_cfg = {}` used to stage "...-undated.pdf" with the tenant taken from
+    the directory name and print "staged"."""
+    from tnv.screening import cli
+    site = _cli_site(tmp_path, site_toml=False)
+    assert cli([str(site), "--package"]) == 2
+    assert "cannot read" in capsys.readouterr().err
+    assert not (site / OUTBOX_DIRNAME).exists()
+
+
+@pytest.mark.parametrize("bad", ['issue = true', 'issue = 2.5', 'issue = "two"', 'issue = 0', 'issue = 2026-09-07'])
+def test_cli_package_refuses_an_invalid_issue(tmp_path, capsys, bad):
+    from tnv.screening import cli
+    site = _cli_site(tmp_path, report_toml="[report]\n%s\n" % bad)
+    assert cli([str(site), "--package"]) == 3
+    assert "positive integer" in capsys.readouterr().err
+
+
+def test_cli_package_fails_loudly_when_no_egress_record_was_written(tmp_path, capsys, monkeypatch):
+    """`emit` never raises; a lost write used to end in "staged" and exit 0."""
+    import tnv.audit_log as al
+    from tnv.screening import cli
+    monkeypatch.setattr(al, "emit", lambda *a, **k: None)
+    site = _cli_site(tmp_path)
+    assert cli([str(site), "--package"]) == 4
+    assert "NO egress record" in capsys.readouterr().err
+
+
+def test_report_issue_of_validates_once():
+    from tnv.screening import ScreeningClaimError, report_issue_of
+    assert report_issue_of({}) == (None, "")
+    assert report_issue_of({"report": {"issue": "2", "supersedes": "2026-09-07"}}) == (2, "2026-09-07")
+    import datetime
+    assert report_issue_of({"report": {"issue": 3, "supersedes": datetime.date(2026, 9, 7)}}) == (3, "2026-09-07")
+    for bad in (True, 2.5, "two", 0, -1):
+        with pytest.raises(ScreeningClaimError):
+            report_issue_of({"report": {"issue": bad}})
