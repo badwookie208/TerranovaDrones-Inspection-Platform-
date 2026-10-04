@@ -264,3 +264,24 @@ def test_the_running_header_is_css_escaped_not_html_escaped():
     head = html[:html.index("</style>")]
     assert 'Block 7 \\"North\\" & O\'Brien \\3c x>' in head
     assert "&#34;" not in head and "&amp;" not in head
+
+
+def test_the_as_built_sentence_follows_the_site_not_the_listed_findings():
+    """Block 072 has fifteen as-built circuits and, before adjudication, zero
+    confirmed findings. The locating text must say the schedule IS on file
+    whenever the site has zones, even when no listed entry carries an address."""
+    entries = [_entry(1)]                                  # no asset_address
+    cfg = _site_cfg()
+    terms = default_terms(cfg, flight_date="2026-08-11", issued="2026-09-16", doc_id="x")
+    common = dict(entries=entries, census=census_from_entries(entries), site_cfg=cfg,
+                  site_dir=Path("C:/nowhere/block-t"), not_looked_for=["Soiling"],
+                  present_but_not_screened=[], reviewed_count=1, provenance={},
+                  terms=terms, detections={}, generated_on="2026-09-16")
+    with_zones = build_context(has_zones=True, **common)
+    without = build_context(has_zones=False, **common)
+    joined = lambda ctx: " ".join(ctx["location"]["paragraphs"])
+    assert "as-built DC schedule is on file, a finding also names its circuit" in joined(with_zones)
+    assert "No as-built DC schedule is on file" not in joined(with_zones)
+    assert "No as-built DC schedule is on file" in joined(without)
+    assert "location" in with_zones["active_sections"]
+    assert "location" not in without["active_sections"]

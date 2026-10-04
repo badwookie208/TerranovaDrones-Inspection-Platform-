@@ -236,7 +236,7 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
                   map_pages: Optional[list] = None,
                   blank_marks: bool = False,
                   list_rows: Optional[Sequence] = None,
-                  coverage=None) -> dict:
+                  coverage=None, has_zones: bool = False) -> dict:
     """Everything the template needs, as plain dicts and lists."""
     cards = cards or load_class_cards()
     site = site_cfg.get("site", {}) or {}
@@ -541,7 +541,11 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
     ]
 
     # ---- location ----
-    has_addr = any(getattr(e, "asset_address", None) for e in entries)
+    # The as-built exists when the SITE has zones, not only when a listed
+    # finding happens to carry an address: a report with no confirmed
+    # findings yet (block 072 before adjudication) must not say "no as-built
+    # DC schedule is on file" over a map of the block's fifteen circuits.
+    has_addr = has_zones or any(getattr(e, "asset_address", None) for e in entries)
     location_paragraphs = [
         "Every finding carries a coordinate (WGS 84, decimal degrees). The "
         "aircraft carried no RTK correction, so a coordinate is metre-grade: "
@@ -986,6 +990,16 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
     env = build_document_env()
     template = env.get_template(TEMPLATE_NAME)
 
+    # The as-built circuits, when the site has them: the map's base layer and
+    # the reason a finding can name its circuit.
+    try:
+        from tnv.lbd_zones import load_zones
+        zones = load_zones(site_dir)
+    except Exception:
+        logger.warning("as-built zones unreadable; the map is drawn without them",
+                       exc_info=True)
+        zones = []
+
     # How much ground this sortie's frames cover, and its share of the block,
     # from the frames' own GPS tags; None (and no sentence) when the frames
     # are not readable here.
@@ -1014,13 +1028,6 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
                      "measured, and only a sample of its detections was reviewed."))
     if map_pages is None:
         map_pages = []
-        try:
-            from tnv.lbd_zones import load_zones
-            zones = load_zones(site_dir)
-        except Exception:
-            logger.warning("as-built zones unreadable; the map is drawn without them",
-                           exc_info=True)
-            zones = []
         markers = markers_from_entries(
             entries,
             tier_index_of=lambda slug: (cards[slug].tier.index if slug in cards else 2),
@@ -1039,7 +1046,7 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
 
     def _render(toc_pages, blank_marks):
         ctx = build_context(entries=entries, census=census, site_cfg=site_cfg, list_rows=rows,
-                            coverage=coverage,
+                            coverage=coverage, has_zones=bool(zones),
                             site_dir=site_dir, not_looked_for=not_looked_for,
                             present_but_not_screened=present_but_not_screened,
                             reviewed_count=reviewed_count, provenance=provenance,
@@ -1068,7 +1075,7 @@ def render_screening_document(bundle_dir: "str | Path", *, entries: Sequence,
             return None
         expected = active_sections(
             has_map=bool(map_pages),
-            has_addresses=any(getattr(e, "asset_address", None) for e in entries))
+            has_addresses=bool(zones) or any(getattr(e, "asset_address", None) for e in entries))
         pages = _toc_pages_from_pdf(out, expected)
         if pages is None:
             logger.warning("PyMuPDF is not installed: the contents page prints "
