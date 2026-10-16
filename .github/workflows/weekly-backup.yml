@@ -22,7 +22,9 @@ name: weekly-backup
 # 2026-07-05 to 2026-10-16 — nobody saw a failed scheduled run for 15
 # weeks. Hence the two visibility steps below:
 #   * the script prints the recent dump-size history and FAILS (after
-#     uploading) if today's dump shrank past 50 % of the previous one;
+#     uploading) if today's dump shrank past 50 % of the largest of the
+#     last 8 — the window maximum, so a shrink stays red week after week
+#     instead of becoming its own baseline;
 #   * a failed run opens — or comments on — a `backup-failure` issue, and
 #     the next green run closes it. Issues notify the repo owner by email
 #     and sit on the repo front page; a red dot in the Actions tab does not.
@@ -39,7 +41,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_shrink:
-        description: "Accept a dump under 50 % of the previous size (deliberate purge)"
+        description: "Accept a dump under 50 % of the recent maximum (deliberate purge; needed weekly for up to 8 weeks)"
         type: boolean
         default: false
       self_test:
@@ -51,6 +53,13 @@ on:
 permissions:
   contents: read
   issues: write   # the failure/recovery issue below
+
+# One backup at a time: a manual run overlapping the Sunday run would race
+# the issue bookkeeping (both see "no open issue" and open two). Queued, not
+# cancelled — a backup is never killed by another backup.
+concurrency:
+  group: weekly-backup
+  cancel-in-progress: false
 
 jobs:
   backup:
@@ -94,7 +103,11 @@ jobs:
       # success. Uses the workflow token (issues: write above).
       # ------------------------------------------------------------------
       - name: Report failure as a GitHub issue
-        if: failure()
+        # A job that hits timeout-minutes is CANCELLED, not failed, and
+        # `failure()` is false for it — the silent outcome this step exists
+        # to prevent. Report cancellations too, but only for the scheduled
+        # run, so cancelling a manual run by hand does not page anyone.
+        if: failure() || (cancelled() && github.event_name == 'schedule')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -116,8 +129,8 @@ jobs:
           Check, in order:
           1. The step log of the run above — \`pg_dump: error: … SSL connection has been closed unexpectedly\` means the DB's **ipAllowList** in \`render.yaml\` no longer admits external IPs (it must be \`0.0.0.0/0\`; an empty list blocks everything).
           2. \`password authentication failed\` → the \`BACKUP_DATABASE_URL\` secret is stale: \`docs/operator/runbooks/secrets-rotation.md\` Phase 2.
-          3. \`[backup] ERROR: dump shrank\` → the dump WAS uploaded but is far smaller than the previous one. Confirm the secret points at the production database before re-running with \`allow_shrink\`.
-          4. \`aws s3 cp\` / \`AccessDenied\` → the AWS backup keys (set 2026-06-26).
+          3. \`[backup] ERROR: dump shrank\` → the dump WAS uploaded but is far smaller than the largest of the last 8. Confirm the secret points at the production database before re-running with \`allow_shrink\`.
+          4. \`aws s3 cp\` / \`AccessDenied\`, or \`listing did not contain the object just verified\` (exit 4) → the AWS backup keys (set 2026-06-26) or region.
 
           Re-run: Actions → weekly-backup → Run workflow. A green run closes this issue automatically.
           MD
@@ -139,7 +152,11 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          for n in $(gh issue list --label backup-failure --state open --json number --jq '.[].number'); do
+          # Assignment first: a command substitution inside a `for` word list
+          # never trips errexit, so a failed `gh issue list` (rate limit, auth)
+          # would loop zero times and print the all-clear below.
+          open_issues="$(gh issue list --label backup-failure --state open --json number --jq '.[].number')"
+          for n in ${open_issues}; do
             gh issue close "$n" --comment "Recovered: weekly-backup succeeded on $(date -u +%Y-%m-%d). Run: ${RUN_URL}"
             echo "closed #$n"
           done

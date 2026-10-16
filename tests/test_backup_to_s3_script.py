@@ -40,6 +40,7 @@ case "$1 $2" in
   "s3 ls")
     case "$3" in
       */)  # directory listing = fixture history + anything uploaded this run
+        if [ "${STUB_LS_FAIL:-0}" = "1" ]; then echo "An error occurred (ExpiredToken)" >&2; exit 255; fi
         printf '%b' "${STUB_LS:-}"; cat "${STUB_UPLOADED}"
         [ -n "${STUB_LS:-}" ] || [ -s "${STUB_UPLOADED}" ] || exit 1 ;;  # aws exits 1 on an empty prefix
       *)   # single-object verify
@@ -143,7 +144,7 @@ def test_recent_history_is_printed_newest_last(tmp_path):
     assert shown[-2] == "terranova-20261004-060000.sql.gz"
     for cut in ("20260705", "20260712", "20260802"):
         assert f"terranova-{cut}-060000.sql.gz" not in out  # oldest three cut
-    assert "previous dump: terranova-20261004-060000.sql.gz (11010 bytes)" in out
+    assert "baseline = largest of the last 8 dumps: terranova-20261004-060000.sql.gz (11010 bytes)" in out
 
 
 def test_shrunk_dump_is_uploaded_then_fails(tmp_path):
@@ -184,9 +185,45 @@ def test_todays_object_is_not_its_own_previous(tmp_path):
     proc, _ = _run(tmp_path, dump_bytes=20_000, ls=_ls_lines(prev))
     shown = [l.split()[1] for l in proc.stdout.splitlines() if l.startswith("[backup]   terranova-")]
     assert len(shown) == 2 and shown[-1].startswith("terranova-2026") and shown[-1] != prev[0][0], proc.stdout
-    m = re.search(r"previous dump: (terranova-\S+)", proc.stdout)
+    m = re.search(r"baseline = largest of the last 8 dumps: (terranova-\S+)", proc.stdout)
     assert m and m.group(1) == "terranova-20261004-060000.sql.gz", proc.stdout
     assert proc.returncode == 3
+
+
+def test_shrink_does_not_become_its_own_baseline_next_week(tmp_path):
+    """Week 0 healthy (100 KB), week 1 shrunk (20 KB, run went red). Week 2,
+    still 20 KB and nobody acted: against 'the previous dump' this would pass
+    and the workflow would close the alert as Recovered. The baseline is the
+    largest of the recent window, so week 2 must still fail."""
+    hist = [("terranova-20261004-060000.sql.gz", 100_000),
+            ("terranova-20261011-060000.sql.gz", 20_000)]
+    proc, log = _run(tmp_path, dump_bytes=20_000, ls=_ls_lines(hist))
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "baseline = largest of the last 8 dumps: terranova-20261004-060000.sql.gz (100000 bytes)" in proc.stdout
+    assert "aws s3 cp" in log
+
+
+def test_baseline_window_is_the_last_eight_only(tmp_path):
+    """A huge dump older than the window has aged out: 9 history entries,
+    the oldest 1 MB, the eight newer ones 20 KB. Today at 20 KB passes."""
+    hist = [("terranova-20260705-060000.sql.gz", 1_000_000)] + [
+        (f"terranova-2026{m:02d}{d:02d}-060000.sql.gz", 20_000)
+        for m, d in [(7, 12), (7, 19), (7, 26), (8, 2), (8, 9), (8, 16), (8, 23), (8, 30)]]
+    proc, _ = _run(tmp_path, dump_bytes=20_000, ls=_ls_lines(hist))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "terranova-20260705" not in proc.stdout.split("baseline")[1]
+
+
+def test_failed_listing_after_verified_upload_is_not_a_first_run(tmp_path):
+    """`aws s3 ls <dir>/` fails (expired token). The object was verified one
+    step earlier, so an empty listing is a contradiction, not a first run:
+    exit 4, no '[backup] OK', and the dump stays uploaded."""
+    proc, log = _run(tmp_path, dump_bytes=20_000, extra_env={"STUB_LS_FAIL": "1"})
+    assert proc.returncode == 4, proc.stdout + proc.stderr
+    assert "did not contain the object just verified" in proc.stdout
+    assert "first run" not in proc.stdout
+    assert "[backup] OK" not in proc.stdout
+    assert "aws s3 cp" in log
 
 
 def test_tiny_dump_is_refused_before_upload(tmp_path):

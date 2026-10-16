@@ -126,10 +126,15 @@ one. Since #873 a failure is surfaced two ways:
   run**. The issue body lists what to check, in order (allowlist → secret →
   dump size → AWS keys).
 - **Every run's log prints the last 8 dump sizes** from the bucket, and the
-  run **fails with exit 3 if today's dump is under 50 % of the previous
-  one** — after uploading it, so nothing is lost. A sharp shrink usually
-  means the secret points at the wrong database. If the shrink is
-  deliberate (a data purge), re-run with the `allow_shrink` input.
+  run **fails with exit 3 if today's dump is under 50 % of the largest of
+  those 8** — after uploading it, so nothing is lost. The baseline is the
+  window maximum, not last week's dump, so a shrink stays red every week
+  until the large dumps age out; it cannot quietly become its own baseline.
+  A sharp shrink usually means the secret points at the wrong database. If
+  it is deliberate (a data purge), run with the `allow_shrink` input — you
+  will need it weekly for up to 8 weeks. A run whose bucket listing fails
+  after the upload exits 4 (the dump is safe, the guard could not run), and
+  a scheduled run that hits the 30-minute timeout also opens the issue.
 
 Drill the reporting path without touching the database: Actions →
 weekly-backup → Run workflow → `self_test = fail`. Then run it again
