@@ -283,7 +283,9 @@ def _positive_int(value: "object") -> int:
     return n if n > 0 else 0
 
 
-def central_finding_estimate(a: dict) -> dict:
+def central_finding_estimate(
+    a: dict, *, default_string_size: "int | None" = None
+) -> dict:
     """The published central estimate for ONE finding: count, kW and $ together.
 
     🔴 WHY THIS EXISTS. The PDF report publishes the midpoint of a count
@@ -320,10 +322,18 @@ def central_finding_estimate(a: dict) -> dict:
     ⚠ A `None` stays `None`. An absent loss is not a loss of zero -- see the
     fabricated-$0 pattern this module's `round_significant` docstring records.
 
-    ⚠ This does NOT fix the string-outage count of 1 shipped beside a whole
-    string's kW (`tnv.delivery.saas._warn_on_string_scale_count_of_one`); that
-    needs the site's string size threaded into the envelope builder and is
-    tracked separately.
+    ⭐ `default_string_size` RESOLVES THE STRING-SCALE COUNT. A
+    `string_outage` has no module-grouping post-pass, so it carries no measured
+    `affected_module_count` while its kW was priced at the site's
+    `default_string_size` (`_module_count_for`). Publishing the `or 1` fallback
+    beside that kW asserted **15.4 kW for a single module** on both fixtures in
+    this repo -- a 28x overstatement of the per-module wattage, in the same
+    payload that carries the correct money.
+
+    Pass the site's configured value and the count matches the pricing, so
+    `kW / count` is the real per-module wattage again. Omit it and the floor of
+    1 is returned unchanged, because without the site's string size there is no
+    honest number to substitute -- `tnv.delivery.saas` warns when that happens.
 
     Pure -- returns a new dict and mutates nothing.
     """
@@ -331,6 +341,16 @@ def central_finding_estimate(a: dict) -> dict:
     max_count = _positive_int(a.get("affected_module_count_max"))
     kw = a.get("kw_affected")
     usd = a.get("annual_loss_usd")
+
+    # A string-scale class is priced at the site's string size, so that IS its
+    # count. Only when the caller could not supply one does it fall back.
+    if (
+        not floor_count
+        and a.get("class_slug") in STRING_SCALE_CLASSES
+        and default_string_size
+        and default_string_size > 0
+    ):
+        floor_count = int(default_string_size)
 
     out = {
         # `or 1`: the field is populated only for faults that span modules, and

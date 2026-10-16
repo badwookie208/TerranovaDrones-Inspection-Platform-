@@ -382,6 +382,13 @@ def run(site_dir: Path) -> dict:
         specific_yield_kwh_per_kw=float(cfg["loss_model"]["specific_yield_kwh_per_kw"]),
         tariff_usd_per_kwh=float(cfg["loss_model"]["tariff_usd_per_kwh"]),
         performance_ratio=float(cfg["loss_model"].get("performance_ratio", 0.83)),
+        # 🔴 THIS LINE WAS MISSING, so `default_string_size` was documented as
+        # "configurable per site" (production_loss.py) and read from config by
+        # `scripts/regenerate_sample_report.py`, while the PIPELINE silently
+        # used the dataclass default of 28 and ignored any site.toml value.
+        # A config key nothing reads fails exactly like a correct one.
+        default_string_size=int(
+            cfg["loss_model"].get("default_string_size", 28)),
     )
     # Loss + summary describe what is DELIVERED. Pricing withheld findings would
     # put a dollar figure on output the platform is not willing to stand behind.
