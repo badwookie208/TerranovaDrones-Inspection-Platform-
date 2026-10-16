@@ -23,9 +23,9 @@ work through the steps using your answers.
 | --- | --- | --- |
 | Render account email | | Personal or new "TerranovaDrones" workspace? |
 | Render region | | `oregon` (default), `frankfurt`, `singapore`. Match closest to first pilot customer. |
-| Backend plan tier | `starter` ($7/mo, cold-starts) or `standard` ($25/mo, always-on) | `standard` recommended before pilot launch. |
+| Backend plan tier | `starter` ($7/mo, cold-starts) or `standard` ($25/mo, always-on) | **Decided 2026-07-02 (#256):** backend + report worker `standard`, frontend `starter` — as declared in `render.yaml`. The report-render stress test peaks at 1.35 GB RSS, past a starter instance. |
 | PG plan tier | `basic-256mb` ($7/mo) or `standard` ($20/mo) | `basic-256mb` fine pre-pilot; bump when row count > ~1M or sustained query latency > 100ms. |
-| Custom domain | `*.onrender.com` (free) or `app.yourdomain.com` | Custom needs DNS access at your registrar. |
+| Custom domain | `*.onrender.com` (free) or `app.yourdomain.com` | **Done:** `api.terranovadronesplatform.com` (backend) + `app.terranovadronesplatform.com` (frontend). The bare `terranova-backend.onrender.com` is NOT ours — see Phase 4. |
 | Sentry org / project | | Free tier sufficient for pilot. |
 | AWS account for backup S3 bucket | | Needs IAM user with `s3:PutObject` + `s3:GetObject` on the bucket. |
 | S3 bucket name (for `BACKUP_S3_BUCKET` from #171) | | Globally unique; pick e.g. `terranova-prod-backups-<random>`. |
@@ -68,9 +68,12 @@ These can be done in parallel; budget ~30 min.
   "TerranovaDrones" (separate from any dev app)
 - Settings → API Keys → copy publishable key + secret key
 - Settings → Webhooks → add endpoint
-  `https://terranova-backend.onrender.com/api/v1/clerk/webhook`
-  (URL won't exist yet — set this AFTER Render deploy lands; we'll
-  come back here in Phase 4 to fix the URL if Render added a suffix)
+  `https://api.terranovadronesplatform.com/api/v1/clerk/webhook`
+  (the backend's custom domain; on a fresh provision without the
+  domain, use the service's canonical `*.onrender.com` URL from its
+  page — NOT the bare `terranova-backend.onrender.com`, which is an
+  unrelated service in Render's global namespace. Set this AFTER the
+  deploy lands; Phase 4 confirms the URL.)
 - Settings → JWT Templates → use the default; note the issuer URL
   (will be `CLERK_ISSUER`) and JWKS URL (`CLERK_JWKS_URL`)
 - **`CLERK_ISSUER` must match the JWT's `iss` claim exactly — no
@@ -189,22 +192,39 @@ buckets + Phase 5's GitHub backup workflow.
 - Render dashboard → **New** → **Blueprint**
 - Connect your GitHub account if not done; authorize the repo
 - Pick this repo; Render reads `render.yaml` from main; you'll see
-  it propose 2 services + 1 database
+  it propose 3 services (backend web, report worker, frontend) +
+  1 database
 
 ### 2b. Provision
 
 - Confirm the proposed services (you can override plan tiers here)
 - Render asks for the `sync: false` env vars one by one. Have your
   Phase 1 outputs ready. The order is approximately:
-  - Backend env block: Sentry DSN, Clerk issuer + JWKS URL +
-    audience, Clerk webhook secret (paste a temporary value; we'll
-    finalize in Phase 4), `CORS_ORIGINS` (set to
-    `https://terranova-frontend.onrender.com` for now), S3 creds,
+  - Backend env block: **`DATABASE_URL`** (see below), Sentry DSN,
+    Clerk issuer + JWKS URL + audience, Clerk webhook secret (paste a
+    temporary value; we'll finalize in Phase 4), `CORS_ORIGINS` (prod
+    value `https://app.terranovadronesplatform.com`; on a fresh
+    provision use the frontend service's canonical URL), S3 creds,
     SMTP (leave blank for pilot; logs-to-stdout is fine)
-  - Frontend env block: `NEXT_PUBLIC_API_BASE_URL` set to
-    `https://terranova-backend.onrender.com`, Clerk publishable +
-    secret keys, MapBox token, Sentry DSN
-- Click **Apply** — Render starts building both services + the DB.
+  - Report-worker env block: **`DATABASE_URL`** (same value as the
+    backend), S3 creds, Sentry DSN
+  - Frontend env block: `NEXT_PUBLIC_API_BASE_URL` (prod value
+    `https://api.terranovadronesplatform.com`; fresh provision: the
+    backend service's canonical URL), Clerk publishable + secret
+    keys, MapBox token, Sentry DSN
+- **`DATABASE_URL` is NOT injected by Render.** Since #256 both the
+  backend and the worker declare it `sync: false` (a `\password`
+  rotation does not update the connection string Render stores, so
+  `fromDatabase` would inject a stale one — the 2026-07-01 outage).
+  Paste it yourself, internal form:
+  `postgresql://terranova:<PASSWORD>@<internal-host>:5432/<dbname>` —
+  the internal host is the bare `dpg-…-a` shown on the Postgres page
+  (no `.oregon-postgres.render.com` suffix), the db name is what
+  Render generated (`terranova_jroz` today, not `terranova`), and the
+  bare `postgresql://` scheme is fine (the backend rewrites it to
+  `+asyncpg`, #197). Who else reads this credential and how it is
+  rotated: `secrets-rotation.md`.
+- Click **Apply** — Render starts building all three services + the DB.
   First build takes ~5–10 min (Docker image build + Node install).
 
 ### 2c. Watch the logs
@@ -214,24 +234,31 @@ buckets + Phase 5's GitHub backup workflow.
   `{"event": "taxonomy_validated", "code_count": ...}`
 - If startup fails, the most common cause is a missing env var —
   the error message names it; go back to Settings → Environment.
-- Migrations run via `preDeployCommand: alembic upgrade head` —
-  watch the deploy log for the migration lines. A failed migration
-  blocks the deploy (this is the desired behavior).
+- Migrations run via `preDeployCommand: python scripts/migrate.py`
+  (#303/#341 — a bare `alembic upgrade head` silently no-op'd for
+  weeks and prod drifted 8 migrations behind). The wrapper logs the
+  target host + db name (password redacted), refuses to run against
+  the localhost fallback, and fails the deploy loudly on any error —
+  watch the deploy log for its lines. A failed migration blocks the
+  deploy (this is the desired behavior).
 
 ## Phase 3 — Smoke tests
 
-After both services show "Live":
+After all three services show "Live":
 
 ### 3a. Backend health
 
 ```bash
-curl https://terranova-backend.onrender.com/health
+curl https://api.terranovadronesplatform.com/health
 # expect: {"status":"ok"}
+# (or the service's canonical onrender URL, today
+#  https://terranova-backend-bbqs.onrender.com/health — never the bare
+#  terranova-backend.onrender.com, which is someone else's service)
 ```
 
 ### 3b. Frontend loads
 
-- Open `https://terranova-frontend.onrender.com` in a browser
+- Open `https://app.terranovadronesplatform.com` in a browser
 - Sign-in page should render (Clerk SSO buttons visible)
 - Confirm no 4xx / 5xx in browser devtools network tab
 
@@ -281,7 +308,9 @@ happens AFTER Phase 2.
   webhook URL must match what's live.
 - Clerk dashboard → Webhooks → the endpoint you stubbed in 1c (edit
   it if the suffix changed since you stubbed it)
-- URL: `https://terranova-backend-<suffix>.onrender.com/api/v1/clerk/webhook`
+- URL: `https://api.terranovadronesplatform.com/api/v1/clerk/webhook`
+  (or `https://terranova-backend-<suffix>.onrender.com/…` before the
+  custom domain exists)
 - Events to subscribe to: `organization.created`,
   `organization.updated`, `organizationMembership.created`,
   `organizationMembership.updated`, `organizationMembership.deleted`,
@@ -304,16 +333,22 @@ happens AFTER Phase 2.
 ## Phase 5 — Wire backup secrets (for #171's weekly job)
 
 The weekly backup workflow lives in
-`.github/workflows/weekly-backup.yml` and is cron-only — it won't
-run on push but the secrets need to be set before the first Sunday
-cron fires.
+`.github/workflows/weekly-backup.yml`; it runs on the Sunday 06:00 UTC
+schedule and on manual `workflow_dispatch` — never on push. The
+secrets need to be set before the first Sunday cron fires.
 
-- **First: allow external traffic to PG.** Render's managed PG
-  defaults `ipAllowList: []` (block all external). GitHub Actions
-  runners use a huge rotating IP range. Easiest path: Render →
-  `terranova-postgres` → Networking (or Settings → External
-  Connections) → Add Source → CIDR `0.0.0.0/0` → save. DB password
-  is still required; allowlist is defense-in-depth.
+- **First: external access to PG is declared in `render.yaml`, not
+  set in the dashboard.** The blueprint carries
+  `ipAllowList: [{source: 0.0.0.0/0}]` (#872). Do NOT add the rule
+  by hand: an `ipAllowList` declared in the blueprint overwrites the
+  dashboard on every sync, and an EMPTY list means *block all
+  external connections* — exactly that combination killed the backup
+  from 2026-07-05 to 2026-10-16 (the 06-26 deploy-day dashboard rule
+  was wiped by the next sync and nobody saw 15 red Sundays). Verify
+  after the first sync: Postgres → Info → Networking → "PostgreSQL
+  Inbound IP Rules" shows `0.0.0.0/0`. GitHub Actions runners use a
+  huge rotating IP range, so this is the only practical value; the DB
+  password + TLS remain required.
 - GitHub → repo → Settings → Secrets and variables → Actions
 - Add (each as a Repository secret):
   - `BACKUP_DATABASE_URL` — copy from Render's PG service
@@ -324,8 +359,12 @@ cron fires.
   - `AWS_SECRET_ACCESS_KEY` — same
   - `AWS_DEFAULT_REGION` — same region as the bucket
 - Trigger a manual test run: Actions tab → `weekly-backup` → Run
-  workflow. Should complete in ~30s and put one `terranova-*.sql.gz`
-  in S3.
+  workflow. Takes ~1.5–2 min (apt install + dump + upload) and ends
+  with `[backup] OK — s3://…/pg-dumps/terranova-<YYYYMMDD-HHMMSS>.sql.gz`,
+  preceded by a `[backup] recent dumps` listing (on a brand-new
+  bucket: "no previous dump to compare against"). A failed run opens
+  a `backup-failure` GitHub issue and the next green run closes it
+  (#873) — that issue, not the Actions tab, is how you find out.
 
 ## Phase 5b — Activate the edge→cloud findings wire (ADR-0033 / C1)
 
@@ -510,10 +549,15 @@ not report on. That is a different problem from this one.
 
 ## Phase 6 — Custom domain (optional, can defer)
 
+> **Done for prod:** `api.terranovadronesplatform.com` → backend and
+> `app.terranovadronesplatform.com` → frontend are live (both `/health`
+> and `/` answer 200 as of 2026-10-16). The steps stay for a re-provision.
+
 - Render → backend service → Settings → Custom Domains → add e.g.
   `api.yourdomain.com`
 - Render shows the DNS record you need to add at your registrar
-  (typically a CNAME pointing at `terranova-backend.onrender.com`)
+  (a CNAME pointing at the service's canonical onrender name, e.g.
+  `terranova-backend-bbqs.onrender.com` — copy it from the page)
 - Add the CNAME; wait for propagation (~5–60 min)
 - Render auto-provisions a Let's Encrypt cert
 - Update frontend's `NEXT_PUBLIC_API_BASE_URL` to the new domain
@@ -618,9 +662,15 @@ Beyond the seven deploy-blockers:
   on each service's page before pasting it into Clerk webhooks,
   frontend `NEXT_PUBLIC_API_BASE_URL`, CORS origins, etc.
 
-- **Render's managed PG defaults to `ipAllowList: []` (block all
-  external)**. GitHub Actions for backup needs `0.0.0.0/0` or the
-  specific GitHub Actions IP ranges. Documented in Phase 5 above.
+- **Render's managed PG `ipAllowList: []` means block ALL external
+  connections**, and a value declared in the blueprint is re-applied
+  on every sync. On 2026-06-26 the rule was added in the dashboard
+  (per the then-Phase 5); a blueprint sync on 2026-07-01/02
+  overwrote it with the file's `[]`, and the weekly backup failed
+  silently for 15 Sundays until #872 moved the value into
+  `render.yaml`. **Lesson**: anything the blueprint declares must be
+  changed in the blueprint; a dashboard edit of a declared field is
+  a time bomb. Documented in Phase 5 above.
 
 - **Clerk webhooks fire in non-deterministic order**, so the backend
   handler must tolerate `user.created` arriving before
