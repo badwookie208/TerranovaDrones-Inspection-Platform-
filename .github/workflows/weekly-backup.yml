@@ -16,17 +16,41 @@ name: weekly-backup
 # Optional:
 #   BACKUP_S3_PREFIX       defaults to "pg-dumps/" in the script
 #
-# Manually triggerable via workflow_dispatch for ad-hoc backups
-# (e.g. before a risky schema migration).
+# Network prerequisite: the DB's `ipAllowList` in render.yaml must admit
+# the public internet (GitHub runner IPs are not pinnable). An empty list
+# there means "block all external" and silently killed this job from
+# 2026-07-05 to 2026-10-16 — nobody saw a failed scheduled run for 15
+# weeks. Hence the two visibility steps below:
+#   * the script prints the recent dump-size history and FAILS (after
+#     uploading) if today's dump shrank past 50 % of the previous one;
+#   * a failed run opens — or comments on — a `backup-failure` issue, and
+#     the next green run closes it. Issues notify the repo owner by email
+#     and sit on the repo front page; a red dot in the Actions tab does not.
+#
+# Manually triggerable via workflow_dispatch for ad-hoc backups (e.g.
+# before a risky schema migration), to acknowledge a deliberate shrink
+# (allow_shrink), or to drill the failure path (self_test = fail), which
+# touches neither the database nor S3.
 
 on:
   schedule:
     # Sunday 06:00 UTC — low-traffic window for both US and EU.
     - cron: '0 6 * * 0'
   workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: "Accept a dump under 50 % of the previous size (deliberate purge)"
+        type: boolean
+        default: false
+      self_test:
+        description: "Set to 'fail' to exercise the failure-reporting path without touching the DB"
+        type: choice
+        options: ['', 'fail']
+        default: ''
 
 permissions:
   contents: read
+  issues: write   # the failure/recovery issue below
 
 jobs:
   backup:
@@ -37,7 +61,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Self-test — simulate a failed backup
+        if: inputs.self_test == 'fail'
+        run: |
+          echo "[backup] SELF-TEST: failing on purpose to exercise the issue-reporting path"
+          exit 1
+
       - name: Install postgresql-client + AWS CLI
+        if: inputs.self_test != 'fail'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client
@@ -46,6 +77,7 @@ jobs:
           pg_dump --version
 
       - name: Run backup script
+        if: inputs.self_test != 'fail'
         env:
           BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
@@ -53,4 +85,62 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+          BACKUP_ALLOW_SHRINK: ${{ inputs.allow_shrink == true && '1' || '0' }}
         run: bash terranova/backend/scripts/backup_to_s3.sh
+
+      # ------------------------------------------------------------------
+      # Visibility. One open issue per failure streak: created on the first
+      # failure, commented on each further failure, closed by the next
+      # success. Uses the workflow token (issues: write above).
+      # ------------------------------------------------------------------
+      - name: Report failure as a GitHub issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }}
+          SELF_TEST: ${{ inputs.self_test }}
+        run: |
+          set -euo pipefail
+          gh label create backup-failure --color B60205 --force \
+            --description "The weekly prod Postgres backup did not complete" >/dev/null
+          today="$(date -u +%Y-%m-%d)"
+          tag=""; [ "${SELF_TEST}" = "fail" ] && tag=" (self-test)"
+          body="$(cat <<MD
+          **weekly-backup failed on ${today}**${tag} — trigger: \`${TRIGGER}\`.
+          Run: ${RUN_URL}
+
+          Until this is green again there is **no off-Render backup newer than the last successful run** (Render's own daily backups keep 7 days).
+
+          Check, in order:
+          1. The step log of the run above — \`pg_dump: error: … SSL connection has been closed unexpectedly\` means the DB's **ipAllowList** in \`render.yaml\` no longer admits external IPs (it must be \`0.0.0.0/0\`; an empty list blocks everything).
+          2. \`password authentication failed\` → the \`BACKUP_DATABASE_URL\` secret is stale: \`docs/operator/runbooks/secrets-rotation.md\` Phase 2.
+          3. \`[backup] ERROR: dump shrank\` → the dump WAS uploaded but is far smaller than the previous one. Confirm the secret points at the production database before re-running with \`allow_shrink\`.
+          4. \`aws s3 cp\` / \`AccessDenied\` → the AWS backup keys (set 2026-06-26).
+
+          Re-run: Actions → weekly-backup → Run workflow. A green run closes this issue automatically.
+          MD
+          )"
+          existing="$(gh issue list --label backup-failure --state open --json number --jq '.[0].number // empty')"
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body "${body}"
+            echo "commented on existing issue #${existing}"
+          else
+            url="$(gh issue create --title "weekly-backup FAILED — ${today}${tag}" --label backup-failure --body "${body}")"
+            echo "opened ${url}"
+          fi
+
+      - name: Close the failure issue after a green run
+        if: success() && inputs.self_test != 'fail'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --label backup-failure --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Recovered: weekly-backup succeeded on $(date -u +%Y-%m-%d). Run: ${RUN_URL}"
+            echo "closed #$n"
+          done
+          echo "no open backup-failure issues remain"
