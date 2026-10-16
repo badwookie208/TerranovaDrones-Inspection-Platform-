@@ -27,7 +27,7 @@ work through the steps using your answers.
 | PG plan tier | `basic-256mb` ($7/mo) or `standard` ($20/mo) | `basic-256mb` fine pre-pilot; bump when row count > ~1M or sustained query latency > 100ms. |
 | Custom domain | `*.onrender.com` (free) or `app.yourdomain.com` | **Done:** `api.terranovadronesplatform.com` (backend) + `app.terranovadronesplatform.com` (frontend). The bare `terranova-backend.onrender.com` is NOT ours — see Phase 4. |
 | Sentry org / project | | Free tier sufficient for pilot. |
-| AWS account for backup S3 bucket | | Needs IAM user with `s3:PutObject` + `s3:GetObject` on the bucket. |
+| AWS account for backup S3 bucket | | Needs IAM user with `s3:PutObject` + `s3:GetObject` + **`s3:ListBucket`** on the bucket (the policy in 1d has all three; `ListBucket` is what the post-upload size listing from #873 needs — without it the run exits 4). |
 | S3 bucket name (for `BACKUP_S3_BUCKET` from #171) | | Globally unique; pick e.g. `terranova-prod-backups-<random>`. |
 | MapBox account + access token | | Free tier ok. Needs read scopes for tilesets. |
 | Clerk prod app | | Separate from any dev Clerk app you have. |
@@ -198,20 +198,40 @@ buckets + Phase 5's GitHub backup workflow.
 ### 2b. Provision
 
 - Confirm the proposed services (you can override plan tiers here)
-- Render asks for the `sync: false` env vars one by one. Have your
-  Phase 1 outputs ready. The order is approximately:
-  - Backend env block: **`DATABASE_URL`** (see below), Sentry DSN,
-    Clerk issuer + JWKS URL + audience, Clerk webhook secret (paste a
-    temporary value; we'll finalize in Phase 4), `CORS_ORIGINS` (prod
-    value `https://app.terranovadronesplatform.com`; on a fresh
-    provision use the frontend service's canonical URL), S3 creds,
-    SMTP (leave blank for pilot; logs-to-stdout is fine)
-  - Report-worker env block: **`DATABASE_URL`** (same value as the
-    backend), S3 creds, Sentry DSN
-  - Frontend env block: `NEXT_PUBLIC_API_BASE_URL` (prod value
-    `https://api.terranovadronesplatform.com`; fresh provision: the
-    backend service's canonical URL), Clerk publishable + secret
-    keys, MapBox token, Sentry DSN
+- Render asks for every `sync: false` env var, one by one. Have your
+  Phase 1 outputs ready. `render.yaml` is the source of truth for the
+  list; as of 2026-10-16 it prompts for:
+  - **Backend** (`terranova-backend`): **`DATABASE_URL`** (see below),
+    `SENTRY_DSN`, `CLERK_ISSUER`, `CLERK_JWKS_URL`, `CLERK_AUDIENCE`
+    (leave UNSET — lesson 6 below), `CLERK_WEBHOOK_SIGNING_SECRET`
+    (paste a temporary NON-blank value; we finalize in Phase 4 — a
+    blank one aborts the pre-deploy migration, see 2c),
+    `CLERK_SECRET_KEY` (blank = customer invites silently skipped),
+    `EDGE_INGEST_SHARED_SECRET` (Phase 5b), `CORS_ORIGINS` (prod value
+    `https://app.terranovadronesplatform.com`; on a fresh provision the
+    frontend service's canonical URL), `S3_ENDPOINT` / `S3_REGION` /
+    `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` (the app-storage
+    bucket from 1d), `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD` /
+    `SMTP_FROM` (blank for pilot; logs-to-stdout is fine),
+    `SLACK_FEEDBACK_WEBHOOK_URL`, `DIGEST_DASHBOARD_URL`,
+    `LEAD_NOTIFICATION_EMAIL`.
+  - **Report worker** (`terranova-report-worker`): **`DATABASE_URL`**
+    (same value as the backend) and `SENTRY_DSN` only. Its five `S3_*`
+    vars are `fromService` — inherited from the backend, not prompted
+    (an already-provisioned worker needs one blueprint re-sync for the
+    inheritance to resolve; see the comment in `render.yaml`).
+  - **Frontend** (`terranova-frontend`): `NEXT_PUBLIC_API_BASE_URL`
+    (prod value `https://api.terranovadronesplatform.com`; fresh
+    provision: the backend service's canonical URL),
+    `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`,
+    `NEXT_PUBLIC_MAPBOX_TOKEN`, `NEXT_PUBLIC_TITILER_BASE_URL`,
+    `NEXT_PUBLIC_S3_PUBLIC_URL`, `NEXT_PUBLIC_POSTHOG_KEY` (blank to
+    skip analytics), `NEXT_PUBLIC_HELP_CAL_URL` / `NEXT_PUBLIC_DOCS_URL`
+    / `NEXT_PUBLIC_STATUS_URL`, `NEXT_PUBLIC_SENTRY_DSN`, and the
+    build-time source-map upload trio from Phase 1b: `SENTRY_ORG`,
+    `SENTRY_PROJECT` (the slug, lesson 5), `SENTRY_AUTH_TOKEN`.
+  - `NEXT_PUBLIC_*` values are inlined at build time: changing one
+    later needs a frontend rebuild, not just a restart.
 - **`DATABASE_URL` is NOT injected by Render.** Since #256 both the
   backend and the worker declare it `sync: false` (a `\password`
   rotation does not update the connection string Render stores, so
@@ -235,12 +255,21 @@ buckets + Phase 5's GitHub backup workflow.
 - If startup fails, the most common cause is a missing env var —
   the error message names it; go back to Settings → Environment.
 - Migrations run via `preDeployCommand: python scripts/migrate.py`
-  (#303/#341 — a bare `alembic upgrade head` silently no-op'd for
-  weeks and prod drifted 8 migrations behind). The wrapper logs the
-  target host + db name (password redacted), refuses to run against
-  the localhost fallback, and fails the deploy loudly on any error —
-  watch the deploy log for its lines. A failed migration blocks the
-  deploy (this is the desired behavior).
+  (#303/#341). The wrapper logs the target host + db name (password
+  redacted), refuses to run against the localhost fallback, and fails
+  the deploy loudly on any error — watch the deploy log for its lines.
+  A failed migration blocks the deploy (this is the desired behavior).
+  Two rules learned the hard way:
+  - **The pre-deploy command must be ONE command, never an `a && b`
+    chain.** Render does not run it through a shell, so `&&` and
+    everything after it are passed as arguments to `a` and silently
+    dropped — that is how prod drifted 8 migrations behind, found
+    2026-07-10, while every deploy said "Pre-deploy complete!" (#341;
+    the comment above `preDeployCommand` in `render.yaml`).
+  - The wrapper also aborts the deploy (exit 2) when
+    `CLERK_WEBHOOK_SIGNING_SECRET` is blank, so the API can never come
+    up with webhook verification off. That is why 2b says to paste a
+    temporary non-blank value before Phase 4 supplies the real one.
 
 ## Phase 3 — Smoke tests
 
