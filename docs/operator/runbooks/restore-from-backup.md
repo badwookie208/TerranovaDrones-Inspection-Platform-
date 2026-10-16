@@ -114,6 +114,32 @@ The old (corrupt) prod DB stays as a forensic copy — don't delete it
 for at least 30 days while you confirm the restored version is
 behaving correctly.
 
+## How you find out the weekly backup broke
+
+The `weekly-backup` workflow failed every Sunday from 2026-07-05 to
+2026-10-11 and nobody noticed — a red run in the Actions tab notifies no
+one. Since #873 a failure is surfaced two ways:
+
+- **A GitHub issue labelled `backup-failure`** is opened on the first
+  failed run (you get the e-mail; it sits on the repo front page), commented
+  on by each further failure, and **closed automatically by the next green
+  run**. The issue body lists what to check, in order (allowlist → secret →
+  dump size → AWS keys).
+- **Every run's log prints the last 8 dump sizes** from the bucket, and the
+  run **fails with exit 3 if today's dump is under 50 % of the largest of
+  those 8** — after uploading it, so nothing is lost. The baseline is the
+  window maximum, not last week's dump, so a shrink stays red every week
+  until the large dumps age out; it cannot quietly become its own baseline.
+  A sharp shrink usually means the secret points at the wrong database. If
+  it is deliberate (a data purge), run with the `allow_shrink` input — you
+  will need it weekly for up to 8 weeks. A run whose bucket listing fails
+  after the upload exits 4 (the dump is safe, the guard could not run), and
+  a scheduled run that hits the 30-minute timeout also opens the issue.
+
+Drill the reporting path without touching the database: Actions →
+weekly-backup → Run workflow → `self_test = fail`. Then run it again
+normally and watch the issue close.
+
 ## Drill checklist (run quarterly)
 
 Quarterly, walk through this runbook AGAINST a real backup
