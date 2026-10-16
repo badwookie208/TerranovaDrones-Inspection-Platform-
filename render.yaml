@@ -27,9 +27,12 @@ databases:
     #   * docs/operator/runbooks/secrets-rotation.md  (`\password` via psql)
     #   * docs/operator/runbooks/restore-from-backup.md
     # ⚠ On Render, `ipAllowList: []` means "block ALL external connections",
-    # not "unrestricted". The previous `[]` was synced on 2026-07-02 and
-    # silently killed the weekly backup from 2026-07-05 until 2026-10-16
-    # (every run died on "SSL connection has been closed unexpectedly").
+    # not "unrestricted". Deploy day (2026-06-26) overrode the file's `[]`
+    # with 0.0.0.0/0 in the dashboard; a blueprint sync between 2026-07-01
+    # and 07-02 (likely #246 adding the worker) re-applied `[]` and silently
+    # killed the weekly backup from 2026-07-05 until 2026-10-16 (every run
+    # died on "SSL connection has been closed unexpectedly"). A dashboard
+    # edit is NOT a fix — the next sync reverts it; the value must live here.
     # Narrowing this list requires moving all three consumers inside
     # Render first (GitHub runner IPs are not pinnable).
     ipAllowList:
