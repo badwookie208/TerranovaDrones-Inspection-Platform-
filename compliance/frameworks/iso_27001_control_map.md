@@ -21,8 +21,10 @@ audited against ISO/IEC 27001 by an accredited certification body.
 
 This mapping was written on 2026-05-22 against a platform that ran
 entirely on the operator's laptop. **On 2026-06-26 the platform became a
-hosted, multi-tenant SaaS** (`docs/scoping/c9-hosting-target-2026-06-23.md`;
-`render.yaml`): a FastAPI backend at `https://api.terranovadronesplatform.com`,
+hosted, multi-tenant SaaS** (hosting decision:
+`docs/scoping/c9-hosting-target-2026-06-23.md`; go-live date:
+`render-deploy.md` "Lessons from the 2026-06-26 first prod deploy";
+topology: `render.yaml`): a FastAPI backend at `https://api.terranovadronesplatform.com`,
 a Next.js customer web app at `https://app.terranovadronesplatform.com`,
 a Render-managed Postgres, a report-render worker, two AWS S3 buckets,
 Clerk for identity, Sentry for error capture, an edge→cloud publish
@@ -154,11 +156,14 @@ here for completeness.
 Honest scope note (corrected 2026-10-16): since 2026-06-26 the
 platform **has** a shared authentication surface. The hosted backend
 validates a Clerk-issued JWT (`CLERK_ISSUER` / `CLERK_JWKS_URL`) on every
-`/api/v1` route through `get_current_user` (`app/middleware/auth.py`),
-with role-gated writes; the customer web app signs in through Clerk; the
-only unauthenticated API routes are `/health`, `/version`, the
-Svix-signature-verified Clerk webhook, and the edge-ingest endpoint,
-which requires a shared secret compared in constant time. Access to the
+`/api/v1` route through `get_current_user` (customer / staff) or
+`get_current_pilot` (pilot portal) in `app/middleware/auth.py`, with
+role-gated writes; the customer web app signs in through Clerk. The
+unauthenticated API routes are `/health`, `/version`, the
+Svix-signature-verified Clerk webhook, the edge-ingest endpoint (shared
+secret compared in constant time), and the public lead form
+`POST /api/v1/leads/free-flight-request` (rate-limited per IP,
+`app/api/v1/leads.py`). Access to the
 operator desktop app is still the operator's Windows user account. The
 platform's data-layer contribution — tenant scoping on every record and
 classification-driven publishability gating — is unchanged. **Rows
@@ -170,7 +175,7 @@ in the Scope correction as pending re-mapping.
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
 | A.9.1.1 | An access-control policy is established, documented, and reviewed. | `compliance/frameworks/access_control_policy.md` (v1.0, 2026-05-22) — the platform's authored access-control policy: 6-role taxonomy (Section 2), identity sources (Section 3 — Windows / IdP / vendor API keys / per-tenant DPA), authorisation gates (Section 4 — tenant isolation + filesystem ACLs + NERC CIP classification + publishability + masking + review state), provisioning / quarterly review / revocation procedure (Section 5), separation-of-duties posture (Section 6), honest scope statement (Section 7). DPA §5 ("Security measures") + audit-log access-log requirements in `compliance/audit_log_retention.md` remain the contractual + technical anchors the policy cross-references. | Implemented (basic) |
-| A.9.1.2 | Access to networks and network services. | **Corrected 2026-10-16.** Network services exposed: (1) the backend HTTPS API, `api.terranovadronesplatform.com` — TLS terminated by Render; every `/api/v1` route requires a Clerk JWT (`get_current_user`, `app/middleware/auth.py`) except the Svix-verified Clerk webhook and the edge-ingest endpoint (shared secret, constant-time compare); `/health` and `/version` are unauthenticated and carry no customer data; SlowAPI rate limiting, a CORS allow-list, request-id and audit middleware on every request (`app/main.py`). (2) The customer web app, `app.terranovadronesplatform.com`, behind Clerk sign-in. (3) Render-managed Postgres: TLS required (`db_connect_args`, `app/core/config.py`), password auth; the public endpoint is allow-listed `0.0.0.0/0` in `render.yaml` (#872) because the GitHub-hosted backup, the rotation runbook and the restore runbook connect from outside Render and runner IPs are not pinnable. (4) S3: the backup bucket blocks all public access; app-storage objects are reached only through presigned URLs (`app/core/object_urls.py`). (5) The operator desktop app's field-tablet LAN server (`terranova_operator/field_tablet/server.py`: uvicorn on `0.0.0.0`, started by the operator, LAN-only, optional auth code; unauthenticated by default). Access to raw imagery on the operator laptop remains file-system / Windows-account scoped. | **Partial** — API and web app: Implemented (basic). Postgres public endpoint: reachable from any source IP, gated by TLS + password only. LAN field-tablet server: unauthenticated by platform default (the `auth_code` option is off unless the operator turns it on). |
+| A.9.1.2 | Access to networks and network services. | **Corrected 2026-10-16.** Network services exposed: (1) the backend HTTPS API, `api.terranovadronesplatform.com` — TLS terminated by Render; every `/api/v1` route requires a Clerk JWT (`get_current_user` / `get_current_pilot`, `app/middleware/auth.py`) except the Svix-verified Clerk webhook, the edge-ingest endpoint (shared secret, constant-time compare) and the public lead form `POST /api/v1/leads/free-flight-request` (rate-limited per IP); `/health` and `/version` are unauthenticated and carry no customer data; SlowAPI rate limiting, a CORS allow-list, request-id and audit middleware on every request (`app/main.py`). (2) The customer web app, `app.terranovadronesplatform.com`, behind Clerk sign-in. (3) Render-managed Postgres: TLS required (`db_connect_args`, `app/core/config.py`), password auth; the public endpoint is allow-listed `0.0.0.0/0` in `render.yaml` (#872) because the GitHub-hosted backup, the rotation runbook and the restore runbook connect from outside Render and runner IPs are not pinnable. (4) S3: the backup bucket blocks all public access; app-storage objects are reached through presigned URLs (`app/core/object_urls.py`) except the `orgs/*` prefix (organisation logos), which the bucket policy makes world-readable by design (`render-deploy.md` §1d). (5) The operator desktop app's field-tablet LAN server (`terranova_operator/field_tablet/server.py`: uvicorn on `0.0.0.0`, plain HTTP, started by the operator, LAN-only; when launched from the operator GUI it requires a per-start generated auth code — `screens/intake_panels/field_tablet.py` — the library default of no code is reachable only by calling the server class directly). Access to raw imagery on the operator laptop remains file-system / Windows-account scoped. | **Partial** — API and web app: Implemented (basic). Postgres public endpoint: reachable from any source IP, gated by TLS + password only. LAN field-tablet server: plain HTTP on the operator's LAN, auth code per start. |
 
 ### A.9.2 User access management
 
@@ -205,14 +210,16 @@ in the Scope correction as pending re-mapping.
 
 Honest scope note (corrected 2026-10-16): the platform **does**
 transmit. Outbound: the edge→cloud publish of analyzed findings
-(ADR-0033; TLS; shared-secret credential resolved from the operator's
-`~/.tnv/delivery.toml`), report PDFs / photos / orthomosaics to the S3
+(ADR-0033; HTTPS to the backend's custom domain — the client does not
+enforce the scheme, the configured endpoint does; shared-secret
+credential resolved from the operator's `~/.tnv/delivery.toml`), report PDFs / photos / orthomosaics to the S3
 app-storage bucket, the weekly `pg_dump` to the private S3 backup bucket
 (from a GitHub-hosted runner, `.github/workflows/weekly-backup.yml`),
 error events to Sentry. Inbound: Clerk webhooks (Svix-signed), the
 customer web app's API calls, field-app sync. An SMTP client exists in
-code but **no SMTP server is configured in production** — the platform
-has never sent an e-mail. Customer-facing deliverables still travel via
+code; the `SMTP_*` values are `sync: false` dashboard secrets, and as of
+the last check (2026-09-08) none was set — the platform has never sent
+an e-mail (not confirmable from the repo alone). Customer-facing deliverables still travel via
 the operator's chosen channel per the master agreement, and every
 packaged deliverable writes a `deliverable.egressed` audit record. The
 platform's contribution to A.13 is TLS on every hosted hop (the LAN
@@ -224,7 +231,7 @@ below still describes the pre-SaaS posture** (see the Scope correction).
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
-| A.13.1.1 | Network controls. | **Corrected 2026-10-16.** Hosted side: TLS terminated at Render's edge (Let's Encrypt on the custom domains); backend and worker reach Postgres over Render's private network via the internal hostname; the Postgres public endpoint requires TLS + password and is allow-listed `0.0.0.0/0` **by declaration in `render.yaml`** (#872 — an empty list there means "block all external" and silently disabled the off-site backup from 2026-07-05 to 2026-10-16; a dashboard edit of a blueprint-declared field is reverted on the next sync); S3 backup bucket blocks public access, app bucket is presigned-only. Operator side: the laptop's network and the LAN segment the field-tablet server listens on are the operator's IT scope. | **Partial** — a database endpoint open to every source IP is a weak network control, mitigated by TLS + password rather than by the network; closing it means moving the backup, rotation and restore paths inside Render. Laptop / LAN: Operator-dependent. |
+| A.13.1.1 | Network controls. | **Corrected 2026-10-16.** Hosted side: TLS terminated at Render's edge (Let's Encrypt on the custom domains); backend and worker reach Postgres over Render's private network via the internal hostname; the Postgres public endpoint requires TLS + password and is allow-listed `0.0.0.0/0` **by declaration in `render.yaml`** (#872 — an empty list there means "block all external" and silently disabled the off-site backup from 2026-07-05 to 2026-10-16; a dashboard edit of a blueprint-declared field is reverted on the next sync); S3 backup bucket blocks public access, app bucket is presigned except the public `orgs/*` logo prefix. Operator side: the laptop's network and the LAN segment the field-tablet server listens on are the operator's IT scope. | **Partial** — a database endpoint open to every source IP is a weak network control, mitigated by TLS + password rather than by the network; closing it means moving the backup, rotation and restore paths inside Render. Laptop / LAN: Operator-dependent. |
 | A.13.1.2 | Security of network services. | **Corrected 2026-10-16.** Network services are supplied by Render (compute + managed Postgres), AWS S3, Clerk (identity), Sentry, GitHub (CI + backup runner). `compliance/audit/supplier_register.md` lists AWS and GitHub only — **Render, Clerk and Sentry are not in the register**, and no security or service-level terms are recorded for any provider. Platform-side: TLS on every hosted hop, JWT / Svix / shared-secret authentication per endpoint, rate limiting, `/version` for deploy verification; the off-site backup's health is surfaced by the `backup-failure` issue flow (#873). No SLA from the platform to customers. | **Partial** — providers identified; three of five missing from the supplier register; no service-level terms recorded. |
 | A.13.1.3 | Segregation in networks. | Tenant isolation is enforced at the data layer (`tenant_id` in every record, visibility gate on every query) rather than the network layer: all tenants share one backend, one database and one bucket. Render's private network separates the services from the public internet; there is no per-tenant network segregation. | **Partial** — no network segregation between tenants; isolation is logical (data layer), evidenced under A.9.4.1 / A.8.3. |
 
@@ -251,8 +258,8 @@ synthetic-data generators all live here.
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
 | A.14.1.1 | Information security requirements analysis and specification. | Per-domain ADRs in `docs/adr/`; the working agreements in `CLAUDE.md`; the compliance agent persona's hard rules (tenant isolation, geolocation mandatory, model version + CRS recorded, audit log everything). | Implemented |
-| A.14.1.2 | Securing application services on public networks. | **Corrected 2026-10-16.** The API and the customer web app are public-network application services. Controls in place: TLS (Render-terminated), Clerk JWT on every `/api/v1` route, Svix signature on the Clerk webhook, constant-time shared-secret check on edge ingest, SlowAPI rate limiting keyed on the forwarded client address (#174), CORS allow-list, request-id + audit middleware (error capture and dependency hygiene are evidenced under A.8.16 / A.8.8). Gaps: no WAF, no external penetration test on record, no DDoS protection beyond Render's edge. | Implemented (basic) |
-| A.14.1.3 | Protecting application services transactions. | **Corrected 2026-10-16.** The control asks that transactions be protected from incomplete transmission, misrouting, alteration, disclosure and replay. API-side transactions are the customer web app's calls and the field app's sync (`/api/v1/field`): JWT-authenticated, role-gated, TLS in transit, written to the audit log by `AuditMiddleware` with a request id. Adjudication verdicts and deliverable packaging / egress are **desktop** operations (operator GUI, `tnv/delivery/ship.py`, `tnv/screening.py`), not API transactions; egress writes an append-only `deliverable.egressed` record locally. Not evidenced here: duplicate / replay protection on field-app sync. No payment transactions exist (invoices carry no payment mechanism). | **Partial** — transit confidentiality/integrity and audit are in place; replay / duplicate handling of field sync not evidenced. |
+| A.14.1.2 | Securing application services on public networks. | **Corrected 2026-10-16.** The API and the customer web app are public-network application services. Controls in place: TLS (Render-terminated), Clerk JWT on every `/api/v1` route except the four public ones named in A.9.1.2, Svix signature on the Clerk webhook, constant-time shared-secret check on edge ingest, per-IP rate limit on the public lead form, SlowAPI rate limiting keyed on the forwarded client address (#174), CORS allow-list, request-id + audit middleware; dependency updates via Dependabot (no scheduled vulnerability scan exists — A.8.8). Gaps: no WAF, no external penetration test on record. | Implemented (basic) |
+| A.14.1.3 | Protecting application services transactions. | **Corrected 2026-10-16.** The control asks that transactions be protected from incomplete transmission, misrouting, alteration, disclosure and replay. API-side transactions are the customer web app's calls and the field app's traffic (`GET /api/v1/field/sites/{id}/sync` to pull, `PATCH /api/v1/defects/{id}` to write a `field_assessment`): JWT-authenticated, role-gated, TLS in transit, written to the audit log by `AuditMiddleware` with a request id. Adjudication verdicts and deliverable packaging / egress are **desktop** operations (operator GUI, `tnv/delivery/ship.py`, `tnv/screening.py`), not API transactions; egress writes an append-only `deliverable.egressed` record locally. Not evidenced here: duplicate / replay protection on field-app sync. No payment transactions exist (invoices carry no payment mechanism). | **Partial** — transit confidentiality/integrity and audit are in place; replay / duplicate handling of field sync not evidenced. |
 
 ### A.14.2 Security in development and support processes
 
