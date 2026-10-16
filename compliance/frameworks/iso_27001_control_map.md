@@ -58,22 +58,16 @@ describe the laptop and must be re-issued: `access_control_policy.md`
 counts, which are marked pending re-count. The May "Section 2.4" narrative
 under each corrected heading is preserved as the record of that date.
 
-**Measured on 2026-10-16, replacing two unverified claims**: the API edge
-accepts TLS 1.2 and 1.3 and refuses 1.0 / 1.1 (`openssl s_client`), so the
-floor is **TLS 1.2**, not the DPA template's "1.3 minimum"; and **nothing
-provisions the "daily WORM snapshot to S3 Object Lock"** — it is a planned
-item in the retention document, now stated as such in A.12.4.2.
+**On the two previously unverified claims**: The API edge's TLS floor was measured externally on 2026-10-16 (Qualys SSL Labs, both Render ingress IPs): TLS 1.2 and TLS 1.3 only — no TLS 1.0 / 1.1 / SSL 3 — on both ingress IPs (216.24.57.16, 216.24.57.18), grade A; so the floor is TLS 1.2. A local `openssl` probe the same day was discarded — it terminated at the operator machine's antivirus TLS-interception proxy, not at Render's edge. The DPA
+template's "TLS 1.3 minimum" therefore remains an unevidenced contractual
+promise until that result is on file. And **nothing provisions the "daily
+WORM snapshot to S3 Object Lock"** — it is a planned item in the retention
+document, now stated as such in A.12.4.2.
 
-**Named gaps the re-map surfaced, for the owner's list**: GitHub Dependabot
-alerts and secret scanning are disabled on the repository; Dependabot
-watches only the desktop `requirements.txt`, not the production backend or
-frontend dependencies; branch protection requires CI but no reviews, with
-`enforce_admins` off and force-pushes allowed; no production restore drill;
-no hosted RTO/RPO; no vendor attestation on file for any production
-supplier; the S3 region is recorded inconsistently; deleting a site,
-defect or organisation orphans its S3 objects; role changes are audited
-without before/after values; the edge-ingest shared secret sits in
-plaintext in `~/.tnv/delivery.toml`.
+**Gaps the re-map surfaced** are tracked, with dates and specifics, in the
+internal annex `compliance/audit/iso_control_map_gaps_2026-10-16.md`
+(not for customer distribution). Each is also reflected, phrased by
+control and without operational detail, in the row it belongs to.
 
 ## Document layout
 
@@ -107,6 +101,10 @@ ISO/IEC 27002:2022 Annex B.
   operator's IT environment (Windows laptop, IdP, storage destination)
   and the platform-side contribution is documented, but the operator
   must provide the remainder.
+- **Provider-dependent** — the control is satisfied by a hosting, identity,
+  storage or monitoring provider's own controls; the platform's
+  contribution is the configuration it declares and the provider
+  attestation it holds (none on file as of 2026-10-16). Added 2026-10-16.
 - **Gap (planned)** — known gap; either a roadmap item or out of
   scope for the current platform shape (hosted SaaS + operator desktop
   app since 2026-06-26; rows written before that date may still say
@@ -133,7 +131,7 @@ here for completeness.
 | A.8.1.1 | Asset inventory. | Each model artifact is in `ml/cards/<domain>/` with a model card; each detection record carries `model_version` (working agreement #4). Detection records are themselves inventoried via the per-domain `MODEL_VERSION_REGISTRY`. | Implemented |
 | A.8.2.1 | Information classification. | `nerc_cip_classification` enum on `SubstationDetection`; `data_classification` enum on `AgricultureDetection`; cross-domain `{public, internal, client-confidential, BCSI}` per DPA §3. | Implemented |
 | A.8.2.2 | Labelling of information. | The classification field is non-optional on substation and agriculture extractions; `unknown` substation values trigger the `nerc_cip_unclassified` quality flag and block publication. | Implemented |
-| A.8.2.3 | Handling of assets. | DPA §5 (encryption-at-rest / TLS for in-transit — **the template says "TLS 1.3"; the edge measurably enforces TLS 1.2 minimum, see A.13.2.1**) — handling of the file-system artifacts is operator-dependent below the platform's contract boundary. No encryption-at-rest setting for S3 or the managed Postgres is recorded anywhere in the repo; state it from the providers before claiming it. | Operator-dependent — encryption-at-rest claim unverified |
+| A.8.2.3 | Handling of assets. | DPA §5 (encryption-at-rest / TLS for in-transit — **the template says "TLS 1.3 minimum"; the edge's floor is measured externally as TLS 1.2 and TLS 1.3 only — no TLS 1.0 / 1.1 / SSL 3 — on both ingress IPs (216.24.57.16, 216.24.57.18), grade A; so the floor is TLS 1.2, see A.13.2.1**) — handling of the file-system artifacts is operator-dependent below the platform's contract boundary. No encryption-at-rest setting for S3 or the managed Postgres is recorded anywhere in the repo; state it from the providers before claiming it. Substation imagery classified BCSI / CEII would land in the shared tenant storage bucket; CIP-011-style encryption and access-logging expectations are unverified (no S3 access logging is recorded). No substation imagery has been processed yet. | **Partial** — platform-owned assets; encryption-at-rest and access logging unverified |
 
 ## A.12 Operations security
 
@@ -143,11 +141,11 @@ here for completeness.
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
 | A.12.1.1 | Documented operating procedures. | `compliance/runbooks/README.md` (v1.0, 2026-05-23) — the platform's authored runbook index. Three sections: Section 2 (7-runbook inventory with version + last-reviewed + one-sentence purpose + cadence + primary actor + framework anchor per row); Section 3 (8-cadence calendar mapping Continuous / Per-incident / Per-change / Per-tenant-lifecycle / Daily / Weekly / Quarterly / Annual to the primary procedure); Section 4 (5 placeholder files documented with referencing-runbook list + trigger for creation + status). Cross-references the quarterly self-assessment §3.8 sanity-check item that confirms the index reflects the current inventory. | Implemented (basic) |
-| A.12.1.2 | Change management. | `compliance/runbooks/change_management_procedure.md` (v1.0, 2026-05-23) — the platform's authored change-management procedure. Eight sections: purpose & scope (in-scope = source code + pinned deps + model versions + compliance docs + audit-log event registry + ADRs + vendor sub-service opt-ins; out-of-scope = operator Windows OS + per-tenant `site.toml` + customer downstream + vendor-internal change-mgmt + counsel-led DPA clause changes); twelve change categories with documented audit anchors (git commit SHA universal anchor + category-specific events `dependency.cve_found` / `cloud_service.enabled` / `cloud_service.disabled` / `external_review.finding_remediated` / `data.masked` / `change.merged`); four-tier risk classification rubric (Routine / Standard / High-risk / Critical-Emergency) with examples and approval flows; 13-step standard change workflow (the trunk path); approval matrix; per-category execution detail (cross-references vulnerability-mgmt §3C / cloud-service-governance §4 / pen-test roadmap §5 / IR runbook §E.5+§C.6 / access-control policy §6.5 break-glass / postmortem template); rollback procedures; honest scope statement (permanent "basic" cap — no formal ticketing system; no CAB; no release-train cadence). One new audit event `change.merged` registered in `tnv/audit_log.py::KNOWN_EVENT_TYPES` (20 → 21). The pre-existing anchors are preserved as the operative path: `model_version` stage progression (`scaffold -> candidate -> shadow -> prod`) per `ml/inference/*/_version.py`; per-domain ADRs under `docs/adr/`; PR review via the `reviewer` agent (`.claude/agents/reviewer.md` rubric); pytest invariant suite at `tests/test_invariants.py` (140 tests) as the regression catch. | Implemented (basic) |
+| A.12.1.2 | Change management. | `compliance/runbooks/change_management_procedure.md` (v1.0, 2026-05-23) — the platform's authored change-management procedure. Eight sections: purpose & scope (in-scope = source code + pinned deps + model versions + compliance docs + audit-log event registry + ADRs + vendor sub-service opt-ins; out-of-scope = operator Windows OS + per-tenant `site.toml` + customer downstream + vendor-internal change-mgmt + counsel-led DPA clause changes); twelve change categories with documented audit anchors (git commit SHA universal anchor + category-specific events `dependency.cve_found` / `cloud_service.enabled` / `cloud_service.disabled` / `external_review.finding_remediated` / `data.masked` / `change.merged`); four-tier risk classification rubric (Routine / Standard / High-risk / Critical-Emergency) with examples and approval flows; 13-step standard change workflow (the trunk path); approval matrix; per-category execution detail (cross-references vulnerability-mgmt §3C / cloud-service-governance §4 / pen-test roadmap §5 / IR runbook §E.5+§C.6 / access-control policy §6.5 break-glass / postmortem template); rollback procedures; honest scope statement (permanent "basic" cap — no formal ticketing system; no CAB; no release-train cadence). One new audit event `change.merged` registered in `tnv/audit_log.py::KNOWN_EVENT_TYPES` (20 → 21). The pre-existing anchors are preserved as the operative path: `model_version` stage progression (`scaffold -> candidate -> shadow -> prod`) per `ml/inference/*/_version.py`; per-domain ADRs under `docs/adr/`; PR review via the `reviewer` agent (`.claude/agents/reviewer.md` rubric); pytest invariant suite at `tests/test_invariants.py` (140 tests) as the regression catch. (Corrected 2026-10-16: merges to `main` require CI checks but no review — see A.9.4.5 / A.8.32; status aligned.) | **Partial** — procedure documented; review gate not enforced |
 | A.12.4.1 | Event logging. | `audit_log` table contract per `compliance/audit_log_retention.md`; every access / mutate / export / classification_change event captured. | Implemented (specification); Operator-dependent (durable store) |
 | A.12.4.2 | Protection of log information. | HMAC-signed entries and append-only schema for the desktop audit log (`tnv/audit_log.py`); the SaaS `audit_log` table is append-only by convention with `RESTRICT` on organisation deletion. **The "daily WORM snapshot to S3 Object Lock" is specified in `compliance/audit_log_retention.md` §"Where the records live" as *Planned* and is not provisioned** — nothing in `render.yaml` or `.github/workflows/` creates an Object Lock bucket or a snapshot. The only off-site copy of the SaaS audit rows is the weekly `pg_dump` (#873). 10-year retention is documented, not enforced (no purge job either). (Corrected 2026-10-16.) | **Partial** — protection by schema; WORM copy planned, not implemented |
 | A.12.4.3 | Administrator / operator logs. | All `actor_principal` fields recorded on every audit-log entry. | Implemented |
-| A.12.6.1 | Management of technical vulnerabilities. | `compliance/frameworks/vulnerability_management.md` (v1.0, 2026-05-23) — the platform's authored vulnerability-management framework. SCA tool inventory (pip-audit recommended default + osv-scanner / Dependabot / Snyk / Nexus IQ alternatives); weekly + advisory-triggered cadence; CVSS v4 triage rubric (Critical 48h / High 30d / Medium 90d / Low quarterly); `bin/tnv-sca-scan.ps1` runner (4 flags: -OutputDir / -EmitAuditEvent / -FailOnCritical / -EmitSBOM); CycloneDX SBOM emission; suppression spec (`.sca/suppressions.yaml`, 90-day expiry); `dependency.cve_found` audit event (#20 in `tnv/audit_log.py::KNOWN_EVENT_TYPES`). Cross-references threat-intel runbook §3 (human-feed path) and IR runbook §E.5 (Critical CVE escalation). `pip-audit==2.10.0` pinned in `requirements.txt`. | Implemented (basic) |
+| A.12.6.1 | Management of technical vulnerabilities. | `compliance/frameworks/vulnerability_management.md` (v1.0, 2026-05-23) — the platform's authored vulnerability-management framework. SCA tool inventory (pip-audit recommended default + osv-scanner / Dependabot / Snyk / Nexus IQ alternatives); weekly + advisory-triggered cadence; CVSS v4 triage rubric (Critical 48h / High 30d / Medium 90d / Low quarterly); `bin/tnv-sca-scan.ps1` runner (4 flags: -OutputDir / -EmitAuditEvent / -FailOnCritical / -EmitSBOM); CycloneDX SBOM emission; suppression spec (`.sca/suppressions.yaml`, 90-day expiry); `dependency.cve_found` audit event (#20 in `tnv/audit_log.py::KNOWN_EVENT_TYPES`). Cross-references threat-intel runbook §3 (human-feed path) and IR runbook §E.5 (Critical CVE escalation). `pip-audit==2.10.0` pinned in `requirements.txt`. (Corrected 2026-10-16: no automated scan runs in CI; Dependabot covers the desktop `requirements.txt` only; repository vulnerability alerts are disabled — see A.5.7 / A.14.2.4; status aligned.) | **Partial** — framework documented; production dependencies unscanned |
 
 ## A.16 Information security incident management
 
@@ -177,9 +175,7 @@ secret compared in constant time), and the public lead form
 `app/api/v1/leads.py`). Access to the
 operator desktop app is still the operator's Windows user account. The
 platform's data-layer contribution — tenant scoping on every record and
-classification-driven publishability gating — is unchanged. **Rows
-A.9.2–A.9.4 below still describe the pre-SaaS posture** and are listed
-in the Scope correction as pending re-mapping.
+classification-driven publishability gating — is unchanged.
 
 ### A.9.1 Business requirements of access control
 
@@ -192,10 +188,10 @@ in the Scope correction as pending re-mapping.
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
-| A.9.2.1 | User registration / de-registration. | **Corrected 2026-10-16.** Customer / staff users: an org admin invites by e-mail (`POST /api/v1/users/invite`, `app/api/v1/users.py`), which creates a pending `User` row and a Clerk invitation; a Clerk `organizationMembership.created` webhook links the identity. **There is no self-provisioning** — the webhook handler only links or updates a pre-existing row, and an unknown identity gets `401 User not provisioned` (`app/services/clerk_webhook_service.py`, `app/middleware/auth.py`). De-registration: admin deactivation (`is_active`, every request thereafter `403`) or Clerk `user.deleted` (row hard-deleted). Pilots are a separate table gated on `status = active`. `access_control_policy.md` §5 still describes the laptop-era procedure and needs re-issue. | Implemented (basic) — policy document stale |
+| A.9.2.1 | User registration / de-registration. | **Corrected 2026-10-16.** Customer / staff users: an org admin invites by e-mail (`POST /api/v1/users/invite`, `app/api/v1/users.py`), which creates a pending `User` row and a Clerk invitation; a Clerk `organizationMembership.created` webhook links the identity. **Self-provisioning is prevented by Clerk's restricted sign-up setting and the invite-only `/sign-up` page** (`frontend/src/app/sign-up/`), not by the backend: the `user.created` handler is link-only (an unknown identity gets `401 User not provisioned`, `app/middleware/auth.py`), but `organizationMembership.created` **creates the user — and the organisation — when Clerk reports a membership that has no row** (`app/services/clerk_webhook_service.py`), so a membership granted in the Clerk dashboard provisions access without an in-app invite. De-registration: admin deactivation (`is_active`, every request thereafter `403`) or Clerk `user.deleted` (row hard-deleted). Pilots are a separate table gated on `status = active`. `access_control_policy.md` §5 still describes the laptop-era procedure and needs re-issue. | Implemented (basic) — gate is Clerk-side; policy document stale |
 | A.9.2.2 | User access provisioning. | **Corrected 2026-10-16.** Role on provisioning is derived from the Clerk org role: `admin` / `org:admin` → `admin`; `member` / `basic_member` / `org:member` → `analyst`; anything else → `viewer` (`clerk_webhook_service.py`). `field_tech` is assigned by an admin (`PATCH /api/v1/users/{id}`). Platform staff is a separate flag (`users.is_platform_staff`), not a role. Substation BCSI provisioning per the tenant's CIP-004 list remains a contract-level requirement, not a platform gate. | Implemented (basic) |
-| A.9.2.3 | Management of privileged access rights. | **Corrected 2026-10-16.** Platform-side privileged roles: org `admin` (team management, site deletion) and platform staff (`require_staff`: cross-org read, org deletion, leads, quotes). Infrastructure-side privileged access — the Render dashboard (41 hand-entered `sync: false` secrets, the manual `DATABASE_URL` on both services), the AWS keys, GitHub admin, the Postgres password — **has no recorded holder list, no PAM brokering and no access review in the repo**; the rotation runbook covers the Postgres password only (90-day cadence; last rotation 2026-06-27). The laptop-era PAM text in `access_control_policy.md` §6.5 does not describe this. | **Partial** — platform roles implemented; infrastructure privileged access unrecorded and unreviewed |
-| A.9.2.4 | Management of secret authentication information. | **Corrected 2026-10-16.** Customer passwords / MFA / sessions live in Clerk; the backend stores no password material (RS256 JWT validation only, `app/middleware/auth.py`). Platform secrets: Render env vars (hand-entered), GitHub Actions secrets (`BACKUP_*`, `AWS_*`), and on the operator machine `~/.tnv/delivery.toml`, which holds the edge-ingest shared secret and delivery credentials **in plaintext** (`tnv/delivery/credentials.py`). Rotation: Postgres password runbook only; Clerk / S3 / Sentry / edge-secret rotation are TODO; the AWS backup keys date from 2026-06-26. | **Partial** — one secret has a rotation procedure; the rest do not |
+| A.9.2.3 | Management of privileged access rights. | **Corrected 2026-10-16.** Platform-side privileged roles: org `admin` (team management, site deletion) and platform staff (`require_staff`: cross-org read, org deletion, leads, quotes). Infrastructure-side privileged access — the Render dashboard (41 hand-entered `sync: false` secrets, the manual `DATABASE_URL` on both services), the AWS keys, GitHub admin, the Postgres password — **has no recorded holder list, no PAM brokering and no access review in the repo**; the rotation runbook covers the Postgres password only (90-day cadence; the one rotation on record is 2026-06-27 — 111 days ago on 2026-10-16, past the cadence). The laptop-era PAM text in `access_control_policy.md` §6.5 does not describe this. | **Partial** — platform roles implemented; infrastructure privileged access unrecorded and unreviewed |
+| A.9.2.4 | Management of secret authentication information. | **Corrected 2026-10-16.** Customer passwords / MFA / sessions live in Clerk; the backend stores no password material (RS256 JWT validation only, `app/middleware/auth.py`). Platform secrets: Render env vars (hand-entered), GitHub Actions secrets (`BACKUP_*`, `AWS_*`), and on the operator machine a plaintext configuration file that holds the edge-ingest shared secret and delivery credentials (location in the internal annex). Rotation: Postgres password runbook only; Clerk / S3 / Sentry / edge-secret rotation are TODO; the AWS backup keys date from 2026-06-26. | **Partial** — one secret has a rotation procedure; the rest do not |
 | A.9.2.5 | Review of user access rights. | **Corrected 2026-10-16.** No periodic access review of SaaS users is evidenced. The audit log records a role change or deactivation only as `PATCH /api/v1/users/{id}` + status code — **no before/after values** (`manage_user` does not call `route_audit`), and role changes made in Clerk arrive via the webhook, which is excluded from `AuditMiddleware`. An admin can list users (`GET /api/v1/users`) but nothing prompts a review. The quarterly review in `access_control_policy.md` §5.2 audits Windows accounts, not Clerk orgs. | **Partial** — no review procedure for SaaS users; audit trail lacks old→new role |
 | A.9.2.6 | Removal or adjustment of access rights. | **Corrected 2026-10-16.** Admin deactivation takes effect on the next request (`403 Account deactivated`); a `409` guard prevents removing an organisation's last active admin; Clerk `user.deleted` hard-deletes the row (audit rows keep the e-mail in `actor_label`). Organisation deletion is staff-only and refuses while invoices or audit rows exist. **Deleting a site, defect or organisation does not delete or revoke its S3 objects** (the only `store.delete` call is a rollback path). Tenant termination per DPA §9 remains contract-level. | Implemented (basic) — S3 objects outlive the records |
 
@@ -209,9 +205,9 @@ in the Scope correction as pending re-mapping.
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
-| A.9.4.1 | Information access restriction. | Tenant isolation is enforced in the **application layer**: every record carries `tenant_id` / `organization_id`; `require_role` / `require_staff_or_role` gate each route; sub-organisation visibility via `accessible_org_ids` (own org + direct children; staff see all) in `app/services/org_access.py`; a `field_tech` sees only assigned sites and may change only defect status / notes; the field sync and punch-list exports apply the same site-visibility filter. **There is no Postgres row-level security** — a bug in a query is the failure mode. The original laptop-era anchors (`tests/test_invariants.py` tenant-identity rejection across four domains; publishability gate; NERC CIP classification gate) still hold for the desktop pipeline. (Corrected 2026-10-16.) | Implemented (application layer; no RLS) |
+| A.9.4.1 | Information access restriction. | Tenant isolation is enforced in the **application layer**: every record carries `tenant_id` / `organization_id`; `require_role` / `require_staff_or_role` gate each route; sub-organisation visibility via `accessible_org_ids` (own org + direct children; staff see all) in `app/services/org_access.py`; a `field_tech` sees only assigned sites and may write only `status`, `notes`, `field_assessment` and `field_assessment_reason` on a defect (`FIELD_TECH_WRITABLE_FIELDS`, `app/services/defect_service.py`); the field sync and punch-list exports apply the same site-visibility filter. **There is no Postgres row-level security** — a bug in a query is the failure mode. The original laptop-era anchors (`tests/test_invariants.py` tenant-identity rejection across four domains; publishability gate; NERC CIP classification gate) still hold for the desktop pipeline. (Corrected 2026-10-16.) | Implemented (basic) — application layer only; no RLS |
 | A.9.4.2 | Secure log-on procedures. | **Corrected 2026-10-16.** Customer web app and field app: Clerk hosted sign-in; the backend validates the RS256 JWT against `CLERK_ISSUER` / `CLERK_JWKS_URL` on every request; pilots additionally need `status = active`. The `dev-<email>` bypass tokens are refused at boot in `prod` / `staging` (`app/core/config.py`). MFA enforcement is a Clerk setting — not verified from the repo. Operator desktop: Windows log-on. | Implemented (basic) — MFA posture unverified |
-| A.9.4.3 | Password management system. | **Corrected 2026-10-16.** Delegated entirely to Clerk for customers, staff and pilots; no password hashing or storage exists in the backend. Platform-side authentication material (Render secrets, GitHub secrets, `~/.tnv/delivery.toml`, vendor API keys) is held per `access_control_policy.md` §3.6's secrets-manager-of-record list on the operator side — except `delivery.toml`, which is plaintext on disk. | Implemented (delegated to Clerk) |
+| A.9.4.3 | Password management system. | **Corrected 2026-10-16.** Delegated entirely to Clerk for customers, staff and pilots; no password hashing or storage exists in the backend. Platform-side authentication material (Render secrets, GitHub secrets, `~/.tnv/delivery.toml`, vendor API keys) is held per `access_control_policy.md` §3.6's secrets-manager-of-record list on the operator side — except the operator-machine delivery configuration, which is plaintext on disk. | **Partial** — delegated to Clerk; password policy unrecorded |
 | A.9.4.4 | Use of privileged utility programs. | **Corrected 2026-10-16.** Privileged utilities now exist: the Render dashboard and its shell, `psql` against the external DB URL (rotation / restore runbooks), `scripts/migrate.py` (every deploy) and `scripts/recovery_wipe.py` (a one-time escape hatch behind `ALEMBIC_RECOVERY_WIPE=1`, documented in `render.yaml` as never to sit in the deploy chain), `aws` with the backup keys, and the `tnv` CLI on the operator machine. Their use is logged only by the providers (Render events, GitHub run logs); the platform's audit log does not see them. | **Partial** — utilities identified; use not centrally logged |
 | A.9.4.5 | Access control to program source code. | **Corrected 2026-10-16.** The repository is private. Branch protection on `main` requires five CI checks (backend, operator, process_worker and tnv pytest shards; Playwright) **but does not require pull-request reviews, signed commits or linear history; `enforce_admins` is off and force-pushes and branch deletion are allowed** (`gh api repos/…/branches/main/protection`, 2026-10-16). The migration-drift and mobile jobs are not in the required set. `secrets-rotation.md` §"does NOT defend against" and the May text claiming required reviews are therefore wrong. | **Partial** — private + CI-gated; no required review, admins unenforced |
 
@@ -235,24 +231,23 @@ the operator's chosen channel per the master agreement, and every
 packaged deliverable writes a `deliverable.egressed` audit record. The
 platform's contribution to A.13 is TLS on every hosted hop (the LAN
 field-tablet server speaks plain HTTP), authenticated endpoints, and
-the audit trail of what travelled where. **Row A.13.2
-below still describes the pre-SaaS posture** (see the Scope correction).
+the audit trail of what travelled where.
 
 ### A.13.1 Network security management
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
-| A.13.1.1 | Network controls. | **Corrected 2026-10-16.** Hosted side: TLS terminated at Render's edge (Let's Encrypt on the custom domains); backend and worker reach Postgres over Render's private network via the internal hostname; the Postgres public endpoint requires TLS + password and is allow-listed `0.0.0.0/0` **by declaration in `render.yaml`** (#872 — an empty list there means "block all external" and silently disabled the off-site backup from 2026-07-05 to 2026-10-16; a dashboard edit of a blueprint-declared field is reverted on the next sync); S3 backup bucket blocks public access, app bucket is presigned except the public `orgs/*` logo prefix. Operator side: the laptop's network and the LAN segment the field-tablet server listens on are the operator's IT scope. | **Partial** — a database endpoint open to every source IP is a weak network control, mitigated by TLS + password rather than by the network; closing it means moving the backup, rotation and restore paths inside Render. Laptop / LAN: Operator-dependent. |
-| A.13.1.2 | Security of network services. | **Corrected 2026-10-16.** Network services are supplied by Render (compute + managed Postgres), AWS S3, Clerk (identity), Sentry, GitHub (CI + backup runner). `compliance/audit/supplier_register.md` lists AWS and GitHub only — **Render, Clerk and Sentry are not in the register**, and no security or service-level terms are recorded for any provider. Platform-side: TLS on every hosted hop, JWT / Svix / shared-secret authentication per endpoint, rate limiting, `/version` for deploy verification; the off-site backup's health is surfaced by the `backup-failure` issue flow (#873). No SLA from the platform to customers. | **Partial** — providers identified; three of five missing from the supplier register; no service-level terms recorded. |
+| A.13.1.1 | Network controls. | **Corrected 2026-10-16.** Hosted side: TLS terminated at Render's edge (Let's Encrypt on the custom domains); backend and worker reach Postgres over Render's private network via the internal hostname; the Postgres public endpoint requires TLS + password and is allow-listed `0.0.0.0/0` **by declaration in `render.yaml`** (#872 — an empty list there means "block all external" and silently disabled the off-site backup from a period in 2026 (internal annex); a dashboard edit of a blueprint-declared field is reverted on the next sync); S3 backup bucket blocks public access, app bucket is presigned except the public `orgs/*` logo prefix. Operator side: the laptop's network and the LAN segment the field-tablet server listens on are the operator's IT scope. | **Partial** — a database endpoint open to every source IP is a weak network control, mitigated by TLS + password rather than by the network; closing it means moving the backup, rotation and restore paths inside Render. Laptop / LAN: Operator-dependent. |
+| A.13.1.2 | Security of network services. | **Corrected 2026-10-16.** Network services are supplied by Render (compute + managed Postgres), AWS S3, Clerk (identity), Sentry, GitHub (CI + backup runner). all six are now rowed in `compliance/audit/supplier_register.md` (Categories 17–22); **no attestation copy and no service-level terms are on file for any of them**. Platform-side: TLS on every hosted hop, JWT / Svix / shared-secret authentication per endpoint, rate limiting, `/version` for deploy verification; the off-site backup's health is surfaced by the `backup-failure` issue flow (#873). No SLA from the platform to customers. | **Partial** — providers registered; no attestation copies or service-level terms on file |
 | A.13.1.3 | Segregation in networks. | Tenant isolation is enforced at the data layer (`tenant_id` in every record, visibility gate on every query) rather than the network layer: all tenants share one backend, one database and one bucket. Render's private network separates the services from the public internet; there is no per-tenant network segregation. | **Partial** — no network segregation between tenants; isolation is logical (data layer), evidenced under A.9.4.1 / A.8.3. |
 
 ### A.13.2 Information transfer
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
-| A.13.2.1 | Information transfer policies and procedures. | **Corrected 2026-10-16.** **Measured 2026-10-16: the API edge accepts TLS 1.2 and 1.3 and refuses 1.0 / 1.1** (`openssl s_client` against `api.terranovadronesplatform.com`). The DPA template §5 promises "TLS 1.3 minimum" — a mismatch to resolve in the template (TLS 1.2 minimum is what Render's edge enforces) before the next DPA is signed. Transfer paths: edge→cloud publish (HMAC-signed body, `X-Terranova-Signature`, idempotency key; the client does not enforce `https://` — the configured endpoint does), S3 uploads from backend / worker and a separate customer bucket from the desktop (`tnv/delivery/ship.py`), presigned read-back (900 s), field-app sync, Clerk webhooks, weekly `pg_dump` to S3. Platform-internal "auto-transmit" of regulatory submissions remains forbidden (methane threshold → draft to operator). Every desktop egress writes `deliverable.egressed` with channel, sensitivity class, recipient and bucket. | **Partial** — controls in place; DPA text overstates the TLS floor |
-| A.13.2.2 | Agreements on information transfer. | DPA template + per-tenant annex (data residency clause). | Partial — annex per-tenant. |
-| A.13.2.3 | Electronic messaging. | **Corrected 2026-10-16.** The backend has a mailer (lead notifications, managed-flight notices, weekly admin digest, `app/services/mailer.py`) that falls back to log-only when `SMTP_HOST` is blank; as of the last dashboard check (2026-09-08) no SMTP was configured in production, so none of these has ever been sent. Clerk sends invitation e-mails itself. The operator desktop's `email` delivery channel uses its own `TNV_SMTP_*` (STARTTLS / SMTPS). No in-app messaging, no push notifications. | **Partial** — mail paths exist but are unconfigured; delivery unproven |
+| A.13.2.1 | Information transfer policies and procedures. | **Corrected 2026-10-16.** The API edge's TLS floor was measured externally on 2026-10-16 (Qualys SSL Labs, both Render ingress IPs): TLS 1.2 and TLS 1.3 only — no TLS 1.0 / 1.1 / SSL 3 — on both ingress IPs (216.24.57.16, 216.24.57.18), grade A; so the floor is TLS 1.2. A local `openssl` probe the same day was discarded — it terminated at the operator machine's antivirus TLS-interception proxy, not at Render's edge. The DPA template §5 promises "TLS 1.3 minimum"; do not repeat that figure to a customer until the measured floor is on file, and align the template to it. Transfer paths: edge→cloud publish (HMAC-signed body, `X-Terranova-Signature`, idempotency key; the client does not enforce `https://` — the configured endpoint does), S3 uploads from backend / worker and a separate customer bucket from the desktop (`tnv/delivery/ship.py`), presigned read-back (900 s), field-app sync, Clerk webhooks, weekly `pg_dump` to S3. Platform-internal "auto-transmit" of regulatory submissions remains forbidden (methane threshold → draft to operator). Every desktop egress writes `deliverable.egressed` with channel, sensitivity class, recipient and bucket. | **Partial** — controls in place; TLS floor and DPA wording to reconcile |
+| A.13.2.2 | Agreements on information transfer. | DPA template + per-tenant annex (data residency clause). (Corrected 2026-10-16.) The template's §5 "TLS 1.3 minimum" is not evidenced (the edge's floor is measured externally as: TLS 1.2 and TLS 1.3 only — no TLS 1.0 / 1.1 / SSL 3 — on both ingress IPs (216.24.57.16, 216.24.57.18), grade A; so the floor is TLS 1.2); its encryption-at-rest and data-residency clauses are not evidenced (no at-rest setting recorded; the S3 region is recorded inconsistently; Clerk and Sentry regions are unknown). Fix the template before the next DPA is signed. | **Partial** — annex per-tenant; template clauses not evidenced |
+| A.13.2.3 | Electronic messaging. | **Corrected 2026-10-16.** The backend has a mailer (lead notifications, managed-flight notices, weekly admin digest, `app/services/mailer.py`) that falls back to log-only when `SMTP_HOST` is blank; as of the last dashboard check (2026-09-08) no SMTP was configured in production, so — if that is still the case — none of these has been sent (not confirmable from the repo). Clerk sends invitation e-mails itself. The operator desktop's `email` delivery channel uses its own `TNV_SMTP_*` (STARTTLS / SMTPS). No in-app messaging, no push notifications. | **Partial** — mail paths exist but are unconfigured; delivery unproven |
 | A.13.2.4 | Confidentiality / non-disclosure agreements. | `compliance/agreements/non_disclosure_agreement_template.md` (v1.0, 2026-05-23) — the platform's authored mutual NDA template. Fourteen sections (header / recitals / definitions / carve-outs / six obligations / term + survival incl. perpetual extended survival for BCSI / CEII / farmer-confidential / return + destruction with retention carve-outs / compelled disclosure / no-license / remedies / governing law / miscellaneous / signature blocks / per-engagement metadata fill-in). Five enumerated engagement forms (sub-processor onboarding / customer-tenant trial / pen-test engagement / sales-engineering presentation / advisory consultation). Cross-references DPA §6.3 (confidentiality obligations incorporated by reference), destruction certificate template (return/destruction), sub-processor list (sub-processor disclosure), cloud-service opt-in (cloud sub-service governance), and IR runbook §D.3 (litigation hold). | Implemented (basic) |
 
 ---
@@ -277,11 +272,11 @@ synthetic-data generators all live here.
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
 | A.14.2.1 | Secure development policy. | Working agreements in `CLAUDE.md` (read before write; tenant isolation; geolocation mandatory; model version + CRS; audit log; reviewer-before-done); `cv-ml` and `compliance` agent hard rules. | Implemented |
-| A.14.2.2 | System change control procedures. | Same anchor as A.12.1.2 above — `compliance/runbooks/change_management_procedure.md` (v1.0, 2026-05-23) is the platform's authored change-management procedure. The procedure documents twelve change categories with audit anchors; four-tier risk classification rubric; 13-step standard change workflow; approval matrix; per-category execution detail; rollback procedures. Closes A.14.2.2 and A.12.1.2 (2013) from Partial to Implemented (basic) under the same anchor — the 2013 standard split change management across A.12 (operations security) and A.14 (system acquisition / development) but the platform's procedure covers both contexts in one document. Model-version stage progression (`scaffold -> candidate -> shadow -> prod`) is documented as change category 3 in the procedure §6.3. The publishability gate in `tnv/<domain>.py` refuses to publish non-`-prod` rows — this remains the technological enforcement. Per-promotion ADRs remain the architectural-decision record. Honest-scope statement preserved in procedure §8.1: changes are git commits + PR reviews via the `reviewer` agent + pytest invariant suite — NO formal ticketing system; the "basic" verdict reflects exactly this posture, with no roadmap to "advanced". | Implemented (basic) |
+| A.14.2.2 | System change control procedures. | Same anchor as A.12.1.2 above — `compliance/runbooks/change_management_procedure.md` (v1.0, 2026-05-23) is the platform's authored change-management procedure. The procedure documents twelve change categories with audit anchors; four-tier risk classification rubric; 13-step standard change workflow; approval matrix; per-category execution detail; rollback procedures. Closes A.14.2.2 and A.12.1.2 (2013) from Partial to Implemented (basic) under the same anchor — the 2013 standard split change management across A.12 (operations security) and A.14 (system acquisition / development) but the platform's procedure covers both contexts in one document. Model-version stage progression (`scaffold -> candidate -> shadow -> prod`) is documented as change category 3 in the procedure §6.3. The publishability gate in `tnv/<domain>.py` refuses to publish non-`-prod` rows — this remains the technological enforcement. Per-promotion ADRs remain the architectural-decision record. Honest-scope statement preserved in procedure §8.1: changes are git commits + PR reviews via the `reviewer` agent + pytest invariant suite — NO formal ticketing system; the "basic" verdict reflects exactly this posture, with no roadmap to "advanced". (Corrected 2026-10-16: same gap as A.12.1.2 — no enforced review; status aligned.) | **Partial** — procedure documented; review gate not enforced |
 | A.14.2.3 | Technical review of applications after operating-platform changes. | The pytest invariant suite at `tests/test_invariants.py` (101 tests covering tenant isolation, schema lock, publishability gate, path resolution, review-state atomic write) is the regression gate. | Implemented |
 | A.14.2.4 | Restrictions on changes to software packages. | **Corrected 2026-10-16.** Dependencies are pinned (`requirements.txt`, backend `constraints.txt`); Dependabot opens weekly PRs for `pip` and `github-actions` (not `npm`); CI must pass before a pin changes on `main`. No scheduled SCA / `pip-audit` run exists in CI — the scan is a manual script (`bin/tnv-sca-scan.ps1`). | Partial — pinned + Dependabot; no automated SCA, no npm coverage |
 | A.14.2.5 | Secure system engineering principles. | Documented as the working agreements in `CLAUDE.md`; reinforced per-agent in `.claude/agents/`. | Implemented |
-| A.14.2.6 | Secure development environment. | **Corrected 2026-10-16.** Three environments: the developer laptop, GitHub-hosted CI runners (Windows + Ubuntu shards, ephemeral), and one Render production. **No staging environment exists** (`Settings.env` accepts `staging` but `render.yaml` defines none). Production refuses to boot with the auth dev-bypass on or the webhook secret blank, and hides the OpenAPI docs unless explicitly enabled. All production secrets are entered by hand in the Render dashboard. | Implemented (basic) — no staging tier |
+| A.14.2.6 | Secure development environment. | **Corrected 2026-10-16.** Three environments: the developer laptop, GitHub-hosted CI runners (Windows + Ubuntu shards, ephemeral), and one Render production. **No staging environment exists** (`Settings.env` accepts `staging` but `render.yaml` defines none). Production refuses to boot with the auth dev-bypass on or the webhook secret blank, and hides the OpenAPI docs unless explicitly enabled. All production secrets are entered by hand in the Render dashboard. The developer laptop is also the operator's production desktop machine and holds real customer data (`sites/`, `customers/`), so development and production are not separated on that side. | **Partial** — no staging tier; developer and desktop-production machine are the same |
 | A.14.2.7 | Outsourced development. | N/A — no outsourced development. | N/A |
 | A.14.2.8 | System security testing. | `tests/test_invariants.py` runs on every change; the `reviewer` agent re-runs at PR time. | Implemented |
 | A.14.2.9 | System acceptance testing. | The model-version stage gate `candidate -> shadow -> prod` is the acceptance gate; promotion requires the per-domain ADR. | Implemented |
@@ -304,7 +299,7 @@ synthetic-data generators all live here.
 | A.18.1.2 | Intellectual property rights. | `compliance/frameworks/intellectual_property.md` (v1.0, 2026-05-23) — the platform's authored unified IP rights framework. Seven sections: purpose & scope (honest opening that the platform consumes OSS Python deps + commercial vendor SDKs + customer-supplied tenant data + cv-ml-produced model checkpoints; each carries distinct IP posture); 9-class IP inventory master table (Section 2 — platform first-party code / pinned Python deps (OSS) / drone SDK + camera firmware / model checkpoints / training data / customer-supplied imagery + metadata / derived deliverables / audit logs / documentation — each with regulatory authority + platform-side control + cross-reference); per-package license inventory for all 22 `requirements.txt` pins (Section 3) verified against PyPI metadata 2026-05-23 — 21 permissive (BSD-3-Clause / MIT / Apache-2.0 / PSF / MIT-CMU) + **1 LGPL-3.0+ (simplekml — honest finding flagged for redistribution implications, Section 3.3 + Section 5.2)**; model + training data IP (Section 4 — model checkpoint ownership + per-dataset license posture across the 13 model cards + customer-supplied imagery IP retention); 6-row cross-license interaction analysis (Section 5); IP infringement / takedown procedure (Section 6 — aligned with IR runbook §D.3 + change-management procedure §6); honest scope statement + document control (Section 7). Refreshes ISO/IEC 27001:2013 A.18.1.2 + ISO/IEC 27001:2022 A.5.32 from **Implemented** (without "basic" qualifier) to **Implemented (basic)**. Standard references cited in model cards remain paywalled-standard names + section references, not reproductions; CAIQ v4.0.3 question text remains paraphrased (CSA license is CC-BY) — both preserved as platform-side practices that the new framework cross-references. | Implemented (basic) |
 | A.18.1.3 | Protection of records. | `compliance/audit_log_retention.md` defines the full per-record retention matrix (3 years to 25-30 years to 10 years per record class). | Implemented |
 | A.18.1.4 | Privacy and protection of personally identifiable information. | `compliance/frameworks/privacy_pii_protection.md` (v1.0, 2026-05-23) — the platform's authored unified Privacy and PII Protection framework. Seven sections: purpose & scope (honest opening — the platform's PII surface is narrower than typical SaaS because there are no end-user accounts and no customer-facing identity surface); 9-class PII inventory master table (operator identity / operator credential / EXIF camera metadata / GPS-geolocation / tenant identifier / farmer confidential / BCSI / CEII / audit-trail metadata — each with regulatory anchor + platform-side control + field-catalogue reference); per-class lifecycle (collection / processing / retention / deletion for 5 representative classes plus 4 cross-referenced); 4-jurisdiction privacy regime mapping (US federal / US state / EU / UK with verified citations); 7-row DSR-handling table (right of access / rectification / erasure / portability / objection / restriction / automated decision-making — each mapped to platform tooling + operator role); privacy-by-design anchors (cross-reference inventory); honest scope statement. Closes ISO/IEC 27001:2013 A.18.1.4 + ISO/IEC 27001:2022 A.5.34 from **Partial** to **Implemented (basic)** under the same anchor. The compliance agent hard rule (never put PII into training datasets without documented blurring/consent) + the substation BCSI default + the agriculture farmer-confidential default are preserved as platform-side technical anchors that the framework cross-references. | Implemented (basic) |
-| A.18.1.5 | Regulation of cryptographic controls. | DPA §5 (TLS — the template's "1.3 minimum" overstates the measured TLS 1.2 floor, see A.13.2.1). No export-controlled cryptography in the platform binary. (Corrected 2026-10-16.) | Implemented — DPA wording to fix |
+| A.18.1.5 | Regulation of cryptographic controls. | Uses only publicly available standard cryptographic libraries (TLS via the hosting providers, HMAC-SHA256 for the edge contract, SCRAM in Postgres); no proprietary cryptography; export classification not formally assessed. (Corrected 2026-10-16.) | Implemented (basic) — classification unassessed |
 
 ### A.18.2 Information security reviews
 
@@ -403,10 +398,10 @@ retired.
 
 | Theme | Code | # controls (2022) | Platform mapping density | One-sentence description |
 |---|---|---|---|---|
-| Organizational | A.5 | 37 | **Pending re-count after the 2026-10-16 correction** — Implemented: 22 / Partial: 0 / Operator-dependent: 6 / Gap: 0 (of 28 mapped — A.5.37 Documented operating procedures added by the 2026-05-23 twenty-seventh follow-up transitioning from `Operator-dependent` (implicit) → Implemented (basic) via the new runbook index at `compliance/runbooks/README.md`; A.5.2 Information security roles and responsibilities + A.5.4 Management responsibilities added by the 2026-05-23 twenty-fifth follow-up transitioning from Partial → Implemented (basic) via the new unified RACI matrix at `compliance/frameworks/raci_matrix.md`; A.5.34 Privacy and protection of PII added by the 2026-05-23 twenty-third follow-up via `compliance/frameworks/privacy_pii_protection.md`; supplier-relationships A.5.19/A.5.20/A.5.21/A.5.22 added by the 2026-05-23 twenty-second follow-up; access-rights / authentication-info / privileged-access / supplier-relationships transitions documented across §2.4) | Policies, roles, agreements, cloud-service governance, threat intel, supplier relationships, access control, authentication information, independent review, privacy and protection of PII, management responsibilities + information security roles and responsibilities, documented operating procedures. |
+| Organizational | A.5 | 37 | **Counts withdrawn 2026-10-16 pending re-count** — after the SaaS re-map A.5.7, A.5.15, A.5.17, A.5.19, A.5.21, A.5.23, A.5.30 and A.5.34 are Partial. May 2026 figures were: Implemented: 22 / Partial: 0 / Operator-dependent: 6 / Gap: 0 (of 28 mapped — A.5.37 Documented operating procedures added by the 2026-05-23 twenty-seventh follow-up transitioning from `Operator-dependent` (implicit) → Implemented (basic) via the new runbook index at `compliance/runbooks/README.md`; A.5.2 Information security roles and responsibilities + A.5.4 Management responsibilities added by the 2026-05-23 twenty-fifth follow-up transitioning from Partial → Implemented (basic) via the new unified RACI matrix at `compliance/frameworks/raci_matrix.md`; A.5.34 Privacy and protection of PII added by the 2026-05-23 twenty-third follow-up via `compliance/frameworks/privacy_pii_protection.md`; supplier-relationships A.5.19/A.5.20/A.5.21/A.5.22 added by the 2026-05-23 twenty-second follow-up; access-rights / authentication-info / privileged-access / supplier-relationships transitions documented across §2.4) | Policies, roles, agreements, cloud-service governance, threat intel, supplier relationships, access control, authentication information, independent review, privacy and protection of PII, management responsibilities + information security roles and responsibilities, documented operating procedures. |
 | People | A.6 | 8 | Implemented: 1 / Partial: 0 / Operator-dependent: 0 / Gap: 0 (of 1 mapped — A.6.6 closed 2026-05-23 twenty-fourth follow-up via the new mutual NDA template at `compliance/agreements/non_disclosure_agreement_template.md`; the A.6 People theme joins A.5 Organizational + A.8 Technological at the **zero-Partial-zero-Gap** milestone within the cross-walk-mapped subset) | HR-lifecycle, training, NDA, remote-work — almost entirely operator-IT-team scope; the platform has no employee directory. A.6.6 (Confidentiality / NDA) is the **only mapped A.6 control** and is now platform-coded via the NDA template. |
-| Physical | A.7 | 14 | Operator-dependent + provider-dependent: 1 (of 1 mapped) | Premises, equipment, monitoring — production runs in Render's and AWS's data centres (no provider attestation on file); the operator's laptop, drones and SD cards remain operator-IT-team scope. (Corrected 2026-10-16.) |
-| Technological | A.8 | 34 | **Pending re-count after the 2026-10-16 correction** (A.8.20–A.8.22 now inherit Partial) — Implemented: 17 / Partial: 0 / Operator-dependent: 5 / Gap: 0 / N/A: 2 (of 24 mapped) | Logging, access enforcement, change control, secure coding, monitoring, DLP, masking, configuration management, information deletion, privileged access rights, vulnerability management, change management — the platform's centre-of-mass theme. With A.8.16 Monitoring activities closed to Implemented (basic) by the 2026-05-23 twenty-first follow-up via the new `compliance/frameworks/monitoring_activities.md` framework, **the A.8 Technological theme has ZERO Gap AND ZERO Partial controls** — every mapped control is now Implemented (17), legitimately Operator-dependent (5), or N/A (2). This is the **first ISO/IEC 27001:2022 theme** to reach this milestone on the platform. |
+| Physical | A.7 | 14 | Operator-dependent / Provider-dependent: 1 (of 1 mapped) | Premises, equipment, monitoring — production runs in Render's and AWS's data centres (no provider attestation on file); the operator's laptop, drones and SD cards remain operator-IT-team scope. (Corrected 2026-10-16.) |
+| Technological | A.8 | 34 | **Counts withdrawn 2026-10-16 pending re-count** — after the SaaS re-map A.8.2, A.8.8, A.8.10, A.8.20–A.8.22 and A.8.32 are Partial. May 2026 figures were: Implemented: 17 / Partial: 0 / Operator-dependent: 5 / Gap: 0 / N/A: 2 (of 24 mapped) | Logging, access enforcement, change control, secure coding, monitoring, DLP, masking, configuration management, information deletion, privileged access rights, vulnerability management, change management — the platform's centre-of-mass theme. With A.8.16 Monitoring activities closed to Implemented (basic) by the 2026-05-23 twenty-first follow-up via the new `compliance/frameworks/monitoring_activities.md` framework, **the A.8 Technological theme has ZERO Gap AND ZERO Partial controls** — every mapped control is now Implemented (17), legitimately Operator-dependent (5), or N/A (2). This is the **first ISO/IEC 27001:2022 theme** to reach this milestone on the platform. |
 
 Counts are over the controls **referenced in this cross-walk** (i.e.
 the controls referenced in Section 1 plus the 11 new 2022 controls).
@@ -576,7 +571,7 @@ policy document.
   access to information and other associated assets are established
   and implemented based on business and information-security
   requirements.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-22 (was **Partial** in the pre-2026-05-22 cross-walk).
 - **Specific anchor**: `compliance/frameworks/access_control_policy.md`
   (v1.0, 2026-05-22) — the platform's authored access-control policy.
@@ -694,7 +689,9 @@ policy document.
   fourteenth follow-up deliverable documented in
   `docs/compliance/regulatory-threshold-audit-2026-05-22.md`.
 
-### A.5.17 Authentication information — Implemented (basic)
+### A.5.17 Authentication information — Partial (corrected 2026-10-16; was Implemented (basic))
+
+> **Correction 2026-10-16.** Customer authentication information is Clerk-managed and its policy values are not recorded (A.9.3.1); platform secrets have one rotation procedure (Postgres) and the edge-ingest secret is stored in plaintext on the operator machine (A.9.2.4). The May text below describes the laptop-era secrets-manager list.
 
 Note: A.5.17 has three 2013 predecessors (A.9.2.4 "Management of
 secret authentication information"; A.9.3.1 "Use of secret
@@ -709,7 +706,7 @@ the same closure trail applies to all three 2013 predecessors.
   authentication information are controlled by a management process,
   including advising personnel on appropriate handling of
   authentication information.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-22 (was **Partial** in the post-fourteenth-follow-up
   cross-walk; was **Operator-dependent** in the pre-2026-05-22
   cross-walk).
@@ -821,7 +818,9 @@ the same closure trail applies to all three 2013 predecessors.
   2026-05-22 sixteenth follow-up deliverable documented in
   `docs/compliance/regulatory-threshold-audit-2026-05-22.md`.
 
-### A.8.2 Privileged access rights — Implemented (basic)
+### A.8.2 Privileged access rights — Partial (corrected 2026-10-16; was Implemented (basic))
+
+> **Correction 2026-10-16.** Infrastructure privileged access (Render dashboard and its hand-entered secrets, AWS keys, GitHub admin, the production database password) has no recorded holder list, no brokering and no review — see A.9.2.3. The May text below describes PAM for a laptop.
 
 Note: A.8.2 has a 2013 predecessor (A.9.2.3 "Management of
 privileged access rights") and would normally be covered by the
@@ -834,7 +833,7 @@ closure trail applies to the 2013 predecessor A.9.2.3.
 - **Control objective (paraphrased)**: Allocate, document, and
   manage privileged access rights such that they are restricted
   and controlled.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-23 (was **Partial** in the post-fourteenth-follow-up
   cross-walk; was **Operator-dependent** in the pre-2026-05-22
   cross-walk).
@@ -1304,12 +1303,14 @@ twenty-seventh follow-up closes BOTH revisions via the same anchor.
   documented in
   `docs/compliance/regulatory-threshold-audit-2026-05-22.md`.
 
-### A.5.7 Threat intelligence — Partial (corrected 2026-10-16; was Implemented (basic) — production dependencies and vendors are not in the feed, and repository alerting is off)
+### A.5.7 Threat intelligence — Partial (corrected 2026-10-16; was Implemented (basic))
+
+> **Correction 2026-10-16.** The runbook's vendor feeds cover the laptop-era tooling (W&B, Databricks, DJI, FLIR, Pix4D) and none of the production stack (Render, AWS, Clerk, Sentry, GitHub, FastAPI, Next.js); repository vulnerability alerts are disabled; Dependabot covers the desktop `requirements.txt` only. The inline note under "Advanced" below has the detail.
 
 - **Control objective (paraphrased)**: Collect, analyse, and act on
   information about emerging threats relevant to the organisation's
   information assets.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-22.
 - **Specific anchor**: `compliance/runbooks/threat_intelligence_consumption.md`
   (v1.0, 2026-05-22) — the platform's authored threat-intel
@@ -1378,7 +1379,9 @@ twenty-seventh follow-up closes BOTH revisions via the same anchor.
   thirteenth follow-up deliverable documented in
   `docs/compliance/regulatory-threshold-audit-2026-05-22.md`.
 
-### A.5.19 Information security in supplier relationships — Implemented (basic)
+### A.5.19 Information security in supplier relationships — Partial (corrected 2026-10-16; was Implemented (basic))
+
+> **Correction 2026-10-16.** Six production suppliers (Render, AWS S3, Clerk, Sentry, GitHub, Mapbox) process every tenant's data; none has a contract copy, DPA or attestation on file (`supplier_register.md` Categories 17–22). The framework's own High-risk onboarding criterion is therefore unmet for all of them.
 
 Note: A.5.19 has a 2013 predecessor (A.15.1.1 "Information security
 policy for supplier relationships") and would normally be covered
@@ -1392,7 +1395,7 @@ control from **Partial** to **Implemented (basic)** across BOTH the
 - **Control objective (paraphrased)**: A process is established
   and implemented to manage information security risks associated
   with the use of supplier products and services.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-23 (was **Partial** in the pre-2026-05-23 cross-walk).
 - **Specific anchor**:
   `compliance/frameworks/supplier_relationships.md` (v1.0,
@@ -1493,13 +1496,15 @@ control from **Partial** to **Implemented (basic)** across BOTH the
 - **Gap status change**: was **Partial**; closed to **Implemented
   (basic)** by the twenty-second follow-up.
 
-### A.5.21 Managing information security in the ICT supply chain — Implemented (basic)
+### A.5.21 Managing information security in the ICT supply chain — Partial (corrected 2026-10-16; was Implemented (basic))
+
+> **Correction 2026-10-16.** The ICT supply chain now includes the hosting, identity, storage and monitoring providers above, with no attestation on file; production dependency scanning does not cover the backend or frontend (A.8.8).
 
 - **Control objective (paraphrased)**: Processes and procedures
   are established and implemented to manage the information
   security risks associated with the ICT products and services
   supply chain.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-23 (was **Partial** in the pre-2026-05-23 cross-walk).
 - **Specific anchor**:
   `compliance/frameworks/supplier_relationships.md` Section 2
@@ -1758,8 +1763,9 @@ remaining compliance gap" section recommended).
 > credentials), quotes / invoices (`customer_email`), the audit log
 > (`actor_label` = e-mail, retained after the user row is deleted), and the
 > field app's unencrypted SQLite copy of site data. Sentry runs with
-> `send_default_pii = False`; PostHog `identify(userId, …)` is on with
-> autocapture off; field photos are stored as uploaded (no EXIF/GPS
+> `send_default_pii = False`; PostHog `identify(email, …)` is on with
+> autocapture off — **the user's e-mail is the PostHog distinct id, so PII
+> leaves to PostHog whenever the key is set** (`frontend/src/components/providers.tsx`); field photos are stored as uploaded (no EXIF/GPS
 > stripping found). Regions: Render Oregon, S3 per env (default
 > `us-east-1`); no encryption-at-rest statement exists in the repo. **The
 > framework document must be re-issued against the SaaS.** The text below
@@ -1779,7 +1785,7 @@ side anchor for both.
   requirements regarding the preservation of privacy and protection
   of PII according to applicable laws, regulations, and contractual
   requirements.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-23 (was **Partial** in the pre-2026-05-23 cross-walk —
   anchored to the compliance agent persona hard rule + the
   substation BCSI default + the agriculture farmer-confidential
@@ -2026,7 +2032,7 @@ flagged explicitly in the §2.3 cross-walk as the unique theme-crossing
 case). The closure of A.6.6 transitions the A.6 People theme from
 **0 / 0 / 1 / 0** (Implemented / Partial / Operator-dependent / Gap)
 to **1 / 0 / 0 / 0** within the cross-walk-mapped subset — the third
-ISO/IEC 27001:2022 theme to reach **zero Partial AND zero Gap** on
+ISO/IEC 27001:2022 theme to reach **zero Partial AND zero Gap (as of 2026-05-23; no longer holds after the 2026-10-16 re-map)** on
 the platform (after A.8 Technological at the twenty-first follow-up
 and A.5 Organizational at the twenty-third follow-up).
 
@@ -2230,7 +2236,7 @@ and A.5 Organizational at the twenty-third follow-up).
 - **Control objective (paraphrased)**: Establish, manage, and review
   the information-security requirements for the acquisition, use, and
   exit from cloud services.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-22.
 - **Specific anchor**: Three artefacts close this control:
   - `compliance/frameworks/cloud_service_governance.md` (v1.0,
@@ -2299,9 +2305,10 @@ and A.5 Organizational at the twenty-third follow-up).
 > (`compliance/runbooks/business_continuity_plan.md`) defines RTO / RPO
 > for a single laptop with "no server, no SaaS". For the hosted platform:
 > **no RTO or RPO has been defined.** What exists: Render's daily Postgres
-> backup with a 7-day rolling window; the weekly off-site `pg_dump` to S3
+> backup (a 7-day window per Render's plan documentation, not verified in
+> the dashboard); the weekly off-site `pg_dump` to S3
 > (`.github/workflows/weekly-backup.yml`, with a failure issue and a size
-> guard since #873 — it was silently dead from 2026-07-05 to 2026-10-16);
+> guard since #873 — it was silently dead from a period in 2026 (internal annex));
 > `docs/operator/runbooks/restore-from-backup.md` (Layer 1 / Layer 2
 > procedure, quarterly drill required); `docs/operator/runbooks/
 > incident-response.md` (playbooks A–F). What does not: **no restore from
@@ -2310,15 +2317,15 @@ and A.5 Organizational at the twenty-third follow-up).
 > a single Render region with no failover; off-site dump retention
 > undefined beyond an optional Glacier transition; the incident-response
 > drill log is empty; no uptime SLA is promised to customers (none should
-> be until the above exist). Implied figures today: RPO up to 24 h
-> (Render) or 7 days (S3 dump); RTO unmeasured.
+> be until the above exist). Implied, unverified figures: RPO up to 24 h
+> per the Render plan, or 7 days for the S3 dump; RTO unmeasured.
 
 
 - **Control objective (paraphrased)**: Plan, implement, and test the
   ICT continuity capability so that information and information-
   processing facilities remain available at agreed levels during a
   disruption.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-22.
 - **Specific anchor**: `compliance/runbooks/business_continuity_plan.md`
   (v1.0, 2026-05-22) — authored BCP one-pager covering six deliverable
@@ -2349,7 +2356,7 @@ and A.5 Organizational at the twenty-third follow-up).
   tenth follow-up deliverable documented in
   `docs/compliance/regulatory-threshold-audit-2026-05-22.md`.
 
-### A.7.4 Physical security monitoring — Operator-dependent + provider-dependent (corrected 2026-10-16)
+### A.7.4 Physical security monitoring — Operator-dependent / Provider-dependent (corrected 2026-10-16)
 
 > **Correction 2026-10-16.** The platform no longer runs only on the
 > operator's laptop. Physical security of production is **Render's and
@@ -2364,7 +2371,7 @@ and A.5 Organizational at the twenty-third follow-up).
 
 - **Control objective (paraphrased)**: Continuously monitor premises
   for unauthorised physical access.
-- **Platform mapping verdict**: **Operator-dependent**.
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Operator-dependent**.
 - **Specific anchor (May 2026 text)**: The platform runs on the operator's Windows
   laptop; physical security is the operator IT team's scope (consistent
   with `compliance/frameworks/soc2_type_ii_scope.md` "Out of scope —
@@ -2374,13 +2381,15 @@ and A.5 Organizational at the twenty-third follow-up).
   (lost/stolen laptop) is the platform-side recovery procedure, not a
   monitoring control.
 
-### A.8.8 Management of technical vulnerabilities — Implemented (basic)
+### A.8.8 Management of technical vulnerabilities — Partial (corrected 2026-10-16; was Implemented (basic))
+
+> **Correction 2026-10-16.** No automated scan runs in CI; Dependabot watches only the desktop `requirements.txt` (not the production backend or the frontend); repository vulnerability alerts are disabled — see A.5.7 and A.12.6.1. The manual `pip-audit` procedure below remains the only scan.
 
 - **Control objective (paraphrased)**: Timely identification, evaluation,
   and remediation of technical vulnerabilities in information systems,
   with assessment of the organisation's exposure to those vulnerabilities
   and appropriate action to address the associated risk.
-- **Platform mapping verdict**: **Implemented (basic)** as of 2026-05-23
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of 2026-05-23
   (was **Partial** in the pre-2026-05-23 cross-walk).
 - **Specific anchor**: `compliance/frameworks/vulnerability_management.md`
   (v1.0, 2026-05-23) — the platform's authored vulnerability-management
@@ -2512,7 +2521,7 @@ and A.5 Organizational at the twenty-third follow-up).
 - **Control objective (paraphrased)**: Delete information stored in
   information systems, devices, or storage media when no longer
   required.
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-22.
 - **Specific anchor**: Three artefacts close this control:
   - `compliance/agreements/destruction_certificate_template.md`
@@ -2756,7 +2765,7 @@ and A.5 Organizational at the twenty-third follow-up).
 - **Platform mapping verdict**: **Implemented (basic)** as of
   2026-05-23 (was **Gap** in the pre-2026-05-23 cross-walk — the LAST
   Gap in the A.8 Technological theme; this closure brings the theme to
-  **zero Gap AND zero Partial controls** as of 2026-05-23).
+  **zero Gap AND zero Partial (as of 2026-05-23; no longer holds after the 2026-10-16 re-map) controls** as of 2026-05-23).
 - **Specific anchor**: Two artefacts together close this control:
   - `tnv/audit_log.py` — a structured JSONL audit logger that
     captures every pipeline event to `<site_dir>/analysis/audit_log.jsonl`.
@@ -2798,7 +2807,7 @@ and A.5 Organizational at the twenty-third follow-up).
     immediate)); Section 6 (operator monitoring cadence — real-time /
     daily / weekly / quarterly / annual); Section 7 (honest scope
     statement + document control + A.8 Technological theme zero-Gap-
-    zero-Partial milestone). Operator tool: `bin/tnv-audit-tail.ps1`
+    zero-Partial milestone (2026-05-23; superseded 2026-10-16)). Operator tool: `bin/tnv-audit-tail.ps1`
     tails the JSONL file with optional `-EventType` filter.
 - **Honest scope — "basic" definition**: **basic** = documented
   event-class routing matrix (21 rows; one per `KNOWN_EVENT_TYPES`
@@ -2930,10 +2939,11 @@ and A.5 Organizational at the twenty-third follow-up).
 > `/version` with `built_commit` on backend and frontend to verify what is
 > live, CI checks required by branch protection, and a migration-drift
 > guard in CI. What is missing: **required pull-request reviews (none),
-> `enforce_admins` (off), force-push protection (allowed), a staging
-> environment (none), and a documented rollback procedure for an
-> application deploy (none — only the Clerk cut-over has one).** With
-> admins unenforced and force-pushes allowed, "Implemented" overstates it.
+> `enforce_admins` (off), force-push protection (allowed), and a staging
+> environment (none).** Rollback is documented: Render's "Rollback to
+> this deploy" in `docs/operator/runbooks/incident-response.md` (playbook
+> A). With admins unenforced and force-pushes allowed, "Implemented"
+> overstates it.
 
 
 Note: A.8.32 has TWO 2013 predecessors (A.12.1.2 "Change management"
@@ -2953,7 +2963,7 @@ all four 2013 predecessors (A.12.1.2 + A.14.2.2 + A.14.2.3 + A.14.2.4).
   processing facilities and information systems are subject to change-
   management procedures (proposing, reviewing, approving, executing,
   rolling back).
-- **Platform mapping verdict**: **Implemented (basic)** as of
+- **Platform mapping verdict (May 2026 — superseded; see the heading and correction above)**: **Implemented (basic)** as of
   2026-05-23 (was **Partial** in the pre-2026-05-23 cross-walk).
 - **Specific anchor**:
   `compliance/runbooks/change_management_procedure.md` (v1.0,
@@ -3067,6 +3077,13 @@ all four 2013 predecessors (A.12.1.2 + A.14.2.2 + A.14.2.3 + A.14.2.4).
 
 ## 2.5 Themes the platform is strongest in, and themes with the largest gaps
 
+> **2026-10-16.** The narrative below was written on 2026-05-23 for the
+> single-laptop tool. Its "zero Partial / zero Gap" statements no longer
+> hold: after the SaaS re-map the A.5 and A.8 themes carry Partial on the
+> controls listed in §2.2, and the theme counts are withdrawn pending a
+> re-count. Read the corrected rows, not this summary, when answering a
+> questionnaire.
+
 **Strongest in: Technological theme (A.8).** Two of the 11 new
 controls in this theme — A.8.9 Configuration management and A.8.28
 Secure coding — are **Implemented** with specific code anchors
@@ -3089,7 +3106,7 @@ agreements, jurisdictions, frameworks, audit-log retention, incident-
 response runbook, and questionnaire templates all collectively
 anchor a large fraction of A.5 controls.
 
-**Technological theme (A.8) — zero Gap AND zero Partial as of
+**Technological theme (A.8) — zero Gap AND zero Partial (as of 2026-05-23; no longer holds after the 2026-10-16 re-map) as of
 2026-05-23.** This is the **first ISO/IEC 27001:2022 theme** on the
 platform to reach this milestone. The trail of closures across the
 2026-05-22 → 2026-05-23 follow-up cycle: A.8.11 Data masking (Gap →
@@ -3192,7 +3209,7 @@ honest scope statement on small-team role-collapse (Section 7.2).
 The companion 2013 predecessors (A.6.1.1 + A.7.2.1) close via the
 same anchor. With this closure the A.5 Organizational theme stands
 at **21 Implemented / 0 Partial / 6 Operator-dependent / 0 Gap of
-27 mapped**; the zero-Partial-zero-Gap milestone established by the
+27 mapped**; the zero-Partial-zero-Gap milestone (2026-05-23; superseded 2026-10-16) established by the
 twenty-third follow-up holds. No new audit-log event types (the
 existing 21 `KNOWN_EVENT_TYPES` cover the activity surface).
 
@@ -3208,9 +3225,9 @@ pattern / notification chain / transition window; universal 8-step
 succession-event procedure; per-deployment fill-in template).
 **A.5 theme count UNCHANGED**: the succession framework is a refresh
 of existing A.5 anchors, not a new control closure. The
-zero-Partial-zero-Gap milestone holds.
+zero-Partial-zero-Gap milestone (2026-05-23; superseded 2026-10-16) holds.
 
-**People theme (A.6) — zero Partial AND zero Gap as of
+**People theme (A.6) — zero Partial AND zero Gap (as of 2026-05-23; no longer holds after the 2026-10-16 re-map) as of
 2026-05-23 twenty-fourth follow-up.** The 2026-05-23 twenty-fourth
 follow-up closed **A.6.6 Confidentiality or non-disclosure
 agreements** from **Operator-dependent** to **Implemented (basic)**
@@ -3228,7 +3245,7 @@ theme stands at **1 Implemented / 0 Partial / 0 Operator-dependent /
 Gap milestone (within the cross-walk-mapped subset). A.7 Physical
 is Operator-dependent + provider-dependent (production in Render / AWS
 data centres since 2026-06-26, operator premises for the field assets;
-corrected 2026-10-16); its cross-walk-mapped subset is one control. **Organizational theme (A.5) — zero Partial AND zero Gap as of
+corrected 2026-10-16); its cross-walk-mapped subset is one control. **Organizational theme (A.5) — zero Partial AND zero Gap (as of 2026-05-23; no longer holds after the 2026-10-16 re-map) as of
 2026-05-23 twenty-third follow-up.** The 2026-05-23 twenty-third
 follow-up closed **A.5.34 Privacy and protection of PII** from
 **Partial** to **Implemented (basic)** via the new authored
@@ -3248,7 +3265,7 @@ this closure the A.5 Organizational theme stands at **19
 Implemented / 0 Partial / 6 Operator-dependent / 0 Gap of 25
 mapped** — joining the A.8 Technological theme (closed 2026-05-23
 twenty-first follow-up) as the second ISO/IEC 27001:2022 theme on
-the platform to reach the zero-Partial-zero-Gap milestone (within
+the platform to reach the zero-Partial-zero-Gap milestone (2026-05-23; superseded 2026-10-16) (within
 the cross-walk-mapped subset). **Second largest gap area: Organizational theme** —
 A.5.23 Cloud-service governance was closed to **Implemented (basic)**
 on 2026-05-22 by the twelfth follow-up (see the A.5.23 row in §2.4); A.5.7 Threat
