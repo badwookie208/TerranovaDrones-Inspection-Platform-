@@ -1,6 +1,7 @@
 # ISO/IEC 27001 control mapping — TerranovaDrones Inspection Platform
 
 Audit date: 2026-05-22
+Last substantive correction: 2026-10-16 (network surface — see **Scope correction** below)
 Owner: `compliance` agent
 Status: scaffold reference. This is the **consolidated** ISO/IEC 27001
 Annex A control mapping for the platform. It supersedes the partial
@@ -15,6 +16,37 @@ Section 2 is the primary go-forward mapping target.
 This document is a sales-engineering / customer-questionnaire
 deliverable. It is NOT a certification. The platform has not been
 audited against ISO/IEC 27001 by an accredited certification body.
+
+## Scope correction (2026-10-16) — the platform is no longer a single-laptop tool
+
+This mapping was written on 2026-05-22 against a platform that ran
+entirely on the operator's laptop. **On 2026-06-26 the platform became a
+hosted, multi-tenant SaaS** (`docs/scoping/c9-hosting-target-2026-06-23.md`;
+`render.yaml`): a FastAPI backend at `https://api.terranovadronesplatform.com`,
+a Next.js customer web app at `https://app.terranovadronesplatform.com`,
+a Render-managed Postgres, a report-render worker, two AWS S3 buckets,
+Clerk for identity, Sentry for error capture, an edge→cloud publish
+channel (ADR-0033), and a weekly off-site database backup run from
+GitHub Actions. The operator desktop app still exists and also serves a
+LAN field-tablet form. Every statement below of the form "no API / no
+network service / no public-network application service / no cloud" is
+therefore **false as of 2026-06-26**, and a customer questionnaire that
+copied one would be a misstatement.
+
+**Re-mapped in this correction**: the A.9 and A.13 scope notes;
+A.9.1.2; A.13.1.1, A.13.1.2, A.13.1.3; A.14.1.2, A.14.1.3; the A.8.23
+anchor; the A.5.34 summary bullet. The 2022 cross-walk rows that point
+at them (A.8.20, A.8.21, A.8.22, A.8.26) inherit the corrected text.
+
+**Still carrying the single-laptop premise — must be re-mapped before
+this document is sent to a customer**: A.9.2–A.9.4 (Clerk sign-in,
+role-gated routes and customer org/team management now exist —
+`app/middleware/auth.py`, the team-management and role-hardening PRs);
+A.13.2 (the platform now transmits: S3, edge publish, webhooks, backups);
+A.5.23 (says "single-laptop, no cloud" — the platform runs on Render +
+AWS + Clerk); A.5.30; A.5.34 §1 of the referenced privacy framework;
+Section 2.5's theme summary. Each of those rows is marked by the
+`single-laptop` phrase; grep for it.
 
 ## Document layout
 
@@ -49,7 +81,9 @@ ISO/IEC 27002:2022 Annex B.
   and the platform-side contribution is documented, but the operator
   must provide the remainder.
 - **Gap (planned)** — known gap; either a roadmap item or out of
-  scope for the current single-laptop platform shape.
+  scope for the current platform shape (hosted SaaS + operator desktop
+  app since 2026-06-26; rows written before that date may still say
+  "single-laptop" — see the Scope correction).
 
 ## A.5 Information security policies
 
@@ -103,19 +137,26 @@ here for completeness.
 
 ## A.9 Access control (closes audit gap)
 
-Honest scope note: the platform today is a **single-laptop tool**. There
-is no shared auth surface, no IdP integration, no SSO, no RBAC service.
-Access control at the platform boundary is the operator's Windows user
-account on the operator's laptop. The platform's contribution is
-contract-level isolation (tenant scoping) and classification-driven
-publishability gating, not authentication.
+Honest scope note (corrected 2026-10-16): since 2026-06-26 the
+platform **has** a shared authentication surface. The hosted backend
+validates a Clerk-issued JWT (`CLERK_ISSUER` / `CLERK_JWKS_URL`) on every
+`/api/v1` route through `get_current_user` (`app/middleware/auth.py`),
+with role-gated writes; the customer web app signs in through Clerk; the
+only unauthenticated API routes are `/health`, `/version`, the
+Svix-signature-verified Clerk webhook, and the edge-ingest endpoint,
+which requires a shared secret compared in constant time. Access to the
+operator desktop app is still the operator's Windows user account. The
+platform's data-layer contribution — tenant scoping on every record and
+classification-driven publishability gating — is unchanged. **Rows
+A.9.2–A.9.4 below still describe the pre-SaaS posture** and are listed
+in the Scope correction as pending re-mapping.
 
 ### A.9.1 Business requirements of access control
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
 | A.9.1.1 | An access-control policy is established, documented, and reviewed. | `compliance/frameworks/access_control_policy.md` (v1.0, 2026-05-22) — the platform's authored access-control policy: 6-role taxonomy (Section 2), identity sources (Section 3 — Windows / IdP / vendor API keys / per-tenant DPA), authorisation gates (Section 4 — tenant isolation + filesystem ACLs + NERC CIP classification + publishability + masking + review state), provisioning / quarterly review / revocation procedure (Section 5), separation-of-duties posture (Section 6), honest scope statement (Section 7). DPA §5 ("Security measures") + audit-log access-log requirements in `compliance/audit_log_retention.md` remain the contractual + technical anchors the policy cross-references. | Implemented (basic) |
-| A.9.1.2 | Access to networks and network services. | The platform does not expose network services (no API, no queue, no listener). Access to imagery / detection records is via the operator's file system. Network-service access is the operator's IT scope. | Operator-dependent |
+| A.9.1.2 | Access to networks and network services. | **Corrected 2026-10-16.** Network services exposed: (1) the backend HTTPS API, `api.terranovadronesplatform.com` — TLS terminated by Render; every `/api/v1` route requires a Clerk JWT (`get_current_user`, `app/middleware/auth.py`) except the Svix-verified Clerk webhook and the edge-ingest endpoint (shared secret, constant-time compare); `/health` and `/version` are unauthenticated and carry no customer data; SlowAPI rate limiting, a CORS allow-list, request-id and audit middleware on every request (`app/main.py`). (2) The customer web app, `app.terranovadronesplatform.com`, behind Clerk sign-in. (3) Render-managed Postgres: TLS required (`db_connect_args`, `app/core/config.py`), password auth; the public endpoint is allow-listed `0.0.0.0/0` in `render.yaml` (#872) because the GitHub-hosted backup, the rotation runbook and the restore runbook connect from outside Render and runner IPs are not pinnable. (4) S3: the backup bucket blocks all public access; app-storage objects are reached only through presigned URLs (`app/core/object_urls.py`). (5) The operator desktop app's field-tablet LAN server (`terranova_operator/field_tablet/server.py`: uvicorn on `0.0.0.0`, started by the operator, LAN-only, optional auth code; unauthenticated by default). Access to raw imagery on the operator laptop remains file-system / Windows-account scoped. | Implemented (basic) — no WAF, no IDS, no penetration test on record; LAN server is Operator-dependent |
 
 ### A.9.2 User access management
 
@@ -148,21 +189,29 @@ publishability gating, not authentication.
 
 ## A.13 Communications security (closes audit gap)
 
-Honest scope note: the platform does **not** auto-transmit any data to
-any external system. There is no queue, no API, no webhook, no SMTP
-client, no S3 uploader. Customer-facing deliverables travel via the
-operator's chosen channel (email attachment, SFTP, customer portal,
-hand-carried USB) per the master agreement. The platform's contribution
-to A.13 is the contract-level requirement to record what travelled
-where (audit log) and to never transmit on its own.
+Honest scope note (corrected 2026-10-16): the platform **does**
+transmit. Outbound: the edge→cloud publish of analyzed findings
+(ADR-0033; TLS; shared-secret credential resolved from the operator's
+`~/.tnv/delivery.toml`), report PDFs / photos / orthomosaics to the S3
+app-storage bucket, the weekly `pg_dump` to the private S3 backup bucket
+(from a GitHub-hosted runner, `.github/workflows/weekly-backup.yml`),
+error events to Sentry. Inbound: Clerk webhooks (Svix-signed), the
+customer web app's API calls, field-app sync. An SMTP client exists in
+code but **no SMTP server is configured in production** — the platform
+has never sent an e-mail. Customer-facing deliverables still travel via
+the operator's chosen channel per the master agreement, and every
+packaged deliverable writes a `deliverable.egressed` audit record. The
+platform's contribution to A.13 is TLS on every hop, authenticated
+endpoints, and the audit trail of what travelled where. **Row A.13.2
+below still describes the pre-SaaS posture** (see the Scope correction).
 
 ### A.13.1 Network security management
 
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
-| A.13.1.1 | Network controls. | No platform-side network. Operator's laptop / network is the surface. | Operator-dependent |
-| A.13.1.2 | Security of network services. | N/A — the platform has no network services today. | N/A |
-| A.13.1.3 | Segregation in networks. | Tenant isolation is enforced at the data layer (`tenant_id` in every record) rather than the network layer. | Implemented (data layer) |
+| A.13.1.1 | Network controls. | **Corrected 2026-10-16.** Hosted side: TLS terminated at Render's edge (Let's Encrypt on the custom domains); backend and worker reach Postgres over Render's private network via the internal hostname; the Postgres public endpoint requires TLS + password and is allow-listed `0.0.0.0/0` **by declaration in `render.yaml`** (#872 — an empty list there means "block all external" and silently disabled the off-site backup from 2026-07-05 to 2026-10-16; a dashboard edit of a blueprint-declared field is reverted on the next sync); S3 backup bucket blocks public access, app bucket is presigned-only. Operator side: the laptop's network and the LAN segment the field-tablet server listens on are the operator's IT scope. | Implemented (basic) for the hosted surface; Operator-dependent for the laptop / LAN |
+| A.13.1.2 | Security of network services. | **Corrected 2026-10-16.** Network services are supplied by Render (compute + managed Postgres), AWS S3, Clerk (identity), Sentry, GitHub (CI + backup runner); their security assurances are tracked under A.15 / A.5.19–A.5.22. Platform-side: TLS on every hop, JWT / Svix / shared-secret authentication per endpoint, rate limiting, `/version` for deploy verification; the off-site backup's health is surfaced by the `backup-failure` issue flow (#873). No SLA from the platform to customers. | Implemented (basic) |
+| A.13.1.3 | Segregation in networks. | Tenant isolation is enforced at the data layer (`tenant_id` in every record, visibility gate on every query) rather than the network layer: all tenants share one backend, one database and one bucket. Render's private network separates the services from the public internet; there is no per-tenant network segregation. | Implemented (data layer) |
 
 ### A.13.2 Information transfer
 
@@ -187,8 +236,8 @@ synthetic-data generators all live here.
 | Control | Objective (paraphrased) | Mapping | Status |
 |---|---|---|---|
 | A.14.1.1 | Information security requirements analysis and specification. | Per-domain ADRs in `docs/adr/`; the working agreements in `CLAUDE.md`; the compliance agent persona's hard rules (tenant isolation, geolocation mandatory, model version + CRS recorded, audit log everything). | Implemented |
-| A.14.1.2 | Securing application services on public networks. | N/A — no public-network application services. | N/A |
-| A.14.1.3 | Protecting application services transactions. | N/A — no application-service transactions. | N/A |
+| A.14.1.2 | Securing application services on public networks. | **Corrected 2026-10-16.** The API and the customer web app are public-network application services. Controls in place: TLS (Render-terminated), Clerk JWT on every `/api/v1` route, Svix signature on the Clerk webhook, constant-time shared-secret check on edge ingest, SlowAPI rate limiting keyed on the forwarded client address (#174), CORS allow-list, request-id + audit middleware, Sentry capture, dependency hygiene via Dependabot and the weekly vulnerability scan (A.8.8). Gaps: no WAF, no external penetration test on record, no DDoS protection beyond Render's edge. | Implemented (basic) |
+| A.14.1.3 | Protecting application services transactions. | **Corrected 2026-10-16.** Customer transactions (adjudication verdicts, field assessments via `/api/v1/field`, deliverable packaging / egress) are JWT-authenticated, role-gated, and written to the audit log by `AuditMiddleware` with a request id; deliverable egress writes an append-only `deliverable.egressed` record. No payment transactions exist (invoices carry no payment mechanism). | Implemented (basic) |
 
 ### A.14.2 Security in development and support processes
 
@@ -1666,7 +1715,10 @@ side anchor for both.
   - Section 1 (purpose & scope) — honest opening that the
     platform's PII surface is narrower than typical SaaS (no
     end-user accounts; no customer-facing identity surface; no
-    public-network application services; PII enters via 4 paths
+    public-network application services — **all three stale since
+    2026-06-26: customer accounts, Clerk identity and the hosted API
+    exist; the framework document is pending re-issue, see the Scope
+    correction** — PII enters via 4 paths
     only: raw imagery EXIF / per-tenant `site.toml` /
     operator review-state metadata / farmer-utility identifiers
     in the per-tenant data context). In-scope = all 9 PII /
@@ -2697,12 +2749,13 @@ and A.5 Organizational at the twenty-third follow-up).
 - **Control objective (paraphrased)**: Manage access to external
   websites to reduce exposure to malicious content.
 - **Platform mapping verdict**: **N/A**.
-- **Specific anchor**: The platform has **no web-browsing surface**.
-  The `tnv/*` modules do not browse the web; the inference pipeline
-  consumes raw imagery from local storage; the review UI is a local
-  Flask / FastAPI app served on localhost. The operator's laptop
-  browser is operator-IT-team scope. There is nothing on the platform
-  side for this control to attach to.
+- **Specific anchor**: The platform has **no outbound web-browsing
+  surface**. The `tnv/*` modules do not browse the web; the inference
+  pipeline consumes raw imagery from local storage. (Corrected
+  2026-10-16: the hosted customer web app and API are *served* by the
+  platform — that is A.14.1.2's scope, not web filtering.) The
+  operator's laptop browser is operator-IT-team scope. There is nothing
+  on the platform side for this control to attach to.
 
 ### A.8.28 Secure coding — Implemented
 
