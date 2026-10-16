@@ -124,8 +124,9 @@ customers can't load the site (frontend shows network errors).
    debug the failed deploy in production.
 2. **Did anything change OUT-OF-BAND?** Check:
    - Did you (or anyone) rotate a credential in the last hour?
-     → see [`secrets-rotation.md`](secrets-rotation.md) for the
-     `fromDatabase` doesn't-propagate landmine
+     → see [`secrets-rotation.md`](secrets-rotation.md) step 1d: both
+     services carry a MANUAL `DATABASE_URL` (`sync: false`) that a
+     rotation does not update
    - Did anyone touch Render env vars manually?
    - Did Render itself have a status incident? Check
      `https://status.render.com` in another tab.
@@ -141,7 +142,7 @@ Pick the first row that matches:
 | If you find | Do this |
 |---|---|
 | Recent deploy is the cause + previous deploy was healthy | Render → `terranova-backend` → Events tab → find the last "Deploy live" event → click "Rollback to this deploy" |
-| asyncpg `InvalidPasswordError` in logs + recent secret rotation | Follow [`secrets-rotation.md`](secrets-rotation.md) step 1e (manual `DATABASE_URL` paste — `fromDatabase` doesn't propagate on basic tier) |
+| asyncpg `InvalidPasswordError` in logs + recent secret rotation | Follow [`secrets-rotation.md`](secrets-rotation.md) step 1d (manual `DATABASE_URL` paste on BOTH the backend and the report worker — they are `sync: false`; nothing propagates) |
 | Render itself is down per status.render.com | Wait + monitor (you can't fix Render). Comms to customers ("our hosting provider is having an incident"). |
 | Logs show out-of-memory / OOM kill | Render → service → Settings → Resources → bump instance size temporarily. Investigate the memory leak after recovery. |
 | Logs are silent / empty / show only health checks | Trigger a manual restart: Render → Manual Deploy → Restart. Sometimes the container is just wedged. |
@@ -210,9 +211,9 @@ unreachable).
 | If you find | Do this |
 |---|---|
 | Render PG showing "Suspended" | Render → `terranova-postgres` → Resume. Wait until "Available". |
-| `InvalidPasswordError` after a recent rotation | [`secrets-rotation.md`](secrets-rotation.md) step 1e |
+| `InvalidPasswordError` after a recent rotation | [`secrets-rotation.md`](secrets-rotation.md) step 1d — check the report worker too |
 | `TooManyConnectionsError` | Restart backend (Manual Deploy → Restart). Investigate connection-leak source after recovery (check for missing `async with` on session contexts) |
-| Render PG is healthy, password is right, but backend STILL can't connect | Check the backend's ipAllowList: `terranova-postgres` → Connect tab → "Allowed IP Addresses". Render-internal services should always be allowed. If this got accidentally tightened, restore `0.0.0.0/0` temporarily + tighten properly later. |
+| Render PG is healthy, password is right, but backend STILL can't connect | Check the DB's `ipAllowList` in `render.yaml` (declared `0.0.0.0/0` since #872) and the Postgres Info page → Networking → "PostgreSQL Inbound IP Rules". Render-internal services are always allowed; external consumers (backup, `psql`) are not when the list is EMPTY — an empty list means block all, and a dashboard edit is reverted by the next blueprint sync, so fix it in `render.yaml`. |
 | DB is genuinely broken (data corruption, schema mismatch) | Escalate to disaster recovery — see [`restore-from-backup.md`](restore-from-backup.md). |
 
 ### Verify
