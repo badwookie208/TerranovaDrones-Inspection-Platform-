@@ -6,8 +6,8 @@
 | Document owner | Operator IT lead |
 | Authoring trigger | `compliance/frameworks/supplier_relationships.md` Section 5; twenty-second follow-up in `docs/compliance/regulatory-threshold-audit-2026-05-22.md`. |
 | Update authority | Updates to any per-supplier row require operator IT lead confirmation; per-category review cadence per supplier-relationships framework Section 4.2 (quarterly). |
-| Last updated | 2026-05-23 |
-| Total active suppliers | 1 active (W&B; pre-populated from `compliance/audit/cloud_service_vendor_attestations.md`); 1 adopted training-data source (GWHD authors / CC-BY 4.0 per ADR-0006); 25 recommended / per-deployment-selected (Categories 2 / 3 / 4 / 5 / 7 / 8 / 9 / 10 / 11 / 13 / 14); 1 placeholder (Databricks Managed MLflow — not yet active per tenant) |
+| Last updated | 2026-10-16 — Categories 17–22 added for the production platform suppliers in use since the 2026-06-26 go-live (attestations not yet obtained); Category 4 Dependabot row set active. |
+| Total active suppliers | **7 active as of 2026-10-16**: the six production platform suppliers in Categories 17–22 (Render, AWS S3, Clerk, Sentry, GitHub, Mapbox — every one with attestation *not recorded*) + Dependabot (Category 4). Previously: 1 active (W&B; pre-populated from `compliance/audit/cloud_service_vendor_attestations.md`); 1 adopted training-data source (GWHD authors / CC-BY 4.0 per ADR-0006); 25 recommended / per-deployment-selected (Categories 2 / 3 / 4 / 5 / 7 / 8 / 9 / 10 / 11 / 13 / 14); 1 placeholder (Databricks Managed MLflow — not yet active per tenant) |
 
 ## Preamble — read first
 
@@ -82,7 +82,7 @@ Cross-reference: `compliance/frameworks/vulnerability_management.md`
 |---|---|---|---|---|---|---|
 | pip-audit (PyPA — Python Packaging Authority) | 4 — SCA tool | Medium | **active** (pinned in `requirements.txt`) | OSS (Apache 2.0); no vendor attestations applicable (OSS-community supply-chain risk pattern) | 2026-05-23 | Recommended default. `pip-audit==2.10.0` pinned. |
 | osv-scanner (Google OSS Security Team) | 4 — SCA tool | Medium | `<recommended alternative; per-deployment selection>` | OSS (Apache 2.0) | 2026-05-23 | Multi-ecosystem alternative. |
-| GitHub Dependabot | 4 — SCA tool | Medium | `<recommended alternative; per-deployment selection>` | Inherits GitHub's compliance program (SOC 2 + ISO 27001) | 2026-05-23 | Relevant if platform is GitHub-hosted. |
+| GitHub Dependabot | 4 — SCA tool | Medium | **active since 2026-06-26** (`.github/dependabot.yml`: weekly, `pip` at repo root + `github-actions`) | Inherits GitHub's compliance program (SOC 2 + ISO 27001) — not obtained | 2026-10-16 | **Coverage gap**: watches the desktop `requirements.txt` only, not `terranova/backend/pyproject.toml` nor the frontend npm packages; GitHub Dependabot *alerts* and secret scanning are disabled on the repository (API check 2026-10-16). |
 | Snyk Open Source | 4 — SCA tool | Medium | `<recommended alternative; per-deployment selection>` | SOC 2 Type 2 + ISO 27001 (Snyk Ltd) | 2026-05-23 | Commercial alternative. |
 | Sonatype Nexus IQ | 4 — SCA tool | Medium | `<recommended alternative; per-deployment selection>` | SOC 2 Type 2 + ISO 27001 (Sonatype) | 2026-05-23 | Enterprise alternative. |
 
@@ -228,6 +228,32 @@ training source.
 | v1.1 | 2026-05-23 | `compliance` agent | Category 16 (Training-data sources) added per `docs/adr/ADR-0006-gwhd-adoption.md` (Stage 1 first-adoption of GWHD as the agriculture plant-counter real-data training source). Single row: GWHD authors / CC-BY 4.0 / no NDA / public-hosted / per-deployment review TBD. Front-matter "Total active suppliers" updated to reflect the adopted training-data source. |
 
 ---
+
+## Categories 17–22 — Production platform suppliers (added 2026-10-16)
+
+The platform has been a hosted multi-tenant SaaS since 2026-06-26
+(`render.yaml`; `docs/operator/runbooks/render-deploy.md`). These
+suppliers process **every tenant's data with no per-tenant opt-in** and
+therefore belong on the customer-facing sub-processor list (framework
+Section 6). **No contract, DPA or attestation is on file for any of
+them** — the rows record what the repo shows and what must be obtained.
+Nine-column format as Category 1.
+
+| Vendor | Category | Risk level | Contract start | Attestation expiry | Last review | Next review | Opt-in status | Notes |
+|---|---|---|---|---|---|---|---|---|
+| Render Services, Inc. | 17 — Hosting / PaaS | High | 2026-06-26 (go-live; terms accepted in-dashboard, copy not on file) | **Not recorded — obtain** (Render publishes SOC 2 Type II on request) | 2026-10-16 | 2027-01-16 | enabled (all tenants) | Backend web, report worker, frontend web, managed Postgres 15 (`render.yaml`). Region Oregon, inferred from the database host — no `region:` key. Single region, no failover. Database public endpoint allow-listed `0.0.0.0/0` by declaration (#872), TLS + password. Holds all tenant records. |
+| Amazon Web Services, Inc. (S3) | 18 — Platform storage + off-site backup | High | 2026-06-26 | **Not recorded — obtain** via AWS Artifact (SOC 1/2/3, ISO 27001/27017/27018) | 2026-10-16 | 2027-01-16 | enabled (all tenants) | Two buckets (`render-deploy.md` §1d): private backup bucket (weekly `pg_dump`); storage bucket for reports, photos, orthomosaics (presigned, 900 s) with the `orgs/*` logo prefix public. One IAM user with static keys serves both and the GitHub backup runner. **Region recorded inconsistently** (`us-west-2` in incident-response.md vs `us-east-1` in the restore runbook) — the truth is in the `S3_REGION` / `AWS_DEFAULT_REGION` secrets; record it. No lifecycle rule on the storage bucket; no encryption-at-rest setting recorded. |
+| Clerk, Inc. | 19 — Identity provider | High | 2026-06-26 | **Not recorded — obtain** | 2026-10-16 | 2027-01-16 | enabled (all tenants) | All customer, staff and pilot identities, e-mails, sessions, MFA policy and invitations (`CLERK_*` env; `@clerk/nextjs`). Webhooks Svix-signed into the backend. Password / MFA / session policy are dashboard settings not recorded in the repo. |
+| Functional Software, Inc. (Sentry) | 20 — Error monitoring | Medium | 2026-06-26 | **Not recorded — obtain** | 2026-10-16 | 2027-01-16 | enabled (all tenants) | Backend (`sentry-sdk[fastapi]`, `send_default_pii = False`, 10 % traces in prod) and frontend (`@sentry/nextjs`, source maps uploaded, hidden from the bundle). Org `terranova-drones-llc`. Error payloads may carry request context. Retention is Sentry-side, not recorded. |
+| GitHub, Inc. | 21 — Source hosting / CI / backup runner | High | not recorded (repository predates go-live) | **Not recorded — obtain** (GitHub publishes SOC 2 / ISO 27001) | 2026-10-16 | 2027-01-16 | enabled | Private repository; Actions CI; Dependabot (Category 4); the weekly-backup runner holds `BACKUP_DATABASE_URL` and the AWS keys as Actions secrets. Branch protection: CI checks required, **no required reviews, `enforce_admins` off, force-pushes allowed**; Dependabot alerts and secret scanning **disabled** (API, 2026-10-16). |
+| Mapbox, Inc. | 22 — Mapping / tiles | Low | not recorded | **Not recorded** | 2026-10-16 | 2027-01-16 | enabled (all tenants) | Public browser token (`NEXT_PUBLIC_MAPBOX_TOKEN`, URL-restricted to the prod domain); receives map viewport requests from customer browsers, no tenant records. |
+
+**Also in use, not yet rowed (confirm, then add)**: a TiTiler tile service
+(`NEXT_PUBLIC_TITILER_BASE_URL`; host not in the repo; receives
+orthomosaic URLs), PostHog (optional, skipped when the key is blank;
+`identify(userId, …)` when on), an SMTP relay (none configured as of
+2026-09-08), the Slack webhook for feedback and lead alerts, and the DNS
+registrar for `terranovadronesplatform.com`.
 
 ## Cross-references
 
