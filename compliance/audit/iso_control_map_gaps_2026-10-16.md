@@ -8,19 +8,22 @@ Source: the 2026-10-16 re-map of the map against the hosted platform
 live check on that date.
 
 ## Repository and change control
-- GitHub **Dependabot alerts and secret scanning are disabled** on the
-  repository (`gh api …/vulnerability-alerts` → 404, `…/secret-scanning/alerts`
-  → disabled; `security_and_analysis` null).
+- GitHub Dependabot alerts: **enabled 2026-10-19** (`PUT …/vulnerability-alerts`
+  → 204). Secret scanning: **not available** on this private personal
+  repository without GitHub Advanced Security (`PATCH` → 422, 2026-10-19);
+  compensating control is the pre-commit grep for live key prefixes.
 - Dependabot (`.github/dependabot.yml`) watches `pip` at the repo root —
   the desktop tool's `requirements.txt` — and `github-actions` only. **Not
   covered: `terranova/backend/pyproject.toml` (production backend) and the
   frontend / mobile npm packages.** No scan runs in CI; `pip-audit` is a
   manual script (`bin/tnv-sca-scan.ps1`).
-- Branch protection on `main`: five CI checks required; **no required
-  pull-request reviews; `enforce_admins` off; force-pushes and branch
-  deletion allowed**; migration-drift and mobile jobs not required.
-  `docs/operator/runbooks/secrets-rotation.md` ("required reviews per
-  #163") is wrong on this point.
+- Branch protection on `main` — **hardened 2026-10-19**: `enforce_admins`
+  on; force-pushes and deletion blocked; seven required checks (the five
+  pytest / Playwright shards plus migration-drift and the mobile tests).
+  **Still no required pull-request reviews**, deliberately: a solo owner
+  cannot approve their own PR and would be locked out; enable the day a
+  second maintainer exists. `docs/operator/runbooks/secrets-rotation.md`
+  ("required reviews per #163") remains wrong on that one point.
 - No staging environment; the developer laptop is also the desktop
   production machine (`sites/`, `customers/`). Application rollback IS
   documented (Render "Rollback to this deploy", incident-response.md
@@ -67,9 +70,14 @@ live check on that date.
   copy of site data is unencrypted; field photos are stored with EXIF/GPS
   as uploaded.
 - Customer password / MFA / session policy are Clerk dashboard settings
-  not recorded anywhere. Clerk's restricted sign-up setting is the only
-  thing preventing self-provisioning — the `organizationMembership.created`
-  webhook creates users (and organisations) on demand.
+  not recorded anywhere. **Measured 2026-10-19 from the dashboard: the
+  production Clerk application has Organizations NOT ENABLED and sign-up
+  is Invite-only.** So no account can create an organisation, the
+  slug-based `organizationMembership.created` / `organization.deleted`
+  handlers are dead code in production, and the tenant-takeover path has
+  no entry point today. ⛔ Do not enable Organizations in Clerk before the
+  backend matches on `clerk_org_id` instead of slug and drops organisation
+  create/delete from the webhook.
 - PostHog `identify(email, …)`: the e-mail is the distinct id — PII to
   PostHog whenever the key is set.
 - The Mapbox token's URL restriction is a Mapbox dashboard setting, not
