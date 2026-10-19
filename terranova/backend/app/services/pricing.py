@@ -133,8 +133,9 @@ def solar_per_inspection_rate(mw: float) -> Decimal:
 #: list of what was not screened. Not a census: no count, no loss figure.
 #:
 #: Owner decision 2026-10-19: **$60 per MWdc per scan, billed on the MWdc
-#: actually flown and delivered** (never site nameplate — block 087 sortie 1
-#: covered 43 % of its block), floored at the same $2,800 engagement minimum as
+#: actually flown and delivered** (never site nameplate — no block's full
+#: coverage has ever been measured; 087 sortie 1 was 43 % of the area its
+#: three sorties covered), floored at the same $2,800 engagement minimum as
 #: census, and
 #: NO annual platform fee (there is no portal behind this product). The rate
 #: was set ~15 % under an incumbent's per-module census price for this

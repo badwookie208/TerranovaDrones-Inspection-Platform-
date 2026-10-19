@@ -39,8 +39,10 @@ The first framing was "the whole site, 420 MW, per scan" — $25,200. Both
 reviews rejected the **base**, not the rate:
 
 - It claims whole-site coverage for block-level work. Block 087 sortie 1
-  covered 43 % of its block (measured, #868); five blocks have been flown of a
-  site with many more; every block's `capacity_mw` is a flagged placeholder.
+  covered 43 % of the area its three sorties covered together, 7.3 ha
+  (measured, #868) — whole-block coverage has never been measured for any
+  block; five blocks have been flown of a site with many more; every block's
+  `capacity_mw` is a flagged placeholder (3.11 = 420/135, a site average).
   A site-wide invoice is the completeness overclaim the product exists to
   avoid, moved onto the invoice.
 - It does not cover cost at the density 087 was flown and reviewed: roughly
@@ -90,9 +92,10 @@ worst of these.
 ## How scope is carried on a quote today
 
 There is no block field yet. The rep puts the block ids and the MW source
-in the quote's **Notes** ("Blocks: 072; 3.11 MWac per customer site record;
-areas outside the flown footprint were not inspected"); the PDF's MW row is
-labelled "MW flown (source named in notes)" and the base line reads
+in the quote's **Notes** ("Blocks: 072 (12A072); 3.856 MW = 9,520 modules ×
+405 W per the customer's DC schedule PERM-SGO-E-SPVS-31072; areas outside
+the flown footprint were not inspected"); the PDF's MW row is labelled
+"MW flown (panel rated capacity; source named in notes)" and the base line reads
 "Thermal screening — base" on both the quote and the invoice. The invoice
 still has no due date and no remittance text — unchanged by this PR.
 
