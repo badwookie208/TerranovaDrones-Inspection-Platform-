@@ -18,7 +18,7 @@ geopandas==1.1.4
 exifread==3.5.1
 
 # ML inference (CPU build for laptop, GPU builds installable separately)
-torch==2.13.0
+torch==2.14.1
 # torchvision added 2026-05-25 for pretrained ResNet-18 backbone in the
 # agriculture plant_counter ResNet-18 retry workstream. BSD-3-Clause (same
 # permissive license category as torch). Pretrained weights downloaded
