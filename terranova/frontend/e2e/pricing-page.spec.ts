@@ -123,6 +123,7 @@ test('pricing page renders the thermal screening tier honestly', async ({ page }
   const text = (await card.textContent()) ?? '';
   expect(text).toMatch(/\$60 \/ MW per scan/);
   expect(text).toMatch(/MW actually flown/);
+  expect(text).toMatch(/rated capacity of the panels/);  // the unit is defined on the card, in plain words
   expect(text).toMatch(/minimum \$2,800 per scan/);
   expect(text).toMatch(/no platform fee/);
   expect(text).toMatch(/triage list, not a census/);

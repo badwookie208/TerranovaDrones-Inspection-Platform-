@@ -476,7 +476,7 @@ function SolarInputsCard({
         <SelectField label="Service" value={solar.service ?? 'census'}
           options={[['census', 'Full inspection (census)'], ['screening', 'Thermal screening — $60 / MW flown, min $2,800']]}
           onChange={(v) => setSolar((s) => ({ ...s, service: (v as 'census' | 'screening') || 'census' }))} />
-        <NumField label={solar.service === 'screening' ? 'MW actually flown (not site nameplate)' : 'System size (MW)'}
+        <NumField label={solar.service === 'screening' ? 'MW actually flown (panel rated capacity: modules × watts)' : 'System size (MW)'}
           value={solar.mw} step={0.1} min={0}
           onChange={(v) => setSolar((s) => ({ ...s, mw: v }))} required />
         <NumField label="Inspections per year" value={solar.inspections_per_year} min={1}

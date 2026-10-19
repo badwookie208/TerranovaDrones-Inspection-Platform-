@@ -110,9 +110,11 @@ export default function PricingPage() {
                 with between full inspections.
               </p>
               <p data-testid="screening-example">
-                Example: a 100 MW scan is $6,000; a single 3 MW block is the
+                Example: a 100 MW scan is $6,000; a single 4 MW block is the
                 {SCREENING_MIN} minimum. The minimum applies to anything under
-                about 47 MW flown.
+                about 47 MW flown. MW here is the rated capacity of the panels
+                in the flown blocks (modules × module watts), the basis the
+                industry prices on.
               </p>
             </CardContent>
           </Card>

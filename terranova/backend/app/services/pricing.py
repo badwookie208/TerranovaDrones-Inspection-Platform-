@@ -132,9 +132,11 @@ def solar_per_inspection_rate(mw: float) -> Decimal:
 #: inside a stated ±15 m disc, a map, an XLSX, the flown-area statement and a
 #: list of what was not screened. Not a census: no count, no loss figure.
 #:
-#: Owner decision 2026-10-19: **$60 per MW per scan, billed on the MW actually
-#: flown and delivered** (never site nameplate — block 087 sortie 1 covered 43 %
-#: of its block), floored at the same $2,800 engagement minimum as census, and
+#: Owner decision 2026-10-19: **$60 per MWdc per scan, billed on the MWdc
+#: actually flown and delivered** (never site nameplate — no block's full
+#: coverage has ever been measured; 087 sortie 1 was 43 % of the area its
+#: three sorties covered), floored at the same $2,800 engagement minimum as
+#: census, and
 #: NO annual platform fee (there is no portal behind this product). The rate
 #: was set ~15 % under an incumbent's per-module census price for this
 #: customer, a market reference held outside the repo; the deliverable is
@@ -143,7 +145,7 @@ def solar_per_inspection_rate(mw: float) -> Decimal:
 #: 🔴 Billing basis matters more than the rate. A whole-site invoice for
 #: block-level work is the completeness overclaim the screening product exists
 #: to avoid; the quote names the blocks and the MWdc source.
-_SCREENING_MW_RATE = Decimal("60.00")   # $/MW flown, per scan
+_SCREENING_MW_RATE = Decimal("60.00")   # $/MWdc flown, per scan (DC nameplate — the industry's basis)
 
 
 def screening_per_inspection_rate(mw: float) -> Decimal:

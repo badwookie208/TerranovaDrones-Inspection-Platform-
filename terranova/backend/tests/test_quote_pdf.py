@@ -102,7 +102,7 @@ def test_screening_quote_reads_as_screening_everywhere_on_the_pdf():
     assert vm["tier_base_secondary"].startswith("Thermal screening")
     rows = {r["label"]: r["value"] for r in vm["input_rows"]}
     assert rows["Service"].startswith("Thermal screening")
-    assert rows["MW flown (source named in notes)"] == "3.11 MW"
+    assert rows["MW flown (panel rated capacity; source named in notes)"] == "3.11 MW"
     assert "System size" not in rows
     assert "Contract length" not in rows
     html = render_quote_html(q)
