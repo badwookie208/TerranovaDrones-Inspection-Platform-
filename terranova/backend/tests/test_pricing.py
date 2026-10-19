@@ -55,8 +55,8 @@ def test_travel_surcharge_brackets(miles, expected):
         (50.0,   "6800.00"),   # 1200 + 1600 + 40*100
         (100.0, "10300.00"),   # + 50*70
         (250.0, "17050.00"),   # + 150*45
-        (300.0, "18550.00"),   # + 50*30
-        (1000.0, "39550.00"),
+        (300.0, "20050.00"),   # + 50*60 (250+ held at the screening rate, 2026-10-19)
+        (1000.0, "62050.00"),
     ],
 )
 def test_solar_per_inspection_rate(mw, expected):
@@ -186,10 +186,10 @@ def test_solar_multi_year_multi_inspection_mid_travel():
 
 
 def test_solar_utility_scale_300mw():
-    # per-inspection at 300 MW = 17050 + 50*30 = 18550
-    # (300 * 6 * 1) + (4 * 18550) + 0 = 1800 + 74200 = 76000
+    # per-inspection at 300 MW = 17050 + 50*60 = 20050
+    # (300 * 6 * 1) + (4 * 20050) + 0 = 1800 + 80200 = 82000
     inputs = _solar(mw=300.0, inspections_per_year=4, travel_distance_miles=0)
-    assert compute_tier_base(inputs) == Decimal("76000.00")
+    assert compute_tier_base(inputs) == Decimal("82000.00")
 
 
 def test_the_volume_discount_survives_at_utility_scale():

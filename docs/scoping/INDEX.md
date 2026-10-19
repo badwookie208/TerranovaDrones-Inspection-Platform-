@@ -8,7 +8,7 @@ the one worth finding before you scope anything near it — that is what this
 file is for, after a fix was designed for an hour against an approach a memo
 here had already refuted two weeks earlier.
 
-122 memos · 22 closed · 1 superseded by a later memo
+124 memos · 22 closed · 1 superseded by a later memo
 
 ## ⛔ CLOSED / SUPERSEDED / REFUTED — read before scoping anything nearby
 
@@ -68,6 +68,8 @@ here had already refuted two weeks earlier.
   - ✅ SHIPPED 2026-08-30 (data layer + site key). The lattice self-check is the follow-on PR.
 - [`crop-grid-version-stamp-2026-08-28.md`](crop-grid-version-stamp-2026-08-28.md) — **Stamp the crop grid, and make the verdict join refuse across versions**
   - ✅ SHIPPED 2026-08-28 as e153d732, 9bf35ee5, 771475a9 — ⚠️ those SHAs are LOCAL-ONLY and are not on origin. They sat unpushed on a local main until 2026-08-30, when a branch cut from that lo…
+- [`screening-product-2026-08-22.md`](screening-product-2026-08-22.md) — **A screening deliverable — selling precision instead of completeness**
+  - BUILT and shipped (Permian 087, Issues 1–2). D-SP2 decided 2026-08-23 (outbox/, ADR-0035). D-SP1 decided 2026-10-19: screening IS the product, priced in [screening-price-2026-10-19.md](scre…
 - [`competitor-deliverable-benchmark-2026-08-12.md`](competitor-deliverable-benchmark-2026-08-12.md) — **What a competitor's deliverable actually contains, and what it changes**
   - ANALYSIS, complete. No code proposed here; it reprioritises two arcs already scoped and supplies evidence for decisions already owed.
 - [`presigned-object-urls-2026-08-12.md`](presigned-object-urls-2026-08-12.md) — **Presigned object URLs — stop serving customer deliverables from a public bucket**
@@ -149,8 +151,6 @@ here had already refuted two weeks earlier.
   - SCOPED. Three owner decisions (D-BD1, D-BD2, D-BD3) — they are separable and only one of them is about the band.
 - [`probe-coupling-problem-2026-08-25.md`](probe-coupling-problem-2026-08-25.md) — **The probe reads 10-14 K low, three attempts running**
   - SCOPED. Needs an owner decision (D-PC1) before a fourth flight.
-- [`screening-product-2026-08-22.md`](screening-product-2026-08-22.md) — **A screening deliverable — selling precision instead of completeness**
-  - SCOPED, not built. Two owner decisions owed (D-SP1, D-SP2).
 - [`crop-registration-2026-08-12.md`](crop-registration-2026-08-12.md) — **The thermal and RGB module crops do not frame the same patch**
   - SCOPED, not started — and as of 2026-08-13 this is THE critical path, not cleanup. Marker already mitigated (thermal-only); the two RGB gates are still operating on the defect.
 - [`electrical-addressing-2026-08-12.md`](electrical-addressing-2026-08-12.md) — **Locating a finding by electrical address, not by coordinate**
@@ -221,6 +221,9 @@ here had already refuted two weeks earlier.
 
 ## ❔ No parsed status
 
+- [`platform-functionality-readiness-2026-10-19.md`](platform-functionality-readiness-2026-10-19.md) — **What the TerranovaDrones platform can do, and how ready it is — 2026-10-19**
+- [`screening-price-2026-10-19.md`](screening-price-2026-10-19.md) — **The screening price — 2026-10-19**
+  - DECIDED by the owner 2026-10-19 after a pricing review and a business-strategy review; built in the same PR as this memo.
 - [`zeitview-shaped-report-2026-09-16.md`](zeitview-shaped-report-2026-09-16.md) — **The Permian report, reshaped to what the customer asked for**
   - ACTIVE, building. Three owner decisions taken 2026-09-16 (below).
 - [`field-assessment-second-signature-2026-09-15.md`](field-assessment-second-signature-2026-09-15.md) — **Field proposes, office confirms — the second signature on "not a defect"**

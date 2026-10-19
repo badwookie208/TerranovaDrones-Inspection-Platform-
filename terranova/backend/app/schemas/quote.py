@@ -28,8 +28,19 @@ QuoteStatus = Literal["draft", "sent", "accepted", "declined", "expired"]
 
 
 class SolarQuoteInputs(BaseModel):
-    """D6 + D9: 8 fields total, 3 drive the formula."""
+    """D6 + D9: 8 fields total, 3 drive the formula — plus `service` (2026-10-19).
+
+    `service` selects the tier: ``census`` is the full inspection the price
+    book was built around (platform fee + two-part per-inspection tariff);
+    ``screening`` is the human-confirmed findings list that has actually
+    shipped — $60 per MWdc per scan on the MWdc FLOWN, floored at $2,800, no
+    platform fee. Defaults to ``census`` so every existing quote, preview and
+    client keeps its meaning. For screening, ``mw`` is the DC nameplate of the
+    blocks actually flown and delivered (modules × module watts), not site
+    AC capacity; the quote should name the blocks and the source.
+    """
     vertical: Literal["solar"] = "solar"
+    service: Literal["census", "screening"] = "census"
     # Formula drivers
     mw: float = Field(gt=0, le=10_000)
     inspections_per_year: int = Field(ge=1, le=12)

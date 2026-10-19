@@ -70,8 +70,23 @@ _SOLAR_MW_BRACKETS: list[tuple[float | None, Decimal]] = [
     (50.0,  Decimal("100.00")),   # 10-50
     (100.0, Decimal("70.00")),    # 50-100
     (250.0, Decimal("45.00")),    # 100-250
-    (None,  Decimal("30.00")),    # 250+
+    (None,  Decimal("60.00")),    # 250+ — held at the screening rate, see below
 ]
+#: ⚠️ The 250+ bracket is $60, not the $30 scenario B chose, since 2026-10-19.
+#: With the screening tier at a flat $60/MW the old $30 tail made a FULL census
+#: cheaper per scan than a SCREENING scan of the same site above ~318 MW — the
+#: lesser product priced above the fuller one, the inversion #603 removed in a
+#: different shape. Holding the tail at the screening rate keeps census at least
+#: $2,050 above screening at every size (the gap at 250 MW) by construction;
+#: `tests/test_screening_pricing.py` drives both curves. The step from $45 to
+#: $60 at 250 MW is deliberate and explained on the public page: the marginal
+#: column no longer declines monotonically, but the ALL-IN $/MW still does
+#: (mobilization and the cheaper lower brackets are shared by every MW above).
+#: ⚠️ Knock-on, recorded 2026-10-19: `commissioning_per_inspection_rate` is
+#: census × 1.21 on the per-MW part BY DESIGN ("not a different product — a
+#: stricter capture"), so every MW above 250 on an acceptance job moved from
+#: $36.30 to $72.60 as well (+$6,171 per inspection at 420 MW). Pinned in
+#: `tests/test_commissioning_pricing.py`; reverse by decoupling, not by hand.
 
 #: Minimum per-inspection charge. Below ~10 MW the marginal build-up comes to
 #: less than the old flat <10 MW fee, so without this the SMALLEST sites would
@@ -108,6 +123,41 @@ def solar_per_inspection_rate(mw: float) -> Decimal:
         _SOLAR_MIN_PER_INSPECTION,
         _SOLAR_MOBILIZATION + solar_marginal_mw_charge(mw),
     )
+
+
+#: THERMAL SCREENING — the product that has actually shipped (Ørsted Permian
+#: block 087, Issues 1 and 2; `docs/scoping/screening-product-2026-08-22.md`,
+#: `docs/scoping/screening-price-2026-10-19.md`). A human-confirmed list of
+#: warm modules in the FLOWN area: ΔT with its band, paired crops, a GPS marker
+#: inside a stated ±15 m disc, a map, an XLSX, the flown-area statement and a
+#: list of what was not screened. Not a census: no count, no loss figure.
+#:
+#: Owner decision 2026-10-19: **$60 per MWdc per scan, billed on the MWdc
+#: actually flown and delivered** (never site nameplate — no block's full
+#: coverage has ever been measured; 087 sortie 1 was 43 % of the area its
+#: three sorties covered), floored at the same $2,800 engagement minimum as
+#: census, and
+#: NO annual platform fee (there is no portal behind this product). The rate
+#: was set ~15 % under an incumbent's per-module census price for this
+#: customer, a market reference held outside the repo; the deliverable is
+#: narrower than that reference, which is why it undercuts rather than matches.
+#:
+#: 🔴 Billing basis matters more than the rate. A whole-site invoice for
+#: block-level work is the completeness overclaim the screening product exists
+#: to avoid; the quote names the blocks and the MWdc source.
+_SCREENING_MW_RATE = Decimal("60.00")   # $/MWdc flown, per scan (DC nameplate — the industry's basis)
+
+
+def screening_per_inspection_rate(mw: float) -> Decimal:
+    """$/scan for thermal screening of ``mw`` megawatts actually flown.
+
+    Flat per-MW rate floored at the engagement minimum. Monotonic by
+    construction (a max of two non-decreasing terms) and CONTINUOUS where the
+    floor stops binding: 2,800 / 60 = 46.67 MW. No mobilization term — below
+    the floor the minimum stands in for it, above it the owner priced the flat
+    rate to carry it.
+    """
+    return max(_SOLAR_MIN_PER_INSPECTION, Decimal(str(mw)) * _SCREENING_MW_RATE)
 
 
 #: Flight-time multiplier for IEC-grade ground sample distance.
@@ -200,6 +250,12 @@ def travel_surcharge(miles: int) -> Decimal:
 
 
 def _compute_solar(inputs: SolarQuoteInputs) -> Decimal:
+    if inputs.service == "screening":
+        # No platform subscription: there is no portal behind a screening
+        # deliverable, and nothing recurs between scans.
+        per_scan = screening_per_inspection_rate(inputs.mw)
+        scans = Decimal(inputs.inspections_per_year) * per_scan
+        return scans + travel_surcharge(inputs.travel_distance_miles)
     subscription = Decimal(str(inputs.mw)) * _SOLAR_MW_RATE * Decimal(inputs.years)
     per_insp_rate = solar_per_inspection_rate(inputs.mw)
     per_inspection = Decimal(inputs.inspections_per_year) * per_insp_rate
