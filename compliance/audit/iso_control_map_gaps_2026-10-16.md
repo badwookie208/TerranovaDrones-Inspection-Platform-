@@ -69,10 +69,15 @@ live check on that date.
   `~/.tnv/delivery.toml`** on the operator machine; the field app's SQLite
   copy of site data is unencrypted; field photos are stored with EXIF/GPS
   as uploaded.
-- Customer password / MFA / session policy are Clerk dashboard settings
-  not recorded anywhere. **Measured 2026-10-19 from the dashboard: the
-  production Clerk application has Organizations NOT ENABLED and sign-up
-  is Invite-only.** So no account can create an organisation, the
+- **Measured 2026-10-19 from the Clerk dashboard (production application):**
+  exactly **one user account exists — the owner's** (created 2026-06-28,
+  last sign-in 2026-09-08); no customer, pilot or staff account has ever
+  been created, and no unexpected account exists. **No MFA strategy is
+  enabled** (SMS unavailable, authenticator app off, backup codes off) and
+  "Require multi-factor authentication" is off — the single account that
+  administers every tenant is password-only. Recommended, in order:
+  enable authenticator app + backup codes, enrol the owner, then require
+  MFA. Organizations are NOT ENABLED and sign-up is Invite-only. So no account can create an organisation, the
   slug-based `organizationMembership.created` / `organization.deleted`
   handlers are dead code in production, and the tenant-takeover path has
   no entry point today. ⛔ Do not enable Organizations in Clerk before the
