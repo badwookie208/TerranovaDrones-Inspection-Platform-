@@ -5,7 +5,7 @@ over the pilot report**. The goal of the pilot was never the free flight — it
 was to earn the right to this conversation. Don't wing it; the ask lands
 better when the number is on the table clearly and calmly.
 
-**Target ask: ~$91,000/yr recurring** (420 MW, quarterly). See the math in the [pricing recap](#pricing-recap) below.
+**Target ask: ~$111,500/yr recurring** (420 MW, quarterly; census figures — see the 2026-10-19 note in the pricing recap). See the math in the [pricing recap](#pricing-recap) below.
 
 ---
 
@@ -28,7 +28,8 @@ better when the number is on the table clearly and calmly.
 
 ## The value recap (say this while walking the report)
 
-> "So here's what the flight found. [Point to the map.] We flew all [~420 MW],
+> "So here's what the flight found. [Point to the map.] We flew [the blocks
+> named on the report's flown-area page — say which, never "all"],
 > and the thermal picked up [N] anomalies — [X] of them critical. The top ones
 > are here: [string outage / bypass-diode failures / PID / hotspots]. Each of
 > these is either lost generation you're paying for right now, or a fault
@@ -42,9 +43,9 @@ Keep it concrete and about **their** money, not your technology.
 > "This is exactly what we'd do for you on an ongoing basis. For a site this
 > size, that's **$2,520 a year** for the platform — that's your team logging in,
 > tracking every defect over time, watching year-over-year so you catch
-> degradation before it costs you — plus **$22,150 per inspection**. Most
+> degradation before it costs you — plus **$27,250 per inspection**. Most
 > utility sites this size fly **quarterly**, so all-in you're looking at about
-> **$91,000 a year**. That's a fraction of what one of these string outages
+> **$111,500 a year**. That's a fraction of what one of these string outages
 > costs you in a season. I'd love to make [Site name] our first paid site.
 > Can we get that started?"
 
@@ -54,7 +55,7 @@ Then **stop and let them respond.** Silence after the ask is your friend.
 
 🔴 **CORRECTED 2026-09-06. THIS PAGE WAS 12.4x UNDER THE ENGINE THAT BILLS.**
 It quoted `$1,200 / insp` and `$7,320 / yr` all-in. The live engine
-(`app/services/pricing.py`) returns **$22,150** and **$91,120** for the same
+(`app/services/pricing.py`) returns **$27,250** and **$111,520** for the same
 420 MW site. `$1,200` is `_SOLAR_MOBILIZATION` — the FIXED half of a two-part
 tariff — and this page printed it as the whole per-inspection price, so the
 error grew with site size and was worst on the largest prospect.
@@ -75,9 +76,9 @@ drifts from `pricing.py` fails CI.
 | Component | Rate | 420 MW site |
 |---|---|---|
 | Platform | $6 / MW / yr | 420 × $6 = **$2,520 / yr** |
-| Per-inspection | two-part: $1,200 mobilization + declining $/MW | **$22,150 / insp** |
-| Quarterly cadence | × 4 / yr | 4 × $22,150 = **$88,600 / yr** |
-| **Total recurring** | | **$91,120 / yr** |
+| Per-inspection | two-part: $1,200 mobilization + marginal $/MW (250+ held at $60 since 2026-10-19) | **$27,250 / insp** |
+| Quarterly cadence | × 4 / yr | 4 × $27,250 = **$109,000 / yr** |
+| **Total recurring** | | **$111,520 / yr** |
 
 The per-inspection rate by site size, straight from the engine:
 
@@ -87,9 +88,11 @@ The per-inspection rate by site size, straight from the engine:
 | 50 MW | $6,800 | $300 | $27,500 | $7,100 |
 | 100 MW | $10,300 | $600 | $41,800 | $10,900 |
 | 250 MW | $17,050 | $1,500 | $69,700 | $18,550 |
-| **420 MW** | **$22,150** | **$2,520** | **$91,120** | **$24,670** |
+| **420 MW** | **$27,250** | **$2,520** | **$111,520** | **$29,770** |
 
-- If they only want **annual** (1 flight/yr): $2,520 + $22,150 = **$24,670/yr**. Use quarterly as the anchor; annual is the fallback, not the opener.
+⚠️ 2026-10-19: these are CENSUS figures and the census cannot ship until the detector earns `-prod` (`docs/scoping/platform-functionality-readiness-2026-10-19.md` §3). The product that can ship is **thermal screening at $60 / MW flown per scan, minimum $2,800, no platform fee** — quoted per block, on the MW actually flown, never on site nameplate (`docs/scoping/screening-price-2026-10-19.md`). Also note the site's capacity is stated as 420 MW here and differently in the customer's own vendor paperwork; name the source of any MW figure you say aloud.
+
+- If they only want **annual** (1 flight/yr): $2,520 + $27,250 = **$29,770/yr**. Use quarterly as the anchor; annual is the fallback, not the opener.
 - If they push on the platform fee, the per-inspection number is the floor you protect — that's the flight cost. The platform fee is where you have room.
 - ⛔ **Do not quote a number that is not in the table above.** Read it, or generate the quote first and read from the PDF. Anything else is how this drifted the first two times.
 - Generate the actual quote on the tablet in front of them: **`/admin/quotes/new`** → solar → their inputs → hand them the PDF. Closing with a real document beats a verbal number.

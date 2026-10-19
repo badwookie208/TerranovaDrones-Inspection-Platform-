@@ -83,3 +83,12 @@ def test_the_gsd_multiplier_is_the_measured_geometric_one():
 
 def test_the_package_is_the_owner_approved_figure():
     assert _IEC_CONFORMANCE_PACKAGE == Decimal("450.00")
+
+
+def test_the_utility_scale_tail_change_is_visible_here_too():
+    """2026-10-19: the census 250+ bracket moved $30 -> $60 so a census is never
+    cheaper than a screening scan. Commissioning is census x 1.21 on the per-MW
+    part, so it moved with it: $36.30 -> $72.60 per MW above 250. This pins the
+    420 MW figure so the next bracket change is a decision, not a side effect.
+    1,200 + 1.21 x (17,050 - 1,200 + 170 x 60) + 450 = 1,200 + 1.21 x 26,050 + 450."""
+    assert commissioning_per_inspection_rate(420.0) == Decimal("33170.50")

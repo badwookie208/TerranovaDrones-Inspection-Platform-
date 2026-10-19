@@ -3737,7 +3737,15 @@ export interface components {
         };
         /**
          * SolarQuoteInputs
-         * @description D6 + D9: 8 fields total, 3 drive the formula.
+         * @description D6 + D9: 8 fields total, 3 drive the formula — plus `service` (2026-10-19).
+         *
+         *     `service` selects the tier: ``census`` is the full inspection the price
+         *     book was built around (platform fee + two-part per-inspection tariff);
+         *     ``screening`` is the human-confirmed findings list that has actually
+         *     shipped — $60/MW per scan on the MW FLOWN, floored at $2,800, no platform
+         *     fee. Defaults to ``census`` so every existing quote, preview and client
+         *     keeps its meaning. For screening, ``mw`` is the capacity actually flown
+         *     and delivered, not site nameplate; the quote should name the blocks.
          */
         SolarQuoteInputs: {
             /**
@@ -3745,6 +3753,12 @@ export interface components {
              * @enum {string}
              */
             vertical: "solar";
+            /**
+             * Service
+             * @default census
+             * @enum {string}
+             */
+            service: "census" | "screening";
             /** Mw */
             mw: number;
             /** Inspections Per Year */

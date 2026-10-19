@@ -90,6 +90,35 @@ def test_view_model_omits_none_and_empty_inputs():
     assert "Array type" in labels
 
 
+def test_screening_quote_reads_as_screening_everywhere_on_the_pdf():
+    """A screening quote must not look like a full inspection: header,
+    base line, the MW row (flown, not nameplate) and no contract-length row."""
+    q = _make_quote(inputs={
+        "vertical": "solar", "service": "screening", "mw": 3.11,
+        "inspections_per_year": 1, "travel_distance_miles": 0, "years": 1,
+    })
+    vm = build_quote_view_model(q)
+    assert vm["service_label"] == "Solar PV — thermal screening"
+    assert vm["tier_base_secondary"].startswith("Thermal screening")
+    rows = {r["label"]: r["value"] for r in vm["input_rows"]}
+    assert rows["Service"].startswith("Thermal screening")
+    assert rows["MW flown (panel rated capacity; source named in notes)"] == "3.11 MW"
+    assert "System size" not in rows
+    assert "Contract length" not in rows
+    html = render_quote_html(q)
+    assert "Thermal screening — base" in html
+    assert "inspection package" not in html
+
+
+def test_census_quote_pdf_is_unchanged_by_the_service_field():
+    vm = build_quote_view_model(_make_quote())   # inputs carry no `service` key
+    assert vm["service_label"] == "Solar PV"
+    assert vm["tier_base_secondary"] == "Solar PV inspection package"
+    rows = {r["label"]: r["value"] for r in vm["input_rows"]}
+    assert rows["System size"] == "50.0 MW"
+    assert "Service" not in rows
+
+
 def test_view_model_skips_vertical_key():
     """The vertical already appears in the PDF header; no point repeating it
     as a row in the site-details table."""
