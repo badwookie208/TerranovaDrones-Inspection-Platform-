@@ -396,7 +396,7 @@ leaving the panel saves too.
 
 The instant you press each key is recorded with that verdict (pressing
 the key an item already has changes nothing and records nothing). After
-a session, `python -m tnv adjudication-throughput <site_dir>` prints the
+a session, `tnv adjudication-throughput sites\<site-id>` prints the
 MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
 those move with the break threshold, because a four-minute look at the
 as-built and a four-minute phone call look the same to the file. Verdicts
