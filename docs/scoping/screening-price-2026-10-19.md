@@ -11,8 +11,8 @@ business-strategy review; built in the same PR as this memo.
 | | |
 |---|---|
 | Tier | **Thermal screening** — the human-confirmed warm-module list that has shipped |
-| Rate | **$60 per MWdc per scan** (DC nameplate = modules × module watts; decided 2026-10-19 after the reconciliation below) |
-| Billing basis | **MWdc actually flown and delivered**, scoped by block id, with the source named on the quote (the customer's DC schedule: modules × module watts). **Never site AC capacity.** |
+| Rate | **$60 per MW per scan**, where MW is the DC nameplate of the flown blocks (modules × module watts) — decided 2026-10-19 after the reconciliation below. **Customer-facing documents print plain "MW" with that one-sentence definition** (owner, 2026-10-19: no "MWdc" jargon on the page, the form or the PDF); this memo and the code comments keep the precise term. |
+| Billing basis | **MW actually flown and delivered** (DC nameplate as defined above), scoped by block id, with the source named on the quote (the customer's DC schedule: modules × module watts). **Never site AC capacity.** |
 | Floor | $2,800 per scan — the same engagement minimum as the census tier; binds below 46.67 MW |
 | Platform fee | none — nothing recurs between scans and there is no portal behind the deliverable |
 | Travel | the shared travel brackets, as for every job |
