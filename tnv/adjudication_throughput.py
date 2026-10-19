@@ -1,6 +1,6 @@
 """How long does a human verdict take? Measured from the adjudication file.
 
-    python -m tnv adjudication-throughput <site_dir> [--session-gap-s 300]
+    python -m tnv adjudication-throughput <site_dir> [--session-gap-s 300] [--json]
 
 Until 2026-10-19 this was an ASSUMPTION in every unit-economics discussion
 ("10–30 s per verdict", "4–12 h per block") and could not be measured: the
@@ -17,6 +17,13 @@ keypress stamps by their shape printed "0.8 s per verdict, 2,069 per hour"
 from those 11. A save-time stamp cannot be told from a decision time after
 the fact, so the measurement needs its own field.
 
+What an interval is
+-------------------
+The gap between two consecutive keypresses is the time spent on the SECOND
+item (auto-advance shows it the moment the first is keyed). The first item of
+every sitting is therefore untimed and uncounted; the omission is a few per
+cent, upward in verdicts per hour, larger for short sittings.
+
 What is excluded, and why
 -------------------------
 * **Verdicts without ``keyed_at_utc``.** Decided before the panel recorded
@@ -25,19 +32,35 @@ What is excluded, and why
   share a microsecond, so this should never fire; it is reported so that if a
   future writer copies one instant onto many records, the number is visible
   instead of silently becoming a 0 s verdict.
-* **Gaps longer than ``session_gap_s``.** A coffee break is not a slow verdict.
-  Intervals longer than the gap split the stream into sessions; the per-verdict
-  figures are computed within sessions only, and the split is reported so the
-  reader can see how much of the stream it removed.
+* **Intervals longer than the session gap.** Counted as breaks and dropped
+  from the timing. ⚠️ A gap cannot tell a four-minute consultation of the
+  as-built from a four-minute phone call, so the choice of gap moves the
+  per-hour figure by 2x or more while the median barely moves. The report
+  therefore prints the figures at SEVERAL gaps side by side, the number and
+  total duration of dropped intervals, and the longest intervals themselves,
+  so the reader judges which were breaks instead of the default deciding.
 
-Everything the report prints is either a count or an interval between two
-recorded instants. A figure that cannot be computed prints as ``n/a``, never
-as 0.
+Which number to use for cost
+----------------------------
+Labour cost scales with the MEAN seconds per verdict, not the median: a
+heavy tail (the items where the operator opens the frame) is exactly what
+costs money, and median × N understates it by about 2x under any plausible
+mix. The headline is therefore the mean and "hours per 1,000 verdicts"; the
+median is printed as "typical item", not for costing. The infinite-gap row of
+the table is verdicts per ELAPSED hour, which is what a day actually costs.
+
+Thin data
+---------
+Fewer than 10 within-session intervals: no rates are printed (NOT
+MEASURABLE, exit 1). Fewer than 30: rates are marked INDICATIVE ONLY and the
+p75/p90 tail figures are withheld, because a nearest-rank p90 on fewer than
+~20 intervals is just the maximum. ``n_intervals`` is always printed.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 from collections import Counter
 from datetime import datetime
@@ -48,129 +71,239 @@ from tnv.review_queue import (
     ADJUDICATIONS_FILENAME,
     KEYED_AT_FIELD,
     REVIEW_QUEUE_DIRNAME,
+    REVIEW_QUEUE_FILENAME,
+    _read_json,
+    load_adjudications,
 )
 
 #: Intervals longer than this split the decision stream into sessions.
 DEFAULT_SESSION_GAP_S = 300.0
+#: The gaps the sensitivity table is printed at. ``inf`` = no break detection
+#: at all, i.e. verdicts per ELAPSED hour from first to last keypress.
+SENSITIVITY_GAPS_S = (60.0, 120.0, 300.0, 600.0, 1800.0, math.inf)
+#: Below this many within-session intervals no rate is printed.
+MIN_INTERVALS_FOR_RATES = 10
+#: Below this many, rates are "indicative only" and p75/p90 are withheld.
+MIN_INTERVALS_FOR_TAILS = 30
+#: How many of the longest intervals to list, so the reader can see what the
+#: gap rule called a break.
+LONGEST_LISTED = 10
 
 
 def _parse_stamp(raw: object) -> Optional[datetime]:
+    """An aware ISO instant, or ``None`` (counted as untimed). A naive stamp
+    is refused rather than guessed at: mixing one with the aware ones the
+    panel writes would raise inside ``sorted``."""
     if not raw:
         return None
     try:
-        return datetime.fromisoformat(str(raw))
+        ts = datetime.fromisoformat(str(raw))
     except ValueError:
         return None
+    return ts if ts.tzinfo is not None else None
 
 
 def _percentile(sorted_values: list, q: float) -> float:
-    """Nearest-rank percentile of an already-sorted non-empty list."""
-    if not sorted_values:
+    """Nearest-rank percentile (the ceil(q·n)-th smallest) of a sorted,
+    non-empty list. No interpolation: every value printed is one that was
+    actually observed."""
+    n = len(sorted_values)
+    if not n:
         raise ValueError("percentile of nothing")
-    k = max(0, min(len(sorted_values) - 1, int(round(q * (len(sorted_values) - 1)))))
-    return float(sorted_values[k])
+    k = max(1, min(n, math.ceil(q * n)))
+    return float(sorted_values[k - 1])
+
+
+def timed_decisions(adjudications: dict[str, dict]) -> dict:
+    """The keypress instants, deduplicated, with the exclusion counts.
+
+    Returns ``{"timed": [(datetime, detection_id), ...] sorted, "untimed": n,
+    "excluded_shared_instant": n, "total": n}``.
+    """
+    stamps: list[tuple[datetime, str]] = []
+    untimed = 0
+    total = 0
+    for did, entry in adjudications.items():
+        if not isinstance(entry, dict):
+            continue
+        total += 1
+        ts = _parse_stamp(entry.get(KEYED_AT_FIELD))
+        if ts is None:
+            untimed += 1
+        else:
+            stamps.append((ts, str(did)))
+    counts = Counter(ts for ts, _ in stamps)
+    shared = {ts for ts, n in counts.items() if n > 1}
+    excluded = sum(1 for ts, _ in stamps if ts in shared)
+    timed = sorted((ts, did) for ts, did in stamps if ts not in shared)
+    return {"timed": timed, "untimed": untimed,
+            "excluded_shared_instant": excluded, "total": total}
+
+
+def _intervals(timed: list) -> list[dict]:
+    """Consecutive gaps, oldest first, each knowing which item it timed."""
+    out = []
+    for (a, a_id), (b, b_id) in zip(timed, timed[1:]):
+        out.append({"seconds": (b - a).total_seconds(), "from_id": a_id,
+                    "to_id": b_id, "from_utc": a.isoformat(), "to_utc": b.isoformat()})
+    return out
+
+
+def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0) -> dict:
+    """The figures at one session gap. Rates are ``None`` below
+    :data:`MIN_INTERVALS_FOR_RATES`; tails ``None`` below
+    :data:`MIN_INTERVALS_FOR_TAILS`. Never 0 from no data."""
+    within = [iv["seconds"] for iv in intervals if iv["seconds"] <= session_gap_s]
+    dropped = [iv["seconds"] for iv in intervals if iv["seconds"] > session_gap_s]
+    n = len(within)
+    row = {
+        "session_gap_s": session_gap_s,
+        "n_intervals": n,
+        "sessions": (1 + len(dropped)) if intervals else (1 if n_timed else 0),
+        "dropped_intervals": len(dropped),
+        "dropped_seconds": float(sum(dropped)),
+        "working_seconds": float(sum(within)),
+        "mean_s_per_verdict": None,
+        "median_s_per_verdict": None,
+        "p75_s_per_verdict": None,
+        "p90_s_per_verdict": None,
+        "verdicts_per_hour": None,
+        "hours_per_1000_verdicts": None,
+        "status": "not_measurable",
+    }
+    if n >= MIN_INTERVALS_FOR_RATES:
+        s = sorted(within)
+        mean = float(sum(s) / n)
+        row["mean_s_per_verdict"] = mean
+        row["median_s_per_verdict"] = float(statistics.median(s))
+        row["verdicts_per_hour"] = 3600.0 / mean if mean > 0 else None
+        row["hours_per_1000_verdicts"] = mean * 1000.0 / 3600.0
+        row["status"] = "indicative" if n < MIN_INTERVALS_FOR_TAILS else "measured"
+        if n >= MIN_INTERVALS_FOR_TAILS:
+            row["p75_s_per_verdict"] = _percentile(s, 0.75)
+            row["p90_s_per_verdict"] = _percentile(s, 0.90)
+    return row
 
 
 def adjudication_throughput(
     adjudications: dict[str, dict],
     *,
     session_gap_s: float = DEFAULT_SESSION_GAP_S,
+    gaps: tuple = SENSITIVITY_GAPS_S,
 ) -> dict:
-    """Pure: the throughput report as a dict. See the module docstring for the
-    exclusions. Per-verdict figures are ``None`` when fewer than two timed
-    verdicts fall inside one session — never 0.
-    """
-    stamps: list[datetime] = []
-    untimed = 0
-    for entry in adjudications.values():
-        if not isinstance(entry, dict):
-            continue
-        ts = _parse_stamp(entry.get(KEYED_AT_FIELD))
-        if ts is None:
-            untimed += 1
-        else:
-            stamps.append(ts)
-
-    shared = {ts for ts, n in Counter(stamps).items() if n > 1}
-    excluded_shared = sum(1 for ts in stamps if ts in shared)
-    timed = sorted(ts for ts in stamps if ts not in shared)
-
-    intervals = [(b - a).total_seconds() for a, b in zip(timed, timed[1:])]
-    within = [g for g in intervals if g <= session_gap_s]
-    breaks = len(intervals) - len(within)
-    sessions = (1 if timed else 0) + breaks
-    working_s = sum(within)
-
-    report = {
-        "verdicts_total": sum(1 for e in adjudications.values() if isinstance(e, dict)),
+    """Pure: the full report as a dict. See the module docstring."""
+    td = timed_decisions(adjudications)
+    timed = td["timed"]
+    intervals = _intervals(timed)
+    head = rates_at_gap(intervals, session_gap_s, len(timed))
+    table_gaps = list(gaps)
+    if session_gap_s not in table_gaps:
+        table_gaps.append(session_gap_s)
+    table = [rates_at_gap(intervals, g, len(timed)) for g in sorted(table_gaps)]
+    longest = sorted(intervals, key=lambda iv: iv["seconds"], reverse=True)[:LONGEST_LISTED]
+    return {
+        "verdicts_total": td["total"],
         "verdicts_timed": len(timed),
-        "verdicts_untimed": untimed,
-        "verdicts_excluded_shared_instant": excluded_shared,
-        "session_gap_s": float(session_gap_s),
-        "sessions": sessions,
-        "session_breaks_dropped": breaks,
-        "working_seconds": working_s,
-        "first_timed_utc": timed[0].isoformat() if timed else None,
-        "last_timed_utc": timed[-1].isoformat() if timed else None,
-        "median_s_per_verdict": None,
-        "p75_s_per_verdict": None,
-        "p90_s_per_verdict": None,
-        "verdicts_per_hour": None,
+        "verdicts_untimed": td["untimed"],
+        "verdicts_excluded_shared_instant": td["excluded_shared_instant"],
+        "first_timed_utc": timed[0][0].isoformat() if timed else None,
+        "last_timed_utc": timed[-1][0].isoformat() if timed else None,
+        "headline": head,
+        "gap_sensitivity": table,
+        "longest_intervals": longest,
+        # Flattened headline figures, for callers that only want the number.
+        **{k: head[k] for k in (
+            "session_gap_s", "n_intervals", "sessions", "working_seconds",
+            "mean_s_per_verdict", "median_s_per_verdict", "p75_s_per_verdict",
+            "p90_s_per_verdict", "verdicts_per_hour", "hours_per_1000_verdicts",
+            "status")},
     }
-    if within:
-        s = sorted(within)
-        report["median_s_per_verdict"] = float(statistics.median(s))
-        report["p75_s_per_verdict"] = _percentile(s, 0.75)
-        report["p90_s_per_verdict"] = _percentile(s, 0.90)
-        if working_s > 0:
-            report["verdicts_per_hour"] = len(within) * 3600.0 / working_s
-    return report
 
 
-def _fmt(value, unit: str = "") -> str:
+def _fmt(value, unit: str = "", digits: int = 1) -> str:
     if value is None:
         return "n/a"
-    return f"{value:,.1f}{unit}"
+    return f"{value:,.{digits}f}{unit}"
 
 
-def format_report(report: dict, site_label: str = "") -> str:
+def _gap_label(g: float) -> str:
+    return "none (elapsed)" if math.isinf(g) else f"{g:,.0f} s"
+
+
+def format_report(report: dict, site_label: str = "", queue_size: Optional[int] = None) -> str:
     """Human-readable rendering of :func:`adjudication_throughput`."""
-    lines = []
+    L = []
     head = "Adjudication throughput"
     if site_label:
         head += f" — {site_label}"
-    lines.append(head)
-    lines.append("=" * len(head))
-    lines.append(f"verdicts in file            {report['verdicts_total']:>8,}")
-    lines.append(f"  timed (keyed_at_utc)      {report['verdicts_timed']:>8,}")
-    lines.append(f"  untimed (no keypress)     {report['verdicts_untimed']:>8,}"
-                 "   (decided before 2026-10-19, or not in the panel)")
-    lines.append(f"  excluded: shared instant  {report['verdicts_excluded_shared_instant']:>8,}")
-    if report["verdicts_timed"] < 2:
-        lines.append("")
-        lines.append("NOT MEASURABLE: fewer than two verdicts carry a keypress instant. "
-                     "Adjudicate in the operator panel (keys C / R / U) and run this "
-                     "again. decided_at_utc is a save time and is deliberately not used.")
-        return "\n".join(lines)
-    lines.append(f"sessions (gap > {report['session_gap_s']:.0f} s)      {report['sessions']:>8,}"
-                 f"   ({report['session_breaks_dropped']} break(s) dropped from the timing)")
-    lines.append(f"working time                {_fmt(report['working_seconds'] / 60.0, ' min'):>12}"
-                 f"   {report['first_timed_utc']} → {report['last_timed_utc']}")
-    lines.append(f"seconds per verdict  median {_fmt(report['median_s_per_verdict']):>8}"
-                 f"   p75 {_fmt(report['p75_s_per_verdict'])}   p90 {_fmt(report['p90_s_per_verdict'])}")
-    lines.append(f"verdicts per hour           {_fmt(report['verdicts_per_hour']):>8}")
-    return "\n".join(lines)
+    L.append(head)
+    L.append("=" * len(head))
+    L.append(f"verdicts in file            {report['verdicts_total']:>8,}")
+    L.append(f"  timed (keyed_at_utc)      {report['verdicts_timed']:>8,}")
+    L.append(f"  untimed (no keypress)     {report['verdicts_untimed']:>8,}"
+             "   (decided before 2026-10-19, or not in the panel)")
+    L.append(f"  excluded: shared instant  {report['verdicts_excluded_shared_instant']:>8,}")
+    h = report["headline"]
+    L.append(f"intervals within gap {_gap_label(h['session_gap_s']):>14}  {h['n_intervals']:>8,}"
+             f"   (the first item of each sitting is untimed)")
+    if h["status"] == "not_measurable":
+        L.append("")
+        L.append(f"NOT MEASURABLE: fewer than {MIN_INTERVALS_FOR_RATES} timed intervals. "
+                 "Adjudicate in the operator panel (keys C / R / U) and run this again. "
+                 "decided_at_utc is a save time and is deliberately not used.")
+        return "\n".join(L)
+    L.append("")
+    tag = "   ⚠️ INDICATIVE ONLY (fewer than %d intervals)" % MIN_INTERVALS_FOR_TAILS \
+        if h["status"] == "indicative" else ""
+    L.append(f"MEAN seconds per verdict    {_fmt(h['mean_s_per_verdict']):>8}   ← use this for cost{tag}")
+    L.append(f"hours per 1,000 verdicts    {_fmt(h['hours_per_1000_verdicts'], digits=2):>8}")
+    if queue_size:
+        hrs = h["mean_s_per_verdict"] * queue_size / 3600.0
+        L.append(f"hours for this queue        {_fmt(hrs, digits=1):>8}   ({queue_size:,} items; first items and breaks NOT included)")
+    L.append(f"verdicts per hour (in session) {_fmt(h['verdicts_per_hour']):>5}")
+    L.append(f"median seconds (typical item, NOT for costing) {_fmt(h['median_s_per_verdict'])}"
+             f"   p75 {_fmt(h['p75_s_per_verdict'])}   p90 {_fmt(h['p90_s_per_verdict'])}")
+    L.append(f"working time                {_fmt(h['working_seconds'] / 60.0, ' min'):>12}"
+             f"   {report['first_timed_utc']} → {report['last_timed_utc']}")
+    L.append(f"breaks (> gap) dropped      {h['dropped_intervals']:>8,}   totalling {_fmt(h['dropped_seconds'] / 60.0, ' min')}")
+    L.append("")
+    L.append("Sensitivity to the session gap (the gap cannot tell a consultation from a break):")
+    L.append(f"  {'gap':>16} {'n':>6} {'mean s':>8} {'median s':>9} {'verdicts/h':>11} {'h/1000':>8} {'dropped':>8} {'dropped min':>12}")
+    for row in report["gap_sensitivity"]:
+        L.append(f"  {_gap_label(row['session_gap_s']):>16} {row['n_intervals']:>6,} "
+                 f"{_fmt(row['mean_s_per_verdict']):>8} {_fmt(row['median_s_per_verdict']):>9} "
+                 f"{_fmt(row['verdicts_per_hour']):>11} {_fmt(row['hours_per_1000_verdicts'], digits=2):>8} "
+                 f"{row['dropped_intervals']:>8,} {_fmt(row['dropped_seconds'] / 60.0):>12}")
+    L.append("  (the 'none' row is verdicts per ELAPSED hour, first to last keypress)")
+    if report["longest_intervals"]:
+        L.append("")
+        L.append(f"Longest intervals (were these breaks or slow verdicts? you decide):")
+        for iv in report["longest_intervals"]:
+            L.append(f"  {iv['seconds']:>9,.1f} s   {iv['from_utc']}  →  {iv['to_id']}")
+    return "\n".join(L)
+
+
+def _queue_size(site_dir: Path) -> Optional[int]:
+    p = site_dir / REVIEW_QUEUE_DIRNAME / REVIEW_QUEUE_FILENAME
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        items = data.get("items") if isinstance(data, dict) else None
+        return len(items) if isinstance(items, list) else None
+    except (OSError, ValueError):
+        return None
 
 
 def cli(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m tnv adjudication-throughput",
-        description="Seconds per human verdict, from review_queue/adjudications.json.",
+        description="Seconds per human verdict, from keyed_at_utc in review_queue/adjudications.json.",
     )
     ap.add_argument("site_dir", type=Path)
     ap.add_argument("--session-gap-s", type=float, default=DEFAULT_SESSION_GAP_S,
                     help="an interval longer than this is a break, not a verdict "
-                         f"(default {DEFAULT_SESSION_GAP_S:.0f})")
+                         f"(default {DEFAULT_SESSION_GAP_S:.0f}; the table shows the others)")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
     args = ap.parse_args(argv)
 
@@ -178,16 +311,21 @@ def cli(argv: Optional[list] = None) -> int:
     if not path.is_file():
         print(f"no adjudications file at {path}", flush=True)
         return 2
-    data = json.loads(path.read_text(encoding="utf-8"))
-    adjudications = data.get("adjudications", {}) if isinstance(data, dict) else {}
+    # The tolerant reader: a malformed or oddly shaped file reads as no
+    # verdicts, which the report then says out loud, instead of a traceback
+    # whose exit code (1) is indistinguishable from "not measurable".
+    adjudications = load_adjudications(args.site_dir)
+    header = _read_json(path)
+    label = (header.get("site_short_id") if isinstance(header, dict) else None) or args.site_dir.name
     report = adjudication_throughput(adjudications, session_gap_s=args.session_gap_s)
     if args.json:
-        print(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2, default=str))
     else:
-        print(format_report(report, site_label=str(data.get("site_short_id") or args.site_dir.name)))
+        print(format_report(report, site_label=str(label),
+                            queue_size=_queue_size(args.site_dir)))
     # Exit 1 when there is nothing to measure, so a script cannot read silence
     # as a result.
-    return 0 if report["verdicts_timed"] >= 2 else 1
+    return 0 if report["status"] != "not_measurable" else 1
 
 
 if __name__ == "__main__":

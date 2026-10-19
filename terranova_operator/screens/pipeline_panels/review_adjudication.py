@@ -652,12 +652,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             # rewrite the shape of a file of human judgements to carry nothing.
             if verdict == "rejected" and rejection_reason in REJECTION_REASONS:
                 rec["rejection_reason"] = rejection_reason
+            # Stamped HERE, at the keypress, not at save — and only when the
+            # decision CHANGED. Re-deciding an item (a changed mind, a class
+            # picked after the verdict) is a new decision and gets a new
+            # instant. Pressing the key an item already has is not: a
+            # "check my verdicts" re-walk at 2 s an item must not overwrite
+            # the first-pass timing (measurement review, 2026-10-19), so an
+            # unchanged record keeps its instant — in memory here, or on
+            # disk via `stamp_decision_times` when it was loaded.
+            if self._pending.get(detection_id) != rec:
+                self._keyed_at[detection_id] = _now_utc_iso()
             self._pending[detection_id] = rec
-            # Stamped HERE, at the keypress, not at save. Re-deciding the same
-            # item (a changed mind, a class picked after the verdict) is a new
-            # decision and gets a new instant. `stamp_decision_times` carries
-            # it across later saves that decide nothing new.
-            self._keyed_at[detection_id] = _now_utc_iso()
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
         # flag needs setting. CLEARING a verdict counts: the removal is itself

@@ -137,7 +137,7 @@ Statements in the previous review or in the working notes that the code and data
 3. **[decision] Decide D-SP1,** then hand screening to pricing for a price line, payment terms and remittance — the three things that make an invoice possible.
 4. **[owner, ~15 min] Adjudicate the 15 `-prod` outages** (12 on 072, 3 on 087 sortie 2). Needs the D:/G: drives: the outage items have no crops. First independent precision for the only class that carries money.
 5. **[engineering, small + owner] Remove the overclaims before anything else ships.** "Replace module" → "Verify on site" on below-floor findings (74 of 150; 145 of 291). Look at the crops for ground. Issue an erratum if needed.
-6. **[engineering, small] Per-verdict timestamps (✅ keypress-stamped 2026-10-19; `python -m tnv adjudication-throughput`) and keyboard-bound rejection reasons (open)** (541 of 988 rejects on 087 carry none; the reason is the hard-negative label). Then time 100 verdicts.
+6. **[engineering, small] Per-verdict timestamps (✅ keypress-stamped 2026-10-19; `python -m tnv adjudication-throughput`; time a RANK-SPREAD sample, not the first 100 — see the price memo) and keyboard-bound rejection reasons (open)** (541 of 988 rejects on 087 carry none; the reason is the hard-negative label). Then time 100 verdicts.
 7. **[owner] Adjudicate 072** — only if step 2 says yes.
 8. **[engineering, ~half day] Remaining security work:** put-only backup IAM user + bucket versioning; `html.escape`; rate-limit key; `clerk_org_id` matching.
 

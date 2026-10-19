@@ -116,7 +116,14 @@ photographed 405 W.
   keypress (`keyed_at_utc`) and `python -m tnv adjudication-throughput
   <site_dir>` reports seconds per verdict from that field alone (the older
   `decided_at_utc` is a save time; on 087 it would have read as 0.8 s per
-  verdict). Still to do: time 100 verdicts on 072 — the owner's step.
+  verdict). Still to do, the owner's step: time ~100 verdicts on 072
+  **spread across the queue by rank** (e.g. ~35 consecutive items at ranks
+  ~0, ~250 and ~450 of sortie 1), not the first 100 — the top of each 072
+  queue is 29–58 % multi-cell confirm-and-classify work and ranks 100–499
+  are 2–6 % (measured 2026-10-19 on the three 072 queues; 5/5/2 outage
+  items sit in each top 100), and on 087 the top 100 were 100 %
+  confirmed against 32 % at rank 400. Quote labour from the MEAN seconds
+  per verdict and the elapsed-time row of the gap table, never the median.
   Decides whether whole-site screening can ever be quoted per MW.
 - Queue cap per MW rather than per sortie, or rejector auto-clear of low
   scores — the only lever that changes cost-to-serve.

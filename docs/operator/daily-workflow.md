@@ -394,11 +394,17 @@ clears the current verdict without moving. For a confirmed defect pick
 the **IEC class**. **Ctrl+S** (or **Save adjudications**) writes the file;
 leaving the panel saves too.
 
-The instant you press each key is recorded with that verdict. After a
-session, `python -m tnv adjudication-throughput <site_dir>` prints seconds
-per verdict and verdicts per hour from those instants. Verdicts recorded
-before 2026-10-19 carry no keypress time and are left out, not counted
-as zero. That number is what a quote's labour line rests on.
+The instant you press each key is recorded with that verdict (pressing
+the key an item already has changes nothing and records nothing). After
+a session, `python -m tnv adjudication-throughput <site_dir>` prints the
+MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
+those move with the break threshold, because a four-minute look at the
+as-built and a four-minute phone call look the same to the file. Verdicts
+recorded before 2026-10-19 carry no keypress time and are left out, not
+counted as zero. Fewer than 10 timed intervals prints no rate at all;
+fewer than 30 is marked indicative. Time items spread across the queue
+(the top of the queue is the confirm-and-classify work, the tail is
+mostly one-key rejections) before quoting labour from it.
 
 Your verdicts are written to a separate
 `<site_dir>/review_queue/adjudications.json` — deliberately *not* back

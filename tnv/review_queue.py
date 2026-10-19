@@ -1223,8 +1223,11 @@ def stamp_decision_times(
 
     ``keyed_at_utc`` (the panel's keypress instant) rides along by the same
     rule: an unchanged decision keeps the one on disk when the caller sent
-    none; a changed decision without a fresh one loses the stale one, since
-    the old keypress no longer describes this verdict. Never invented.
+    none; a changed decision without a FRESH one loses the stale one, since
+    the old keypress no longer describes this verdict. "Fresh" means not
+    the value already on disk — a writer that edits a full record in place
+    (`tnv.screening.resolve_contested_module`) passes the old stamp back,
+    and that is not a keypress. Never invented.
     """
     out: dict[str, dict] = {}
     for did, entry in adjudications.items():
@@ -1239,8 +1242,12 @@ def stamp_decision_times(
                 item["decided_at_utc"] = old["decided_at_utc"]
         else:
             item["decided_at_utc"] = now_utc        # new, or decided again
-        if not item.get(KEYED_AT_FIELD) and unchanged and old.get(KEYED_AT_FIELD):
-            item[KEYED_AT_FIELD] = old[KEYED_AT_FIELD]
+        old_keyed = (old or {}).get(KEYED_AT_FIELD)
+        if not item.get(KEYED_AT_FIELD):
+            if unchanged and old_keyed:
+                item[KEYED_AT_FIELD] = old_keyed
+        elif not unchanged and old is not None and item.get(KEYED_AT_FIELD) == old_keyed:
+            item.pop(KEYED_AT_FIELD, None)      # passed through, not pressed
         out[did] = item
     return out
 
@@ -1474,6 +1481,12 @@ def _merge_onto_existing_module_records(
             target = existing[0]
             merged = dict(prior[target])
             was = merged.get("verdict")
+            # A verdict re-keyed onto the module's existing record without a
+            # keypress of its own must not inherit the OLD record's keypress
+            # instant when the decision changed: that instant timed a
+            # different verdict. (The panel always sends its own.)
+            if KEYED_AT_FIELD not in rec and not _same_decision(merged, rec):
+                merged.pop(KEYED_AT_FIELD, None)
             merged.update(rec)
             if was and was != rec.get("verdict"):
                 merged["superseded_verdict"] = was
