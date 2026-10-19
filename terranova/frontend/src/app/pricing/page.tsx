@@ -30,7 +30,7 @@ const SOLAR_TIERS: ReadonlyArray<{ band: string; rate: string }> = [
 
 // Mirrors app/services/pricing.py::_SCREENING_MW_RATE + the shared $2,800
 // floor — keep in sync. Owner decision 2026-10-19.
-const SCREENING_RATE = '$60 / MW';
+const SCREENING_RATE = '$60 / MWdc';
 const SCREENING_MIN = '$2,800';
 
 export default function PricingPage() {
@@ -90,7 +90,7 @@ export default function PricingPage() {
               <CardTitle className="mt-2 text-2xl">
                 <span data-testid="screening-per-mw-price">{SCREENING_RATE} per scan</span>
                 <span className="block text-base font-normal text-muted-foreground">
-                  billed on the MW actually flown and delivered · minimum {SCREENING_MIN} per scan · no platform fee
+                  billed on the MWdc actually flown and delivered · minimum {SCREENING_MIN} per scan · no platform fee
                 </span>
               </CardTitle>
             </CardHeader>
@@ -110,9 +110,10 @@ export default function PricingPage() {
                 with between full inspections.
               </p>
               <p data-testid="screening-example">
-                Example: a 100 MW scan is $6,000; a single 3 MW block is the
-                {SCREENING_MIN} minimum. The minimum applies to anything under
-                about 47 MW flown.
+                Example: a 100 MWdc scan is $6,000; a single 4 MWdc block is
+                the {SCREENING_MIN} minimum. The minimum applies to anything
+                under about 47 MWdc flown. DC nameplate (modules × module watts)
+                is the basis, as it is across the industry.
               </p>
             </CardContent>
           </Card>

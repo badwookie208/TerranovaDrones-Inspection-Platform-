@@ -203,7 +203,7 @@ def build_quote_view_model(quote: Quote) -> dict[str, Any]:
         if is_screening and key == "years":
             continue
         if is_screening and key == "mw":
-            input_rows.append({"label": "MW flown (source named in notes)", "value": f"{value} MW"})
+            input_rows.append({"label": "MWdc flown (source named in notes)", "value": f"{value} MWdc"})
             continue
         label = _humanize_key(key)
         if not label:

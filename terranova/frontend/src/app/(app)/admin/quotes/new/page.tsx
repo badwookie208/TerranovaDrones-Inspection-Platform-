@@ -474,9 +474,9 @@ function SolarInputsCard({
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2" data-testid="solar-inputs">
         <SelectField label="Service" value={solar.service ?? 'census'}
-          options={[['census', 'Full inspection (census)'], ['screening', 'Thermal screening — $60 / MW flown, min $2,800']]}
+          options={[['census', 'Full inspection (census)'], ['screening', 'Thermal screening — $60 / MWdc flown, min $2,800']]}
           onChange={(v) => setSolar((s) => ({ ...s, service: (v as 'census' | 'screening') || 'census' }))} />
-        <NumField label={solar.service === 'screening' ? 'MW actually flown (not site nameplate)' : 'System size (MW)'}
+        <NumField label={solar.service === 'screening' ? 'MWdc actually flown (modules × watts, not site MWac)' : 'System size (MW)'}
           value={solar.mw} step={0.1} min={0}
           onChange={(v) => setSolar((s) => ({ ...s, mw: v }))} required />
         <NumField label="Inspections per year" value={solar.inspections_per_year} min={1}

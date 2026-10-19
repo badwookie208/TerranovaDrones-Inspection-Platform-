@@ -11,8 +11,8 @@ business-strategy review; built in the same PR as this memo.
 | | |
 |---|---|
 | Tier | **Thermal screening** — the human-confirmed warm-module list that has shipped |
-| Rate | **$60 per MW per scan** |
-| Billing basis | **MW actually flown and delivered**, scoped by block id, with the MWdc source named on the quote (customer as-built or PO). **Never site nameplate.** |
+| Rate | **$60 per MWdc per scan** (DC nameplate = modules × module watts; decided 2026-10-19 after the reconciliation below) |
+| Billing basis | **MWdc actually flown and delivered**, scoped by block id, with the source named on the quote (the customer's DC schedule: modules × module watts). **Never site AC capacity.** |
 | Floor | $2,800 per scan — the same engagement minimum as the census tier; binds below 46.67 MW |
 | Platform fee | none — nothing recurs between scans and there is no portal behind the deliverable |
 | Travel | the shared travel brackets, as for every job |
@@ -50,10 +50,15 @@ reviews rejected the **base**, not the rate:
   or three times better coverage, no rate the incumbent's price allows clears
   it. The labour is a queue-design choice (capped per sortie, not per MW) and
   verdict throughput is unmeasured — so the honest unit today is the block.
-- The site's capacity is stated as 420 MW in this repository and differently
-  in the customer's own vendor paperwork. Whether that is MWac vs MWdc is an
-  assumption to confirm with the customer, not a number to pick. Naming the
-  MW source on the quote protects both sides.
+- The site's capacity is 420 MW in this repository and larger in the
+  customer's own vendor paperwork. **Reconciled 2026-10-19 from the customer's
+  own DC schedule:** block 072 has 9,520 modules across 15 combiners
+  (`lbd_zones.json`) at 405 W each (the module label photographed on site) =
+  **3.86 MWdc per block; × 135 blocks = 520 MWdc.** 420 MW is the AC figure
+  (135 × 3.11 MWac). The vendor quoted on DC nameplate, as the industry does;
+  nothing was over-billed. Our rate is therefore stated per **MWdc**, so the
+  intended ~15 % undercut is real (per MWac the same $60 would be ≈ $74/MWdc,
+  above the incumbent for a lesser deliverable).
 
 ## The census tier moved with it
 
@@ -92,15 +97,15 @@ labelled "MW flown (source named in notes)" and the base line reads
 still has no due date and no remittance text — unchanged by this PR.
 
 **Owner's suggestion, 2026-10-19: record the number of power blocks per
-site — Permian has 135.** 135 × 3.11 MW = 419.85 MW, which is where the
-repo's "420 MW" comes from and shows 3.11 is the per-block figure, not a
-placeholder. The customer's own vendor paperwork states a larger site figure
-whose ratio to 420 is 1.24, a typical DC/AC ratio — so 420 is probably MWac
-and the other MWdc (assumed; confirm with the customer). The block is the
-honest unit for screening scope ("block 072, one of 135"); a follow-up PR
-adds `power_block_count` and a per-block capacity with its AC/DC unit and
-source to the customer record, a blocks input on screening quotes that
-derives the MW, and the block list on the quote PDF and invoice.
+site — Permian has 135.** 135 × 3.11 MWac = 420 MWac, so the 3.11 in every
+block's `site.toml` is the real per-block AC figure and its "placeholder"
+warning is wrong; per block DC is 3.86 MWdc (measured above). The block is
+the honest unit for screening scope ("block 072, one of 135"); a follow-up
+PR adds `power_block_count`, per-block MWac and MWdc with their sources to
+the customer record, a blocks input on screening quotes that derives the
+MWdc, and the block list on the quote PDF and invoice. Also to fix there:
+`customers/permian/customer.toml` carries 550 W per module against the
+photographed 405 W.
 
 ## Open after this decision
 

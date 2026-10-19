@@ -121,8 +121,8 @@ test('pricing page renders the thermal screening tier honestly', async ({ page }
   const card = page.locator('[data-testid="pricing-tier-screening"]');
   await expect(card).toBeVisible();
   const text = (await card.textContent()) ?? '';
-  expect(text).toMatch(/\$60 \/ MW per scan/);
-  expect(text).toMatch(/MW actually flown/);
+  expect(text).toMatch(/\$60 \/ MWdc per scan/);
+  expect(text).toMatch(/MWdc actually flown/);
   expect(text).toMatch(/minimum \$2,800 per scan/);
   expect(text).toMatch(/no platform fee/);
   expect(text).toMatch(/triage list, not a census/);
@@ -132,7 +132,7 @@ test('pricing page renders the thermal screening tier honestly', async ({ page }
     expect(text, `banned claim ${banned} on the screening card`).not.toMatch(banned);
   }
   // Worked example matches the engine: 100 MW × $60 = $6,000; a 3 MW block hits the floor.
-  expect(text).toMatch(/100 MW scan is \$6,000/);
+  expect(text).toMatch(/100 MWdc scan is \$6,000/);
 });
 
 test('pricing page renders substation tier with $2,400/yr + $3,500/inspection', async ({
