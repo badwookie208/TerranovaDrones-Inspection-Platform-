@@ -45,7 +45,7 @@
       <p class="party-label">Engagement</p>
       <p class="party-detail">
         <span class="meta-key">Service</span>
-        <span class="meta-value">{{ vertical_label }}</span>
+        <span class="meta-value">{{ service_label }}</span>
       </p>
       <p class="party-detail">
         <span class="meta-key">Valid until</span>
@@ -84,8 +84,8 @@
       <tbody>
         <tr class="tier-base">
           <td>
-            <span class="line-primary">Inspection program — base</span>
-            <span class="line-secondary">{{ vertical_label }} inspection package</span>
+            <span class="line-primary">{% if service_label and 'screening' in service_label %}Thermal screening — base{% else %}Inspection program — base{% endif %}</span>
+            <span class="line-secondary">{{ tier_base_secondary }}</span>
           </td>
           <td class="amount">{{ quote.tier_base_display }}</td>
         </tr>

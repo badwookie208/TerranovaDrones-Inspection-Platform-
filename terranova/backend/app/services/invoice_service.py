@@ -168,8 +168,13 @@ async def create_from_quote(
     if residual != 0:
         items.insert(0, InvoiceLineItem(
             position=0,
-            # Matches the wording the customer already saw on the quote.
-            label=("Inspection program — base" if residual > 0 else "Adjustment"),
+            # Matches the wording the customer already saw on the quote — a
+            # screening quote's base row is "Thermal screening — base" (2026-10-19).
+            label=(
+                ("Thermal screening — base"
+                 if (quote.inputs or {}).get("service") == "screening"
+                 else "Inspection program — base")
+                if residual > 0 else "Adjustment"),
             amount_usd=residual,
         ))
     inv.line_items = items
