@@ -52,6 +52,7 @@ import {
 
 const _DEFAULT_SOLAR: SolarQuoteInputs = {
   vertical: 'solar',
+  service: 'census',
   mw: 0,
   inspections_per_year: 1,
   travel_distance_miles: 0,
@@ -472,7 +473,11 @@ function SolarInputsCard({
         <CardTitle>Solar site</CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2" data-testid="solar-inputs">
-        <NumField label="System size (MW)" value={solar.mw} step={0.1} min={0}
+        <SelectField label="Service" value={solar.service ?? 'census'}
+          options={[['census', 'Full inspection (census)'], ['screening', 'Thermal screening — $60 / MW flown, min $2,800']]}
+          onChange={(v) => setSolar((s) => ({ ...s, service: (v as 'census' | 'screening') || 'census' }))} />
+        <NumField label={solar.service === 'screening' ? 'MW actually flown (panel rated capacity: modules × watts)' : 'System size (MW)'}
+          value={solar.mw} step={0.1} min={0}
           onChange={(v) => setSolar((s) => ({ ...s, mw: v }))} required />
         <NumField label="Inspections per year" value={solar.inspections_per_year} min={1}
           onChange={(v) => setSolar((s) => ({ ...s, inspections_per_year: Math.max(1, v) }))} required />

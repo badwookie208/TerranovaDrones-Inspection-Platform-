@@ -83,7 +83,15 @@ jobs:
             exit 0
           fi
 
-          if echo "$files" | grep -qvE '^(docs/.*|compliance/.*|.*\.md)$'; then
+          # 🔴 docs/scoping/ is NOT docs-only. Two tests in the tnv shard guard
+          # that tree (tests/test_scoping_index.py: the generated INDEX.md is
+          # current; tests/test_scoping_linkify.py: memo references are links).
+          # On 2026-10-19 two memo PRs merged under the docs-only stub, main's
+          # tnv shard went red, and the first code PR afterwards took the blame.
+          if echo "$files" | grep -qE '^docs/scoping/'; then
+            echo "docs/scoping changed — the memo guards must run"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif echo "$files" | grep -qvE '^(docs/.*|compliance/.*|.*\.md)$'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"

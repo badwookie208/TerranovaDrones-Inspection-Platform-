@@ -47,7 +47,8 @@ test('pricing page renders solar tier with $6/MW/yr + marginal per-MW brackets',
   expect(html).toMatch(/Next 100 [\s\S]{0,5} 250/);
   expect(html).toMatch(/\$45 \/ MW/);
   expect(html).toMatch(/Above 250 MW/);
-  expect(html).toMatch(/\$30 \/ MW/);
+  expect(html).toMatch(/\$60 \/ MW/);
+  expect(html).not.toMatch(/\$30 \/ MW/);  // the 250+ tail moved to $60 on 2026-10-19
   // The minimum, and the word that makes the table readable correctly.
   expect(html).toMatch(/Minimum \$2,800 per inspection/);
   expect(html).toMatch(/marginal/i);
@@ -90,13 +91,49 @@ test('the advertised solar table cannot say a bigger site costs less', async ({
   const bandRates = cells.map((t) => Number(t.replace(/[^0-9]/g, '')));
 
   expect(bandRates.length).toBeGreaterThanOrEqual(5);
-  // Monotonically non-increasing = a volume discount, not a price cliff.
-  const declining = bandRates.slice(1).every((r, i) => r <= bandRates[i]);
-  // The parsed values go in the message: a bare `false` here would say only
-  // that something is wrong, not what the page advertised.
-  expect(declining, `band rates read from the table: ${JSON.stringify(bandRates)}`).toBe(
-    true,
-  );
+  // Since 2026-10-19 the marginal column is allowed ONE deliberate step up: the
+  // above-250 band is held at the screening rate ($60) so a census is never
+  // cheaper than a screening scan. What a customer must still see fall is the
+  // ALL-IN $/MW. Rebuild it from the rendered marginal rates exactly as the
+  // engine does (mobilization $1,200, floor $2,800, band edges 10/50/100/250,
+  // the open band evaluated at 1,000 MW) and assert that declines.
+  const edges = [10, 50, 100, 250, 1000];
+  let cumulative = 1200;
+  let lower = 0;
+  const allInPerMw: number[] = [];
+  edges.forEach((edge, i) => {
+    cumulative += (edge - lower) * (bandRates[i] ?? 0);
+    lower = edge;
+    allInPerMw.push(Math.max(2800, cumulative) / edge);
+  });
+  const declining = allInPerMw.slice(1).every((r, i) => r <= (allInPerMw[i] ?? Infinity));
+  expect(
+    declining,
+    `all-in $/MW at band edges: ${JSON.stringify(allInPerMw)} from marginal rates ${JSON.stringify(bandRates)}`,
+  ).toBe(true);
+  // And the one permitted step-up is exactly the last band, at the screening rate.
+  expect(bandRates.slice(1, -1).every((r, i) => r <= (bandRates[i] ?? Infinity))).toBe(true);
+  expect(bandRates.at(-1)).toBe(60);
+});
+
+test('pricing page renders the thermal screening tier honestly', async ({ page }) => {
+  await page.goto('/pricing');
+  const card = page.locator('[data-testid="pricing-tier-screening"]');
+  await expect(card).toBeVisible();
+  const text = (await card.textContent()) ?? '';
+  expect(text).toMatch(/\$60 \/ MW per scan/);
+  expect(text).toMatch(/MW actually flown/);
+  expect(text).toMatch(/rated capacity of the panels/);  // the unit is defined on the card, in plain words
+  expect(text).toMatch(/minimum \$2,800 per scan/);
+  expect(text).toMatch(/no platform fee/);
+  expect(text).toMatch(/triage list, not a census/);
+  expect(text).toMatch(/what was not screened/);
+  // Claims the product cannot honour must not appear on its card.
+  for (const banned of [/every module/i, /\bcomplete\b/i, /full inspection of/i, /module count/i, /per-module position/i, /replace module/i, /bypass.diode/i, /recovered/i]) {
+    expect(text, `banned claim ${banned} on the screening card`).not.toMatch(banned);
+  }
+  // Worked example matches the engine: 100 MW × $60 = $6,000; a 3 MW block hits the floor.
+  expect(text).toMatch(/100 MW scan is \$6,000/);
 });
 
 test('pricing page renders substation tier with $2,400/yr + $3,500/inspection', async ({

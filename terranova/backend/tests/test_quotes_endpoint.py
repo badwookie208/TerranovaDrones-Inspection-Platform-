@@ -51,6 +51,37 @@ async def test_create_quote_as_staff_201(client, seeded_org, staff_headers):
     assert body["line_items"] == []
 
 
+_SCREENING_BODY = {
+    **_SOLAR_BODY,
+    "inputs": {
+        "vertical": "solar",
+        "service": "screening",
+        "mw": 100.0,
+        "inspections_per_year": 1,
+        "travel_distance_miles": 0,
+    },
+}
+
+
+async def test_screening_preview_and_create_agree_and_persist_the_service(
+    client, seeded_org, staff_headers
+):
+    """The schema docstring's drift warning, pinned: the preview the rep sees
+    and the quote that follows share one code path, and the stored `inputs`
+    (what the PDF reads) carry `service`."""
+    p = await client.post(
+        "/api/v1/quotes/preview", json={"inputs": _SCREENING_BODY["inputs"]},
+        headers=staff_headers,
+    )
+    assert p.status_code == 200, p.text
+    assert Decimal(p.json()["tier_base_amount_usd"]) == Decimal("6000.00")  # 100 MW × $60, no platform fee
+    c = await client.post("/api/v1/quotes", json=_SCREENING_BODY, headers=staff_headers)
+    assert c.status_code == 201, c.text
+    body = c.json()
+    assert Decimal(body["tier_base_amount_usd"]) == Decimal("6000.00")
+    assert body["inputs"]["service"] == "screening"
+
+
 async def test_create_quote_as_viewer_403(client, seeded_org, viewer_headers):
     r = await client.post("/api/v1/quotes", json=_SOLAR_BODY, headers=viewer_headers)
     assert r.status_code == 403

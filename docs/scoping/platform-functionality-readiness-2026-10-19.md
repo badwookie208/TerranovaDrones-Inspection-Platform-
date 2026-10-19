@@ -6,7 +6,7 @@ architecture, detection models, security and operations, solar O&M
 technician, pilot, a new hire walking the docs cold, and an outsider asking
 the obvious questions — then a business-strategy pass over their verified
 findings. Every claim below cites a file, a command, or says *assumed*.
-This supersedes `platform-state-review-2026-09-15.md` where they disagree;
+This supersedes [`platform-state-review-2026-09-15.md`](platform-state-review-2026-09-15.md) where they disagree;
 the corrections are listed in §7.
 
 ---
