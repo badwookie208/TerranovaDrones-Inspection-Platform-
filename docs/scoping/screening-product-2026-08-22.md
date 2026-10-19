@@ -1,6 +1,6 @@
 # A screening deliverable — selling precision instead of completeness
 
-**Status:** SCOPED, not built. Two owner decisions owed (D-SP1, D-SP2).
+**Status:** BUILT and shipped (Permian 087, Issues 1–2). D-SP2 decided 2026-08-23 (`outbox/`, ADR-0035). **D-SP1 decided 2026-10-19: screening IS the product**, priced in `screening-price-2026-10-19.md` ($60 / MW flown per scan, min $2,800, no platform fee).
 **Date:** 2026-08-22
 **Origin:** owner asked how close the platform is to a customer deliverable.
 **Reads with:** `ml/cards/solar/thermal/artifact_rejector.md` (the limits this

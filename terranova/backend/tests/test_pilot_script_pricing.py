@@ -80,8 +80,8 @@ def test_the_scripts_420MW_numbers_are_the_ENGINES_numbers():
     platform = 420 * 6
     quarterly = per * 4 + platform
 
-    assert per == 22150, "the engine moved; update the script and this test"
-    assert quarterly == 91120
+    assert per == 27250, "the engine moved; update the script and this test"
+    assert quarterly == 111520
 
     found = _money(body)
     assert per in found, (

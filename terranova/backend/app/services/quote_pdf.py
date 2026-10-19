@@ -70,6 +70,7 @@ def _format_usd(value: str | Decimal | float | int) -> str:
 # from the key itself, so adding a new descriptive input doesn't break the PDF.
 _INPUT_LABELS: dict[str, str] = {
     "mw": "System size",
+    "service": "Service",
     "substations": "Substations",
     "inspections_per_year": "Inspection cadence",
     "travel_distance_miles": "Distance to site",
@@ -100,6 +101,11 @@ def _format_value(key: str, value: object) -> str:
         return ""
     if key == "mw":
         return f"{value} MW"
+    if key == "service":
+        return {
+            "census": "Full inspection (census)",
+            "screening": "Thermal screening — confirmed findings in the flown area",
+        }.get(str(value), str(value))
     if key == "inspections_per_year":
         n = int(value) if isinstance(value, (int, float)) else value
         return "1 per year" if n == 1 else f"{n} per year"

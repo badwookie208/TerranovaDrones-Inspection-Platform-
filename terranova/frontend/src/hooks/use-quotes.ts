@@ -14,6 +14,8 @@ export type Vertical = 'solar' | 'substation';
 
 export interface SolarQuoteInputs {
   vertical: 'solar';
+  /** Tier: full census (default) or the thermal-screening findings list — mirrors app/schemas/quote.py (2026-10-19). */
+  service?: 'census' | 'screening';
   // Formula drivers
   mw: number;
   inspections_per_year: number;

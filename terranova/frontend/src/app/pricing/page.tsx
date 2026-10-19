@@ -23,8 +23,15 @@ const SOLAR_TIERS: ReadonlyArray<{ band: string; rate: string }> = [
   { band: 'Next 10 – 50',   rate: '$100 / MW' },
   { band: 'Next 50 – 100',  rate: '$70 / MW' },
   { band: 'Next 100 – 250', rate: '$45 / MW' },
-  { band: 'Above 250 MW',   rate: '$30 / MW' },
+  // Held at the screening rate since 2026-10-19 so a full census is never
+  // priced below a screening scan of the same site (it was $30).
+  { band: 'Above 250 MW',   rate: '$60 / MW' },
 ];
+
+// Mirrors app/services/pricing.py::_SCREENING_MW_RATE + the shared $2,800
+// floor — keep in sync. Owner decision 2026-10-19.
+const SCREENING_RATE = '$60 / MW';
+const SCREENING_MIN = '$2,800';
 
 export default function PricingPage() {
   return (
@@ -71,7 +78,43 @@ export default function PricingPage() {
       </section>
 
       <section className="border-t bg-muted/30" data-testid="pricing-tiers">
-        <div className="mx-auto grid max-w-6xl gap-6 px-6 py-16 md:grid-cols-2">
+        <div className="mx-auto grid max-w-6xl gap-6 px-6 py-16 md:grid-cols-2 lg:grid-cols-3">
+          <Card data-testid="pricing-tier-screening">
+            <CardHeader>
+              <div className="flex items-center gap-2 text-primary">
+                <Sun className="h-5 w-5" />
+                <span className="text-xs uppercase tracking-wider">
+                  Solar PV · Thermal screening
+                </span>
+              </div>
+              <CardTitle className="mt-2 text-2xl">
+                <span data-testid="screening-per-mw-price">{SCREENING_RATE} per scan</span>
+                <span className="block text-base font-normal text-muted-foreground">
+                  billed on the MW actually flown and delivered · minimum {SCREENING_MIN} per scan · no platform fee
+                </span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 text-sm text-muted-foreground">
+              <p>
+                A <strong>human-verified list of warm modules</strong> in the
+                flown area: each finding with its temperature difference and
+                stated uncertainty, paired thermal and visible crops, a GPS
+                marker inside a stated ±15&nbsp;m disc, a map, a spreadsheet,
+                and a statement of what was not screened. Where your DC
+                schedule is on file, each finding names its circuit.
+              </p>
+              <p>
+                <strong>This is a triage list, not a census.</strong> It does
+                not count modules, estimate lost production, or inspect areas
+                outside the flown footprint. It is what you send a crew out
+                with between full inspections.
+              </p>
+              <p data-testid="screening-example">
+                Example: a 100 MW scan is $6,000; a single 3 MW block is the
+                {SCREENING_MIN} minimum.
+              </p>
+            </CardContent>
+          </Card>
           <Card data-testid="pricing-tier-solar">
             <CardHeader>
               <div className="flex items-center gap-2 text-primary">
@@ -119,7 +162,10 @@ export default function PricingPage() {
                 Rates are <strong>marginal</strong> — each applies only to the
                 MW inside its own band, so a larger site is never charged the
                 first-band rate on all of it. Big sites still get the volume
-                discount, because flight-day and analysis cost is mostly fixed.
+                discount on what they pay per MW all-in, because flight-day
+                and analysis cost is mostly fixed; the above-250 rate is held
+                at the screening rate so a full inspection is never priced
+                below a screening scan of the same site.
                 Minimum $2,800 per inspection. Dashboard, audit log,
                 multi-tenant isolation, daily backups, and support included.
                 No setup fee. No demo gate.
