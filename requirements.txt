@@ -120,7 +120,7 @@ boto3==1.43.77
 # ADR-0033 cloud-publish (ship() treats that failure as non-fatal) and would
 # have hit S3 delivery via botocore too. Verification stays ON — this changes
 # WHICH trust anchors are consulted, not whether verification happens. MIT.
-truststore==0.10.4
+truststore==0.10.5
 
 # FLIR R-JPEG radiometric inversion (PR β' of the SDK-shim arc;
 # thermography/extract/substation/thermal.py vendor="flir" branch).
