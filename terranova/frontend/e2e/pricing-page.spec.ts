@@ -128,7 +128,7 @@ test('pricing page renders the thermal screening tier honestly', async ({ page }
   expect(text).toMatch(/triage list, not a census/);
   expect(text).toMatch(/what was not screened/);
   // Claims the product cannot honour must not appear on its card.
-  for (const banned of [/every module/i, /complete/i, /module count/i, /per-module position/i, /replace module/i, /bypass.diode/i, /recovered/i]) {
+  for (const banned of [/every module/i, /\bcomplete\b/i, /full inspection of/i, /module count/i, /per-module position/i, /replace module/i, /bypass.diode/i, /recovered/i]) {
     expect(text, `banned claim ${banned} on the screening card`).not.toMatch(banned);
   }
   // Worked example matches the engine: 100 MW × $60 = $6,000; a 3 MW block hits the floor.

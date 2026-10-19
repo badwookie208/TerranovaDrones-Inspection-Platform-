@@ -111,7 +111,8 @@ export default function PricingPage() {
               </p>
               <p data-testid="screening-example">
                 Example: a 100 MW scan is $6,000; a single 3 MW block is the
-                {SCREENING_MIN} minimum.
+                {SCREENING_MIN} minimum. The minimum applies to anything under
+                about 47 MW flown.
               </p>
             </CardContent>
           </Card>

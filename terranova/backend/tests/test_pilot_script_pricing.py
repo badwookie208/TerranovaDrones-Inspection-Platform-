@@ -119,9 +119,16 @@ def test_the_SPOKEN_ask_states_the_engines_numbers():
     """And it must state the real ones — removing the wrong figure without
     supplying the right one leaves the founder improvising."""
     said = _money(_spoken_ask())
-    assert int(_rate(420)) in said or 91000 in said, (
-        "the ask quotes no per-inspection or all-in figure the engine agrees "
-        "with")
+    per = int(_rate(420))
+    quarterly = per * 4 + 420 * 6
+    assert per in said, "the spoken ask does not state the engine's per-inspection rate $%d" % per
+    # The founder says a ROUNDED all-in figure aloud; accept any figure within
+    # 1 % of the engine's, never a hard-coded literal (the previous version
+    # accepted $91,000 regardless of what the engine said, which is how the
+    # per-inspection line moved to $27,250 while the total stayed at $91,000).
+    assert any(abs(x - quarterly) <= quarterly * 0.01 for x in said), (
+        "the spoken ask states no all-in figure within 1%% of the engine's $%d: %s"
+        % (quarterly, sorted(said)))
 
 
 def test_1200_survives_ONLY_where_it_is_NAMED_as_mobilization():

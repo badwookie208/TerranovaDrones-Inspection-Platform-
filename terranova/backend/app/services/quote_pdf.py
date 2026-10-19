@@ -193,8 +193,18 @@ def build_quote_view_model(quote: Quote) -> dict[str, Any]:
     """Convert a Quote ORM row into the dict shape the template expects."""
     # Stable display order for inputs: formula drivers first, then descriptive.
     raw_inputs: dict[str, Any] = dict(quote.inputs or {})
+    service = str(raw_inputs.get("service") or "census")
+    is_screening = service == "screening"
     input_rows: list[dict[str, str]] = []
     for key, value in raw_inputs.items():
+        # A screening quote prices the MW actually flown, not a site's
+        # nameplate, and nothing in it recurs — so the two census-shaped rows
+        # are relabelled or dropped rather than printed with a misleading name.
+        if is_screening and key == "years":
+            continue
+        if is_screening and key == "mw":
+            input_rows.append({"label": "MW flown (source named in notes)", "value": f"{value} MW"})
+            continue
         label = _humanize_key(key)
         if not label:
             continue
@@ -231,6 +241,14 @@ def build_quote_view_model(quote: Quote) -> dict[str, Any]:
             "notes": quote.notes,
         },
         "vertical_label": _VERTICAL_LABELS.get(quote.vertical, quote.vertical.capitalize()),
+        # Header "Service" + the base line's secondary text. Screening must not
+        # read as a full inspection anywhere on the document (2026-10-19).
+        "service_label": (
+            "Solar PV — thermal screening" if is_screening
+            else _VERTICAL_LABELS.get(quote.vertical, quote.vertical.capitalize())),
+        "tier_base_secondary": (
+            "Thermal screening — confirmed findings in the flown area" if is_screening
+            else f"{_VERTICAL_LABELS.get(quote.vertical, quote.vertical.capitalize())} inspection package"),
         "input_rows": input_rows,
         "line_items": line_items,
         "company": {

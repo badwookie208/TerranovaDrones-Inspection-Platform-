@@ -218,6 +218,26 @@ async def test_voided_invoices_neither_block_nor_collide(db, seeded_org):
     assert n == 4
 
 
+async def test_a_screening_quote_invoices_as_thermal_screening(db, seeded_org):
+    """The invoice's residual row repeats the base-line wording the customer
+    saw on the quote; for a screening quote that is not 'Inspection program'."""
+    org, _, _ = seeded_org
+    q = Quote(
+        customer_name="Acme", customer_email="a@b.com", customer_location="TX",
+        vertical="solar",
+        inputs={"vertical": "solar", "service": "screening", "mw": 3.11,
+                "inspections_per_year": 1, "travel_distance_miles": 0},
+        tier_base_amount_usd=Decimal("2800.00"), total_amount_usd=Decimal("2800.00"),
+        status="accepted", expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
+        organization_id=org.id,
+    )
+    db.add(q)
+    await db.commit()
+    inv = await invoice_service.create_from_quote(db, q.id, created_by=None)
+    labels = [li.label for li in sorted(inv.line_items, key=lambda li: li.position)]
+    assert labels == ["Thermal screening — base"]
+
+
 async def test_manual_invoices_without_a_quote_are_unaffected(db, seeded_org):
     """`quote_id` is nullable — invoices raised by hand must stay unlimited."""
     org, _, _ = seeded_org

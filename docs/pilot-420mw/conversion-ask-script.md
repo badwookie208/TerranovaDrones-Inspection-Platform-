@@ -5,7 +5,7 @@ over the pilot report**. The goal of the pilot was never the free flight — it
 was to earn the right to this conversation. Don't wing it; the ask lands
 better when the number is on the table clearly and calmly.
 
-**Target ask: ~$91,000/yr recurring** (420 MW, quarterly). See the math in the [pricing recap](#pricing-recap) below.
+**Target ask: ~$111,500/yr recurring** (420 MW, quarterly; census figures — see the 2026-10-19 note in the pricing recap). See the math in the [pricing recap](#pricing-recap) below.
 
 ---
 
@@ -45,7 +45,7 @@ Keep it concrete and about **their** money, not your technology.
 > tracking every defect over time, watching year-over-year so you catch
 > degradation before it costs you — plus **$27,250 per inspection**. Most
 > utility sites this size fly **quarterly**, so all-in you're looking at about
-> **$91,000 a year**. That's a fraction of what one of these string outages
+> **$111,500 a year**. That's a fraction of what one of these string outages
 > costs you in a season. I'd love to make [Site name] our first paid site.
 > Can we get that started?"
 

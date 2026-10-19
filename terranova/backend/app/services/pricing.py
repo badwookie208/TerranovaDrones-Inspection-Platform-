@@ -82,6 +82,11 @@ _SOLAR_MW_BRACKETS: list[tuple[float | None, Decimal]] = [
 #: $60 at 250 MW is deliberate and explained on the public page: the marginal
 #: column no longer declines monotonically, but the ALL-IN $/MW still does
 #: (mobilization and the cheaper lower brackets are shared by every MW above).
+#: ⚠️ Knock-on, recorded 2026-10-19: `commissioning_per_inspection_rate` is
+#: census × 1.21 on the per-MW part BY DESIGN ("not a different product — a
+#: stricter capture"), so every MW above 250 on an acceptance job moved from
+#: $36.30 to $72.60 as well (+$6,171 per inspection at 420 MW). Pinned in
+#: `tests/test_commissioning_pricing.py`; reverse by decoupling, not by hand.
 
 #: Minimum per-inspection charge. Below ~10 MW the marginal build-up comes to
 #: less than the old flat <10 MW fee, so without this the SMALLEST sites would

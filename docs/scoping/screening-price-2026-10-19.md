@@ -67,7 +67,11 @@ now steps up once, at 250 MW ($45 → $60); the all-in $/MW a customer pays
 still declines across every band edge, and the public page says why.
 Consequences: a 420 MW census scan is $27,250 (was $22,150); the pilot
 conversion script's figures were updated and its false "we flew all ~420 MW"
-line removed. The 072 screening invoice is unaffected.
+line removed. The 072 screening invoice is unaffected. **Knock-on:**
+commissioning is census × 1.21 on the per-MW part by design, so an acceptance
+job also rose above 250 MW ($36.30 → $72.60 per MW; +$6,171 per inspection at
+420 MW). Recorded here and pinned in `test_commissioning_pricing.py` rather
+than decoupled; neither tier can ship until the detector earns `-prod`.
 
 ## What the page and the quote must never say
 
@@ -77,6 +81,26 @@ recovered-value figure · bypass-diode detection · recall or "all defects
 found" · "Replace module" on a below-floor finding · an IEC 62446-3 report
 unless its gate passed. The Playwright test on the screening card pins the
 worst of these.
+
+## How scope is carried on a quote today
+
+There is no block field yet. The rep puts the block ids and the MW source
+in the quote's **Notes** ("Blocks: 072; 3.11 MWac per customer site record;
+areas outside the flown footprint were not inspected"); the PDF's MW row is
+labelled "MW flown (source named in notes)" and the base line reads
+"Thermal screening — base" on both the quote and the invoice. The invoice
+still has no due date and no remittance text — unchanged by this PR.
+
+**Owner's suggestion, 2026-10-19: record the number of power blocks per
+site — Permian has 135.** 135 × 3.11 MW = 419.85 MW, which is where the
+repo's "420 MW" comes from and shows 3.11 is the per-block figure, not a
+placeholder. The customer's own vendor paperwork states a larger site figure
+whose ratio to 420 is 1.24, a typical DC/AC ratio — so 420 is probably MWac
+and the other MWdc (assumed; confirm with the customer). The block is the
+honest unit for screening scope ("block 072, one of 135"); a follow-up PR
+adds `power_block_count` and a per-block capacity with its AC/DC unit and
+source to the customer record, a blocks input on screening quotes that
+derives the MW, and the block list on the quote PDF and invoice.
 
 ## Open after this decision
 

@@ -124,10 +124,11 @@ def test_a_full_census_is_never_cheaper_than_a_screening_scan_of_the_same_site()
 def test_the_census_margin_over_screening_is_at_least_the_gap_at_250mw():
     """With the 250+ bracket held at the screening rate the gap can shrink only
     on 100–250 MW ($45 < $60) and bottoms out at 250 MW. Pin that floor."""
-    gap_at_250 = solar_per_inspection_rate(250.0) - screening_per_inspection_rate(250.0)
-    assert gap_at_250 == Decimal("2050.00")
-    for mw in (100.0, 250.0, 318.0, 420.0, 520.0, 1000.0, 5000.0):
-        assert solar_per_inspection_rate(mw) - screening_per_inspection_rate(mw) >= gap_at_250
+    assert solar_per_inspection_rate(250.0) - screening_per_inspection_rate(250.0) == Decimal("2050.00")
+    # Literal anchor in the loop too — comparing against a value the same two
+    # functions produce would pass under a shared bug. 10,000 MW is the schema max.
+    for mw in (100.0, 250.0, 318.0, 420.0, 520.0, 1000.0, 5000.0, 10_000.0):
+        assert solar_per_inspection_rate(mw) - screening_per_inspection_rate(mw) >= Decimal("2050.00")
 
 
 def test_all_in_census_dollars_per_mw_still_declines_across_band_edges():
