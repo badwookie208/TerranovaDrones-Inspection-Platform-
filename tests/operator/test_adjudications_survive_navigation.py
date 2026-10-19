@@ -66,14 +66,15 @@ def _panel(qtbot, repo_root: Path, short_id: str = "s1") -> ReviewAdjudicationPa
 
 
 def _decisions(loaded):
-    """Decision content only, dropping the `decided_at_utc` stamp.
+    """Decision content only, dropping the time stamps (`decided_at_utc`, the
+    save time, and `keyed_at_utc`, the keypress — 2026-10-19).
 
     `save_adjudications` records a per-verdict decision time (2026-08-22). These
     tests are about the HUMAN JUDGEMENT surviving a navigation / shutdown / crash,
     so they compare the judgement rather than the whole record.
     """
     return {
-        did: {k: v for k, v in entry.items() if k != "decided_at_utc"}
+        did: {k: v for k, v in entry.items() if k not in ("decided_at_utc", "keyed_at_utc")}
         for did, entry in (loaded or {}).items()
     }
 

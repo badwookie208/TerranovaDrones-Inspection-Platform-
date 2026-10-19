@@ -205,3 +205,113 @@ def test_the_class_criterion_follows_the_selected_item(qtbot, tmp_path):
     # label must not still be showing d0's.
     panel._items_list.setCurrentRow(1)
     assert panel._signature_label.text() != with_class
+
+
+# ---------------------------------------------------------------------------
+# A verdict's keypress instant is its own field, written when the key is pressed
+# ---------------------------------------------------------------------------
+
+def _pin_clock(monkeypatch, instants):
+    """Each verdict consumes the next instant; running out is a test error."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    it = iter(instants)
+    monkeypatch.setattr(mod, "_now_utc_iso", lambda: next(it))
+
+
+def _site(tmp_path):
+    return tmp_path / "sites" / "s1"
+
+
+def test_each_verdict_carries_the_instant_its_key_was_pressed(qtbot, tmp_path, monkeypatch):
+    """🔴 Before this the only stamp, `decided_at_utc`, was written at SAVE
+    time: block 087's 314 stamps cover 3 instants, so "how long does a verdict
+    take" — the number every unit-economics discussion assumed — was
+    unmeasurable. `keyed_at_utc` must be the keypress, two keypresses must
+    not share one, and the save-time field keeps its own meaning."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_clock(monkeypatch, ["2026-10-19T15:00:00+00:00", "2026-10-19T15:00:07+00:00"])
+    panel = _panel(qtbot, tmp_path)
+    panel._items_list.setCurrentRow(0)
+    panel._record_and_advance("confirmed")
+    panel._record_and_advance("rejected")
+    # The decision record itself stays exactly the human judgement.
+    assert "keyed_at_utc" not in panel.pending()["d0"]
+
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))
+    assert saved["d0"]["keyed_at_utc"] == "2026-10-19T15:00:00+00:00"
+    assert saved["d1"]["keyed_at_utc"] == "2026-10-19T15:00:07+00:00"
+    # The save-time stamp is still written, still the save, still shared.
+    assert saved["d0"]["decided_at_utc"] == saved["d1"]["decided_at_utc"]
+    assert saved["d0"]["decided_at_utc"] not in ("2026-10-19T15:00:00+00:00", "2026-10-19T15:00:07+00:00")
+
+
+def test_a_stamp_survives_reload_and_a_save_that_decides_nothing_new(
+    qtbot, tmp_path, monkeypatch,
+):
+    """Re-entering the panel reloads verdicts from disk; saving again must not
+    re-date them to the reload or the save."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_clock(monkeypatch, ["2026-10-19T15:00:00+00:00", "2026-10-19T15:12:00+00:00"])
+    panel = _panel(qtbot, tmp_path)
+    panel._items_list.setCurrentRow(0)
+    panel._record_and_advance("confirmed")
+    assert panel.save() is not None
+
+    panel.refresh()                               # d0 now comes from disk
+    panel._items_list.setCurrentRow(1)
+    panel._record_and_advance("rejected")
+    assert panel.save() is not None
+
+    saved = load_adjudications(_site(tmp_path))
+    assert saved["d0"]["keyed_at_utc"] == "2026-10-19T15:00:00+00:00"
+    assert saved["d1"]["keyed_at_utc"] == "2026-10-19T15:12:00+00:00"
+
+
+def test_a_changed_mind_is_a_new_decision_with_a_new_instant(qtbot, tmp_path, monkeypatch):
+    from tnv.review_queue import load_adjudications
+
+    _pin_clock(monkeypatch, ["2026-10-19T15:00:00+00:00", "2026-10-19T15:00:40+00:00"])
+    panel = _panel(qtbot, tmp_path)
+    panel._items_list.setCurrentRow(0)
+    panel._record_and_advance("confirmed")
+    panel._items_list.setCurrentRow(0)
+    panel._record_and_advance("rejected")
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))
+    assert saved["d0"]["verdict"] == "rejected"
+    assert saved["d0"]["keyed_at_utc"] == "2026-10-19T15:00:40+00:00"
+
+
+def test_clearing_a_verdict_drops_its_instant_too(qtbot, tmp_path, monkeypatch):
+    """A cleared verdict is not written, so neither is a time for it: an instant
+    without a decision would be a verdict-shaped hole in the throughput data."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_clock(monkeypatch, ["2026-10-19T15:00:00+00:00"])
+    panel = _panel(qtbot, tmp_path)
+    panel._items_list.setCurrentRow(0)
+    panel._record_and_advance("confirmed")
+    panel._items_list.setCurrentRow(0)
+    panel._apply_verdict(None)
+    assert panel._keyed_at == {}
+    assert panel.save() is not None
+    assert "d0" not in load_adjudications(_site(tmp_path))
+
+
+def test_the_throughput_report_reads_what_the_panel_wrote(qtbot, tmp_path, monkeypatch):
+    """End to end: three keypresses 10 s apart → median 10 s, one session."""
+    from tnv.adjudication_throughput import cli
+
+    _pin_clock(monkeypatch, [
+        "2026-10-19T15:00:00+00:00", "2026-10-19T15:00:10+00:00", "2026-10-19T15:00:20+00:00",
+    ])
+    panel = _panel(qtbot, tmp_path, n=3)
+    panel._items_list.setCurrentRow(0)
+    for v in ("confirmed", "rejected", "unsure"):
+        panel._record_and_advance(v)
+    assert panel.save() is not None
+    assert cli([str(_site(tmp_path)), "--json"]) == 0

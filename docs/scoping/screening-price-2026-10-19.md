@@ -112,7 +112,11 @@ photographed 405 W.
 
 ## Open after this decision
 
-- Verdict throughput: add per-verdict timestamps, time 100 verdicts on 072.
+- Verdict throughput: ✅ 2026-10-19 the panel stamps each verdict at the
+  keypress (`keyed_at_utc`) and `python -m tnv adjudication-throughput
+  <site_dir>` reports seconds per verdict from that field alone (the older
+  `decided_at_utc` is a save time; on 087 it would have read as 0.8 s per
+  verdict). Still to do: time 100 verdicts on 072 — the owner's step.
   Decides whether whole-site screening can ever be quoted per MW.
 - Queue cap per MW rather than per sortie, or rejector auto-clear of low
   scores — the only lever that changes cost-to-serve.

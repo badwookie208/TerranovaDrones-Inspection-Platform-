@@ -69,6 +69,7 @@ _EXPECTED_TOP_TABLE: tuple[str, ...] = (
     "substation-telemetry-check",  # 19 Run
     "agriculture-spectral",
     "validate",        # 20 Deliver
+    "adjudication-throughput",  # 22 Status
 )
 
 #: Pipelines that must carry the ADR-0025 stewardship callout in the menu.
@@ -223,11 +224,12 @@ def test_resolve_top_pick_named_case_insensitive(
 @pytest.mark.parametrize(
     "raw",
     # "19" was out of range until substation-telemetry-check was appended
-    # there; "21" held the line until `validate` was appended (2026-09-14), so
-    # "22" is the new first-past-the-end. Keeping a just-past-the-end value is
+    # there; "21" held the line until `validate` was appended (2026-09-14) and
+    # "22" until `adjudication-throughput` (2026-10-19), so "23" is the new
+    # first-past-the-end. Keeping a just-past-the-end value is
     # the point of this case — an off-by-one in the picker shows up here and
     # nowhere else.
-    ["", "0", "22", "99", "garbage", "audit_dashboard", "   "],
+    ["", "0", "23", "99", "garbage", "audit_dashboard", "   "],
 )
 def test_resolve_top_pick_rejects_garbage(raw: str) -> None:
     assert launcher._resolve_top_pick(raw) is None

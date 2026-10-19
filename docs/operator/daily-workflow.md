@@ -386,10 +386,19 @@ one-command **Run inspection** panel (and any Process run) writes them
 to `<site_dir>/review_queue/queue.json`, ranked by ΔT.
 
 **In the operator GUI**: click **New Inspection → Review queue** in
-the left rail. The panel lists the flagged detections hottest-first;
-click one to see its thermal + RGB crops and the pipeline's guess,
-then set a **verdict** (confirmed / rejected / unsure) and, for a
-confirmed defect, an **IEC class**. Click **Save adjudications**.
+the left rail. The panel lists the flagged detections, best candidate
+first; each shows its thermal + RGB crops and the pipeline's guess.
+Keep your hands on the keyboard: **C** confirms, **R** rejects, **U**
+marks unsure, and each key moves you to the next item. **Backspace**
+clears the current verdict without moving. For a confirmed defect pick
+the **IEC class**. **Ctrl+S** (or **Save adjudications**) writes the file;
+leaving the panel saves too.
+
+The instant you press each key is recorded with that verdict. After a
+session, `python -m tnv adjudication-throughput <site_dir>` prints seconds
+per verdict and verdicts per hour from those instants. Verdicts recorded
+before 2026-10-19 carry no keypress time and are left out, not counted
+as zero. That number is what a quote's labour line rests on.
 
 Your verdicts are written to a separate
 `<site_dir>/review_queue/adjudications.json` — deliberately *not* back

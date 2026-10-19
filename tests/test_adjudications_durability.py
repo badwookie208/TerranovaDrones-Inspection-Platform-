@@ -179,6 +179,28 @@ def test_a_caller_supplied_time_is_respected():
     assert out["d1"]["decided_at_utc"] == "2026-01-01T00:00:00+00:00"
 
 
+def test_keyed_at_is_carried_for_an_unchanged_decision_and_dropped_for_a_new_one():
+    """`keyed_at_utc` is the panel's keypress instant (2026-10-19). A later save
+    that decides nothing new (a reload, a flush) must keep it; a changed
+    decision without a fresh keypress must not keep a stale one."""
+    prior = {"d1": {"verdict": "confirmed", "keyed_at_utc": "2026-10-19T15:00:00+00:00",
+                    "decided_at_utc": "2026-10-19T15:30:00+00:00"}}
+    same = stamp_decision_times(prior, {"d1": {"verdict": "confirmed"}}, "2026-10-19T16:00:00+00:00")
+    assert same["d1"]["keyed_at_utc"] == "2026-10-19T15:00:00+00:00"
+    assert same["d1"]["decided_at_utc"] == "2026-10-19T15:30:00+00:00"
+    changed = stamp_decision_times(prior, {"d1": {"verdict": "rejected"}}, "2026-10-19T16:00:00+00:00")
+    assert "keyed_at_utc" not in changed["d1"]
+    fresh = stamp_decision_times(
+        prior, {"d1": {"verdict": "rejected", "keyed_at_utc": "2026-10-19T15:59:50+00:00"}},
+        "2026-10-19T16:00:00+00:00")
+    assert fresh["d1"]["keyed_at_utc"] == "2026-10-19T15:59:50+00:00"
+
+
+def test_keyed_at_is_never_invented():
+    out = stamp_decision_times({}, {"d1": {"verdict": "confirmed"}}, "2026-10-19T16:00:00+00:00")
+    assert "keyed_at_utc" not in out["d1"]
+
+
 def test_intervals_are_gaps_between_consecutive_decisions():
     adj = {
         "a": {"decided_at_utc": "2026-08-22T10:00:00+00:00"},

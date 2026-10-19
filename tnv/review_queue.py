@@ -95,6 +95,17 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 #:
 #: ⛔ Adding the fields is EDGE work in the Qt adjudication panel, and until it
 #: is done nothing may claim per-finding human attestation as a control.
+#:
+#: ✅ FROM 2026-10-19 the Qt panel also writes `keyed_at_utc` — the instant the
+#: verdict's KEY WAS PRESSED (`ReviewAdjudicationPanel.set_verdict`). It is a
+#: field of its own, deliberately NOT a re-reading of `decided_at_utc`: that
+#: one stays a save-time stamp, and save-time stamps cannot be told from
+#: decision times after the fact (block 087 holds 11 single-verdict saves
+#: whose stamps are unique and would read as 0.8 s per verdict). Like the
+#: locator fields it is absent from the counted table above, which reports
+#: block 087's file as it is; it appears there the day 087 is re-visited.
+#: `python -m tnv adjudication-throughput <site_dir>` reads ONLY this field
+#: (`tnv.adjudication_throughput`). `actor` is STILL not written.
 ADJUDICATIONS_FILENAME = "adjudications.json"
 
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.
@@ -1180,6 +1191,11 @@ def load_adjudications(site_dir: str | Path) -> dict[str, dict]:
 #: should move with it.
 _DECISION_FIELDS = ("verdict", "verdict_class", "rejection_reason", "notes")
 
+#: The instant a verdict's key was pressed in the operator panel. Written by
+#: the panel only, carried across saves by :func:`stamp_decision_times`, and
+#: the sole input to ``tnv adjudication-throughput``.
+KEYED_AT_FIELD = "keyed_at_utc"
+
 
 def _same_decision(old: dict, new: dict) -> bool:
     return all(old.get(f) == new.get(f) for f in _DECISION_FIELDS)
@@ -1204,19 +1220,27 @@ def stamp_decision_times(
 
     A verdict whose decision FIELDS changed is a new decision and is re-stamped.
     A caller-supplied ``decided_at_utc`` is always respected.
+
+    ``keyed_at_utc`` (the panel's keypress instant) rides along by the same
+    rule: an unchanged decision keeps the one on disk when the caller sent
+    none; a changed decision without a fresh one loses the stale one, since
+    the old keypress no longer describes this verdict. Never invented.
     """
     out: dict[str, dict] = {}
     for did, entry in adjudications.items():
         item = dict(entry)
         old = prior.get(did)
+        unchanged = old is not None and _same_decision(old, item)
         if item.get("decided_at_utc"):
             pass                                    # caller knows better
-        elif old is not None and _same_decision(old, item):
+        elif unchanged:
             # Unchanged. Carry the old stamp — including its ABSENCE.
             if old.get("decided_at_utc"):
                 item["decided_at_utc"] = old["decided_at_utc"]
         else:
             item["decided_at_utc"] = now_utc        # new, or decided again
+        if not item.get(KEYED_AT_FIELD) and unchanged and old.get(KEYED_AT_FIELD):
+            item[KEYED_AT_FIELD] = old[KEYED_AT_FIELD]
         out[did] = item
     return out
 
