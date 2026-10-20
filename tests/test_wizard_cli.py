@@ -252,8 +252,8 @@ def test_a_required_answer_never_given_is_an_error_line_not_a_traceback(tmp_path
     answers = iter(["Blk", "5", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
                     "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
     with patch("builtins.input", side_effect=lambda *_: next(answers, "")):
-        rc = wizard_cli.main(["site", "--repo-root", str(tmp_path), "--customer-name", "Adhoc Co",
-                              "--site-name", "Blk", "--capacity-mw", "5"])
+        rc = wizard_cli.cli(["site", "--repo-root", str(tmp_path), "--customer-name", "Adhoc Co",
+                             "--site-name", "Blk", "--capacity-mw", "5"])
     err = capsys.readouterr().err
     assert rc == 2
     assert "module nameplate (W DC) is required" in err and "Traceback" not in err

@@ -76,3 +76,33 @@ def test_a_site_without_a_usable_nameplate_stops_analyze_and_names_the_field(tmp
 def test_a_site_with_a_nameplate_analyses(tmp_path):
     result = run(_site(tmp_path, "module_w_dc = 405.0"))
     assert result["summary_json"]
+
+
+def test_the_one_gate_accepts_only_a_number_above_zero():
+    from tnv.nameplate import nameplate_from, require_module_nameplate
+
+    assert nameplate_from({"loss_model": {"module_w_dc": 405}}) == 405.0
+    assert nameplate_from({"loss_model": {"module_w_dc": 405.5}}) == 405.5
+    for bad in ({}, {"loss_model": {}}, {"loss_model": {"module_w_dc": 0}},
+                {"loss_model": {"module_w_dc": -1}}, {"loss_model": {"module_w_dc": "405"}},
+                {"loss_model": {"module_w_dc": True}}, {"loss_model": "x"}, "not a dict"):
+        assert nameplate_from(bad) is None, bad
+        with pytest.raises(OperatorFacingError) as exc:
+            require_module_nameplate(bad)
+        assert "module_w_dc" in str(exc.value) and "no default" in str(exc.value)
+    assert require_module_nameplate({"loss_model": {"module_w_dc": 405}}) == 405.0
+
+
+def test_the_detector_gate_fallback_names_the_missing_nameplate(tmp_path):
+    """Pre-existing reader, far likelier to fire now: the same-frame gate
+    falls back to a flat constant without a nameplate, and its reason used
+    to blame irradiance, wind and geometry only."""
+    from tnv.detect import _same_frame_gate_from_cfg
+
+    cfg = {"acquisition": {"irradiance_w_per_m2": 750, "wind_avg_m_per_s": 3.0},
+           "array": {"module_long_m": 2.0, "module_short_m": 1.0}, "loss_model": {}}
+    _k, reason = _same_frame_gate_from_cfg(cfg, tmp_path)
+    assert "the module nameplate (W DC)" in reason
+    cfg["loss_model"]["module_w_dc"] = 405
+    _k, reason = _same_frame_gate_from_cfg(cfg, tmp_path)
+    assert "nameplate" not in reason                 # supplied: not blamed
