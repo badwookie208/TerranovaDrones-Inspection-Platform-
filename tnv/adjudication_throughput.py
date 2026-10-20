@@ -505,7 +505,8 @@ def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
 MIN_SITTINGS_FOR_CI = 5
 #: Below this many sittings the sittings band is printed as ROUGH: a
 #: percentile bootstrap over 5 clusters covered ~80 % in review probes
-#: (lognormal sitting effects, sd-log 0.35), ~88 % at 10, ~90 % at 15 —
+#: (lognormal sitting effects, sd-log 0.35; 77 % at sd-log 0.6), ~88 % at
+#: 10, ~90 % at 15 —
 #: and the misses mostly put the true cost ABOVE the band.
 SITTINGS_FOR_FIRM_BAND = 15
 #: Resamples and the seed: the band is reproducible run to run.
@@ -531,7 +532,7 @@ def bootstrap_ci(items: dict, *, resamples: int = BOOTSTRAP_RESAMPLES,
     redrawn and counted. Deterministic for a given seed.
 
     ⚠️ Even over sittings the band is ROUGH below
-    :data:`SITTINGS_FOR_FIRM_BAND` (coverage nearer 80–90 % than 95 % in
+    :data:`SITTINGS_FOR_FIRM_BAND` (coverage nearer 75–90 % than 95 % in
     review probes) and ``status`` says so. And it is a statement about
     sampling noise within the sittings timed: a rank-spread sample's
     pooled mean weights each rank by the items timed there, not by the
@@ -838,7 +839,7 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
                    " the band to quote a range from")
         elif ci["status"] == "rough":
             how = (f"bootstrap over {ci['n_sittings']:,} sittings, {ci['resamples']:,} resamples — ROUGH below"
-                   f" {SITTINGS_FOR_FIRM_BAND}: real coverage nearer 80–90 % than {pct} %, misses mostly ABOVE the band")
+                   f" {SITTINGS_FOR_FIRM_BAND}: real coverage nearer 75–90 % than {pct} %, misses mostly ABOVE the band")
             band_tag = ", ROUGH"
         else:
             how = (f"bootstrap over {ci['n_items']:,} ITEMS — {ci['n_sittings']:,} sitting"
