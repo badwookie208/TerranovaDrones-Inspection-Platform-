@@ -74,11 +74,6 @@ if ($CustomerSlug) {
   $venvPy = "C:\Users\badwo\.claude\thermo-venv\Scripts\python.exe"
   if (-not (Test-Path $venvPy)) { $venvPy = "python" }
   $env:PYTHONIOENCODING = "utf-8"
-if ($module_w_dc -le 0) {
-  Write-Error "Module nameplate (W DC) is required and has no default: set [technical_defaults].module_w_dc in the customer profile, or use tnv wizard site which asks for it. Every MW and $ figure multiplies by it."
-  exit 1
-}
-
   $parsed = & $venvPy -c @"
 import tomllib, json, sys
 with open(r'$customerProfilePath','rb') as f: c=tomllib.load(f)
@@ -140,6 +135,12 @@ foreach ($d in $subdirs) {
 
 # Build the site.toml with customer-inherited defaults baked in as starting values
 $logoLine = if ($customerLogoPath) { "logo_path = `"$($customerLogoPath -replace '\\','\\\\')`"" } else { 'logo_path = ""' }
+# The nameplate has no default: a profile without it, or an ad-hoc site, stops here.
+if ($module_w_dc -le 0) {
+  Write-Error "Module nameplate (W DC) is required and has no default: set [technical_defaults].module_w_dc in the customer profile, or use tnv wizard site which asks for it. Every MW and $ figure multiplies by it."
+  exit 1
+}
+
 $configContent = @"
 # Site-specific configuration for $SiteName
 # Customer profile: $(if ($CustomerSlug) { "customers/$CustomerSlug/" } else { "(ad-hoc, no profile)" })
