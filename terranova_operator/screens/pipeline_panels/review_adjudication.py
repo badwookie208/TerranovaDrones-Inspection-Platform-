@@ -1444,10 +1444,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             btn.setChecked(v == verdict)
 
     def _apply_verdict(self, verdict: "str | None") -> None:
-        """Record `verdict` for the current item, carrying the class/reason.
+        """Record `verdict` for the current item, carrying the class/reason
+        the combos currently show.
 
-        The single funnel for the buttons AND the keyboard, so the two can
-        never drift apart.
+        The funnel for the buttons and the verdict keys, so the two cannot
+        drift apart. The reason keys (`_reject_because_and_advance`) name
+        their reason outright and go to `set_verdict` directly — the one
+        place every route meets.
         """
         did = self.current_detection_id()
         if did is None:

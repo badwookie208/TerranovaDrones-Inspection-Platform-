@@ -850,13 +850,18 @@ def test_a_reason_key_rejects_with_that_reason_in_one_keypress_and_advances(
     assert len(lines) == 1 and lines[0]["rejection_reason"] == reason and lines[0]["prior"] is None
     assert panel.save() is not None
     from tnv.review_queue import load_adjudications
-    assert load_adjudications(_site(tmp_path))["d0"]["rejection_reason"] == reason
+    saved = load_adjudications(_site(tmp_path))["d0"]
+    assert (saved["rejection_reason"], saved["keyed_at_utc"], saved["shown_at_utc"],
+            saved["on_screen_s"], saved["actor"]) == (reason, _t(5), _t(0), 5.0, "operator:test@terranova")
 
 
 def test_every_rejection_reason_has_a_key_and_the_legend_names_each(qtbot, tmp_path):
     """The vocabulary is the gates' own (`REJECTION_REASONS`); a reason added
     there without a key here is a decision someone must make, not a silent
     combo-only reason. And the legend must name the keys, or nobody uses them."""
+    # The letters the daily workflow promises, literally — a map compared
+    # only to the vocabulary would pass swapped, or empty.
+    assert _REASON_KEYS == {"ground": "G", "reflection": "F", "shadow": "S", "edge": "E", "other": "O"}
     assert set(_REASON_KEYS) == set(REJECTION_REASONS)
     assert len(set(_REASON_KEYS.values())) == len(_REASON_KEYS)
     assert not set(_REASON_KEYS.values()) & set(_VERDICT_KEYS.values())
@@ -872,6 +877,16 @@ def test_a_reason_key_with_nothing_selected_is_a_no_op(qtbot, tmp_path):
     panel._items_list.setCurrentRow(-1)
     _press(panel, "G")
     assert panel.pending() == {} and not panel.has_unsaved_adjudications()
+
+
+def test_an_unknown_reason_records_nothing_rather_than_a_bare_reject(qtbot, tmp_path):
+    """Without the guard `set_verdict` would drop the unknown word and record
+    a reason-LESS reject, then advance — the exact outcome the keys exist
+    to prevent."""
+    panel = _panel(qtbot, tmp_path)
+    panel._reject_because_and_advance("bogus")
+    assert panel.pending() == {} and panel.current_detection_id() == "d0"
+    assert _log_lines(tmp_path) == []
 
 
 def test_a_reason_key_on_a_bare_reject_refines_it_and_the_stats_line_says_so(
@@ -922,3 +937,24 @@ def test_pressing_the_reason_an_item_already_has_changes_nothing(qtbot, tmp_path
     panel._items_list.setCurrentRow(0)
     _press(panel, "G")
     assert len(_log_lines(tmp_path)) == 1 and panel.current_detection_id() == "d1"
+
+
+def test_a_real_letter_keypress_on_the_focused_list_rejects_and_does_not_type_ahead(qtbot, tmp_path):
+    """The list has focus after every advance, and a QListWidget searches
+    its rows on a bare letter. The shortcut must win: a real `G` key event
+    on the focused list rejects with ground and advances; the row never
+    moves by type-ahead (code review 2026-10-20, probed; now in the suite)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    panel = _panel(qtbot, tmp_path)
+    panel.show()
+    qtbot.waitExposed(panel)
+    panel._items_list.setFocus()
+    qtbot.waitUntil(panel._items_list.hasFocus)
+    searched = []
+    panel._items_list.keyboardSearch = lambda text: searched.append(text)
+    QTest.keyClick(panel._items_list, Qt.Key_G)
+    assert panel.pending()["d0"] == {"verdict": "rejected", "verdict_class": None,
+                                     "rejection_reason": "ground"}
+    assert panel.current_detection_id() == "d1" and searched == []
