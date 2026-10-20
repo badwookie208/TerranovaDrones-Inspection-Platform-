@@ -68,6 +68,7 @@ from tnv.review_queue import (
     summarize_verdicts,
     ACTOR_FIELD,
     KEYED_AT_FIELD,
+    ON_ITEM_FIELD,
     ON_SCREEN_FIELD,
     SHOWN_AT_FIELD,
 )
@@ -220,6 +221,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._first_shown_at: dict[str, str] = {}
         self._dwell_s: dict[str, Optional[float]] = {}
         self._current_shown_at: Optional[str] = None
+        # Per KEYPRESS window (measurement review 2026-10-20): the seconds
+        # each item was current since the LAST keypress on this panel
+        # (completed visits only), and when the current visit's share of
+        # that window began — the row change or the keypress, whichever came
+        # later. Reset at every keypress. `on_item_since_key_s` is the keyed
+        # item's entry plus its open visit; the interval minus it is time
+        # with another row current, which a per-item on-screen TOTAL cannot
+        # tell apart (it covers every visit, inside other items' intervals).
+        self._since_key_dwell: dict[str, Optional[float]] = {}
+        self._since_key_at: Optional[str] = None
+        self._keyed_on_item_s: dict[str, float] = {}
         # `operator:<git user.email or USERNAME>`, resolved once per panel on
         # first use (a git call per keypress would be the wrong price) and
         # written as `actor` beside each keypress. Self-reported, not
@@ -524,6 +536,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._first_shown_at = {}
         self._dwell_s = {}
         self._current_shown_at = None
+        self._since_key_dwell = {}
+        self._since_key_at = None
+        self._keyed_on_item_s = {}
         self._dirty = False
 
     def shutdown(self) -> None:
@@ -595,10 +610,12 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._keyed_at = {d: t for d, t in self._keyed_at.items() if d in carried}
         self._keyed_shown_at = {d: t for d, t in self._keyed_shown_at.items() if d in carried}
         self._keyed_on_screen_s = {d: t for d, t in self._keyed_on_screen_s.items() if d in carried}
+        self._keyed_on_item_s = {d: t for d, t in self._keyed_on_item_s.items() if d in carried}
         # NOT `_first_shown_at` / `_dwell_s`: a reload is a section click, not
         # a new sitting (see __init__). The visit that was open was closed by
         # the list clear above.
         self._current_shown_at = None
+        self._since_key_at = None
         self._dirty = bool(carried)
         self._current = None
 
@@ -748,6 +765,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             self._keyed_at.pop(detection_id, None)
             self._keyed_shown_at.pop(detection_id, None)
             self._keyed_on_screen_s.pop(detection_id, None)
+            self._keyed_on_item_s.pop(detection_id, None)
             if prior is not None:
                 # Backspace on a decided item is a keypress with a look
                 # behind it. The record forgets it (there is nothing to
@@ -761,7 +779,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                     total = _add_seconds(self._dwell_s.get(detection_id, 0.0),
                                          _seconds_between(self._current_shown_at, keyed))
                     on_screen = None if total is None else round(total, 3)
-                self._log_keypress(detection_id, None, prior, keyed, shown, on_screen)
+                on_item = self._on_item_since_key(detection_id, keyed)
+                self._log_keypress(detection_id, None, prior, keyed, shown, on_screen, on_item)
         else:
             rec = {
                 "verdict": verdict,
@@ -799,9 +818,14 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                                          _seconds_between(self._current_shown_at, keyed))
                     if total is not None:           # else: absent, never 0.0
                         self._keyed_on_screen_s[detection_id] = round(total, 3)
+                self._keyed_on_item_s.pop(detection_id, None)
+                on_item = self._on_item_since_key(detection_id, keyed)
+                if on_item is not None:                 # else: absent, never 0.0
+                    self._keyed_on_item_s[detection_id] = on_item
                 self._log_keypress(detection_id, rec, prior, keyed,
                                    self._keyed_shown_at.get(detection_id),
-                                   self._keyed_on_screen_s.get(detection_id))
+                                   self._keyed_on_screen_s.get(detection_id),
+                                   self._keyed_on_item_s.get(detection_id))
             self._pending[detection_id] = rec
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
@@ -884,6 +908,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                     rec[SHOWN_AT_FIELD] = self._keyed_shown_at[did]
                 if did in self._keyed_on_screen_s:     # absent when unmeasurable
                     rec[ON_SCREEN_FIELD] = self._keyed_on_screen_s[did]
+                if did in self._keyed_on_item_s:
+                    rec[ON_ITEM_FIELD] = self._keyed_on_item_s[did]
                 rec[ACTOR_FIELD] = self._actor()
             out[did] = rec
         return out
@@ -896,7 +922,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
     def _log_keypress(self, detection_id: str, rec: Optional[dict],
                       prior: Optional[dict], keyed: str,
                       shown_at: Optional[str] = None,
-                      on_screen_s: Optional[float] = None) -> None:
+                      on_screen_s: Optional[float] = None,
+                      on_item_s: Optional[float] = None) -> None:
         """Append this keypress to `review_queue/keypresses.jsonl` NOW —
         at the key, not at save. The record keeps one keypress per item and
         so forgets a re-key's first pass, the C before its digit and a
@@ -920,6 +947,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             line[SHOWN_AT_FIELD] = shown_at
         if on_screen_s is not None:                   # absent when unmeasurable, never 0.0
             line[ON_SCREEN_FIELD] = on_screen_s
+        if on_item_s is not None:
+            line[ON_ITEM_FIELD] = on_item_s
         line[ACTOR_FIELD] = self._actor()
         line["site_short_id"] = self._short_id
         try:
@@ -1061,12 +1090,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         if leaving:
             self._dwell_s[prev] = _add_seconds(self._dwell_s.get(prev, 0.0),
                                                _seconds_between(self._current_shown_at, now))
+            self._since_key_dwell[prev] = _add_seconds(
+                self._since_key_dwell.get(prev, 0.0),
+                _seconds_between(self._since_key_at or self._current_shown_at, now))
         self._current = row if valid else None
         if valid:
             self._current_shown_at = now
+            self._since_key_at = now
             self._first_shown_at.setdefault(self._items[row].detection_id, now)
         else:
             self._current_shown_at = None
+            self._since_key_at = None
         self._load_detail(self._current)
 
     def _load_detail(self, row: Optional[int]) -> None:
@@ -1496,6 +1530,20 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return
         self.set_verdict(did, "rejected", rejection_reason=reason)
         self._advance()
+
+    def _on_item_since_key(self, detection_id: str, keyed: str) -> Optional[float]:
+        """Seconds `detection_id` was the current row inside THIS keypress's
+        window — since the previous keypress on this panel — and the start
+        of the next window at `keyed`. The time the keyed row stays current
+        after its key (nil under auto-advance) belongs to the next window.
+        None, never 0.0, when any part could not be timed."""
+        total = self._since_key_dwell.get(detection_id, 0.0)
+        if detection_id == self.current_detection_id() and self._since_key_at:
+            total = _add_seconds(total, _seconds_between(self._since_key_at, keyed))
+        self._since_key_dwell = {}
+        if self._current_shown_at:
+            self._since_key_at = keyed
+        return None if total is None else round(total, 3)
 
     def _advance(self) -> None:
         nxt = self._current + 1 if self._current is not None else 0

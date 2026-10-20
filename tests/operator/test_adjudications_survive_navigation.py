@@ -75,7 +75,7 @@ def _decisions(loaded):
     so they compare the judgement rather than the whole record.
     """
     return {
-        did: {k: v for k, v in entry.items() if k not in ("decided_at_utc", "keyed_at_utc", "shown_at_utc", "on_screen_s", "actor")}
+        did: {k: v for k, v in entry.items() if k not in ("decided_at_utc", "keyed_at_utc", "shown_at_utc", "on_screen_s", "on_item_since_key_s", "actor")}
         for did, entry in (loaded or {}).items()
     }
 

@@ -956,101 +956,155 @@ def test_four_sittings_are_still_too_few():
 
 
 # --------------------------------------------------------------------------- #
-# The self-check: on-screen ÷ interval, paired per item
+# The self-check: the keyed row's share of its own interval, per KEYPRESS
 # --------------------------------------------------------------------------- #
 
-def _paired(n: int = 13, step_s: float = 10.0, on_screen: float | None = 10.0) -> dict:
-    """n verdicts step_s apart, each carrying on_screen_s (None = absent).
-    The first item is untimed; the other n − 1 pair with a step_s interval."""
+def _paired(n: int = 13, step_s: float = 10.0, on_item: float | None = 10.0) -> dict:
+    """n verdicts step_s apart, each keypress carrying on_item_since_key_s
+    (None = absent). The first keypress starts the timeline; the other
+    n − 1 pair with a step_s interval."""
     adj = _seated(_regular(n, step_s))
-    if on_screen is not None:
+    if on_item is not None:
         for rec in adj.values():
-            rec["on_screen_s"] = on_screen
+            rec["on_item_since_key_s"] = on_item
     return adj
 
 
-def test_consecutive_auto_advanced_items_agree_exactly():
+def test_consecutive_auto_advanced_keypresses_have_the_row_current_for_the_whole_interval():
     r = adjudication_throughput(_paired())
-    chk = r["on_screen_check"]
-    assert chk["n"] == 12 and chk["median_ratio"] == 1.0 == chk["p25_ratio"] == chk["p75_ratio"]
-    assert chk["off_item_seconds"] == 0.0 and chk["off_item_share"] == 0.0 and chk["status"] == "agree"
-    assert chk["n_below_half"] == 0 and chk["n_above_one"] == 0
+    chk = r["on_item_check"]
+    assert chk["n"] == 12 and chk["on_item_share"] == 1.0 and chk["status"] == "on_row"
+    assert chk["other_row_seconds"] == 0.0 and chk["n_over"] == 0
     text = format_report(r)
-    assert "self-check: on-screen ÷ interval   n 12   median 1.00   p25 1.00 · p75 1.00   below ½: 0   above 1: 0   off the item: 0.0 min = 0 % of these items' interval time" in text
-    assert "the interval WAS the look" in text and "⚠️ most of the interval time" not in text
+    assert "self-check: keyed row current   n 12 keypresses   100 % of their interval time   (0 % = 0.0 min with another row, or none, current: browsing, scrolling)" in text
+    assert "all the check can see" in text and "⚠️ most of the interval time" not in text
 
 
-def test_a_navigated_sitting_is_warned_about_and_alters_no_figure():
-    """Half of every interval was spent elsewhere (rows browsed, the
-    as-built): the costing mean stays 10 s — labour per verdict — but the
-    report says half of it was not on the verdict."""
-    adj = _paired(on_screen=5.0)
-    r = adjudication_throughput(adj)
+def test_browsing_is_warned_about_and_alters_no_figure():
+    """Half of every interval had another row current (rows browsed and not
+    keyed): the costing mean stays 10 s — labour per verdict — but the report
+    says half of it was browsing."""
+    r = adjudication_throughput(_paired(on_item=5.0))
     assert r["mean_s_per_verdict"] == 10.0                 # unchanged by the check
-    chk = r["on_screen_check"]
-    assert chk["median_ratio"] == 0.5 and chk["status"] == "navigated"
-    assert chk["off_item_seconds"] == 60.0 and chk["off_item_share"] == 0.5
-    assert chk["n_below_half"] == 0                          # exactly ½ is not below it
+    chk = r["on_item_check"]
+    assert chk["on_item_share"] == 0.5 and chk["status"] == "browsing"
+    assert chk["other_row_seconds"] == 60.0 and chk["interval_seconds"] == 120.0
     text = format_report(r)
-    assert "off the item: 1.0 min = 50 % of these items' interval time" in text
-    assert "⚠️ most of the interval time was NOT on the keyed item" in text
+    assert "50 % of their interval time   (50 % = 1.0 min with another row" in text
+    assert "⚠️ most of the interval time had another row current" in text
     assert "MEAN seconds per verdict        10.0" in text
 
 
-def test_a_mixed_sitting_is_named_as_such():
-    adj = _paired(on_screen=8.0)
-    chk = adjudication_throughput(adj)["on_screen_check"]
-    assert chk["median_ratio"] == 0.8 and chk["status"] == "mixed"
-    assert "a little more than the look" in format_report(adjudication_throughput(adj))
+def test_the_share_is_time_weighted_not_a_median():
+    """13 of 29 keypresses with 60 s of browsing before a 4 s look, 16 clean
+    10 s ones: a median of the per-keypress ratios reads 1.0 ("agree");
+    the time-weighted share is the truth, 73 % browsing."""
+    t0 = datetime.fromisoformat(T0)
+    adj: dict = {}
+    t = 0.0
+    adj["d0"] = {"verdict": "confirmed", "actor": "operator:a", "keyed_at_utc": t0.isoformat()}
+    for i in range(1, 30):
+        browse = 60.0 if i <= 13 else 0.0
+        t += browse + (4.0 if browse else 10.0)
+        adj[f"d{i}"] = {"verdict": "confirmed", "actor": "operator:a",
+                        "keyed_at_utc": (t0 + timedelta(seconds=t)).isoformat(),
+                        "on_item_since_key_s": 4.0 if browse else 10.0}
+    chk = adjudication_throughput(adj)["on_item_check"]
+    assert chk["n"] == 29 and chk["status"] == "browsing"
+    assert chk["on_item_share"] == pytest.approx((13 * 4.0 + 16 * 10.0) / (13 * 64.0 + 16 * 10.0))
 
 
-def test_the_record_wins_over_the_log_and_the_log_fills_a_record_without_one():
-    adj = _paired(on_screen=None)
+def test_a_mixed_sitting_is_named_as_such_and_the_boundaries_hold():
+    from tnv.adjudication_throughput import ON_ITEM_BROWSING_BELOW, ON_ITEM_ON_ROW_FROM
+
+    assert (ON_ITEM_ON_ROW_FROM, ON_ITEM_BROWSING_BELOW) == (0.9, 0.7)
+    r = adjudication_throughput(_paired(on_item=8.0))
+    assert r["on_item_check"]["status"] == "mixed" and "a little more than time on the row" in format_report(r)
+    assert adjudication_throughput(_paired(on_item=9.0))["on_item_check"]["status"] == "on_row"
+    assert adjudication_throughput(_paired(on_item=7.0))["on_item_check"]["status"] == "mixed"
+    assert adjudication_throughput(_paired(on_item=6.99))["on_item_check"]["status"] == "browsing"
+
+
+def test_pairs_are_per_keypress_so_a_re_keyed_item_has_two_and_the_c_then_digit_path_is_honest():
+    """C at 10 s (row current the whole 10 s), the next row current 6 s,
+    Up, digit 2 s later: the digit's window is 8 s with the item current
+    for 2 — the 6 s were on the next row, which is exactly what the field
+    says, with no per-item shifting."""
+    t0 = datetime.fromisoformat(T0)
+    presses = [(0.0, "d0", "confirmed", None)]
+    t = 0.0
+    for i in range(1, 13):
+        t += 10.0
+        presses.append((t, f"d{i}", "confirmed", None))                 # C
+        t += 8.0
+        presses.append((t, f"d{i}", "confirmed", {"verdict": "confirmed", "verdict_class": None}))  # digit
+    log = _log(*presses)
+    for k, e in enumerate(log["entries"]):
+        if k == 0:
+            continue
+        e["on_item_since_key_s"] = 10.0 if k % 2 == 1 else 2.0
+        if k % 2 == 0:
+            e["verdict_class"] = "hotspot"
+    adj = {f"d{i}": {"verdict": "confirmed", "verdict_class": "hotspot", "actor": "operator:a",
+                     "keyed_at_utc": (t0 + timedelta(seconds=18.0 * i)).isoformat()}
+           for i in range(1, 13)}
+    adj["d0"] = {"verdict": "confirmed", "actor": "operator:a", "keyed_at_utc": t0.isoformat()}
+    chk = adjudication_throughput(adj, keypress_log=log)["on_item_check"]
+    assert chk["n"] == 24                                     # two keypresses per item
+    assert chk["interval_seconds"] == 12 * 18.0 and chk["on_item_seconds"] == 12 * 12.0
+    assert chk["other_row_seconds"] == 12 * 6.0
+    assert chk["on_item_share"] == pytest.approx(144.0 / 216.0) and chk["status"] == "browsing"
+
+
+def test_the_record_wins_over_the_log_line_of_the_same_keypress_and_the_log_fills_the_rest():
+    adj = _paired(on_item=None)
     presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(13)]
     log = _log(*presses)
     for e in log["entries"]:
-        e["on_screen_s"] = 4.0                               # the log says 4 s on every item
-    adj["d5"]["on_screen_s"] = 10.0                          # the record says 10 s on d5
-    chk = adjudication_throughput(adj, keypress_log=log)["on_screen_check"]
-    assert chk["n"] == 12 and chk["on_screen_seconds"] == 11 * 4.0 + 10.0
-    assert chk["median_ratio"] == 0.4 and chk["n_below_half"] == 11 and chk["status"] == "navigated"
+        e["on_item_since_key_s"] = 4.0
+    adj["d5"]["on_item_since_key_s"] = 10.0
+    chk = adjudication_throughput(adj, keypress_log=log)["on_item_check"]
+    assert chk["n"] == 12 and chk["on_item_seconds"] == 11 * 4.0 + 10.0
 
 
-def test_a_look_longer_than_its_interval_is_counted_above_one():
-    """on_screen accumulates over visits whose intervals the gap rule
-    dropped: a 30 s look on a 10 s interval is a ratio of 3, counted, and
-    adds nothing to the off-item seconds."""
+def test_a_value_over_its_interval_is_counted_and_clipped():
     adj = _paired()
-    adj["d7"]["on_screen_s"] = 30.0
-    chk = adjudication_throughput(adj)["on_screen_check"]
-    assert chk["n_above_one"] == 1 and chk["off_item_seconds"] == 0.0 and chk["median_ratio"] == 1.0
+    adj["d7"]["on_item_since_key_s"] = 30.0
+    chk = adjudication_throughput(adj)["on_item_check"]
+    assert chk["n_over"] == 1 and chk["on_item_seconds"] == 120.0 and chk["on_item_share"] == 1.0
+    assert "1 over the interval, clipped" in format_report(adjudication_throughput(adj))
 
 
-def test_too_few_pairs_print_no_ratio_and_a_file_without_on_screen_prints_nothing():
-    adj = _paired(n=12, on_screen=None)                    # measurable: 11 items...
+def test_too_few_pairs_print_no_share_and_an_untimed_or_dropped_keypress_does_not_pair():
+    adj = _paired(n=12, on_item=None)                       # measurable: 11 items...
     for i in range(1, 8):
-        adj[f"d{i}"]["on_screen_s"] = 10.0                   # ...but only 7 carry a look
+        adj[f"d{i}"]["on_item_since_key_s"] = 10.0           # ...but only 7 keypresses carry the field
     r = adjudication_throughput(adj)
-    assert r["status"] == "indicative"
-    assert r["on_screen_check"]["n"] == 7 and r["on_screen_check"]["status"] == "not_computable"
-    assert r["on_screen_check"]["median_ratio"] is None
-    assert "self-check: on-screen ÷ interval   n 7   (too few pairs to quote; needs 10)" in format_report(r)
-    bare = adjudication_throughput(_paired(on_screen=None))
-    assert bare["on_screen_check"]["n"] == 0
-    assert "self-check" not in format_report(bare)         # nothing recorded: no on-screen block at all
-
-
-def test_a_bad_on_screen_value_is_not_paired():
+    assert r["status"] == "indicative" and r["on_item_check"] == {
+        "n": 7, "n_over": 0, "interval_seconds": 70.0, "on_item_seconds": 70.0,
+        "other_row_seconds": 0.0, "on_item_share": None, "status": "not_computable"}
+    assert "self-check: keyed row current   n 7 keypresses   (too few to quote; needs 10)" in format_report(r)
+    bare = adjudication_throughput(_paired(on_item=None))
+    assert bare["on_item_check"]["n"] == 0 and "self-check" not in format_report(bare)
+    # the timeline's first keypress has no interval; a keypress over the gap has none within it
     adj = _paired()
-    adj["d3"]["on_screen_s"] = -1.0
-    adj["d4"]["on_screen_s"] = "7"
-    adj["d6"]["on_screen_s"] = True
-    chk = adjudication_throughput(adj)["on_screen_check"]
+    t0 = datetime.fromisoformat(T0)
+    adj["x"] = {"verdict": "confirmed", "actor": "operator:a", "on_item_since_key_s": 400.0,
+                "keyed_at_utc": (t0 + timedelta(seconds=520)).isoformat()}
+    assert adjudication_throughput(adj)["on_item_check"]["n"] == 12
+
+
+def test_a_bad_value_is_not_paired():
+    adj = _paired()
+    adj["d3"]["on_item_since_key_s"] = -1.0
+    adj["d4"]["on_item_since_key_s"] = "7"
+    adj["d6"]["on_item_since_key_s"] = True
+    chk = adjudication_throughput(adj)["on_item_check"]
     assert chk["n"] == 9 and chk["status"] == "not_computable"
 
 
 def test_the_self_check_is_json_serialisable_from_the_cli(tmp_path, capsys):
     site = _site_with(tmp_path, _paired())
     assert cli([str(site), "--json"]) == 0
-    chk = json.loads(capsys.readouterr().out)["on_screen_check"]
-    assert chk["status"] == "agree" and chk["n"] == 12
+    chk = json.loads(capsys.readouterr().out)["on_item_check"]
+    assert chk["status"] == "on_row" and chk["n"] == 12
