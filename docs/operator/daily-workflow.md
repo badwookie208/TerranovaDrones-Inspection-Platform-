@@ -398,7 +398,10 @@ The instant you press each key is recorded with that verdict (pressing
 the key an item already has changes nothing and records nothing), and so
 are the instant the item first came on screen since you opened this site's
 queue and whose seat the key was pressed from (your git e-mail, or your
-Windows login name — a label for the labour, not a signature). After
+Windows login name — a label for the labour, not a signature). Every key is also appended, as it happens, to
+`review_queue/keypresses.jsonl` — a re-key and a Backspace clear
+included — so a changed mind keeps both instants and the report sums all
+of an item's keys into that item. After
 a session, `tnv adjudication-throughput sites\<site-id>` prints the
 MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
 those move with the break threshold, because a four-minute look at the

@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 
 from tnv.classify import anomaly_class_catalog
 from terranova_operator.services.operator_actor import operator_actor
+from tnv.keypress_log import append_keypress, prior_of
 from tnv.review_queue import (
     REJECTION_REASONS,
     VERDICTS,
@@ -215,6 +216,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # written as `actor` beside each keypress. Self-reported, not
         # authenticated — see `terranova_operator.services.operator_actor`.
         self._actor_cache: Optional[str] = None
+        #: Keypress-log lines that could not be written this panel life.
+        #: Counted and said on screen, never allowed to block a verdict.
+        self._log_failures: int = 0
         #: True when `_pending` holds verdicts not yet on disk. Drives the flush
         #: on navigation / rebind / close — see `_flush_unsaved`. Overlaying a
         #: verdict that came FROM disk does not set it; only operator edits do.
@@ -719,11 +723,18 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         symmetrically a non-rejected verdict drops any rejection reason — changing
         your mind from rejected to confirmed must not leave "because: ground"
         attached to a confirmed defect."""
+        prior = self._pending.get(detection_id)
         if not verdict or verdict == _VERDICT_UNSET:
             self._pending.pop(detection_id, None)
             self._keyed_at.pop(detection_id, None)
             self._keyed_shown_at.pop(detection_id, None)
             self._keyed_on_screen_s.pop(detection_id, None)
+            if prior is not None:
+                # Backspace on a decided item is a keypress with a look
+                # behind it. The record forgets it (there is nothing to
+                # save); the log keeps it, so the time stays on the
+                # timeline instead of landing on the next item.
+                self._log_keypress(detection_id, None, prior, _now_utc_iso())
         else:
             rec = {
                 "verdict": verdict,
@@ -761,6 +772,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                                          _seconds_between(self._current_shown_at, keyed))
                     if total is not None:           # else: absent, never 0.0
                         self._keyed_on_screen_s[detection_id] = round(total, 3)
+                self._log_keypress(detection_id, rec, prior, keyed)
             self._pending[detection_id] = rec
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
@@ -811,7 +823,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         self._dirty = False
         n = len(self._pending)
-        self._status_label.setText(f"Saved {n} adjudication{'s' if n != 1 else ''}.")
+        note = (f" Keypress log: {self._log_failures} line(s) NOT written this sitting."
+                if self._log_failures else "")
+        self._status_label.setText(f"Saved {n} adjudication{'s' if n != 1 else ''}.{note}")
         return out
 
     # ------------------------------------------------------------------
@@ -849,6 +863,43 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         if self._actor_cache is None:
             self._actor_cache = operator_actor(self._repo_root)
         return self._actor_cache
+
+    def _log_keypress(self, detection_id: str, rec: Optional[dict],
+                      prior: Optional[dict], keyed: str) -> None:
+        """Append this keypress to `review_queue/keypresses.jsonl` NOW —
+        at the key, not at save. The record keeps one keypress per item and
+        so forgets a re-key's first pass, the C before its digit and a
+        cleared verdict; the log keeps every one (`tnv.keypress_log`).
+        The same instant and screen facts as the record, so a keypress in
+        both is one keypress. A failed append is counted and said on
+        screen; it never blocks the verdict and never pretends."""
+        site_dir = self._resolved_site_dir()
+        if site_dir is None:
+            return
+        line: dict = {
+            KEYED_AT_FIELD: keyed,
+            "detection_id": detection_id,
+            "verdict": rec["verdict"] if rec else None,
+            "verdict_class": rec.get("verdict_class") if rec else None,
+        }
+        if rec and "rejection_reason" in rec:
+            line["rejection_reason"] = rec["rejection_reason"]
+        line["prior"] = prior_of(prior)
+        if detection_id in self._keyed_shown_at:
+            line[SHOWN_AT_FIELD] = self._keyed_shown_at[detection_id]
+        if detection_id in self._keyed_on_screen_s:
+            line[ON_SCREEN_FIELD] = self._keyed_on_screen_s[detection_id]
+        line[ACTOR_FIELD] = self._actor()
+        line["site_short_id"] = self._short_id
+        try:
+            append_keypress(site_dir, line)
+        except Exception:  # noqa: BLE001 - a log line must never cost a verdict
+            self._log_failures += 1
+            logger.warning("keypress log line NOT written for %s (%d so far)",
+                           site_dir, self._log_failures, exc_info=True)
+            self._status_label.setText(
+                f"keypress log NOT written ({self._log_failures}) — your verdicts are "
+                "unaffected; timing for this sitting is incomplete.")
 
     def _loaded_ids(self) -> set[str]:
         return {it.detection_id for it in self._items}

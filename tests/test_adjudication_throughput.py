@@ -406,3 +406,193 @@ def test_the_text_report_calls_on_screen_time_a_lower_bound_and_names_the_actors
     assert "MEAN seconds per verdict        10.0" in text      # the costing figure is unchanged
     bare = format_report(adjudication_throughput(_regular(12)))
     assert "on-screen before the key    none recorded" in bare
+
+
+# --------------------------------------------------------------------------- #
+# The keypress log: every key on the timeline, figures PER ITEM
+# --------------------------------------------------------------------------- #
+
+def _log(*presses, actor="operator:a") -> dict:
+    """``(offset_s, detection_id, verdict, prior)`` tuples → the shape
+    ``read_keypress_log`` returns."""
+    t0 = datetime.fromisoformat(T0)
+    entries = [{"schema_version": 1,
+                "keyed_at_utc": (t0 + timedelta(seconds=off)).isoformat(),
+                "detection_id": did, "verdict": verdict, "verdict_class": None,
+                "prior": prior, "actor": actor}
+               for off, did, verdict, prior in presses]
+    return {"entries": entries, "malformed": 0, "present": True}
+
+
+def _seated(adj: dict, actor="operator:a") -> dict:
+    for rec in adj.values():
+        rec["actor"] = actor
+    return adj
+
+
+def test_a_keypress_in_both_the_log_and_the_record_counts_once():
+    adj = _seated(_regular(12))                     # 11 intervals of 10 s
+    log = _log(*((i * 10.0, f"d{i}", "confirmed", None) for i in range(12)))
+    r = adjudication_throughput(adj, keypress_log=log)
+    assert r["keypresses_timed"] == 12 and r["verdicts_timed"] == 12
+    assert r["n_intervals"] == 11 and r["n_items"] == 11
+    assert r["mean_s_per_verdict"] == 10.0 == r["mean_s_per_keypress"]
+    assert r["verdicts_excluded_shared_instant"] == 0 and r["keypresses_excluded_shared"] == 0
+    assert r["rekeys"]["n"] == 0
+    bare = adjudication_throughput(adj)
+    assert {k: v for k, v in r.items() if k != "keypress_log"} == \
+           {k: v for k, v in bare.items() if k != "keypress_log"}
+
+
+def test_the_re_keyed_first_pass_is_not_lost_and_the_next_item_is_not_doubled():
+    """🔴 The defect the log exists for. d5 is re-keyed at 500 s. The record
+    holds 500 s only, so d5's first pass (40 → 50) vanished and 40 → 60
+    (20 s) landed on d6, doubled. With the log the 40 → 50 interval is
+    d5's, 50 → 60 is d6's, and the re-key's own interval is a break."""
+    adj = _seated(_regular(12))                     # d0..d11 at 0..110 s
+    t500 = (datetime.fromisoformat(T0) + timedelta(seconds=500)).isoformat()
+    adj["d5"]["keyed_at_utc"] = t500
+    adj["d5"]["verdict"] = "rejected"
+    log = _log(*((i * 10.0, f"d{i}", "confirmed", None) for i in range(12)),
+               (500.0, "d5", "rejected", {"verdict": "confirmed", "verdict_class": None}))
+    without = adjudication_throughput(adj)
+    assert without["n_items"] == 10 and without["mean_s_per_verdict"] == 11.0    # d6 reads 20 s: 110 s / 10
+    assert max(iv["seconds"] for iv in without["longest_intervals"] if iv["seconds"] <= 300) == 20.0
+    r = adjudication_throughput(adj, keypress_log=log)
+    assert r["keypresses_timed"] == 13 and r["n_intervals"] == 11 and r["n_items"] == 11
+    assert r["mean_s_per_verdict"] == 10.0 and r["working_seconds"] == 110.0
+    assert r["headline"]["dropped_intervals"] == 1 and r["headline"]["dropped_seconds"] == 390.0
+    assert r["rekeys"] == {"n": 1, "items": 1, "seconds": 0.0, "changed": 1, "refined": 0,
+                           "cleared": 0, "after_clear": 0, "repeat": 0, "unknown": 0}
+    text = format_report(r)
+    assert "keyed again" in text and "on 1 items: changed 1" in text
+
+
+def test_the_c_then_digit_class_pick_is_two_keypresses_summed_into_one_item():
+    """d0..d11 keyed 10 s apart, each a C then a digit 4 s later: 24
+    keypresses, 12 items. Per KEYPRESS the mean reads ~5 s; per ITEM it is
+    the labour of a classified item. The thresholds count items."""
+    presses = []
+    for i in range(12):
+        presses.append((i * 10.0, f"d{i}", "confirmed", None))
+        presses.append((i * 10.0 + 4.0, f"d{i}", "confirmed",
+                        {"verdict": "confirmed", "verdict_class": None}))
+    log = _log(*presses)
+    for e in log["entries"][1::2]:
+        e["verdict_class"] = "hotspot"
+    t0 = datetime.fromisoformat(T0)
+    adj = {f"d{i}": {"verdict": "confirmed", "verdict_class": "hotspot", "actor": "operator:a",
+                     "keyed_at_utc": (t0 + timedelta(seconds=i * 10.0 + 4.0)).isoformat()}
+           for i in range(12)}
+    r = adjudication_throughput(adj, keypress_log=log)
+    assert r["keypresses_timed"] == 24 and r["n_intervals"] == 23 and r["n_items"] == 12
+    # d0: digit 4 s after its C (the C is the sitting's first key); d1..d11: 6 + 4 = 10 s each
+    assert r["working_seconds"] == 114.0
+    assert r["mean_s_per_verdict"] == pytest.approx(114.0 / 12)
+    assert r["mean_s_per_keypress"] == pytest.approx(114.0 / 23)
+    assert r["median_s_per_verdict"] == 10.0
+    assert r["status"] == "indicative"                      # 12 items, not 23 intervals
+    assert r["rekeys"] == {"n": 12, "items": 12, "seconds": 48.0, "changed": 0, "refined": 12,
+                           "cleared": 0, "after_clear": 0, "repeat": 0, "unknown": 0}
+    text = format_report(r)
+    assert "per ITEM: all of an item's keypresses summed" in text
+    assert "mean seconds per KEYPRESS" in text and "23 keypresses on 12 items" in text
+    assert "refined 12 (class/reason added)" in text
+    assert "of which second looks" in text and "(42 % of working time" in text
+
+
+def test_a_cleared_item_is_an_item_keyed_not_a_verdict():
+    """Backspace on d3 at 35 s: the look cost 5 s (30 → 35), on the
+    timeline as d3's; d4's interval starts at the clear. d3 is not in the
+    record at all, and still costs what it cost."""
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
+    presses.insert(4, (35.0, "d3", None, {"verdict": "confirmed", "verdict_class": None}))
+    adj = _seated(_regular(12))
+    del adj["d3"]
+    r = adjudication_throughput(adj, keypress_log=_log(*presses))
+    assert r["verdicts_total"] == 11 and r["keypresses_timed"] == 13 and r["n_items"] == 11
+    # d3: 10 + 5; d4: 5; the other nine 10 each
+    assert r["working_seconds"] == 110.0 and r["mean_s_per_verdict"] == 10.0
+    assert r["rekeys"]["cleared"] == 1 and r["rekeys"]["seconds"] == 5.0
+    assert "cleared 1" in format_report(r)
+
+
+def test_keyed_again_after_a_clear_and_a_record_only_re_key_are_named_as_such():
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
+    presses += [(120.0, "d2", None, {"verdict": "confirmed", "verdict_class": None}),
+                (130.0, "d2", "rejected", None)]                # from nothing: after a clear
+    adj = _seated(_regular(12))
+    t0 = datetime.fromisoformat(T0)
+    adj["d7"]["keyed_at_utc"] = (t0 + timedelta(seconds=140)).isoformat()   # re-keyed, NOT logged
+    r = adjudication_throughput(adj, keypress_log=_log(*presses))
+    assert r["rekeys"]["after_clear"] == 1 and r["rekeys"]["cleared"] == 1
+    assert r["rekeys"]["unknown"] == 1 and r["rekeys"]["n"] == 3
+
+
+def test_log_bookkeeping_is_printed_and_a_malformed_line_is_counted_not_zeroed():
+    log = _log(*((i * 10.0, f"d{i}", "confirmed", None) for i in range(12)))
+    log["malformed"] = 2
+    log["entries"].append({"keyed_at_utc": "not a time", "detection_id": "x", "verdict": "unsure"})
+    r = adjudication_throughput({}, keypress_log=log)
+    assert r["keypress_log"] == {"present": True, "keypresses": 12, "malformed": 2, "unparsable": 1}
+    assert r["verdicts_total"] == 0 and r["keypresses_timed"] == 12
+    assert r["mean_s_per_verdict"] == 10.0
+    text = format_report(r)
+    assert "keypresses in log                 12" in text
+    assert "2 malformed lines, 1 unreadable instants" in text
+
+
+def test_without_a_log_the_report_is_unchanged_and_says_nothing_about_one():
+    r = adjudication_throughput(_regular(12))
+    assert r["keypress_log"] == {"present": False, "keypresses": 0, "malformed": 0, "unparsable": 0}
+    assert r["rekeys"]["n"] == 0
+    text = format_report(r)
+    assert "keypresses in log" not in text and "keyed again" not in text
+    assert "per KEYPRESS" not in text and "second looks" not in text
+
+
+def test_a_shared_instant_in_the_log_is_excluded_like_one_in_the_record():
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
+    presses.append((50.0, "d99", "confirmed", None))          # same instant as d5
+    r = adjudication_throughput({}, keypress_log=_log(*presses))
+    assert r["keypresses_excluded_shared"] == 2 and r["keypresses_timed"] == 11
+    assert r["verdicts_excluded_shared_instant"] == 0              # no records at all
+
+
+def test_thin_data_thresholds_count_items_not_keypresses():
+    """9 items each keyed twice = 18 keypresses, 17 intervals — fewer than
+    10 ITEMS, so no rate: a per-keypress count would have printed one."""
+    presses = []
+    for i in range(9):
+        presses += [(i * 10.0, f"d{i}", "confirmed", None),
+                    (i * 10.0 + 4.0, f"d{i}", "confirmed", {"verdict": "confirmed", "verdict_class": None})]
+    r = adjudication_throughput({}, keypress_log=_log(*presses))
+    assert r["n_intervals"] == 17 and r["n_items"] == 9
+    assert r["status"] == "not_measurable" and r["mean_s_per_verdict"] is None
+    assert "NOT MEASURABLE" in format_report(r)
+
+
+def test_log_keypresses_from_two_seats_form_two_timelines():
+    a = [(i * 20.0, f"a{i}", "confirmed", None) for i in range(12)]
+    b = [(i * 20.0 + 10.0, f"b{i}", "confirmed", None) for i in range(12)]
+    log = _log(*a, actor="operator:a")
+    log["entries"] += _log(*b, actor="operator:b")["entries"]
+    r = adjudication_throughput({}, keypress_log=log)
+    assert r["actor_timelines"] == 2 and r["mean_s_per_verdict"] == 20.0
+
+
+def test_cli_reads_the_log_beside_the_records(tmp_path, capsys):
+    from tnv.keypress_log import append_keypress
+
+    site = _site_with(tmp_path, _seated(_regular(12)))
+    t500 = (datetime.fromisoformat(T0) + timedelta(seconds=500)).isoformat()
+    append_keypress(site, {"keyed_at_utc": t500, "detection_id": "d5", "verdict": "rejected",
+                           "verdict_class": None, "actor": "operator:a",
+                           "prior": {"verdict": "confirmed", "verdict_class": None}})
+    (site / "review_queue" / "keypresses.jsonl").open("a", encoding="utf-8").write("torn {\n")
+    assert cli([str(site)]) == 0
+    out = capsys.readouterr().out
+    assert "keypresses in log                  1" in out and "1 malformed lines" in out
+    assert "keyed again" in out and "on 1 items: changed 1" in out
+    assert cli([str(site), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["rekeys"]["changed"] == 1
