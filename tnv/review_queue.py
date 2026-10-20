@@ -105,7 +105,25 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 #: locator fields it is absent from the counted table above, which reports
 #: block 087's file as it is; it appears there the day 087 is re-visited.
 #: `python -m tnv adjudication-throughput <site_dir>` reads ONLY this field
-#: (`tnv.adjudication_throughput`). `actor` is STILL not written.
+#: (`tnv.adjudication_throughput`).
+#:
+#: ✅ FROM 2026-10-20 the panel also writes, beside each keypress:
+#: `shown_at_utc` — the instant the item FIRST became the current row since
+#: the panel opened this site; `on_screen_s` — the seconds it was the current
+#: row before the key, summed over every visit (measurement review
+#: 2026-10-20: the keyboard path is C → auto-advance → Up → digit, so "time
+#: since last shown" collapsed to the class pick; a section click must not
+#: reset it either); and `actor`, the seat the key was pressed from
+#: (`operator:<git user.email or USERNAME>`, see
+#: `terranova_operator.services.operator_actor`). ⚠️ `on_screen_s` is a
+#: PER-ITEM floor on that item's labour (rows browsed but never keyed are in
+#: nobody's total). Its MEAN is not a floor on the costing mean and is not
+#: comparable with it — it counts each sitting's warm-up on row 0 and keeps
+#: spans the interval gap rule drops; `tnv adjudication-throughput` says so.
+#: ⚠️ `actor`
+#: is SELF-REPORTED machine identity, not authentication: it attributes labour
+#: and names whom to ask; it is NOT the per-finding human-attestation control
+#: the 2026-09-08 review asked for, and nothing may cite it as one.
 ADJUDICATIONS_FILENAME = "adjudications.json"
 
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.
@@ -1196,6 +1214,29 @@ _DECISION_FIELDS = ("verdict", "verdict_class", "rejection_reason", "notes")
 #: the sole input to ``tnv adjudication-throughput``.
 KEYED_AT_FIELD = "keyed_at_utc"
 
+#: The instant the item FIRST became the panel's current row in the sitting
+#: that keyed it — when the operator first looked at it. Written beside
+#: ``keyed_at_utc`` and meaningless without it. ⚠️ NOT a duration: the operator
+#: may have left and come back; the time on the item is ``on_screen_s``.
+SHOWN_AT_FIELD = "shown_at_utc"
+
+#: Seconds the item was the current row before its key was pressed, summed
+#: over every visit since the panel opened the site. A PER-ITEM floor on the
+#: labour the item cost (time on rows looked at but never keyed belongs to
+#: no item); absent, never 0, when a visit could not be timed.
+ON_SCREEN_FIELD = "on_screen_s"
+
+#: Who pressed the key: ``operator:<git user.email or USERNAME>``. Attribution
+#: for labour and for finding the person to ask — NOT an authenticated
+#: identity and NOT an attestation control (see the module comment above).
+ACTOR_FIELD = "actor"
+
+#: Everything a keypress says about itself. Carried and dropped TOGETHER by
+#: :func:`stamp_decision_times`: an unchanged decision keeps all of them, a
+#: decision re-made without a fresh keypress loses all of them, because each
+#: describes the keypress that decided the OLD verdict.
+KEYPRESS_FIELDS: tuple[str, ...] = (KEYED_AT_FIELD, SHOWN_AT_FIELD, ON_SCREEN_FIELD, ACTOR_FIELD)
+
 
 def _same_decision(old: dict, new: dict) -> bool:
     return all(old.get(f) == new.get(f) for f in _DECISION_FIELDS)
@@ -1228,6 +1269,15 @@ def stamp_decision_times(
     the value already on disk — a writer that edits a full record in place
     (`tnv.screening.resolve_contested_module`) passes the old stamp back,
     and that is not a keypress. Never invented.
+
+    ``shown_at_utc``, ``on_screen_s`` and ``actor`` (:data:`KEYPRESS_FIELDS`)
+    are carried by the same rule, as a set: the first two only mean anything
+    beside the keypress they were measured for, so they go wherever
+    ``keyed_at_utc`` goes; a passed-through keypress drags the passed-through
+    ``actor`` with it (the record came back whole from a writer that is not
+    that person). An ``actor`` sent WITHOUT any keypress on a new or changed
+    decision is kept as sent — a command-line writer may name who decided
+    without timing it.
     """
     out: dict[str, dict] = {}
     for did, entry in adjudications.items():
@@ -1243,11 +1293,29 @@ def stamp_decision_times(
         else:
             item["decided_at_utc"] = now_utc        # new, or decided again
         old_keyed = (old or {}).get(KEYED_AT_FIELD)
-        if not item.get(KEYED_AT_FIELD):
-            if unchanged and old_keyed:
-                item[KEYED_AT_FIELD] = old_keyed
-        elif not unchanged and old is not None and item.get(KEYED_AT_FIELD) == old_keyed:
-            item.pop(KEYED_AT_FIELD, None)      # passed through, not pressed
+        new_keyed = item.get(KEYED_AT_FIELD)
+        if unchanged:
+            # Carry each keypress fact the caller did not send — including,
+            # for each, its ABSENCE — UNLESS the caller sent a keypress of
+            # its own: then what it did not send was measured around the OLD
+            # keypress and must not sit beside the new one (code review
+            # 2026-10-20: a verdict set off-screen sends keyed + actor and
+            # no shown/on-screen, and would have inherited a stale pair).
+            same_key = not new_keyed or new_keyed == old_keyed
+            for field in KEYPRESS_FIELDS:
+                if same_key and not item.get(field) and old.get(field):
+                    item[field] = old[field]
+        else:
+            passed_through = bool(old_keyed) and new_keyed == old_keyed
+            fresh = bool(new_keyed) and not passed_through
+            if not fresh:
+                # No keypress decided THIS verdict: a stale instant, and what
+                # was measured around it, describe nothing here.
+                item.pop(KEYED_AT_FIELD, None)
+                item.pop(SHOWN_AT_FIELD, None)
+                item.pop(ON_SCREEN_FIELD, None)
+            if passed_through:
+                item.pop(ACTOR_FIELD, None)     # came back whole, not pressed
         out[did] = item
     return out
 
@@ -1483,10 +1551,21 @@ def _merge_onto_existing_module_records(
             was = merged.get("verdict")
             # A verdict re-keyed onto the module's existing record without a
             # keypress of its own must not inherit the OLD record's keypress
-            # instant when the decision changed: that instant timed a
-            # different verdict. (The panel always sends its own.)
-            if KEYED_AT_FIELD not in rec and not _same_decision(merged, rec):
-                merged.pop(KEYED_AT_FIELD, None)
+            # — its instant, when it was shown, how long, or who pressed it —
+            # when the decision changed: all of them describe a different
+            # verdict. And a record WITH a keypress of its own replaces the
+            # old keypress wholesale: whatever it does not carry (the panel
+            # sends no `shown_at_utc` for a verdict set off-screen) must not
+            # be back-filled from the OLD keypress either (measurement
+            # review 2026-10-20: a stale shown_at next to a fresh keyed_at
+            # read as an hours-long span).
+            if KEYED_AT_FIELD in rec:
+                for field in KEYPRESS_FIELDS:
+                    if field not in rec:
+                        merged.pop(field, None)
+            elif not _same_decision(merged, rec):
+                for field in KEYPRESS_FIELDS:
+                    merged.pop(field, None)
             merged.update(rec)
             if was and was != rec.get("verdict"):
                 merged["superseded_verdict"] = was

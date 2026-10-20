@@ -19,8 +19,6 @@ message instead of an enabled button.
 """
 
 import logging
-import os
-import subprocess
 import tomllib
 from pathlib import Path
 
@@ -40,6 +38,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from terranova_operator.services.operator_actor import operator_actor
 from terranova_operator.screens.intake_panels._base import (
     make_card,
     make_section_header,
@@ -81,23 +80,10 @@ def _default_sensitivity_for_vertical(vertical: str) -> str:
 
 
 def _operator_actor(repo_root: Path) -> str:
-    """``operator:<git-user.email>`` with USERNAME fallback. Same
-    helper shape as :func:`terranova_operator.services.customer_write._operator_actor`
-    — duplicated to avoid the customer_write import path."""
-    try:
-        result = subprocess.run(
-            ["git", "config", "user.email"],
-            capture_output=True,
-            text=True,
-            cwd=str(repo_root),
-            timeout=5,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return f"operator:{result.stdout.strip()}"
-    except (OSError, subprocess.SubprocessError):
-        pass
-    username = os.environ.get("USERNAME") or os.environ.get("USER") or "unknown"
-    return f"operator:{username}"
+    """``operator:<git-user.email>`` with USERNAME fallback — see
+    :func:`terranova_operator.services.operator_actor.operator_actor`, the one
+    copy every operator-app writer names an actor with."""
+    return operator_actor(repo_root)
 
 
 class DeliverPanel(PipelinePanelBase):

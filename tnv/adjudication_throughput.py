@@ -40,6 +40,45 @@ What is excluded, and why
   total duration of dropped intervals, and the longest intervals themselves,
   so the reader judges which were breaks instead of the default deciding.
 
+On-screen time (from 2026-10-20) — a per-item floor, not the costing figure
+---------------------------------------------------------------------------
+Beside each keypress the panel now writes ``on_screen_s``: the seconds the
+item was the current row before its key, summed over every visit since the
+panel opened the site (and ``shown_at_utc``, the first look). Per item it is
+a floor on that item's labour: rows the operator browsed but never keyed are
+in NO item's total, and anything after an item's last keypress is in no
+item's total either, while the interval between keypresses contains all of
+it. ⚠️ Its MEAN is NOT a floor on the costing mean and is not comparable
+with it (measurement review, second pass): the first item of each sitting
+runs from panel entry, so warm-up is counted, and the gap rule drops
+different things in the two methods — a 250 s look inside a 400 s interval
+is dropped as a break by the interval rule and kept by this one, so the
+on-screen mean can read 28 s against a 10 s interval mean. The interval MEAN
+stays the costing figure; the on-screen figures are per-item context, and
+the over-gap list is where a long look shows up. The two agree by
+construction for consecutive auto-advanced items (the next item is shown the
+instant the previous is keyed) and differ where the panel was navigated —
+the first item, a revisit, the C → Up → digit classify step, a jump down
+the queue. A span longer than the session gap is an item left on screen
+through a break OR a long consultation, dropped by the same rule and listed
+so the reader can judge. The panel writes NO value when a visit could not be
+timed (a clock stepped back, a malformed instant), and this report excludes
+and counts any negative or non-numeric value another writer sends — never
+zeroed either way.
+
+Who pressed the keys (from 2026-10-20)
+--------------------------------------
+``actor`` (``operator:<git user.email or USERNAME>``) is counted per
+verdict so a file adjudicated from two seats shows it, and the keypress
+timeline is built PER ACTOR before the intervals are pooled: two DISTINCT
+actors keying the same file over the same hour would otherwise interleave
+into one timeline and halve the mean (measured in review: 20 s true, 9.96 s
+pooled). One git e-mail on two machines is ONE actor and still interleaves;
+verdicts keyed before the field existed form a timeline of their own. With
+more than one timeline, working time is person-time summed over seats. The
+actor is the seat, not an authenticated person — it attributes labour and
+names whom to ask, and nothing here treats it as an attestation.
+
 Which number to use for cost
 ----------------------------
 Labour cost scales with the MEAN seconds per verdict, not the median: a
@@ -68,13 +107,18 @@ from pathlib import Path
 from typing import Optional
 
 from tnv.review_queue import (
+    ACTOR_FIELD,
     ADJUDICATIONS_FILENAME,
     KEYED_AT_FIELD,
+    ON_SCREEN_FIELD,
     REVIEW_QUEUE_DIRNAME,
     REVIEW_QUEUE_FILENAME,
     _read_json,
     load_adjudications,
 )
+
+#: The longest on-screen spans listed, so a dropped one can be judged.
+LONGEST_SPANS_LISTED = 5
 
 #: Intervals longer than this split the decision stream into sessions.
 DEFAULT_SESSION_GAP_S = 300.0
@@ -149,17 +193,40 @@ def _intervals(timed: list) -> list[dict]:
     return out
 
 
-def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0) -> dict:
+def _intervals_per_actor(timed: list, adjudications: dict[str, dict]) -> tuple:
+    """One timeline per ``actor`` (unrecorded actors form one timeline), the
+    intervals pooled and ordered by start. Returns ``(intervals, n_timelines)``.
+
+    Two seats keying the same file over the same hour interleave into one
+    timeline otherwise, and every one of their intervals halves."""
+    by_actor: dict = {}
+    for ts, did in timed:
+        rec = adjudications.get(did) or {}
+        actor = rec.get(ACTOR_FIELD) if isinstance(rec, dict) else None
+        by_actor.setdefault(str(actor) if actor else None, []).append((ts, did))
+    pooled: list[dict] = []
+    for actor, group in by_actor.items():
+        for iv in _intervals(sorted(group)):
+            iv["actor"] = actor
+            pooled.append(iv)
+    pooled.sort(key=lambda iv: datetime.fromisoformat(iv["from_utc"]))   # instants, not strings
+    return pooled, len(by_actor)
+
+
+def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
+                 n_timelines: int = 1) -> dict:
     """The figures at one session gap. Rates are ``None`` below
     :data:`MIN_INTERVALS_FOR_RATES`; tails ``None`` below
-    :data:`MIN_INTERVALS_FOR_TAILS`. Never 0 from no data."""
+    :data:`MIN_INTERVALS_FOR_TAILS`. Never 0 from no data. ``n_timelines`` is
+    the number of actors whose keypresses were timed separately; each starts
+    a session of its own."""
     within = [iv["seconds"] for iv in intervals if iv["seconds"] <= session_gap_s]
     dropped = [iv["seconds"] for iv in intervals if iv["seconds"] > session_gap_s]
     n = len(within)
     row = {
         "session_gap_s": session_gap_s,
         "n_intervals": n,
-        "sessions": (1 + len(dropped)) if intervals else (1 if n_timed else 0),
+        "sessions": (max(1, n_timelines) + len(dropped)) if intervals else (max(1, n_timelines) if n_timed else 0),
         "dropped_intervals": len(dropped),
         "dropped_seconds": float(sum(dropped)),
         "working_seconds": float(sum(within)),
@@ -185,6 +252,55 @@ def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0) 
     return row
 
 
+def on_screen_times(adjudications: dict[str, dict], session_gap_s: float) -> dict:
+    """``on_screen_s`` per timed verdict: seconds the item was the current row
+    before its key, all visits in the sitting — a LOWER BOUND on its labour.
+    Returns ``{"n": within-gap count, "n_over_gap", "over_gap_seconds",
+    "n_excluded" (negative, non-numeric, or without a keypress), "mean_s",
+    "median_s", "status", "longest": [{"seconds", "id"}, ...]}`` under the
+    same thin-data rules as the intervals. Never 0 from no data: a file
+    without the field yields ``n == 0``."""
+    spans: list[tuple[float, str]] = []
+    excluded = 0
+    for did, entry in adjudications.items():
+        if not isinstance(entry, dict) or ON_SCREEN_FIELD not in entry:
+            continue
+        value = entry.get(ON_SCREEN_FIELD)
+        ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
+              and math.isfinite(value) and value >= 0
+              and _parse_stamp(entry.get(KEYED_AT_FIELD)) is not None)
+        if not ok:
+            excluded += 1
+            continue
+        spans.append((float(value), str(did)))
+    within = sorted(s for s, _ in spans if s <= session_gap_s)
+    over = [(s, d) for s, d in spans if s > session_gap_s]
+    n = len(within)
+    out = {"n": n, "n_over_gap": len(over), "over_gap_seconds": float(sum(s for s, _ in over)),
+           "n_excluded": excluded, "mean_s": None, "median_s": None,
+           "status": "not_measurable",
+           "longest": [{"seconds": s, "id": d}
+                       for s, d in sorted(spans, reverse=True)[:LONGEST_SPANS_LISTED]]}
+    if n >= MIN_INTERVALS_FOR_RATES:
+        out["mean_s"] = float(sum(within) / n)
+        out["median_s"] = float(statistics.median(within))
+        out["status"] = "indicative" if n < MIN_INTERVALS_FOR_TAILS else "measured"
+    return out
+
+
+def verdicts_by_actor(adjudications: dict[str, dict]) -> list[dict]:
+    """``[{"actor": str | None, "verdicts": n}, ...]``, most verdicts first;
+    ``None`` is "no actor recorded" (every verdict before 2026-10-20)."""
+    counts: Counter = Counter()
+    for entry in adjudications.values():
+        if not isinstance(entry, dict):
+            continue
+        actor = entry.get(ACTOR_FIELD)
+        counts[str(actor) if actor else None] += 1
+    return [{"actor": a, "verdicts": n}
+            for a, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0] or ""))]
+
+
 def adjudication_throughput(
     adjudications: dict[str, dict],
     *,
@@ -194,12 +310,12 @@ def adjudication_throughput(
     """Pure: the full report as a dict. See the module docstring."""
     td = timed_decisions(adjudications)
     timed = td["timed"]
-    intervals = _intervals(timed)
-    head = rates_at_gap(intervals, session_gap_s, len(timed))
+    intervals, n_timelines = _intervals_per_actor(timed, adjudications)
+    head = rates_at_gap(intervals, session_gap_s, len(timed), n_timelines)
     table_gaps = list(gaps)
     if session_gap_s not in table_gaps:
         table_gaps.append(session_gap_s)
-    table = [rates_at_gap(intervals, g, len(timed)) for g in sorted(table_gaps)]
+    table = [rates_at_gap(intervals, g, len(timed), n_timelines) for g in sorted(table_gaps)]
     longest = sorted(intervals, key=lambda iv: iv["seconds"], reverse=True)[:LONGEST_LISTED]
     return {
         "verdicts_total": td["total"],
@@ -211,6 +327,9 @@ def adjudication_throughput(
         "headline": head,
         "gap_sensitivity": table,
         "longest_intervals": longest,
+        "on_screen": on_screen_times(adjudications, session_gap_s),
+        "by_actor": verdicts_by_actor(adjudications),
+        "actor_timelines": n_timelines,
         # Flattened headline figures, for callers that only want the number.
         **{k: head[k] for k in (
             "session_gap_s", "n_intervals", "sessions", "working_seconds",
@@ -243,6 +362,12 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
     L.append(f"  untimed (no keypress)     {report['verdicts_untimed']:>8,}"
              "   (decided before 2026-10-19, or not in the panel)")
     L.append(f"  excluded: shared instant  {report['verdicts_excluded_shared_instant']:>8,}")
+    by_actor = report.get("by_actor") or []
+    if by_actor:
+        L.append("by actor                    " + " · ".join(
+            f"{row['actor'] or '(unrecorded)'} {row['verdicts']:,}" for row in by_actor))
+    if (report.get("actor_timelines") or 1) > 1:
+        L.append(f"  keypress timelines        {report['actor_timelines']:>8,}   (one per actor; intervals pooled)")
     h = report["headline"]
     L.append(f"intervals within gap {_gap_label(h['session_gap_s']):>14}  {h['n_intervals']:>8,}"
              f"   (the first item of each sitting is untimed)")
@@ -263,9 +388,26 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
     L.append(f"verdicts per hour (in session) {_fmt(h['verdicts_per_hour']):>5}")
     L.append(f"median seconds (typical item, NOT for costing) {_fmt(h['median_s_per_verdict'])}"
              f"   p75 {_fmt(h['p75_s_per_verdict'])}   p90 {_fmt(h['p90_s_per_verdict'])}")
+    seats = report.get("actor_timelines") or 1
     L.append(f"working time                {_fmt(h['working_seconds'] / 60.0, ' min'):>12}"
-             f"   {report['first_timed_utc']} → {report['last_timed_utc']}")
+             f"   {report['first_timed_utc']} → {report['last_timed_utc']}"
+             + (f"   (person-time summed over {seats} seats)" if seats > 1 else ""))
     L.append(f"breaks (> gap) dropped      {h['dropped_intervals']:>8,}   totalling {_fmt(h['dropped_seconds'] / 60.0, ' min')}")
+    os_ = report.get("on_screen") or {}
+    if os_.get("n") or os_.get("n_over_gap") or os_.get("n_excluded"):
+        tag = "" if os_["status"] == "measured" else "   (too few to quote)" \
+            if os_["status"] == "not_measurable" else "   ⚠️ indicative"
+        L.append(f"on-screen before the key    n {os_['n']:,}   mean {_fmt(os_['mean_s'], ' s')}   "
+                 f"median {_fmt(os_['median_s'], ' s')}{tag}   ← per-item floor; NOT for costing")
+        L.append("  (seconds the item was the current row before its key, all visits; a floor PER ITEM —"
+                 " rows browsed but never keyed count for nobody — but its mean is not comparable with"
+                 " the interval mean: it counts each sitting's warm-up on row 0 and keeps spans the gap rule drops)")
+        L.append(f"  over the gap: {os_['n_over_gap']:,} spans, {_fmt(os_['over_gap_seconds'] / 60.0, ' min')} "
+                 f"— left on screen through a break OR a long look; {os_['n_excluded']:,} excluded")
+        if os_.get("longest"):
+            L.append("  longest: " + "   ".join(f"{x['seconds']:,.1f} s {x['id']}" for x in os_["longest"]))
+    else:
+        L.append("on-screen before the key    none recorded   (on_screen_s is written with verdicts keyed from 2026-10-20)")
     L.append("")
     L.append("Sensitivity to the session gap (the gap cannot tell a consultation from a break):")
     L.append(f"  {'gap':>16} {'n':>6} {'mean s':>8} {'median s':>9} {'verdicts/h':>11} {'h/1000':>8} {'dropped':>8} {'dropped min':>12}")
@@ -279,7 +421,8 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         L.append("")
         L.append(f"Longest intervals (were these breaks or slow verdicts? you decide):")
         for iv in report["longest_intervals"]:
-            L.append(f"  {iv['seconds']:>9,.1f} s   {iv['from_utc']}  →  {iv['to_id']}")
+            who = f"   [{iv['actor'] or 'unrecorded'}]" if seats > 1 else ""
+            L.append(f"  {iv['seconds']:>9,.1f} s   {iv['from_utc']}  →  {iv['to_id']}{who}")
     return "\n".join(L)
 
 

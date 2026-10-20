@@ -395,11 +395,20 @@ the **IEC class**. **Ctrl+S** (or **Save adjudications**) writes the file;
 leaving the panel saves too.
 
 The instant you press each key is recorded with that verdict (pressing
-the key an item already has changes nothing and records nothing). After
+the key an item already has changes nothing and records nothing), and so
+are the instant the item first came on screen since you opened this site's
+queue and whose seat the key was pressed from (your git e-mail, or your
+Windows login name — a label for the labour, not a signature). After
 a session, `tnv adjudication-throughput sites\<site-id>` prints the
 MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
 those move with the break threshold, because a four-minute look at the
-as-built and a four-minute phone call look the same to the file. Verdicts
+as-built and a four-minute phone call look the same to the file. It also
+prints how long each item was on screen before its key (all visits, so
+the Up-and-digit class pick counts, and a click on another section in
+between does not reset it) as a per-item floor — rows you browsed but
+never keyed are in no item's total, and its average is not comparable with
+the costing figure, so never cost from it — and the verdict count per seat.
+Verdicts
 recorded before 2026-10-19 carry no keypress time and are left out, not
 counted as zero. Fewer than 10 timed intervals prints no rate at all;
 fewer than 30 is marked indicative. Time items spread across the queue

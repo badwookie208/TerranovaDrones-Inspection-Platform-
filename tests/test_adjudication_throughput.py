@@ -285,3 +285,124 @@ def test_cli_tolerates_a_malformed_file(tmp_path, capsys):
     (site / "review_queue" / "adjudications.json").write_text("{not json", encoding="utf-8")
     assert cli([str(site)]) == 1
     assert "NOT MEASURABLE" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- #
+# On-screen time (a lower bound), verdicts by actor, per-actor timelines (2026-10-20)
+# --------------------------------------------------------------------------- #
+
+def _with_on_screen(adj: dict, seconds: float) -> dict:
+    return {did: {**rec, "on_screen_s": seconds} for did, rec in adj.items()}
+
+
+def test_on_screen_time_is_read_as_sent_and_times_the_first_item_too():
+    """Twelve verdicts 10 s apart, each 4 s on screen before its key: eleven
+    intervals of 10 s (the first item untimed) but TWELVE on-screen spans —
+    a different measurement, a lower bound, never the interval's substitute."""
+    r = adjudication_throughput(_with_on_screen(_regular(12), 4.0))
+    assert r["n_intervals"] == 11 and r["mean_s_per_verdict"] == 10.0
+    os_ = r["on_screen"]
+    assert os_["n"] == 12 and os_["mean_s"] == 4.0 and os_["median_s"] == 4.0
+    assert os_["status"] == "indicative" and os_["n_over_gap"] == 0 and os_["n_excluded"] == 0
+    assert os_["longest"][0] == {"seconds": 4.0, "id": "d9"} and len(os_["longest"]) == 5
+
+
+def test_a_file_without_on_screen_time_reports_none_not_zero():
+    os_ = adjudication_throughput(_regular(12))["on_screen"]
+    assert os_ == {"n": 0, "n_over_gap": 0, "over_gap_seconds": 0.0, "n_excluded": 0,
+                   "mean_s": None, "median_s": None, "status": "not_measurable", "longest": []}
+
+
+def test_a_negative_non_numeric_or_keyless_on_screen_time_is_excluded_and_counted():
+    adj = _with_on_screen(_regular(13), 4.0)
+    adj["d0"]["on_screen_s"] = -1.0
+    adj["d1"]["on_screen_s"] = "4"
+    adj["d2"]["on_screen_s"] = True
+    adj["pre"] = {"verdict": "rejected", "on_screen_s": 4.0}      # no keypress
+    os_ = adjudication_throughput(adj)["on_screen"]
+    assert os_["n"] == 10 and os_["n_excluded"] == 4 and os_["mean_s"] == 4.0
+
+
+def test_an_on_screen_span_over_the_gap_is_listed_not_hidden_and_not_called_a_break():
+    adj = _with_on_screen(_regular(12), 4.0)
+    adj["d5"]["on_screen_s"] = 1000.0
+    os_ = adjudication_throughput(adj, session_gap_s=300)["on_screen"]
+    assert os_["n"] == 11 and os_["n_over_gap"] == 1 and os_["over_gap_seconds"] == 1000.0
+    assert os_["mean_s"] == 4.0 and os_["longest"][0] == {"seconds": 1000.0, "id": "d5"}
+    text = format_report(adjudication_throughput(adj, session_gap_s=300))
+    assert "over the gap: 1 spans, 16.7 min — left on screen through a break OR a long look" in text
+    assert "longest: 1,000.0 s d5" in text
+
+
+def test_on_screen_status_follows_the_same_thresholds_as_the_intervals():
+    """Test review: `measured` was never reached and the printed tag never
+    asserted, so an inverted threshold survived."""
+    r = adjudication_throughput(_with_on_screen(_regular(MIN_INTERVALS_FOR_TAILS + 1), 4.0))
+    assert r["on_screen"]["n"] == MIN_INTERVALS_FOR_TAILS + 1 and r["on_screen"]["status"] == "measured"
+    line = next(l for l in format_report(r).splitlines() if l.startswith("on-screen before the key"))
+    assert "indicative" not in line and "too few" not in line
+    r = adjudication_throughput(_with_on_screen(_regular(12), 4.0))
+    line = next(l for l in format_report(r).splitlines() if l.startswith("on-screen before the key"))
+    assert "⚠️ indicative" in line
+
+
+def test_below_the_minimum_on_screen_spans_print_no_figure():
+    os_ = adjudication_throughput(_with_on_screen(_regular(MIN_INTERVALS_FOR_RATES - 1), 4.0))["on_screen"]
+    assert os_["n"] == MIN_INTERVALS_FOR_RATES - 1 and os_["mean_s"] is None
+    assert os_["status"] == "not_measurable"
+
+
+def test_verdicts_are_counted_by_actor_with_unrecorded_named_as_such():
+    adj = _regular(5)
+    for did in ("d0", "d1", "d2"):
+        adj[did]["actor"] = "operator:a"
+    adj["d3"]["actor"] = "operator:b"
+    adj["pre"] = {"verdict": "rejected"}             # no keypress, no actor
+    r = adjudication_throughput(adj)
+    assert r["by_actor"] == [{"actor": "operator:a", "verdicts": 3},
+                             {"actor": None, "verdicts": 2},
+                             {"actor": "operator:b", "verdicts": 1}]
+    assert r["actor_timelines"] == 3                 # a, b, and the unrecorded seat
+
+
+def test_two_seats_keying_at_once_do_not_halve_the_mean():
+    """Measurement review: two actors 20 s per verdict each, offset 10 s,
+    interleave into one timeline of 10 s intervals. Intervals are built per
+    actor and pooled, so the mean stays 20 s and each seat is its own session."""
+    a = _stamped(*(20 * i for i in range(11)), prefix="a")
+    b = _stamped(*(10 + 20 * i for i in range(11)), prefix="b")
+    for rec in a.values():
+        rec["actor"] = "operator:a"
+    for rec in b.values():
+        rec["actor"] = "operator:b"
+    r = adjudication_throughput({**a, **b})
+    assert r["mean_s_per_verdict"] == 20.0 and r["n_intervals"] == 20
+    assert r["sessions"] == 2 and r["actor_timelines"] == 2
+    text = format_report(r)
+    assert "keypress timelines" in text and "(one per actor; intervals pooled)" in text
+    assert "(person-time summed over 2 seats)" in text
+    assert all(iv["actor"] in ("operator:a", "operator:b") for iv in r["longest_intervals"])
+    assert "[operator:a]" in text or "[operator:b]" in text
+    # Two seats with ONE verdict each: no intervals, but two sittings.
+    one_each = {"a0": {**a["a0"], "actor": "operator:a"}, "b0": {**b["b0"], "actor": "operator:b"}}
+    assert adjudication_throughput(one_each)["sessions"] == 2
+    # The same file without actors is one timeline — and reads 10 s. That is
+    # the silent understatement the field exists to make visible.
+    for rec in list(a.values()) + list(b.values()):
+        rec.pop("actor")
+    assert adjudication_throughput({**a, **b})["mean_s_per_verdict"] == 10.0
+
+
+def test_the_text_report_calls_on_screen_time_a_lower_bound_and_names_the_actors():
+    adj = _with_on_screen(_regular(12), 4.0)
+    for rec in adj.values():
+        rec["actor"] = "operator:a"
+    text = format_report(adjudication_throughput(adj))
+    assert "on-screen before the key    n 12   mean 4.0 s   median 4.0 s" in text
+    assert "per-item floor; NOT for costing" in text
+    assert "not comparable with the interval mean" in text
+    assert "by actor                    operator:a 12" in text
+    assert "keypress timelines" not in text
+    assert "MEAN seconds per verdict        10.0" in text      # the costing figure is unchanged
+    bare = format_report(adjudication_throughput(_regular(12)))
+    assert "on-screen before the key    none recorded" in bare
