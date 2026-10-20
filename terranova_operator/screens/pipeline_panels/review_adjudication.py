@@ -64,6 +64,7 @@ from tnv.review_queue import (
     load_review_queue,
     save_adjudications,
     summarize_verdicts,
+    KEYED_AT_FIELD,
 )
 
 from terranova_operator.error_presenter import present_failure
@@ -86,6 +87,22 @@ _VERDICT_LABELS = {"confirmed": "Confirm", "rejected": "Reject", "unsure": "Unsu
 #: label wraps naturally at any panel width.
 _LEGEND_SEP = "   " + chr(0x2022) + "   "
 _REASON_UNSET = "(not recorded)"
+
+
+def _now_utc_iso() -> str:
+    """The instant a verdict is decided, i.e. when its key is pressed.
+
+    A function rather than an inline call so tests can pin the clock. Written
+    to the record as `keyed_at_utc` — a field of its own, because the existing
+    `decided_at_utc` is stamped at SAVE time and keeps that meaning: one
+    session writes one instant across every verdict it touched (block 087:
+    314 stamps over 3 instants, plus 11 single-verdict saves that LOOK like
+    keypress times and would read as 0.8 s per verdict). Only this field may
+    be used to measure how long a verdict takes.
+    """
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
 
 #: Operator-facing wording for each reason. The stored value stays the gate's own
 #: slug so the two vocabularies cannot drift; only the label is humanised.
@@ -127,6 +144,10 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._queue_kind: str = "active_learning"
         self._prefix_target = None
         self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
+        # detection_id -> ISO instant the verdict's key was pressed. Kept apart
+        # from `_pending` so the decision record stays exactly the human
+        # judgement; the stamp joins it (as `keyed_at_utc`) on the way to disk.
+        self._keyed_at: dict[str, str] = {}
         #: True when `_pending` holds verdicts not yet on disk. Drives the flush
         #: on navigation / rebind / close — see `_flush_unsaved`. Overlaying a
         #: verdict that came FROM disk does not set it; only operator edits do.
@@ -407,6 +428,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         """
         self._flush_unsaved()
         self._pending = {}
+        self._keyed_at = {}
         self._dirty = False
 
     def shutdown(self) -> None:
@@ -468,6 +490,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # Anything the flush could not write stays in the panel and stays dirty,
         # so the reload never becomes the thing that loses it.
         self._pending = dict(carried)
+        # A carried verdict keeps the instant it was decided; everything else
+        # reloads from disk, where its stamp (if any) already lives.
+        self._keyed_at = {d: t for d, t in self._keyed_at.items() if d in carried}
         self._dirty = bool(carried)
         self._current = None
         self._items_list.clear()
@@ -614,6 +639,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         attached to a confirmed defect."""
         if not verdict or verdict == _VERDICT_UNSET:
             self._pending.pop(detection_id, None)
+            self._keyed_at.pop(detection_id, None)
         else:
             rec = {
                 "verdict": verdict,
@@ -626,6 +652,16 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             # rewrite the shape of a file of human judgements to carry nothing.
             if verdict == "rejected" and rejection_reason in REJECTION_REASONS:
                 rec["rejection_reason"] = rejection_reason
+            # Stamped HERE, at the keypress, not at save — and only when the
+            # decision CHANGED. Re-deciding an item (a changed mind, a class
+            # picked after the verdict) is a new decision and gets a new
+            # instant. Pressing the key an item already has is not: a
+            # "check my verdicts" re-walk at 2 s an item must not overwrite
+            # the first-pass timing (measurement review, 2026-10-19), so an
+            # unchanged record keeps its instant — in memory here, or on
+            # disk via `stamp_decision_times` when it was loaded.
+            if self._pending.get(detection_id) != rec:
+                self._keyed_at[detection_id] = _now_utc_iso()
             self._pending[detection_id] = rec
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
@@ -689,8 +725,18 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         return self._repo_root / "sites" / self._short_id
 
     def _build_adjudications(self) -> dict[str, dict]:
-        """Only items the operator actually adjudicated (verdict set) are written."""
-        return {did: dict(rec) for did, rec in self._pending.items()}
+        """Only items the operator actually adjudicated (verdict set) are written,
+        each with `keyed_at_utc`, the instant its key was pressed, when this
+        panel decided it. A verdict reloaded from disk has no instant here and
+        keeps the one already in the file (see `stamp_decision_times`)."""
+        out: dict[str, dict] = {}
+        for did, rec in self._pending.items():
+            rec = dict(rec)
+            stamp = self._keyed_at.get(did)
+            if stamp:
+                rec[KEYED_AT_FIELD] = stamp
+            out[did] = rec
+        return out
 
     def _loaded_ids(self) -> set[str]:
         return {it.detection_id for it in self._items}

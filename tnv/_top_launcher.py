@@ -203,6 +203,13 @@ _TOP_TABLE: tuple[_Entry, ...] = (
         next_cmd="python -m tnv validate <path-to-result.tif>",
         walkthrough="docs/operator/field-reference.md",
     ),
+    _Entry(
+        name="adjudication-throughput",
+        category="Status",
+        summary="Seconds per human verdict, from the adjudication file (keypress stamps only)",
+        next_cmd="python -m tnv adjudication-throughput <site_dir>",
+        walkthrough="docs/operator/daily-workflow.md",
+    ),
 )
 
 
@@ -239,6 +246,7 @@ _DELEGATIONS: dict[str, tuple[str, str]] = {
     "substation-adjudicate": ("tnv.substation_review", "cli"),
     "substation-telemetry-check": ("tnv.substation_telemetry_check", "cli"),
     "agriculture-spectral": ("tnv.agriculture_spectral_report", "cli"),
+    "adjudication-throughput": ("tnv.adjudication_throughput", "cli"),
 }
 
 

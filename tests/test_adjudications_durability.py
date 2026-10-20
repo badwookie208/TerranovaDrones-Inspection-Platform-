@@ -179,6 +179,62 @@ def test_a_caller_supplied_time_is_respected():
     assert out["d1"]["decided_at_utc"] == "2026-01-01T00:00:00+00:00"
 
 
+def test_keyed_at_is_carried_for_an_unchanged_decision_and_dropped_for_a_new_one():
+    """`keyed_at_utc` is the panel's keypress instant (2026-10-19). A later save
+    that decides nothing new (a reload, a flush) must keep it; a changed
+    decision without a fresh keypress must not keep a stale one."""
+    prior = {"d1": {"verdict": "confirmed", "keyed_at_utc": "2026-10-19T15:00:00+00:00",
+                    "decided_at_utc": "2026-10-19T15:30:00+00:00"}}
+    same = stamp_decision_times(prior, {"d1": {"verdict": "confirmed"}}, "2026-10-19T16:00:00+00:00")
+    assert same["d1"]["keyed_at_utc"] == "2026-10-19T15:00:00+00:00"
+    assert same["d1"]["decided_at_utc"] == "2026-10-19T15:30:00+00:00"
+    changed = stamp_decision_times(prior, {"d1": {"verdict": "rejected"}}, "2026-10-19T16:00:00+00:00")
+    assert "keyed_at_utc" not in changed["d1"]
+    fresh = stamp_decision_times(
+        prior, {"d1": {"verdict": "rejected", "keyed_at_utc": "2026-10-19T15:59:50+00:00"}},
+        "2026-10-19T16:00:00+00:00")
+    assert fresh["d1"]["keyed_at_utc"] == "2026-10-19T15:59:50+00:00"
+
+
+def test_a_stamp_passed_back_unchanged_on_a_changed_decision_is_not_a_keypress():
+    """Code review: `resolve_contested_module` edits full disk records in place
+    and re-saves them, so the OLD `keyed_at_utc` comes back with a CHANGED
+    class. That instant timed a different verdict; it must not survive."""
+    prior = {"d1": {"verdict": "confirmed", "verdict_class": "multi_cell_hotspot",
+                    "keyed_at_utc": "2026-10-19T15:00:00+00:00"}}
+    out = stamp_decision_times(
+        prior, {"d1": {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                       "keyed_at_utc": "2026-10-19T15:00:00+00:00"}},
+        "2026-10-19T16:00:00+00:00")
+    assert "keyed_at_utc" not in out["d1"]
+
+
+def test_a_re_keyed_verdict_does_not_inherit_the_old_records_keypress(tmp_path):
+    """Test review: `_merge_onto_existing_module_records` overlays the new
+    record onto the module's existing one AFTER stamping, so a changed verdict
+    under a NEW detection_id used to pick up the old keypress instant."""
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    site = tmp_path / "s"
+    save_adjudications(site, {"old": {"verdict": "confirmed", "module_id": "M",
+                                      "keyed_at_utc": "2026-10-19T15:00:00+00:00"}})
+    save_adjudications(site, {"new": {"verdict": "rejected", "module_id": "M"}})
+    saved = load_adjudications(site)
+    assert list(saved) == ["old"]                 # merged onto the existing key
+    assert saved["old"]["verdict"] == "rejected"
+    assert "keyed_at_utc" not in saved["old"]
+    # ...while an UNCHANGED re-key keeps it.
+    save_adjudications(site, {"old": {"verdict": "rejected", "module_id": "M",
+                                      "keyed_at_utc": "2026-10-19T15:10:00+00:00"}})
+    save_adjudications(site, {"newer": {"verdict": "rejected", "module_id": "M"}})
+    assert load_adjudications(site)["old"]["keyed_at_utc"] == "2026-10-19T15:10:00+00:00"
+
+
+def test_keyed_at_is_never_invented():
+    out = stamp_decision_times({}, {"d1": {"verdict": "confirmed"}}, "2026-10-19T16:00:00+00:00")
+    assert "keyed_at_utc" not in out["d1"]
+
+
 def test_intervals_are_gaps_between_consecutive_decisions():
     adj = {
         "a": {"decided_at_utc": "2026-08-22T10:00:00+00:00"},
