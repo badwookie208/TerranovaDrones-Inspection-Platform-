@@ -66,6 +66,20 @@ timed (a clock stepped back, a malformed instant), and this report excludes
 and counts any negative or non-numeric value another writer sends — never
 zeroed either way.
 
+The self-check (from 2026-10-20) — on-screen ÷ interval, paired per item
+-------------------------------------------------------------------------
+The costing figure assumes every within-gap interval is time spent on the
+item its keypress ended at. ``on_screen_s`` measures the same thing another
+way, so for each counted item that has both, the ratio on-screen ÷ interval
+says how much of the interval was spent looking at THAT item: exactly 1 for
+consecutive auto-advanced items, below 1 where the interval held time
+elsewhere, above 1 where the look straddled a dropped interval. The report
+prints the median and quartiles, how many items fall below ½, and the
+summed "off the item" seconds as a share of those items' interval time, and
+WARNS when the median is under 0.7. It alters no figure: labour spent
+browsing is still labour, and the mean is labour per verdict either way —
+but a reader must know when half of it was not on the verdict.
+
 Every keypress (from 2026-10-20): the log, and figures PER ITEM
 ----------------------------------------------------------------
 The record file keeps ONE keypress per detection, so three ordinary things
@@ -674,6 +688,78 @@ def rekeys(presses: list[dict], intervals: list[dict], session_gap_s: float) -> 
     return out
 
 
+#: Below this median ratio the report warns: most of the interval time was
+#: not on the keyed item.
+SELF_CHECK_NAVIGATED_BELOW = 0.7
+#: At or above this median the two measurements agree: the interval WAS the
+#: look (consecutive auto-advanced items agree at exactly 1 by construction).
+SELF_CHECK_AGREE_FROM = 0.9
+
+
+def _valid_on_screen(value: object) -> Optional[float]:
+    ok = (isinstance(value, (int, float)) and not isinstance(value, bool)
+          and math.isfinite(value) and value >= 0)
+    return float(value) if ok else None
+
+
+def on_screen_vs_interval(adjudications: dict[str, dict], keypress_log: Optional[dict],
+                          items: dict) -> dict:
+    """The paired self-check on the costing assumption (measurement review of
+    #890, 2026-10-20): the per-item figure takes every within-gap interval
+    as time spent on the item its keypress ended at. ``on_screen_s`` is an
+    independent measurement of the same thing — the seconds the item was
+    the current row, all visits — so for each counted item that has both,
+    the ratio on-screen ÷ interval says how much of the interval was spent
+    LOOKING AT THAT ITEM. Consecutive auto-advanced items give exactly 1 by
+    construction; below 1 the interval held time elsewhere (rows browsed and
+    not keyed, the as-built, a phone call under the gap); above 1 the look
+    straddled an interval the gap rule dropped. It DIAGNOSES; it alters no
+    figure, because the costing mean is labour per verdict and labour spent
+    browsing is labour — but a report whose median ratio is 0.5 should say
+    that half its "seconds per verdict" was not on the verdict.
+
+    ``on_screen_s`` is read from the record, else from the item's last log
+    line that carries one (the panel writes the same value to both).
+    Returns ``{"n", "median_ratio", "p25_ratio", "p75_ratio",
+    "n_below_half", "n_above_one", "interval_seconds", "on_screen_seconds",
+    "off_item_seconds" (Σ max(interval − on-screen, 0)), "off_item_share",
+    "status": "agree" | "mixed" | "navigated" | "not_computable"}``.
+    Fewer than :data:`MIN_INTERVALS_FOR_RATES` pairs: not computable.
+    """
+    looks: dict = {}
+    for e in (keypress_log or {}).get("entries") or []:
+        v = _valid_on_screen(e.get(ON_SCREEN_FIELD))
+        if v is not None:
+            looks[str(e.get("detection_id"))] = v        # file order: the last line wins
+    for did, rec in adjudications.items():
+        if isinstance(rec, dict):
+            v = _valid_on_screen(rec.get(ON_SCREEN_FIELD))
+            if v is not None:
+                looks[str(did)] = v                       # the record wins over the log
+    pairs = [(looks[i], r["seconds"]) for i, r in items.items()
+             if i in looks and r["seconds"] > 0]
+    out = {"n": len(pairs), "median_ratio": None, "p25_ratio": None, "p75_ratio": None,
+           "n_below_half": 0, "n_above_one": 0,
+           "interval_seconds": float(sum(s for _, s in pairs)),
+           "on_screen_seconds": float(sum(o for o, _ in pairs)),
+           "off_item_seconds": float(sum(max(s - o, 0.0) for o, s in pairs)),
+           "off_item_share": None, "status": "not_computable"}
+    if len(pairs) < MIN_INTERVALS_FOR_RATES:
+        return out
+    ratios = sorted(o / s for o, s in pairs)
+    out["median_ratio"] = float(statistics.median(ratios))
+    out["p25_ratio"] = _percentile(ratios, 0.25)
+    out["p75_ratio"] = _percentile(ratios, 0.75)
+    out["n_below_half"] = sum(1 for r in ratios if r < 0.5)
+    out["n_above_one"] = sum(1 for r in ratios if r > 1.0)
+    out["off_item_share"] = (out["off_item_seconds"] / out["interval_seconds"]
+                             if out["interval_seconds"] else None)
+    m = out["median_ratio"]
+    out["status"] = ("agree" if m >= SELF_CHECK_AGREE_FROM
+                     else "navigated" if m < SELF_CHECK_NAVIGATED_BELOW else "mixed")
+    return out
+
+
 def verdicts_by_actor(adjudications: dict[str, dict]) -> list[dict]:
     """``[{"actor": str | None, "verdicts": n}, ...]``, most verdicts first;
     ``None`` is "no actor recorded" (every verdict before 2026-10-20)."""
@@ -707,8 +793,8 @@ def adjudication_throughput(
         last[p["id"]] = p["verdict"]
     resolved = {i for i, v in last.items() if v}
     head = rates_at_gap(intervals, session_gap_s, len(presses), n_timelines, resolved)
-    ci = (bootstrap_ci(item_times(intervals, session_gap_s, resolved)["items"])
-          if head["status"] != "not_measurable" else None)
+    items = item_times(intervals, session_gap_s, resolved)["items"]
+    ci = bootstrap_ci(items) if head["status"] != "not_measurable" else None
     table_gaps = list(gaps)
     if session_gap_s not in table_gaps:
         table_gaps.append(session_gap_s)
@@ -739,6 +825,7 @@ def adjudication_throughput(
         "gap_sensitivity": table,
         "longest_intervals": longest,
         "on_screen": on_screen_times(adjudications, session_gap_s),
+        "on_screen_check": on_screen_vs_interval(adjudications, keypress_log, items),
         "by_actor": verdicts_by_actor(adjudications),
         "actor_timelines": n_timelines,
         # Flattened headline figures, for callers that only want the number.
@@ -881,6 +968,24 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
                  f"— left on screen through a break OR a long look; {os_['n_excluded']:,} excluded")
         if os_.get("longest"):
             L.append("  longest: " + "   ".join(f"{x['seconds']:,.1f} s {x['id']}" for x in os_["longest"]))
+        chk = report.get("on_screen_check") or {}
+        if chk.get("status") == "not_computable":
+            L.append(f"  self-check: on-screen ÷ interval   n {chk.get('n', 0):,}   (too few pairs to quote;"
+                     f" needs {MIN_INTERVALS_FOR_RATES})")
+        elif chk:
+            L.append(f"  self-check: on-screen ÷ interval   n {chk['n']:,}   median {chk['median_ratio']:.2f}"
+                     f"   p25 {chk['p25_ratio']:.2f} · p75 {chk['p75_ratio']:.2f}   below ½: {chk['n_below_half']:,}"
+                     f"   above 1: {chk['n_above_one']:,}   off the item: {_fmt(chk['off_item_seconds'] / 60.0, ' min')}"
+                     f" = {100.0 * chk['off_item_share']:.0f} % of these items' interval time")
+            if chk["status"] == "navigated":
+                L.append("  ⚠️ most of the interval time was NOT on the keyed item (rows browsed and not keyed, the"
+                         " as-built, calls under the gap): the mean above is labour per verdict, not look time —"
+                         " quote it as labour, never as how long a look takes")
+            elif chk["status"] == "agree":
+                L.append("  (the interval WAS the look for the typical item: the costing mean is also look time)")
+            else:
+                L.append("  (the interval held some time off the item for the typical item: the costing mean is"
+                         " labour per verdict and a little more than the look)")
     else:
         L.append("on-screen before the key    none recorded   (on_screen_s is written with verdicts keyed from 2026-10-20)")
     L.append("")

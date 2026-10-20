@@ -953,3 +953,104 @@ def test_four_sittings_are_still_too_few():
     r = adjudication_throughput(_sittings(*[(11, s) for s in (5.0, 25.0, 5.0, 25.0)]))
     assert r["n_sittings"] == 4 and r["ci"]["basis"] == "items" and r["ci"]["status"] == "optimistic"
     assert "4 sittings is too few to resample (needs 5)" in format_report(r)
+
+
+# --------------------------------------------------------------------------- #
+# The self-check: on-screen ÷ interval, paired per item
+# --------------------------------------------------------------------------- #
+
+def _paired(n: int = 13, step_s: float = 10.0, on_screen: float | None = 10.0) -> dict:
+    """n verdicts step_s apart, each carrying on_screen_s (None = absent).
+    The first item is untimed; the other n − 1 pair with a step_s interval."""
+    adj = _seated(_regular(n, step_s))
+    if on_screen is not None:
+        for rec in adj.values():
+            rec["on_screen_s"] = on_screen
+    return adj
+
+
+def test_consecutive_auto_advanced_items_agree_exactly():
+    r = adjudication_throughput(_paired())
+    chk = r["on_screen_check"]
+    assert chk["n"] == 12 and chk["median_ratio"] == 1.0 == chk["p25_ratio"] == chk["p75_ratio"]
+    assert chk["off_item_seconds"] == 0.0 and chk["off_item_share"] == 0.0 and chk["status"] == "agree"
+    assert chk["n_below_half"] == 0 and chk["n_above_one"] == 0
+    text = format_report(r)
+    assert "self-check: on-screen ÷ interval   n 12   median 1.00   p25 1.00 · p75 1.00   below ½: 0   above 1: 0   off the item: 0.0 min = 0 % of these items' interval time" in text
+    assert "the interval WAS the look" in text and "⚠️ most of the interval time" not in text
+
+
+def test_a_navigated_sitting_is_warned_about_and_alters_no_figure():
+    """Half of every interval was spent elsewhere (rows browsed, the
+    as-built): the costing mean stays 10 s — labour per verdict — but the
+    report says half of it was not on the verdict."""
+    adj = _paired(on_screen=5.0)
+    r = adjudication_throughput(adj)
+    assert r["mean_s_per_verdict"] == 10.0                 # unchanged by the check
+    chk = r["on_screen_check"]
+    assert chk["median_ratio"] == 0.5 and chk["status"] == "navigated"
+    assert chk["off_item_seconds"] == 60.0 and chk["off_item_share"] == 0.5
+    assert chk["n_below_half"] == 0                          # exactly ½ is not below it
+    text = format_report(r)
+    assert "off the item: 1.0 min = 50 % of these items' interval time" in text
+    assert "⚠️ most of the interval time was NOT on the keyed item" in text
+    assert "MEAN seconds per verdict        10.0" in text
+
+
+def test_a_mixed_sitting_is_named_as_such():
+    adj = _paired(on_screen=8.0)
+    chk = adjudication_throughput(adj)["on_screen_check"]
+    assert chk["median_ratio"] == 0.8 and chk["status"] == "mixed"
+    assert "a little more than the look" in format_report(adjudication_throughput(adj))
+
+
+def test_the_record_wins_over_the_log_and_the_log_fills_a_record_without_one():
+    adj = _paired(on_screen=None)
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(13)]
+    log = _log(*presses)
+    for e in log["entries"]:
+        e["on_screen_s"] = 4.0                               # the log says 4 s on every item
+    adj["d5"]["on_screen_s"] = 10.0                          # the record says 10 s on d5
+    chk = adjudication_throughput(adj, keypress_log=log)["on_screen_check"]
+    assert chk["n"] == 12 and chk["on_screen_seconds"] == 11 * 4.0 + 10.0
+    assert chk["median_ratio"] == 0.4 and chk["n_below_half"] == 11 and chk["status"] == "navigated"
+
+
+def test_a_look_longer_than_its_interval_is_counted_above_one():
+    """on_screen accumulates over visits whose intervals the gap rule
+    dropped: a 30 s look on a 10 s interval is a ratio of 3, counted, and
+    adds nothing to the off-item seconds."""
+    adj = _paired()
+    adj["d7"]["on_screen_s"] = 30.0
+    chk = adjudication_throughput(adj)["on_screen_check"]
+    assert chk["n_above_one"] == 1 and chk["off_item_seconds"] == 0.0 and chk["median_ratio"] == 1.0
+
+
+def test_too_few_pairs_print_no_ratio_and_a_file_without_on_screen_prints_nothing():
+    adj = _paired(n=12, on_screen=None)                    # measurable: 11 items...
+    for i in range(1, 8):
+        adj[f"d{i}"]["on_screen_s"] = 10.0                   # ...but only 7 carry a look
+    r = adjudication_throughput(adj)
+    assert r["status"] == "indicative"
+    assert r["on_screen_check"]["n"] == 7 and r["on_screen_check"]["status"] == "not_computable"
+    assert r["on_screen_check"]["median_ratio"] is None
+    assert "self-check: on-screen ÷ interval   n 7   (too few pairs to quote; needs 10)" in format_report(r)
+    bare = adjudication_throughput(_paired(on_screen=None))
+    assert bare["on_screen_check"]["n"] == 0
+    assert "self-check" not in format_report(bare)         # nothing recorded: no on-screen block at all
+
+
+def test_a_bad_on_screen_value_is_not_paired():
+    adj = _paired()
+    adj["d3"]["on_screen_s"] = -1.0
+    adj["d4"]["on_screen_s"] = "7"
+    adj["d6"]["on_screen_s"] = True
+    chk = adjudication_throughput(adj)["on_screen_check"]
+    assert chk["n"] == 9 and chk["status"] == "not_computable"
+
+
+def test_the_self_check_is_json_serialisable_from_the_cli(tmp_path, capsys):
+    site = _site_with(tmp_path, _paired())
+    assert cli([str(site), "--json"]) == 0
+    chk = json.loads(capsys.readouterr().out)["on_screen_check"]
+    assert chk["status"] == "agree" and chk["n"] == 12
