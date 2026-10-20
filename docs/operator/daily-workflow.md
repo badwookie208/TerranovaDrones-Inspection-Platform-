@@ -402,8 +402,11 @@ Windows login name — a label for the labour, not a signature). Every key is al
 `review_queue/keypresses.jsonl` — a re-key and a Backspace clear
 included — so a changed mind keeps both instants and the report sums all
 of an item's keys into that item. The report also prints a 95 % band on
-the mean, resampled over sittings when there are five or more, else over
-items and marked OPTIMISTIC — quote a range from a sittings band only. After
+the mean, resampled over sittings (runs between breaks of 15 minutes or
+more) when there are five or more, else over items and marked OPTIMISTIC;
+below fifteen sittings even the sittings band is marked ROUGH. Quote a range
+from a sittings band only, and remember a rank-spread sample's mean is not
+the queue's mean. After
 a session, `tnv adjudication-throughput sites\<site-id>` prints the
 MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
 those move with the break threshold, because a four-minute look at the
